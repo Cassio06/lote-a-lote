@@ -2,6 +2,10 @@
 
 ## Em planejamento
 
+### Ferramentas de agentes · 11/12/2026
+
+- Configuradas seis skills oficiais com revisões fixadas e cinco skills do projeto para Codex e Antigravity. O [guia de uso](.agents/README.md) documenta os gatilhos e a restauração local, incluindo Playwright CLI e Chromium.
+
 ### Início da fundação · 11/12/2026
 
 - Cássio aprovou a direção visual e autorizou o primeiro incremento de fundação em branch de trabalho.
