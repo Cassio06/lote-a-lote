@@ -1,5 +1,6 @@
 import { MAX_SAFE_CENTS, formatBrlCents } from './acquisitions'
 import { parseMoneyCents, type MoneyCents } from './contracts'
+import { RESERVATION_CASH_ORIGIN_LABELS, type ReservationCashOrigin } from './reservations'
 
 export type FreightMode = 'not_declared' | 'additional' | 'included'
 
@@ -8,6 +9,8 @@ export type FinancialObligationOrigin =
   | 'acquisition_freight'
   | 'direct_item_cost'
   | 'general_expense'
+
+export type CashEntryOrigin = FinancialObligationOrigin | ReservationCashOrigin
 
 export type FinancialObligationStatus = 'open' | 'partially_paid' | 'paid' | 'cancelled'
 
@@ -35,6 +38,11 @@ export const OBLIGATION_ORIGIN_LABELS: Record<FinancialObligationOrigin, string>
   acquisition_freight: 'Frete de compra (terceiro)',
   direct_item_cost: 'Custo direto pré-venda (EST-03)',
   general_expense: 'Despesa geral da empresa',
+}
+
+export const CASH_ENTRY_ORIGIN_LABELS: Record<CashEntryOrigin, string> = {
+  ...OBLIGATION_ORIGIN_LABELS,
+  ...RESERVATION_CASH_ORIGIN_LABELS,
 }
 
 export const OBLIGATION_STATUS_LABELS: Record<FinancialObligationStatus, string> = {
@@ -146,7 +154,7 @@ export function describeAcquisitionFreight(
   }
 }
 
-export type FinanceOriginFilter = 'all' | FinancialObligationOrigin
+export type FinanceOriginFilter = 'all' | CashEntryOrigin
 export type FinanceObligationStatusFilter =
   | 'all'
   | 'open_or_partial'

@@ -89,7 +89,7 @@ export interface LegacyReservedItemSummary {
   readonly title: string
   readonly category: string
   readonly originAcquisitionId: string | null
-  readonly entryDate: string
+  readonly entryDate: string | null
   readonly itemVersion: number
 }
 
@@ -155,8 +155,8 @@ export interface ReservationRefundItem {
  */
 export interface ReservationDepositResolution {
   readonly handlingStatus: ReservationDepositHandlingStatus
-  readonly totalReceivedCents: MoneyCents
-  readonly totalRefundedCents: MoneyCents
+  readonly totalReceivedCents: AggregateMoneyCents
+  readonly totalRefundedCents: AggregateMoneyCents
   readonly netReceivedCents: MoneyCents
   readonly retainedAmountCents: MoneyCents
   readonly unsettledBalanceCents: MoneyCents
@@ -176,8 +176,8 @@ export interface ReservationSummary {
   readonly customerContact: string | null
   readonly currencyCode: CurrencyCode
   readonly agreedAmountCents: MoneyCents
-  readonly totalReceivedCents: MoneyCents
-  readonly totalRefundedCents: MoneyCents
+  readonly totalReceivedCents: AggregateMoneyCents
+  readonly totalRefundedCents: AggregateMoneyCents
   readonly netReceivedCents: MoneyCents
   readonly retainedAmountCents: MoneyCents
   readonly remainingAgreedCents: MoneyCents
@@ -339,8 +339,8 @@ export interface RecordReservationPaymentResult {
   readonly amountCents: MoneyCents
   readonly effectiveDate: string
   readonly paymentMethod: PaymentMethod | null
-  readonly totalReceivedCents: MoneyCents
-  readonly totalRefundedCents: MoneyCents
+  readonly totalReceivedCents: AggregateMoneyCents
+  readonly totalRefundedCents: AggregateMoneyCents
   readonly netReceivedCents: MoneyCents
   readonly remainingAgreedCents: MoneyCents
   readonly previousVersion: number
@@ -374,7 +374,7 @@ export interface RecordReservationRefundResult {
   readonly paymentMethod: PaymentMethod | null
   readonly paymentRefundedTotalCents: MoneyCents
   readonly paymentRefundableRemainingCents: MoneyCents
-  readonly reservationTotalRefundedCents: MoneyCents
+  readonly reservationTotalRefundedCents: AggregateMoneyCents
   readonly reservationNetReceivedCents: MoneyCents
   readonly previousVersion: number
   readonly version: number
@@ -404,8 +404,8 @@ export interface CloseReservationResult {
   readonly status: Exclude<ReservationStatus, 'open'>
   readonly releasedItemIds: readonly string[]
   readonly releasedItemCount: number
-  readonly totalReceivedCents: MoneyCents
-  readonly totalRefundedCents: MoneyCents
+  readonly totalReceivedCents: AggregateMoneyCents
+  readonly totalRefundedCents: AggregateMoneyCents
   readonly retainedAmountCents: MoneyCents
   readonly depositHandlingStatus: ReservationDepositHandlingStatus
   readonly retentionReason: string | null

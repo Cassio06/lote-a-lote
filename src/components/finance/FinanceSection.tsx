@@ -15,6 +15,7 @@ export interface FinanceSectionProps {
   readonly initialObligationId?: string | null
   readonly onOpenAcquisition?: (acquisitionId: string) => void
   readonly onOpenInventoryItem?: (itemId: string) => void
+  readonly onOpenReservation?: (reservationId: string) => void
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void
 }
@@ -44,6 +45,7 @@ function FinanceWorkspace({
   initialObligationId = null,
   onOpenAcquisition,
   onOpenInventoryItem,
+  onOpenReservation,
   onSessionExpired,
   onPendingMarkerChanged,
 }: FinanceSectionProps & { readonly service: FinanceService }) {
@@ -152,6 +154,7 @@ function FinanceWorkspace({
           onOpenObligation={openObligation}
           onOpenAcquisition={onOpenAcquisition}
           onOpenInventoryItem={onOpenInventoryItem}
+          onOpenReservation={onOpenReservation}
         />
       )}
     </div>

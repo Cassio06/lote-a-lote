@@ -206,4 +206,95 @@ describe('FIN-01 · Serviço Supabase financeiro (precisão BigInt, cobertura e 
     expect(res.data.items[0]!.itemSku).toBe('GPU-0101')
     expect(res.data.items[0]!.amountCents).toBe(5000)
   })
+
+  it('mapeia entradas e devoluções de reserva (NEG-01) no overview financeiro mantendo compatibilidade FIN-01', async () => {
+    const client = createMockSupabaseClient(async () => ({
+      error: null,
+      data: {
+        company_id: 'comp-1',
+        business_date: '2026-12-11',
+        timezone: 'America/Sao_Paulo',
+        has_opening_balance: false,
+        acquisition_coverage: null,
+        cash_company: {
+          entry_count: 2,
+          total_inflows_cents: '50000',
+          total_outflows_cents: '20000',
+          net_registered_movements_cents: '30000',
+        },
+        cash_filtered: {
+          entry_count: 2,
+          total_inflows_cents: '50000',
+          total_outflows_cents: '20000',
+          net_registered_movements_cents: '30000',
+          by_origin: {
+            acquisition_supplier: '0',
+            acquisition_freight: '0',
+            direct_item_cost: '0',
+            general_expense: '0',
+            reservation_receipt: '50000',
+            reservation_refund: '20000',
+          },
+        },
+        obligations_summary: {
+          total_count: 0,
+          open_count: 0,
+          partially_paid_count: 0,
+          paid_count: 0,
+          total_expected_remaining_cents: '0',
+          overdue_count: 0,
+          overdue_remaining_cents: '0',
+          no_due_date_open_count: 0,
+        },
+        obligations_filtered_total: 0,
+        obligations: [],
+        cash_entries: [
+          {
+            id: 'ce-res-in',
+            company_id: 'comp-1',
+            entry_direction: 'inflow',
+            entry_origin: 'reservation_receipt',
+            settlement_id: null,
+            obligation_id: null,
+            origin_acquisition_id: null,
+            origin_item_id: null,
+            origin_cost_entry_id: null,
+            origin_reservation_id: 'res-1',
+            reservation_payment_id: 'pay-1',
+            reservation_refund_id: null,
+            effective_date: '2026-12-11',
+            currency_code: 'BRL',
+            amount_cents: 50000,
+            description: 'Sinal de reserva · Cliente',
+            payment_method: 'pix',
+            reconciliation_status: 'unreconciled',
+            actor_user_id: 'user-1',
+            actor_source: 'user',
+            recorded_at: '2026-12-11T10:00:00Z',
+            counterparty_name: 'Cliente',
+            obligation_competence_date: null,
+            obligation_due_date: null,
+            acquisition_title: null,
+            item_sku: null,
+            item_title: null,
+            reservation_customer_name: 'Cliente',
+          },
+        ],
+        unlinked_direct_costs_total: 0,
+        unlinked_direct_costs: [],
+      },
+    }))
+
+    const service = createSupabaseFinanceService(client)
+    const res = await service.queryOverview('comp-1')
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.data.cashCompany.totalInflowsCents).toBe(50000n)
+    expect(res.data.cashCompany.totalOutflowsCents).toBe(20000n)
+    expect(res.data.cashCompany.netRegisteredMovementsCents).toBe(30000n)
+    expect(res.data.cashFiltered.byOrigin.reservation_receipt).toBe(50000n)
+    expect(res.data.cashFiltered.byOrigin.reservation_refund).toBe(20000n)
+    expect(res.data.cashEntries[0]?.obligationId).toBeNull()
+    expect(res.data.cashEntries[0]?.originReservationId).toBe('res-1')
+  })
 })

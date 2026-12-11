@@ -6,16 +6,17 @@ import {
   parseBrlInputToCents,
 } from '../../domain/acquisitions'
 import {
+  CASH_ENTRY_ORIGIN_LABELS,
   DEFAULT_FINANCE_QUERY,
   OBLIGATION_ORIGIN_LABELS,
   OBLIGATION_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
   PAYMENT_METHOD_OPTIONS,
   areFinanceQueriesEqual,
+  type CashEntryOrigin,
   type FinanceObligationStatusFilter,
   type FinanceOriginFilter,
   type FinanceQuery,
-  type FinancialObligationOrigin,
   type PaymentMethod,
 } from '../../domain/finance'
 import type {
@@ -45,6 +46,7 @@ interface FinanceOverviewViewProps {
   readonly onOpenObligation: (obligationId: string) => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
   readonly onOpenInventoryItem?: (itemId: string) => void
+  readonly onOpenReservation?: (reservationId: string) => void
 }
 
 type ComposerMode =
@@ -73,7 +75,7 @@ const STATUS_FILTER_LABELS: Record<FinanceObligationStatusFilter, string> = {
   ...OBLIGATION_STATUS_LABELS,
 }
 
-const ORIGINS = Object.keys(OBLIGATION_ORIGIN_LABELS) as FinancialObligationOrigin[]
+const ORIGINS = Object.keys(CASH_ENTRY_ORIGIN_LABELS) as CashEntryOrigin[]
 
 function describePeriod({ dateFrom, dateTo }: FinanceQuery): string {
   if (dateFrom && dateTo) {
@@ -152,6 +154,7 @@ export function FinanceOverviewView({
   onOpenObligation,
   onOpenAcquisition,
   onOpenInventoryItem,
+  onOpenReservation,
 }: FinanceOverviewViewProps) {
   const [reloadToken, setReloadToken] = useState(0)
   const [load, setLoad] = useState<OverviewLoad | null>(null)
@@ -819,7 +822,7 @@ export function FinanceOverviewView({
               <option value="all">Todas</option>
               {ORIGINS.map((origin) => (
                 <option key={origin} value={origin}>
-                  {OBLIGATION_ORIGIN_LABELS[origin]}
+                  {CASH_ENTRY_ORIGIN_LABELS[origin]}
                 </option>
               ))}
             </select>
@@ -855,7 +858,7 @@ export function FinanceOverviewView({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="min-w-0 text-xs text-[var(--hm-text-secondary)]">
             Recorte: caixa de {describePeriod(query)} · origem{' '}
-            {query.origin === 'all' ? 'todas' : OBLIGATION_ORIGIN_LABELS[query.origin]} · situação{' '}
+            {query.origin === 'all' ? 'todas' : CASH_ENTRY_ORIGIN_LABELS[query.origin]} · situação{' '}
             {STATUS_FILTER_LABELS[query.obligationStatus].toLocaleLowerCase('pt-BR')}
           </p>
           <div className="flex flex-wrap gap-2">
@@ -944,9 +947,9 @@ export function FinanceOverviewView({
               <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
                 {ORIGINS.map((origin) => (
                   <div key={origin} className="flex min-w-0 flex-wrap justify-between gap-x-2">
-                    <dt className="text-[var(--hm-text-secondary)]">{OBLIGATION_ORIGIN_LABELS[origin]}</dt>
+                    <dt className="text-[var(--hm-text-secondary)]">{CASH_ENTRY_ORIGIN_LABELS[origin]}</dt>
                     <dd className="font-semibold tabular-nums text-[var(--hm-text)]">
-                      {formatBrlCents(data.cashFiltered.byOrigin[origin])}
+                      {formatBrlCents(data.cashFiltered.byOrigin[origin] ?? 0n)}
                     </dd>
                   </div>
                 ))}
@@ -1075,21 +1078,33 @@ export function FinanceOverviewView({
                           </p>
                           <p className="text-sm break-words text-[var(--hm-text)]">{entry.description}</p>
                           <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-                            {OBLIGATION_ORIGIN_LABELS[entry.entryOrigin]} ·{' '}
+                            {CASH_ENTRY_ORIGIN_LABELS[entry.entryOrigin]} ·{' '}
                             {entry.paymentMethod
                               ? PAYMENT_METHOD_LABELS[entry.paymentMethod]
                               : 'Meio não informado'}
                           </p>
                         </div>
                         <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onOpenObligation(entry.obligationId)}
-                            aria-label={`Ver obrigação do movimento: ${entry.description}`}
-                            className={SECONDARY_BUTTON}
-                          >
-                            Ver obrigação
-                          </button>
+                          {entry.obligationId ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenObligation(entry.obligationId!)}
+                              aria-label={`Ver obrigação do movimento: ${entry.description}`}
+                              className={SECONDARY_BUTTON}
+                            >
+                              Ver obrigação
+                            </button>
+                          ) : null}
+                          {entry.originReservationId && onOpenReservation ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenReservation(entry.originReservationId!)}
+                              aria-label={`Ver reserva do movimento: ${entry.description}`}
+                              className={SECONDARY_BUTTON}
+                            >
+                              Ver reserva
+                            </button>
+                          ) : null}
                           {entry.originAcquisitionId && onOpenAcquisition ? (
                             <button
                               type="button"
