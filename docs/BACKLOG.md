@@ -2,6 +2,8 @@
 
 Planejamento baseado nas seções 9 e 10 do [documento mestre](../DOCUMENTO_MESTRE.md). F0-01 registrou a entrega documental. FND-01 foi aprovada tecnicamente em branch de trabalho e aguarda integração. As demais tarefas seguem seus gates e [decisões](DECISOES.md). Os pareceres e evidências ficam no [registro de revisão](REVISOES.md).
 
+O [estado atual](ESTADO_ATUAL.md) atribui as pendências aos leads e registra a ordem de retomada. Os responsáveis trabalham por módulo, com integração em uma branch de trabalho e um parecer técnico do Codex por entrega.
+
 ## Fundação e operação
 
 | ID · prioridade | Entrega | Depende de | Aceite e verificação independente |

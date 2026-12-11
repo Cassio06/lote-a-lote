@@ -1,11 +1,11 @@
 # Contribuição e integração
 
-Cássio aprova decisões de negócio e arquitetura e autoriza integrações. O Antigravity implementa funcionalidades, correções, migrations e testes. O Codex especifica, faz a revisão independente, executa verificações seguras e mantém a documentação e os checkpoints do Git.
+Cássio aprova decisões de negócio e mudanças arquiteturais relevantes. O Codex especifica e revisa o resultado integrado em uma frente por vez. Antigravity lidera backend e integração operacional. Claude Code lidera frontend e testes de interface.
 
 ## Ciclo de uma tarefa
 
 1. O Codex identifica tarefa, requisitos, decisões aprovadas, base Git, escopo, cenário de teste e critérios de aceitação. Registra o prompt de implementação após a aprovação pertinente.
-2. O Antigravity abre uma branch a partir da base combinada e registra incrementos coerentes. Entrega SHA ou PR com testes executados, resultados, limitações e evidências de interface quando aplicável.
+2. Cada lead trabalha na sua branch ou worktree a partir da base combinada. Dividir arquivos e fixar o contrato antes de editar em paralelo. Entregar SHA ou PR com testes, resultados, limitações e evidências de interface quando aplicável. Antigravity integra e testa os incrementos numa branch de trabalho.
 3. O Codex compara base e alvo, revisa código, dados, segurança, comportamento, acessibilidade e testes conforme o escopo. Reexecuta as verificações pertinentes em ambiente de desenvolvimento/testes e registra comando, resultado e lacunas.
 4. O parecer cita a tarefa e o SHA revisado. Achados P0/P1 exigem correção e nova revisão. Um novo SHA precisa de revisão do diff adicional e das verificações afetadas antes de integrar.
 5. Cássio valida o comportamento e autoriza a integração conforme a política aprovada. O Codex registra o marco no backlog, no changelog e nas revisões.

@@ -1,0 +1,8 @@
+# Prompt inicial — Antigravity
+
+Retome a FIN-01 no checkout `C:/Users/cassi/hardware-manager`, em `feat/fin-01`. Leia [escopo](FIN-01.md), [contrato e aceite](FIN-01-RETOMADA.md) e o diff local sobre a base inicial `577442a5d93d74f6976796276983fbf29e8c8dd5`. Migração, tipos, serviços e parte da interface já estão escritos. Faça inventário de inclusões e alterações, preserve o conteúdo existente e atribua a autoria real. Mantenha o checkout de MIG-01 pausado.
+
+1. Registre um checkpoint explícito do trabalho parcial em branch de trabalho após conferir caminhos e segredos. Consolide migration aditiva, domínio, serviços e testes de banco. Identifique e preserve os caminhos de UI já iniciados para o Claude. Enquanto ele analisa, concentre as novas edições nos arquivos de backend e de integração atribuídos em FIN-01-RETOMADA.
+2. Valide pagamentos, frete, custos diretos, caixa e upgrade com fixtures sintéticas no Supabase efêmero real. Cubra isolamento, concorrência, rollback e reenvio. Garanta exatidão dos totais agregados, inclusive quando a soma de valores individuais exceder a faixa segura de um número JavaScript. Verifique que obrigações ligadas ao mesmo frete ou gasto direto não criem lançamento duplicado.
+3. Entregue o SHA do contrato publicável, a lista de arquivos, a matriz de operações/erros divergentes se existir e os testes executados. Anote limitações e alterações de contrato para o Codex antes de o Claude implementar. Mantenha a skill Caveman local e exclua dados privados, chaves, saídas temporárias e código alheio ao checkpoint.
+4. Quando receber o SHA frontend, integre na branch FIN-01, preserve autores, execute os testes completos pertinentes e informe SHA remoto e CI. Permaneça em FIN-01 até o parecer técnico. Use Gemini 4 Neon High.

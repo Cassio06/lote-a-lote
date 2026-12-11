@@ -38,7 +38,7 @@ Garantias básicas e fotos privadas têm prioridade pendente de validação. A e
 5. Entregar relatórios, alertas e migração de dados com reconciliação.
 6. Validar o fluxo integrado, sincronização PC/celular e restauração em ambiente separado.
 
-Cássio decide as regras de produto e autoriza a integração. O Antigravity implementa e corrige. O Codex planeja, acompanha o Git, revisa e verifica a entrega de forma independente.
+Cássio define o produto e autoriza a integração. O Codex define arquitetura e contratos e verifica as entregas de forma independente. Antigravity lidera backend e integração. Claude Code lidera frontend e experiência de uso. Acompanhe os checkpoints e responsáveis no [estado atual](docs/ESTADO_ATUAL.md).
 
 ## Execução local em Windows
 

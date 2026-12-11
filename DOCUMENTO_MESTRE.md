@@ -1,11 +1,12 @@
 # Hardware Manager — Documento mestre do projeto
 
-**Versão:** 0.3.1 · decisões iniciais registradas
+**Versão:** 0.3.2 · governança da equipe atualizada
 **Data:** 11/12/2026  
 **Produto:** gestão de uma empresa de revenda de hardware  
 **Product Owner:** Cássio Filipe Meireles de Carvalho Braga  
 **Liderança técnica e revisão:** Codex  
-**Implementação e correções:** Antigravity  
+**Backend e integração:** Antigravity\
+**Frontend e UX:** Claude Code
 
 > Este documento é a referência de requisitos do projeto. As decisões aprovadas estão descritas nas seções correspondentes e no [registro de decisões](docs/DECISOES.md). Cássio valida as propostas da seção 16 antes da implementação. Mudanças aprovadas recebem nova versão e registro.
 
@@ -697,13 +698,14 @@ A capacidade de importação, granularidade de datas históricas e separação d
 | Papel | Autoridade |
 |---|---|
 | Cássio — Product Owner | Define prioridades, regras de negócio, aprova decisões e aceita o produto |
-| Codex — Tech Lead / Reviewer | Planeja, cria e organiza o repositório, orquestra checkpoints, revisa, inspeciona diferenças, executa verificações seguras, emite pareceres e prompts de correção |
-| Antigravity — Implementer | Implementa código, schema, configurações, testes, ajustes e documentação técnica solicitados |
+| Codex — CTO, arquiteto e auditor | Supervisiona uma frente técnica por vez, define contratos e critérios, distribui tarefas, revisa o resultado integrado e testa pontos críticos |
+| Antigravity — Backend Lead | Implementa backend, dados, regras financeiras, importação, exportação e sincronização. Integra os incrementos e mantém testes de domínio e integração, GitHub, checkpoints e documentação operacional |
+| Claude Code — Frontend Lead | Implementa interfaces React, identidade visual, relatórios visuais, UX, acessibilidade, responsividade e testes de interface, dentro dos contratos definidos |
 
 Restrições:
 
-- Codex não altera diretamente código-fonte, migrations, configuração ou testes da aplicação. Pode sugerir trechos, patches e tarefas para o Antigravity; está autorizado pelo proprietário a criar/organizar o repositório privado, versionar documentação e coordenar checkpoints. Pode criar commits de mudanças existentes do Antigravity, após revisar o diff ou identificar explicitamente o checkpoint de trabalho, sem editar a implementação e respeitando a autoria real.
-- Antigravity não toma decisões significativas de produto ou arquitetura sem a validação prevista. Não interpreta silêncio como aprovação.
+- Codex trabalha em planejamento, auditoria independente, documentação e governança Git. Pode registrar checkpoints de mudanças escritas pelos leads, após revisar e identificar seu estado, preservando a autoria.
+- Decisões de produto ou arquitetura relevantes seguem a aprovação de Cássio. Claude reporta necessidades de mudança em regra financeira, contrato ou banco ao Codex e ao Antigravity. Antigravity decide detalhes operacionais reversíveis dentro do escopo aprovado.
 - Não exigir acesso automático entre plataformas. O Product Owner compartilha o mesmo repositório, a tarefa e o commit/PR e leva o feedback de uma IA à outra, a menos que uma integração autorizada seja configurada.
 - Nenhuma IA pode aprovar por conta própria sua própria implementação, ocultar falhas ou declarar verificação que não executou.
 - Autorização explícita: o Codex pode criar o repositório privado no GitHub autorizado, organizar documentação e realizar commits/pushes rotineiros de documentação e checkpoints nas branches previstas, sem publicar dados privados. Não há autorização para tornar o repositório público, alterar acesso de terceiros, contratar serviços, fazer force-push, reescrever histórico compartilhado, destruir dados ou realizar deploy de produção. Merge na main/versão estável exige aprovação técnica e política de integração aprovada pelo Product Owner.
@@ -718,11 +720,11 @@ Restrições:
 1. Product Owner define demanda.
 2. Codex lê documento mestre, decisões, código atual e estado do projeto.
 3. Codex emite tarefa com escopo, dependências, arquitetura, critérios e prompt completo.
-4. Antigravity cria implementação em branch própria, com mudanças limitadas ao escopo; inclui testes e resumo.
-5. Antigravity registra o commit ou PR (ou informa ao Codex o conjunto pronto para checkpoint quando compartilharem o workspace); lista arquivos modificados, decisões, limitações e comandos/resultados.
+4. Fixar tipos, entradas, saídas, erros, base e arquivos de cada lead. Com as fronteiras definidas, Antigravity e Claude podem trabalhar em paralelo, em branches ou worktrees separados, e testar seus incrementos.
+5. Antigravity integra em branch de trabalho, executa o conjunto pertinente de testes e registra o SHA integrado ou PR com arquivos, decisões, resultados e limitações.
 6. Codex revisa a diferença contra a base correta, examina implementação e testes, executa verificações seguras no ambiente de dev/teste.
 7. Codex emite parecer aprovado, aprovado com observações não bloqueantes, ou mudanças exigidas. Não considerar teste não executado como aprovado.
-8. Antigravity corrige e registra novo commit; Codex reavalia os apontamentos e regressões.
+8. O lead responsável corrige e registra novo commit. Antigravity integra, e Codex reavalia as correções e regressões pertinentes.
 9. Product Owner valida o comportamento no uso real e autoriza integração conforme o fluxo do repositório.
 10. Atualizar status e decisões. Só iniciar tarefa dependente após o aceite técnico.
 
@@ -804,7 +806,7 @@ Convenções: branches pequenas, commits descritivos e PR com checklist; ambos l
 
 ## 13. Modelos de comunicação
 
-### 13.1 Prompt de implementação para Antigravity
+### 13.1 Prompt de implementação para o lead responsável
 
 - ID e título da tarefa:
 - Objetivo e necessidade de negócio:
@@ -944,5 +946,6 @@ A primeira implementação não deve começar enquanto as decisões que afetam o
 | 0.2.0 | 11/12/2026 | Requisito de importação solicitado pelo Product Owner; implementação e decisões específicas pendentes | RF-10, análise de layout real, importação XLSX/CSV seletiva, migração reconciliada, histórico patrimonial opcional, modelo conceitual, segurança e critérios CA-24 a CA-35 |
 | 0.3.0 | 11/12/2026 | Requisitos de inteligência comercial, qualidade de interface e organização GitHub solicitados pelo Product Owner | RF-11; dashboards, rankings, aquisição, UX, governança Git, criação de repositório pelo Codex, checkpoints e critérios CA-36 a CA-49 |
 | 0.3.1 | 11/12/2026 | Decisões de acesso, vendas e trocas confirmadas por Cássio | Dispositivos de aceite, lucro por mês de venda, recuperação de capital, troca com várias unidades e cenários CA-50/51 |
+| 0.3.2 | 11/12/2026 | Equipe redefinida por Cássio | Codex como CTO, Antigravity em backend e integração e Claude Code em frontend. Contratos e escopo de arquivos para trabalho paralelo |
 
 **Próximo marco:** validar as decisões pendentes de fundação com Cássio.

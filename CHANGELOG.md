@@ -2,6 +2,11 @@
 
 ## Em planejamento
 
+### Equipe de desenvolvimento e ferramentas de frontend · 11/12/2026
+
+- Claude Code assume o frontend. Antigravity lidera backend e integração. Codex define contratos e revisa o resultado integrado. O [estado atual](docs/ESTADO_ATUAL.md) registra responsáveis, checkpoints e retomada.
+- O ambiente de frontend do Claude Code tem cinco skills oficiais e cinco específicas do projeto. As entradas do Claude reaproveitam o conteúdo compartilhado. Playwright CLI 0.1.26 e Chromium foram exercitados em sessão local.
+
 ### Inspeção, avarias e manutenção · 11/12/2026
 
 - EST-03 recebeu aceite técnico na branch de trabalho. Inspeções, avarias, testes e reparos ficam no histórico da peça. Gastos diretos pré-venda entram uma única vez no custo total. A revisão confirmou validação de dados, precisão monetária e concorrência.
