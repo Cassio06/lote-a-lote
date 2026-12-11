@@ -35,3 +35,17 @@ Exemplo na NEG-01. A reserva de R$ 1.500 com R$ 500 recebidos deixa R$ 1.000 em 
 2. **Operação completa.** Fechar trocas, estornos e devoluções, com rastreabilidade das origens e datas. Avançar a importação conforme as dependências do backlog, incluindo ensaio privado quando autorizado.
 3. **Inteligência comercial.** Entregar indicadores e rankings reconciliados com as operações e as fontes, junto aos alertas previstos.
 4. **Aceite do MVP.** Validar o PC, o notebook e o Galaxy S25 Ultra, sincronização, exportação e restauração. Cássio decide publicação e ambiente de produção.
+
+## Revisão final do MVP
+
+Execute esta revisão no fechamento de MVP-02, quando as jornadas estiverem integradas e antes do aceite final de Cássio. Parta de um mesmo SHA, com dados sintéticos representativos e um roteiro comum para compra, estoque, venda, reserva, troca, caixa, dashboard e importação. Cada agente percorre o produto inteiro e entrega um parecer próprio com evidências.
+
+| Agente | Ênfase do parecer |
+| --- | --- |
+| Claude Code | Identidade visual, hierarquia de informação, consistência entre telas, navegação, usabilidade, acessibilidade e responsividade. Usar Opus High na análise e Sonnet High para implementar os ajustes aprovados. |
+| Antigravity | Segurança e isolamento por empresa, integridade financeira, sincronização, importação, recuperação de falhas, desempenho e restauração. |
+| Codex | Arquitetura, atendimento aos requisitos, regressões, cálculos e coerência entre os fluxos. Conduzir uma única frente de coordenação e consolidar os três pareceres. |
+
+Dê atenção especial ao design no Galaxy S25 Ultra, no PC e no notebook. Compare telas representativas de Início e dashboard, Estoque e Vendas. Observe o que se destaca primeiro, legibilidade, densidade, quantidade de toques, conforto ao usar o teclado e consistência nos temas claro e escuro. Para mudanças relevantes de identidade ou navegação, apresente uma comparação visual a Cássio antes da implementação. Valide as mudanças aprovadas no App e confira as jornadas principais nos aparelhos reais com Cássio.
+
+Consolide cada melhoria com impacto, evidência, responsável e critério de aceite. Resolva os bloqueios e reavalie o SHA corrigido. Registre o que entrar no MVP e o que Cássio decidir encaminhar para evolução, junto com os resultados de teste e o aceite final.
