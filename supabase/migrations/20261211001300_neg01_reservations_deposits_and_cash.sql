@@ -2517,11 +2517,13 @@ begin
         else 0::bigint
       end as remaining_agreed_cents,
       ((r.total_received_cents - r.total_refunded_cents) - r.retained_amount_cents::numeric)::bigint as unsettled_deposit_cents,
-      internal.compute_reservation_deposit_handling(
-        r.total_received_cents,
-        r.total_refunded_cents,
-        r.retained_amount_cents
-      ) as deposit_handling_status,
+      case
+        when coalesce(r.total_received_cents, 0) = 0 then 'none'
+        when (r.total_received_cents - r.total_refunded_cents) = 0 then 'fully_refunded'
+        when coalesce(r.retained_amount_cents, 0)::numeric = (r.total_received_cents - r.total_refunded_cents) then
+          case when coalesce(r.total_refunded_cents, 0) > 0 then 'refunded_and_retained' else 'retained' end
+        else 'pending_settlement'
+      end as deposit_handling_status,
       r.expires_on,
       coalesce(items_agg.item_count, 0)::integer as item_count,
       coalesce(items_agg.item_skus, '[]'::jsonb) as item_skus,
@@ -2805,11 +2807,13 @@ begin
     else 0::bigint
   end;
   v_unsettled_cents := (v_net_cents::numeric - v_res.retained_amount_cents::numeric)::bigint;
-  v_handling_status := internal.compute_reservation_deposit_handling(
-    v_res.total_received_cents,
-    v_res.total_refunded_cents,
-    v_res.retained_amount_cents
-  );
+  v_handling_status := case
+    when coalesce(v_res.total_received_cents, 0) = 0 then 'none'
+    when (v_res.total_received_cents - v_res.total_refunded_cents) = 0 then 'fully_refunded'
+    when coalesce(v_res.retained_amount_cents, 0)::numeric = (v_res.total_received_cents - v_res.total_refunded_cents) then
+      case when coalesce(v_res.total_refunded_cents, 0) > 0 then 'refunded_and_retained' else 'retained' end
+    else 'pending_settlement'
+  end;
 
   select
     pg_catalog.count(*)::integer as item_count,
