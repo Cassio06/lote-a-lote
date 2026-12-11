@@ -33,6 +33,20 @@ Cássio autorizou o início da fundação e aceitou a direção visual. O Codex 
 
 O Galaxy S25 Ultra e o notebook permanecem no aceite físico do MVP. A revisão aqui usou emulação de celular e navegador no PC. O resultado técnico é da branch de trabalho e aguarda autorização de integração.
 
+## UX-01 · Revisão técnica inicial · 11/12/2026
+
+**Parecer. Mudanças exigidas antes da validação com Cássio.** Base `eacb4996b96500148893f8c1b35931aad20be704`. Entrega do Antigravity em `a5e9fe4e846abac0df9530b51f3ee7a2c0bff78b`, conferida no remoto `origin/docs/ux-01`. O diff da entrega está restrito ao protótipo e ao guia.
+
+1. **P1 · Importação sem origem selecionada.** Desmarcar todos os arquivos ainda expõe seis linhas, deixa uma selecionada e simula uma efetivação com o nome do arquivo de novembro. Restrinja prévia, conflitos, seleção, contagens e histórico às origens selecionadas. Bloqueie confirmação sem origem e demonstre reimportação idêntica sem duplicação. A correção de campos deve preservar a identidade da linha e a decisão explícita de conflito. CA-25/27/28. [Seleção e prévia](ux-01/app.js#L2943) · [Confirmação](ux-01/app.js#L4043)
+2. **P1 · Volta pendente exibida como caixa realizado.** Marcar os R$ 550 como pendentes mostra R$ 0 na revisão e +R$ 550 com data de caixa na tela posterior. Preserve o estado e a data efetiva. Volta pendente fica a receber ou pagar. Volta paga e recebida têm sinais opostos quando liquidadas. Mantenha o rateio múltiplo como D-07 pendente. D-07/D-22. [Detalhe](ux-01/app.js#L2658) · [Confirmação](ux-01/app.js#L3960)
+3. **P1 · Filtros do painel induzem leitura fora do recorte.** Trocar dezembro pelo trimestre mantém lucro de R$ 1.420, e faturamento e giro permanecem iguais inclusive em novembro e ao selecionar GPU. Use combinações sintéticas coerentes para os recortes demonstrados. Sinalize os recortes sem dados comparáveis. Preserve período, origem e categoria no detalhe, ou identifique explicitamente o escopo do exemplo. RF-11. [Filtros e KPIs](ux-01/app.js#L689)
+4. **P1 · Primeiro clique perdido após edição.** Ao editar o nome da aquisição e clicar em Avançar para componentes, o primeiro clique mantém a etapa 1 em 320 e 1280 px. Corrija a atualização dos campos para preservar o botão e o foco na transição. Confira o caminho equivalente em aquisição, venda e troca com ponteiro e teclado, inclusive com aviso temporário visível. RNF-07/15. [Atualização dos campos](ux-01/app.js#L4151)
+5. **P1 · Foco alcança o conteúdo por trás do modal.** Oito toques em Tab a partir da abertura de Nova operação levam foco para fora do painel e permitem percorrer a página atrás dele. Mantenha Tab e Shift+Tab no modal aberto, feche com Escape e restaure o foco ao acionador quando permanecer na tela. RNF-07/15. [Modal](ux-01/app.js#L267) · [Teclado](ux-01/app.js#L4336)
+
+**Verificações independentes.** Chromium headless abriu o protótipo diretamente como arquivo local. Nove rotas principais verificadas a 320 px, sem estouro horizontal, exceções JavaScript ou requisições externas no teste. Foram reproduzidos os cinco achados acima. O aceite físico no Galaxy S25 Ultra e no notebook segue pendente. `git diff --check` passou na entrega.
+
+**Retorno.** Corrigir os cinco achados em um incremento coeso na mesma branch, apenas no protótipo e no respectivo guia. Publicar o novo SHA com testes dos casos reproduzidos e critérios de aceite UX-01 pertinentes. A validação de Cássio e a definição D-04 antecedem EST-01.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
