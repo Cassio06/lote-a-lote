@@ -18,8 +18,8 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em execução · contrato | NEG-03 · Trocas | AGY corrige `d4adbac` para preservar datas reais de caixa e impedir atribuição de origem comum a unidades sem lote conhecido. Codex revalida antes da integração. |
-| Em preparação · visual | D-21 · Aplicar a identidade aprovada | Claude prepara tokens CSS de grafite/índigo e tema claro em branch de trabalho sobre `bd43660`. Trocas tem checkout próprio. |
+| Em execução | NEG-03 · Trocas | Contrato `4ff65d7` revisado, 16 testes focados e CI `48875901176` verdes. AGY implementa backend em `feat/neg-03`, Claude implementa interface em checkout `neg-03-frontend`. Integração e revisão do App pendentes. |
+| Em revisão · visual | D-21 · Aplicar a identidade aprovada | Base de grafite/índigo em `origin/feat/visual-base` (`d3741d8`), CI `48875375555` verde. Claude ajusta descrição do tema e contraste de contorno dos campos antes de integrar. |
 | Fila · pausada | MIG-01 · Preparação de planilhas | A implementação parcial está preservada. Antigravity e Claude retomam após coordenação de dependências e disponibilidade. |
 | Aceite de Cássio | NEG-02 · Venda e conversão de reserva | Aceite técnico em `bd43660`. Validação física e integração estável pendentes. |
 | Aceite de Cássio | NEG-01 · Reservas, sinais e devoluções | Aceite técnico em `31a8b3d`. Validação física e integração estável pendentes. |

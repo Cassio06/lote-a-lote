@@ -210,6 +210,14 @@ Checkpoint `d4adbac`, publicado em `feat/neg-03`, com CI `48856597173` verde. O 
 1. `src/domain/exchanges.ts:1295` usa a data de entrega quando o caixa da revenda tem valor e a data efetiva está ausente. Preservar a origem e as datas dos recebimentos, inclusive parciais, e manter o resumo monetário separado da cronologia.
 2. `src/domain/exchanges.ts:680` agrupa duas origens nulas como se as peças viessem do mesmo lote. Para várias unidades entregues no recorte aprovado, exigir uma aquisição conhecida em comum. Preservar a linhagem da unidade entregue numa troca individual.
 
+## Reavaliação do contrato NEG-03 · 11/12/2026
+
+O Codex conferiu `4ff65d7` em `origin/feat/neg-03`, reexecutou 16 testes focados e a checagem de tipos e confirmou o CI `48875901176` verde. Datas reais por movimento, deduplicação de recebimentos de kit, sinalização de kit misto e rastreabilidade de origem fazem parte do contrato. Ambos os P1 do checkpoint foram fechados. Backend e interface liberados em branches de trabalho separadas. O aceite funcional exige novo parecer no App integrado.
+
+## Primeira revisão da base visual D-21 · 11/12/2026
+
+Checkpoint `d3741d8` em `origin/feat/visual-base`, CI `48875375555` verde. O Codex verificou o diff restrito a `src/index.css`, reexecutou o build e inspecionou as capturas dos dois temas. Antes de integrar, Claude ajusta a descrição de cobalto para índigo e reforça o contraste do contorno dos campos que dependem dele para serem reconhecidos. Aceite físico pendente.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
