@@ -558,10 +558,17 @@ async function main() {
     await waitForText(cdp, 'Custos de peças sem obrigação vinculada (100)')
     await waitForText(cdp, 'Mostrando 76–100 de 100 custos diretos elegíveis · página 4 de 4.')
     const oldestStillVisible = await cdp.eval(
-      `document.body.innerText.includes(${JSON.stringify(oldestDesc)})`,
+      `(document.querySelector('section[aria-labelledby="titulo-custos-sem-obrigacao"]')?.innerText || '').includes(${JSON.stringify(oldestDesc)})`,
     )
     if (oldestStillVisible) {
       throw new Error('P1.2: o 101º custo liquidado ainda apareceu na lista elegível.')
+    }
+    // Confirma também que a obrigação/saída recém-liquidada aparece nas listas financeiras
+    const settledInMainLists = await cdp.eval(
+      `document.body.innerText.includes(${JSON.stringify(oldestDesc)})`,
+    )
+    if (!settledInMainLists) {
+      throw new Error('P1.2: a obrigação liquidada do 101º custo não apareceu no painel financeiro.')
     }
 
     // Busca no servidor encontra item específico em qualquer página
