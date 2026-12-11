@@ -2218,9 +2218,17 @@ begin
       using errcode = '22023';
   end if;
 
-  -- Validade inclusiva no fuso da empresa: somente expira no dia seguinte a expires_on
+  -- Validade inclusiva no fuso da empresa:
+  -- até o dia de expires_on (inclusive), o encerramento usa 'cancel';
+  -- passado o dia de expires_on (expired_pending), o encerramento usa 'expire'.
   if v_action = 'expire' and v_today <= v_res.expires_on then
     raise exception 'reservation % is still within validity (expires_on=%, today=%)',
+      p_reservation_id, v_res.expires_on, v_today
+      using errcode = '22023';
+  end if;
+
+  if v_action = 'cancel' and v_today > v_res.expires_on then
+    raise exception 'reservation % has expired on company business_date (expires_on=%, today=%); use expire action',
       p_reservation_id, v_res.expires_on, v_today
       using errcode = '22023';
   end if;
@@ -3031,6 +3039,237 @@ grant execute on function public.get_reservation_detail(uuid, uuid)
   to authenticated;
 
 -- ---------------------------------------------------------------------------
+-- 13b. RPC 7 (leitura SECURITY INVOKER): public.query_eligible_reservation_items_by_ids
+--      Consulta pontual de unidades elegíveis ('available', sem reserva ativa)
+--      da empresa por lista de IDs, preservando RLS nativo e diferenciando
+--      explicitamente IDs não retornados/indisponíveis sem vazar outra empresa.
+-- ---------------------------------------------------------------------------
+create or replace function public.query_eligible_reservation_items_by_ids(
+  p_company_id uuid,
+  p_item_ids uuid[]
+)
+returns jsonb
+language plpgsql
+stable
+security invoker
+set search_path = pg_catalog
+as $$
+declare
+  v_actor_user_id uuid;
+  v_timezone text;
+  v_today date;
+  v_distinct_ids uuid[];
+  v_items_json jsonb;
+  v_found_ids uuid[];
+  v_unavailable_ids uuid[];
+begin
+  v_actor_user_id := auth.uid();
+  if v_actor_user_id is null then
+    raise exception 'authenticated session required'
+      using errcode = '42501';
+  end if;
+
+  if p_company_id is null then
+    raise exception 'company_id is required'
+      using errcode = '22023';
+  end if;
+
+  if not exists (
+    select 1
+    from public.company_memberships m
+    where m.company_id = p_company_id
+      and m.user_id = v_actor_user_id
+      and m.status = 'active'
+  ) then
+    raise exception 'active company membership required for eligible items lookup'
+      using errcode = '42501';
+  end if;
+
+  select c.timezone into v_timezone from public.companies c where c.id = p_company_id;
+  v_timezone := coalesce(v_timezone, 'America/Sao_Paulo');
+  begin
+    v_today := (pg_catalog.now() at time zone v_timezone)::date;
+  exception when others then
+    v_timezone := 'America/Sao_Paulo';
+    v_today := (pg_catalog.now() at time zone v_timezone)::date;
+  end;
+
+  select coalesce(
+    (
+      select pg_catalog.array_agg(u.item_id order by u.first_ord)
+      from (
+        select item_id, pg_catalog.min(ord) as first_ord
+        from pg_catalog.unnest(coalesce(p_item_ids, array[]::uuid[])) with ordinality as t(item_id, ord)
+        where item_id is not null
+        group by item_id
+      ) u
+    ),
+    array[]::uuid[]
+  )
+  into v_distinct_ids;
+
+  if coalesce(pg_catalog.array_length(v_distinct_ids, 1), 0) > 100 then
+    raise exception 'p_item_ids cannot exceed 100 distinct items'
+      using errcode = '22023';
+  end if;
+
+  if coalesce(pg_catalog.array_length(v_distinct_ids, 1), 0) = 0 then
+    return pg_catalog.jsonb_build_object(
+      'business_date', v_today,
+      'timezone', v_timezone,
+      'items', '[]'::jsonb,
+      'unavailable_item_ids', '[]'::jsonb
+    );
+  end if;
+
+  with matched as (
+    select
+      i.id,
+      i.company_id,
+      i.origin_acquisition_id,
+      i.sku,
+      i.category,
+      i.title,
+      i.brand,
+      i.model,
+      i.serial_number,
+      i.condition,
+      i.operational_status,
+      i.entry_date,
+      i.currency_code,
+      i.allocated_cost_cents,
+      i.listed_price_cents,
+      i.notes,
+      i.recorded_by_source,
+      i.created_by,
+      i.recorded_at,
+      i.updated_at,
+      i.version,
+      a.title as origin_title,
+      a.acquisition_type as origin_type,
+      a.competence_date as origin_competence_date,
+      a.contracted_amount_cents as origin_contracted_amount_cents,
+      case
+        when i.allocated_cost_cents is not null then 'declared'
+        when a.id is not null and a.contracted_amount_cents is null then 'unknown'
+        when a.id is not null and a.cost_allocated_at is null then 'pending'
+        else 'unknown'
+      end as cost_state,
+      coalesce(dc.direct_cost_cents, 0)::bigint as direct_cost_cents,
+      coalesce(dc.direct_cost_entry_count, 0)::integer as direct_cost_entry_count,
+      case
+        when i.allocated_cost_cents is null then null::bigint
+        else (i.allocated_cost_cents + coalesce(dc.direct_cost_cents, 0))::bigint
+      end as total_cost_cents,
+      true as is_physical,
+      true as is_available,
+      case
+        when i.entry_date is null then 'no_entry_date'
+        when i.entry_date > v_today then 'future_entry_date'
+        else 'known'
+      end as age_state,
+      case
+        when i.entry_date is null or i.entry_date > v_today then null::integer
+        else (v_today - i.entry_date)::integer
+      end as age_days,
+      req.ord as req_ord
+    from pg_catalog.unnest(v_distinct_ids) with ordinality as req(item_id, ord)
+    join public.inventory_items i
+      on i.company_id = p_company_id
+      and i.id = req.item_id
+      and i.operational_status = 'available'
+    left join public.acquisitions a
+      on a.company_id = i.company_id
+      and a.id = i.origin_acquisition_id
+    left join lateral (
+      select
+        coalesce(pg_catalog.sum(ice.amount_cents), 0)::bigint as direct_cost_cents,
+        pg_catalog.count(*)::integer as direct_cost_entry_count
+      from public.item_cost_entries ice
+      where ice.company_id = i.company_id
+        and ice.item_id = i.id
+    ) dc on true
+    where not exists (
+      select 1
+      from public.reservation_items ri
+      where ri.company_id = i.company_id
+        and ri.item_id = i.id
+        and ri.released_at is null
+    )
+  )
+  select
+    coalesce(
+      pg_catalog.jsonb_agg(
+        pg_catalog.jsonb_build_object(
+          'id', m.id,
+          'company_id', m.company_id,
+          'origin_acquisition_id', m.origin_acquisition_id,
+          'sku', m.sku,
+          'category', m.category,
+          'title', m.title,
+          'brand', m.brand,
+          'model', m.model,
+          'serial_number', m.serial_number,
+          'condition', m.condition,
+          'operational_status', m.operational_status,
+          'entry_date', m.entry_date,
+          'currency_code', m.currency_code,
+          'allocated_cost_cents', m.allocated_cost_cents,
+          'listed_price_cents', m.listed_price_cents,
+          'notes', m.notes,
+          'recorded_by_source', m.recorded_by_source,
+          'created_by', m.created_by,
+          'recorded_at', m.recorded_at,
+          'updated_at', m.updated_at,
+          'version', m.version,
+          'origin_title', m.origin_title,
+          'origin_type', m.origin_type,
+          'origin_competence_date', m.origin_competence_date,
+          'origin_contracted_amount_cents', m.origin_contracted_amount_cents,
+          'cost_state', m.cost_state,
+          'direct_cost_cents', m.direct_cost_cents,
+          'direct_cost_entry_count', m.direct_cost_entry_count,
+          'total_cost_cents', m.total_cost_cents,
+          'is_physical', m.is_physical,
+          'is_available', m.is_available,
+          'age_state', m.age_state,
+          'age_days', m.age_days
+        )
+        order by m.req_ord asc
+      ),
+      '[]'::jsonb
+    ),
+    coalesce(pg_catalog.array_agg(m.id), array[]::uuid[])
+  into v_items_json, v_found_ids
+  from matched m;
+
+  select coalesce(
+    pg_catalog.array_agg(req.item_id order by req.ord asc),
+    array[]::uuid[]
+  )
+  into v_unavailable_ids
+  from pg_catalog.unnest(v_distinct_ids) with ordinality as req(item_id, ord)
+  where not (req.item_id = any(v_found_ids));
+
+  return pg_catalog.jsonb_build_object(
+    'business_date', v_today,
+    'timezone', v_timezone,
+    'items', v_items_json,
+    'unavailable_item_ids', coalesce(
+      (select pg_catalog.jsonb_agg(u.item_id order by u.ord) from pg_catalog.unnest(v_unavailable_ids) with ordinality as u(item_id, ord)),
+      '[]'::jsonb
+    )
+  );
+end;
+$$;
+
+revoke all on function public.query_eligible_reservation_items_by_ids(uuid, uuid[])
+  from public, anon, authenticated;
+
+grant execute on function public.query_eligible_reservation_items_by_ids(uuid, uuid[])
+  to authenticated;
+
+-- ---------------------------------------------------------------------------
 -- 14. Evolução aditiva de public.query_company_financial_overview (FIN-01 + NEG-01)
 --     Preserva assinatura exata de 10 parâmetros, inclui entradas/devoluções de
 --     reserva nos totais exatos do caixa e no filtro de origem, sem alterar obrigações.
@@ -3516,7 +3755,7 @@ create or replace function public.get_idempotent_command_result(
 )
 returns table (
   found boolean,
-  status text,
+  command_status text,
   execution_id uuid,
   response_payload jsonb
 )

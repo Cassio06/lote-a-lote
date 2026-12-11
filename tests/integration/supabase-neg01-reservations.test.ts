@@ -600,6 +600,23 @@ describe('NEG-01 · Reservas, sinais, devoluções, retenção, validade, concor
     expect(payExpired.ok).toBe(false)
     if (!payExpired.ok) expect(payExpired.code).toBe('validation')
 
+    // Conflito com revisão aberta atravessando a meia-noite: 'cancel' em reserva vencida é bloqueado (exige 'expire')
+    const staleCancel = await resA.closeReservation({
+      companyId: companyAId,
+      idempotencyKey: `neg01-ret-stale-cancel-${runSuffix}`,
+      reservationId: resRet.data.reservationId,
+      expectedVersion: 1,
+      action: 'cancel',
+      reason: 'Revisão de cancelamento aberta antes da virada do dia',
+      retainedAmountCents: parseMoneyCents(50000),
+      retentionReason: 'Tentativa obsoleta com action cancel',
+    })
+    expect(staleCancel.ok).toBe(false)
+    if (!staleCancel.ok) {
+      expect(staleCancel.code).toBe('validation')
+      expect(staleCancel.message).toMatch(/encerramento de reserva vencida/i)
+    }
+
     // Devolve R$ 200 (sobram R$ 300 a tratar)
     const rfRet = await resA.recordRefund({
       companyId: companyAId,
@@ -933,5 +950,67 @@ describe('NEG-01 · Reservas, sinais, devoluções, retenção, validade, concor
       .eq('company_id', companyAId)
     expect(crossSelect.error).toBeNull()
     expect(crossSelect.data).toEqual([])
+  })
+
+  it('6. Consulta pontual por IDs (getEligibleItemsByIds) alcança unidade antiga além da página 1 e separa indisponível/outra empresa de erro', async () => {
+    const resA = createSupabaseReservationsService(ownerAClient)
+    const resB = createSupabaseReservationsService(ownerBClient)
+
+    // Semeia 28 unidades disponíveis adicionais na Empresa A (ultrapassando a janela padrão de 25)
+    const acqA = createSupabaseAcquisitionsService(ownerAClient)
+    const batchRes = await acqA.createAcquisition({
+      companyId: companyAId,
+      idempotencyKey: `neg01-batch-28-${runSuffix}`,
+      acquisitionType: 'lot',
+      title: `Lote Paginação 28 ${runSuffix}`,
+      competenceDate: today,
+      contractedAmountCents: parseMoneyCents(280000),
+      allocationMode: 'manual',
+      items: Array.from({ length: 28 }, (_, idx) => ({
+        title: `Unidade Paginada #${String(idx + 1).padStart(2, '0')}`,
+        category: 'RAM',
+        condition: 'used' as const,
+        allocated_cost_cents: parseMoneyCents(10000),
+      })),
+    })
+    expect(batchRes.ok).toBe(true)
+    if (!batchRes.ok) throw new Error(batchRes.message)
+
+    const batchIds = batchRes.data.items.map((item) => item.id)
+    await pgAdmin.query(
+      `update public.inventory_items set operational_status = 'available' where company_id = $1 and id = any($2::uuid[])`,
+      [companyAId, batchIds],
+    )
+
+    // Confirma que queryEligibleItems respeita limit explicitamente (ex.: limit = 10)
+    const pageSmall = await resA.queryEligibleItems(companyAId, { page: 0, limit: 10 })
+    expect(pageSmall.ok).toBe(true)
+    if (!pageSmall.ok) throw new Error(pageSmall.message)
+    expect(pageSmall.data.limit).toBe(10)
+    expect(pageSmall.data.items).toHaveLength(10)
+    expect(pageSmall.data.hasMore).toBe(true)
+
+    // A última unidade (fora da página 1) + 1 unidade reservada (item4) + 1 unidade da Empresa BigInt + 1 UUID inexistente
+    const deepEligibleId = batchIds[batchIds.length - 1]!
+    const alreadyReservedId = createdItemIdsA[3]!
+    const missingId = '99999999-9999-4999-8999-999999999999'
+
+    const lookup = await resA.getEligibleItemsByIds(companyAId, [
+      deepEligibleId,
+      alreadyReservedId,
+      bigItemId, // pertence à outra empresa — nunca pode vazar!
+      missingId,
+    ])
+    expect(lookup.ok).toBe(true)
+    if (!lookup.ok) throw new Error(lookup.message)
+    expect(lookup.data.items).toHaveLength(1)
+    expect(lookup.data.items[0]!.item.id).toBe(deepEligibleId)
+    expect(lookup.data.items[0]!.isAvailable).toBe(true)
+    expect(lookup.data.unavailableItemIds).toEqual([alreadyReservedId, bigItemId, missingId])
+
+    // Empresa B tentando consultar IDs da Empresa A recebe forbidden (diferenciado de unavailableItemIds)
+    const blocked = await resB.getEligibleItemsByIds(companyAId, [deepEligibleId])
+    expect(blocked.ok).toBe(false)
+    if (!blocked.ok) expect(blocked.code).toBe('forbidden')
   })
 })

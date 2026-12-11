@@ -200,6 +200,16 @@ describe('NEG-01 · Upgrade aditivo desde FIN-01 preservando caixa, obrigações
           sku: 'LEG-UPG-01',
           entry_date: null,
         })
+
+        // 6. Consulta pontual por IDs ignora item já reservado e devolve em unavailable_item_ids
+        const byIdsRes = await upgradeConn.query<{
+          data: { items: unknown[]; unavailable_item_ids: string[] }
+        }>(`select public.query_eligible_reservation_items_by_ids($1::uuid, array[$2::uuid]) as data`, [
+          companyId,
+          itemId,
+        ])
+        expect(byIdsRes.rows[0]!.data.items).toHaveLength(0)
+        expect(byIdsRes.rows[0]!.data.unavailable_item_ids).toEqual([itemId])
       } finally {
         await upgradeConn.end().catch(() => undefined)
       }

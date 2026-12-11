@@ -182,15 +182,101 @@ describe('NEG-01 · Serviço Supabase de reservas (BigInt bruto, legado sem data
 
     const client = createMockSupabaseClient(async () => ({ data: null, error: null }))
     const service = createSupabaseReservationsService(client, mockInventory)
-    const res = await service.queryEligibleItems('comp-1', { search: 'RTX', page: 0, limit: 25 })
+    const res = await service.queryEligibleItems('comp-1', { search: 'RTX', page: 0, limit: 15 })
 
     expect(queryInventorySpy).toHaveBeenCalledWith(
       'comp-1',
       expect.objectContaining({ status: 'available', search: 'RTX', page: 0 }),
+      15,
     )
     expect(res.ok).toBe(true)
     if (!res.ok) return
     expect(res.data.totalCount).toBe(42)
     expect(res.data.hasMore).toBe(true)
+  })
+
+  it('consulta unidades elegíveis pontualmente por IDs diferenciando indisponível/ausente de erro operacional', async () => {
+    const rpcSpy = vi.fn(async () => ({
+      error: null,
+      data: {
+        business_date: '2026-12-11',
+        timezone: 'America/Sao_Paulo',
+        items: [
+          {
+            id: '11111111-1111-4111-8111-111111111111',
+            company_id: 'comp-1',
+            origin_acquisition_id: 'acq-1',
+            sku: 'GPU-0030',
+            category: 'GPU',
+            title: 'RTX 3080 Antiga Fora da Pagina 1',
+            brand: 'MSI',
+            model: 'RTX 3080',
+            serial_number: null,
+            condition: 'used',
+            operational_status: 'available',
+            entry_date: '2025-05-01',
+            currency_code: 'BRL',
+            allocated_cost_cents: 120000,
+            listed_price_cents: 180000,
+            notes: null,
+            recorded_by_source: 'user',
+            created_by: 'user-1',
+            recorded_at: '2025-05-01T10:00:00Z',
+            updated_at: '2025-05-01T10:00:00Z',
+            version: 4,
+            origin_title: 'Lote Antigo',
+            origin_type: 'lot',
+            origin_competence_date: '2025-05-01',
+            origin_contracted_amount_cents: 120000,
+            cost_state: 'declared',
+            direct_cost_cents: 5000,
+            direct_cost_entry_count: 1,
+            total_cost_cents: 125000,
+            is_physical: true,
+            is_available: true,
+            age_state: 'known',
+            age_days: 589,
+          },
+        ],
+        unavailable_item_ids: ['22222222-2222-4222-8222-222222222222'],
+      },
+    }))
+
+    const client = createMockSupabaseClient(rpcSpy)
+    const service = createSupabaseReservationsService(client)
+    const res = await service.getEligibleItemsByIds('comp-1', [
+      '11111111-1111-4111-8111-111111111111',
+      '22222222-2222-4222-8222-222222222222',
+      'id-invalido-nao-uuid',
+    ])
+
+    expect(rpcSpy).toHaveBeenCalledWith('query_eligible_reservation_items_by_ids', {
+      p_company_id: 'comp-1',
+      p_item_ids: [
+        '11111111-1111-4111-8111-111111111111',
+        '22222222-2222-4222-8222-222222222222',
+      ],
+    })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.data.items).toHaveLength(1)
+    expect(res.data.items[0]!.item.id).toBe('11111111-1111-4111-8111-111111111111')
+    expect(res.data.items[0]!.item.version).toBe(4)
+    expect(res.data.unavailableItemIds).toEqual([
+      '22222222-2222-4222-8222-222222222222',
+      'id-invalido-nao-uuid',
+    ])
+
+    // Erro real de autorização retorna ok: false (nunca confundido com lista vazia)
+    const forbiddenClient = createMockSupabaseClient(async () => ({
+      data: null,
+      error: { code: '42501', message: 'active company membership required' },
+    }))
+    const forbiddenService = createSupabaseReservationsService(forbiddenClient)
+    const blocked = await forbiddenService.getEligibleItemsByIds('comp-1', [
+      '11111111-1111-4111-8111-111111111111',
+    ])
+    expect(blocked.ok).toBe(false)
+    if (!blocked.ok) expect(blocked.code).toBe('forbidden')
   })
 })

@@ -20,7 +20,11 @@ import {
   type ReservationStatus,
 } from '../domain/reservations'
 import { DEFAULT_INVENTORY_QUERY } from '../domain/inventory'
-import { createSupabaseInventoryService } from '../inventory/supabaseInventoryService'
+import {
+  createSupabaseInventoryService,
+  normalizeInventoryListItem,
+  type RawQueryInventoryRow,
+} from '../inventory/supabaseInventoryService'
 import type { InventoryErrorCode, InventoryService } from '../inventory/types'
 import type {
   AbandonedReservationCommand,
@@ -28,6 +32,7 @@ import type {
   CloseReservationResult,
   CreateReservationInput,
   CreateReservationResult,
+  EligibleReservationItemsByIdsResult,
   EligibleReservationItemsPage,
   EligibleReservationItemsQuery,
   LegacyReservedItemSummary,
@@ -66,7 +71,7 @@ interface RpcCommandRow {
 
 interface RpcReconcileRow {
   readonly found: boolean
-  readonly status: 'in_progress' | 'not_found' | 'abandoned' | 'completed'
+  readonly command_status: 'in_progress' | 'not_found' | 'abandoned' | 'completed'
   readonly execution_id: string | null
   readonly response_payload: Record<string, unknown> | null
 }
@@ -197,6 +202,14 @@ function mapSupabaseReservationError(
         code: 'validation',
         message:
           'A reserva ainda está dentro do prazo de validade (o dia informado é inclusivo no fuso da empresa). Use cancelar se quiser encerrar antes do vencimento.',
+      }
+    }
+    if (lower.includes('use expire action')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message:
+          'Esta reserva já passou da data de validade no fuso da empresa. Atualize os dados e use o encerramento de reserva vencida.',
       }
     }
     if (lower.includes('expired reservation')) {
@@ -777,13 +790,17 @@ export function createSupabaseReservationsService(
       query?: EligibleReservationItemsQuery,
     ): Promise<ReservationResult<EligibleReservationItemsPage>> {
       const page = Math.max(0, query?.page ?? 0)
-      const res = await inventoryService.queryInventory(companyId, {
-        ...DEFAULT_INVENTORY_QUERY,
-        status: 'available',
-        search: query?.search?.trim() ?? '',
-        sort: 'sku_asc',
-        page,
-      })
+      const res = await inventoryService.queryInventory(
+        companyId,
+        {
+          ...DEFAULT_INVENTORY_QUERY,
+          status: 'available',
+          search: query?.search?.trim() ?? '',
+          sort: 'sku_asc',
+          page,
+        },
+        query?.limit,
+      )
 
       if (!res.ok) {
         return {
@@ -805,6 +822,71 @@ export function createSupabaseReservationsService(
           offset: data.offset,
           hasMore: data.offset + data.items.length < data.filtered.total,
         },
+      }
+    },
+
+    async getEligibleItemsByIds(
+      companyId: string,
+      itemIds: readonly string[],
+    ): Promise<ReservationResult<EligibleReservationItemsByIdsResult>> {
+      const uuidPattern =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+      const uniqueIds: string[] = []
+      const seen = new Set<string>()
+      for (const rawId of itemIds) {
+        const trimmed = rawId.trim()
+        if (trimmed && !seen.has(trimmed)) {
+          seen.add(trimmed)
+          uniqueIds.push(trimmed)
+        }
+      }
+
+      const validUuidIds = uniqueIds.filter((id) => uuidPattern.test(id))
+      const invalidIds = uniqueIds.filter((id) => !uuidPattern.test(id))
+
+      try {
+        const { data, error } = await client.rpc('query_eligible_reservation_items_by_ids', {
+          p_company_id: companyId,
+          p_item_ids: validUuidIds,
+        })
+
+        if (error) {
+          return mapSupabaseReservationError(
+            error,
+            'Não foi possível consultar as unidades selecionadas para reserva.',
+          )
+        }
+
+        const raw = data as Record<string, unknown> | null
+        if (!raw || typeof raw !== 'object') {
+          return {
+            ok: false,
+            code: 'unknown',
+            message: 'Resposta inesperada ao consultar unidades selecionadas.',
+          }
+        }
+
+        const rawItems = Array.isArray(raw.items) ? raw.items : []
+        const rawUnavailable = Array.isArray(raw.unavailable_item_ids)
+          ? raw.unavailable_item_ids.map((id) => String(id))
+          : []
+
+        return {
+          ok: true,
+          data: {
+            businessDate: String(raw.business_date),
+            timezone: String(raw.timezone),
+            items: rawItems.map((entry) =>
+              normalizeInventoryListItem(entry as RawQueryInventoryRow),
+            ),
+            unavailableItemIds: [...rawUnavailable, ...invalidIds],
+          },
+        }
+      } catch (err) {
+        return mapSupabaseReservationError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível consultar as unidades selecionadas para reserva.',
+        )
       }
     },
 
@@ -1065,13 +1147,13 @@ export function createSupabaseReservationsService(
           return { ok: true, data: { status: 'not_found' } }
         }
 
-        if (row.status === 'in_progress') {
+        if (row.command_status === 'in_progress') {
           return { ok: true, data: { status: 'in_progress' } }
         }
-        if (row.status === 'abandoned') {
+        if (row.command_status === 'abandoned') {
           return { ok: true, data: { status: 'abandoned' } }
         }
-        if (row.status === 'completed' && row.execution_id && row.response_payload) {
+        if (row.command_status === 'completed' && row.execution_id && row.response_payload) {
           return {
             ok: true,
             data: parseReconciledPayload(commandType, row.execution_id, row.response_payload),

@@ -54,7 +54,7 @@ interface RawOriginOptionRow {
   readonly competence_date: string
 }
 
-interface RawQueryInventoryRow
+export interface RawQueryInventoryRow
   extends Omit<InventoryItemRecord, 'allocated_cost_cents' | 'listed_price_cents'> {
   readonly allocated_cost_cents: number | string | null
   readonly direct_cost_cents?: number | string | null
@@ -156,7 +156,7 @@ function normalizeTotals(raw: RawTotals | undefined): InventoryTotals {
   }
 }
 
-function normalizeListItem(row: RawQueryInventoryRow): InventoryListItem {
+export function normalizeInventoryListItem(row: RawQueryInventoryRow): InventoryListItem {
   const item: InventoryItemRecord = {
     id: row.id,
     company_id: row.company_id,
@@ -539,10 +539,15 @@ export function createSupabaseInventoryService(
     async queryInventory(
       companyId: string,
       query: InventoryQuery,
+      limitOverride?: number,
     ): Promise<InventoryResult<InventoryPage>> {
       try {
+        const requestLimit =
+          limitOverride !== undefined
+            ? Math.min(Math.max(1, Math.trunc(limitOverride)), MAX_INVENTORY_PAGE_SIZE)
+            : effectivePageSize
         const page = Math.max(0, Math.trunc(query.page))
-        const offset = page * effectivePageSize
+        const offset = page * requestLimit
         const originAcquisitionId =
           query.origin !== 'all' && query.origin !== 'none' ? query.origin : null
         const originMissing = query.origin === 'none'
@@ -562,7 +567,7 @@ export function createSupabaseInventoryService(
           p_price_max_cents: query.priceMode === 'range' ? query.priceMaxCents : null,
           p_sort: query.sort,
           p_item_id: null,
-          p_limit: effectivePageSize,
+          p_limit: requestLimit,
           p_offset: offset,
         })
 
@@ -584,8 +589,10 @@ export function createSupabaseInventoryService(
 
         const filtered = normalizeTotals(payload.filtered)
         const company = normalizeTotals(payload.company)
-        const items = Array.isArray(payload.items) ? payload.items.map(normalizeListItem) : []
-        const pageCount = filtered.total > 0 ? Math.ceil(filtered.total / effectivePageSize) : 0
+        const items = Array.isArray(payload.items)
+          ? payload.items.map(normalizeInventoryListItem)
+          : []
+        const pageCount = filtered.total > 0 ? Math.ceil(filtered.total / requestLimit) : 0
 
         return {
           ok: true,
@@ -595,7 +602,7 @@ export function createSupabaseInventoryService(
             company,
             businessDate: String(payload.business_date),
             timezone: String(payload.timezone),
-            limit: effectivePageSize,
+            limit: requestLimit,
             offset,
             page,
             pageCount,
@@ -696,7 +703,7 @@ export function createSupabaseInventoryService(
           return costEntriesRes
         }
 
-        const row = normalizeListItem(rawRow)
+        const row = normalizeInventoryListItem(rawRow)
         let origin: AcquisitionRecord | null = null
 
         if (row.item.origin_acquisition_id) {

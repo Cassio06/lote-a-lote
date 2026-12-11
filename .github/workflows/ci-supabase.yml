@@ -150,7 +150,8 @@ jobs:
                     'record_reservation_refund',
                     'close_reservation',
                     'query_company_reservations',
-                    'get_reservation_detail'
+                    'get_reservation_detail',
+                    'query_eligible_reservation_items_by_ids'
                   )
                 )
               )

@@ -232,7 +232,11 @@ export type TechnicalEventAbandonment =
   | { readonly outcome: 'completed'; readonly result: RecordTechnicalEventResult }
 
 export interface InventoryService {
-  queryInventory(companyId: string, query: InventoryQuery): Promise<InventoryResult<InventoryPage>>
+  queryInventory(
+    companyId: string,
+    query: InventoryQuery,
+    limit?: number,
+  ): Promise<InventoryResult<InventoryPage>>
   listOriginOptions(companyId: string): Promise<InventoryResult<readonly InventoryOriginOption[]>>
   getItemDetail(companyId: string, itemId: string): Promise<InventoryResult<InventoryItemDetail>>
   changeListedPrice(input: ChangeListedPriceInput): Promise<InventoryResult<ChangeListedPriceResult>>
