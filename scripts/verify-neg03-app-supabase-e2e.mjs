@@ -560,6 +560,7 @@ async function main() {
     await cdp.send('Runtime.enable')
     await cdp.send('Log.enable')
     await cdp.send('Network.enable')
+    await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true })
 
     // === 1. Mobile 320px: login e verificação da navegação inferior (6 botões em 1 linha) ===
     await cdp.send('Emulation.setDeviceMetricsOverride', {
