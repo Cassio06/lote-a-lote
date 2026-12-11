@@ -8,7 +8,7 @@ Atualizado em 11/12/2026. A próxima entrega em trabalho é NEG-01, reservas e s
 | UX-01 | Protótipo das jornadas aprovado tecnicamente em `79e8ed5`. Validação física continua pendente. |
 | EST-01 a EST-03 | Aquisições e alocação (`263371e`), consulta e preços (`7df583b`), inspeção, avarias e custo direto (`0fe6675`) aprovados tecnicamente. Parecer EST-03 publicado em `1641728`. |
 | FIN-01 | Aprovada tecnicamente em `origin/feat/fin-01` (`5bb28f5`), CI `48823240266`. Os dois achados do parecer foram corrigidos e reexecutados no App com Supabase real. Aceite físico pendente. |
-| NEG-01 | Backend publicado em `origin/feat/neg-01` (`6946e4c`), com CI em execução ao registrar o quadro. Claude Sonnet 5.5 High publicou o frontend em `origin/feat/neg-01-frontend` (`c21bb90`), com 22 testes focados reexecutados pelo Codex. Integração e aceite pendentes. [Prompts dos leads](tarefas/NEG-01-PROMPTS.md). |
+| NEG-01 | Backend publicado em `origin/feat/neg-01` (`f5eab84`), CI `48832781450` verde. Claude Sonnet 5.5 High está adaptando a UI de `c21bb90` ao contrato confirmado. Integração e aceite pendentes. [Prompts dos leads](tarefas/NEG-01-PROMPTS.md). |
 | MIG-01 | Implementação parcial local em `feat/mig-01`, em `C:/Users/cassi/orca/workspaces/hardware-manager/mig-01`. Base inicial `577442a`. Preservar o avanço e retomar após preparar o contrato do parser e confirmar a ordem de integração. |
 
 ## Quadro de trabalho
@@ -20,7 +20,7 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 | Fila | NEG-02 · Venda e conversão de reserva | Codex detalha a jornada após o aceite técnico de NEG-01. Trocas e estornos seguem as dependências do backlog. |
 | Fila · pausada | MIG-01 · Preparação de planilhas | A implementação parcial está preservada. Antigravity e Claude retomam após coordenação de dependências e disponibilidade. |
 | Pronto | — | A próxima tarefa ainda depende da entrega de reservas. |
-| Em execução | NEG-01 · Reservas, sinais e devoluções | Backend publicado em `6946e4c`, com CI em execução ao registrar o quadro. Interface publicada em `c21bb90`. Após validar o contrato atualizado, Claude adapta a seleção direta e Antigravity integra no App. |
+| Em execução | NEG-01 · Reservas, sinais e devoluções | Contrato de backend `f5eab84` verificado. Claude adapta a seleção direta de itens e os estados da tela. Antigravity integra após a entrega da UI ajustada. |
 | Integração e revisão | — | Codex revisa o SHA integrado da NEG-01 após o App testar reserva, sinal e devolução com Supabase. |
 | Aceite de Cássio | FIN-01 · Financeiro de compras | Tecnicamente aprovada em `5bb28f5`. Validação física pendente no PC, notebook e Galaxy S25 Ultra. |
 | Concluído | F0-01 · Repositório privado e documentação inicial | Concluído na `main`, SHA `273344c`. |
