@@ -48,6 +48,14 @@ As primeiras tentativas de CI falharam na preparação das variáveis e, depois,
 
 A validação de autenticação real ocorreu no runner Linux, em ambiente descartável e com contas fictícias. A recuperação PKCE exige abrir o link no mesmo navegador em que foi pedida. O teste físico no S25 Ultra e no notebook fica para o aceite do MVP. A integração à `main` depende da autorização de Cássio.
 
+### Complemento local após a ativação de SVM · 11/12/2026
+
+O Windows reconheceu a virtualização ativa. Docker Engine 29.10.1 respondeu no contexto local `desktop-linux` com WSL 2, e o Supabase CLI 3.6.0 iniciou PostgreSQL, Auth, API e Mailpit no PC de Cássio.
+
+- No SHA `422759ce891ab07098e06318ebe72016f6c510dc`, `npm run test:integration` passou novamente com 4 de 4 testes contra o Supabase local. A suíte cobre login, troca de senha, cadastro público fechado e isolamento entre as empresas fictícias.
+- No navegador, o formulário com Supabase configurado abriu, rejeitou credenciais inválidas e manteve a área protegida fechada. Em largura de 390 px, a tela coube na viewport. O login com senha válida foi conferido pela suíte de integração.
+- Após a rodada, o Supabase foi encerrado com preservação dos volumes locais e a prévia temporária foi fechada. O código e o parecer técnico da FND-02 permanecem vinculados ao SHA testado.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
