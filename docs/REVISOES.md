@@ -250,6 +250,10 @@ O Codex conferiu `ff1f19e` em `origin/feat/mig-02`, comparou com a base `4fe471c
 
 Correção antes de liberar o contrato para UI e backend. O hash de idempotência precisa vincular os dados originais e de auditoria que afetam validação e recibo, além de distinguir o conteúdo do pedido do contexto exibido durante a revisão. O recibo deve unir cada resultado à identidade da linha, inclusive se o pedido mudar de ordem. Planilhas diferentes selecionadas juntas também precisam passar pela detecção de similaridade. O Antigravity recebeu os três casos e os cenários de regressão.
 
+### Reavaliação do contrato
+
+No SHA `c62cfb0ba3ab0900dd46e246aee8a9d52535a24b`, o Codex conferiu o diff e o remoto e reexecutou 39 testes focados. O corretivo vincula versões aos dados auditados e ao contexto apresentado, cruza resultados com a identidade da linha e trata similaridade em seleção conjunta de arquivos. Contrato liberado para implementação paralela. O [CI 48898545585](https://github.com/Cassio06/hardware-manager/actions/runs/48898545585) passou nas verificações de código e integração e falhou no clique de Estoque no E2E de Vendas. A reexecução foi acionada. O aceite de MIG-02 exige o App integrado e testes reais das operações de confirmação.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |

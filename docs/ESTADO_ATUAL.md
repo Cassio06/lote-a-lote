@@ -15,11 +15,11 @@ Atualizado em 11/12/2026. A frente de trabalho é MIG-02, sobre a MIG-01 aprovad
 
 ## Quadro de trabalho
 
-Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO_ENTREGAS.md). O objetivo do ciclo atual é validar o contrato de revisão e confirmação de histórico.
+Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO_ENTREGAS.md). O objetivo do ciclo atual é implementar e testar a confirmação de histórico.
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em execução | MIG-02 · Contrato de confirmação | Antigravity prepara o contrato em `feat/mig-02` sobre `4fe471c`. Codex revisa antes da implementação de confirmação e da interface. [Preparação](tarefas/MIG-02-PREPARACAO.md). |
+| Em execução | MIG-02 · Confirmação de histórico | Contrato corrigido em `c62cfb0`. Antigravity implementa persistência e serviço em `feat/mig-02`. Claude implementa a interface no checkout `mig-02-frontend`. Codex revisa após integração. [Preparação](tarefas/MIG-02-PREPARACAO.md). |
 | Aceite de Cássio | MIG-01 · Preparação de planilhas | Aceite técnico em `4fe471c`. Validação física pendente. A efetivação do histórico e o ensaio privado seguem MIG-02/03/05. |
 | Aceite de Cássio | NEG-03 · Trocas e base visual | Aceite técnico em `90f16bd`. A base grafite/índigo `9a95f6d` foi incorporada via `91297e2` e revalidada no App. Validação física e integração estável pendentes. |
 | Aceite de Cássio | NEG-02 · Venda e conversão de reserva | Aceite técnico em `bd43660`. Validação física e integração estável pendentes. |
