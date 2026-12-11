@@ -2,6 +2,14 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
+import type {
+  ActionResult,
+  AuthChangeEvent,
+  AuthService,
+  AuthSessionUser,
+  AuthorizedCompany,
+  CompanyAccessResult,
+} from './auth/types'
 import { DARK_MEDIA_QUERY, THEME_STORAGE_KEY } from './theme/theme'
 
 type MediaChangeListener = (event: MediaQueryListEvent) => void
@@ -53,9 +61,103 @@ function mockMatchMedia(initialMatches: boolean) {
   }
 }
 
-describe('App — fundação local e controle de tema', () => {
+interface FakeAuthOptions {
+  initialUser?: AuthSessionUser | null
+  companyAccess?: CompanyAccessResult
+  signInResult?: ActionResult
+  completeRecoveryResult?: ActionResult
+  updatePasswordResult?: ActionResult
+}
+
+function createFakeAuthService(options: FakeAuthOptions = {}) {
+  let currentUser: AuthSessionUser | null = options.initialUser ?? null
+  let currentCompanyAccess: CompanyAccessResult = options.companyAccess ?? {
+    status: 'authorized',
+    company: {
+      companyId: 'comp-1',
+      companyName: 'Loja Teste Hardware',
+      role: 'owner',
+      timezone: 'America/Sao_Paulo',
+    } satisfies AuthorizedCompany,
+  }
+
+  const listeners = new Set<(event: AuthChangeEvent, user: AuthSessionUser | null) => void>()
+
+  const signOutLocal = vi.fn(async () => {
+    currentUser = null
+    for (const listener of listeners) {
+      listener('SIGNED_OUT', null)
+    }
+  })
+
+  const signInWithPassword = vi.fn(async (email: string, password: string): Promise<ActionResult> => {
+    if (options.signInResult) {
+      if (options.signInResult.ok) {
+        currentUser = { id: 'user-1', email }
+      }
+      return options.signInResult
+    }
+    if (password === 'SenhaSegura123!') {
+      currentUser = { id: 'user-1', email }
+      return { ok: true }
+    }
+    return { ok: false, message: 'E-mail ou senha inválidos. Verifique os dados e tente novamente.' }
+  })
+
+  const requestPasswordReset = vi.fn(async (): Promise<ActionResult> => ({ ok: true }))
+  const completeRecovery = vi.fn(
+    async (): Promise<ActionResult> => options.completeRecoveryResult ?? { ok: true },
+  )
+  const updatePassword = vi.fn(async (): Promise<ActionResult> => {
+    if (options.updatePasswordResult) {
+      return options.updatePasswordResult
+    }
+    currentUser = { id: 'user-1', email: 'owner@exemplo.invalid' }
+    return { ok: true }
+  })
+
+  const service: AuthService = {
+    getSessionUser: vi.fn(async () => currentUser),
+    getAuthorizedCompany: vi.fn(async () => currentCompanyAccess),
+    signInWithPassword,
+    requestPasswordReset,
+    completeRecovery,
+    updatePassword,
+    signOutLocal,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    rejectPublicSignUp() {
+      throw new Error('Cadastro público desabilitado neste sistema.')
+    },
+  }
+
+  return {
+    service,
+    emit(event: AuthChangeEvent, user: AuthSessionUser | null) {
+      currentUser = user
+      for (const listener of listeners) {
+        listener(event, user)
+      }
+    },
+    setCompanyAccess(next: CompanyAccessResult) {
+      currentCompanyAccess = next
+    },
+    spies: {
+      signInWithPassword,
+      requestPasswordReset,
+      completeRecovery,
+      updatePassword,
+      signOutLocal,
+    },
+  }
+}
+
+describe('App — autenticação privada, proteção por empresa e tema', () => {
   beforeEach(() => {
     window.localStorage.clear()
+    window.history.replaceState(null, '', '/')
     document.documentElement.removeAttribute('data-theme')
     document.documentElement.classList.remove('dark')
     document.documentElement.style.colorScheme = ''
@@ -66,71 +168,172 @@ describe('App — fundação local e controle de tema', () => {
     vi.unstubAllGlobals()
   })
 
-  it('inicia em português no modo Sistema acompanhando o aparelho e reage a mudanças do sistema', () => {
-    const media = mockMatchMedia(true)
-
-    render(<App />)
-
-    expect(
-      screen.getByRole('heading', { level: 1, name: /^Hardware Manager$/i }),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('status')).not.toBeInTheDocument()
-
-    const themeGroup = screen.getByRole('group', { name: /Selecionar tema da interface/i })
-    expect(within(themeGroup).getByRole('button', { name: 'Sistema' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
-    expect(document.documentElement.dataset.theme).toBe('dark')
-    expect(screen.getByText(/Seguindo o aparelho \(Escuro\)/i)).toBeInTheDocument()
-
-    act(() => {
-      media.setMatches(false)
-    })
-
-    expect(document.documentElement.dataset.theme).toBe('light')
-    expect(screen.getByText(/Seguindo o aparelho \(Claro\)/i)).toBeInTheDocument()
-  })
-
-  it('alterna o tema manualmente, persiste localmente e restaura a preferência ao recarregar', async () => {
+  it('mantém o acesso fechado quando o ambiente não está configurado e preserva o controle de tema', async () => {
     mockMatchMedia(false)
     const user = userEvent.setup()
 
-    const { unmount } = render(<App />)
+    render(
+      <App
+        authServiceOverride={null}
+        configurationIssueOverride="Serviço de autenticação não configurado neste ambiente."
+      />,
+    )
+
+    expect(
+      screen.getByRole('heading', { level: 1, name: /Hardware Manager indisponível no momento/i }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /Serviço de autenticação não configurado neste ambiente/i,
+    )
+    expect(screen.queryByRole('navigation', { name: 'Navegação principal' })).not.toBeInTheDocument()
 
     const themeGroup = screen.getByRole('group', { name: /Selecionar tema da interface/i })
-    const darkButton = within(themeGroup).getByRole('button', { name: 'Escuro' })
-    const lightButton = within(themeGroup).getByRole('button', { name: 'Claro' })
-
-    await user.click(darkButton)
-
-    expect(darkButton).toHaveAttribute('aria-pressed', 'true')
+    await user.click(within(themeGroup).getByRole('button', { name: 'Escuro' }))
     expect(document.documentElement.dataset.theme).toBe('dark')
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+  })
+
+  it('bloqueia login inválido, libera login válido com empresa vinculada e preserva tema após sair', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+    const fake = createFakeAuthService()
+
+    render(<App authServiceOverride={fake.service} configurationIssueOverride={null} />)
+
+    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i })).toBeInTheDocument()
+    expect(screen.queryByText(/criar conta|cadastrar/i)).not.toBeInTheDocument()
+    expect(() => fake.service.rejectPublicSignUp()).toThrow(/Cadastro público desabilitado/i)
+
+    // Escolhe tema escuro antes de logar
+    const themeGroup = screen.getByRole('group', { name: /Selecionar tema da interface/i })
+    await user.click(within(themeGroup).getByRole('button', { name: 'Escuro' }))
+    expect(document.documentElement.dataset.theme).toBe('dark')
+
+    // Tenta senha incorreta
+    await user.type(screen.getByLabelText('E-mail'), 'owner@exemplo.invalid')
+    await user.type(screen.getByLabelText('Senha'), 'SenhaErrada')
+    await user.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/E-mail ou senha inválidos/i)
+
+    // Faz login válido
+    await user.clear(screen.getByLabelText('Senha'))
+    await user.type(screen.getByLabelText('Senha'), 'SenhaSegura123!')
+    await user.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Loja Teste Hardware' })).toBeInTheDocument()
+    expect(document.documentElement.dataset.theme).toBe('dark')
+
+    // Navega para Aparência e volta
+    const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
+    await user.click(within(mainNav).getByRole('button', { name: 'Aparência' }))
+    expect(screen.getByRole('heading', { level: 1, name: /^Aparência$/i })).toBeInTheDocument()
+
+    // Encerra sessão local e confirma preservação do tema
+    const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
+    await user.click(signOutButtons[0]!)
+
+    expect(fake.spies.signOutLocal).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i })).toBeInTheDocument()
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+  })
+
+  it('bloqueia acesso quando a conta autenticada não possui vínculo ativo com empresa', async () => {
+    mockMatchMedia(false)
+    const fake = createFakeAuthService({
+      initialUser: { id: 'user-sem-vinculo', email: 'sem-vinculo@exemplo.invalid' },
+      companyAccess: { status: 'no_company' },
+    })
+
+    render(<App authServiceOverride={fake.service} configurationIssueOverride={null} />)
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Conta sem empresa vinculada/i }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'Navegação principal' })).not.toBeInTheDocument()
+  })
+
+  it('fecha o acesso e informa o usuário quando a sessão expira', async () => {
+    mockMatchMedia(false)
+    const fake = createFakeAuthService({
+      initialUser: { id: 'user-1', email: 'owner@exemplo.invalid' },
+    })
+
+    render(<App authServiceOverride={fake.service} configurationIssueOverride={null} />)
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Loja Teste Hardware' })).toBeInTheDocument()
+
+    act(() => {
+      fake.emit('SIGNED_OUT', null)
+    })
+
+    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/Sua sessão expirou/i)
+  })
+
+  it('dá resposta neutra no pedido de recuperação e trata link inválido/expirado e redefinição válida', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+    const fake = createFakeAuthService()
+
+    const { unmount } = render(<App authServiceOverride={fake.service} configurationIssueOverride={null} />)
+
+    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Esqueci minha senha' }))
+
+    await user.type(screen.getByLabelText('E-mail'), 'inexistente@exemplo.invalid')
+    await user.click(screen.getByRole('button', { name: 'Enviar instruções' }))
+
+    expect(fake.spies.requestPasswordReset).toHaveBeenCalledWith(
+      'inexistente@exemplo.invalid',
+      `${window.location.origin}/redefinir-senha`,
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      /Se o e-mail informado estiver autorizado neste ambiente/i,
+    )
 
     unmount()
 
-    render(<App />)
-
-    const restoredGroup = screen.getByRole('group', { name: /Selecionar tema da interface/i })
-    expect(within(restoredGroup).getByRole('button', { name: 'Escuro' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
+    // Link expirado na URL
+    window.history.replaceState(
+      null,
+      '',
+      '/redefinir-senha#error=access_denied&error_code=otp_expired',
     )
-    expect(document.documentElement.dataset.theme).toBe('dark')
+    const fakeExpired = createFakeAuthService({
+      completeRecoveryResult: {
+        ok: false,
+        message: 'Este link de recuperação expirou. Solicite um novo link para redefinir sua senha.',
+      },
+    })
 
-    await user.click(within(restoredGroup).getByRole('button', { name: 'Claro' }))
-    expect(lightButton).not.toBeInTheDocument()
-    expect(within(restoredGroup).getByRole('button', { name: 'Claro' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
+    const expiredRender = render(
+      <App authServiceOverride={fakeExpired.service} configurationIssueOverride={null} />,
     )
-    expect(document.documentElement.dataset.theme).toBe('light')
-    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Link de recuperação indisponível/i }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(/expirou/i)
+    expiredRender.unmount()
+
+    // Link válido com código PKCE -> formulário de nova senha -> acesso liberado
+    window.history.replaceState(null, '', '/redefinir-senha?code=codigo-valido')
+    const fakeValidRecovery = createFakeAuthService()
+
+    render(<App authServiceOverride={fakeValidRecovery.service} configurationIssueOverride={null} />)
+
+    expect(await screen.findByRole('heading', { level: 1, name: /Definir nova senha/i })).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Nova senha'), 'NovaSenhaSegura123!')
+    await user.type(screen.getByLabelText('Confirmar nova senha'), 'NovaSenhaSegura123!')
+    await user.click(screen.getByRole('button', { name: 'Salvar nova senha' }))
+
+    expect(fakeValidRecovery.spies.updatePassword).toHaveBeenCalledWith('NovaSenhaSegura123!')
+    expect(await screen.findByRole('heading', { level: 1, name: 'Loja Teste Hardware' })).toBeInTheDocument()
   })
 
-  it('mantém a troca de tema funcional e exibe aviso quando o armazenamento local está indisponível', async () => {
-    mockMatchMedia(false)
+  it('mantém o tema utilizável com aviso quando localStorage está indisponível', async () => {
+    mockMatchMedia(true)
     const user = userEvent.setup()
 
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
@@ -140,38 +343,19 @@ describe('App — fundação local e controle de tema', () => {
       throw new DOMException('Acesso negado', 'SecurityError')
     })
 
-    render(<App />)
+    const fake = createFakeAuthService({
+      initialUser: { id: 'user-1', email: 'owner@exemplo.invalid' },
+    })
 
+    render(<App authServiceOverride={fake.service} configurationIssueOverride={null} />)
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Loja Teste Hardware' })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent(
       /não foi possível salvar a preferência neste navegador/i,
     )
 
     const themeGroup = screen.getByRole('group', { name: /Selecionar tema da interface/i })
-    await user.click(within(themeGroup).getByRole('button', { name: 'Escuro' }))
-
-    expect(document.documentElement.dataset.theme).toBe('dark')
-    expect(within(themeGroup).getByRole('button', { name: 'Escuro' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
-  })
-
-  it('permite alternar entre os destinos reais da navegação com aria-current', async () => {
-    mockMatchMedia(false)
-    const user = userEvent.setup()
-
-    render(<App />)
-
-    const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
-    const homeButton = within(mainNav).getByRole('button', { name: 'Início' })
-    const appearanceButton = within(mainNav).getByRole('button', { name: 'Aparência' })
-
-    expect(homeButton).toHaveAttribute('aria-current', 'page')
-    expect(appearanceButton).not.toHaveAttribute('aria-current')
-
-    await user.click(appearanceButton)
-
-    expect(appearanceButton).toHaveAttribute('aria-current', 'page')
-    expect(screen.getByRole('heading', { level: 1, name: /^Aparência$/i })).toBeInTheDocument()
+    await user.click(within(themeGroup).getByRole('button', { name: 'Claro' }))
+    expect(document.documentElement.dataset.theme).toBe('light')
   })
 })

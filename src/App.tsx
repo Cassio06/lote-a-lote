@@ -1,21 +1,63 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { getAppConfig } from './app/config'
 import { NAV_ITEMS, type NavSectionId } from './app/navigation'
-import { BrandChipIcon, HomeIcon, SlidersIcon } from './components/Icons'
+import { createSupabaseAuthService } from './auth/supabaseAuthService'
+import type { AuthService } from './auth/types'
+import { useAuth } from './auth/useAuth'
+import { AuthScreen } from './components/AuthScreen'
+import { BrandChipIcon, HomeIcon, LogOutIcon, SlidersIcon } from './components/Icons'
 import { ThemeSelector } from './components/ThemeSelector'
 import { formatPreferenceLabel, formatResolvedThemeLabel } from './theme/theme'
 import { useTheme } from './theme/useTheme'
+
+export interface AppProps {
+  readonly authServiceOverride?: AuthService | null
+  readonly configurationIssueOverride?: string | null
+}
 
 function renderNavIcon(id: NavSectionId) {
   const iconClass = 'h-5 w-5 shrink-0'
   return id === 'inicio' ? <HomeIcon className={iconClass} /> : <SlidersIcon className={iconClass} />
 }
 
-export function App() {
-  const config = getAppConfig()
+export function App({ authServiceOverride, configurationIssueOverride }: AppProps = {}) {
+  const config = useMemo(() => getAppConfig(), [])
+  const authService = useMemo(() => {
+    if (authServiceOverride !== undefined) {
+      return authServiceOverride
+    }
+    if (!config.supabase) {
+      return null
+    }
+    return createSupabaseAuthService(config.supabase)
+  }, [authServiceOverride, config.supabase])
+
+  const configurationIssue =
+    configurationIssueOverride !== undefined
+      ? configurationIssueOverride
+      : config.configurationIssue
+
   const theme = useTheme()
+  const auth = useAuth(authService, configurationIssue)
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio')
 
+  if (auth.state.status !== 'authenticated') {
+    return (
+      <AuthScreen
+        appName={config.appName}
+        authState={auth.state}
+        theme={theme}
+        onSignIn={auth.signIn}
+        onRequestPasswordReset={auth.requestPasswordReset}
+        onUpdatePassword={auth.updatePassword}
+        onSignOut={auth.signOut}
+        onRetryAccessCheck={auth.retryAccessCheck}
+        onReturnToLogin={auth.returnToLogin}
+      />
+    )
+  }
+
+  const { company, user } = auth.state
   const activeNavItem = NAV_ITEMS.find((item) => item.id === activeSection) ?? NAV_ITEMS[0]!
 
   return (
@@ -41,7 +83,7 @@ export function App() {
               <p className="truncate text-base font-bold tracking-tight text-[var(--hm-text)]">
                 {config.appName}
               </p>
-              <p className="truncate text-xs text-[var(--hm-text-muted)]">Revenda de hardware</p>
+              <p className="truncate text-xs text-[var(--hm-text-muted)]">{company.companyName}</p>
             </div>
           </div>
 
@@ -67,6 +109,20 @@ export function App() {
               )
             })}
           </nav>
+
+          <div className="border-t border-[var(--hm-border)] p-4">
+            <p className="truncate px-1 text-xs text-[var(--hm-text-muted)]" title={user.email}>
+              {user.email}
+            </p>
+            <button
+              type="button"
+              onClick={() => void auth.signOut()}
+              className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+            >
+              <LogOutIcon className="h-4 w-4 shrink-0" />
+              <span>Sair</span>
+            </button>
+          </div>
         </aside>
 
         {/* Coluna principal */}
@@ -82,7 +138,7 @@ export function App() {
                 </span>
                 <div className="min-w-0">
                   <p className="truncate text-sm font-bold text-[var(--hm-text)] lg:hidden">
-                    {config.appName}
+                    {company.companyName}
                   </p>
                   <p className="hidden text-sm font-semibold text-[var(--hm-text)] lg:block">
                     {activeNavItem.label}
@@ -93,9 +149,19 @@ export function App() {
                 </div>
               </div>
 
-              <span className="hm-surface-subtle inline-flex items-center rounded-full px-3 py-1 text-xs font-medium text-[var(--hm-text-secondary)]">
-                Tema: {formatResolvedThemeLabel(theme.resolvedTheme)}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="hm-surface-subtle hidden items-center rounded-full px-3 py-1 text-xs font-medium text-[var(--hm-text-secondary)] sm:inline-flex">
+                  Tema: {formatResolvedThemeLabel(theme.resolvedTheme)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void auth.signOut()}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] lg:hidden cursor-pointer"
+                >
+                  <LogOutIcon className="h-4 w-4 shrink-0" />
+                  <span>Sair</span>
+                </button>
+              </div>
             </div>
           </header>
 
@@ -116,12 +182,12 @@ export function App() {
                         id="titulo-inicio"
                         className="text-2xl font-bold tracking-tight text-[var(--hm-text)] sm:text-3xl"
                       >
-                        {config.appName}
+                        {company.companyName}
                       </h1>
 
                       <p className="max-w-xl text-sm leading-relaxed text-[var(--hm-text-secondary)] sm:text-base">
-                        Sistema de gestão para revenda de hardware. O ambiente inicial está pronto
-                        para uso local, ainda sem conta conectada e sem registros cadastrados.
+                        Sessão autenticada para <strong>{user.email}</strong>. Ainda não há
+                        registros cadastrados nesta empresa.
                       </p>
 
                       <div className="pt-1">
@@ -158,8 +224,8 @@ export function App() {
                     Nenhum dado cadastrado ainda
                   </h2>
                   <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-                    Compras, estoque, vendas, trocas e indicadores financeiros aparecerão aqui assim
-                    que a conta privada e o armazenamento de dados forem habilitados.
+                    Compras, estoque, vendas, trocas e indicadores financeiros desta empresa
+                    aparecerão aqui nas próximas etapas.
                   </p>
                 </section>
               </div>
