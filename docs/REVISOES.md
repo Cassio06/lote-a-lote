@@ -82,6 +82,17 @@ A validação por Cássio no Galaxy S25 Ultra e no notebook ainda está pendente
 
 **Retorno.** Corrigir os quatro pontos em uma rodada na mesma branch, com evidência específica dos cenários reproduzidos. EST-02 aguarda a revisão da EST-01.
 
+### Reavaliação da EST-01 após correções
+
+**Parecer. Mudanças exigidas na reconciliação de confirmações.** Base `82341cc796c2dffbd0f73d354541b9b1d42fe0b2`. SHA revisado `bd763909b5f0048692a59be49553e8d968538652`, publicado em `origin/feat/est-01`.
+
+1. **P1 · A ausência momentânea de um resultado libera a edição antes de a transação terminar.** No Chromium e Supabase efêmero, a confirmação original chegou ao banco e ficou aguardando a liberação do contador da empresa. Simulei perda de resposta no navegador. Ao clicar em **Verificar se já foi gravada**, a tela declarou que a operação não foi gravada, liberou a edição e apagou o marcador. A transação original concluiu em seguida e a confirmação depois da edição criou uma segunda compra. Uma consulta sem recibo indica resultado ainda incerto enquanto houver possibilidade de a tentativa original chegar ou concluir. Preserve a trava após recarga, saída da tela e consulta manual. Permita recuperar o recibo, repetir exatamente a mesma confirmação ou liberar o formulário após uma rejeição terminal ou encerramento da tentativa anterior garantido pelo servidor. Cubra a consulta durante a execução e antes de uma entrega atrasada. Aplique o mesmo contrato à conclusão de alocação. [Consulta do recibo](../supabase/migrations/20261211000500_est01_review_hardening.sql#L124) · [Liberação no formulário](../src/components/acquisitions/AcquisitionCreateWizard.tsx#L536)
+2. **P1 · A recuperação automática repete consultas em sequência quando a rede falha.** Ao recarregar com uma compra pendente, abortei cinco consultas consecutivas de reconciliação no Chromium. A aplicação enviou seis consultas sem interação e só parou na resposta bem-sucedida. O efeito depende do objeto `auth` recriado a cada renderização e o erro altera a chave da tela. Estabilize as dependências e mantenha o aviso de tentativa pendente. Controle retentativas automáticas ou ofereça uma ação manual com a consulta em andamento sinalizada. [Recuperação após recarga](../src/App.tsx#L114)
+
+**Verificações independentes.** Passaram 45/45 testes locais e 18/18 integrações em Supabase efêmero. No Chromium e no banco de revisão, confirmei a recuperação de uma compra já gravada após recarga sem duplicação, a lista e o detalhe com 1.001 unidades e totais completos, o SKU `GPU-10000` após 9.999, e os dois achados acima. O teste local cobriu valores adjacentes na faixa monetária aceita. `git diff --check` passou e a instância efêmera foi encerrada. O [CI desse SHA](https://github.com/Cassio06/hardware-manager/actions/runs/48742368374) passou na segunda tentativa. A primeira falhou por uma rejeição assíncrona no teste FND-03.4, fora do diff da rodada, conforme o log.
+
+**Retorno.** Corrigir o contrato de reconciliação e a repetição automática na mesma branch, preservando as outras correções e o tratamento de rejeição definitiva. EST-02 e o aceite físico continuam pendentes.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
