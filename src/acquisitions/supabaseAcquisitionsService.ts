@@ -469,6 +469,7 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
         )
         .eq('company_id', companyId)
         .eq('origin_acquisition_id', acquisitionId)
+        .is('origin_exchange_id', null)
         .order('recorded_at', { ascending: true })
         .order('id', { ascending: true })
         .range(offset, offset + DETAIL_PAGE_SIZE - 1)

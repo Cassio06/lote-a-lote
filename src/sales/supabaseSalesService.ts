@@ -463,6 +463,7 @@ function parseSaleLineItem(raw: Record<string, unknown>): SaleLineItem {
     operationalStatusAfterSale: raw.operational_status_after_sale as ItemOperationalStatus,
     itemVersionAfterSale: Number(raw.item_version_after_sale),
     originAcquisitionId: (raw.origin_acquisition_id as string | null) ?? null,
+    originExchangeId: (raw.origin_exchange_id as string | null) ?? null,
     originAcquisitionTitle: (raw.origin_acquisition_title as string | null) ?? null,
     originAcquisitionCompetenceDate:
       (raw.origin_acquisition_competence_date as string | null) ?? null,

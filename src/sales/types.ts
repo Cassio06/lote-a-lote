@@ -102,6 +102,7 @@ export interface SaleLineItem {
   readonly itemVersionAfterSale: number
   /** Vínculo à aquisição de origem para apuração de lucro acumulado por lote/PC (CA-50 / BI-01). */
   readonly originAcquisitionId: string | null
+  readonly originExchangeId?: string | null
   readonly originAcquisitionTitle: string | null
   /** Competência da compra de origem, preservada separadamente da competência da entrega. */
   readonly originAcquisitionCompetenceDate: string | null

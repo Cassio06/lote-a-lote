@@ -115,6 +115,8 @@ export interface InventoryItemRecord {
   readonly id: string
   readonly company_id: string
   readonly origin_acquisition_id: string | null
+  readonly origin_exchange_id?: string | null
+  readonly chain_depth?: number
   readonly sku: string
   readonly category: string
   readonly title: string

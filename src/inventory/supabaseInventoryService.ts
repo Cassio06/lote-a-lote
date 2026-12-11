@@ -161,6 +161,10 @@ export function normalizeInventoryListItem(row: RawQueryInventoryRow): Inventory
     id: row.id,
     company_id: row.company_id,
     origin_acquisition_id: row.origin_acquisition_id,
+    ...(row.origin_exchange_id !== undefined
+      ? { origin_exchange_id: row.origin_exchange_id }
+      : {}),
+    ...(row.chain_depth !== undefined ? { chain_depth: Number(row.chain_depth) } : {}),
     sku: row.sku,
     category: row.category,
     title: row.title,

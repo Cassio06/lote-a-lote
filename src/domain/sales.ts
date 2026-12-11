@@ -58,6 +58,8 @@ export type SaleLineCostState = 'known' | 'unknown'
 export type SaleLineCostOrigin =
   | 'acquisition_allocation'
   | 'acquisition_plus_direct_costs'
+  | 'exchange_carried_cost'
+  | 'exchange_carried_plus_direct_costs'
   | 'direct_costs_without_base'
   | 'unknown'
 
@@ -163,6 +165,8 @@ export const SALE_COST_COMPLETENESS_FILTER_LABELS: Record<SaleCostCompletenessFi
 export const SALE_LINE_COST_ORIGIN_LABELS: Record<SaleLineCostOrigin, string> = {
   acquisition_allocation: 'Custo atribuído da aquisição',
   acquisition_plus_direct_costs: 'Custo da aquisição + custos diretos (EST-03)',
+  exchange_carried_cost: 'Custo carregado de troca (NEG-03)',
+  exchange_carried_plus_direct_costs: 'Custo carregado de troca + custos diretos pós-troca (EST-03)',
   direct_costs_without_base: 'Apenas custo direto (custo-base desconhecido)',
   unknown: 'Custo desconhecido',
 }
@@ -359,6 +363,7 @@ export interface SaleLineCostEvaluation {
 export function evaluateSaleLineCost(
   allocatedCostCents: MoneyCents | null,
   directCostCents: MoneyCents,
+  originExchangeId?: string | null,
 ): SaleLineCostEvaluation {
   const direct = parseMoneyCents(directCostCents)
 
@@ -378,9 +383,18 @@ export function evaluateSaleLineCost(
     throw new RangeError('O custo total da unidade na venda excede a faixa inteira segura.')
   }
 
+  const fromExchange = typeof originExchangeId === 'string' && originExchangeId.trim().length > 0
+  const costOrigin: SaleLineCostOrigin = fromExchange
+    ? direct > 0
+      ? 'exchange_carried_plus_direct_costs'
+      : 'exchange_carried_cost'
+    : direct > 0
+      ? 'acquisition_plus_direct_costs'
+      : 'acquisition_allocation'
+
   return {
     costState: 'known',
-    costOrigin: direct > 0 ? 'acquisition_plus_direct_costs' : 'acquisition_allocation',
+    costOrigin,
     allocatedCostCents: allocated,
     directCostCents: direct,
     totalCostCents: parseMoneyCents(Number(totalBig)),
@@ -395,6 +409,7 @@ export interface SalePreviewItemInput {
   readonly sellerFreightAmountCents?: MoneyCents | null
   readonly allocatedCostCents: MoneyCents | null
   readonly directCostCents: MoneyCents
+  readonly originExchangeId?: string | null
 }
 
 export interface SalePreviewLineBreakdown {
@@ -560,7 +575,11 @@ export function computeSaleFinancialBreakdown(input: {
       'Receita líquida da unidade',
     )
 
-    const costEval = evaluateSaleLineCost(item.allocatedCostCents, item.directCostCents)
+    const costEval = evaluateSaleLineCost(
+      item.allocatedCostCents,
+      item.directCostCents,
+      item.originExchangeId,
+    )
     let profitCents: SignedMoneyCents | null = null
     if (costEval.totalCostCents !== null) {
       knownCostItemCount += 1

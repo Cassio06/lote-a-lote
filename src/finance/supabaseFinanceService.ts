@@ -104,6 +104,8 @@ interface RawCashEntryRow {
   readonly origin_sale_id?: string | null
   readonly sale_receipt_id?: string | null
   readonly sale_charge_settlement_id?: string | null
+  readonly origin_exchange_id?: string | null
+  readonly exchange_boot_settlement_id?: string | null
   readonly effective_date: string
   readonly currency_code: CurrencyCode
   readonly amount_cents: number | string
@@ -121,6 +123,7 @@ interface RawCashEntryRow {
   readonly item_title: string | null
   readonly reservation_customer_name?: string | null
   readonly sale_customer_name?: string | null
+  readonly exchange_counterparty_name?: string | null
 }
 
 interface RawUnlinkedDirectCostRow {
@@ -172,6 +175,7 @@ interface RawOverviewPayload {
       readonly sale_receipt?: number | string
       readonly sale_fee_settlement?: number | string
       readonly sale_freight_settlement?: number | string
+      readonly exchange_boot_receipt?: number | string
     }
   }
   readonly obligations_summary: {
@@ -291,6 +295,8 @@ function normalizeCashEntryRow(row: RawCashEntryRow): CashEntrySummary {
     originSaleId: row.origin_sale_id ?? null,
     saleReceiptId: row.sale_receipt_id ?? null,
     saleChargeSettlementId: row.sale_charge_settlement_id ?? null,
+    originExchangeId: row.origin_exchange_id ?? null,
+    exchangeBootSettlementId: row.exchange_boot_settlement_id ?? null,
     effectiveDate: row.effective_date,
     currencyCode: row.currency_code,
     amountCents: parseMoneyCents(row.amount_cents),
@@ -308,6 +314,7 @@ function normalizeCashEntryRow(row: RawCashEntryRow): CashEntrySummary {
     itemTitle: row.item_title,
     reservationCustomerName: row.reservation_customer_name ?? null,
     saleCustomerName: row.sale_customer_name ?? null,
+    exchangeCounterpartyName: row.exchange_counterparty_name ?? null,
   }
 }
 
@@ -677,6 +684,9 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
                 ),
                 sale_freight_settlement: parseAggregateMoneyCents(
                   payload.cash_filtered.by_origin.sale_freight_settlement ?? 0,
+                ),
+                exchange_boot_receipt: parseAggregateMoneyCents(
+                  payload.cash_filtered.by_origin.exchange_boot_receipt ?? 0,
                 ),
               },
             },
