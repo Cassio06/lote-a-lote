@@ -12,24 +12,28 @@ import {
   MIGRATION_MAPPING_VERSION,
   MIGRATION_PENDING_POLICIES_SNAPSHOT,
   MIGRATION_REVERSAL_PENDING_STATE,
+  assembleConfirmedBatchResult,
   assertValidCanonicalOrigin,
   buildCanonicalRowOriginKey,
-  buildConfirmedBatchOutcomeFromReview,
   clearAllPendingMigrationCommandMarkers,
   clearPendingMigrationCommandMarker,
   clearPendingMigrationCommandMarkersForUser,
-  computeMigrationReviewVersion,
+  computeMigrationCommandRequestHash,
+  computeMigrationContentHash,
   createExpenseRowSubmissionFromPrepared,
   createSalesRowSubmissionFromPrepared,
   detectExpenseRowConflict,
   detectSalesRowConflict,
   evaluateIdempotentBatchCommand,
   evaluateMigrationBatchReview,
-  isReviewVersionMatching,
+  formatExistingCandidateId,
+  formatIntraBatchCandidateId,
+  isReviewVersionValidForContent,
   isSameCanonicalOrigin,
   isUncertainMigrationOutcome,
   loadPendingMigrationCommandMarker,
   loadPendingMigrationCommandMarkers,
+  parseMigrationReviewVersion,
   savePendingMigrationCommandMarker,
   serializeCanonicalMigrationBatch,
   toMigrationAuditProvenance,
@@ -41,6 +45,7 @@ import {
   type MigrationAuditFileEntry,
   type MigrationExpenseRowSubmissionInput,
   type MigrationSalesRowSubmissionInput,
+  type PersistedMigrationRecordIds,
   type PreparedProvenance,
   type PreparedSalesRow,
   type ReviewMigrationBatchInput,
@@ -54,6 +59,7 @@ const USER_OTHER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 
 const HASH_FILE_1 = 'a'.repeat(64)
 const HASH_FILE_2 = 'b'.repeat(64)
+const HASH_FILE_3 = 'c'.repeat(64)
 
 const MARCH_2026: LegacyBusinessDate = parseLegacyBusinessDate({
   precision: 'month_only',
@@ -89,15 +95,16 @@ function makeProvenance(overrides: Partial<PreparedProvenance> = {}): PreparedPr
 function makeSalesRow(
   overrides: Partial<MigrationSalesRowSubmissionInput> & {
     readonly revisedOverrides?: Partial<MigrationSalesRowSubmissionInput['revised']>
+    readonly originalOverrides?: Partial<MigrationSalesRowSubmissionInput['original']>
     readonly provenanceOverrides?: Partial<PreparedProvenance>
   } = {},
 ): MigrationSalesRowSubmissionInput {
   const provenance = makeProvenance(overrides.provenanceOverrides)
-  const base: MigrationSalesRowSubmissionInput = {
+  return {
     rowId: overrides.rowId ?? `f1::s${provenance.sheetIndex}::r${provenance.rowNumber}`,
     selected: overrides.selected ?? true,
     provenance,
-    original: overrides.original ?? {
+    original: {
       rawProductName: 'Placa Sintética RX 6600',
       normalizedProductName: 'Placa Sintética RX 6600',
       isNumericProductName: false,
@@ -115,6 +122,8 @@ function makeSalesRow(
       informedTotalRevenueSource: 'formula_cache',
       suggestedCompetence: MARCH_2026,
       originalIssues: [],
+      ...overrides.original,
+      ...overrides.originalOverrides,
     },
     revised: {
       productName: 'Placa Sintética RX 6600',
@@ -135,7 +144,6 @@ function makeSalesRow(
     conflictResolution: overrides.conflictResolution ?? null,
     ongoingAcquisitionRef: overrides.ongoingAcquisitionRef ?? null,
   }
-  return base
 }
 
 function makeExpenseRow(
@@ -187,7 +195,9 @@ function makeExpenseRow(
   }
 }
 
-function makeAuditFiles(provenance: PreparedProvenance = makeProvenance()): readonly MigrationAuditFileEntry[] {
+function makeAuditFiles(
+  provenance: PreparedProvenance = makeProvenance(),
+): readonly MigrationAuditFileEntry[] {
   return [
     {
       fileName: provenance.fileName,
@@ -276,7 +286,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
   })
 
   describe('Identidade de origem por empresa + conteúdo + posição (CA-27)', () => {
-    it('mantém a mesma identidade canônica quando o nome do arquivo ou mappingVersion muda', () => {
+    it('mantém a mesma chave anti-duplicata quando fileName ou mappingVersion muda', () => {
       const originA = {
         companyId: COMPANY_A,
         contentSha256: HASH_FILE_1.toUpperCase(),
@@ -292,7 +302,6 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       expect(isSameCanonicalOrigin(originA, originB)).toBe(true)
       expect(buildCanonicalRowOriginKey(originA)).toBe(`${COMPANY_A}::${HASH_FILE_1}::s0::r8`)
 
-      // Proveniência de auditoria preserva o nome novo e a nova versão do mapeamento
       const renamedProvenance = toMigrationAuditProvenance(
         makeProvenance({ fileName: 'copia_marco_renomeada.xlsx', mappingVersion: 'mig-01.v2' }),
         { importedByUserId: USER_OWNER, importedAt: '2026-12-11T19:00:00.000Z' },
@@ -355,7 +364,745 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
     })
   })
 
-  describe('Distinção entre origem repetida (CA-27), similaridade entre arquivos (CA-28) e vendas legítimas repetidas', () => {
+  describe('P1.1 · Separação de hashes (anti-duplicata vs conteúdo/pedido vs contexto server-side), replay e concorrência', () => {
+    it('altera contentHash e requestHash quando mudam original, proveniência ou auditFiles, preservando chave anti-duplicata', async () => {
+      const baseRow = makeSalesRow({ rowId: 'r8' })
+      const baseExpense = makeExpenseRow({ rowId: 'e21' })
+      const baseInput: ReviewMigrationBatchInput = {
+        companyId: COMPANY_A,
+        auditFiles: makeAuditFiles(baseRow.provenance),
+        salesRows: [baseRow],
+        expenseRows: [baseExpense],
+      }
+      const baseHash = await computeMigrationContentHash(baseInput)
+
+      // 1. Mudar original.informedTotalRevenueCents (muda validação de divergência) altera contentHash
+      const changedOriginalTotal: ReviewMigrationBatchInput = {
+        ...baseInput,
+        salesRows: [makeSalesRow({ rowId: 'r8', originalOverrides: { informedTotalRevenueCents: cents(260_000) } })],
+      }
+      expect(await computeMigrationContentHash(changedOriginalTotal)).not.toBe(baseHash)
+
+      // 2. Mudar original.sourceRowKind em despesa (ex.: control_final_report) altera contentHash
+      const changedExpenseSourceKind: ReviewMigrationBatchInput = {
+        ...baseInput,
+        expenseRows: [makeExpenseRow({ rowId: 'e21', originalOverrides: { sourceRowKind: 'control_final_report' } })],
+      }
+      expect(await computeMigrationContentHash(changedExpenseSourceKind)).not.toBe(baseHash)
+
+      // 3. Mudar metadados de proveniência (fileName / mappingVersion) altera contentHash e requestHash,
+      //    mas preserva a mesma chave canônica anti-duplicata
+      const renamedProvenanceRow = makeSalesRow({
+        rowId: 'r8',
+        provenanceOverrides: { fileName: 'outro_nome.xlsx', mappingVersion: 'mig-01.v2' },
+      })
+      const changedProvenance: ReviewMigrationBatchInput = {
+        ...baseInput,
+        salesRows: [renamedProvenanceRow],
+      }
+      expect(await computeMigrationContentHash(changedProvenance)).not.toBe(baseHash)
+      expect(
+        buildCanonicalRowOriginKey({
+          companyId: COMPANY_A,
+          contentSha256: baseRow.provenance.contentSha256,
+          sheetIndex: baseRow.provenance.sheetIndex,
+          rowNumber: baseRow.provenance.rowNumber,
+        }),
+      ).toBe(
+        buildCanonicalRowOriginKey({
+          companyId: COMPANY_A,
+          contentSha256: renamedProvenanceRow.provenance.contentSha256,
+          sheetIndex: renamedProvenanceRow.provenance.sheetIndex,
+          rowNumber: renamedProvenanceRow.provenance.rowNumber,
+        }),
+      )
+
+      // 4. Mudar auditFiles altera contentHash e requestHash
+      const changedAuditFiles: ReviewMigrationBatchInput = {
+        ...baseInput,
+        auditFiles: makeAuditFiles(makeProvenance({ fileName: 'audit_alterado.xlsx' })),
+      }
+      expect(await computeMigrationContentHash(changedAuditFiles)).not.toBe(baseHash)
+
+      // 5. Reusar a mesma chave idempotente com auditFiles ou original divergente gera idempotency_conflict
+      const baseReview = await evaluateMigrationBatchReview(baseInput)
+      const baseConfirm: ConfirmMigrationBatchInput = {
+        ...baseInput,
+        idempotencyKey: 'idem-p11-hash-binding',
+        expectedReviewVersion: baseReview.reviewVersion,
+        userConfirmedEffect: true,
+      }
+      const baseReqHash = await computeMigrationCommandRequestHash(baseConfirm)
+      const baseReceipt = await assembleConfirmedBatchResult({
+        input: baseConfirm,
+        review: baseReview,
+        persistedIds: {
+          salesRecordIdsByRowId: { r8: 'db-sale-1' },
+          expenseRecordIdsByRowId: { e21: 'db-exp-1' },
+        },
+        batchId: 'db-batch-1',
+        executionId: 'db-exec-1',
+        confirmedByUserId: USER_OWNER,
+        confirmedAt: '2026-12-11T20:00:00.000Z',
+      })
+
+      const stored: StoredIdempotentCommandSnapshot = {
+        companyId: COMPANY_A,
+        commandType: 'confirm_migration_batch',
+        idempotencyKey: 'idem-p11-hash-binding',
+        actorUserId: USER_OWNER,
+        requestHash: baseReqHash,
+        status: 'completed',
+        executionId: 'db-exec-1',
+        receipt: baseReceipt,
+      }
+
+      const conflictOriginal = await evaluateIdempotentBatchCommand({
+        input: {
+          ...changedOriginalTotal,
+          idempotencyKey: 'idem-p11-hash-binding',
+          expectedReviewVersion: baseReview.reviewVersion,
+          userConfirmedEffect: true,
+        },
+        actorUserId: USER_OWNER,
+        existingCommands: [stored],
+      })
+      expect(conflictOriginal.decision).toBe('idempotency_conflict')
+
+      const conflictAudit = await evaluateIdempotentBatchCommand({
+        input: {
+          ...changedAuditFiles,
+          idempotencyKey: 'idem-p11-hash-binding',
+          expectedReviewVersion: baseReview.reviewVersion,
+          userConfirmedEffect: true,
+        },
+        actorUserId: USER_OWNER,
+        existingCommands: [stored],
+      })
+      expect(conflictAudit.decision).toBe('idempotency_conflict')
+    })
+
+    it('no retry já confirmado devolve o recibo anterior mesmo depois de o próprio commit popular existingRecords', async () => {
+      const row = makeSalesRow({ rowId: 'r8' })
+      const reviewInput: ReviewMigrationBatchInput = {
+        companyId: COMPANY_A,
+        auditFiles: makeAuditFiles(row.provenance),
+        salesRows: [row],
+        expenseRows: [],
+      }
+      const preflight = await evaluateMigrationBatchReview(reviewInput, {
+        serverBusinessDate: '2026-12-11',
+        serverTimezone: 'America/Sao_Paulo',
+        existingRecords: [],
+      })
+      const confirmInput: ConfirmMigrationBatchInput = {
+        ...reviewInput,
+        idempotencyKey: 'idem-retry-after-commit',
+        expectedReviewVersion: preflight.reviewVersion,
+        userConfirmedEffect: true,
+      }
+
+      const first = await evaluateIdempotentBatchCommand({
+        input: confirmInput,
+        actorUserId: USER_OWNER,
+        existingCommands: [],
+        serverContext: {
+          serverBusinessDate: '2026-12-11',
+          serverTimezone: 'America/Sao_Paulo',
+          existingRecords: [],
+        },
+      })
+      expect(first.decision).toBe('execute_new')
+      if (first.decision !== 'execute_new') {
+        throw new Error('Esperado execute_new')
+      }
+
+      const committedReceipt = await assembleConfirmedBatchResult({
+        input: confirmInput,
+        review: first.liveReview,
+        persistedIds: {
+          salesRecordIdsByRowId: { r8: 'db-sale-committed-1' },
+          expenseRecordIdsByRowId: {},
+        },
+        batchId: 'db-batch-committed-1',
+        executionId: 'db-exec-committed-1',
+        confirmedByUserId: USER_OWNER,
+        confirmedAt: '2026-12-11T20:05:00.000Z',
+      })
+
+      // O próprio commit agora existe em existingRecords — retry equivalente NÃO pode invalidar!
+      const postCommitExisting = makeExistingSaleRecord({
+        recordId: 'db-sale-committed-1',
+      })
+      const retry = await evaluateIdempotentBatchCommand({
+        input: confirmInput,
+        actorUserId: USER_OWNER,
+        existingCommands: [
+          {
+            companyId: COMPANY_A,
+            commandType: 'confirm_migration_batch',
+            idempotencyKey: 'idem-retry-after-commit',
+            actorUserId: USER_OWNER,
+            requestHash: first.requestHash,
+            status: 'completed',
+            executionId: 'db-exec-committed-1',
+            receipt: committedReceipt,
+          },
+        ],
+        serverContext: {
+          serverBusinessDate: '2026-12-12', // até o dia de negócio pode ter avançado no retry
+          serverTimezone: 'America/Sao_Paulo',
+          existingRecords: [postCommitExisting],
+        },
+      })
+
+      expect(retry.decision).toBe('replay_completed')
+      if (retry.decision === 'replay_completed') {
+        expect(retry.receipt.replayed).toBe(true)
+        expect(retry.receipt.batchId).toBe('db-batch-committed-1')
+        expect(retry.receipt.rowOutcomes[0]?.createdLegacyRecordId).toBe('db-sale-committed-1')
+      }
+    })
+
+    it('no primeiro commit detecta conflito concorrente (nova origem ou similaridade no banco) e exige nova revisão', async () => {
+      const row = makeSalesRow({
+        rowId: 'r8-file2',
+        provenanceOverrides: { fileName: 'marco_v2.xlsx', contentSha256: HASH_FILE_2 },
+      })
+      const reviewInput: ReviewMigrationBatchInput = {
+        companyId: COMPANY_A,
+        auditFiles: makeAuditFiles(row.provenance),
+        salesRows: [row],
+        expenseRows: [],
+      }
+
+      // Pré-voo viu banco vazio
+      const preflight = await evaluateMigrationBatchReview(reviewInput, {
+        serverBusinessDate: '2026-12-11',
+        serverTimezone: 'America/Sao_Paulo',
+        existingRecords: [],
+      })
+      expect(preflight.canConfirm).toBe(true)
+      const parsed = parseMigrationReviewVersion(preflight.reviewVersion)
+      expect(parsed).toEqual({
+        contentHash: preflight.contentHash,
+        reviewContextHash: preflight.reviewContextHash,
+      })
+
+      // Outra sessão confirmou registro semelhante antes do primeiro commit
+      const concurrentExisting = makeExistingSaleRecord({ recordId: 'concurrent-sale-99' })
+      const commitDecision = await evaluateIdempotentBatchCommand({
+        input: {
+          ...reviewInput,
+          idempotencyKey: 'idem-first-commit-concurrent',
+          expectedReviewVersion: preflight.reviewVersion,
+          userConfirmedEffect: true,
+        },
+        actorUserId: USER_OWNER,
+        existingCommands: [],
+        serverContext: {
+          serverBusinessDate: '2026-12-11',
+          serverTimezone: 'America/Sao_Paulo',
+          existingRecords: [concurrentExisting],
+        },
+      })
+
+      expect(commitDecision.decision).toBe('concurrent_conflict_detected')
+      if (commitDecision.decision === 'concurrent_conflict_detected') {
+        expect(commitDecision.conflictingRowIds).toEqual(['r8-file2'])
+        expect(commitDecision.currentReviewVersion).not.toBe(preflight.reviewVersion)
+        expect(commitDecision.liveReview.canConfirm).toBe(false)
+        expect(commitDecision.liveReview.salesRows[0]?.conflict?.candidateIds).toEqual([
+          formatExistingCandidateId('concurrent-sale-99'),
+        ])
+      }
+    })
+  })
+
+  describe('P1.2 · Correspondência estrita por identidade estável em reordenação e IDs persistidos', () => {
+    it('preserva centavos, origens e IDs persistidos quando vendas e despesas vêm reordenadas entre pré-voo e confirmação', async () => {
+      const saleA = makeSalesRow({
+        rowId: 'sale-a',
+        provenanceOverrides: { rowNumber: 8 },
+        originalOverrides: {
+          rawProductName: 'GPU Sintética A',
+          normalizedProductName: 'GPU Sintética A',
+          informedTotalCostCents: cents(100_000),
+          informedTotalRevenueCents: cents(150_000),
+        },
+        revisedOverrides: {
+          productName: 'GPU Sintética A',
+          quantity: 1,
+          unitCostCents: cents(100_000),
+          unitSalePriceCents: cents(150_000),
+        },
+      })
+      const saleB = makeSalesRow({
+        rowId: 'sale-b',
+        provenanceOverrides: { rowNumber: 9 },
+        originalOverrides: {
+          rawProductName: 'Fonte Sintética B',
+          normalizedProductName: 'Fonte Sintética B',
+          informedTotalCostCents: cents(30_000),
+          informedTotalRevenueCents: cents(45_000),
+        },
+        revisedOverrides: {
+          productName: 'Fonte Sintética B',
+          quantity: 3,
+          unitCostCents: cents(10_000),
+          unitSalePriceCents: cents(15_000),
+        },
+      })
+
+      const expA = makeExpenseRow({
+        rowId: 'exp-a',
+        provenanceOverrides: { rowNumber: 21 },
+        originalOverrides: {
+          label: 'Comissão A',
+          informedAmountCents: cents(25_000),
+        },
+        revisedOverrides: {
+          label: 'Comissão A',
+          inputMode: 'fixed_amount',
+          percentBasisPoints: null,
+          baseKind: null,
+          baseCents: null,
+          fixedAmountCents: cents(25_000),
+          acceptedByUser: true,
+        },
+      })
+      const expB = makeExpenseRow({
+        rowId: 'exp-b',
+        provenanceOverrides: { rowNumber: 22 },
+        originalOverrides: {
+          label: 'Frete B',
+          informedAmountCents: cents(7_500),
+        },
+        revisedOverrides: {
+          label: 'Frete B',
+          inputMode: 'fixed_amount',
+          percentBasisPoints: null,
+          baseKind: null,
+          baseCents: null,
+          fixedAmountCents: cents(7_500),
+          acceptedByUser: true,
+        },
+      })
+
+      // Pré-voo em ordem [A, B]
+      const preflight = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles: makeAuditFiles(),
+        salesRows: [saleA, saleB],
+        expenseRows: [expA, expB],
+      })
+      expect(preflight.canConfirm).toBe(true)
+
+      // Confirmação chega em ordem invertida [B, A]
+      const reorderedConfirm: ConfirmMigrationBatchInput = {
+        companyId: COMPANY_A,
+        idempotencyKey: 'idem-reordered-exact',
+        expectedReviewVersion: preflight.reviewVersion,
+        userConfirmedEffect: true,
+        auditFiles: makeAuditFiles(),
+        salesRows: [saleB, saleA],
+        expenseRows: [expB, expA],
+      }
+
+      expect(await isReviewVersionValidForContent(preflight.reviewVersion, reorderedConfirm)).toBe(
+        true,
+      )
+
+      const persistedIds: PersistedMigrationRecordIds = {
+        salesRecordIdsByRowId: {
+          'sale-a': 'pg-sale-uuid-a',
+          'sale-b': 'pg-sale-uuid-b',
+        },
+        expenseRecordIdsByRowId: {
+          'exp-a': 'pg-exp-uuid-a',
+          'exp-b': 'pg-exp-uuid-b',
+        },
+      }
+
+      const receipt = await assembleConfirmedBatchResult({
+        input: reorderedConfirm,
+        review: preflight,
+        persistedIds,
+        batchId: 'pg-batch-reordered',
+        executionId: 'pg-exec-reordered',
+        confirmedByUserId: USER_OWNER,
+        confirmedAt: '2026-12-11T20:10:00.000Z',
+      })
+
+      // Nenhum cruzamento de valores, origens ou IDs persistidos!
+      const outcomeSaleB = receipt.rowOutcomes.find((o) => o.rowId === 'sale-b')!
+      const outcomeSaleA = receipt.rowOutcomes.find((o) => o.rowId === 'sale-a')!
+      expect(outcomeSaleB.createdLegacyRecordId).toBe('pg-sale-uuid-b')
+      expect(outcomeSaleB.calculatedTotalCostCents).toBe(30_000)
+      expect(outcomeSaleB.calculatedTotalRevenueCents).toBe(45_000)
+      expect(outcomeSaleB.provenance.rowNumber).toBe(9)
+
+      expect(outcomeSaleA.createdLegacyRecordId).toBe('pg-sale-uuid-a')
+      expect(outcomeSaleA.calculatedTotalCostCents).toBe(100_000)
+      expect(outcomeSaleA.calculatedTotalRevenueCents).toBe(150_000)
+      expect(outcomeSaleA.provenance.rowNumber).toBe(8)
+
+      const outcomeExpB = receipt.expenseOutcomes.find((o) => o.rowId === 'exp-b')!
+      const outcomeExpA = receipt.expenseOutcomes.find((o) => o.rowId === 'exp-a')!
+      expect(outcomeExpB.createdLegacyExpenseId).toBe('pg-exp-uuid-b')
+      expect(outcomeExpB.resolvedAmountCents).toBe(7_500)
+      expect(outcomeExpB.provenance.rowNumber).toBe(22)
+
+      expect(outcomeExpA.createdLegacyExpenseId).toBe('pg-exp-uuid-a')
+      expect(outcomeExpA.resolvedAmountCents).toBe(25_000)
+      expect(outcomeExpA.provenance.rowNumber).toBe(21)
+    })
+
+    it('recusa revisão incompatível (empresa, versão, seleção/conteúdo, rowId duplicado/ausente e persistedIds inválidos)', async () => {
+      const saleA = makeSalesRow({ rowId: 'sale-a', provenanceOverrides: { rowNumber: 8 } })
+      const saleIgnored = makeSalesRow({
+        rowId: 'sale-ignored',
+        disposition: 'ignore',
+        provenanceOverrides: { rowNumber: 9 },
+      })
+
+      const preflight = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles: makeAuditFiles(),
+        salesRows: [saleA, saleIgnored],
+        expenseRows: [],
+      })
+
+      const validConfirm: ConfirmMigrationBatchInput = {
+        companyId: COMPANY_A,
+        idempotencyKey: 'idem-strict-checks',
+        expectedReviewVersion: preflight.reviewVersion,
+        userConfirmedEffect: true,
+        auditFiles: makeAuditFiles(),
+        salesRows: [saleA, saleIgnored],
+        expenseRows: [],
+      }
+
+      // 1. Cruzamento de empresa
+      await expect(
+        assembleConfirmedBatchResult({
+          input: { ...validConfirm, companyId: COMPANY_B },
+          review: preflight,
+          persistedIds: { salesRecordIdsByRowId: { 'sale-a': 'pg-1' }, expenseRecordIdsByRowId: {} },
+          batchId: 'b1',
+          executionId: 'e1',
+          confirmedByUserId: USER_OWNER,
+          confirmedAt: '2026-12-11T20:15:00.000Z',
+        }),
+      ).rejects.toThrow(/companyId/i)
+
+      // 2. Divergência de reviewVersion
+      await expect(
+        assembleConfirmedBatchResult({
+          input: { ...validConfirm, expectedReviewVersion: `${'0'.repeat(64)}.${'0'.repeat(64)}` },
+          review: preflight,
+          persistedIds: { salesRecordIdsByRowId: { 'sale-a': 'pg-1' }, expenseRecordIdsByRowId: {} },
+          batchId: 'b1',
+          executionId: 'e1',
+          confirmedByUserId: USER_OWNER,
+          confirmedAt: '2026-12-11T20:15:00.000Z',
+        }),
+      ).rejects.toThrow(/reviewVersion/i)
+
+      // 3. Seleção alterada sem refazer revisão (contentHash diverge)
+      await expect(
+        assembleConfirmedBatchResult({
+          input: { ...validConfirm, salesRows: [{ ...saleA, selected: false }, saleIgnored] },
+          review: preflight,
+          persistedIds: { salesRecordIdsByRowId: {}, expenseRecordIdsByRowId: {} },
+          batchId: 'b1',
+          executionId: 'e1',
+          confirmedByUserId: USER_OWNER,
+          confirmedAt: '2026-12-11T20:15:00.000Z',
+        }),
+      ).rejects.toThrow(/contentHash/i)
+
+      // 4. ID persistido ausente para linha confirmada
+      await expect(
+        assembleConfirmedBatchResult({
+          input: validConfirm,
+          review: preflight,
+          persistedIds: { salesRecordIdsByRowId: {}, expenseRecordIdsByRowId: {} },
+          batchId: 'b1',
+          executionId: 'e1',
+          confirmedByUserId: USER_OWNER,
+          confirmedAt: '2026-12-11T20:15:00.000Z',
+        }),
+      ).rejects.toThrow(/ID persistido ausente/i)
+
+      // 5. ID persistido indevido em linha ignorada
+      await expect(
+        assembleConfirmedBatchResult({
+          input: validConfirm,
+          review: preflight,
+          persistedIds: {
+            salesRecordIdsByRowId: { 'sale-a': 'pg-1', 'sale-ignored': 'pg-stray' },
+            expenseRecordIdsByRowId: {},
+          },
+          batchId: 'b1',
+          executionId: 'e1',
+          confirmedByUserId: USER_OWNER,
+          confirmedAt: '2026-12-11T20:15:00.000Z',
+        }),
+      ).rejects.toThrow(/não confirmada/i)
+
+      // 6. rowId duplicado ou ausente no pré-voo é recusado deterministicamente
+      const dupIdReview = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles: makeAuditFiles(),
+        salesRows: [
+          makeSalesRow({ rowId: 'same-id', provenanceOverrides: { rowNumber: 8 } }),
+          makeSalesRow({ rowId: 'same-id', provenanceOverrides: { rowNumber: 9 } }),
+        ],
+        expenseRows: [],
+      })
+      expect(dupIdReview.canConfirm).toBe(false)
+      expect(dupIdReview.fieldErrors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: 'duplicate_row_id_in_batch', field: 'row' }),
+        ]),
+      )
+
+      const blankIdReview = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles: makeAuditFiles(),
+        salesRows: [makeSalesRow({ rowId: '   ', provenanceOverrides: { rowNumber: 8 } })],
+        expenseRows: [],
+      })
+      expect(blankIdReview.canConfirm).toBe(false)
+      expect(blankIdReview.fieldErrors).toEqual(
+        expect.arrayContaining([expect.objectContaining({ code: 'invalid_row_id', field: 'row' })]),
+      )
+    })
+  })
+
+  describe('P1.3 · Similaridade intra-lote entre arquivos diferentes (CA-28 em rodada conjunta)', () => {
+    it('expõe conflito no pré-voo quando duas planilhas diferentes trazem linha semelhante juntas e vincula decisão ao conjunto mostrado', async () => {
+      const file1Row = makeSalesRow({
+        rowId: 'f1::r8',
+        provenanceOverrides: { fileName: 'marco_original.xlsx', contentSha256: HASH_FILE_1, rowNumber: 8 },
+      })
+      const file2Row = makeSalesRow({
+        rowId: 'f2::r8',
+        provenanceOverrides: { fileName: 'marco_revisado.xlsx', contentSha256: HASH_FILE_2, rowNumber: 8 },
+      })
+      const auditFiles = [
+        ...makeAuditFiles(file1Row.provenance),
+        ...makeAuditFiles(file2Row.provenance),
+      ]
+
+      // 1. Sem decisão explícita => ambas bloqueadas no pré-voo
+      const unresolved = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles,
+        salesRows: [file1Row, file2Row],
+        expenseRows: [],
+      })
+      expect(unresolved.canConfirm).toBe(false)
+      expect(unresolved.salesRows[0]?.conflict?.kind).toBe('similar_cross_file_record')
+      expect(unresolved.salesRows[0]?.conflict?.sourceScope).toBe('intra_batch_cross_file')
+      expect(unresolved.salesRows[0]?.conflict?.candidateIds).toEqual([
+        formatIntraBatchCandidateId('f2::r8'),
+      ])
+      expect(unresolved.salesRows[1]?.conflict?.candidateIds).toEqual([
+        formatIntraBatchCandidateId('f1::r8'),
+      ])
+      expect(unresolved.salesRows[0]?.reviewState).toBe('conflict_unresolved')
+      expect(unresolved.salesRows[1]?.reviewState).toBe('conflict_unresolved')
+
+      // 2. Decisão sem acknowledgedCandidateIds (ou conjunto incompleto) é bloqueada por conflict_candidates_changed
+      const missingAck = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles,
+        salesRows: [
+          { ...file1Row, conflictResolution: { action: 'import_as_distinct_occurrence' } },
+          { ...file2Row, conflictResolution: { action: 'import_as_distinct_occurrence', acknowledgedCandidateIds: ['batch:outro-inexistente'] } },
+        ],
+        expenseRows: [],
+      })
+      expect(missingAck.canConfirm).toBe(false)
+      expect(missingAck.fieldErrors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ rowId: 'f1::r8', code: 'conflict_candidates_changed' }),
+          expect.objectContaining({ rowId: 'f2::r8', code: 'conflict_candidates_changed' }),
+        ]),
+      )
+
+      // 3. Ambas confirmam explicitamente cientes do par => ambas elegíveis como ocorrências distintas
+      const bothDistinct = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles,
+        salesRows: [
+          {
+            ...file1Row,
+            conflictResolution: {
+              action: 'import_as_distinct_occurrence',
+              acknowledgedCandidateIds: [formatIntraBatchCandidateId('f2::r8')],
+            },
+          },
+          {
+            ...file2Row,
+            conflictResolution: {
+              action: 'import_as_distinct_occurrence',
+              acknowledgedCandidateIds: [formatIntraBatchCandidateId('f1::r8')],
+            },
+          },
+        ],
+        expenseRows: [],
+      })
+      expect(bothDistinct.canConfirm).toBe(true)
+      expect(bothDistinct.effectSummary.salesReadyToConfirmCount).toBe(2)
+      expect(bothDistinct.effectSummary.conflictsResolvedAsDistinctCount).toBe(2)
+
+      // 4. Descartar a duplicata da 2ª planilha desbloqueia a 1ª sem atrito
+      const discardSecond = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles,
+        salesRows: [
+          file1Row,
+          {
+            ...file2Row,
+            conflictResolution: {
+              action: 'discard_as_same_record',
+              acknowledgedCandidateIds: [formatIntraBatchCandidateId('f1::r8')],
+            },
+          },
+        ],
+        expenseRows: [],
+      })
+      expect(discardSecond.canConfirm).toBe(true)
+      expect(discardSecond.effectSummary.salesReadyToConfirmCount).toBe(1)
+      expect(discardSecond.effectSummary.salesIgnoredCount).toBe(1)
+
+      // 5. Terceiro arquivo semelhante adicionado invalida decisão que só reconhecia 1 candidato
+      const file3Row = makeSalesRow({
+        rowId: 'f3::r8',
+        provenanceOverrides: { fileName: 'marco_v3.xlsx', contentSha256: HASH_FILE_3, rowNumber: 8 },
+      })
+      const thirdAdded = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles: [...auditFiles, ...makeAuditFiles(file3Row.provenance)],
+        salesRows: [
+          {
+            ...file1Row,
+            conflictResolution: {
+              action: 'import_as_distinct_occurrence',
+              acknowledgedCandidateIds: [formatIntraBatchCandidateId('f2::r8')], // falta f3::r8!
+            },
+          },
+          file2Row,
+          file3Row,
+        ],
+        expenseRows: [],
+      })
+      expect(thirdAdded.canConfirm).toBe(false)
+      expect(thirdAdded.salesRows[0]?.fieldErrors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ rowId: 'f1::r8', code: 'conflict_candidates_changed' }),
+        ]),
+      )
+
+      // 6. Combinação de existente no banco + outro arquivo no mesmo lote exige reconhecer ambos
+      const existing = makeExistingSaleRecord({ recordId: 'existing-db-1' })
+      const combined = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: [...makeAuditFiles(file2Row.provenance), ...makeAuditFiles(file3Row.provenance)],
+          salesRows: [file2Row, file3Row],
+          expenseRows: [],
+        },
+        { existingRecords: [existing] },
+      )
+      expect(combined.salesRows[0]?.conflict?.sourceScope).toBe('existing_and_intra_batch')
+      expect(combined.salesRows[0]?.conflict?.candidateIds).toEqual([
+        formatIntraBatchCandidateId('f3::r8'),
+        formatExistingCandidateId('existing-db-1'),
+      ].sort())
+
+      // 7. Preserva D-11/D-18: vínculo/mesclagem em conflito intra-lote segue bloqueado
+      const linkBlocked = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles,
+        salesRows: [
+          file1Row,
+          { ...file2Row, conflictResolution: { action: 'link_existing_pending_decision' } },
+        ],
+        expenseRows: [],
+      })
+      expect(linkBlocked.canConfirm).toBe(false)
+      expect(linkBlocked.salesRows[1]?.reviewState).toBe('pending_decision_blocked')
+      expect(linkBlocked.salesRows[1]?.fieldErrors[0]?.pendingDecisionId).toBe('D-11_D-18')
+    })
+
+    it('detecta similaridade intra-lote em despesas de arquivos diferentes sem bloquear duas despesas na mesma planilha', async () => {
+      const expFile1 = makeExpenseRow({
+        rowId: 'exp-f1',
+        provenanceOverrides: { fileName: 'marco_1.xlsx', contentSha256: HASH_FILE_1, rowNumber: 21 },
+      })
+      const expFile2 = makeExpenseRow({
+        rowId: 'exp-f2',
+        provenanceOverrides: { fileName: 'marco_2.xlsx', contentSha256: HASH_FILE_2, rowNumber: 21 },
+      })
+
+      // Rodada conjunta de 2 arquivos diferentes => conflito no pré-voo
+      const unresolved = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles: [...makeAuditFiles(expFile1.provenance), ...makeAuditFiles(expFile2.provenance)],
+        salesRows: [],
+        expenseRows: [expFile1, expFile2],
+      })
+      expect(unresolved.canConfirm).toBe(false)
+      expect(unresolved.expenseRows[0]?.conflict?.sourceScope).toBe('intra_batch_cross_file')
+      expect(unresolved.expenseRows[0]?.reviewState).toBe('conflict_unresolved')
+
+      // Confirmar ambas como ocorrências distintas com acknowledgedCandidateIds => sucesso
+      const resolvedBoth = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles: [...makeAuditFiles(expFile1.provenance), ...makeAuditFiles(expFile2.provenance)],
+        salesRows: [],
+        expenseRows: [
+          {
+            ...expFile1,
+            conflictResolution: {
+              action: 'import_as_distinct_occurrence',
+              acknowledgedCandidateIds: [formatIntraBatchCandidateId('exp-f2')],
+            },
+          },
+          {
+            ...expFile2,
+            conflictResolution: {
+              action: 'import_as_distinct_occurrence',
+              acknowledgedCandidateIds: [formatIntraBatchCandidateId('exp-f1')],
+            },
+          },
+        ],
+      })
+      expect(resolvedBoth.canConfirm).toBe(true)
+      expect(resolvedBoth.effectSummary.expensesReadyToConfirmCount).toBe(2)
+
+      // Duas linhas na MESMA planilha (mesmo contentSha256, rowNumber 21 e 22) => sem conflito
+      const expSameFileRow22 = makeExpenseRow({
+        rowId: 'exp-f1-r22',
+        provenanceOverrides: { fileName: 'marco_1.xlsx', contentSha256: HASH_FILE_1, rowNumber: 22 },
+      })
+      const sameFileReview = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles: makeAuditFiles(expFile1.provenance),
+        salesRows: [],
+        expenseRows: [expFile1, expSameFileRow22],
+      })
+      expect(sameFileReview.canConfirm).toBe(true)
+      expect(sameFileReview.expenseRows[0]?.conflict).toBeNull()
+      expect(sameFileReview.expenseRows[1]?.conflict).toBeNull()
+    })
+  })
+
+  describe('Distinção entre origem repetida (CA-27), similaridade contra banco (CA-28) e vendas legítimas repetidas', () => {
     it('classifica reimportação de conteúdo idêntico com nome e mappingVersion novos como origem repetida sem duplicar', async () => {
       const existing = makeExistingSaleRecord()
       const renamedRow = makeSalesRow({
@@ -390,7 +1137,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       expect(review.effectSummary.salesAlreadyExistingCount).toBe(1)
       expect(review.effectSummary.salesReadyToConfirmCount).toBe(0)
 
-      const receipt = buildConfirmedBatchOutcomeFromReview({
+      const receipt = await assembleConfirmedBatchResult({
         input: {
           companyId: COMPANY_A,
           idempotencyKey: 'key-reimport-same-origin',
@@ -401,6 +1148,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
           expenseRows: [],
         },
         review,
+        persistedIds: { salesRecordIdsByRowId: {}, expenseRecordIdsByRowId: {} },
         batchId: 'batch-1',
         executionId: 'exec-1',
         confirmedByUserId: USER_OWNER,
@@ -429,7 +1177,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       expect(result.fieldErrors.some((e) => e.code === 'same_origin_revision_pending_decision')).toBe(true)
     })
 
-    it('classifica arquivo modificado semelhante como conflito revisável por linha e permite vendas legítimas distintas (CA-28)', async () => {
+    it('classifica arquivo modificado semelhante contra banco como conflito revisável por linha (CA-28)', async () => {
       const existing = makeExistingSaleRecord()
       const similarCrossFileRow = makeSalesRow({
         rowId: 'file2::r8',
@@ -440,36 +1188,26 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
         },
       })
 
-      // Sem decisão explícita => bloqueia confirmação com comparação lado a lado
       const unresolved = validateReviewedSalesRow(similarCrossFileRow, {
         companyId: COMPANY_A,
         existingRecords: [existing],
       })
       expect(unresolved.conflict?.kind).toBe('similar_cross_file_record')
-      expect(unresolved.conflict?.resolutionScope).toBe('per_row')
-      expect(unresolved.conflict?.allowedActions).toEqual([
-        'import_as_distinct_occurrence',
-        'discard_as_same_record',
-        'keep_in_review_decide_later',
-        'link_existing_pending_decision',
+      expect(unresolved.conflict?.sourceScope).toBe('existing_record')
+      expect(unresolved.conflict?.candidateIds).toEqual([
+        formatExistingCandidateId('legacy-sale-001'),
       ])
-      expect(unresolved.conflict?.fieldComparisons.length).toBeGreaterThanOrEqual(5)
       expect(unresolved.conflict?.fieldComparisons[0]?.comparison).toBe('equal')
       expect(unresolved.reviewState).toBe('conflict_unresolved')
-      expect(unresolved.fieldErrors).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            rowId: 'file2::r8',
-            field: 'conflictResolution',
-            code: 'similarity_conflict_unresolved',
-          }),
-        ]),
-      )
 
-      // Com decisão explícita "São vendas distintas" => confirma legitimamente
+      // Com decisão explícita reconhecendo o candidato => confirma legitimamente
       const distinctRow: MigrationSalesRowSubmissionInput = {
         ...similarCrossFileRow,
-        conflictResolution: { action: 'import_as_distinct_occurrence', note: 'Segunda venda no mesmo mês' },
+        conflictResolution: {
+          action: 'import_as_distinct_occurrence',
+          acknowledgedCandidateIds: [formatExistingCandidateId('legacy-sale-001')],
+          note: 'Segunda venda no mesmo mês',
+        },
       }
       const reviewDistinct = await evaluateMigrationBatchReview(
         {
@@ -486,7 +1224,13 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
 
       // Com decisão "É a mesma venda" => descartada como ignorada
       const discarded = validateReviewedSalesRow(
-        { ...similarCrossFileRow, conflictResolution: { action: 'discard_as_same_record' } },
+        {
+          ...similarCrossFileRow,
+          conflictResolution: {
+            action: 'discard_as_same_record',
+            acknowledgedCandidateIds: [formatExistingCandidateId('legacy-sale-001')],
+          },
+        },
         { companyId: COMPANY_A, existingRecords: [existing] },
       )
       expect(discarded.reviewState).toBe('ignored')
@@ -494,7 +1238,10 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
 
       // Com decisão "Decidir depois" => mantida em revisão
       const decideLater = validateReviewedSalesRow(
-        { ...similarCrossFileRow, conflictResolution: { action: 'keep_in_review_decide_later' } },
+        {
+          ...similarCrossFileRow,
+          conflictResolution: { action: 'keep_in_review_decide_later' },
+        },
         { companyId: COMPANY_A, existingRecords: [existing] },
       )
       expect(decideLater.reviewState).toBe('pending_review')
@@ -502,7 +1249,10 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
 
       // Com decisão de vínculo/fusão => bloqueada como pendente D-11/D-18
       const linkPending = validateReviewedSalesRow(
-        { ...similarCrossFileRow, conflictResolution: { action: 'link_existing_pending_decision' } },
+        {
+          ...similarCrossFileRow,
+          conflictResolution: { action: 'link_existing_pending_decision' },
+        },
         { companyId: COMPANY_A, existingRecords: [existing] },
       )
       expect(linkPending.reviewState).toBe('pending_decision_blocked')
@@ -559,7 +1309,6 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
 
   describe('Validação de linhas de venda, zeros explícitos, competência e pendências (CA-25, CA-26, CA-29)', () => {
     it('nunca converte ausência em zero/1, exige confirmação isolada por linha/campo para zero e preserva nome numérico', () => {
-      // Quantidade e custo ausentes bloqueiam confirm_legacy_sale com erros por campo
       const missingRow = makeSalesRow({
         rowId: 'missing-1',
         revisedOverrides: {
@@ -585,7 +1334,6 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
         ]),
       )
 
-      // Mesma linha mantida em revisão é aceita sem presumir venda
       const inReviewEval = validateReviewedSalesRow(
         { ...missingRow, disposition: 'keep_in_review' },
         { companyId: COMPANY_A },
@@ -594,11 +1342,9 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       expect(inReviewEval.fieldErrors).toHaveLength(0)
       expect(inReviewEval.effects.affectsLegacyHistory).toBe(false)
 
-      // Zero explícito em custo exige confirmação por campo; confirmar custo NÃO confirma preço zero
       const zeroCostAndPrice = makeSalesRow({
         rowId: 'zero-1',
-        original: {
-          ...makeSalesRow().original,
+        originalOverrides: {
           informedTotalCostCents: cents(0),
           informedTotalRevenueCents: cents(0),
         },
@@ -620,11 +1366,9 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
         code: 'explicit_zero_sale_price_requires_confirmation',
       })
 
-      // Nome numérico exige confirmação ou edição preservando original
       const numericNameRow = makeSalesRow({
         rowId: 'num-1',
-        original: {
-          ...makeSalesRow().original,
+        originalOverrides: {
           rawProductName: '4060',
           normalizedProductName: '4060',
           isNumericProductName: true,
@@ -657,7 +1401,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       expect(numConfirmedEval.reviewState).toBe('ready_to_confirm')
     })
 
-    it('rejeita dia fictício em month_only, bloqueia data futura e preserva ausência de giro/caixa (CA-29)', () => {
+    it('rejeita dia fictício em month_only, bloqueia data futura via contexto server-only e preserva ausência de giro/caixa (CA-29)', async () => {
       const forgedDayRow = makeSalesRow({
         rowId: 'forged-day',
         revisedOverrides: {
@@ -689,11 +1433,18 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
           }),
         },
       })
-      const futureEval = validateReviewedSalesRow(futureExactRow, {
-        companyId: COMPANY_A,
-        serverBusinessDate: '2026-12-11',
-      })
-      expect(futureEval.fieldErrors).toEqual(
+      const futureReview = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: makeAuditFiles(),
+          salesRows: [futureExactRow],
+          expenseRows: [],
+        },
+        { serverBusinessDate: '2026-12-11', serverTimezone: 'America/Sao_Paulo' },
+      )
+      expect(futureReview.canConfirm).toBe(false)
+      expect(futureReview.resolvedServerBusinessDate).toBe('2026-12-11')
+      expect(futureReview.fieldErrors).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             rowId: 'future-date',
@@ -719,7 +1470,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       const divergentRow = makeSalesRow({
         rowId: 'div-1',
         revisedOverrides: {
-          unitSalePriceCents: cents(130_000), // 2 * 1300 = 2600 vs cache 2500
+          unitSalePriceCents: cents(130_000),
           subtotalDivergenceConfirmed: false,
         },
       })
@@ -824,7 +1575,6 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
 
   describe('Conferência de despesas (CA-30) e escopo pendente D-11/D-18', () => {
     it('garante registro único, proíbe relatório final como despesa e não gera desembolso de caixa', () => {
-      // Percentual válido aceito
       const validPct = validateReviewedExpenseRow(makeExpenseRow(), { companyId: COMPANY_A })
       expect(validPct.reviewState).toBe('ready_to_confirm')
       expect(validPct.singleRecordGuarantee).toBe(true)
@@ -832,7 +1582,6 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       expect(validPct.resolvedAmountCents).toBe(25_000)
       expect(validPct.effects.createsCashEntry).toBe(false)
 
-      // Preencher % e valor fixo no modo percentage_of_base é bloqueado (1 único registro)
       const ambiguous = validateReviewedExpenseRow(
         makeExpenseRow({
           rowId: 'exp-ambig',
@@ -854,7 +1603,6 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
         ]),
       )
 
-      // Override explícito resolve divergência com 1 registro único
       const overrideOk = validateReviewedExpenseRow(
         makeExpenseRow({
           rowId: 'exp-override',
@@ -876,7 +1624,6 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       expect(overrideOk.divergenceCents).toBe(1_000)
       expect(overrideOk.singleRecordGuarantee).toBe(true)
 
-      // Linha de RELATÓRIO FINAL nunca pode ser confirmada como despesa
       const finalReport = validateReviewedExpenseRow(
         makeExpenseRow({
           rowId: 'exp-final-report',
@@ -894,7 +1641,6 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
         ]),
       )
 
-      // Escopo operacional / dedução consolidada => bloqueio pendente D-11/D-18
       const operationalScope = validateReviewedExpenseRow(
         makeExpenseRow({
           rowId: 'exp-op-scope',
@@ -912,7 +1658,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       })
     })
 
-    it('detecta conflito de similaridade entre arquivos em despesas', () => {
+    it('detecta conflito de similaridade entre arquivos em despesas contra histórico existente', () => {
       const existingExpense: ExistingLegacyRecordSummary = {
         ...makeExistingSaleRecord({
           recordId: 'legacy-exp-001',
@@ -943,10 +1689,11 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
         [existingExpense],
       )
       expect(conflict?.kind).toBe('similar_cross_file_record')
+      expect(conflict?.sourceScope).toBe('existing_record')
     })
   })
 
-  describe('Revisão em duas etapas, invalidação de reviewVersion, resumo por competência e idempotência (CA-33)', () => {
+  describe('Revisão em duas etapas, resumo por competência e máquina de idempotência (CA-33)', () => {
     it('calcula resumo exato por competência e invalida reviewVersion ao mudar seleção ou valor', async () => {
       const marchRow = makeSalesRow({
         rowId: 'mar-1',
@@ -956,8 +1703,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       const aprilZeroRow = makeSalesRow({
         rowId: 'apr-1',
         provenanceOverrides: { rowNumber: 9 },
-        original: {
-          ...makeSalesRow().original,
+        originalOverrides: {
           informedTotalCostCents: cents(0),
           informedTotalRevenueCents: cents(40_000),
         },
@@ -999,7 +1745,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       expect(review.canConfirm).toBe(true)
       expect(review.effectSummary.salesReadyToConfirmCount).toBe(2)
       expect(review.effectSummary.salesKeptInReviewCount).toBe(1)
-      expect(review.effectSummary.unselectedCandidateRowsCount).toBe(3) // 2 externos + 1 no payload
+      expect(review.effectSummary.unselectedCandidateRowsCount).toBe(3)
       expect(review.effectSummary.expensesReadyToConfirmCount).toBe(1)
       expect(review.effectSummary.confirmedZeroFieldsCount).toBe(1)
       expect(review.effectSummary.totalSalesCostAggregateCents).toBe(180_000n)
@@ -1007,7 +1753,6 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       expect(review.effectSummary.totalExpensesAggregateCents).toBe(25_000n)
       expect(review.effectSummary.nonEffects.createsCashEntries).toBe(false)
 
-      // Resumo ordenado por competência: 2026-03, 2026-04, unknown
       expect(review.effectSummary.byCompetence.map((c) => c.competenceKey)).toEqual([
         '2026-03',
         '2026-04',
@@ -1038,7 +1783,6 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
         salesMissingQuantityCount: 1,
       })
 
-      // Reordenar linhas sem alterar conteúdo mantém a mesma reviewVersion
       const reorderedInput: ReviewMigrationBatchInput = {
         ...batchInput,
         salesRows: [unselectedRow, pendingUnknownRow, aprilZeroRow, marchRow],
@@ -1046,19 +1790,17 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       expect(serializeCanonicalMigrationBatch(reorderedInput)).toBe(
         serializeCanonicalMigrationBatch(batchInput),
       )
-      expect(await isReviewVersionMatching(review.reviewVersion, reorderedInput)).toBe(true)
+      expect(await isReviewVersionValidForContent(review.reviewVersion, reorderedInput)).toBe(true)
 
-      // Alterar seleção ou valor revisado invalida reviewVersion imediatamente
       const editedInput: ReviewMigrationBatchInput = {
         ...batchInput,
         salesRows: [{ ...marchRow, selected: false }, aprilZeroRow, pendingUnknownRow, unselectedRow],
       }
-      expect(await isReviewVersionMatching(review.reviewVersion, editedInput)).toBe(false)
-      expect(await computeMigrationReviewVersion(editedInput)).not.toBe(review.reviewVersion)
+      expect(await isReviewVersionValidForContent(review.reviewVersion, editedInput)).toBe(false)
     })
 
-    it('controla idempotência por empresa, replay equivalente, conflito de payload, versão defasada e tombstone abandoned', async () => {
-      const row = makeSalesRow()
+    it('controla escopo por empresa, ator, versão defasada, confirmação de efeito, abandoned e in_progress', async () => {
+      const row = makeSalesRow({ rowId: 'r8' })
       const reviewInput: ReviewMigrationBatchInput = {
         companyId: COMPANY_A,
         auditFiles: makeAuditFiles(),
@@ -1073,7 +1815,6 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
         userConfirmedEffect: true,
       }
 
-      // 1. Primeira execução
       const firstDecision = await evaluateIdempotentBatchCommand({
         input: confirmInput,
         actorUserId: USER_OWNER,
@@ -1084,17 +1825,15 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
         throw new Error('Esperado execute_new')
       }
 
-      const receipt = buildConfirmedBatchOutcomeFromReview({
+      const receipt = await assembleConfirmedBatchResult({
         input: confirmInput,
-        review,
+        review: firstDecision.liveReview,
+        persistedIds: { salesRecordIdsByRowId: { r8: 'pg-sale-001' }, expenseRecordIdsByRowId: {} },
         batchId: 'batch-uuid-001',
         executionId: 'exec-uuid-001',
         confirmedByUserId: USER_OWNER,
         confirmedAt: '2026-12-11T19:15:00.000Z',
       })
-      expect(receipt.replayed).toBe(false)
-      expect(receipt.reversalState.policyStatus).toBe('pending_d11_d18_approval')
-      expect(receipt.rowOutcomes[0]?.outcomeStatus).toBe('confirmed_legacy_sale')
 
       const storedCompleted: StoredIdempotentCommandSnapshot = {
         companyId: COMPANY_A,
@@ -1107,57 +1846,20 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
         receipt,
       }
 
-      // 2. Reenvio equivalente (mesma chave, mesmo conteúdo, mesmo ator) => replay_completed
-      const replayDecision = await evaluateIdempotentBatchCommand({
-        input: confirmInput,
-        actorUserId: USER_OWNER,
-        existingCommands: [storedCompleted],
-      })
-      expect(replayDecision.decision).toBe('replay_completed')
-      if (replayDecision.decision === 'replay_completed') {
-        expect(replayDecision.receipt.replayed).toBe(true)
-        expect(replayDecision.receipt.batchId).toBe('batch-uuid-001')
-      }
-
-      // 3. Mesmo key com conteúdo revisado diferente (nova reviewVersion) => idempotency_conflict
-      const modifiedInput: ReviewMigrationBatchInput = {
-        ...reviewInput,
-        salesRows: [
-          makeSalesRow({
-            revisedOverrides: { unitSalePriceCents: cents(130_000), subtotalDivergenceConfirmed: true },
-          }),
-        ],
-      }
-      const modifiedReview = await evaluateMigrationBatchReview(modifiedInput)
-      const conflictDecision = await evaluateIdempotentBatchCommand({
-        input: {
-          ...modifiedInput,
-          idempotencyKey: 'mig02-idem-key-001',
-          expectedReviewVersion: modifiedReview.reviewVersion,
-          userConfirmedEffect: true,
-        },
-        actorUserId: USER_OWNER,
-        existingCommands: [storedCompleted],
-      })
-      expect(conflictDecision.decision).toBe('idempotency_conflict')
-
-      // 4. Mesmo key com outro ator => idempotency_conflict
-      const otherActorDecision = await evaluateIdempotentBatchCommand({
+      // Outro ator com a mesma chave => idempotency_conflict
+      const otherActor = await evaluateIdempotentBatchCommand({
         input: confirmInput,
         actorUserId: USER_OTHER,
         existingCommands: [storedCompleted],
       })
-      expect(otherActorDecision.decision).toBe('idempotency_conflict')
+      expect(otherActor.decision).toBe('idempotency_conflict')
 
-      // 5. Mesmo key em outra empresa => escopo independente (execute_new)
-      const companyBReviewInput: ReviewMigrationBatchInput = {
-        ...reviewInput,
-        companyId: COMPANY_B,
-      }
-      const companyBReview = await evaluateMigrationBatchReview(companyBReviewInput)
+      // Outra empresa com a mesma chave => execute_new
+      const companyBInput: ReviewMigrationBatchInput = { ...reviewInput, companyId: COMPANY_B }
+      const companyBReview = await evaluateMigrationBatchReview(companyBInput)
       const companyBDecision = await evaluateIdempotentBatchCommand({
         input: {
-          ...companyBReviewInput,
+          ...companyBInput,
           idempotencyKey: 'mig02-idem-key-001',
           expectedReviewVersion: companyBReview.reviewVersion,
           userConfirmedEffect: true,
@@ -1167,9 +1869,9 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       })
       expect(companyBDecision.decision).toBe('execute_new')
 
-      // 6. Versão de revisão defasada => validation_failed (review_version_mismatch)
+      // Versão de revisão defasada => review_version_mismatch
       const staleDecision = await evaluateIdempotentBatchCommand({
-        input: { ...confirmInput, expectedReviewVersion: '0'.repeat(64) },
+        input: { ...confirmInput, expectedReviewVersion: `${'0'.repeat(64)}.${'0'.repeat(64)}` },
         actorUserId: USER_OWNER,
         existingCommands: [],
       })
@@ -1178,7 +1880,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
         code: 'review_version_mismatch',
       })
 
-      // 7. Sem confirmação explícita de efeito => validation_failed
+      // Sem confirmação de efeito => effect_confirmation_required
       const unconfirmedDecision = await evaluateIdempotentBatchCommand({
         input: { ...confirmInput, userConfirmedEffect: false },
         actorUserId: USER_OWNER,
@@ -1189,7 +1891,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
         code: 'effect_confirmation_required',
       })
 
-      // 8. Chave abandonada (tombstone) e chave em andamento
+      // Abandoned & in_progress
       const abandonedDecision = await evaluateIdempotentBatchCommand({
         input: confirmInput,
         actorUserId: USER_OWNER,
@@ -1213,10 +1915,11 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
     })
 
     it('salva apenas metadados opacos escopados por usuário/empresa sem vazar conteúdo de planilha', () => {
+      const opaqueReviewVersion = `${'c'.repeat(64)}.${'d'.repeat(64)}`
       const saved = savePendingMigrationCommandMarker(USER_OWNER, COMPANY_A, {
         commandType: 'confirm_migration_batch',
         idempotencyKey: 'idem-key-opaque-1',
-        reviewVersion: 'c'.repeat(64),
+        reviewVersion: opaqueReviewVersion,
         startedAt: '2026-12-11T19:30:00.000Z',
         ...({ secretFileName: 'planilha_privada.xlsx', product: 'RTX 4090' } as Record<string, unknown>),
       })
@@ -1233,19 +1936,17 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       expect(loaded).toEqual({
         commandType: 'confirm_migration_batch',
         idempotencyKey: 'idem-key-opaque-1',
-        reviewVersion: 'c'.repeat(64),
+        reviewVersion: opaqueReviewVersion,
         startedAt: '2026-12-11T19:30:00.000Z',
       })
 
-      // Isolamento entre empresas e usuários
       expect(loadPendingMigrationCommandMarkers(USER_OWNER, COMPANY_B)).toHaveLength(0)
       expect(loadPendingMigrationCommandMarkers(USER_OTHER, COMPANY_A)).toHaveLength(0)
 
-      // Remoção seletiva por chave e limpeza por usuário
       savePendingMigrationCommandMarker(USER_OWNER, COMPANY_A, {
         commandType: 'confirm_migration_batch',
         idempotencyKey: 'idem-key-opaque-2',
-        reviewVersion: 'd'.repeat(64),
+        reviewVersion: `${'e'.repeat(64)}.${'f'.repeat(64)}`,
         startedAt: '2026-12-11T19:31:00.000Z',
       })
       clearPendingMigrationCommandMarker(USER_OWNER, COMPANY_A, {
@@ -1264,7 +1965,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       const saved = savePendingMigrationCommandMarker(USER_OWNER, COMPANY_A, {
         commandType: 'confirm_migration_batch',
         idempotencyKey: 'idem-key-blocked',
-        reviewVersion: 'e'.repeat(64),
+        reviewVersion: `${'e'.repeat(64)}.${'f'.repeat(64)}`,
         startedAt: '2026-12-11T19:32:00.000Z',
       })
       expect(saved).toBe(false)

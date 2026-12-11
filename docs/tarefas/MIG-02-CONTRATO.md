@@ -6,81 +6,94 @@ Este checkpoint entrega somente o contrato compilável aditivo em `src/migration
 
 ---
 
-## 1. Fluxo em duas etapas e entradas/saídas (`MigrationConfirmationService`)
+## 1. Fronteira de confiança (cliente vs server-only) e separação de hashes
 
-Reaproveita `MoneyCents`, `AggregateMoneyCents` (`bigint`), `LegacyBusinessDate`, `LegacyRowProvenance` (`src/domain/contracts.ts`) e `PreparedProvenance`, `PreparedSalesRow`, `ExpenseConferenceRow` (`src/migration/types.ts`). Autoria (`confirmedByUserId`), instante (`confirmedAt`) e escopo de empresa são sempre derivados da sessão no servidor.
+Reaproveita `MoneyCents`, `AggregateMoneyCents` (`bigint`), `LegacyBusinessDate`, `LegacyRowProvenance` (`src/domain/contracts.ts`) e `PreparedProvenance`, `PreparedSalesRow`, `ExpenseConferenceRow` (`src/migration/types.ts`).
+
+### Fronteira estritamente server-only (`MigrationServerValidationContext`)
+
+O cliente (`ReviewMigrationBatchInput` e `ConfirmMigrationBatchInput`) **nunca** envia contextos confiáveis de servidor. São sempre derivados exclusivamente no servidor:
+- **Sessão e escopo:** `actorUserId` (`auth.uid()`), vínculo `active` em `public.company_memberships`, `confirmedByUserId` e `confirmedAt`.
+- **Calendário confiável:** `serverTimezone` (`public.companies.timezone`, fallback `America/Sao_Paulo`) e `serverBusinessDate` (`YYYY-MM-DD`, usado para bloquear `exact_date` futura e exposto em `ReviewMigrationBatchResult.resolvedServerBusinessDate` apenas de forma informativa).
+- **Estado transacional:** leitura sob trava dos `existingRecords` da empresa e da tabela interna de comandos idempotentes (`internal.command_executions`).
+
+### Separação das três chaves/hashes
+
+| Identificador | Fórmula / conteúdo vinculado | Papel no contrato |
+| --- | --- | --- |
+| **Chave canônica anti-duplicata** (`CanonicalRowOrigin`) | `${companyId}::${contentSha256}::s${sheetIndex}::r${rowNumber}` | Detecta origem repetida no banco ou intra-lote (CA-27). Imune a `fileName` e `mappingVersion`, que ficam na auditoria. |
+| **Hash de conteúdo / pedido** (`contentHash` / `requestHash`) | SHA-256 canônico (independente da ordem de linhas/chaves) sobre `companyId`, `unselectedCandidateRowsCount`, `auditFiles`, e para cada linha/despesa: `rowId`, `selected`, `disposition`, `provenance` completa, `original` completo (totais/cache, `sourceRowKind`, issues), `revised`, `conflictResolution` (com `acknowledgedCandidateIds`) e `ongoingAcquisitionRef`. `requestHash` adiciona `expectedReviewVersion` e `userConfirmedEffect`. | Identidade do pedido na tabela de idempotência. Qualquer mudança em `original`, `provenance`, `auditFiles`, seleção ou valores altera o hash e dispara `idempotency_conflict` no reuso da chave. |
+| **Hash de contexto server-side** (`reviewContextHash`) e **`reviewVersion`** | `reviewContextHash` vincula `serverBusinessDate`, `serverTimezone` e o conjunto exato de conflitos/candidatos exibidos. `reviewVersion = ${contentHash}.${reviewContextHash}` (token opaco). | Permite invalidação imediata local na UI via `isReviewVersionValidForContent` quando o rascunho muda (`contentHash`), e detecção de concorrência no primeiro commit quando o contexto do banco muda (`reviewContextHash`). |
+
+---
+
+## 2. Fluxo em duas etapas, entradas/saídas e ordem transacional (`MigrationConfirmationService`)
 
 | Operação | Entrada principal | Saída e garantias |
 | --- | --- | --- |
-| **Etapa 1 · Pré-voo** `reviewBatch` | `ReviewMigrationBatchInput`: `companyId`, `auditFiles`, `salesRows[]`, `expenseRows[]`, `unselectedCandidateRowsCount?`, `serverBusinessDate?` | Somente leitura. Retorna `ReviewMigrationBatchResult` com `reviewVersion` (SHA-256 canônico), `canConfirm`, avaliações por linha/despesa, `fieldErrors` estáveis (`rowId` + `field`), `batchErrors`, `effectSummary` (com `byCompetence` e `nonEffects`) e `pendingPolicies`. |
-| **Etapa 2 · Confirmação** `confirmBatch` | `ConfirmMigrationBatchInput`: mesmo snapshot + `idempotencyKey`, `expectedReviewVersion`, `userConfirmedEffect: true` | Lote lógico atômico (`atomic_logical_batch`) e idempotente por `(companyId, 'confirm_migration_batch', idempotencyKey)`. Retorna `ConfirmMigrationBatchResult` com `batchId`, `executionId`, `reviewVersion`, `replayed`, `rowOutcomes`, `expenseOutcomes`, `summary` (por competência), `reversalState` e `pendingPolicies`. |
+| **Etapa 1 · Pré-voo** `reviewBatch` | `ReviewMigrationBatchInput`: `companyId`, `auditFiles`, `salesRows[]`, `expenseRows[]`, `unselectedCandidateRowsCount?` | Somente leitura. Retorna `ReviewMigrationBatchResult` com `contentHash`, `reviewContextHash`, `reviewVersion`, `resolvedServerBusinessDate`, `canConfirm`, avaliações por linha/despesa, `fieldErrors` estáveis (`rowId` + `field`), `batchErrors`, `effectSummary` (`byCompetence` + `nonEffects`) e `pendingPolicies`. |
+| **Etapa 2 · Confirmação** `confirmBatch` | `ConfirmMigrationBatchInput`: mesmo snapshot + `idempotencyKey`, `expectedReviewVersion`, `userConfirmedEffect: true` | Lote lógico atômico (`atomic_logical_batch`) e idempotente por `(companyId, 'confirm_migration_batch', idempotencyKey)`. Retorna `ConfirmMigrationBatchResult` montado com correspondência estrita por `rowId` + `canonicalOriginKey` e IDs efetivamente persistidos (`PersistedMigrationRecordIds`). |
 | **Reconciliação do incerto** `checkCommandResult` / `abandonCommand` | `(companyId, 'confirm_migration_batch', idempotencyKey)` | Consulta pela **mesma chave**: `completed` (com recibo imutável), `in_progress`, `abandoned` ou `not_found`. `abandonCommand` grava tombstone ou devolve `completed` se já confirmou. |
-| **Histórico de lotes** `listImportBatches` / `getImportBatchDetail` | `companyId`, paginação (`limit`, `offset`) ou `batchId` | Consulta auditável dos lotes já confirmados na empresa, com `reversalState` tipado. |
+| **Histórico de lotes** `listImportBatches` / `getImportBatchDetail` | `companyId`, paginação (`limit`, `offset`) ou `batchId` | Consulta auditável dos lotes confirmados na empresa, com `reversalState` tipado. |
 
-### Semântica de versão da revisão (`reviewVersion`)
+### Ordem obrigatória no servidor (`evaluateIdempotentBatchCommand`)
 
-- `computeMigrationReviewVersion` gera SHA-256 canônico sobre seleção, origens canônicas, disposições, valores revisados, confirmações de zero, competências, decisões de conflito e conferência de despesas (independente da ordem das linhas/chaves).
-- Qualquer mudança de seleção, campo revisado, zero confirmado ou decisão de conflito altera `reviewVersion` e invalida o pré-voo anterior (`isReviewVersionMatching === false`).
-- `confirmBatch` exige `expectedReviewVersion === reviewVersion` atual; divergência falha deterministicamente com `review_version_mismatch` e exige nova revisão.
+1. Validar pré-requisitos estruturais (`idempotencyKey`, `userConfirmedEffect === true`, formato de `expectedReviewVersion`) e calcular `requestHash` puro do pedido.
+2. **Checar replay/idempotência ANTES de reler o estado vivo do banco:** se `(companyId, 'confirm_migration_batch', idempotencyKey)` já estiver `completed` com mesmo `requestHash` e mesmo `actorUserId`, devolver `replay_completed` (`replayed: true`) com o recibo original — **sem invalidar** pelas gravações geradas pelo próprio commit. Conteúdo ou ator divergente → `idempotency_conflict`; chave `abandoned` → `command_abandoned`; `in_progress` → `in_progress`.
+3. **Somente no primeiro commit (chave inédita):** recomputar `liveReview` sob trava transacional com `MigrationServerValidationContext` atual:
+   - `expectedContentHash !== liveReview.contentHash` → `review_version_mismatch`.
+   - `expectedContextHash !== liveReview.reviewContextHash` → `concurrent_conflict_detected` (com `liveReview` e `conflictingRowIds`) exigindo nova revisão.
+   - `!liveReview.canConfirm` → recusa determinística (`validation` / `conflict_unresolved` / `pending_decision_scope`).
+4. Persistir atomicamente e montar o recibo via `assembleConfirmedBatchResult` com **correspondência estrita por `rowId` único e `canonicalOriginKey`** (nunca por índice posicional, seguro contra reordenação) e IDs reais retornados pelo PostgreSQL (`PersistedMigrationRecordIds`).
 
 ---
 
-## 2. Estados de revisão/correção de linha e despesas
+## 3. Estados de revisão/correção de linha e despesas
 
+- **Unicidade de `rowId`:** `rowId` vazio ou repetido no lote é rejeitado (`invalid_row_id`, `duplicate_row_id_in_batch`) no pré-voo e em `assembleConfirmedBatchResult`.
 - **Linha de venda (`MigrationSalesRowSubmissionInput`):** preserva `original` imutável lado a lado com `revised` e `provenance`. Disposições: `confirm_legacy_sale`, `keep_in_review`, `ignore` e `ongoing_operation_link_pending_decision` (guardada por D-11/D-18).
 - **Estados avaliados (`MigrationRowReviewState`):** `ready_to_confirm`, `revised_ready`, `zero_confirmation_required`, `pending_review`, `validation_error`, `conflict_unresolved`, `already_existing_same_origin`, `excluded_from_selection`, `ignored`, `pending_decision_blocked`.
-- **Validação por campo (`MigrationFieldValidationError`):** cada erro retorna `{ rowId, rowKind, field, code, severity, message }` com códigos estáveis (`MigrationRowValidationCode`) para vinculação direta à célula; erros sem campo (`rowId: null`, `field: 'batch'`) vão ao resumo do lote.
-- **Valores, ausência e zero explícito (CA-25/26):**
-  - Ausência (`null`) nunca vira `0` nem `1` (quantidade ausente e custo ausente bloqueiam `confirm_legacy_sale`, mas podem permanecer em `keep_in_review`). Quantidade `0` é distinta de `null` e bloqueia `confirm_legacy_sale`.
-  - Zero explícito exige confirmação isolada por linha e por campo (`zeroConfirmations.unitCostZeroConfirmed`, `unitSalePriceZeroConfirmed`; em despesas, `fixedAmountZeroConfirmed`, `percentZeroConfirmed`).
-  - Nome numérico é preservado em `original.rawProductName` e exige edição ou `numericProductNameConfirmed: true`.
-  - Subtotais são recalculados em centavos exatos (`BigInt`); valores de fórmula em cache servem apenas para conferência e divergências exigem `subtotalDivergenceConfirmed: true`.
-- **Competência (CA-29):** validada por `parseLegacyBusinessDate`: `month_only` exige `businessDate: null` (nunca dia `01` fictício), `dayRecorded: false` e `turnoverEligible: false`; `exact_date` rejeita data futura frente a `serverBusinessDate`; `unknown` bloqueia confirmação de venda/despesa e permanece permitido em `keep_in_review`/`ignore`.
-- **Despesas (CA-30):**
-  - `singleRecordGuarantee: true` e `cashImpactStatus: 'not_paid_not_cash'`.
-  - Modos explícitos: `fixed_amount`, `percentage_of_base` (com `baseKind` e `baseCents` escolhidos explicitamente, sem padrão silencioso) ou `percentage_with_confirmed_override` (1 único registro quando `%` e `R$` coexistem). Preencher ambos sem modo override falha com `expense_mode_conflict_requires_single_choice`.
-  - Linhas de `TOTAL`, subtotal ou `RELATÓRIO FINAL` falham com `control_row_forbidden_as_expense`. Aceite por despesa (`acceptedByUser: true`) e confirmação de divergência (`divergenceConfirmed: true`) são obrigatórios.
+- **Erros por campo (`MigrationFieldValidationError`):** `{ rowId, rowKind, field, code, severity, message }` com códigos estáveis (`MigrationRowValidationCode`); erros sem campo (`rowId: null`, `field: 'batch'`) vão ao resumo do lote.
+- **Valores, ausência e zero explícito (CA-25/26):** ausência (`null`) nunca vira `0` ou `1`; quantidade `0` bloqueia `confirm_legacy_sale`; zero explícito exige confirmação isolada por linha e por campo (`unitCostZeroConfirmed`, `unitSalePriceZeroConfirmed`; em despesas, `fixedAmountZeroConfirmed`, `percentZeroConfirmed`); nome numérico preservado em `original.rawProductName` exige edição ou `numericProductNameConfirmed: true`; subtotais recalculados em `BigInt` comparados com cache (`subtotalDivergenceConfirmed`).
+- **Competência (CA-29):** validada por `parseLegacyBusinessDate`: `month_only` exige `businessDate: null`, `dayRecorded: false` e `turnoverEligible: false`; `exact_date` não pode ultrapassar `serverBusinessDate`; `unknown` bloqueia confirmação e permanece permitido em `keep_in_review`/`ignore`.
+- **Despesas (CA-30):** `singleRecordGuarantee: true` e `cashImpactStatus: 'not_paid_not_cash'`; modos `fixed_amount`, `percentage_of_base` (base explícita, sem padrão silencioso) ou `percentage_with_confirmed_override` (1 registro quando `%` e `R$` coexistem); linhas de `TOTAL`/subtotal/`RELATÓRIO FINAL` falham com `control_row_forbidden_as_expense`; aceite por despesa (`acceptedByUser`) e confirmação de divergência obrigatórios.
 
 ---
 
-## 3. Identidade de origem vs similaridade (CA-27 e CA-28)
+## 4. Identidade de origem vs similaridade (banco e rodada conjunta · CA-27/28)
 
-- **Identidade canônica (`CanonicalRowOrigin`):** `(companyId, contentSha256, sheetIndex, rowNumber)` → `${companyId}::${contentSha256}::s${sheetIndex}::r${rowNumber}`.
-  - `fileName` e `mappingVersion` ficam exclusivamente na trilha de auditoria (`MigrationAuditProvenance`). Renomear o arquivo ou mudar `mappingVersion` mantém a mesma origem e nunca cria venda/despesa nova.
-  - Linhas em posições diferentes do mesmo arquivo (`rowNumber` distinto com mesmo `contentSha256`) são vendas distintas legítimas, nunca conflito.
-  - Duplicação da mesma origem dentro do mesmo payload falha com `duplicate_origin_in_batch`.
-- **Classificação de conflitos (`MigrationConflictKind`, resolução sempre por linha `resolutionScope: 'per_row'`):**
-  1. `exact_origin_already_confirmed`: mesma origem canônica já confirmada na empresa. Ação permitida: `keep_existing_history` (sem opção de importar de novo; resultado `already_processed_same_origin`). Se valores revisados diferirem do histórico existente, sobrescrita silenciosa é bloqueada (`same_origin_revision_pending_decision` · D-11/D-18).
-  2. `similar_cross_file_record`: `contentSha256` diferente com produto/rótulo normalizado e competência equivalentes. Expõe `fieldComparisons` com rótulos `equal` / `different`. Ações permitidas: `import_as_distinct_occurrence` (ocorrência legítima), `discard_as_same_record` (`ignored`), `keep_in_review_decide_later` (`kept_in_review`) e `link_existing_pending_decision` (bloqueado por D-11/D-18).
-  3. `concurrent_session_conflict`: conflito detectado no commit entre duas sessões; ação permitida: `refresh_review` preservando as decisões já tomadas.
-
----
-
-## 4. Resumo de efeito, resultado idempotente e reconciliação (CA-33)
-
-- **Resumo por competência (`MigrationBatchEffectSummary.byCompetence`):** calculado no pré-voo e ecoado no resultado final com contagens (confirmadas, em revisão, ignoradas, já existentes, excluídas, ausências de custo/quantidade, zeros confirmados), totais exatos em `AggregateMoneyCents` (`bigint`), `dayRecorded` e `nonEffects` (`createsCashEntries: false`, `createsStockItems: false`, `createsOperationalSales: false`, `createsWarranties: false`, `altersOperationalProfit: false`).
-- **Idempotência (`evaluateIdempotentBatchCommand`):** escopada por `(companyId, 'confirm_migration_batch', idempotencyKey)`. Reenvio equivalente com mesmo ator devolve `replay_completed` (`replayed: true`); reuso da chave com conteúdo alterado ou outro ator devolve `idempotency_conflict`; chave encerrada devolve `command_abandoned`.
-- **Erros determinísticos vs incertos (`isUncertainMigrationOutcome`):** `network` e `unknown` são incertos (nada é assumido; consultar via `checkCommandResult` com a mesma chave); demais códigos são recusas determinísticas (nada foi gravado).
-- **Marcador opaco (`pendingMigrationCommandStorage.ts`):** chave `hm.mig02.pending-command.v1:${userId}:${companyId}`, persistindo somente `{ commandType, idempotencyKey, reviewVersion, startedAt }` com confirmação de leitura e zero dado de planilha.
+- **Origem idêntica (`exact_origin_already_confirmed`):** mesma `(companyId, contentSha256, sheetIndex, rowNumber)` já confirmada na empresa (mesmo com novo `fileName` ou `mappingVersion`). Ação permitida: `keep_existing_history` (`already_processed_same_origin`, zero duplicação). Valores revisados divergentes sobre a mesma origem bloqueiam sobrescrita silenciosa (`same_origin_revision_pending_decision` · D-11/D-18). Duplicação da mesma origem dentro do mesmo payload falha com `duplicate_origin_in_batch`.
+- **Similaridade entre arquivos diferentes (`similar_cross_file_record`):** detectada tanto contra `existingRecords` (`sourceScope: 'existing_record'`) quanto entre **duas ou mais planilhas diferentes carregadas conjuntamente no mesmo lote** (`sourceScope: 'intra_batch_cross_file'` ou `'existing_and_intra_batch'`), para **vendas e despesas**.
+  - **Vendas/despesas legítimas na mesma planilha** (`same contentSha256`, `rowNumber` diferente) nunca geram conflito de similaridade.
+  - Cada conflito expõe `candidateIds` ordenados (`existing:<recordId>` e/ou `batch:<rowId>`), `similarRecords`, `intraBatchSimilarRows` e `fieldComparisons` com rótulos `equal`/`different`.
+  - Resolução sempre **por linha** (`resolutionScope: 'per_row'`). Ações: `import_as_distinct_occurrence` (ocorrência legítima), `discard_as_same_record` (`ignored`), `keep_in_review_decide_later` (`kept_in_review`) e `link_existing_pending_decision` (bloqueada por D-11/D-18).
+  - **Vínculo da decisão ao conjunto mostrado:** `import_as_distinct_occurrence` e `discard_as_same_record` exigem `acknowledgedCandidateIds` cobrindo todos os `candidateIds` atualmente exibidos; se surgir novo candidato não reconhecido (no lote ou no banco), falha com `conflict_candidates_changed`.
+- **Conflito concorrente (`concurrent_session_conflict`):** detectado no primeiro commit via `reviewContextHash`; ação permitida: `refresh_review` preservando as decisões já tomadas na tela.
 
 ---
 
-## 5. Pontos pendentes tipados (sem eleger política financeira)
+## 5. Resumo por competência, reconciliação do incerto e pontos pendentes (CA-33)
+
+- **Resumo por competência (`MigrationBatchEffectSummary.byCompetence`):** contagens e totais exatos em `AggregateMoneyCents` (`bigint`) por mês/ano e `unknown`, com `dayRecorded` e `nonEffects` (`createsCashEntries: false`, `createsStockItems: false`, `createsOperationalSales: false`, `createsWarranties: false`, `altersOperationalProfit: false`).
+- **Resultado incerto vs recusa determinística (`isUncertainMigrationOutcome`):** `network` e `unknown` são incertos (consultar `checkCommandResult` pela mesma chave; nunca gerar nova chave); demais códigos são recusas determinísticas.
+- **Marcador opaco (`pendingMigrationCommandStorage.ts`):** `hm.mig02.pending-command.v1:${userId}:${companyId}` guarda somente `{ commandType, idempotencyKey, reviewVersion, startedAt }` com verificação de leitura e zero dado de planilha.
+
+### Pontos pendentes tipados (sem eleger política financeira)
 
 | Tema pendente | Decisão | Como o contrato tipa sem eleger regra |
 | --- | --- | --- |
 | Consolidação histórico legado + operacional | D-11 / D-18 | `pendingPolicies.consolidationWithOperational = 'pending_d11_d18_approval'`; `nonEffects.altersOperationalProfit = false`. |
-| Escopo operacional de despesas (vincular a negociação / deduzir do lucro operacional) | D-11 / D-18 | `scopeRequest` operacional bloqueado com `pending_decision_scope` (`expense_operational_scope_pending_d11_d18`). |
-| Vínculo de "operação em andamento" a aquisição real | D-11 / D-18 | `ongoing_operation_link_pending_decision` aceita `ongoingAcquisitionRef` para referência, mas bloqueia efetivação (`ongoing_operation_acquisition_link_pending_d11_d18`). |
-| Vínculo/mesclagem ou alteração pós-confirmação sobre registro existente | D-11 / D-18 | `link_existing_pending_decision` e revisão divergente na mesma origem bloqueados (`existing_record_link_or_merge_pending_d11_d18` / `same_origin_revision_policy_pending_d11_d18`). |
-| Reversão / desfazer lote e verificação de dependências | D-11 / D-18 | Sem comando de reversão em `MigrationConfirmationService`; `reversalState` expõe `policyStatus: 'pending_d11_d18_approval'`, `undoAvailable: false`, `cascadeDeleteForbidden: true`. |
-| Confirmação em massa de zeros / exportação de relatório / base padrão de despesa | Produto | `bulkZeroConfirmationPolicy: 'pending_product_decision'`, `reportExportPolicy: 'pending_product_decision'`, `expenseDefaultBasePolicy: 'explicit_user_choice_no_silent_default'`. |
+| Escopo operacional de despesas (negociação / dedução consolidada) | D-11 / D-18 | `scopeRequest` operacional bloqueado com `pending_decision_scope` (`expense_operational_scope_pending_d11_d18`). |
+| Vínculo de "operação em andamento" a aquisição real | D-11 / D-18 | `ongoing_operation_link_pending_decision` aceita `ongoingAcquisitionRef`, mas bloqueia efetivação (`ongoing_operation_acquisition_link_pending_d11_d18`). |
+| Vínculo/mesclagem ou revisão pós-confirmação sobre existente | D-11 / D-18 | `link_existing_pending_decision` e revisão divergente na mesma origem bloqueados (`existing_record_link_or_merge_pending_d11_d18` / `same_origin_revision_policy_pending_d11_d18`). |
+| Reversão / desfazer lote e dependências | D-11 / D-18 | Sem comando de reversão em `MigrationConfirmationService`; `reversalState` expõe `policyStatus: 'pending_d11_d18_approval'`, `undoAvailable: false`, `cascadeDeleteForbidden: true`. |
+| Confirmação em massa de zeros / exportação / base padrão de despesa | Produto | `bulkZeroConfirmationPolicy: 'pending_product_decision'`, `reportExportPolicy: 'pending_product_decision'`, `expenseDefaultBasePolicy: 'explicit_user_choice_no_silent_default'`. |
 | Estoque inicial / saldos de abertura e fotografias patrimoniais | MIG-03 / MIG-04 | `initialStockOpeningScope: 'deferred_to_mig03'`, `patrimonySnapshotsScope: 'deferred_to_mig04'`. |
 
 ---
 
-## 6. Ownership e ordem de integração
+## 6. Ownership e fronteira backend / Claude
 
-- **Antigravity:** `src/migration/**` (contrato, domínio e futuro serviço/migrations/RPCs da MIG-02), integração em `src/App.tsx` e testes de integração em Supabase efêmero.
-- **Claude:** `src/components/migration/**` (edição inline, zeros explícitos, conflitos, despesas, seleção parcial, revisão final, reconciliação do incerto e relatório), consumindo exclusivamente `src/migration/index.ts` com `MigrationConfirmationService` injetado via prop.
-- **Ordem:** (1) aprovação deste checkpoint de contrato pelo Codex → (2) implementação paralela de backend (`feat/mig-02`) e frontend (`src/components/migration/**`) → (3) integração na branch de trabalho, E2E e parecer final do Codex.
+- **Antigravity (`src/migration/**`, futuro backend e `src/App.tsx`):** contrato/domínio puro, futuras migrations/RPCs aditivas em PostgreSQL (com resolução server-only de `serverBusinessDate`, `serverTimezone`, `existingRecords`, trava transacional, replay prioritário e IDs reais em `PersistedMigrationRecordIds`), serviço Supabase e ligação no shell.
+- **Claude (`src/components/migration/**`):** edição inline, confirmação de zero por linha/campo, resolução de conflitos (ecoando `conflict.candidateIds` em `acknowledgedCandidateIds`), conferência de despesas, seleção parcial, pré-voo com invalidação local via `isReviewVersionValidForContent`, confirmação/reconciliação do incerto com `pendingMigrationCommandStorage.ts` e relatório, consumindo exclusivamente `src/migration/index.ts` com `MigrationConfirmationService` injetado via prop.
+- **Ordem:** aprovação deste corretivo pelo Codex → implementação paralela de backend (`feat/mig-02`) e frontend (`src/components/migration/**`) → integração na branch de trabalho, E2E e parecer final do Codex.

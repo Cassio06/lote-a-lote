@@ -7,6 +7,7 @@ import type {
   LegacyRowProvenance,
   MoneyCents,
 } from '../domain/contracts'
+import type { MigrationLimits } from './limits'
 import type {
   InformedAmountSource,
   PreparedProvenance,
@@ -22,13 +23,20 @@ import type {
  * - Reaproveita tipos de dinheiro (`MoneyCents`, `AggregateMoneyCents`), data legada
  *   (`LegacyBusinessDate`, `LegacyDatePrecision`) e proveniência (`LegacyRowProvenance`,
  *   `PreparedProvenance`).
+ * - Separa estritamente:
+ *   1. Identidade canônica anti-duplicata por linha (`companyId + contentSha256 + sheetIndex + rowNumber`),
+ *      imune a `fileName` e `mappingVersion` (CA-27).
+ *   2. Hash canônico do conteúdo/pedido (`contentHash` / `requestHash`), que vincula
+ *      todo o conteúdo validado e persistido (incluindo `original`, `provenance` completa,
+ *      `auditFiles`, `revised`, decisões de conflito com candidatos reconhecidos e `expectedReviewVersion`).
+ *   3. Hash de contexto server-side da revisão (`reviewContextHash`), que vincula o dia
+ *      de negócio confiável do servidor e o conjunto exato de conflitos/candidatos apresentados.
+ * - Fronteira server-only: autoria (`confirmedByUserId`), instante (`confirmedAt`),
+ *   escopo/vínculo ativo da empresa, fuso horário, `serverBusinessDate` e registros
+ *   existentes são sempre resolvidos pelo servidor — nunca aceitos como entrada confiável do cliente.
  * - Não cria migrations, não persiste em banco, não altera `src/App.tsx` nem
  *   `src/components/migration/**`, e não produz efeito operacional (caixa, estoque,
  *   venda operacional ou garantia).
- * - Para decisões ainda em aberto (D-11/D-18 sobre consolidação com operacional,
- *   escopo operacional de despesas, vínculo/fusão de registros existentes ou em
- *   andamento, e política de reversão), tipa explicitamente o estado pendente sem
- *   eleger uma política financeira.
  */
 
 export const MIGRATION_CONFIRMATION_CONTRACT_VERSION = 'mig-02-contract.v1' as const
@@ -76,12 +84,13 @@ export const MIGRATION_PENDING_POLICIES_SNAPSHOT: MigrationPendingPoliciesSummar
 } as const
 
 /**
- * Identidade canônica de origem de uma linha de planilha (CA-27):
+ * Identidade canônica anti-duplicata de uma linha de planilha (CA-27):
  * composta estritamente por empresa, hash SHA-256 do conteúdo e posição na aba
  * (`sheetIndex` + `rowNumber`).
  *
- * `fileName` e `mappingVersion` ficam exclusivamente na trilha de auditoria e
- * nunca tornam o mesmo conteúdo+posição uma venda ou despesa nova.
+ * `fileName` e `mappingVersion` ficam na trilha de auditoria (`MigrationAuditProvenance`)
+ * e no `requestHash` do comando, mas nunca tornam o mesmo conteúdo+posição uma venda
+ * ou despesa nova.
  */
 export interface CanonicalRowOrigin {
   readonly companyId: string
@@ -109,6 +118,22 @@ export interface MigrationAuditFileEntry {
   readonly sheetIndex: number
   readonly mappingVersion: string
   readonly preparedAt: string
+}
+
+/**
+ * Contexto estritamente server-side (nunca aceito como entrada confiável do cliente).
+ * Resolvido pelo servidor a partir da sessão autenticada, `public.companies.timezone`
+ * e leitura transacional sob trava dos registros legados da empresa.
+ */
+export interface MigrationServerValidationContext {
+  /** Data de negócio atual da empresa resolvida no servidor (`YYYY-MM-DD`). */
+  readonly serverBusinessDate?: string | null
+  /** Fuso horário IANA da empresa resolvido no servidor (ex.: `America/Sao_Paulo`). */
+  readonly serverTimezone?: string | null
+  /** Registros legados já confirmados da empresa lidos no servidor. */
+  readonly existingRecords?: readonly ExistingLegacyRecordSummary[]
+  /** Limites de validação ativos no servidor. */
+  readonly limits?: MigrationLimits
 }
 
 export type MigrationSalesRowDisposition =
@@ -150,6 +175,8 @@ export type MigrationEditableExpenseField =
 
 export type MigrationRowValidationCode =
   | 'invalid_company_scope'
+  | 'invalid_row_id'
+  | 'duplicate_row_id_in_batch'
   | 'invalid_origin_identity'
   | 'invalid_provenance'
   | 'duplicate_origin_in_batch'
@@ -174,6 +201,7 @@ export type MigrationRowValidationCode =
   | 'exact_origin_already_confirmed'
   | 'same_origin_revision_pending_decision'
   | 'similarity_conflict_unresolved'
+  | 'conflict_candidates_changed'
   | 'invalid_conflict_action'
   | 'missing_expense_label'
   | 'control_row_forbidden_as_expense'
@@ -272,6 +300,11 @@ export type MigrationConflictKind =
   | 'similar_cross_file_record'
   | 'concurrent_session_conflict'
 
+export type MigrationConflictSourceScope =
+  | 'existing_record'
+  | 'intra_batch_cross_file'
+  | 'existing_and_intra_batch'
+
 export type MigrationConflictAction =
   | 'keep_existing_history'
   | 'import_as_distinct_occurrence'
@@ -290,9 +323,19 @@ export type MigrationExactOriginDecision =
   | 'keep_existing_history'
   | 'link_existing_pending_decision'
 
+/**
+ * Decisão de conflito por linha vinculada explicitamente ao conjunto de candidatos
+ * apresentado na revisão (`acknowledgedCandidateIds`).
+ *
+ * Para `similar_cross_file_record`, `acknowledgedCandidateIds` deve cobrir todos
+ * os `candidateIds` efetivamente expostos (registros já persistidos e/ou linhas
+ * candidatas de outro arquivo no mesmo lote). Se surgir novo candidato não
+ * reconhecido, a validação exige nova revisão (`conflict_candidates_changed`).
+ */
 export interface MigrationRowConflictResolution {
   readonly action: MigrationSimilarityDecision | MigrationExactOriginDecision
   readonly targetExistingRecordId?: string | null
+  readonly acknowledgedCandidateIds?: readonly string[]
   readonly note?: string | null
 }
 
@@ -321,13 +364,40 @@ export interface ExistingLegacyRecordSummary {
   readonly expensePercentBasisPoints: number | null
 }
 
+/**
+ * Resumo de uma linha concorrente de outro arquivo (`contentSha256` distinto)
+ * carregada conjuntamente no mesmo lote (CA-28 em rodada conjunta).
+ */
+export interface IntraBatchSimilarRowSummary {
+  readonly candidateId: string
+  readonly rowId: string
+  readonly rowKind: 'sales' | 'expense'
+  readonly canonicalOriginKey: string
+  readonly provenance: PreparedProvenance
+  readonly productOrLabel: string
+  readonly competence: LegacyBusinessDate
+  readonly quantity: number | null
+  readonly unitCostCents: MoneyCents | null
+  readonly unitSalePriceCents: MoneyCents | null
+  readonly expenseAmountCents: MoneyCents | null
+  readonly expensePercentBasisPoints: number | null
+}
+
 export interface MigrationRowConflictDetail {
   readonly kind: MigrationConflictKind
+  readonly sourceScope: MigrationConflictSourceScope
   readonly resolutionScope: 'per_row'
   readonly allowedActions: readonly MigrationConflictAction[]
+  /**
+   * Lista ordenada e única dos identificadores dos candidatos efetivamente
+   * apresentados nesta revisão (`existing:<recordId>` / `batch:<rowId>` ou IDs
+   * normalizados), usada para vincular a decisão do usuário ao conjunto visto.
+   */
+  readonly candidateIds: readonly string[]
   readonly revisionDiffersFromExisting: boolean
   readonly existingRecord: ExistingLegacyRecordSummary | null
   readonly similarRecords: readonly ExistingLegacyRecordSummary[]
+  readonly intraBatchSimilarRows: readonly IntraBatchSimilarRowSummary[]
   readonly fieldComparisons: readonly MigrationConflictFieldComparison[]
   readonly message: string
 }
@@ -540,26 +610,46 @@ export interface MigrationBatchEffectSummary {
   readonly nonEffects: MigrationNonEffectsDeclaration
 }
 
+/**
+ * Entrada do pré-voo vinda do cliente.
+ *
+ * Fronteira server-only: não aceita `serverBusinessDate`, `serverTimezone`,
+ * `confirmedByUserId`, `confirmedAt` nem `existingRecords` do cliente — esses
+ * contextos confiáveis são sempre resolvidos no servidor (`MigrationServerValidationContext`).
+ */
 export interface ReviewMigrationBatchInput {
   readonly companyId: string
   readonly auditFiles: readonly MigrationAuditFileEntry[]
   readonly salesRows: readonly MigrationSalesRowSubmissionInput[]
   readonly expenseRows: readonly MigrationExpenseRowSubmissionInput[]
   readonly unselectedCandidateRowsCount?: number
-  /** Data de negócio de referência no servidor (`YYYY-MM-DD`), quando aplicável a `exact_date`. */
-  readonly serverBusinessDate?: string | null
 }
 
 export interface ReviewMigrationBatchResult {
   readonly contractVersion: typeof MIGRATION_CONFIRMATION_CONTRACT_VERSION
   readonly companyId: string
   /**
-   * Versão/impressão canônica da revisão (SHA-256 sobre seleção, origens, valores
-   * revisados, zeros confirmados, competências, disposições e decisões de conflito).
-   * Qualquer alteração nesses campos gera uma nova `reviewVersion` e invalida a
-   * revisão anterior.
+   * Hash SHA-256 canônico do conteúdo validado do pedido (inclui `auditFiles`,
+   * `provenance` completa, `original`, `revised`, seleção, disposições e decisões
+   * de conflito com candidatos reconhecidos).
+   */
+  readonly contentHash: string
+  /**
+   * Hash SHA-256 do contexto confiável server-side efetivamente apresentado nesta
+   * revisão (`serverBusinessDate`, `serverTimezone` e conjunto exato de conflitos
+   * e candidatos detectados no banco e no lote).
+   */
+  readonly reviewContextHash: string
+  /**
+   * Token opaco da revisão em duas partes (`${contentHash}.${reviewContextHash}`):
+   * - Alterar seleção, valores, originais, proveniência ou `auditFiles` altera `contentHash`
+   *   e invalida a revisão localmente ou no servidor (`review_version_mismatch`).
+   * - Alteração concorrente no servidor (novo conflito/origem confirmada ou mudança de
+   *   dia de negócio) altera `reviewContextHash` no primeiro commit (`concurrent_conflict_detected`).
    */
   readonly reviewVersion: string
+  /** Data de negócio resolvida pelo servidor usada na validação (informativa). */
+  readonly resolvedServerBusinessDate: string | null
   readonly canConfirm: boolean
   readonly salesRows: readonly ReviewedSalesRowResult[]
   readonly expenseRows: readonly ReviewedExpenseRowResult[]
@@ -573,6 +663,15 @@ export interface ConfirmMigrationBatchInput extends ReviewMigrationBatchInput {
   readonly idempotencyKey: string
   readonly expectedReviewVersion: string
   readonly userConfirmedEffect: boolean
+}
+
+/**
+ * Mapa explícito dos IDs efetivamente persistidos pelo banco para cada linha/despesa
+ * confirmada na transação, impedindo geração artificial de IDs em código de domínio.
+ */
+export interface PersistedMigrationRecordIds {
+  readonly salesRecordIdsByRowId: Readonly<Record<string, string>>
+  readonly expenseRecordIdsByRowId: Readonly<Record<string, string>>
 }
 
 export type MigrationSalesRowOutcomeStatus =
@@ -651,6 +750,8 @@ export interface ConfirmMigrationBatchResult {
   readonly companyId: string
   readonly executionId: string
   readonly idempotencyKey: string
+  readonly contentHash: string
+  readonly reviewContextHash: string
   readonly reviewVersion: string
   readonly replayed: boolean
   readonly atomicityMode: 'atomic_logical_batch'
