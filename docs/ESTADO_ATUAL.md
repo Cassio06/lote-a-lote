@@ -9,7 +9,7 @@ Atualizado em 11/12/2026. A frente de trabalho é NEG-02, primeira venda complet
 | EST-01 a EST-03 | Aquisições e alocação (`263371e`), consulta e preços (`7df583b`), inspeção, avarias e custo direto (`0fe6675`) aprovados tecnicamente. Parecer EST-03 publicado em `1641728`. |
 | FIN-01 | Aprovada tecnicamente em `origin/feat/fin-01` (`5bb28f5`), CI `48823240266`. Os dois achados do parecer foram corrigidos e reexecutados no App com Supabase real. Aceite físico pendente. |
 | NEG-01 | Aprovada tecnicamente em `origin/feat/neg-01` (`31a8b3d`), com CI `48837978475` verde e revisão independente do diff de contingência. Aceite físico pendente. |
-| NEG-02 | Backend publicado em `origin/feat/neg-02` (`ce171ba`), com 52 integrações reais reportadas e CI `48844237922` em acompanhamento. Interface Claude em `feat/neg-02-frontend` (`c588c11`, verificada localmente com 44 testes focados). Antigravity integra o App e executa o E2E com Supabase. Revisão técnica da integração e aceite pendentes. [Escopo](tarefas/NEG-02.md) · [Contrato publicado](https://github.com/Cassio06/hardware-manager/blob/92866124ec4c2658032175d04fde77e76df3e7bc/docs/tarefas/NEG-02-CONTRATO.md). |
+| NEG-02 | Vendas integrada em `origin/feat/neg-02` (`9586ebd`), com frontend Claude `c588c11` e 72 testes focados reexecutados. Revisão exige correções nas datas efetivas e nos vencimentos após recebimento sem vínculo. Antigravity está corrigindo. [Escopo](tarefas/NEG-02.md) · [Parecer](REVISOES.md#primeira-revisão-integrada-da-neg-02--11122026). |
 | MIG-01 | Implementação parcial local em `feat/mig-01`, em `C:/Users/cassi/orca/workspaces/hardware-manager/mig-01`. Base inicial `577442a`. Preservar o avanço e retomar após preparar o contrato do parser e confirmar a ordem de integração. |
 
 ## Quadro de trabalho
@@ -20,7 +20,7 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 | --- | --- | --- |
 | Fila | NEG-03 · Trocas | Segue venda e as decisões relacionadas às trocas com múltiplas unidades. |
 | Fila · pausada | MIG-01 · Preparação de planilhas | A implementação parcial está preservada. Antigravity e Claude retomam após coordenação de dependências e disponibilidade. |
-| Em execução | NEG-02 · Venda e conversão de reserva | Antigravity integra backend `ce171ba` e interface Claude `c588c11`, confirma totais do recorte e executa E2E real. Codex revisa o SHA integrado. |
+| Em execução · correções | NEG-02 · Venda e conversão de reserva | Antigravity corrige datas efetivas e previsões vencidas. Codex revalida o novo SHA integrado. |
 | Aceite de Cássio | NEG-01 · Reservas, sinais e devoluções | Aceite técnico em `31a8b3d`. Validação física e integração estável pendentes. |
 | Aceite de Cássio | FIN-01 · Financeiro de compras | Tecnicamente aprovada em `5bb28f5`. Validação física pendente no PC, notebook e Galaxy S25 Ultra. |
 | Concluído | F0-01 · Repositório privado e documentação inicial | Concluído na `main`, SHA `273344c`. |

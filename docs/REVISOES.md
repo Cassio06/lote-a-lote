@@ -183,6 +183,16 @@ Lint, tipos, build, 152 testes locais, sete testes de integração da NEG-01 e o
 
 Observações de baixo impacto no script de navegador: os textos 27 e 28 podem corresponder a valores fora dos contadores, e a lista de movimentos após devolução verifica a quantidade sem comparar cada valor e direção. Reforçar essas asserções ao ampliar a suíte com NEG-02. Aceite físico e integração estável continuam pendentes.
 
+## Primeira revisão integrada da NEG-02 · 11/12/2026
+
+**Mudanças exigidas** em `origin/feat/neg-02` no SHA `9586ebd505c1ab8f7afae27413f4352f4441aa59`, sobre a NEG-01 aprovada. O commit `c588c11` do Claude foi publicado e integrado com autoria preservada. Antigravity está corrigindo os achados na branch de trabalho.
+
+1. **P1 · Fatos efetivos com data futura e saída anterior à entrada conhecida.** `supabase/migrations/20261211001400_neg02_sales_conversions_and_receivables.sql:1392` e as validações das datas iniciais e posteriores nas linhas 1776, 1889, 3039 e 3465 aceitam datas futuras. O teste CA-08 chega a liquidar encargo com data de amanhã. A confirmação também aceita saída anterior à entrada conhecida da unidade. Validar as datas efetivas no servidor, pelo fuso da empresa, preservar vencimentos futuros e unidades com data de entrada desconhecida. Exercitar rejeição atômica, datas válidas e períodos independentes.
+2. **P1 · Previsões em aberto acima do saldo e falso vencimento.** A validação em `supabase/migrations/20261211001400_neg02_sales_conversions_and_receivables.sql:2070` e a atualização em 3194 permitem reduzir o saldo da venda sem tratar as previsões sem vínculo. Lista, totais, filtro de vencidas e detalhe podem indicar pendência inclusive após a quitação integral. Tratar recebimentos com e sem vínculo sem perder histórico e alinhar os indicadores ao saldo exigível.
+
+O Codex verificou os SHAs remotos, rodou `git diff --check` e reexecutou 72 testes focados de App, domínio, serviço e componentes. Antigravity reportou 52 testes de integração e E2E real em Chromium. O CI remoto [48847800243](https://github.com/Cassio06/hardware-manager/actions/runs/48847800243) ainda executava a etapa Supabase na última checagem da revisão. Reavaliar o novo SHA com regressões reais, E2E e foco/teclado. O aceite físico por Cássio continua pendente.
+
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
