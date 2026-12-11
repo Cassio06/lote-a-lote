@@ -1,25 +1,25 @@
 @import "tailwindcss";
 
 :root {
-  --hm-bg: #f4f6f9;
+  --hm-bg: #f2f3f6;
   --hm-surface: #ffffff;
-  --hm-surface-subtle: #eef1f6;
+  --hm-surface-subtle: #f1f2f6;
   --hm-surface-elevated: #ffffff;
-  --hm-border: #d5dce6;
-  --hm-border-strong: #b7c2d2;
+  --hm-border: #dde1e8;
+  --hm-border-strong: #c3cad6;
 
-  --hm-text: #11161f;
-  --hm-text-secondary: #475467;
-  --hm-text-muted: #5a677a;
+  --hm-text: #0d1117;
+  --hm-text-secondary: #465162;
+  --hm-text-muted: #5f6c7e;
 
-  --hm-action: #1d4ed8;
-  --hm-action-hover: #1e40af;
+  --hm-action: #4f46e5;
+  --hm-action-hover: #4338ca;
   --hm-action-text: #ffffff;
-  --hm-action-soft: #eff6ff;
-  --hm-action-soft-border: #bfdbfe;
-  --hm-action-soft-text: #1e40af;
+  --hm-action-soft: #eef0ff;
+  --hm-action-soft-border: #c7caf8;
+  --hm-action-soft-text: #4338ca;
 
-  --hm-gain: #166534;
+  --hm-gain: #047857;
   --hm-gain-soft: #ecfdf3;
   --hm-gain-border: #a7f3d0;
 
@@ -27,37 +27,37 @@
   --hm-attention-soft: #fffbeb;
   --hm-attention-border: #fde68a;
 
-  --hm-focus-ring: #1d4ed8;
+  --hm-focus-ring: #4f46e5;
 }
 
 :root[data-theme="dark"] {
-  --hm-bg: #111317;
-  --hm-surface: #181b20;
-  --hm-surface-subtle: #20242c;
-  --hm-surface-elevated: #242933;
-  --hm-border: #2e3440;
-  --hm-border-strong: #3e4656;
+  --hm-bg: #0c0e12;
+  --hm-surface: #15181e;
+  --hm-surface-subtle: #1a1e26;
+  --hm-surface-elevated: #222732;
+  --hm-border: #272b33;
+  --hm-border-strong: #3a414d;
 
-  --hm-text: #f3f5f8;
-  --hm-text-secondary: #b6bfcc;
-  --hm-text-muted: #939ead;
+  --hm-text: #f4f6fa;
+  --hm-text-secondary: #a5b0c2;
+  --hm-text-muted: #8591a3;
 
-  --hm-action: #2563eb;
-  --hm-action-hover: #1d4ed8;
+  --hm-action: #5b5ff0;
+  --hm-action-hover: #4f46e5;
   --hm-action-text: #ffffff;
-  --hm-action-soft: rgba(59, 130, 246, 0.16);
-  --hm-action-soft-border: rgba(96, 165, 250, 0.38);
-  --hm-action-soft-text: #93c5fd;
+  --hm-action-soft: rgba(99, 102, 241, 0.16);
+  --hm-action-soft-border: rgba(129, 140, 248, 0.4);
+  --hm-action-soft-text: #aeb1ff;
 
-  --hm-gain: #4ade80;
-  --hm-gain-soft: rgba(34, 197, 94, 0.14);
-  --hm-gain-border: rgba(74, 222, 128, 0.34);
+  --hm-gain: #34d399;
+  --hm-gain-soft: rgba(16, 185, 129, 0.14);
+  --hm-gain-border: rgba(52, 211, 153, 0.34);
 
   --hm-attention: #fbbf24;
   --hm-attention-soft: rgba(245, 158, 11, 0.14);
   --hm-attention-border: rgba(251, 191, 36, 0.36);
 
-  --hm-focus-ring: #60a5fa;
+  --hm-focus-ring: #9ea2ff;
 }
 
 @layer base {
@@ -65,6 +65,7 @@
     background-color: var(--hm-bg);
     color: var(--hm-text);
     font-family:
+      "Segoe UI Variable Text",
       "Segoe UI",
       system-ui,
       -apple-system,
@@ -75,6 +76,18 @@
       sans-serif;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    font-variant-numeric: tabular-nums;
+    accent-color: var(--hm-action);
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.015em;
+  }
+
+  ::selection {
+    background-color: var(--hm-action-soft-border);
   }
 
   body {
@@ -119,6 +132,11 @@
 .hm-surface {
   background-color: var(--hm-surface);
   border: 1px solid var(--hm-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+:root[data-theme="dark"] .hm-surface {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
 }
 
 .hm-surface-subtle {
