@@ -1,0 +1,851 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type {
+  AcquisitionDetail,
+  AcquisitionsService,
+  CompleteAllocationEntryInput,
+} from '../../acquisitions/types'
+import {
+  ACQUISITION_TYPE_LABELS,
+  ALLOCATION_METHOD_LABELS,
+  EVENT_TYPE_LABELS,
+  ITEM_CONDITION_LABELS,
+  OPERATIONAL_STATUS_LABELS,
+  allocateCostProportional,
+  canCompleteInitialAllocation,
+  formatBrlCents,
+  formatIsoDatePtBr,
+  formatTimestampPtBr,
+  generateIdempotencyKey,
+  parseBrlInputToCents,
+  parsePositiveWeightInput,
+  summarizeManualAllocation,
+} from '../../domain/acquisitions'
+import {
+  parseMoneyCents,
+  type CostAllocationMethod,
+  type MoneyCents,
+} from '../../domain/contracts'
+import {
+  AlertTriangleIcon,
+  ArrowLeftIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  RefreshIcon,
+} from '../Icons'
+import { AllocationStatusBadge } from './AllocationStatusBadge'
+
+interface AcquisitionDetailViewProps {
+  readonly companyId: string
+  readonly acquisitionId: string
+  readonly service: AcquisitionsService
+  readonly initialBanner?: string | null
+  readonly onBack: () => void
+  readonly onSessionExpired: () => void
+  readonly onAllocationCompleted?: () => void
+}
+
+type DetailState =
+  | { readonly status: 'loading' }
+  | { readonly status: 'error'; readonly message: string }
+  | { readonly status: 'loaded'; readonly detail: AcquisitionDetail }
+
+export function AcquisitionDetailView({
+  companyId,
+  acquisitionId,
+  service,
+  initialBanner = null,
+  onBack,
+  onSessionExpired,
+  onAllocationCompleted,
+}: AcquisitionDetailViewProps) {
+  const [state, setState] = useState<DetailState>({ status: 'loading' })
+  const [reloadToken, setReloadToken] = useState(0)
+  const [banner, setBanner] = useState<string | null>(initialBanner)
+
+  // Estado do painel de conclusão da primeira alocação pendente
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [allocMode, setAllocMode] = useState<CostAllocationMethod>('proportional')
+  const [manualInputs, setManualInputs] = useState<Record<string, string>>({})
+  const [weightInputs, setWeightInputs] = useState<Record<string, string>>({})
+  const [allocError, setAllocError] = useState<string | null>(null)
+  const [allocSubmitting, setAllocSubmitting] = useState(false)
+  const [allocIdempotencyKey, setAllocIdempotencyKey] = useState<string>(() =>
+    generateIdempotencyKey('est01-alloc'),
+  )
+
+  const triggerReload = useCallback(() => {
+    setState({ status: 'loading' })
+    setReloadToken((prev) => prev + 1)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+
+    async function fetchDetail() {
+      const result = await service.getAcquisitionDetail(companyId, acquisitionId)
+      if (!active) {
+        return
+      }
+      if (!result.ok) {
+        if (result.code === 'session_expired') {
+          onSessionExpired()
+          return
+        }
+        setState({ status: 'error', message: result.message })
+        return
+      }
+
+      setState({ status: 'loaded', detail: result.data })
+      setWeightInputs((prev) => {
+        const next = { ...prev }
+        for (const item of result.data.items) {
+          if (next[item.id] === undefined) {
+            next[item.id] = '1'
+          }
+        }
+        return next
+      })
+      setManualInputs((prev) => {
+        const next = { ...prev }
+        for (const item of result.data.items) {
+          if (next[item.id] === undefined) {
+            next[item.id] = ''
+          }
+        }
+        return next
+      })
+    }
+
+    void fetchDetail()
+    return () => {
+      active = false
+    }
+  }, [acquisitionId, companyId, onSessionExpired, reloadToken, service])
+
+  const detail = state.status === 'loaded' ? state.detail : null
+  const contractedCents = detail?.acquisition.contracted_amount_cents ?? null
+  const canAllocate = detail
+    ? canCompleteInitialAllocation(detail.acquisition, detail.items)
+    : false
+
+  const proportionalPreview = useMemo(() => {
+    if (!detail || contractedCents === null || allocMode !== 'proportional') {
+      return { valid: false as const, costs: [] as readonly (MoneyCents | null)[], weights: [] as number[], errors: [] as (string | null)[] }
+    }
+    const weights: number[] = []
+    const errors: (string | null)[] = []
+    let allValid = true
+
+    for (const item of detail.items) {
+      const parsed = parsePositiveWeightInput(weightInputs[item.id] ?? '')
+      if (!parsed.ok) {
+        allValid = false
+        errors.push(parsed.error)
+      } else {
+        weights.push(parsed.value)
+        errors.push(null)
+      }
+    }
+
+    if (!allValid || weights.length !== detail.items.length) {
+      return {
+        valid: false as const,
+        costs: detail.items.map(() => null),
+        weights: [],
+        errors,
+      }
+    }
+
+    return {
+      valid: true as const,
+      costs: allocateCostProportional(contractedCents, weights),
+      weights,
+      errors,
+    }
+  }, [allocMode, contractedCents, detail, weightInputs])
+
+  const manualPreview = useMemo(() => {
+    if (!detail || contractedCents === null || allocMode !== 'manual') {
+      return null
+    }
+    const costs: (MoneyCents | null)[] = []
+    const errors: (string | null)[] = []
+    let hasParseError = false
+
+    for (const item of detail.items) {
+      const parsed = parseBrlInputToCents(manualInputs[item.id] ?? '')
+      if (!parsed.ok) {
+        hasParseError = true
+        errors.push(parsed.error)
+        costs.push(null)
+      } else if (parsed.value === null) {
+        errors.push('Informe o custo desta unidade (use 0,00 se for zero).')
+        costs.push(null)
+      } else {
+        errors.push(null)
+        costs.push(parsed.value)
+      }
+    }
+
+    return {
+      costs,
+      errors,
+      hasParseError,
+      summary: summarizeManualAllocation(contractedCents, costs),
+    }
+  }, [allocMode, contractedCents, detail, manualInputs])
+
+  function rotateAllocKey() {
+    setAllocIdempotencyKey(generateIdempotencyKey('est01-alloc'))
+    setAllocError(null)
+  }
+
+  async function handleConfirmAllocation() {
+    if (!detail || contractedCents === null) {
+      return
+    }
+
+    const allocations: CompleteAllocationEntryInput[] = []
+
+    if (allocMode === 'manual') {
+      if (!manualPreview || manualPreview.hasParseError || manualPreview.summary.hasMissingItems) {
+        setAllocError('Preencha valores válidos em reais (0,00 ou maior) para todas as unidades.')
+        return
+      }
+      if (!manualPreview.summary.matchesContracted) {
+        const diff = manualPreview.summary.differenceCents
+        setAllocError(
+          diff > 0
+            ? `A soma manual ainda está ${formatBrlCents(parseMoneyCents(diff))} abaixo do valor contratado.`
+            : `A soma manual excedeu o valor contratado em ${formatBrlCents(parseMoneyCents(Math.abs(diff)))}.`,
+        )
+        return
+      }
+      for (let i = 0; i < detail.items.length; i += 1) {
+        allocations.push({
+          item_id: detail.items[i]!.id,
+          allocated_cost_cents: manualPreview.costs[i]!,
+        })
+      }
+    } else {
+      if (!proportionalPreview.valid) {
+        setAllocError('Informe pesos ou estimativas estritamente positivos (> 0) para todas as unidades.')
+        return
+      }
+      for (let i = 0; i < detail.items.length; i += 1) {
+        allocations.push({
+          item_id: detail.items[i]!.id,
+          allocation_weight: proportionalPreview.weights[i]!,
+        })
+      }
+    }
+
+    setAllocSubmitting(true)
+    setAllocError(null)
+
+    const result = await service.completeInitialCostAllocation({
+      companyId,
+      idempotencyKey: allocIdempotencyKey,
+      acquisitionId: detail.acquisition.id,
+      allocationMode: allocMode,
+      allocations,
+    })
+
+    setAllocSubmitting(false)
+
+    if (!result.ok) {
+      if (result.code === 'session_expired') {
+        onSessionExpired()
+        return
+      }
+      setAllocError(result.message)
+      return
+    }
+
+    setEditorOpen(false)
+    setBanner(
+      result.data.replayed
+        ? 'Alocação inicial já estava confirmada para esta chave (resposta reaproveitada sem duplicação).'
+        : `Primeira alocação confirmada (${ALLOCATION_METHOD_LABELS[result.data.costAllocationMethod]}): ${formatBrlCents(result.data.allocatedTotalCents)} distribuídos em ${result.data.itemCount} ${result.data.itemCount === 1 ? 'unidade' : 'unidades'}.`,
+    )
+    onAllocationCompleted?.()
+    triggerReload()
+  }
+
+  const itemTitleById = useMemo(() => {
+    const map = new Map<string, { readonly sku: string; readonly title: string }>()
+    if (detail) {
+      for (const item of detail.items) {
+        map.set(item.id, { sku: item.sku, title: item.title })
+      }
+    }
+    return map
+  }, [detail])
+
+  return (
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+        >
+          <ArrowLeftIcon className="h-4 w-4 shrink-0" />
+          <span>Voltar às aquisições</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={triggerReload}
+          disabled={state.status === 'loading'}
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+        >
+          <RefreshIcon className="h-4 w-4 shrink-0" />
+          <span>Recarregar</span>
+        </button>
+      </div>
+
+      {banner ? (
+        <div
+          role="status"
+          className="hm-badge-gain flex items-start gap-2.5 rounded-xl p-3.5 text-sm leading-relaxed"
+        >
+          <CheckCircleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{banner}</span>
+        </div>
+      ) : null}
+
+      {state.status === 'loading' ? (
+        <section
+          role="status"
+          aria-live="polite"
+          className="hm-surface flex flex-col gap-3 rounded-2xl p-6"
+        >
+          <p className="text-base font-semibold text-[var(--hm-text)]">
+            Carregando detalhe da aquisição...
+          </p>
+          <p className="text-sm text-[var(--hm-text-secondary)]">
+            Buscando lote, unidades físicas vinculadas e trilha de eventos no banco autorizado.
+          </p>
+        </section>
+      ) : null}
+
+      {state.status === 'error' ? (
+        <section
+          role="alert"
+          className="hm-surface flex flex-col gap-4 rounded-2xl p-6"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangleIcon className="mt-0.5 h-5 w-5 shrink-0 text-[var(--hm-attention)]" />
+            <div>
+              <h1 className="text-lg font-bold text-[var(--hm-text)]">
+                Não foi possível abrir esta aquisição
+              </h1>
+              <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">{state.message}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={triggerReload}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+            >
+              Tentar novamente
+            </button>
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+            >
+              Voltar à lista
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {detail ? (
+        <>
+          {/* Cabeçalho e resumo do lote */}
+          <section
+            aria-labelledby="titulo-detalhe-aquisicao"
+            className="hm-surface flex flex-col gap-5 rounded-2xl p-4 sm:p-6"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="hm-badge-action inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold">
+                    {ACQUISITION_TYPE_LABELS[detail.acquisition.acquisition_type]}
+                  </span>
+                  <AllocationStatusBadge status={detail.allocationStatus} />
+                </div>
+                <h1
+                  id="titulo-detalhe-aquisicao"
+                  className="mt-2 break-words text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl"
+                >
+                  {detail.acquisition.title}
+                </h1>
+                <p className="mt-1 text-xs text-[var(--hm-text-muted)]">
+                  ID da aquisição: <span className="font-mono break-all">{detail.acquisition.id}</span>
+                </p>
+              </div>
+            </div>
+
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="hm-surface-subtle rounded-xl p-3.5">
+                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                  Competência da compra
+                </dt>
+                <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
+                  {formatIsoDatePtBr(detail.acquisition.competence_date)}
+                </dd>
+              </div>
+
+              <div className="hm-surface-subtle rounded-xl p-3.5">
+                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                  Valor contratado
+                </dt>
+                <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
+                  {formatBrlCents(detail.acquisition.contracted_amount_cents, 'Desconhecido (nulo)')}
+                </dd>
+              </div>
+
+              <div className="hm-surface-subtle rounded-xl p-3.5">
+                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                  Unidades vinculadas
+                </dt>
+                <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
+                  {detail.items.length} {detail.items.length === 1 ? 'unidade' : 'unidades'}
+                </dd>
+              </div>
+
+              <div className="hm-surface-subtle rounded-xl p-3.5">
+                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                  Total alocado
+                </dt>
+                <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
+                  {detail.allocationStatus === 'pending'
+                    ? 'Pendente (nulo)'
+                    : detail.allocationStatus === 'unknown_cost'
+                      ? 'Desconhecido (nulo)'
+                      : formatBrlCents(detail.allocatedSumCents)}
+                </dd>
+              </div>
+            </dl>
+
+            {detail.acquisition.notes ? (
+              <div className="hm-surface-subtle rounded-xl p-3.5 text-sm text-[var(--hm-text-secondary)]">
+                <p className="text-xs font-semibold text-[var(--hm-text-muted)]">Observações</p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-[var(--hm-text)]">
+                  {detail.acquisition.notes}
+                </p>
+              </div>
+            ) : null}
+
+            {/* Estado de alocação e D-04 */}
+            {detail.allocationStatus === 'pending' ? (
+              <div className="hm-badge-attention flex flex-col gap-3 rounded-xl p-4">
+                <div className="flex items-start gap-2.5 text-sm leading-relaxed">
+                  <ClockIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div>
+                    <p className="font-semibold">Alocação inicial de custo pendente (D-04)</p>
+                    <p className="mt-0.5 text-xs sm:text-sm">
+                      As unidades estão com custo alocado nulo. O lucro individual fica indisponível até
+                      que a primeira alocação seja concluída.
+                    </p>
+                  </div>
+                </div>
+                {canAllocate && !editorOpen ? (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        rotateAllocKey()
+                        setEditorOpen(true)
+                      }}
+                      className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+                    >
+                      Concluir primeira alocação de custo
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : detail.allocationStatus === 'allocated' ? (
+              <div className="hm-badge-gain flex items-start gap-2.5 rounded-xl p-3.5 text-xs leading-relaxed sm:text-sm">
+                <CheckCircleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  <strong>Custo inicial confirmado</strong>
+                  {detail.acquisition.cost_allocation_method
+                    ? ` (${ALLOCATION_METHOD_LABELS[detail.acquisition.cost_allocation_method]})`
+                    : ''}
+                  {detail.acquisition.cost_allocated_at
+                    ? ` em ${formatTimestampPtBr(detail.acquisition.cost_allocated_at)}`
+                    : ''}
+                  . O histórico de custos confirmados está protegido contra sobrescrita silenciosa.
+                </span>
+              </div>
+            ) : (
+              <div className="hm-surface-subtle flex items-start gap-2.5 rounded-xl p-3.5 text-xs leading-relaxed text-[var(--hm-text-secondary)] sm:text-sm">
+                <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  <strong>Custo de aquisição desconhecido:</strong> o valor contratado e os custos
+                  individuais permanecem ausentes (nulo), distintos de zero explícito.
+                </span>
+              </div>
+            )}
+          </section>
+
+          {/* Painel para concluir a primeira alocação pendente */}
+          {canAllocate && editorOpen && contractedCents !== null ? (
+            <section
+              aria-labelledby="titulo-concluir-alocacao"
+              className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2
+                    id="titulo-concluir-alocacao"
+                    className="text-lg font-bold tracking-tight text-[var(--hm-text)]"
+                  >
+                    Concluir primeira alocação pendente
+                  </h2>
+                  <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
+                    Distribua exatamente{' '}
+                    <strong className="text-[var(--hm-text)]">{formatBrlCents(contractedCents)}</strong>{' '}
+                    entre as {detail.items.length} unidades. Esta operação grava todos os custos e os
+                    eventos de auditoria de forma atômica.
+                  </p>
+                </div>
+              </div>
+
+              {allocError ? (
+                <div
+                  role="alert"
+                  className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-sm"
+                >
+                  <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{allocError}</span>
+                </div>
+              ) : null}
+
+              <fieldset className="flex flex-col gap-2">
+                <legend className="text-sm font-semibold text-[var(--hm-text)]">
+                  Método de alocação
+                </legend>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {(
+                    [
+                      {
+                        value: 'proportional',
+                        label: 'Proporcional por pesos positivos',
+                        hint: 'Maior resto com desempate determinístico na ordem das unidades.',
+                      },
+                      {
+                        value: 'manual',
+                        label: 'Manual em reais',
+                        hint: 'A soma deve fechar exatamente o valor contratado.',
+                      },
+                    ] as const
+                  ).map((opt) => (
+                    <label
+                      key={opt.value}
+                      className={[
+                        'flex min-h-12 cursor-pointer items-start gap-2.5 rounded-xl border p-3',
+                        allocMode === opt.value
+                          ? 'border-[var(--hm-action)] bg-[var(--hm-action-soft)]'
+                          : 'border-[var(--hm-border)] bg-[var(--hm-surface-subtle)]',
+                      ].join(' ')}
+                    >
+                      <input
+                        type="radio"
+                        name="complete-alloc-mode"
+                        value={opt.value}
+                        checked={allocMode === opt.value}
+                        onChange={() => {
+                          rotateAllocKey()
+                          setAllocMode(opt.value)
+                        }}
+                        className="mt-1 h-4 w-4 shrink-0 accent-[var(--hm-action)]"
+                      />
+                      <span>
+                        <span className="block text-sm font-semibold text-[var(--hm-text)]">
+                          {opt.label}
+                        </span>
+                        <span className="mt-0.5 block text-xs text-[var(--hm-text-secondary)]">
+                          {opt.hint}
+                        </span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+
+              {allocMode === 'manual' && manualPreview ? (
+                <div
+                  className={[
+                    'flex flex-wrap items-center justify-between gap-2 rounded-xl p-3.5 text-xs sm:text-sm',
+                    manualPreview.summary.matchesContracted
+                      ? 'hm-badge-gain'
+                      : 'hm-badge-attention',
+                  ].join(' ')}
+                >
+                  <span>
+                    Soma manual: <strong>{formatBrlCents(manualPreview.summary.allocatedSumCents)}</strong>{' '}
+                    de <strong>{formatBrlCents(contractedCents)}</strong>
+                  </span>
+                  <span className="font-semibold">
+                    {manualPreview.summary.hasMissingItems
+                      ? 'Preencha todas as unidades'
+                      : manualPreview.summary.matchesContracted
+                        ? 'Fechamento exato'
+                        : manualPreview.summary.differenceCents > 0
+                          ? `Faltam ${formatBrlCents(parseMoneyCents(manualPreview.summary.differenceCents))}`
+                          : `Excedeu ${formatBrlCents(parseMoneyCents(Math.abs(manualPreview.summary.differenceCents)))}`}
+                  </span>
+                </div>
+              ) : null}
+
+              <ul className="flex flex-col gap-3">
+                {detail.items.map((item, index) => {
+                  const previewCost =
+                    allocMode === 'proportional'
+                      ? proportionalPreview.costs[index] ?? null
+                      : manualPreview?.costs[index] ?? null
+                  const fieldError =
+                    allocMode === 'proportional'
+                      ? proportionalPreview.errors[index]
+                      : manualPreview?.errors[index]
+
+                  return (
+                    <li
+                      key={item.id}
+                      className="hm-surface-subtle flex flex-col gap-2.5 rounded-xl p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[var(--hm-text)]">
+                          #{index + 1} · {item.title}
+                        </p>
+                        <p className="text-xs text-[var(--hm-text-secondary)]">
+                          SKU <span className="font-mono">{item.sku}</span> · {item.category}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col gap-1 sm:w-56">
+                        {allocMode === 'proportional' ? (
+                          <>
+                            <label
+                              htmlFor={`alloc-weight-${item.id}`}
+                              className="text-xs font-semibold text-[var(--hm-text)]"
+                            >
+                              Peso / estimativa — #{index + 1}
+                            </label>
+                            <input
+                              id={`alloc-weight-${item.id}`}
+                              type="text"
+                              inputMode="decimal"
+                              value={weightInputs[item.id] ?? ''}
+                              onChange={(event) => {
+                                rotateAllocKey()
+                                setWeightInputs((prev) => ({
+                                  ...prev,
+                                  [item.id]: event.target.value,
+                                }))
+                              }}
+                              className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                            />
+                            {previewCost !== null ? (
+                              <span className="text-xs font-semibold text-[var(--hm-gain)]">
+                                Previsto: {formatBrlCents(previewCost)}
+                              </span>
+                            ) : null}
+                          </>
+                        ) : (
+                          <>
+                            <label
+                              htmlFor={`alloc-manual-${item.id}`}
+                              className="text-xs font-semibold text-[var(--hm-text)]"
+                            >
+                              Custo alocado (R$) — #{index + 1}
+                            </label>
+                            <input
+                              id={`alloc-manual-${item.id}`}
+                              type="text"
+                              inputMode="decimal"
+                              value={manualInputs[item.id] ?? ''}
+                              onChange={(event) => {
+                                rotateAllocKey()
+                                setManualInputs((prev) => ({
+                                  ...prev,
+                                  [item.id]: event.target.value,
+                                }))
+                              }}
+                              placeholder="Ex.: 500,00 ou 0,00"
+                              className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                            />
+                          </>
+                        )}
+                        {fieldError ? (
+                          <span className="text-xs font-medium text-[var(--hm-attention)]">
+                            {fieldError}
+                          </span>
+                        ) : null}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+
+              <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--hm-border)] pt-3">
+                <button
+                  type="button"
+                  disabled={allocSubmitting}
+                  onClick={() => {
+                    setEditorOpen(false)
+                    setAllocError(null)
+                  }}
+                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={allocSubmitting}
+                  onClick={() => void handleConfirmAllocation()}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
+                >
+                  <CheckCircleIcon className="h-4 w-4 shrink-0" />
+                  <span>
+                    {allocSubmitting
+                      ? 'Confirmando alocação...'
+                      : allocError
+                        ? 'Tentar confirmar alocação novamente'
+                        : 'Confirmar primeira alocação'}
+                  </span>
+                </button>
+              </div>
+            </section>
+          ) : null}
+
+          {/* Unidades físicas vinculadas */}
+          <section
+            aria-labelledby="titulo-unidades-vinculadas"
+            className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
+          >
+            <div>
+              <h2
+                id="titulo-unidades-vinculadas"
+                className="text-lg font-bold tracking-tight text-[var(--hm-text)]"
+              >
+                Unidades físicas vinculadas ({detail.items.length})
+              </h2>
+              <p className="mt-1 text-xs text-[var(--hm-text-secondary)] sm:text-sm">
+                Cada unidade possui identificador único, SKU exclusivo na empresa e vínculo direto com
+                esta aquisição.
+              </p>
+            </div>
+
+            {detail.items.length === 0 ? (
+              <p className="hm-surface-subtle rounded-xl p-4 text-sm text-[var(--hm-text-secondary)]">
+                Nenhuma unidade física vinculada a esta aquisição.
+              </p>
+            ) : (
+              <ul className="flex flex-col gap-2.5">
+                {detail.items.map((item, index) => (
+                  <li
+                    key={item.id}
+                    className="hm-surface-subtle flex flex-col gap-2 rounded-xl p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="hm-badge-action inline-flex rounded-md px-2 py-0.5 font-mono text-xs font-bold">
+                          {item.sku}
+                        </span>
+                        <span className="rounded-md border border-[var(--hm-border)] bg-[var(--hm-surface)] px-2 py-0.5 text-xs font-medium text-[var(--hm-text-secondary)]">
+                          {OPERATIONAL_STATUS_LABELS[item.operational_status]}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 break-words text-sm font-semibold text-[var(--hm-text)]">
+                        #{index + 1} · {item.title}
+                      </p>
+                      <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                        {item.category} · {ITEM_CONDITION_LABELS[item.condition]}
+                        {item.brand ? ` · ${item.brand}` : ''}
+                        {item.model ? ` ${item.model}` : ''}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11px] break-all text-[var(--hm-text-muted)]">
+                        ID: {item.id}
+                      </p>
+                    </div>
+
+                    <div className="sm:text-right">
+                      <p className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                        Custo alocado
+                      </p>
+                      <p className="mt-0.5 text-sm font-bold text-[var(--hm-text)]">
+                        {item.allocated_cost_cents !== null
+                          ? formatBrlCents(item.allocated_cost_cents)
+                          : detail.allocationStatus === 'pending'
+                            ? 'Pendente (nulo)'
+                            : 'Desconhecido (nulo)'}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* Histórico de eventos */}
+          <section
+            aria-labelledby="titulo-historico-eventos"
+            className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
+          >
+            <div>
+              <h2
+                id="titulo-historico-eventos"
+                className="text-lg font-bold tracking-tight text-[var(--hm-text)]"
+              >
+                Histórico de eventos ({detail.events.length})
+              </h2>
+              <p className="mt-1 text-xs text-[var(--hm-text-secondary)] sm:text-sm">
+                Trilha imutável (append-only) de entrada e alocação das unidades desta aquisição.
+              </p>
+            </div>
+
+            {detail.events.length === 0 ? (
+              <p className="hm-surface-subtle rounded-xl p-4 text-sm text-[var(--hm-text-secondary)]">
+                Nenhum evento registrado para esta aquisição até o momento.
+              </p>
+            ) : (
+              <ol className="flex flex-col gap-2">
+                {detail.events.map((evt) => {
+                  const unitInfo = itemTitleById.get(evt.item_id)
+                  return (
+                    <li
+                      key={evt.id}
+                      className="hm-surface-subtle flex flex-col gap-1 rounded-xl px-3.5 py-3 text-xs sm:text-sm"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-[var(--hm-text)]">
+                          {EVENT_TYPE_LABELS[evt.event_type]}
+                          {unitInfo ? ` · ${unitInfo.sku}` : ''}
+                        </span>
+                        <span className="text-xs text-[var(--hm-text-muted)]">
+                          Competência {formatIsoDatePtBr(evt.business_date)} · Registrado em{' '}
+                          {formatTimestampPtBr(evt.recorded_at)}
+                        </span>
+                      </div>
+                      <p className="break-words text-xs text-[var(--hm-text-secondary)]">
+                        {evt.summary}
+                        {unitInfo ? ` (${unitInfo.title})` : ''}
+                      </p>
+                    </li>
+                  )
+                })}
+              </ol>
+            )}
+          </section>
+        </>
+      ) : null}
+    </div>
+  )
+}

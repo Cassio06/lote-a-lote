@@ -1,5 +1,6 @@
-import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js'
+import type { SupabaseClient, User } from '@supabase/supabase-js'
 import type { SupabasePublicConfig } from '../app/config'
+import { createAppSupabaseClient } from '../lib/supabaseClient'
 import { isAllowedRedirectUrl, type RecoveryUrlPayload } from './redirect'
 import type {
   ActionResult,
@@ -43,15 +44,11 @@ function isExpiredSessionError(code: string | undefined, message: string | undef
   )
 }
 
-export function createSupabaseAuthService(config: SupabasePublicConfig): AuthService {
-  const client: SupabaseClient = createClient(config.url, config.publishableKey, {
-    auth: {
-      flowType: 'pkce',
-      persistSession: true,
-      autoRefreshToken: true,
-      detectSessionInUrl: false,
-    },
-  })
+export function createSupabaseAuthService(
+  configOrClient: SupabasePublicConfig | SupabaseClient,
+): AuthService {
+  const client: SupabaseClient =
+    'auth' in configOrClient ? configOrClient : createAppSupabaseClient(configOrClient)
 
   const inFlightRecovery = new Map<string, Promise<ActionResult>>()
 

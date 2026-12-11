@@ -1,0 +1,307 @@
+import { useCallback, useEffect, useState } from 'react'
+import type {
+  AcquisitionSummary,
+  AcquisitionsService,
+  CreateAcquisitionResult,
+} from '../../acquisitions/types'
+import {
+  ACQUISITION_TYPE_LABELS,
+  formatBrlCents,
+  formatIsoDatePtBr,
+} from '../../domain/acquisitions'
+import { AlertTriangleIcon, PlusIcon, RefreshIcon } from '../Icons'
+import { AcquisitionCreateWizard } from './AcquisitionCreateWizard'
+import { AcquisitionDetailView } from './AcquisitionDetailView'
+import { AllocationStatusBadge } from './AllocationStatusBadge'
+
+interface AcquisitionsSectionProps {
+  readonly companyId: string
+  readonly service: AcquisitionsService | null
+  readonly initialView?: 'list' | 'create'
+  readonly onSessionExpired: () => void
+}
+
+type ViewMode =
+  | { readonly kind: 'list' }
+  | { readonly kind: 'create' }
+  | { readonly kind: 'detail'; readonly acquisitionId: string; readonly banner?: string | null }
+
+type ListState =
+  | { readonly status: 'loading' }
+  | { readonly status: 'error'; readonly message: string }
+  | { readonly status: 'loaded'; readonly items: readonly AcquisitionSummary[] }
+
+export function AcquisitionsSection({
+  companyId,
+  service,
+  initialView = 'list',
+  onSessionExpired,
+}: AcquisitionsSectionProps) {
+  const [view, setView] = useState<ViewMode>(() =>
+    initialView === 'create' ? { kind: 'create' } : { kind: 'list' },
+  )
+  const [listState, setListState] = useState<ListState>(() =>
+    service
+      ? { status: 'loading' }
+      : { status: 'error', message: 'Serviço de aquisições não está disponível neste ambiente.' },
+  )
+  const [reloadToken, setReloadToken] = useState(0)
+
+  const triggerListReload = useCallback(() => {
+    if (!service) {
+      setListState({
+        status: 'error',
+        message: 'Serviço de aquisições não está disponível neste ambiente.',
+      })
+      return
+    }
+    setListState({ status: 'loading' })
+    setReloadToken((prev) => prev + 1)
+  }, [service])
+
+  useEffect(() => {
+    if (view.kind !== 'list' || !service) {
+      return
+    }
+
+    let active = true
+    async function fetchList() {
+      const result = await service!.listAcquisitions(companyId)
+      if (!active) {
+        return
+      }
+      if (!result.ok) {
+        if (result.code === 'session_expired') {
+          onSessionExpired()
+          return
+        }
+        setListState({ status: 'error', message: result.message })
+        return
+      }
+      setListState({ status: 'loaded', items: result.data })
+    }
+
+    void fetchList()
+    return () => {
+      active = false
+    }
+  }, [companyId, onSessionExpired, reloadToken, service, view.kind])
+
+  function returnToList() {
+    setListState(
+      service
+        ? { status: 'loading' }
+        : { status: 'error', message: 'Serviço de aquisições não está disponível neste ambiente.' },
+    )
+    setView({ kind: 'list' })
+    setReloadToken((prev) => prev + 1)
+  }
+
+  function handleCreated(result: CreateAcquisitionResult) {
+    const banner = result.replayed
+      ? `Confirmação idempotente reaproveitada sem duplicar registros (${result.itemCount} ${result.itemCount === 1 ? 'unidade' : 'unidades'}).`
+      : `Aquisição confirmada com ${result.itemCount} ${result.itemCount === 1 ? 'unidade física' : 'unidades físicas'} e ${result.itemCount} ${result.itemCount === 1 ? 'evento de entrada' : 'eventos de entrada'}.`
+    setView({
+      kind: 'detail',
+      acquisitionId: result.acquisitionId,
+      banner,
+    })
+  }
+
+  if (view.kind === 'create') {
+    if (!service) {
+      return (
+        <section role="alert" className="hm-surface mx-auto max-w-3xl rounded-2xl p-6">
+          <h1 className="text-lg font-bold text-[var(--hm-text)]">Serviço indisponível</h1>
+          <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
+            Não é possível cadastrar aquisições sem conexão ao banco autorizado.
+          </p>
+        </section>
+      )
+    }
+
+    return (
+      <AcquisitionCreateWizard
+        companyId={companyId}
+        service={service}
+        onCancel={returnToList}
+        onCreated={handleCreated}
+        onSessionExpired={onSessionExpired}
+      />
+    )
+  }
+
+  if (view.kind === 'detail') {
+    if (!service) {
+      return null
+    }
+    return (
+      <AcquisitionDetailView
+        companyId={companyId}
+        acquisitionId={view.acquisitionId}
+        service={service}
+        initialBanner={view.banner ?? null}
+        onBack={returnToList}
+        onSessionExpired={onSessionExpired}
+      />
+    )
+  }
+
+  return (
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+      <section className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold tracking-tight text-[var(--hm-text)]">Aquisições</h1>
+            <p className="mt-1 text-sm leading-relaxed text-[var(--hm-text-secondary)]">
+              Cadastre compras de PC completo, kit, lote ou peça avulsa, gere unidades físicas
+              individuais e gerencie a alocação inicial de custo em centavos (D-04).
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={triggerListReload}
+              disabled={listState.status === 'loading'}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshIcon className="h-4 w-4 shrink-0" />
+              <span>Atualizar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setView({ kind: 'create' })}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+            >
+              <PlusIcon className="h-4 w-4 shrink-0" />
+              <span>Nova aquisição</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {listState.status === 'loading' ? (
+        <section
+          role="status"
+          aria-live="polite"
+          className="hm-surface flex flex-col gap-2 rounded-2xl p-6"
+        >
+          <p className="text-base font-semibold text-[var(--hm-text)]">
+            Carregando aquisições...
+          </p>
+          <p className="text-sm text-[var(--hm-text-secondary)]">
+            Consultando registros autorizados da empresa.
+          </p>
+        </section>
+      ) : null}
+
+      {listState.status === 'error' ? (
+        <section
+          role="alert"
+          className="hm-surface flex flex-col gap-4 rounded-2xl p-6"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangleIcon className="mt-0.5 h-5 w-5 shrink-0 text-[var(--hm-attention)]" />
+            <div>
+              <h2 className="text-base font-bold text-[var(--hm-text)]">
+                Erro ao carregar aquisições
+              </h2>
+              <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">{listState.message}</p>
+            </div>
+          </div>
+          <div>
+            <button
+              type="button"
+              onClick={triggerListReload}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+            >
+              Tentar novamente
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {listState.status === 'loaded' && listState.items.length === 0 ? (
+        <section
+          aria-labelledby="titulo-aquisicoes-vazio"
+          className="hm-surface flex flex-col items-start gap-3 rounded-2xl p-6"
+        >
+          <h2
+            id="titulo-aquisicoes-vazio"
+            className="text-lg font-bold text-[var(--hm-text)]"
+          >
+            Nenhuma aquisição cadastrada ainda
+          </h2>
+          <p className="max-w-xl text-sm leading-relaxed text-[var(--hm-text-secondary)]">
+            Registre sua primeira compra de PC, kit, lote ou peça avulsa para gerar as unidades
+            físicas no estoque com rastreabilidade de origem e alocação de custo.
+          </p>
+          <button
+            type="button"
+            onClick={() => setView({ kind: 'create' })}
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+          >
+            <PlusIcon className="h-4 w-4 shrink-0" />
+            <span>Registrar primeira aquisição</span>
+          </button>
+        </section>
+      ) : null}
+
+      {listState.status === 'loaded' && listState.items.length > 0 ? (
+        <ul className="flex flex-col gap-3" aria-label="Lista de aquisições">
+          {listState.items.map((summary) => (
+            <li
+              key={summary.acquisition.id}
+              className="hm-surface flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="hm-badge-action inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold">
+                    {ACQUISITION_TYPE_LABELS[summary.acquisition.acquisition_type]}
+                  </span>
+                  <AllocationStatusBadge status={summary.allocationStatus} />
+                </div>
+
+                <h2 className="mt-2 break-words text-base font-bold text-[var(--hm-text)] sm:text-lg">
+                  {summary.acquisition.title}
+                </h2>
+
+                <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--hm-text-secondary)] sm:text-sm">
+                  <span>Competência: {formatIsoDatePtBr(summary.acquisition.competence_date)}</span>
+                  <span>
+                    {summary.itemCount} {summary.itemCount === 1 ? 'unidade' : 'unidades'}
+                  </span>
+                  <span>
+                    Contratado:{' '}
+                    <strong className="text-[var(--hm-text)]">
+                      {formatBrlCents(
+                        summary.acquisition.contracted_amount_cents,
+                        'Desconhecido (nulo)',
+                      )}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setView({
+                      kind: 'detail',
+                      acquisitionId: summary.acquisition.id,
+                    })
+                  }
+                  className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] sm:w-auto cursor-pointer"
+                >
+                  Ver detalhe
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}

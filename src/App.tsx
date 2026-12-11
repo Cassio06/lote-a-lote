@@ -1,36 +1,79 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
+import { createSupabaseAcquisitionsService } from './acquisitions/supabaseAcquisitionsService'
+import type { AcquisitionsService } from './acquisitions/types'
 import { getAppConfig } from './app/config'
 import { NAV_ITEMS, type NavSectionId } from './app/navigation'
 import { createSupabaseAuthService } from './auth/supabaseAuthService'
 import type { AuthService } from './auth/types'
 import { useAuth } from './auth/useAuth'
 import { AuthScreen } from './components/AuthScreen'
-import { BrandChipIcon, HomeIcon, LogOutIcon, SlidersIcon } from './components/Icons'
+import {
+  BrandChipIcon,
+  HomeIcon,
+  LayersIcon,
+  LogOutIcon,
+  PlusIcon,
+  SlidersIcon,
+} from './components/Icons'
 import { ThemeSelector } from './components/ThemeSelector'
+import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
+import { createAppSupabaseClient } from './lib/supabaseClient'
 import { formatPreferenceLabel, formatResolvedThemeLabel } from './theme/theme'
 import { useTheme } from './theme/useTheme'
 
 export interface AppProps {
   readonly authServiceOverride?: AuthService | null
+  readonly acquisitionsServiceOverride?: AcquisitionsService | null
   readonly configurationIssueOverride?: string | null
 }
 
 function renderNavIcon(id: NavSectionId) {
   const iconClass = 'h-5 w-5 shrink-0'
-  return id === 'inicio' ? <HomeIcon className={iconClass} /> : <SlidersIcon className={iconClass} />
+  if (id === 'inicio') {
+    return <HomeIcon className={iconClass} />
+  }
+  if (id === 'aquisicoes') {
+    return <LayersIcon className={iconClass} />
+  }
+  return <SlidersIcon className={iconClass} />
 }
 
-export function App({ authServiceOverride, configurationIssueOverride }: AppProps = {}) {
+export function App({
+  authServiceOverride,
+  acquisitionsServiceOverride,
+  configurationIssueOverride,
+}: AppProps = {}) {
   const config = useMemo(() => getAppConfig(), [])
+
+  const sharedSupabaseClient = useMemo(() => {
+    if (!config.supabase) {
+      return null
+    }
+    if (authServiceOverride !== undefined && acquisitionsServiceOverride !== undefined) {
+      return null
+    }
+    return createAppSupabaseClient(config.supabase)
+  }, [acquisitionsServiceOverride, authServiceOverride, config.supabase])
+
   const authService = useMemo(() => {
     if (authServiceOverride !== undefined) {
       return authServiceOverride
     }
-    if (!config.supabase) {
+    if (!sharedSupabaseClient) {
       return null
     }
-    return createSupabaseAuthService(config.supabase)
-  }, [authServiceOverride, config.supabase])
+    return createSupabaseAuthService(sharedSupabaseClient)
+  }, [authServiceOverride, sharedSupabaseClient])
+
+  const acquisitionsService = useMemo(() => {
+    if (acquisitionsServiceOverride !== undefined) {
+      return acquisitionsServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseAcquisitionsService(sharedSupabaseClient)
+  }, [acquisitionsServiceOverride, sharedSupabaseClient])
 
   const configurationIssue =
     configurationIssueOverride !== undefined
@@ -40,6 +83,26 @@ export function App({ authServiceOverride, configurationIssueOverride }: AppProp
   const theme = useTheme()
   const auth = useAuth(authService, configurationIssue)
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio')
+  const [acquisitionsViewKey, setAcquisitionsViewKey] = useState(0)
+  const [acquisitionsInitialView, setAcquisitionsInitialView] = useState<'list' | 'create'>('list')
+
+  const handleOpenNewAcquisition = useCallback(() => {
+    setAcquisitionsInitialView('create')
+    setAcquisitionsViewKey((prev) => prev + 1)
+    setActiveSection('aquisicoes')
+  }, [])
+
+  const handleSelectNavSection = useCallback((sectionId: NavSectionId) => {
+    if (sectionId === 'aquisicoes') {
+      setAcquisitionsInitialView('list')
+      setAcquisitionsViewKey((prev) => prev + 1)
+    }
+    setActiveSection(sectionId)
+  }, [])
+
+  const handleSessionExpired = useCallback(() => {
+    void auth.signOut()
+  }, [auth])
 
   if (auth.state.status !== 'authenticated') {
     return (
@@ -87,6 +150,17 @@ export function App({ authServiceOverride, configurationIssueOverride }: AppProp
             </div>
           </div>
 
+          <div className="px-4 pt-4">
+            <button
+              type="button"
+              onClick={handleOpenNewAcquisition}
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-3.5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] transition-colors hover:bg-[var(--hm-action-hover)] cursor-pointer"
+            >
+              <PlusIcon className="h-4 w-4 shrink-0" />
+              <span>Nova aquisição</span>
+            </button>
+          </div>
+
           <nav aria-label="Navegação principal" className="flex flex-1 flex-col gap-1.5 p-4">
             {NAV_ITEMS.map((item) => {
               const isCurrent = activeSection === item.id
@@ -95,7 +169,7 @@ export function App({ authServiceOverride, configurationIssueOverride }: AppProp
                   key={item.id}
                   type="button"
                   aria-current={isCurrent ? 'page' : undefined}
-                  onClick={() => setActiveSection(item.id)}
+                  onClick={() => handleSelectNavSection(item.id)}
                   className={[
                     'flex min-h-11 w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-left text-sm font-semibold transition-colors cursor-pointer',
                     isCurrent
@@ -128,8 +202,8 @@ export function App({ authServiceOverride, configurationIssueOverride }: AppProp
         {/* Coluna principal */}
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="sticky top-0 z-30 border-b border-[var(--hm-border)] bg-[var(--hm-surface)]/95 backdrop-blur-xs">
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6 lg:px-8">
-              <div className="flex min-w-0 items-center gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-6 lg:px-8">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <span
                   className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--hm-action)] text-[var(--hm-action-text)] lg:hidden"
                   aria-hidden="true"
@@ -155,6 +229,14 @@ export function App({ authServiceOverride, configurationIssueOverride }: AppProp
                 </span>
                 <button
                   type="button"
+                  onClick={handleOpenNewAcquisition}
+                  className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg bg-[var(--hm-action)] px-3 py-2 text-xs font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] lg:hidden cursor-pointer"
+                >
+                  <PlusIcon className="h-4 w-4 shrink-0" />
+                  <span>Nova</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => void auth.signOut()}
                   className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] lg:hidden cursor-pointer"
                 >
@@ -168,7 +250,7 @@ export function App({ authServiceOverride, configurationIssueOverride }: AppProp
           <main
             id="conteudo-principal"
             tabIndex={-1}
-            className="flex-1 px-4 pt-5 pb-24 focus:outline-none sm:px-6 lg:px-8 lg:py-8"
+            className="flex-1 px-3 pt-5 pb-24 focus:outline-none sm:px-6 lg:px-8 lg:py-8"
           >
             {activeSection === 'inicio' ? (
               <div className="mx-auto flex max-w-5xl flex-col gap-5">
@@ -186,15 +268,32 @@ export function App({ authServiceOverride, configurationIssueOverride }: AppProp
                       </h1>
 
                       <p className="max-w-xl text-sm leading-relaxed text-[var(--hm-text-secondary)] sm:text-base">
-                        Sessão autenticada para <strong>{user.email}</strong>. Ainda não há
-                        registros cadastrados nesta empresa.
+                        Sessão autenticada para <strong>{user.email}</strong>. Cadastre aquisições
+                        de PC, kit, lote ou peça avulsa e acompanhe as unidades físicas e a alocação
+                        inicial de custo.
                       </p>
 
-                      <div className="pt-1">
+                      <div className="flex flex-wrap gap-2.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={handleOpenNewAcquisition}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] transition-colors hover:bg-[var(--hm-action-hover)] cursor-pointer"
+                        >
+                          <PlusIcon className="h-4 w-4 shrink-0" />
+                          <span>Registrar aquisição</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectNavSection('aquisicoes')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <LayersIcon className="h-4 w-4 shrink-0" />
+                          <span>Ver aquisições</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => setActiveSection('aparencia')}
-                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] transition-colors hover:bg-[var(--hm-action-hover)] cursor-pointer"
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
                           <SlidersIcon className="h-4 w-4 shrink-0" />
                           <span>Ajustar aparência</span>
@@ -214,21 +313,31 @@ export function App({ authServiceOverride, configurationIssueOverride }: AppProp
                 </section>
 
                 <section
-                  aria-labelledby="titulo-estado-vazio"
+                  aria-labelledby="titulo-operacao-disponivel"
                   className="hm-surface rounded-2xl p-5 sm:p-6"
                 >
                   <h2
-                    id="titulo-estado-vazio"
+                    id="titulo-operacao-disponivel"
                     className="text-base font-semibold text-[var(--hm-text)]"
                   >
-                    Nenhum dado cadastrado ainda
+                    Operações disponíveis nesta etapa (EST-01)
                   </h2>
                   <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-                    Compras, estoque, vendas, trocas e indicadores financeiros desta empresa
-                    aparecerão aqui nas próximas etapas.
+                    O módulo de <strong>Aquisições</strong> já persiste compras, unidades físicas
+                    individuais, histórico de eventos e alocação de custo em centavos no banco
+                    autorizado. Pagamentos (FIN-01), busca avançada de estoque (EST-02), manutenção
+                    (EST-03) e vendas/trocas (NEG) chegam nas próximas etapas.
                   </p>
                 </section>
               </div>
+            ) : activeSection === 'aquisicoes' ? (
+              <AcquisitionsSection
+                key={acquisitionsViewKey}
+                companyId={company.companyId}
+                service={acquisitionsService}
+                initialView={acquisitionsInitialView}
+                onSessionExpired={handleSessionExpired}
+              />
             ) : (
               <div className="mx-auto flex max-w-3xl flex-col gap-5">
                 <section
@@ -287,7 +396,7 @@ export function App({ authServiceOverride, configurationIssueOverride }: AppProp
         aria-label="Navegação inferior"
         className="hm-safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-[var(--hm-border)] bg-[var(--hm-surface)]/95 backdrop-blur-xs lg:hidden"
       >
-        <div className="mx-auto grid max-w-md grid-cols-2 gap-1 px-2 pt-1.5">
+        <div className="mx-auto grid max-w-md grid-cols-3 gap-1 px-2 pt-1.5">
           {NAV_ITEMS.map((item) => {
             const isCurrent = activeSection === item.id
             return (
@@ -295,16 +404,16 @@ export function App({ authServiceOverride, configurationIssueOverride }: AppProp
                 key={item.id}
                 type="button"
                 aria-current={isCurrent ? 'page' : undefined}
-                onClick={() => setActiveSection(item.id)}
+                onClick={() => handleSelectNavSection(item.id)}
                 className={[
-                  'flex min-h-12 flex-col items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer',
+                  'flex min-h-12 flex-col items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors cursor-pointer',
                   isCurrent
                     ? 'bg-[var(--hm-action-soft)] text-[var(--hm-action-soft-text)]'
                     : 'text-[var(--hm-text-secondary)] hover:bg-[var(--hm-surface-subtle)] hover:text-[var(--hm-text)]',
                 ].join(' ')}
               >
                 {renderNavIcon(item.id)}
-                <span>{item.label}</span>
+                <span className="truncate">{item.label}</span>
               </button>
             )
           })}

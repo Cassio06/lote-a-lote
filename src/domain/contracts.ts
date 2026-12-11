@@ -1,8 +1,8 @@
 /**
  * Contratos puros de precisão monetária, granularidade temporal legada,
- * proveniência e entidades fundacionais do banco (FND-03).
+ * proveniência e entidades fundacionais do banco (FND-03 / EST-01).
  *
- * Não implementa fórmulas financeiras em aberto (D-04, D-05, D-07, D-14, D-22).
+ * Mantém fora de escopo fórmulas financeiras ainda em aberto (D-05, D-07, D-14, D-22).
  */
 
 export type CurrencyCode = 'BRL'
@@ -16,6 +16,8 @@ export type ActorSource = 'user' | 'system' | 'migration'
 export type AcquisitionType = 'pc' | 'kit' | 'lot' | 'single_item'
 
 export type AcquisitionStatus = 'draft' | 'open' | 'closed' | 'cancelled'
+
+export type CostAllocationMethod = 'manual' | 'proportional'
 
 export type ItemCondition =
   | 'new_sealed'
@@ -91,6 +93,8 @@ export interface AcquisitionRecord {
   readonly competence_date: string
   readonly currency_code: CurrencyCode
   readonly contracted_amount_cents: MoneyCents | null
+  readonly cost_allocation_method?: CostAllocationMethod | null
+  readonly cost_allocated_at?: string | null
   readonly notes: string | null
   readonly source_system: RecordSource
   readonly recorded_by_source: ActorSource

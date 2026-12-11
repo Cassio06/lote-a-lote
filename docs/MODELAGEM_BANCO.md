@@ -222,3 +222,29 @@ As decisões abaixo permanecem **abertas** e **não foram fixadas** nas migratio
 | **D-07 · Trocas com várias unidades e vários lotes** | Rateio de custo e volta entre M unidades recebidas, tratamento de volta > custo, volta pendente e divisão quando saídas vêm de lotes diferentes. | (A) Rateio proporcional aos valores atribuídos confirmados com maior resto em centavos e tabela `item_origin_allocations`; (B) restrição inicial a 1 lote de origem na primeira entrega de trocas, evoluindo para N lotes com confirmação explícita. | `inventory_items.origin_acquisition_id` é opcional e não existe FK rígida 1:1 entre itens trocados, deixando caminho livre para `deals`, `deal_lines` e `item_origin_allocations`. |
 | **D-14 · Devolução, estorno e descarte** | Competência de ajustes pós-venda, base de custo na reintegração de unidade devolvida e tratamento de perda parcial/integral no descarte. | (A) Eventos compensatórios no mês do evento confirmado referenciando a venda original; (B) reabertura de novo ciclo na unidade mantendo histórico do ciclo anterior. | `inventory_item_events` é estritamente *append-only* (`UPDATE`/`DELETE` bloqueados) e `inventory_items` já prevê os estados `returned_for_inspection` e `discarded` sem embutir reversão financeira automática. |
 | **D-22 · Recuperação do investimento** | Critério definitivo do denominador em compras parceladas (capital contratado vs principal efetivamente pago) e em compras com contraprestação não monetária (troca). | (A) Expor ambos os referenciais (desembolsado e contratado) e usar capital contratado na data definitiva; (B) incluir valor acordado de itens entregues como base de capital em compras com troca. | A FND-03 separa `competence_date` (negócio) de `recorded_at` (sistema) e guarda `contracted_amount_cents` separado das futuras tabelas de obrigações (`settlements`) e caixa efetivo (`cash_entries`). |
+
+---
+
+## 8. Extensão operacional da EST-01 (aquisições, unidades físicas e alocação D-04)
+
+Implementada na migration estritamente aditiva `20261211000400_est01_acquisitions_and_cost_allocation.sql`, preservando integralmente as migrations da FND-02 e da FND-03 e mantendo fora de escopo `D-05` (custos diretos na base), `FIN-01`, `EST-02`, `EST-03` e `NEG`.
+
+### 8.1 Colunas, triggers e objetos internos aditivos
+
+- **`public.acquisitions`:** adiciona `cost_allocation_method` (`'manual' | 'proportional' | null`) e `cost_allocated_at` (`timestamptz | null`), com *check constraint* de coerência (`cost_allocated_at` só pode ser preenchido junto com `cost_allocation_method` e `contracted_amount_cents IS NOT NULL`).
+- **Proteção do histórico de custos confirmados:**
+  - `trg_acquisitions_protect_confirmed_cost` (`BEFORE UPDATE` em `public.acquisitions`) rejeita alteração de `cost_allocated_at`, `cost_allocation_method` ou `contracted_amount_cents` após a confirmação inicial (`SQLSTATE '42501'`).
+  - `trg_inventory_items_protect_confirmed_cost` (`BEFORE UPDATE` em `public.inventory_items`) rejeita sobrescrita silenciosa de `allocated_cost_cents` após confirmado (`SQLSTATE '42501'`).
+- **Objetos privados no schema `internal`:**
+  - `internal.company_sku_counters` (com `RLS`, `FORCE RLS` e `REVOKE ALL FROM PUBLIC, anon, authenticated`) e `internal.next_inventory_sku(company_id, category)` garantem SKUs únicos por empresa mesmo para componentes idênticos e sob concorrência.
+  - `internal.parse_jsonb_safe_bigint` valida inteiros exatos sem frações nem notação científica dentro do intervalo seguro (`0..9007199254740991`).
+  - `internal.allocate_cost_proportional(total_cents, weights[])` executa o método do maior resto em `numeric` exato com desempate determinístico pela ordem das unidades (ex.: `100` centavos em `[1, 1, 1]` → `[34, 33, 33]`).
+
+### 8.2 RPCs públicos restritos e matriz de privilégios
+
+As tabelas `public.acquisitions`, `public.inventory_items` e `public.inventory_item_events` permanecem **somente leitura (`SELECT`)** para `authenticated` e inacessíveis para `anon`. Toda escrita operacional da EST-01 passa exclusivamente por duas RPCs `SECURITY DEFINER` com `SET search_path = pg_catalog`, derivando o ator exclusivamente de `auth.uid()` e exigindo vínculo `active` na empresa alvo:
+
+| Função (`public`) | Finalidade única | `PUBLIC` / `anon` | `authenticated` | Garantias transacionais |
+|---|---|---|---|---|
+| `public.create_acquisition_with_items(...)` | Cadastrar aquisição (`pc`, `kit`, `lot`, `single_item`), unidades físicas, eventos `'acquired'` e alocação inicial (`manual`, `proportional`, `pending` ou `unknown_cost`) | **Revogado** (`REVOKE ALL`) | `EXECUTE` (valida `auth.uid()` + vínculo `active`) | Mesma transação com `internal.begin_idempotent_command` / `complete_idempotent_command`, validação de soma/pesos/faixa no servidor e rollback completo se qualquer unidade falhar. |
+| `public.complete_acquisition_cost_allocation(...)` | Concluir a **primeira** alocação pendente (`manual` ou `proportional`) de uma aquisição com `contracted_amount_cents IS NOT NULL` e todas as unidades ainda nulas | **Revogado** (`REVOKE ALL`) | `EXECUTE` (valida `auth.uid()` + vínculo `active`) | Lock determinístico da aquisição e das unidades (`ORDER BY id FOR UPDATE`), gravação atômica de custos + eventos imutáveis `'adjustment_note'` com `command_execution_id` e bloqueio (`42501`) contra segunda alocação. |

@@ -90,7 +90,7 @@ jobs:
             from pg_tables
             where (schemaname = 'public'
                 and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events'))
-               or (schemaname = 'internal' and tablename = 'command_executions')
+               or (schemaname = 'internal' and tablename in ('command_executions', 'company_sku_counters'))
             order by schemaname, tablename;
           "
 
@@ -100,7 +100,7 @@ jobs:
             join pg_namespace n on n.oid = c.relnamespace
             where (n.nspname = 'public'
                 and c.relname in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events'))
-               or (n.nspname = 'internal' and c.relname = 'command_executions')
+               or (n.nspname = 'internal' and c.relname in ('command_executions', 'company_sku_counters'))
             order by n.nspname, c.relname;
           "
 
@@ -118,7 +118,7 @@ jobs:
             where (
                 (table_schema = 'public'
                   and table_name in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events'))
-                or (table_schema = 'internal' and table_name = 'command_executions')
+                or (table_schema = 'internal' and table_name in ('command_executions', 'company_sku_counters'))
               )
               and grantee in ('PUBLIC', 'anon', 'authenticated')
             order by table_schema, table_name, grantee, privilege_type;
@@ -127,9 +127,15 @@ jobs:
           psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
             select routine_schema, routine_name, grantee, privilege_type
             from information_schema.role_routine_grants
-            where routine_schema = 'internal'
+            where (
+                routine_schema = 'internal'
+                or (
+                  routine_schema = 'public'
+                  and routine_name in ('create_acquisition_with_items', 'complete_acquisition_cost_allocation')
+                )
+              )
               and grantee in ('PUBLIC', 'anon', 'authenticated')
-            order by routine_name, grantee;
+            order by routine_schema, routine_name, grantee, privilege_type;
           "
 
       - name: Executar testes reais de Auth, RLS, modelagem FND-03, concorrência e upgrade

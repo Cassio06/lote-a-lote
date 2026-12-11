@@ -1,0 +1,1309 @@
+import { useMemo, useState } from 'react'
+import type {
+  AcquisitionsService,
+  CreateAcquisitionInput,
+  CreateAcquisitionItemInput,
+  CreateAcquisitionResult,
+} from '../../acquisitions/types'
+import {
+  ACQUISITION_TYPE_LABELS,
+  ACQUISITION_TYPE_OPTIONS,
+  ITEM_CATEGORY_SUGGESTIONS,
+  ITEM_CONDITION_LABELS,
+  ITEM_CONDITION_OPTIONS,
+  allocateCostProportional,
+  formatBrlCents,
+  formatIsoDatePtBr,
+  generateIdempotencyKey,
+  getTodayIsoDate,
+  parseBrlInputToCents,
+  parsePositiveWeightInput,
+  summarizeManualAllocation,
+  type AcquisitionAllocationMode,
+} from '../../domain/acquisitions'
+import {
+  parseMoneyCents,
+  type AcquisitionType,
+  type ItemCondition,
+  type MoneyCents,
+} from '../../domain/contracts'
+import {
+  AlertTriangleIcon,
+  ArrowLeftIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  CopyIcon,
+  PlusIcon,
+  TrashIcon,
+} from '../Icons'
+
+interface DraftUnit {
+  readonly localId: string
+  readonly title: string
+  readonly category: string
+  readonly condition: ItemCondition
+  readonly sku: string
+  readonly brand: string
+  readonly model: string
+  readonly serialNumber: string
+  readonly notes: string
+  readonly manualCostInput: string
+  readonly weightInput: string
+}
+
+interface AcquisitionCreateWizardProps {
+  readonly companyId: string
+  readonly service: AcquisitionsService
+  readonly onCancel: () => void
+  readonly onCreated: (result: CreateAcquisitionResult) => void
+  readonly onSessionExpired: () => void
+}
+
+type WizardStep = 1 | 2 | 3
+
+let draftUnitCounter = 1
+function createEmptyUnit(overrides: Partial<Omit<DraftUnit, 'localId'>> = {}): DraftUnit {
+  const localId = `unit-${draftUnitCounter}`
+  draftUnitCounter += 1
+  return {
+    localId,
+    title: '',
+    category: 'GPU',
+    condition: 'used',
+    sku: '',
+    brand: '',
+    model: '',
+    serialNumber: '',
+    notes: '',
+    manualCostInput: '',
+    weightInput: '1',
+    ...overrides,
+  }
+}
+
+export function AcquisitionCreateWizard({
+  companyId,
+  service,
+  onCancel,
+  onCreated,
+  onSessionExpired,
+}: AcquisitionCreateWizardProps) {
+  const [step, setStep] = useState<WizardStep>(1)
+  const [acquisitionType, setAcquisitionType] = useState<AcquisitionType>('lot')
+  const [title, setTitle] = useState('')
+  const [competenceDate, setCompetenceDate] = useState(() => getTodayIsoDate())
+  const [isUnknownCost, setIsUnknownCost] = useState(false)
+  const [contractedAmountInput, setContractedAmountInput] = useState('')
+  const [notes, setNotes] = useState('')
+  const [allocationMode, setAllocationMode] = useState<'manual' | 'proportional' | 'pending'>(
+    'proportional',
+  )
+  const [units, setUnits] = useState<readonly DraftUnit[]>(() => [createEmptyUnit()])
+  const [stepError, setStepError] = useState<string | null>(null)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
+    generateIdempotencyKey('est01-acq'),
+  )
+
+  const effectiveAllocationMode: AcquisitionAllocationMode = isUnknownCost
+    ? 'unknown_cost'
+    : allocationMode
+
+  function rotateIdempotencyKey() {
+    setIdempotencyKey(generateIdempotencyKey('est01-acq'))
+    setSubmitError(null)
+  }
+
+  const parsedContractedAmount = useMemo(() => {
+    if (isUnknownCost) {
+      return { ok: true as const, value: null as MoneyCents | null }
+    }
+    return parseBrlInputToCents(contractedAmountInput)
+  }, [contractedAmountInput, isUnknownCost])
+
+  const proportionalEvaluation = useMemo(() => {
+    if (
+      effectiveAllocationMode !== 'proportional' ||
+      !parsedContractedAmount.ok ||
+      parsedContractedAmount.value === null
+    ) {
+      return { valid: false as const, costs: [] as readonly (MoneyCents | null)[], errors: [] as (string | null)[] }
+    }
+
+    const weights: number[] = []
+    const errors: (string | null)[] = []
+    let allValid = true
+
+    for (const unit of units) {
+      const parsedWeight = parsePositiveWeightInput(unit.weightInput)
+      if (!parsedWeight.ok) {
+        allValid = false
+        errors.push(parsedWeight.error)
+      } else {
+        weights.push(parsedWeight.value)
+        errors.push(null)
+      }
+    }
+
+    if (!allValid || weights.length !== units.length) {
+      return {
+        valid: false as const,
+        costs: units.map(() => null),
+        errors,
+      }
+    }
+
+    const allocated = allocateCostProportional(parsedContractedAmount.value, weights)
+    return {
+      valid: true as const,
+      costs: allocated,
+      weights,
+      errors,
+    }
+  }, [effectiveAllocationMode, parsedContractedAmount, units])
+
+  const manualEvaluation = useMemo(() => {
+    if (
+      effectiveAllocationMode !== 'manual' ||
+      !parsedContractedAmount.ok ||
+      parsedContractedAmount.value === null
+    ) {
+      return null
+    }
+
+    const costs: (MoneyCents | null)[] = []
+    const errors: (string | null)[] = []
+    let hasParseError = false
+
+    for (const unit of units) {
+      const parsed = parseBrlInputToCents(unit.manualCostInput)
+      if (!parsed.ok) {
+        hasParseError = true
+        errors.push(parsed.error)
+        costs.push(null)
+      } else if (parsed.value === null) {
+        errors.push('Informe o custo desta unidade (use 0,00 se for zero).')
+        costs.push(null)
+      } else {
+        errors.push(null)
+        costs.push(parsed.value)
+      }
+    }
+
+    const summary = summarizeManualAllocation(parsedContractedAmount.value, costs)
+    return {
+      costs,
+      errors,
+      hasParseError,
+      summary,
+    }
+  }, [effectiveAllocationMode, parsedContractedAmount, units])
+
+  function handleTypeChange(nextType: AcquisitionType) {
+    rotateIdempotencyKey()
+    setAcquisitionType(nextType)
+    setStepError(null)
+    if (nextType === 'single_item' && units.length > 1) {
+      setUnits((prev) => [prev[0]!])
+    }
+  }
+
+  function handleUpdateUnit(localId: string, patch: Partial<Omit<DraftUnit, 'localId'>>) {
+    rotateIdempotencyKey()
+    setStepError(null)
+    setUnits((prev) =>
+      prev.map((unit) => (unit.localId === localId ? { ...unit, ...patch } : unit)),
+    )
+  }
+
+  function handleAddUnit() {
+    if (acquisitionType === 'single_item') {
+      return
+    }
+    rotateIdempotencyKey()
+    setStepError(null)
+    setUnits((prev) => [...prev, createEmptyUnit()])
+  }
+
+  function handleDuplicateUnit(source: DraftUnit) {
+    if (acquisitionType === 'single_item') {
+      return
+    }
+    rotateIdempotencyKey()
+    setStepError(null)
+    setUnits((prev) => [
+      ...prev,
+      createEmptyUnit({
+        title: source.title,
+        category: source.category,
+        condition: source.condition,
+        // Limpa SKU customizado ao duplicar para evitar colisão em componentes idênticos.
+        sku: '',
+        brand: source.brand,
+        model: source.model,
+        serialNumber: '',
+        notes: source.notes,
+        manualCostInput: source.manualCostInput,
+        weightInput: source.weightInput,
+      }),
+    ])
+  }
+
+  function handleRemoveUnit(localId: string) {
+    if (units.length <= 1) {
+      return
+    }
+    rotateIdempotencyKey()
+    setStepError(null)
+    setUnits((prev) => prev.filter((unit) => unit.localId !== localId))
+  }
+
+  function validateStep1(): string | null {
+    if (title.trim().length === 0) {
+      return 'Informe uma identificação clara para a aquisição.'
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(competenceDate)) {
+      return 'Informe a data de competência da compra.'
+    }
+    if (!isUnknownCost) {
+      if (!parsedContractedAmount.ok) {
+        return parsedContractedAmount.error
+      }
+      if (parsedContractedAmount.value === null) {
+        return 'Informe o valor contratado (use 0,00 para zero explícito) ou marque "Custo de aquisição desconhecido".'
+      }
+    }
+    return null
+  }
+
+  function validateStep2(): string | null {
+    if (units.length < 1) {
+      return 'Adicione ao menos uma unidade física.'
+    }
+    if (acquisitionType === 'single_item' && units.length !== 1) {
+      return 'Peça avulsa deve registrar exatamente 1 unidade física.'
+    }
+
+    const seenSkus = new Set<string>()
+    for (let index = 0; index < units.length; index += 1) {
+      const unit = units[index]!
+      const position = index + 1
+      if (unit.title.trim().length === 0) {
+        return `Informe o nome ou identificação da unidade #${position}.`
+      }
+      if (unit.category.trim().length === 0) {
+        return `Informe a categoria da unidade #${position}.`
+      }
+      const trimmedSku = unit.sku.trim()
+      if (trimmedSku.length > 64) {
+        return `O SKU da unidade #${position} não pode ultrapassar 64 caracteres.`
+      }
+      if (trimmedSku.length > 0) {
+        const lowerSku = trimmedSku.toLowerCase()
+        if (seenSkus.has(lowerSku)) {
+          return `O SKU "${trimmedSku}" está repetido na unidade #${position}. Use SKUs distintos ou deixe em branco para geração automática.`
+        }
+        seenSkus.add(lowerSku)
+      }
+    }
+
+    if (effectiveAllocationMode === 'manual') {
+      if (!manualEvaluation) {
+        return 'Verifique o valor contratado no Passo 1.'
+      }
+      if (manualEvaluation.hasParseError || manualEvaluation.summary.hasMissingItems) {
+        return 'Preencha um valor válido em reais (0,00 ou maior) para cada unidade na alocação manual.'
+      }
+      if (!manualEvaluation.summary.matchesContracted) {
+        const diff = manualEvaluation.summary.differenceCents
+        return diff > 0
+          ? `A soma da alocação manual ainda está ${formatBrlCents(parseMoneyCents(diff))} abaixo do valor contratado.`
+          : `A soma da alocação manual excedeu o valor contratado em ${formatBrlCents(parseMoneyCents(Math.abs(diff)))}.`
+      }
+    }
+
+    if (effectiveAllocationMode === 'proportional') {
+      if (!proportionalEvaluation.valid) {
+        return 'Informe pesos ou estimativas estritamente positivos (> 0) para todas as unidades.'
+      }
+    }
+
+    return null
+  }
+
+  function handleNextFromStep1() {
+    const error = validateStep1()
+    if (error) {
+      setStepError(error)
+      return
+    }
+    setStepError(null)
+    setStep(2)
+  }
+
+  function handleNextFromStep2() {
+    const error = validateStep2()
+    if (error) {
+      setStepError(error)
+      return
+    }
+    setStepError(null)
+    setSubmitError(null)
+    setStep(3)
+  }
+
+  function buildPayload(): CreateAcquisitionInput | null {
+    const error1 = validateStep1()
+    const error2 = validateStep2()
+    if (error1 || error2) {
+      setSubmitError(error1 ?? error2)
+      return null
+    }
+
+    const contractedAmountCents = isUnknownCost
+      ? null
+      : parsedContractedAmount.ok
+        ? parsedContractedAmount.value
+        : null
+
+    const items: CreateAcquisitionItemInput[] = units.map((unit, index) => {
+      let allocatedCost: MoneyCents | null = null
+      let weight: number | null = null
+
+      if (effectiveAllocationMode === 'manual' && manualEvaluation) {
+        allocatedCost = manualEvaluation.costs[index] ?? null
+      } else if (effectiveAllocationMode === 'proportional' && proportionalEvaluation.valid) {
+        weight = proportionalEvaluation.weights[index] ?? null
+      }
+
+      return {
+        title: unit.title.trim(),
+        category: unit.category.trim(),
+        sku: unit.sku.trim() || null,
+        brand: unit.brand.trim() || null,
+        model: unit.model.trim() || null,
+        serial_number: unit.serialNumber.trim() || null,
+        condition: unit.condition,
+        notes: unit.notes.trim() || null,
+        allocated_cost_cents: allocatedCost,
+        allocation_weight: weight,
+      }
+    })
+
+    return {
+      companyId,
+      idempotencyKey,
+      acquisitionType,
+      title: title.trim(),
+      competenceDate,
+      contractedAmountCents,
+      allocationMode: effectiveAllocationMode,
+      notes: notes.trim() || null,
+      items,
+    }
+  }
+
+  async function handleConfirmSubmit() {
+    const payload = buildPayload()
+    if (!payload) {
+      return
+    }
+
+    setSubmitting(true)
+    setSubmitError(null)
+
+    const result = await service.createAcquisition(payload)
+    setSubmitting(false)
+
+    if (!result.ok) {
+      if (result.code === 'session_expired') {
+        onSessionExpired()
+        return
+      }
+      setSubmitError(result.message)
+      return
+    }
+
+    onCreated(result.data)
+  }
+
+  const reviewCosts: readonly (MoneyCents | null)[] = useMemo(() => {
+    if (effectiveAllocationMode === 'manual' && manualEvaluation) {
+      return manualEvaluation.costs
+    }
+    if (effectiveAllocationMode === 'proportional' && proportionalEvaluation.valid) {
+      return proportionalEvaluation.costs
+    }
+    return units.map(() => null)
+  }, [effectiveAllocationMode, manualEvaluation, proportionalEvaluation, units])
+
+  const reviewAllocatedTotalCents: MoneyCents | null = useMemo(() => {
+    if (effectiveAllocationMode === 'manual' && manualEvaluation?.summary.matchesContracted) {
+      return manualEvaluation.summary.allocatedSumCents
+    }
+    if (
+      effectiveAllocationMode === 'proportional' &&
+      proportionalEvaluation.valid &&
+      parsedContractedAmount.ok
+    ) {
+      return parsedContractedAmount.value
+    }
+    return null
+  }, [effectiveAllocationMode, manualEvaluation, parsedContractedAmount, proportionalEvaluation])
+
+  const stepLabels: readonly { readonly id: WizardStep; readonly title: string }[] = [
+    { id: 1, title: '1. Dados da compra' },
+    { id: 2, title: '2. Unidades e alocação' },
+    { id: 3, title: '3. Revisão e confirmação' },
+  ]
+
+  return (
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+        >
+          <ArrowLeftIcon className="h-4 w-4 shrink-0" />
+          <span>Voltar às aquisições</span>
+        </button>
+
+        <span className="text-xs font-medium text-[var(--hm-text-muted)]">
+          Passo {step} de 3 · Base de alocação: valor contratado (EST-01)
+        </span>
+      </div>
+
+      {/* Indicador de passos */}
+      <nav aria-label="Etapas do cadastro de aquisição" className="hm-surface rounded-2xl p-3 sm:p-4">
+        <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {stepLabels.map((item) => {
+            const isActive = step === item.id
+            const isCompleted = step > item.id
+            return (
+              <li
+                key={item.id}
+                aria-current={isActive ? 'step' : undefined}
+                className={[
+                  'flex items-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold sm:text-sm',
+                  isActive
+                    ? 'bg-[var(--hm-action-soft)] text-[var(--hm-action-soft-text)] ring-1 ring-inset ring-[var(--hm-action-soft-border)]'
+                    : isCompleted
+                      ? 'hm-badge-gain'
+                      : 'hm-surface-subtle text-[var(--hm-text-secondary)]',
+                ].join(' ')}
+              >
+                {isCompleted ? (
+                  <CheckCircleIcon className="h-4 w-4 shrink-0" />
+                ) : (
+                  <span
+                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current text-[11px] font-bold"
+                    aria-hidden="true"
+                  >
+                    {item.id}
+                  </span>
+                )}
+                <span className="truncate">{item.title}</span>
+              </li>
+            )
+          })}
+        </ol>
+      </nav>
+
+      {stepError ? (
+        <div
+          role="alert"
+          className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-sm leading-relaxed"
+        >
+          <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{stepError}</span>
+        </div>
+      ) : null}
+
+      {/* PASSO 1 */}
+      {step === 1 ? (
+        <section
+          aria-labelledby="titulo-passo-1"
+          className="hm-surface flex flex-col gap-5 rounded-2xl p-4 sm:p-6"
+        >
+          <div>
+            <h1 id="titulo-passo-1" className="text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl">
+              Nova aquisição — Dados da compra
+            </h1>
+            <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
+              Informe o tipo, a data de competência e o valor contratado. Pagamentos e caixa ficam para
+              etapa posterior (FIN-01).
+            </p>
+          </div>
+
+          <fieldset className="flex flex-col gap-2">
+            <legend className="text-sm font-semibold text-[var(--hm-text)]">Tipo de aquisição</legend>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {ACQUISITION_TYPE_OPTIONS.map((option) => {
+                const selected = acquisitionType === option.value
+                return (
+                  <label
+                    key={option.value}
+                    className={[
+                      'flex min-h-14 cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-colors',
+                      selected
+                        ? 'border-[var(--hm-action)] bg-[var(--hm-action-soft)]'
+                        : 'border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] hover:border-[var(--hm-border-strong)]',
+                    ].join(' ')}
+                  >
+                    <input
+                      type="radio"
+                      name="acquisition-type"
+                      value={option.value}
+                      checked={selected}
+                      onChange={() => handleTypeChange(option.value)}
+                      className="mt-1 h-4 w-4 shrink-0 accent-[var(--hm-action)]"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-[var(--hm-text)]">
+                        {option.label}
+                      </span>
+                      <span className="mt-0.5 block text-xs leading-relaxed text-[var(--hm-text-secondary)]">
+                        {option.description}
+                      </span>
+                    </span>
+                  </label>
+                )
+              })}
+            </div>
+          </fieldset>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5 sm:col-span-2">
+              <label htmlFor="acq-title" className="text-sm font-semibold text-[var(--hm-text)]">
+                Identificação da aquisição
+              </label>
+              <input
+                id="acq-title"
+                type="text"
+                required
+                maxLength={160}
+                value={title}
+                onChange={(event) => {
+                  rotateIdempotencyKey()
+                  setTitle(event.target.value)
+                }}
+                placeholder="Ex.: PC Gamer Ryzen 5 + RTX 3060 (Lote #12)"
+                className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2.5 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="acq-date" className="text-sm font-semibold text-[var(--hm-text)]">
+                Data de competência da compra
+              </label>
+              <input
+                id="acq-date"
+                type="date"
+                required
+                value={competenceDate}
+                onChange={(event) => {
+                  rotateIdempotencyKey()
+                  setCompetenceDate(event.target.value)
+                }}
+                className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2.5 text-sm text-[var(--hm-text)]"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="acq-amount" className="text-sm font-semibold text-[var(--hm-text)]">
+                Valor contratado (R$)
+              </label>
+              <input
+                id="acq-amount"
+                type="text"
+                inputMode="decimal"
+                disabled={isUnknownCost}
+                value={isUnknownCost ? '' : contractedAmountInput}
+                onChange={(event) => {
+                  rotateIdempotencyKey()
+                  setContractedAmountInput(event.target.value)
+                }}
+                placeholder={isUnknownCost ? 'Desconhecido (nulo)' : 'Ex.: 3.500,00 ou 0,00'}
+                aria-describedby="acq-amount-hint"
+                className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2.5 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)] disabled:cursor-not-allowed disabled:opacity-60"
+              />
+              <p id="acq-amount-hint" className="text-xs text-[var(--hm-text-secondary)]">
+                {isUnknownCost
+                  ? 'Será gravado como ausente (nulo), nunca convertido em R$ 0,00.'
+                  : 'Use 0,00 apenas quando o custo contratado for explicitamente zero.'}
+              </p>
+            </div>
+          </div>
+
+          <label className="hm-surface-subtle flex min-h-11 cursor-pointer items-start gap-3 rounded-xl p-3.5">
+            <input
+              type="checkbox"
+              checked={isUnknownCost}
+              onChange={(event) => {
+                rotateIdempotencyKey()
+                setIsUnknownCost(event.target.checked)
+                setStepError(null)
+              }}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--hm-action)]"
+            />
+            <span className="text-sm text-[var(--hm-text)]">
+              <strong className="font-semibold">Custo de aquisição desconhecido</strong>
+              <span className="mt-0.5 block text-xs text-[var(--hm-text-secondary)]">
+                Mantém o valor contratado e o custo de todas as unidades como ausentes (nulo).
+              </span>
+            </span>
+          </label>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="acq-notes" className="text-sm font-semibold text-[var(--hm-text)]">
+              Observações da compra (opcional)
+            </label>
+            <textarea
+              id="acq-notes"
+              rows={2}
+              maxLength={2000}
+              value={notes}
+              onChange={(event) => {
+                rotateIdempotencyKey()
+                setNotes(event.target.value)
+              }}
+              placeholder="Detalhes relevantes sobre procedência, condições ou composição do lote."
+              className="w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2.5 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--hm-border)] pt-4">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={handleNextFromStep1}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+            >
+              Continuar para unidades
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {/* PASSO 2 */}
+      {step === 2 ? (
+        <section
+          aria-labelledby="titulo-passo-2"
+          className="hm-surface flex flex-col gap-5 rounded-2xl p-4 sm:p-6"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h1 id="titulo-passo-2" className="text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl">
+                Unidades físicas e alocação do custo
+              </h1>
+              <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
+                Cada unidade recebe ID e SKU distintos, mesmo para componentes idênticos. Base:{' '}
+                <strong className="text-[var(--hm-text)]">
+                  {isUnknownCost
+                    ? 'Custo desconhecido (nulo)'
+                    : formatBrlCents(parsedContractedAmount.ok ? parsedContractedAmount.value : null)}
+                </strong>
+                .
+              </p>
+            </div>
+            {acquisitionType !== 'single_item' ? (
+              <button
+                type="button"
+                onClick={handleAddUnit}
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+              >
+                <PlusIcon className="h-4 w-4 shrink-0" />
+                <span>Adicionar unidade</span>
+              </button>
+            ) : null}
+          </div>
+
+          {/* Seletor do modo de alocação */}
+          {!isUnknownCost ? (
+            <fieldset className="flex flex-col gap-2">
+              <legend className="text-sm font-semibold text-[var(--hm-text)]">
+                Como alocar o custo contratado entre as unidades (D-04)
+              </legend>
+              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+                {(
+                  [
+                    {
+                      value: 'proportional',
+                      title: 'Proporcional por pesos',
+                      desc: 'Distribui centavos residuais pelo maior resto na ordem das unidades.',
+                    },
+                    {
+                      value: 'manual',
+                      title: 'Manual em reais',
+                      desc: 'Você informa o custo exato de cada peça; a soma deve fechar o total.',
+                    },
+                    {
+                      value: 'pending',
+                      title: 'Deixar pendente',
+                      desc: 'Unidades ficam com custo nulo até concluir a primeira alocação no detalhe.',
+                    },
+                  ] as const
+                ).map((modeOption) => {
+                  const selected = allocationMode === modeOption.value
+                  return (
+                    <label
+                      key={modeOption.value}
+                      className={[
+                        'flex min-h-14 cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition-colors',
+                        selected
+                          ? 'border-[var(--hm-action)] bg-[var(--hm-action-soft)]'
+                          : 'border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] hover:border-[var(--hm-border-strong)]',
+                      ].join(' ')}
+                    >
+                      <input
+                        type="radio"
+                        name="allocation-mode"
+                        value={modeOption.value}
+                        checked={selected}
+                        onChange={() => {
+                          rotateIdempotencyKey()
+                          setAllocationMode(modeOption.value)
+                          setStepError(null)
+                        }}
+                        className="mt-1 h-4 w-4 shrink-0 accent-[var(--hm-action)]"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold text-[var(--hm-text)]">
+                          {modeOption.title}
+                        </span>
+                        <span className="mt-0.5 block text-xs leading-relaxed text-[var(--hm-text-secondary)]">
+                          {modeOption.desc}
+                        </span>
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+            </fieldset>
+          ) : (
+            <div className="hm-surface-subtle rounded-xl p-3.5 text-sm text-[var(--hm-text-secondary)]">
+              <strong className="font-semibold text-[var(--hm-text)]">Custo desconhecido selecionado:</strong>{' '}
+              as unidades serão registradas com custo alocado ausente (nulo).
+            </div>
+          )}
+
+          {/* Painel ao vivo de fechamento / aviso pendente */}
+          {effectiveAllocationMode === 'pending' ? (
+            <div className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-xs leading-relaxed sm:text-sm">
+              <ClockIcon className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                <strong>Alocação pendente (D-04):</strong> o valor contratado será gravado na aquisição e
+                as unidades entrarão com custo nulo. O lucro individual fica indisponível até concluir a
+                primeira alocação no detalhe desta aquisição.
+              </span>
+            </div>
+          ) : null}
+
+          {effectiveAllocationMode === 'manual' && manualEvaluation && parsedContractedAmount.ok && parsedContractedAmount.value !== null ? (
+            <div
+              className={[
+                'flex flex-wrap items-center justify-between gap-2 rounded-xl p-3.5 text-xs sm:text-sm',
+                manualEvaluation.summary.matchesContracted
+                  ? 'hm-badge-gain'
+                  : 'hm-badge-attention',
+              ].join(' ')}
+            >
+              <span>
+                Soma manual:{' '}
+                <strong>{formatBrlCents(manualEvaluation.summary.allocatedSumCents)}</strong> de{' '}
+                <strong>{formatBrlCents(parsedContractedAmount.value)}</strong>
+              </span>
+              <span className="font-semibold">
+                {manualEvaluation.summary.hasMissingItems
+                  ? 'Preencha todas as unidades'
+                  : manualEvaluation.summary.matchesContracted
+                    ? 'Fechamento exato em centavos'
+                    : manualEvaluation.summary.differenceCents > 0
+                      ? `Faltam ${formatBrlCents(parseMoneyCents(manualEvaluation.summary.differenceCents))}`
+                      : `Excedeu ${formatBrlCents(parseMoneyCents(Math.abs(manualEvaluation.summary.differenceCents)))}`}
+              </span>
+            </div>
+          ) : null}
+
+          {effectiveAllocationMode === 'proportional' && parsedContractedAmount.ok && parsedContractedAmount.value !== null ? (
+            <div className="hm-badge-action flex flex-wrap items-center justify-between gap-2 rounded-xl p-3.5 text-xs sm:text-sm">
+              <span>
+                Rateio proporcional sobre{' '}
+                <strong>{formatBrlCents(parsedContractedAmount.value)}</strong> ({units.length}{' '}
+                {units.length === 1 ? 'unidade' : 'unidades'})
+              </span>
+              <span className="font-semibold">
+                {proportionalEvaluation.valid
+                  ? 'Prévia fechada pelo maior resto (ordem das unidades)'
+                  : 'Informe pesos positivos (> 0) em todas as unidades'}
+              </span>
+            </div>
+          ) : null}
+
+          <datalist id="hm-category-suggestions">
+            {ITEM_CATEGORY_SUGGESTIONS.map((suggestion) => (
+              <option key={suggestion} value={suggestion} />
+            ))}
+          </datalist>
+
+          {/* Lista de unidades */}
+          <div className="flex flex-col gap-4">
+            {units.map((unit, index) => {
+              const unitNumber = index + 1
+              const projectedCost =
+                effectiveAllocationMode === 'proportional'
+                  ? proportionalEvaluation.costs[index] ?? null
+                  : effectiveAllocationMode === 'manual'
+                    ? manualEvaluation?.costs[index] ?? null
+                    : null
+              const unitFieldError =
+                effectiveAllocationMode === 'proportional'
+                  ? proportionalEvaluation.errors[index]
+                  : effectiveAllocationMode === 'manual'
+                    ? manualEvaluation?.errors[index]
+                    : null
+
+              return (
+                <article
+                  key={unit.localId}
+                  aria-label={`Unidade ${unitNumber}`}
+                  className="hm-surface-subtle flex flex-col gap-3 rounded-xl p-3.5 sm:p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="hm-badge-action inline-flex items-center rounded-md px-2 py-0.5 text-xs font-bold">
+                        Unidade #{unitNumber}
+                      </span>
+                      {effectiveAllocationMode === 'proportional' && projectedCost !== null ? (
+                        <span className="hm-badge-gain inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold">
+                          Previsto: {formatBrlCents(projectedCost)}
+                        </span>
+                      ) : null}
+                      {effectiveAllocationMode === 'pending' ? (
+                        <span className="text-xs font-medium text-[var(--hm-text-secondary)]">
+                          Custo unitário: pendente (nulo)
+                        </span>
+                      ) : null}
+                      {effectiveAllocationMode === 'unknown_cost' ? (
+                        <span className="text-xs font-medium text-[var(--hm-text-secondary)]">
+                          Custo unitário: desconhecido (nulo)
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {acquisitionType !== 'single_item' ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicateUnit(unit)}
+                          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <CopyIcon className="h-3.5 w-3.5 shrink-0" />
+                          <span>Duplicar</span>
+                        </button>
+                        {units.length > 1 ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveUnit(unit.localId)}
+                            aria-label={`Remover unidade ${unitNumber}`}
+                            className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                          >
+                            <TrashIcon className="h-3.5 w-3.5 shrink-0" />
+                            <span>Remover</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-2">
+                      <label
+                        htmlFor={`unit-title-${unit.localId}`}
+                        className="text-xs font-semibold text-[var(--hm-text)]"
+                      >
+                        Identificação da unidade #{unitNumber}
+                      </label>
+                      <input
+                        id={`unit-title-${unit.localId}`}
+                        type="text"
+                        required
+                        maxLength={160}
+                        value={unit.title}
+                        onChange={(event) =>
+                          handleUpdateUnit(unit.localId, { title: event.target.value })
+                        }
+                        placeholder="Ex.: Memória DDR4 8GB 3200MHz"
+                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor={`unit-category-${unit.localId}`}
+                        className="text-xs font-semibold text-[var(--hm-text)]"
+                      >
+                        Categoria
+                      </label>
+                      <input
+                        id={`unit-category-${unit.localId}`}
+                        type="text"
+                        list="hm-category-suggestions"
+                        required
+                        maxLength={80}
+                        value={unit.category}
+                        onChange={(event) =>
+                          handleUpdateUnit(unit.localId, { category: event.target.value })
+                        }
+                        placeholder="Ex.: GPU, Memória RAM"
+                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor={`unit-condition-${unit.localId}`}
+                        className="text-xs font-semibold text-[var(--hm-text)]"
+                      >
+                        Condição
+                      </label>
+                      <select
+                        id={`unit-condition-${unit.localId}`}
+                        value={unit.condition}
+                        onChange={(event) =>
+                          handleUpdateUnit(unit.localId, {
+                            condition: event.target.value as ItemCondition,
+                          })
+                        }
+                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                      >
+                        {ITEM_CONDITION_OPTIONS.map((cond) => (
+                          <option key={cond.value} value={cond.value}>
+                            {cond.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor={`unit-sku-${unit.localId}`}
+                        className="text-xs font-semibold text-[var(--hm-text)]"
+                      >
+                        SKU (opcional)
+                      </label>
+                      <input
+                        id={`unit-sku-${unit.localId}`}
+                        type="text"
+                        maxLength={64}
+                        value={unit.sku}
+                        onChange={(event) =>
+                          handleUpdateUnit(unit.localId, { sku: event.target.value })
+                        }
+                        placeholder="Automático se em branco"
+                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+                      />
+                    </div>
+
+                    {effectiveAllocationMode === 'manual' ? (
+                      <div className="flex flex-col gap-1">
+                        <label
+                          htmlFor={`unit-cost-${unit.localId}`}
+                          className="text-xs font-semibold text-[var(--hm-text)]"
+                        >
+                          Custo alocado (R$) — unidade #{unitNumber}
+                        </label>
+                        <input
+                          id={`unit-cost-${unit.localId}`}
+                          type="text"
+                          inputMode="decimal"
+                          value={unit.manualCostInput}
+                          onChange={(event) =>
+                            handleUpdateUnit(unit.localId, { manualCostInput: event.target.value })
+                          }
+                          placeholder="Ex.: 500,00 ou 0,00"
+                          className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+                        />
+                        {unitFieldError ? (
+                          <p className="text-xs font-medium text-[var(--hm-attention)]">
+                            {unitFieldError}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {effectiveAllocationMode === 'proportional' ? (
+                      <div className="flex flex-col gap-1">
+                        <label
+                          htmlFor={`unit-weight-${unit.localId}`}
+                          className="text-xs font-semibold text-[var(--hm-text)]"
+                        >
+                          Peso ou estimativa — unidade #{unitNumber}
+                        </label>
+                        <input
+                          id={`unit-weight-${unit.localId}`}
+                          type="text"
+                          inputMode="decimal"
+                          value={unit.weightInput}
+                          onChange={(event) =>
+                            handleUpdateUnit(unit.localId, { weightInput: event.target.value })
+                          }
+                          placeholder="Ex.: 1 ou 1.200,00"
+                          className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+                        />
+                        {unitFieldError ? (
+                          <p className="text-xs font-medium text-[var(--hm-attention)]">
+                            {unitFieldError}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <details className="rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2">
+                    <summary className="cursor-pointer text-xs font-semibold text-[var(--hm-text-secondary)]">
+                      Detalhes opcionais (marca, modelo, série e notas)
+                    </summary>
+                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div className="flex flex-col gap-1">
+                        <label
+                          htmlFor={`unit-brand-${unit.localId}`}
+                          className="text-xs font-medium text-[var(--hm-text-secondary)]"
+                        >
+                          Marca
+                        </label>
+                        <input
+                          id={`unit-brand-${unit.localId}`}
+                          type="text"
+                          maxLength={80}
+                          value={unit.brand}
+                          onChange={(event) =>
+                            handleUpdateUnit(unit.localId, { brand: event.target.value })
+                          }
+                          className="min-h-10 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-sm text-[var(--hm-text)]"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <label
+                          htmlFor={`unit-model-${unit.localId}`}
+                          className="text-xs font-medium text-[var(--hm-text-secondary)]"
+                        >
+                          Modelo
+                        </label>
+                        <input
+                          id={`unit-model-${unit.localId}`}
+                          type="text"
+                          maxLength={120}
+                          value={unit.model}
+                          onChange={(event) =>
+                            handleUpdateUnit(unit.localId, { model: event.target.value })
+                          }
+                          className="min-h-10 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-sm text-[var(--hm-text)]"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <label
+                          htmlFor={`unit-serial-${unit.localId}`}
+                          className="text-xs font-medium text-[var(--hm-text-secondary)]"
+                        >
+                          Número de série
+                        </label>
+                        <input
+                          id={`unit-serial-${unit.localId}`}
+                          type="text"
+                          maxLength={120}
+                          value={unit.serialNumber}
+                          onChange={(event) =>
+                            handleUpdateUnit(unit.localId, { serialNumber: event.target.value })
+                          }
+                          className="min-h-10 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-sm text-[var(--hm-text)]"
+                        />
+                      </div>
+                    </div>
+                  </details>
+                </article>
+              )
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--hm-border)] pt-4">
+            <button
+              type="button"
+              onClick={() => {
+                setStepError(null)
+                setStep(1)
+              }}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+            >
+              Voltar aos dados da compra
+            </button>
+            <button
+              type="button"
+              onClick={handleNextFromStep2}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+            >
+              Revisar antes de confirmar
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {/* PASSO 3 */}
+      {step === 3 ? (
+        <section
+          aria-labelledby="titulo-passo-3"
+          className="hm-surface flex flex-col gap-5 rounded-2xl p-4 sm:p-6"
+        >
+          <div>
+            <h1 id="titulo-passo-3" className="text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl">
+              Revisão e confirmação da aquisição
+            </h1>
+            <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
+              Confira os totais e cada unidade física antes de gravar. A gravação ocorre em transação
+              única e idempotente.
+            </p>
+          </div>
+
+          {submitError ? (
+            <div
+              role="alert"
+              className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-sm leading-relaxed"
+            >
+              <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="min-w-0">
+                <p className="font-semibold">Não foi possível concluir a confirmação</p>
+                <p className="mt-0.5">{submitError}</p>
+              </div>
+            </div>
+          ) : null}
+
+          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="hm-surface-subtle rounded-xl p-3.5">
+              <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">Aquisição</dt>
+              <dd className="mt-1 text-sm font-bold text-[var(--hm-text)]">{title.trim()}</dd>
+              <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                {ACQUISITION_TYPE_LABELS[acquisitionType]} · {formatIsoDatePtBr(competenceDate)}
+              </dd>
+            </div>
+
+            <div className="hm-surface-subtle rounded-xl p-3.5">
+              <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">Valor contratado</dt>
+              <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
+                {isUnknownCost
+                  ? 'Desconhecido (nulo)'
+                  : formatBrlCents(parsedContractedAmount.ok ? parsedContractedAmount.value : null)}
+              </dd>
+            </div>
+
+            <div className="hm-surface-subtle rounded-xl p-3.5">
+              <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">Unidades físicas</dt>
+              <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
+                {units.length} {units.length === 1 ? 'unidade' : 'unidades'}
+              </dd>
+              <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                {units.length} {units.length === 1 ? 'evento de entrada' : 'eventos de entrada'}
+              </dd>
+            </div>
+
+            <div className="hm-surface-subtle rounded-xl p-3.5">
+              <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                Total alocado nas unidades
+              </dt>
+              <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
+                {effectiveAllocationMode === 'pending'
+                  ? 'Pendente (nulo)'
+                  : effectiveAllocationMode === 'unknown_cost'
+                    ? 'Desconhecido (nulo)'
+                    : formatBrlCents(reviewAllocatedTotalCents)}
+              </dd>
+            </div>
+          </dl>
+
+          {effectiveAllocationMode === 'pending' ? (
+            <div className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-xs leading-relaxed sm:text-sm">
+              <ClockIcon className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Esta aquisição será salva com <strong>alocação pendente</strong>. O lucro individual das
+                unidades ficará indisponível até você concluir a primeira alocação no detalhe da
+                aquisição (D-04).
+              </span>
+            </div>
+          ) : null}
+
+          <div className="flex flex-col gap-2.5">
+            <h2 className="text-sm font-semibold text-[var(--hm-text)]">
+              Unidades a registrar ({units.length})
+            </h2>
+            <ul className="flex flex-col gap-2">
+              {units.map((unit, index) => {
+                const cost = reviewCosts[index] ?? null
+                return (
+                  <li
+                    key={unit.localId}
+                    className="hm-surface-subtle flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-3 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[var(--hm-text)]">
+                        #{index + 1} · {unit.title.trim()}
+                      </p>
+                      <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                        {unit.category.trim()} · {ITEM_CONDITION_LABELS[unit.condition]} · SKU:{' '}
+                        <span className="font-mono">{unit.sku.trim() || 'Automático'}</span>
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <span className="block text-sm font-bold text-[var(--hm-text)]">
+                        {effectiveAllocationMode === 'pending'
+                          ? 'Pendente (nulo)'
+                          : effectiveAllocationMode === 'unknown_cost'
+                            ? 'Desconhecido (nulo)'
+                            : formatBrlCents(cost)}
+                      </span>
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--hm-border)] pt-4">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => {
+                setStepError(null)
+                setStep(2)
+              }}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+            >
+              Editar unidades
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleConfirmSubmit()}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
+            >
+              <CheckCircleIcon className="h-4 w-4 shrink-0" />
+              <span>
+                {submitting
+                  ? 'Confirmando aquisição...'
+                  : submitError
+                    ? 'Tentar confirmar novamente'
+                    : 'Confirmar aquisição'}
+              </span>
+            </button>
+          </div>
+        </section>
+      ) : null}
+    </div>
+  )
+}
