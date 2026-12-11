@@ -2,6 +2,10 @@
 
 ## Em planejamento
 
+### Aquisições e alocação de custos · 11/12/2026
+
+- EST-01 recebeu aceite técnico na branch de trabalho. O cadastro de aquisições registra unidades físicas e sua origem, permite alocação manual ou proporcional em centavos ou registro pendente, e recupera confirmações de resultado incerto. A validação nos aparelhos físicos e a integração à `main` estão pendentes.
+
 ### Protótipo das jornadas · 11/12/2026
 
 - A UX-01 recebeu aceite técnico no SHA `79e8ed5` após a verificação de navegação, filtros, importação seletiva, vínculos e caixa no protótipo. A validação das jornadas por Cássio e a decisão sobre alocação de custo dos lotes antecedem a implementação de compras e estoque.

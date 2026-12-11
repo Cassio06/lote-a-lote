@@ -93,6 +93,17 @@ A validação por Cássio no Galaxy S25 Ultra e no notebook ainda está pendente
 
 **Retorno.** Corrigir o contrato de reconciliação e a repetição automática na mesma branch, preservando as outras correções e o tratamento de rejeição definitiva. EST-02 e o aceite físico continuam pendentes.
 
+### Aceite técnico da EST-01
+
+**Parecer. Aprovada tecnicamente na branch de trabalho.** SHA `263371eb6cd7e9dd1e01bcdbf27bc1e1fef2553a`, publicado pelo Antigravity em `origin/feat/est-01`, sobre a base `3fe2ab2072247152253fd277724afe9fedbe9d99`. A cota do Antigravity foi atingida após a publicação. O Codex conferiu o checkpoint e reexecutou a validação sem depender do relatório de encerramento.
+
+- No Chromium com Supabase efêmero, a perda de resposta durante a transação manteve a edição bloqueada. Após o commit, a verificação recuperou a única compra gravada. Com conexão interrompida na recarga, observamos uma consulta automática. A verificação manual recuperou o resultado após o retorno da conexão.
+- Os testes de integração cobriram a consulta durante a transação, a recuperação de recibo quando o cancelamento aguarda um commit e o bloqueio de chegada atrasada de uma chave cancelada, tanto na aquisição quanto na primeira alocação. O registro de encerramento e as operações de escrita compartilham a coordenação transacional pela chave. A consulta exige empresa autorizada e a identidade do autor.
+- `npm test` passou com 46 testes, `npm run typecheck` passou e a integração local em Supabase efêmero passou com 19 testes. O Chromium também verificou 1.001 unidades na lista e no detalhe e o SKU `GPU-10000` após 9.999. `git diff --check` passou e a instância de revisão foi encerrada.
+- O [CI do SHA](https://github.com/Cassio06/hardware-manager/actions/runs/48744980462) passou na segunda tentativa. A primeira apresentou a rejeição assíncrona intermitente de `P0409` no teste FND-03.4. O código do teste aguarda o commit antes de anexar a verificação da rejeição esperada. Registra-se a observação sobre o teste para estabilização em uma revisão futura.
+
+A recuperação na interface foi verificada após recarga na sessão da mesma aba. A validação em aparelhos físicos e a autorização de integração ainda estão pendentes.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
