@@ -2,6 +2,7 @@ import { parseCsvBytes } from './csvReader'
 import {
   DEFAULT_MIGRATION_LIMITS,
   formatBytesHuman,
+  type AllowedMigrationExtension,
   type MigrationLimits,
 } from './limits'
 import { computeSha256Hex, validateFileExtensionAndSize } from './security'
@@ -30,6 +31,98 @@ export interface LocalFilePayload {
 export function buildSessionFileId(contentSha256: string, occurrence: number): string {
   const safeOccurrence = Number.isInteger(occurrence) && occurrence >= 1 ? occurrence : 1
   return `${contentSha256.slice(0, 12)}-occ${safeOccurrence}`
+}
+
+function parseValidatedMigrationBytes(params: {
+  readonly fileId: string
+  readonly fileName: string
+  readonly extension: AllowedMigrationExtension
+  readonly bytes: Uint8Array
+  readonly contentSha256: string
+  readonly preparedAt: string
+  readonly limits: MigrationLimits
+  readonly delimiterOverride?: CsvDelimiter | null
+  readonly encodingOverride?: CsvEncodingOption | null
+}): ParsedFileOutcome {
+  const {
+    fileId,
+    fileName,
+    extension,
+    bytes,
+    contentSha256,
+    preparedAt,
+    limits,
+    delimiterOverride,
+    encodingOverride,
+  } = params
+  const sizeBytes = bytes.byteLength
+
+  if (extension === '.xlsx') {
+    const parsed = parseXlsxBytes(bytes, limits)
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        fileId,
+        fileName,
+        sizeBytes,
+        contentSha256,
+        error: parsed.error,
+      }
+    }
+
+    return {
+      ok: true,
+      file: {
+        fileId,
+        fileName,
+        extension: '.xlsx',
+        sizeBytes,
+        contentSha256,
+        preparedAt,
+        detectedDelimiter: null,
+        detectedEncoding: null,
+        date1904: parsed.workbook.date1904,
+        totalCells: parsed.workbook.totalCells,
+        fileWarnings: parsed.workbook.warnings,
+        sheets: parsed.workbook.sheets,
+      },
+    }
+  }
+
+  const parsedCsv = parseCsvBytes(bytes, {
+    sheetName: 'CSV',
+    delimiterOverride,
+    encodingOverride,
+    limits,
+  })
+  if (!parsedCsv.ok) {
+    return {
+      ok: false,
+      fileId,
+      fileName,
+      sizeBytes,
+      contentSha256,
+      error: parsedCsv.error,
+    }
+  }
+
+  return {
+    ok: true,
+    file: {
+      fileId,
+      fileName,
+      extension: '.csv',
+      sizeBytes,
+      contentSha256,
+      preparedAt,
+      detectedDelimiter: parsedCsv.delimiter,
+      detectedEncoding: parsedCsv.detectedEncoding,
+      date1904: false,
+      totalCells: parsedCsv.sheet.cellCount,
+      fileWarnings: parsedCsv.warnings,
+      sheets: [parsedCsv.sheet],
+    },
+  }
 }
 
 /**
@@ -64,72 +157,17 @@ export async function parseLocalMigrationPayload(
   const contentSha256 = await computeSha256Hex(payload.bytes)
   const resolvedFileId = options.fileId ?? buildSessionFileId(contentSha256, options.occurrence ?? 1)
 
-  if (validation.extension === '.xlsx') {
-    const parsed = parseXlsxBytes(payload.bytes, limits)
-    if (!parsed.ok) {
-      return {
-        ok: false,
-        fileId: resolvedFileId,
-        fileName: payload.fileName,
-        sizeBytes,
-        contentSha256,
-        error: parsed.error,
-      }
-    }
-
-    return {
-      ok: true,
-      file: {
-        fileId: resolvedFileId,
-        fileName: payload.fileName,
-        extension: '.xlsx',
-        sizeBytes,
-        contentSha256,
-        preparedAt,
-        detectedDelimiter: null,
-        detectedEncoding: null,
-        date1904: parsed.workbook.date1904,
-        totalCells: parsed.workbook.totalCells,
-        fileWarnings: parsed.workbook.warnings,
-        sheets: parsed.workbook.sheets,
-      },
-    }
-  }
-
-  const parsedCsv = parseCsvBytes(payload.bytes, {
-    sheetName: 'CSV',
+  return parseValidatedMigrationBytes({
+    fileId: resolvedFileId,
+    fileName: payload.fileName,
+    extension: validation.extension,
+    bytes: payload.bytes,
+    contentSha256,
+    preparedAt,
+    limits,
     delimiterOverride: payload.delimiterOverride,
     encodingOverride: payload.encodingOverride,
-    limits,
   })
-  if (!parsedCsv.ok) {
-    return {
-      ok: false,
-      fileId: resolvedFileId,
-      fileName: payload.fileName,
-      sizeBytes,
-      contentSha256,
-      error: parsedCsv.error,
-    }
-  }
-
-  return {
-    ok: true,
-    file: {
-      fileId: resolvedFileId,
-      fileName: payload.fileName,
-      extension: '.csv',
-      sizeBytes,
-      contentSha256,
-      preparedAt,
-      detectedDelimiter: parsedCsv.delimiter,
-      detectedEncoding: parsedCsv.detectedEncoding,
-      date1904: false,
-      totalCells: parsedCsv.sheet.cellCount,
-      fileWarnings: parsedCsv.warnings,
-      sheets: [parsedCsv.sheet],
-    },
-  }
 }
 
 export interface BatchParseResult {
@@ -147,13 +185,16 @@ export interface ParseLocalMigrationBatchOptions {
   readonly signal?: AbortSignal
 }
 
-/**
- * Processa seleção múltipla de arquivos locais respeitando limites acumulados
- * na sessão (arquivos, bytes e células). Um arquivo inválido é isolado e recusado
- * sem comprometer os demais arquivos válidos selecionados.
- */
-export async function parseLocalMigrationBatch(
-  payloads: readonly LocalFilePayload[],
+interface LazyBatchItem {
+  readonly fileName: string
+  readonly declaredSizeBytes: number
+  readonly delimiterOverride?: CsvDelimiter | null
+  readonly encodingOverride?: CsvEncodingOption | null
+  readonly loadBytes: () => Promise<Uint8Array>
+}
+
+async function runBatchPipeline(
+  items: readonly LazyBatchItem[],
   options: ParseLocalMigrationBatchOptions = {},
 ): Promise<BatchParseResult> {
   const limits = options.limits ?? DEFAULT_MIGRATION_LIMITS
@@ -188,24 +229,24 @@ export async function parseLocalMigrationBatch(
   }
 
   const remainingFileSlots = Math.max(0, limits.maxFilesPerSelection - existingFiles)
-  const effectivePayloads = payloads.slice(0, remainingFileSlots)
-  if (payloads.length > remainingFileSlots) {
+  const effectiveItems = items.slice(0, remainingFileSlots)
+  if (items.length > remainingFileSlots) {
     batchErrors.push({
       code: 'too_many_files',
       severity: 'warning',
       message:
         remainingFileSlots === 0
           ? `O limite acumulado de ${limits.maxFilesPerSelection} arquivos na sessão já foi atingido.`
-          : `Foram selecionados ${payloads.length} arquivos, mas apenas ${remainingFileSlots} cabem no limite acumulado de ${limits.maxFilesPerSelection} na sessão.`,
+          : `Foram selecionados ${items.length} arquivos, mas apenas ${remainingFileSlots} cabem no limite acumulado de ${limits.maxFilesPerSelection} na sessão.`,
     })
   }
 
   const outcomes: ParsedFileOutcome[] = []
   let rejectedSeq = 0
 
-  for (let i = 0; i < effectivePayloads.length; i += 1) {
-    const payload = effectivePayloads[i]!
-    const sizeBytes = payload.bytes.byteLength
+  for (let i = 0; i < effectiveItems.length; i += 1) {
+    const item = effectiveItems[i]!
+    const declaredSize = item.declaredSizeBytes
 
     if (options.signal?.aborted) {
       rejectedSeq += 1
@@ -217,8 +258,8 @@ export async function parseLocalMigrationBatch(
       outcomes.push({
         ok: false,
         fileId: `${idPrefix}-rejected-${rejectedSeq}`,
-        fileName: payload.fileName,
-        sizeBytes,
+        fileName: item.fileName,
+        sizeBytes: declaredSize,
         contentSha256: null,
         error: {
           code: 'cancelled',
@@ -228,27 +269,29 @@ export async function parseLocalMigrationBatch(
       break
     }
 
-    const preValidation = validateFileExtensionAndSize(payload.fileName, sizeBytes, limits)
+    // Valida extensão e tamanho individual pelos metadados antes de carregar qualquer buffer em memória
+    const preValidation = validateFileExtensionAndSize(item.fileName, declaredSize, limits)
     if (!preValidation.ok) {
       rejectedSeq += 1
       outcomes.push({
         ok: false,
         fileId: `${idPrefix}-rejected-${rejectedSeq}`,
-        fileName: payload.fileName,
-        sizeBytes,
+        fileName: item.fileName,
+        sizeBytes: declaredSize,
         contentSha256: null,
         error: preValidation.error,
       })
       continue
     }
 
-    if (runningTotalBytes + sizeBytes > limits.maxTotalSelectionBytes) {
+    // Valida limite acumulado de bytes na sessão antes de ler o buffer
+    if (runningTotalBytes + declaredSize > limits.maxTotalSelectionBytes) {
       rejectedSeq += 1
       outcomes.push({
         ok: false,
         fileId: `${idPrefix}-rejected-${rejectedSeq}`,
-        fileName: payload.fileName,
-        sizeBytes,
+        fileName: item.fileName,
+        sizeBytes: declaredSize,
         contentSha256: null,
         error: {
           code: 'total_size_exceeded',
@@ -258,16 +301,96 @@ export async function parseLocalMigrationBatch(
       continue
     }
 
-    const contentSha256 = await computeSha256Hex(payload.bytes)
+    // Lê um arquivo por vez, isolando falhas de leitura (ex.: File.arrayBuffer rejeitado)
+    let bytes: Uint8Array
+    try {
+      bytes = await item.loadBytes()
+    } catch (err) {
+      rejectedSeq += 1
+      const detail = err instanceof Error ? err.message : undefined
+      outcomes.push({
+        ok: false,
+        fileId: `${idPrefix}-rejected-${rejectedSeq}`,
+        fileName: item.fileName,
+        sizeBytes: declaredSize,
+        contentSha256: null,
+        error: {
+          code: 'file_read_failed',
+          message: 'Não foi possível ler os bytes locais deste arquivo no navegador.',
+          ...(detail ? { detail } : {}),
+        },
+      })
+      continue
+    }
+
+    if (options.signal?.aborted) {
+      rejectedSeq += 1
+      batchErrors.push({
+        code: 'cancelled',
+        severity: 'warning',
+        message: 'Leitura do lote interrompida por cancelamento antes de concluir todos os arquivos.',
+      })
+      outcomes.push({
+        ok: false,
+        fileId: `${idPrefix}-rejected-${rejectedSeq}`,
+        fileName: item.fileName,
+        sizeBytes: bytes.byteLength,
+        contentSha256: null,
+        error: {
+          code: 'cancelled',
+          message: 'Leitura cancelada antes de concluir o processamento deste arquivo.',
+        },
+      })
+      break
+    }
+
+    const actualSize = bytes.byteLength
+    // Revalida tamanho real após leitura caso os metadados do File divirjam do buffer
+    const actualValidation = validateFileExtensionAndSize(item.fileName, actualSize, limits)
+    if (!actualValidation.ok) {
+      rejectedSeq += 1
+      outcomes.push({
+        ok: false,
+        fileId: `${idPrefix}-rejected-${rejectedSeq}`,
+        fileName: item.fileName,
+        sizeBytes: actualSize,
+        contentSha256: null,
+        error: actualValidation.error,
+      })
+      continue
+    }
+
+    if (runningTotalBytes + actualSize > limits.maxTotalSelectionBytes) {
+      rejectedSeq += 1
+      outcomes.push({
+        ok: false,
+        fileId: `${idPrefix}-rejected-${rejectedSeq}`,
+        fileName: item.fileName,
+        sizeBytes: actualSize,
+        contentSha256: null,
+        error: {
+          code: 'total_size_exceeded',
+          message: `Lote excede o limite acumulado de ${formatBytesHuman(limits.maxTotalSelectionBytes)} na sessão.`,
+        },
+      })
+      continue
+    }
+
+    const contentSha256 = await computeSha256Hex(bytes)
     const occurrence = occurrenceByHash.get(contentSha256) ?? 1
     occurrenceByHash.set(contentSha256, occurrence + 1)
     const sessionFileId = buildSessionFileId(contentSha256, occurrence)
 
-    const outcome = await parseLocalMigrationPayload(payload, {
+    const outcome = parseValidatedMigrationBytes({
       fileId: sessionFileId,
-      occurrence,
+      fileName: item.fileName,
+      extension: actualValidation.extension,
+      bytes,
+      contentSha256,
       preparedAt,
       limits,
+      delimiterOverride: item.delimiterOverride,
+      encodingOverride: item.encodingOverride,
     })
 
     if (!outcome.ok) {
@@ -279,8 +402,8 @@ export async function parseLocalMigrationBatch(
       outcomes.push({
         ok: false,
         fileId: sessionFileId,
-        fileName: payload.fileName,
-        sizeBytes,
+        fileName: item.fileName,
+        sizeBytes: actualSize,
         contentSha256,
         error: {
           code: 'batch_cell_limit_exceeded',
@@ -291,7 +414,7 @@ export async function parseLocalMigrationBatch(
     }
 
     runningFilesCount += 1
-    runningTotalBytes += sizeBytes
+    runningTotalBytes += actualSize
     runningTotalCells += outcome.file.totalCells
     outcomes.push(outcome)
 
@@ -333,18 +456,64 @@ export async function parseLocalMigrationBatch(
 }
 
 /**
+ * Processa seleção múltipla de payloads em memória respeitando limites acumulados
+ * na sessão (arquivos, bytes e células). Um arquivo inválido é isolado e recusado
+ * sem comprometer os demais arquivos válidos selecionados.
+ */
+export async function parseLocalMigrationBatch(
+  payloads: readonly LocalFilePayload[],
+  options: ParseLocalMigrationBatchOptions = {},
+): Promise<BatchParseResult> {
+  const lazyItems: readonly LazyBatchItem[] = payloads.map((payload) => ({
+    fileName: payload.fileName,
+    declaredSizeBytes: payload.bytes.byteLength,
+    delimiterOverride: payload.delimiterOverride,
+    encodingOverride: payload.encodingOverride,
+    loadBytes: () => Promise.resolve(payload.bytes),
+  }))
+
+  return runBatchPipeline(lazyItems, options)
+}
+
+async function readSingleBrowserFileBytes(file: File): Promise<Uint8Array> {
+  const buffer =
+    typeof file.arrayBuffer === 'function'
+      ? await file.arrayBuffer()
+      : await new Response(file).arrayBuffer()
+  return new Uint8Array(buffer)
+}
+
+/**
+ * Processa diretamente objetos `File` do navegador validando contagem, extensão,
+ * tamanho individual e teto acumulado pelos metadados ANTES de carregar cada buffer.
+ * Lê um arquivo por vez, não retém bytes de arquivos descartados e isola falhas de
+ * leitura (`file_read_failed`) sem interromper os arquivos elegíveis seguintes.
+ */
+export async function parseBrowserMigrationBatch(
+  files: readonly File[],
+  options: ParseLocalMigrationBatchOptions = {},
+): Promise<BatchParseResult> {
+  const lazyItems: readonly LazyBatchItem[] = files.map((file) => ({
+    fileName: file.name,
+    declaredSizeBytes: Number.isFinite(file.size) && file.size >= 0 ? file.size : 0,
+    loadBytes: () => readSingleBrowserFileBytes(file),
+  }))
+
+  return runBatchPipeline(lazyItems, options)
+}
+
+/**
  * Converte FileList / File[] do navegador em LocalFilePayload sem mutar os arquivos originais.
+ *
+ * @deprecated Prefira `parseBrowserMigrationBatch`, que aplica os tetos pelos metadados antes
+ * de carregar buffers em memória e isola falhas de leitura por arquivo.
  */
 export async function readBrowserFilesToPayloads(files: readonly File[]): Promise<readonly LocalFilePayload[]> {
   const results: LocalFilePayload[] = []
   for (const file of files) {
-    const buffer =
-      typeof file.arrayBuffer === 'function'
-        ? await file.arrayBuffer()
-        : await new Response(file).arrayBuffer()
     results.push({
       fileName: file.name,
-      bytes: new Uint8Array(buffer),
+      bytes: await readSingleBrowserFileBytes(file),
     })
   }
   return results

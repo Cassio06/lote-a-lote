@@ -19,6 +19,7 @@ export {
 
 export {
   buildSessionFileId,
+  parseBrowserMigrationBatch,
   parseLocalMigrationBatch,
   parseLocalMigrationPayload,
   readBrowserFilesToPayloads,

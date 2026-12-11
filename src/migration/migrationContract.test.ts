@@ -1,18 +1,21 @@
 import { strToU8, zipSync } from 'fflate'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_MIGRATION_LIMITS,
   MIGRATION_CONTRACT_VERSION,
   MIGRATION_MAPPING_VERSION,
   MIGRATION_PREPARATION_DEFAULTS,
   buildSheetPreview,
+  calculatePercentOfCents,
   clearSheetSelection,
   createInitialSheetSelection,
   detectSheetProfile,
   formatCompetencePeriod,
+  parseBrowserMigrationBatch,
   parseLocalMigrationBatch,
   parseLocalMigrationPayload,
   parsePtBrMoneyCell,
+  parsePtBrPercentCell,
   parseQuantityCell,
   selectSheetCandidateRows,
   summarizeSheetSelection,
@@ -21,6 +24,7 @@ import {
   type MigrationLimits,
   type PreparedSheetPreview,
 } from './index'
+import { parseMoneyCents } from '../domain/contracts'
 
 interface SyntheticCellSpec {
   readonly ref: string
@@ -912,6 +916,344 @@ describe('MIG-01 · Contrato compilável e limites de preparação local', () =>
       expect(p1.salesRows[0]?.id).not.toBe(p2.salesRows[0]?.id)
       expect(p1.expenseRows[0]?.id).not.toBe(p2.expenseRows[0]?.id)
       expect(p1.expenseRows[0]?.stableOriginKey).not.toBe(p2.expenseRows[0]?.stableOriginKey)
+    }
+  })
+
+  it('parseBrowserMigrationBatch valida metadados antes de ler buffers, isola falha de leitura e segue para arquivos elegíveis', async () => {
+    function makeMockBrowserFile(params: {
+      readonly name: string
+      readonly declaredSize: number
+      readonly content?: Uint8Array
+      readonly rejectWith?: Error
+    }): { readonly file: File; readonly readSpy: ReturnType<typeof vi.fn> } {
+      const readSpy = vi.fn(async () => {
+        if (params.rejectWith) {
+          throw params.rejectWith
+        }
+        const bytes = params.content ?? new Uint8Array()
+        return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+      })
+      const mockFile = {
+        name: params.name,
+        size: params.declaredSize,
+        arrayBuffer: readSpy,
+      } as unknown as File
+      return { file: mockFile, readSpy }
+    }
+
+    const csvA = new TextEncoder().encode('Produto;Custo;Qtd;Preco\nItem A;100,00;1;150,00\n')
+    const csvB = new TextEncoder().encode('Produto;Custo;Qtd;Preco\nItem B;200,00;2;300,00\n')
+
+    const validFirst = makeMockBrowserFile({
+      name: 'vendas_jan_2026.csv',
+      declaredSize: csvA.byteLength,
+      content: csvA,
+    })
+    const macroRejected = makeMockBrowserFile({
+      name: 'macro_proibida.xlsm',
+      declaredSize: 32,
+      content: new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
+    })
+    const tooLargeSingle = makeMockBrowserFile({
+      name: 'gigante.csv',
+      declaredSize: 500,
+      content: csvA,
+    })
+    const exceedsTotalBudget = makeMockBrowserFile({
+      name: 'estoura_lote.csv',
+      declaredSize: 180,
+      content: csvA,
+    })
+    const unreadableIoFail = makeMockBrowserFile({
+      name: 'falha_leitura.csv',
+      declaredSize: 60,
+      rejectWith: new Error('Permissão de leitura negada'),
+    })
+    const eligibleAfterFailures = makeMockBrowserFile({
+      name: 'vendas_fev_2026.csv',
+      declaredSize: csvB.byteLength,
+      content: csvB,
+    })
+    const overMaxFiles = makeMockBrowserFile({
+      name: 'excedente_contagem.csv',
+      declaredSize: csvA.byteLength,
+      content: csvA,
+    })
+
+    const tightLimits: MigrationLimits = {
+      ...DEFAULT_MIGRATION_LIMITS,
+      maxFilesPerSelection: 6,
+      maxFileSizeBytes: 250,
+      maxTotalSelectionBytes: csvA.byteLength + csvB.byteLength + 20,
+    }
+
+    const result = await parseBrowserMigrationBatch(
+      [
+        validFirst.file,
+        macroRejected.file,
+        tooLargeSingle.file,
+        exceedsTotalBudget.file,
+        unreadableIoFail.file,
+        eligibleAfterFailures.file,
+        overMaxFiles.file,
+      ],
+      {
+        limits: tightLimits,
+        preparedAt: '2026-12-11T19:30:00.000Z',
+      },
+    )
+
+    // Arquivos recusados por metadados/limites NUNCA tiveram arrayBuffer chamado
+    expect(validFirst.readSpy).toHaveBeenCalledTimes(1)
+    expect(macroRejected.readSpy).toHaveBeenCalledTimes(0)
+    expect(tooLargeSingle.readSpy).toHaveBeenCalledTimes(0)
+    expect(exceedsTotalBudget.readSpy).toHaveBeenCalledTimes(0)
+    expect(unreadableIoFail.readSpy).toHaveBeenCalledTimes(1)
+    expect(eligibleAfterFailures.readSpy).toHaveBeenCalledTimes(1)
+    expect(overMaxFiles.readSpy).toHaveBeenCalledTimes(0)
+
+    expect(result.outcomes).toHaveLength(6)
+    expect(result.outcomes[0]?.ok).toBe(true)
+
+    expect(result.outcomes[1]?.ok).toBe(false)
+    if (result.outcomes[1] && !result.outcomes[1].ok) {
+      expect(result.outcomes[1].error.code).toBe('active_content_rejected')
+    }
+
+    expect(result.outcomes[2]?.ok).toBe(false)
+    if (result.outcomes[2] && !result.outcomes[2].ok) {
+      expect(result.outcomes[2].error.code).toBe('file_too_large')
+    }
+
+    expect(result.outcomes[3]?.ok).toBe(false)
+    if (result.outcomes[3] && !result.outcomes[3].ok) {
+      expect(result.outcomes[3].error.code).toBe('total_size_exceeded')
+    }
+
+    expect(result.outcomes[4]?.ok).toBe(false)
+    if (result.outcomes[4] && !result.outcomes[4].ok) {
+      expect(result.outcomes[4].error.code).toBe('file_read_failed')
+      expect(result.outcomes[4].error.detail).toContain('Permissão de leitura negada')
+    }
+
+    // Arquivo elegível seguinte foi processado normalmente mesmo após rejeições e erro de leitura
+    expect(result.outcomes[5]?.ok).toBe(true)
+    expect(result.batchErrors.some((notice) => notice.code === 'too_many_files')).toBe(true)
+    expect(result.usage.filesCount).toBe(2)
+    expect(result.usage.totalBytes).toBe(csvA.byteLength + csvB.byteLength)
+  })
+
+  it('parseBrowserMigrationBatch respeita cancelamento entre arquivos, revalida tamanho real e preserva identidade em duas seleções', async () => {
+    const csvA = new TextEncoder().encode('Produto;Custo;Qtd;Preco\nGPU A;500,00;1;700,00\n')
+    const csvB = new TextEncoder().encode('Produto;Custo;Qtd;Preco\nGPU B;600,00;1;850,00\n')
+
+    // 1. Cancelamento entre arquivos (abort acionado após leitura do primeiro arquivo)
+    const controller = new AbortController()
+    const firstReadSpy = vi.fn(async () => {
+      controller.abort()
+      return csvA.buffer.slice(csvA.byteOffset, csvA.byteOffset + csvA.byteLength)
+    })
+    const secondReadSpy = vi.fn(async () =>
+      csvB.buffer.slice(csvB.byteOffset, csvB.byteOffset + csvB.byteLength),
+    )
+
+    const abortedResult = await parseBrowserMigrationBatch(
+      [
+        { name: 'primeiro.csv', size: csvA.byteLength, arrayBuffer: firstReadSpy } as unknown as File,
+        { name: 'segundo.csv', size: csvB.byteLength, arrayBuffer: secondReadSpy } as unknown as File,
+      ],
+      { signal: controller.signal },
+    )
+    expect(firstReadSpy).toHaveBeenCalledTimes(1)
+    expect(secondReadSpy).toHaveBeenCalledTimes(0)
+    expect(abortedResult.outcomes).toHaveLength(1)
+    expect(abortedResult.outcomes[0]?.ok).toBe(false)
+    if (abortedResult.outcomes[0] && !abortedResult.outcomes[0].ok) {
+      expect(abortedResult.outcomes[0].error.code).toBe('cancelled')
+    }
+    expect(abortedResult.batchErrors.some((n) => n.code === 'cancelled')).toBe(true)
+
+    // 2. Metadado File.size menor que o buffer real é barrado na revalidação pós-leitura
+    const spoofedReadSpy = vi.fn(async () => new Uint8Array(200).buffer)
+    const validAfterSpoofSpy = vi.fn(async () =>
+      csvA.buffer.slice(csvA.byteOffset, csvA.byteOffset + csvA.byteLength),
+    )
+    const spoofResult = await parseBrowserMigrationBatch(
+      [
+        { name: 'metadado_menor.csv', size: 10, arrayBuffer: spoofedReadSpy } as unknown as File,
+        { name: 'valido_seguinte.csv', size: csvA.byteLength, arrayBuffer: validAfterSpoofSpy } as unknown as File,
+      ],
+      {
+        limits: {
+          ...DEFAULT_MIGRATION_LIMITS,
+          maxFileSizeBytes: 120,
+        },
+      },
+    )
+    expect(spoofResult.outcomes[0]?.ok).toBe(false)
+    if (spoofResult.outcomes[0] && !spoofResult.outcomes[0].ok) {
+      expect(spoofResult.outcomes[0].error.code).toBe('file_too_large')
+    }
+    expect(spoofResult.outcomes[1]?.ok).toBe(true)
+    expect(spoofResult.usage.filesCount).toBe(1)
+
+    // 3. Duas rodadas de seleção com detecção de duplicata, fileId distinto e teto acumulado
+    const makeSimpleFile = (name: string, bytes: Uint8Array) => {
+      const spy = vi.fn(async () =>
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      )
+      return {
+        file: { name, size: bytes.byteLength, arrayBuffer: spy } as unknown as File,
+        spy,
+      }
+    }
+
+    const r1FileA = makeSimpleFile('vendas_mar_2026.csv', csvA)
+    const round1 = await parseBrowserMigrationBatch([r1FileA.file], {
+      limits: { ...DEFAULT_MIGRATION_LIMITS, maxFilesPerSelection: 3 },
+    })
+    expect(round1.outcomes[0]?.ok).toBe(true)
+    if (!round1.outcomes[0]?.ok) {
+      return
+    }
+    const r1Loaded = round1.outcomes[0].file
+
+    const r2FileADup = makeSimpleFile('vendas_mar_2026_copia.csv', csvA)
+    const r2FileB = makeSimpleFile('vendas_abr_2026.csv', csvB)
+    const r2FileExcess = makeSimpleFile('excede_limite_rodada2.csv', csvB)
+
+    const round2 = await parseBrowserMigrationBatch(
+      [r2FileADup.file, r2FileB.file, r2FileExcess.file],
+      {
+        limits: { ...DEFAULT_MIGRATION_LIMITS, maxFilesPerSelection: 3 },
+        sessionContext: {
+          existingFileCount: round1.usage.filesCount,
+          existingTotalBytes: round1.usage.totalBytes,
+          existingTotalCells: round1.usage.totalCells,
+          existingHashesByFileId: { [r1Loaded.fileId]: r1Loaded.contentSha256 },
+          existingFileNamesByFileId: { [r1Loaded.fileId]: r1Loaded.fileName },
+        },
+      },
+    )
+
+    expect(r2FileExcess.spy).toHaveBeenCalledTimes(0)
+    expect(round2.outcomes).toHaveLength(2)
+    expect(round2.outcomes[0]?.ok).toBe(true)
+    expect(round2.outcomes[1]?.ok).toBe(true)
+    if (round2.outcomes[0]?.ok) {
+      expect(round2.outcomes[0].file.contentSha256).toBe(r1Loaded.contentSha256)
+      expect(round2.outcomes[0].file.fileId).not.toBe(r1Loaded.fileId)
+      expect(round2.outcomes[0].file.fileId).toMatch(/-occ2$/)
+    }
+    expect(round2.duplicateContentGroups).toHaveLength(1)
+    expect(round2.duplicateContentGroups[0]?.fileNames).toEqual([
+      'vendas_mar_2026.csv',
+      'vendas_mar_2026_copia.csv',
+    ])
+    expect(round2.batchErrors.some((n) => n.code === 'too_many_files')).toBe(true)
+    expect(round2.usage.filesCount).toBe(3)
+    expect(round2.usage.totalBytes).toBe(csvA.byteLength * 2 + csvB.byteLength)
+  })
+
+  it('trata decimais com zero inicial, parênteses contábeis, percentuais ambíguos/arredondados e datas Excel 1900/1904', async () => {
+    // "0.500" e "0.000" são decimais, nunca milhar ambíguo; "R$ 1.500" é milhar ambíguo
+    const decHalf = parsePtBrMoneyCell('0.500')
+    expect(decHalf.kind).toBe('valid')
+    expect(decHalf.cents).toBe(50)
+    expect(decHalf.ambiguousSeparator).toBe(false)
+
+    const decZero = parsePtBrMoneyCell('0.000')
+    expect(decZero.kind).toBe('valid')
+    expect(decZero.cents).toBe(0)
+    expect(decZero.isExplicitZero).toBe(true)
+    expect(decZero.ambiguousSeparator).toBe(false)
+
+    const ambigWithPrefix = parsePtBrMoneyCell('R$ 1.500')
+    expect(ambigWithPrefix.kind).toBe('valid')
+    expect(ambigWithPrefix.cents).toBe(150_000)
+    expect(ambigWithPrefix.ambiguousSeparator).toBe(true)
+
+    const accountingNeg = parsePtBrMoneyCell('(R$ 50,00)')
+    expect(accountingNeg.kind).toBe('valid')
+    expect(accountingNeg.cents).toBe(-5_000)
+
+    // Percentuais: pt-BR, arredondamento, Excel decimal e estouro de faixa sem exceção
+    expect(parsePtBrPercentCell('12,5%').basisPoints).toBe(1250)
+    const roundedPct = parsePtBrPercentCell('10,555%')
+    expect(roundedPct.basisPoints).toBe(1056)
+    expect(roundedPct.roundingAdjusted).toBe(true)
+    expect(parsePtBrPercentCell(0.125, { isExcelPercentFormat: true }).basisPoints).toBe(1250)
+    expect(parsePtBrPercentCell('100001%').outOfRange).toBe(true)
+
+    const pctCalc = calculatePercentOfCents(parseMoneyCents(1005), 1000) // 10% de R$ 10,05 = R$ 1,005 -> R$ 1,01
+    expect(pctCalc.overflow).toBe(false)
+    expect(pctCalc.amountCents).toBe(101)
+    expect(pctCalc.roundingAdjusted).toBe(true)
+
+    // Datas seriais Excel nos sistemas 1900 e 1904 para estoque inicial (2026-11-15)
+    const buildStockDateXlsx = (serial: number, date1904: boolean) =>
+      createSyntheticXlsxBytes({
+        date1904,
+        sheets: [
+          {
+            name: 'Estoque Inicial',
+            rows: [
+              {
+                rowNumber: 1,
+                cells: [
+                  { ref: 'A1', value: 'Produto' },
+                  { ref: 'B1', value: 'Quantidade' },
+                  { ref: 'C1', value: 'Categoria' },
+                  { ref: 'D1', value: 'Data de Entrada' },
+                ],
+              },
+              {
+                rowNumber: 2,
+                cells: [
+                  { ref: 'A2', value: 'SSD NVMe 2TB' },
+                  { ref: 'B2', value: 1 },
+                  { ref: 'C2', value: 'Armazenamento' },
+                  { ref: 'D2', value: serial, styleIndex: 3 },
+                ],
+              },
+            ],
+          },
+        ],
+      })
+
+    const parsed1900 = await parseLocalMigrationPayload({
+      fileName: 'estoque_1900.xlsx',
+      bytes: buildStockDateXlsx(46341, false),
+    })
+    const parsed1904 = await parseLocalMigrationPayload({
+      fileName: 'estoque_1904.xlsx',
+      bytes: buildStockDateXlsx(44879, true),
+    })
+
+    expect(parsed1900.ok).toBe(true)
+    expect(parsed1904.ok).toBe(true)
+    if (parsed1900.ok && parsed1904.ok) {
+      const p1900 = buildSheetPreview(
+        parsed1900.file,
+        parsed1900.file.sheets[0]!,
+        detectSheetProfile(parsed1900.file, parsed1900.file.sheets[0]!),
+        { targetMode: 'initial_stock' },
+      )
+      const p1904 = buildSheetPreview(
+        parsed1904.file,
+        parsed1904.file.sheets[0]!,
+        detectSheetProfile(parsed1904.file, parsed1904.file.sheets[0]!),
+        { targetMode: 'initial_stock' },
+      )
+      expect(p1900.stockRows[0]?.entryDate.precision).toBe('exact_date')
+      expect(p1904.stockRows[0]?.entryDate.precision).toBe('exact_date')
+      if (
+        p1900.stockRows[0]?.entryDate.precision === 'exact_date' &&
+        p1904.stockRows[0]?.entryDate.precision === 'exact_date'
+      ) {
+        expect(p1900.stockRows[0].entryDate.businessDate).toBe('2026-11-15')
+        expect(p1904.stockRows[0].entryDate.businessDate).toBe('2026-11-15')
+      }
     }
   })
 })

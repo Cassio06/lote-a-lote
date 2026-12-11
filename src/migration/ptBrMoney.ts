@@ -224,7 +224,7 @@ export function parsePtBrMoneyCell(
     }
     const [left = '', right = ''] = commaParts
     if (left.includes('.')) {
-      if (!/^\d{1,3}(?:\.\d{3})+$/.test(left)) {
+      if (!/^[1-9]\d{0,2}(?:\.\d{3})+$/.test(left)) {
         return {
           kind: 'invalid',
           cents: null,
@@ -241,9 +241,10 @@ export function parsePtBrMoneyCell(
     }
     fracPart = right
   } else if (working.includes('.')) {
-    if (/^\d{1,3}(?:\.\d{3})+$/.test(working)) {
+    if (/^[1-9]\d{0,2}(?:\.\d{3})+$/.test(working)) {
       // Um único ponto com 3 dígitos exatos (ex.: "1.500") é interpretado como milhar pt-BR,
       // mas sinalizado como separador ambíguo para confirmação do usuário.
+      // Valores iniciados por "0." (ex.: "0.500") nunca são milhar e caem no ramo decimal.
       const dotCount = working.split('.').length - 1
       ambiguousSeparator = dotCount === 1
       wholePart = working.replace(/\./g, '')

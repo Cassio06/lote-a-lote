@@ -7,6 +7,7 @@ export type MigrationErrorCode =
   | 'total_size_exceeded'
   | 'too_many_files'
   | 'corrupted_file'
+  | 'file_read_failed'
   | 'active_content_rejected'
   | 'unsafe_archive_path'
   | 'xlsx_expansion_exceeded'
