@@ -6,10 +6,12 @@ import {
 } from '../../acquisitions/pendingCommandStorage'
 import {
   isUncertainOutcomeCode,
+  type AcquisitionPaymentSetup,
   type AcquisitionsService,
   type CreateAcquisitionInput,
   type CreateAcquisitionItemInput,
   type CreateAcquisitionResult,
+  type InitialObligationSetupMode,
 } from '../../acquisitions/types'
 import {
   ACQUISITION_TYPE_LABELS,
@@ -27,6 +29,14 @@ import {
   summarizeManualAllocation,
   type AcquisitionAllocationMode,
 } from '../../domain/acquisitions'
+import {
+  FREIGHT_MODE_LABELS,
+  PAYMENT_METHOD_LABELS,
+  PAYMENT_METHOD_OPTIONS,
+  computeDistributableBaseCents,
+  type FreightMode,
+  type PaymentMethod,
+} from '../../domain/finance'
 import {
   parseMoneyCents,
   type AcquisitionType,
@@ -110,6 +120,20 @@ export function AcquisitionCreateWizard({
   const [competenceDate, setCompetenceDate] = useState(() => getTodayIsoDate())
   const [isUnknownCost, setIsUnknownCost] = useState(false)
   const [contractedAmountInput, setContractedAmountInput] = useState('')
+  const [directFreightInput, setDirectFreightInput] = useState('')
+  const [freightModeChoice, setFreightModeChoice] = useState<'additional' | 'included'>('additional')
+  const [supplierPaymentMode, setSupplierPaymentMode] = useState<InitialObligationSetupMode>('none')
+  const [supplierDueDate, setSupplierDueDate] = useState('')
+  const [supplierPaymentDate, setSupplierPaymentDate] = useState(() => getTodayIsoDate())
+  const [supplierPaidInput, setSupplierPaidInput] = useState('')
+  const [supplierPaymentMethod, setSupplierPaymentMethod] = useState<PaymentMethod | ''>('pix')
+  const [supplierCounterparty, setSupplierCounterparty] = useState('')
+  const [separateFreightObligation, setSeparateFreightObligation] = useState(false)
+  const [freightPaymentMode, setFreightPaymentMode] = useState<'open' | 'paid_now'>('open')
+  const [freightDueDate, setFreightDueDate] = useState('')
+  const [freightPaymentDate, setFreightPaymentDate] = useState(() => getTodayIsoDate())
+  const [freightPaymentMethod, setFreightPaymentMethod] = useState<PaymentMethod | ''>('pix')
+  const [freightCounterparty, setFreightCounterparty] = useState('')
   const [notes, setNotes] = useState('')
   const [allocationMode, setAllocationMode] = useState<'manual' | 'proportional' | 'pending'>(
     'proportional',
@@ -149,12 +173,64 @@ export function AcquisitionCreateWizard({
     return parseBrlInputToCents(contractedAmountInput)
   }, [contractedAmountInput, isUnknownCost])
 
-  const proportionalEvaluation = useMemo(() => {
+  const parsedDirectFreight = useMemo(
+    () => parseBrlInputToCents(directFreightInput),
+    [directFreightInput],
+  )
+
+  const effectiveFreightMode: FreightMode = useMemo(() => {
+    if (!parsedDirectFreight.ok || parsedDirectFreight.value === null) {
+      return 'not_declared'
+    }
+    return freightModeChoice
+  }, [freightModeChoice, parsedDirectFreight])
+
+  const distributableBaseEval = useMemo(() => {
+    if (isUnknownCost) {
+      return { ok: true as const, value: null as MoneyCents | null }
+    }
+    if (!parsedContractedAmount.ok || parsedContractedAmount.value === null) {
+      return { ok: true as const, value: null as MoneyCents | null }
+    }
+    if (!parsedDirectFreight.ok) {
+      return { ok: false as const, error: parsedDirectFreight.error }
+    }
     if (
-      effectiveAllocationMode !== 'proportional' ||
-      !parsedContractedAmount.ok ||
-      parsedContractedAmount.value === null
+      effectiveFreightMode === 'included' &&
+      parsedDirectFreight.value !== null &&
+      parsedDirectFreight.value > parsedContractedAmount.value
     ) {
+      return {
+        ok: false as const,
+        error: 'O frete incluído não pode ser maior que o valor contratado dos produtos.',
+      }
+    }
+    try {
+      const value = computeDistributableBaseCents(
+        parsedContractedAmount.value,
+        parsedDirectFreight.value,
+        effectiveFreightMode,
+      )
+      return { ok: true as const, value }
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: err instanceof Error ? err.message : 'Base distribuível fora da faixa segura.',
+      }
+    }
+  }, [effectiveFreightMode, isUnknownCost, parsedContractedAmount, parsedDirectFreight])
+
+  const distributableBaseCents = distributableBaseEval.ok ? distributableBaseEval.value : null
+
+  const canSeparateFreightObligation =
+    !isUnknownCost &&
+    effectiveFreightMode === 'additional' &&
+    parsedDirectFreight.ok &&
+    parsedDirectFreight.value !== null &&
+    parsedDirectFreight.value > 0
+
+  const proportionalEvaluation = useMemo(() => {
+    if (effectiveAllocationMode !== 'proportional' || distributableBaseCents === null) {
       return {
         valid: false as const,
         costs: [] as readonly (MoneyCents | null)[],
@@ -185,21 +261,17 @@ export function AcquisitionCreateWizard({
       }
     }
 
-    const allocated = allocateCostProportional(parsedContractedAmount.value, weights)
+    const allocated = allocateCostProportional(distributableBaseCents, weights)
     return {
       valid: true as const,
       costs: allocated,
       weights,
       errors,
     }
-  }, [effectiveAllocationMode, parsedContractedAmount, units])
+  }, [distributableBaseCents, effectiveAllocationMode, units])
 
   const manualEvaluation = useMemo(() => {
-    if (
-      effectiveAllocationMode !== 'manual' ||
-      !parsedContractedAmount.ok ||
-      parsedContractedAmount.value === null
-    ) {
+    if (effectiveAllocationMode !== 'manual' || distributableBaseCents === null) {
       return null
     }
 
@@ -222,14 +294,14 @@ export function AcquisitionCreateWizard({
       }
     }
 
-    const summary = summarizeManualAllocation(parsedContractedAmount.value, costs)
+    const summary = summarizeManualAllocation(distributableBaseCents, costs)
     return {
       costs,
       errors,
       hasParseError,
       summary,
     }
-  }, [effectiveAllocationMode, parsedContractedAmount, units])
+  }, [distributableBaseCents, effectiveAllocationMode, units])
 
   function handleTypeChange(nextType: AcquisitionType) {
     if (isEditingLocked) return
@@ -307,6 +379,45 @@ export function AcquisitionCreateWizard({
         return 'Informe o valor contratado (use 0,00 para zero explícito) ou marque "Custo de aquisição desconhecido".'
       }
     }
+    if (!parsedDirectFreight.ok) {
+      return parsedDirectFreight.error
+    }
+    if (!distributableBaseEval.ok) {
+      return distributableBaseEval.error
+    }
+
+    if (!isUnknownCost && supplierPaymentMode !== 'none') {
+      const supplierTargetCents =
+        canSeparateFreightObligation && separateFreightObligation
+          ? parsedContractedAmount.ok
+            ? parsedContractedAmount.value
+            : null
+          : distributableBaseCents
+      if (!supplierTargetCents || supplierTargetCents <= 0) {
+        return 'Só é possível abrir obrigação financeira ao fornecedor quando o valor devido for maior que zero.'
+      }
+      if (supplierPaymentMode === 'paid_now' || supplierPaymentMode === 'partial_now') {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(supplierPaymentDate)) {
+          return 'Informe a data efetiva do pagamento ao fornecedor.'
+        }
+      }
+      if (supplierPaymentMode === 'partial_now') {
+        const parsedPaid = parseBrlInputToCents(supplierPaidInput)
+        if (!parsedPaid.ok || parsedPaid.value === null || parsedPaid.value <= 0) {
+          return 'Informe um valor positivo para o pagamento parcial inicial ao fornecedor.'
+        }
+        if (parsedPaid.value >= supplierTargetCents) {
+          return 'Para quitar integralmente agora, selecione "Pago à vista (confirmado)".'
+        }
+      }
+    }
+
+    if (canSeparateFreightObligation && separateFreightObligation && freightPaymentMode === 'paid_now') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(freightPaymentDate)) {
+        return 'Informe a data efetiva do pagamento do frete a terceiro.'
+      }
+    }
+
     return null
   }
 
@@ -351,8 +462,8 @@ export function AcquisitionCreateWizard({
       if (!manualEvaluation.summary.matchesContracted) {
         const diff = manualEvaluation.summary.differenceCents
         return diff > 0
-          ? `A soma da alocação manual ainda está ${formatBrlCents(parseMoneyCents(diff))} abaixo do valor contratado.`
-          : `A soma da alocação manual excedeu o valor contratado em ${formatBrlCents(parseMoneyCents(Math.abs(diff)))}.`
+          ? `A soma da alocação manual ainda está ${formatBrlCents(parseMoneyCents(diff))} abaixo da base distribuível.`
+          : `A soma da alocação manual excedeu a base distribuível em ${formatBrlCents(parseMoneyCents(Math.abs(diff)))}.`
       }
     }
 
@@ -424,6 +535,44 @@ export function AcquisitionCreateWizard({
       }
     })
 
+    const directFreightCents = parsedDirectFreight.ok ? parsedDirectFreight.value : null
+    let paymentSetup: AcquisitionPaymentSetup | undefined
+
+    if (!isUnknownCost && (supplierPaymentMode !== 'none' || (canSeparateFreightObligation && separateFreightObligation))) {
+      const separateFreight = canSeparateFreightObligation && separateFreightObligation
+      const supplierParsedPaid =
+        supplierPaymentMode === 'partial_now' ? parseBrlInputToCents(supplierPaidInput) : null
+      paymentSetup = {
+        supplier:
+          supplierPaymentMode !== 'none'
+            ? {
+                mode: supplierPaymentMode,
+                amount_cents: separateFreight ? contractedAmountCents : distributableBaseCents,
+                due_date: supplierDueDate.trim() || null,
+                payment_date:
+                  supplierPaymentMode === 'paid_now' || supplierPaymentMode === 'partial_now'
+                    ? supplierPaymentDate
+                    : null,
+                paid_amount_cents:
+                  supplierPaymentMode === 'partial_now' && supplierParsedPaid?.ok
+                    ? supplierParsedPaid.value
+                    : null,
+                payment_method: supplierPaymentMethod || null,
+                counterparty_name: supplierCounterparty.trim() || null,
+              }
+            : null,
+        freight: separateFreight
+          ? {
+              mode: freightPaymentMode,
+              due_date: freightDueDate.trim() || null,
+              payment_date: freightPaymentMode === 'paid_now' ? freightPaymentDate : null,
+              payment_method: freightPaymentMethod || null,
+              counterparty_name: freightCounterparty.trim() || null,
+            }
+          : null,
+      }
+    }
+
     return {
       companyId,
       idempotencyKey,
@@ -431,6 +580,10 @@ export function AcquisitionCreateWizard({
       title: title.trim(),
       competenceDate,
       contractedAmountCents,
+      ...(directFreightCents !== null
+        ? { directFreightCents, freightMode: effectiveFreightMode }
+        : {}),
+      ...(paymentSetup ? { paymentSetup } : {}),
       allocationMode: effectiveAllocationMode,
       notes: notes.trim() || null,
       items,
@@ -633,12 +786,12 @@ export function AcquisitionCreateWizard({
     if (
       effectiveAllocationMode === 'proportional' &&
       proportionalEvaluation.valid &&
-      parsedContractedAmount.ok
+      distributableBaseCents !== null
     ) {
-      return parsedContractedAmount.value
+      return distributableBaseCents
     }
     return null
-  }, [effectiveAllocationMode, manualEvaluation, parsedContractedAmount, proportionalEvaluation])
+  }, [distributableBaseCents, effectiveAllocationMode, manualEvaluation, proportionalEvaluation])
 
   const stepLabels: readonly { readonly id: WizardStep; readonly title: string }[] = [
     { id: 1, title: '1. Dados da compra' },
@@ -659,7 +812,7 @@ export function AcquisitionCreateWizard({
         </button>
 
         <span className="text-xs font-medium text-[var(--hm-text-muted)]">
-          Passo {step} de 3 · Base de alocação: valor contratado (EST-01)
+          Passo {step} de 3 · Base distribuível: valor contratado + frete adicional (quando declarado)
         </span>
       </div>
 
@@ -720,8 +873,8 @@ export function AcquisitionCreateWizard({
               Nova aquisição — Dados da compra
             </h1>
             <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
-              Informe o tipo, a data de competência e o valor contratado. Pagamentos e caixa ficam para
-              etapa posterior (FIN-01).
+              Informe o tipo, a data de competência, o valor contratado dos produtos, o frete direto
+              (quando declarado) e a condição financeira inicial opcional.
             </p>
           </div>
 
@@ -832,6 +985,10 @@ export function AcquisitionCreateWizard({
               onChange={(event) => {
                 rotateIdempotencyKey()
                 setIsUnknownCost(event.target.checked)
+                if (event.target.checked) {
+                  setSupplierPaymentMode('none')
+                  setSeparateFreightObligation(false)
+                }
                 setStepError(null)
               }}
               className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--hm-action)]"
@@ -843,6 +1000,388 @@ export function AcquisitionCreateWizard({
               </span>
             </span>
           </label>
+
+          {/* Frete direto da compra (FIN-01) */}
+          <div className="hm-surface-subtle flex flex-col gap-3 rounded-xl p-4">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--hm-text)]">
+                Frete direto da compra (opcional)
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                Deixe em branco se não houver frete declarado. Frete adicional entra uma única vez na
+                base distribuível; frete incluído fica registrado sem somar de novo.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="acq-freight" className="text-xs font-semibold text-[var(--hm-text)]">
+                  Frete direto (R$)
+                </label>
+                <input
+                  id="acq-freight"
+                  type="text"
+                  inputMode="decimal"
+                  value={directFreightInput}
+                  onChange={(event) => {
+                    rotateIdempotencyKey()
+                    setDirectFreightInput(event.target.value)
+                    setStepError(null)
+                  }}
+                  placeholder="Vazio = não informado (ou 0,00 / 50,00)"
+                  className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2.5 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+                />
+              </div>
+
+              {parsedDirectFreight.ok && parsedDirectFreight.value !== null ? (
+                <fieldset className="flex flex-col gap-1.5">
+                  <legend className="text-xs font-semibold text-[var(--hm-text)]">
+                    Como o frete compõe a base
+                  </legend>
+                  <div className="flex flex-col gap-1.5">
+                    {(
+                      [
+                        {
+                          value: 'additional',
+                          label: 'Adicional ao valor contratado (soma na base)',
+                        },
+                        {
+                          value: 'included',
+                          label: 'Já incluído no valor contratado (não soma de novo)',
+                        },
+                      ] as const
+                    ).map((opt) => (
+                      <label
+                        key={opt.value}
+                        className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-xs font-medium text-[var(--hm-text)]"
+                      >
+                        <input
+                          type="radio"
+                          name="acq-freight-mode"
+                          value={opt.value}
+                          checked={freightModeChoice === opt.value}
+                          onChange={() => {
+                            rotateIdempotencyKey()
+                            setFreightModeChoice(opt.value)
+                            if (opt.value !== 'additional') {
+                              setSeparateFreightObligation(false)
+                            }
+                            setStepError(null)
+                          }}
+                          className="h-4 w-4 shrink-0 accent-[var(--hm-action)]"
+                        />
+                        <span>{opt.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              ) : null}
+            </div>
+
+            {!isUnknownCost && distributableBaseCents !== null ? (
+              <p className="text-xs font-medium text-[var(--hm-text-secondary)]">
+                Base distribuível para alocação:{' '}
+                <strong className="text-[var(--hm-text)]">
+                  {formatBrlCents(distributableBaseCents)}
+                </strong>
+                {effectiveFreightMode === 'additional' &&
+                parsedDirectFreight.ok &&
+                parsedDirectFreight.value !== null
+                  ? ` (produtos ${formatBrlCents(parsedContractedAmount.ok ? parsedContractedAmount.value : null)} + frete adicional ${formatBrlCents(parsedDirectFreight.value)})`
+                  : effectiveFreightMode === 'included' &&
+                      parsedDirectFreight.ok &&
+                      parsedDirectFreight.value !== null
+                    ? ` (frete de ${formatBrlCents(parsedDirectFreight.value)} já incluído no valor contratado)`
+                    : ''}
+              </p>
+            ) : null}
+          </div>
+
+          {/* Condição financeira inicial opcional (FIN-01) */}
+          {!isUnknownCost && distributableBaseCents !== null && distributableBaseCents > 0 ? (
+            <div className="hm-surface-subtle flex flex-col gap-3 rounded-xl p-4">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--hm-text)]">
+                  Obrigação financeira e pagamento inicial (opcional)
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                  Não presumimos quitação nem inventamos vencimento. Escolha se deseja abrir obrigação
+                  em aberto, confirmar pagamento agora ou deixar para depois.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <label
+                    htmlFor="acq-supplier-pay-mode"
+                    className="text-xs font-semibold text-[var(--hm-text)]"
+                  >
+                    Situação com o fornecedor
+                  </label>
+                  <select
+                    id="acq-supplier-pay-mode"
+                    value={supplierPaymentMode}
+                    onChange={(event) => {
+                      rotateIdempotencyKey()
+                      setSupplierPaymentMode(event.target.value as InitialObligationSetupMode)
+                      setStepError(null)
+                    }}
+                    className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                  >
+                    <option value="none">Não abrir obrigação agora</option>
+                    <option value="open">Abrir em aberto (a pagar)</option>
+                    <option value="paid_now">Pago à vista (confirmado no caixa)</option>
+                    <option value="partial_now">Pagamento parcial confirmado agora</option>
+                  </select>
+                </div>
+
+                {supplierPaymentMode !== 'none' ? (
+                  <div className="flex flex-col gap-1.5">
+                    <label
+                      htmlFor="acq-supplier-counterparty"
+                      className="text-xs font-semibold text-[var(--hm-text)]"
+                    >
+                      Fornecedor / vendedor (opcional)
+                    </label>
+                    <input
+                      id="acq-supplier-counterparty"
+                      type="text"
+                      maxLength={160}
+                      value={supplierCounterparty}
+                      onChange={(event) => {
+                        rotateIdempotencyKey()
+                        setSupplierCounterparty(event.target.value)
+                      }}
+                      placeholder="Ex.: Fornecedor / loja"
+                      className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                    />
+                  </div>
+                ) : null}
+
+                {supplierPaymentMode === 'open' || supplierPaymentMode === 'partial_now' ? (
+                  <div className="flex flex-col gap-1.5">
+                    <label
+                      htmlFor="acq-supplier-due"
+                      className="text-xs font-semibold text-[var(--hm-text)]"
+                    >
+                      Vencimento (opcional — vazio se não informado)
+                    </label>
+                    <input
+                      id="acq-supplier-due"
+                      type="date"
+                      value={supplierDueDate}
+                      onChange={(event) => {
+                        rotateIdempotencyKey()
+                        setSupplierDueDate(event.target.value)
+                      }}
+                      className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                    />
+                  </div>
+                ) : null}
+
+                {supplierPaymentMode === 'partial_now' ? (
+                  <div className="flex flex-col gap-1.5">
+                    <label
+                      htmlFor="acq-supplier-paid"
+                      className="text-xs font-semibold text-[var(--hm-text)]"
+                    >
+                      Valor pago agora (R$)
+                    </label>
+                    <input
+                      id="acq-supplier-paid"
+                      type="text"
+                      inputMode="decimal"
+                      value={supplierPaidInput}
+                      onChange={(event) => {
+                        rotateIdempotencyKey()
+                        setSupplierPaidInput(event.target.value)
+                      }}
+                      placeholder="Ex.: 400,00"
+                      className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                    />
+                  </div>
+                ) : null}
+
+                {supplierPaymentMode === 'paid_now' || supplierPaymentMode === 'partial_now' ? (
+                  <>
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="acq-supplier-pay-date"
+                        className="text-xs font-semibold text-[var(--hm-text)]"
+                      >
+                        Data efetiva do pagamento
+                      </label>
+                      <input
+                        id="acq-supplier-pay-date"
+                        type="date"
+                        value={supplierPaymentDate}
+                        onChange={(event) => {
+                          rotateIdempotencyKey()
+                          setSupplierPaymentDate(event.target.value)
+                        }}
+                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="acq-supplier-pay-method"
+                        className="text-xs font-semibold text-[var(--hm-text)]"
+                      >
+                        Meio de pagamento (opcional)
+                      </label>
+                      <select
+                        id="acq-supplier-pay-method"
+                        value={supplierPaymentMethod}
+                        onChange={(event) => {
+                          rotateIdempotencyKey()
+                          setSupplierPaymentMethod(event.target.value as PaymentMethod | '')
+                        }}
+                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                      >
+                        <option value="">Não informado</option>
+                        {PAYMENT_METHOD_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </>
+                ) : null}
+              </div>
+
+              {canSeparateFreightObligation ? (
+                <div className="flex flex-col gap-2.5 border-t border-[var(--hm-border)] pt-3">
+                  <label className="flex min-h-10 cursor-pointer items-start gap-2.5 text-xs text-[var(--hm-text)] sm:text-sm">
+                    <input
+                      type="checkbox"
+                      checked={separateFreightObligation}
+                      onChange={(event) => {
+                        rotateIdempotencyKey()
+                        setSeparateFreightObligation(event.target.checked)
+                        setStepError(null)
+                      }}
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--hm-action)]"
+                    />
+                    <span>
+                      <strong>Separar obrigação do frete para terceiro</strong> (transportadora /
+                      freteiro de {formatBrlCents(parsedDirectFreight.ok ? parsedDirectFreight.value : null)} em obrigação distinta do saldo ao fornecedor)
+                    </span>
+                  </label>
+
+                  {separateFreightObligation ? (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="flex flex-col gap-1.5">
+                        <label
+                          htmlFor="acq-freight-pay-mode"
+                          className="text-xs font-semibold text-[var(--hm-text)]"
+                        >
+                          Situação do frete a terceiro
+                        </label>
+                        <select
+                          id="acq-freight-pay-mode"
+                          value={freightPaymentMode}
+                          onChange={(event) => {
+                            rotateIdempotencyKey()
+                            setFreightPaymentMode(event.target.value as 'open' | 'paid_now')
+                          }}
+                          className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                        >
+                          <option value="open">Em aberto (a pagar)</option>
+                          <option value="paid_now">Pago à vista (confirmado no caixa)</option>
+                        </select>
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <label
+                          htmlFor="acq-freight-counterparty"
+                          className="text-xs font-semibold text-[var(--hm-text)]"
+                        >
+                          Transportadora / freteiro (opcional)
+                        </label>
+                        <input
+                          id="acq-freight-counterparty"
+                          type="text"
+                          maxLength={160}
+                          value={freightCounterparty}
+                          onChange={(event) => {
+                            rotateIdempotencyKey()
+                            setFreightCounterparty(event.target.value)
+                          }}
+                          placeholder="Ex.: Correios / Jadlog"
+                          className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                        />
+                      </div>
+                      {freightPaymentMode === 'open' ? (
+                        <div className="flex flex-col gap-1.5">
+                          <label
+                            htmlFor="acq-freight-due"
+                            className="text-xs font-semibold text-[var(--hm-text)]"
+                          >
+                            Vencimento do frete (opcional)
+                          </label>
+                          <input
+                            id="acq-freight-due"
+                            type="date"
+                            value={freightDueDate}
+                            onChange={(event) => {
+                              rotateIdempotencyKey()
+                              setFreightDueDate(event.target.value)
+                            }}
+                            className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                          />
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex flex-col gap-1.5">
+                            <label
+                              htmlFor="acq-freight-pay-date"
+                              className="text-xs font-semibold text-[var(--hm-text)]"
+                            >
+                              Data efetiva do pagamento do frete
+                            </label>
+                            <input
+                              id="acq-freight-pay-date"
+                              type="date"
+                              value={freightPaymentDate}
+                              onChange={(event) => {
+                                rotateIdempotencyKey()
+                                setFreightPaymentDate(event.target.value)
+                              }}
+                              className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                            />
+                          </div>
+                          <div className="flex flex-col gap-1.5">
+                            <label
+                              htmlFor="acq-freight-pay-method"
+                              className="text-xs font-semibold text-[var(--hm-text)]"
+                            >
+                              Meio de pagamento do frete
+                            </label>
+                            <select
+                              id="acq-freight-pay-method"
+                              value={freightPaymentMethod}
+                              onChange={(event) => {
+                                rotateIdempotencyKey()
+                                setFreightPaymentMethod(event.target.value as PaymentMethod | '')
+                              }}
+                              className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                            >
+                              <option value="">Não informado</option>
+                              {PAYMENT_METHOD_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="acq-notes" className="text-sm font-semibold text-[var(--hm-text)]">
@@ -893,12 +1432,19 @@ export function AcquisitionCreateWizard({
                 Unidades físicas e alocação do custo
               </h1>
               <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
-                Cada unidade recebe ID e SKU distintos, mesmo para componentes idênticos. Base:{' '}
+                Cada unidade recebe ID e SKU distintos, mesmo para componentes idênticos. Base
+                distribuível:{' '}
                 <strong className="text-[var(--hm-text)]">
                   {isUnknownCost
                     ? 'Custo desconhecido (nulo)'
-                    : formatBrlCents(parsedContractedAmount.ok ? parsedContractedAmount.value : null)}
+                    : formatBrlCents(distributableBaseCents)}
                 </strong>
+                {!isUnknownCost &&
+                effectiveFreightMode === 'additional' &&
+                parsedDirectFreight.ok &&
+                parsedDirectFreight.value !== null
+                  ? ` (produtos ${formatBrlCents(parsedContractedAmount.ok ? parsedContractedAmount.value : null)} + frete adicional ${formatBrlCents(parsedDirectFreight.value)})`
+                  : ''}
                 .
               </p>
             </div>
@@ -993,7 +1539,7 @@ export function AcquisitionCreateWizard({
             </div>
           ) : null}
 
-          {effectiveAllocationMode === 'manual' && manualEvaluation && parsedContractedAmount.ok && parsedContractedAmount.value !== null ? (
+          {effectiveAllocationMode === 'manual' && manualEvaluation && distributableBaseCents !== null ? (
             <div
               className={[
                 'flex flex-wrap items-center justify-between gap-2 rounded-xl p-3.5 text-xs sm:text-sm',
@@ -1005,7 +1551,7 @@ export function AcquisitionCreateWizard({
               <span>
                 Soma manual:{' '}
                 <strong>{formatBrlCents(manualEvaluation.summary.allocatedSumCents)}</strong> de{' '}
-                <strong>{formatBrlCents(parsedContractedAmount.value)}</strong>
+                <strong>{formatBrlCents(distributableBaseCents)}</strong>
               </span>
               <span className="font-semibold">
                 {manualEvaluation.summary.hasMissingItems
@@ -1019,11 +1565,11 @@ export function AcquisitionCreateWizard({
             </div>
           ) : null}
 
-          {effectiveAllocationMode === 'proportional' && parsedContractedAmount.ok && parsedContractedAmount.value !== null ? (
+          {effectiveAllocationMode === 'proportional' && distributableBaseCents !== null ? (
             <div className="hm-badge-action flex flex-wrap items-center justify-between gap-2 rounded-xl p-3.5 text-xs sm:text-sm">
               <span>
                 Rateio proporcional sobre{' '}
-                <strong>{formatBrlCents(parsedContractedAmount.value)}</strong> ({units.length}{' '}
+                <strong>{formatBrlCents(distributableBaseCents)}</strong> ({units.length}{' '}
                 {units.length === 1 ? 'unidade' : 'unidades'})
               </span>
               <span className="font-semibold">
@@ -1402,21 +1948,49 @@ export function AcquisitionCreateWizard({
             </div>
 
             <div className="hm-surface-subtle rounded-xl p-3.5">
-              <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">Valor contratado</dt>
+              <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                Valor contratado (produtos)
+              </dt>
               <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
                 {isUnknownCost
                   ? 'Desconhecido (nulo)'
                   : formatBrlCents(parsedContractedAmount.ok ? parsedContractedAmount.value : null)}
               </dd>
+              <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                Frete direto:{' '}
+                {parsedDirectFreight.ok && parsedDirectFreight.value !== null
+                  ? `${formatBrlCents(parsedDirectFreight.value)} (${FREIGHT_MODE_LABELS[effectiveFreightMode]})`
+                  : 'Não informado'}
+              </dd>
             </div>
 
             <div className="hm-surface-subtle rounded-xl p-3.5">
-              <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">Unidades físicas</dt>
+              <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                Base distribuível e unidades
+              </dt>
               <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
-                {units.length} {units.length === 1 ? 'unidade' : 'unidades'}
+                {isUnknownCost ? 'Desconhecida (nula)' : formatBrlCents(distributableBaseCents)}
               </dd>
               <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-                {units.length} {units.length === 1 ? 'evento de entrada' : 'eventos de entrada'}
+                {units.length} {units.length === 1 ? 'unidade física' : 'unidades físicas'} ·{' '}
+                {supplierPaymentMode === 'none' && !(canSeparateFreightObligation && separateFreightObligation)
+                  ? 'Sem obrigação financeira inicial'
+                  : [
+                      supplierPaymentMode !== 'none'
+                        ? `Fornecedor: ${
+                            supplierPaymentMode === 'open'
+                              ? 'em aberto'
+                              : supplierPaymentMode === 'paid_now'
+                                ? `pago em ${formatIsoDatePtBr(supplierPaymentDate)}${supplierPaymentMethod ? ` (${PAYMENT_METHOD_LABELS[supplierPaymentMethod]})` : ''}`
+                                : `parcial em ${formatIsoDatePtBr(supplierPaymentDate)}`
+                          }`
+                        : null,
+                      canSeparateFreightObligation && separateFreightObligation
+                        ? `Frete 3º: ${freightPaymentMode === 'open' ? 'em aberto' : `pago em ${formatIsoDatePtBr(freightPaymentDate)}`}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
               </dd>
             </div>
 

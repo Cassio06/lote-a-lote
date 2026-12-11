@@ -23,10 +23,23 @@ import {
   formatIsoDatePtBr,
   formatTimestampPtBr,
   generateIdempotencyKey,
+  getTodayIsoDate,
   parseBrlInputToCents,
   parsePositiveWeightInput,
   summarizeManualAllocation,
 } from '../../domain/acquisitions'
+import {
+  OBLIGATION_ORIGIN_LABELS,
+  OBLIGATION_STATUS_LABELS,
+  PAYMENT_METHOD_OPTIONS,
+  computeDistributableBaseCents,
+  describeAcquisitionFreight,
+  type PaymentMethod,
+} from '../../domain/finance'
+import type {
+  FinanceService,
+  FinancialObligationSummary,
+} from '../../finance/types'
 import {
   parseMoneyCents,
   type CostAllocationMethod,
@@ -46,9 +59,11 @@ interface AcquisitionDetailViewProps {
   readonly companyId: string
   readonly acquisitionId: string
   readonly service: AcquisitionsService
+  readonly financeService?: FinanceService | null
   readonly initialBanner?: string | null
   readonly backLabel?: string
   readonly onBack: () => void
+  readonly onOpenObligation?: (obligationId: string) => void
   readonly onSessionExpired: () => void
   readonly onAllocationCompleted?: () => void
   readonly onPendingMarkerChanged?: () => void
@@ -69,9 +84,11 @@ export function AcquisitionDetailView({
   companyId,
   acquisitionId,
   service,
+  financeService = null,
   initialBanner = null,
   backLabel = 'Voltar às aquisições',
   onBack,
+  onOpenObligation,
   onSessionExpired,
   onAllocationCompleted,
   onPendingMarkerChanged,
@@ -94,6 +111,24 @@ export function AcquisitionDetailView({
   const [allocIdempotencyKey, setAllocIdempotencyKey] = useState<string>(() =>
     generateIdempotencyKey('est01-alloc'),
   )
+
+  // Obrigações financeiras vinculadas a esta aquisição (FIN-01)
+  const [acqObligations, setAcqObligations] = useState<readonly FinancialObligationSummary[]>([])
+  const [acqObligationsLoading, setAcqObligationsLoading] = useState(false)
+  const [acqObligationsError, setAcqObligationsError] = useState<string | null>(null)
+  const [openObForm, setOpenObForm] = useState(false)
+  const [openObOrigin, setOpenObOrigin] = useState<'acquisition_supplier' | 'acquisition_freight'>(
+    'acquisition_supplier',
+  )
+  const [openObAmountInput, setOpenObAmountInput] = useState('')
+  const [openObDueDate, setOpenObDueDate] = useState('')
+  const [openObCounterparty, setOpenObCounterparty] = useState('')
+  const [openObPayNow, setOpenObPayNow] = useState(false)
+  const [openObPayDate, setOpenObPayDate] = useState(() => getTodayIsoDate())
+  const [openObPayMethod, setOpenObPayMethod] = useState<PaymentMethod | ''>('pix')
+  const [openObSubmitting, setOpenObSubmitting] = useState(false)
+  const [openObError, setOpenObError] = useState<string | null>(null)
+  const [openObKey, setOpenObKey] = useState(() => generateIdempotencyKey('fin01-acq-ob'))
 
   const isAllocEditingLocked =
     lockedAllocation !== null || allocSubmitting || allocChecking || allocAbandoning
@@ -150,12 +185,122 @@ export function AcquisitionDetailView({
 
   const detail = state.status === 'loaded' ? state.detail : null
   const contractedCents = detail?.acquisition.contracted_amount_cents ?? null
+  const distributableBaseCents = useMemo(() => {
+    if (!detail) return null
+    try {
+      return computeDistributableBaseCents(
+        detail.acquisition.contracted_amount_cents,
+        detail.acquisition.direct_freight_cents,
+        detail.acquisition.freight_mode,
+      )
+    } catch {
+      return detail.acquisition.contracted_amount_cents
+    }
+  }, [detail])
+  const freightInfo = detail
+    ? describeAcquisitionFreight(detail.acquisition.direct_freight_cents, detail.acquisition.freight_mode)
+    : null
   const canAllocate = detail
     ? canCompleteInitialAllocation(detail.acquisition, detail.items)
     : false
 
+  useEffect(() => {
+    if (!financeService || !detail) {
+      return
+    }
+    let active = true
+    async function loadAcqObligations() {
+      setAcqObligationsLoading(true)
+      setAcqObligationsError(null)
+      const res = await financeService!.queryOverview(companyId, {
+        acquisitionId: detail!.acquisition.id,
+      })
+      if (!active) return
+      setAcqObligationsLoading(false)
+      if (!res.ok) {
+        if (res.code === 'session_expired') {
+          onSessionExpired()
+          return
+        }
+        setAcqObligationsError(res.message)
+        return
+      }
+      setAcqObligations(res.data.obligations)
+    }
+    void loadAcqObligations()
+    return () => {
+      active = false
+    }
+  }, [companyId, detail, financeService, onSessionExpired, reloadToken])
+
+  const existingObligationsTotalCents = useMemo(
+    () =>
+      acqObligations
+        .filter((ob) => ob.status !== 'cancelled')
+        .reduce((acc, ob) => acc + ob.originalAmountCents, 0),
+    [acqObligations],
+  )
+
+  const remainingUncoveredAcqCents = useMemo(() => {
+    if (distributableBaseCents === null) return 0
+    return Math.max(0, distributableBaseCents - existingObligationsTotalCents)
+  }, [distributableBaseCents, existingObligationsTotalCents])
+
+  async function handleConfirmOpenAcqObligation() {
+    if (!financeService || !detail) return
+    const parsedAmount = parseBrlInputToCents(openObAmountInput)
+    if (!parsedAmount.ok || parsedAmount.value === null || parsedAmount.value <= 0) {
+      setOpenObError('Informe um valor positivo em reais para a obrigação.')
+      return
+    }
+    if (openObPayNow && !/^\d{4}-\d{2}-\d{2}$/.test(openObPayDate)) {
+      setOpenObError('Informe a data efetiva do pagamento.')
+      return
+    }
+
+    setOpenObSubmitting(true)
+    setOpenObError(null)
+
+    const res = await financeService.createObligation({
+      companyId,
+      idempotencyKey: openObKey,
+      obligationOrigin: openObOrigin,
+      description:
+        openObOrigin === 'acquisition_freight'
+          ? `Frete de compra · ${detail.acquisition.title}`
+          : `Compra · ${detail.acquisition.title}`,
+      competenceDate: detail.acquisition.competence_date,
+      originalAmountCents: parsedAmount.value,
+      dueDate: openObDueDate.trim() || null,
+      originAcquisitionId: detail.acquisition.id,
+      counterpartyName: openObCounterparty.trim() || null,
+      initialPaymentCents: openObPayNow ? parsedAmount.value : null,
+      initialPaymentDate: openObPayNow ? openObPayDate : null,
+      paymentMethod: openObPayNow && openObPayMethod ? openObPayMethod : null,
+    })
+
+    setOpenObSubmitting(false)
+    if (!res.ok) {
+      if (res.code === 'session_expired') {
+        onSessionExpired()
+        return
+      }
+      setOpenObError(res.message)
+      return
+    }
+
+    setOpenObForm(false)
+    setOpenObKey(generateIdempotencyKey('fin01-acq-ob'))
+    setBanner(
+      openObPayNow
+        ? `Obrigação e pagamento de ${formatBrlCents(res.data.originalAmountCents)} registrados na aquisição (sem alterar custos alocados).`
+        : `Obrigação em aberto de ${formatBrlCents(res.data.originalAmountCents)} registrada para esta aquisição.`,
+    )
+    setReloadToken((prev) => prev + 1)
+  }
+
   const proportionalPreview = useMemo(() => {
-    if (!detail || contractedCents === null || allocMode !== 'proportional') {
+    if (!detail || distributableBaseCents === null || allocMode !== 'proportional') {
       return {
         valid: false as const,
         costs: [] as readonly (MoneyCents | null)[],
@@ -189,14 +334,14 @@ export function AcquisitionDetailView({
 
     return {
       valid: true as const,
-      costs: allocateCostProportional(contractedCents, weights),
+      costs: allocateCostProportional(distributableBaseCents, weights),
       weights,
       errors,
     }
-  }, [allocMode, contractedCents, detail, weightInputs])
+  }, [allocMode, detail, distributableBaseCents, weightInputs])
 
   const manualPreview = useMemo(() => {
-    if (!detail || contractedCents === null || allocMode !== 'manual') {
+    if (!detail || distributableBaseCents === null || allocMode !== 'manual') {
       return null
     }
     const costs: (MoneyCents | null)[] = []
@@ -222,9 +367,9 @@ export function AcquisitionDetailView({
       costs,
       errors,
       hasParseError,
-      summary: summarizeManualAllocation(contractedCents, costs),
+      summary: summarizeManualAllocation(distributableBaseCents, costs),
     }
-  }, [allocMode, contractedCents, detail, manualInputs])
+  }, [allocMode, detail, distributableBaseCents, manualInputs])
 
   function rotateAllocKey() {
     if (lockedAllocation !== null) {
@@ -589,19 +734,27 @@ export function AcquisitionDetailView({
 
               <div className="hm-surface-subtle rounded-xl p-3.5">
                 <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                  Valor contratado
+                  Valor contratado (produtos)
                 </dt>
                 <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
                   {formatBrlCents(detail.acquisition.contracted_amount_cents, 'Desconhecido (nulo)')}
                 </dd>
+                {freightInfo ? (
+                  <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                    Frete direto: <strong>{freightInfo.value}</strong> · {freightInfo.note}
+                  </dd>
+                ) : null}
               </div>
 
               <div className="hm-surface-subtle rounded-xl p-3.5">
                 <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                  Unidades vinculadas
+                  Base distribuível · unidades
                 </dt>
                 <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
-                  {detail.items.length} {detail.items.length === 1 ? 'unidade' : 'unidades'}
+                  {formatBrlCents(distributableBaseCents, 'Desconhecida (nula)')}
+                </dd>
+                <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                  {detail.items.length} {detail.items.length === 1 ? 'unidade vinculada' : 'unidades vinculadas'}
                 </dd>
               </div>
 
@@ -680,7 +833,7 @@ export function AcquisitionDetailView({
             )}
           </section>
 
-          {canAllocate && editorOpen && contractedCents !== null ? (
+          {canAllocate && editorOpen && distributableBaseCents !== null ? (
             <section
               aria-labelledby="titulo-concluir-alocacao"
               className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
@@ -695,7 +848,14 @@ export function AcquisitionDetailView({
                   </h2>
                   <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
                     Distribua exatamente{' '}
-                    <strong className="text-[var(--hm-text)]">{formatBrlCents(contractedCents)}</strong>{' '}
+                    <strong className="text-[var(--hm-text)]">
+                      {formatBrlCents(distributableBaseCents)}
+                    </strong>
+                    {detail.acquisition.freight_mode === 'additional' &&
+                    detail.acquisition.direct_freight_cents !== null &&
+                    detail.acquisition.direct_freight_cents !== undefined
+                      ? ` (produtos ${formatBrlCents(contractedCents)} + frete adicional ${formatBrlCents(detail.acquisition.direct_freight_cents)})`
+                      : ''}{' '}
                     entre as {detail.items.length} unidades. Esta operação grava todos os custos e os
                     eventos de auditoria de forma atômica.
                   </p>
@@ -793,7 +953,7 @@ export function AcquisitionDetailView({
                 >
                   <span>
                     Soma manual: <strong>{formatBrlCents(manualPreview.summary.allocatedSumCents)}</strong>{' '}
-                    de <strong>{formatBrlCents(contractedCents)}</strong>
+                    de <strong>{formatBrlCents(distributableBaseCents)}</strong>
                   </span>
                   <span className="font-semibold">
                     {manualPreview.summary.hasMissingItems
@@ -960,6 +1120,268 @@ export function AcquisitionDetailView({
                   </span>
                 </button>
               </div>
+            </section>
+          ) : null}
+
+          {financeService ? (
+            <section
+              aria-labelledby="titulo-obrigacoes-aquisicao"
+              className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2
+                    id="titulo-obrigacoes-aquisicao"
+                    className="text-lg font-bold tracking-tight text-[var(--hm-text)]"
+                  >
+                    Obrigações financeiras desta compra ({acqObligations.length})
+                  </h2>
+                  <p className="mt-1 text-xs text-[var(--hm-text-secondary)] sm:text-sm">
+                    Pagamentos reduzem o saldo em aberto e geram caixa na data efetiva, sem alterar
+                    o valor contratado, o frete nem a alocação das peças.
+                  </p>
+                </div>
+
+                {detail.acquisition.status !== 'cancelled' &&
+                remainingUncoveredAcqCents > 0 &&
+                !openObForm ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenObOrigin('acquisition_supplier')
+                      setOpenObAmountInput((remainingUncoveredAcqCents / 100).toFixed(2).replace('.', ','))
+                      setOpenObDueDate('')
+                      setOpenObCounterparty('')
+                      setOpenObPayNow(false)
+                      setOpenObPayDate(getTodayIsoDate())
+                      setOpenObError(null)
+                      setOpenObKey(generateIdempotencyKey('fin01-acq-ob'))
+                      setOpenObForm(true)
+                    }}
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] sm:text-sm cursor-pointer"
+                  >
+                    Abrir obrigação financeira
+                  </button>
+                ) : null}
+              </div>
+
+              {acqObligationsError ? (
+                <div role="alert" className="hm-badge-attention rounded-xl p-3 text-xs sm:text-sm">
+                  {acqObligationsError}
+                </div>
+              ) : null}
+
+              {openObForm ? (
+                <div className="hm-surface-subtle flex flex-col gap-3 rounded-xl p-4">
+                  <p className="text-sm font-semibold text-[var(--hm-text)]">
+                    Confirmar abertura de obrigação sobre esta compra (saldo descoberto:{' '}
+                    {formatBrlCents(parseMoneyCents(remainingUncoveredAcqCents))})
+                  </p>
+                  <p className="text-xs text-[var(--hm-text-secondary)]">
+                    A abertura preserva dados ausentes (como frete ou vencimento não informados) e
+                    não altera custos confirmados.
+                  </p>
+                  {openObError ? (
+                    <div role="alert" className="hm-badge-attention rounded-lg p-2.5 text-xs">
+                      {openObError}
+                    </div>
+                  ) : null}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor="acq-open-ob-origin"
+                        className="text-xs font-semibold text-[var(--hm-text)]"
+                      >
+                        Tipo de obrigação
+                      </label>
+                      <select
+                        id="acq-open-ob-origin"
+                        value={openObOrigin}
+                        onChange={(e) =>
+                          setOpenObOrigin(
+                            e.target.value as 'acquisition_supplier' | 'acquisition_freight',
+                          )
+                        }
+                        className="min-h-10 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                      >
+                        <option value="acquisition_supplier">Fornecedor de compra</option>
+                        {detail.acquisition.freight_mode === 'additional' &&
+                        (detail.acquisition.direct_freight_cents ?? 0) > 0 ? (
+                          <option value="acquisition_freight">Frete de compra (terceiro)</option>
+                        ) : null}
+                      </select>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor="acq-open-ob-amount"
+                        className="text-xs font-semibold text-[var(--hm-text)]"
+                      >
+                        Valor devido (R$)
+                      </label>
+                      <input
+                        id="acq-open-ob-amount"
+                        type="text"
+                        inputMode="decimal"
+                        value={openObAmountInput}
+                        onChange={(e) => setOpenObAmountInput(e.target.value)}
+                        className="min-h-10 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor="acq-open-ob-due"
+                        className="text-xs font-semibold text-[var(--hm-text)]"
+                      >
+                        Vencimento (opcional)
+                      </label>
+                      <input
+                        id="acq-open-ob-due"
+                        type="date"
+                        value={openObDueDate}
+                        onChange={(e) => setOpenObDueDate(e.target.value)}
+                        className="min-h-10 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label
+                        htmlFor="acq-open-ob-party"
+                        className="text-xs font-semibold text-[var(--hm-text)]"
+                      >
+                        Fornecedor / transportadora (opcional)
+                      </label>
+                      <input
+                        id="acq-open-ob-party"
+                        type="text"
+                        maxLength={160}
+                        value={openObCounterparty}
+                        onChange={(e) => setOpenObCounterparty(e.target.value)}
+                        className="min-h-10 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                      />
+                    </div>
+                  </div>
+                  <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs text-[var(--hm-text)]">
+                    <input
+                      type="checkbox"
+                      checked={openObPayNow}
+                      onChange={(e) => setOpenObPayNow(e.target.checked)}
+                      className="h-4 w-4 accent-[var(--hm-action)]"
+                    />
+                    <span>Confirmar quitação integral imediata no caixa</span>
+                  </label>
+                  {openObPayNow ? (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="flex flex-col gap-1">
+                        <label
+                          htmlFor="acq-open-ob-paydate"
+                          className="text-xs font-semibold text-[var(--hm-text)]"
+                        >
+                          Data efetiva do pagamento
+                        </label>
+                        <input
+                          id="acq-open-ob-paydate"
+                          type="date"
+                          value={openObPayDate}
+                          onChange={(e) => setOpenObPayDate(e.target.value)}
+                          className="min-h-10 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <label
+                          htmlFor="acq-open-ob-method"
+                          className="text-xs font-semibold text-[var(--hm-text)]"
+                        >
+                          Meio de pagamento
+                        </label>
+                        <select
+                          id="acq-open-ob-method"
+                          value={openObPayMethod}
+                          onChange={(e) => setOpenObPayMethod(e.target.value as PaymentMethod | '')}
+                          className="min-h-10 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                        >
+                          <option value="">Não informado</option>
+                          {PAYMENT_METHOD_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  ) : null}
+                  <div className="flex flex-wrap justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={openObSubmitting}
+                      onClick={() => setOpenObForm(false)}
+                      className="inline-flex min-h-10 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={openObSubmitting}
+                      onClick={() => void handleConfirmOpenAcqObligation()}
+                      className="inline-flex min-h-10 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2 text-xs font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
+                    >
+                      {openObSubmitting ? 'Confirmando...' : 'Confirmar abertura de obrigação'}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              {acqObligationsLoading ? (
+                <p className="text-xs text-[var(--hm-text-secondary)]">
+                  Carregando obrigações vinculadas...
+                </p>
+              ) : acqObligations.length === 0 ? (
+                <p className="hm-surface-subtle rounded-xl p-3.5 text-xs text-[var(--hm-text-secondary)] sm:text-sm">
+                  Nenhuma obrigação financeira aberta para esta compra até o momento.
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-2.5">
+                  {acqObligations.map((ob) => (
+                    <li
+                      key={ob.id}
+                      className="hm-surface-subtle flex flex-col gap-2 rounded-xl p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="hm-badge-action rounded-full px-2.5 py-0.5 text-[11px] font-semibold">
+                            {OBLIGATION_ORIGIN_LABELS[ob.obligationOrigin]}
+                          </span>
+                          <span
+                            className={[
+                              'rounded-full px-2.5 py-0.5 text-[11px] font-semibold',
+                              ob.status === 'paid' ? 'hm-badge-gain' : 'hm-badge-attention',
+                            ].join(' ')}
+                          >
+                            {OBLIGATION_STATUS_LABELS[ob.status]}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-sm font-semibold text-[var(--hm-text)]">
+                          {ob.description}
+                          {ob.counterpartyName ? ` · ${ob.counterpartyName}` : ''}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                          Devido: <strong>{formatBrlCents(ob.originalAmountCents)}</strong> · Pago:{' '}
+                          <strong>{formatBrlCents(ob.paidAmountCents)}</strong> · Saldo:{' '}
+                          <strong>{formatBrlCents(ob.remainingAmountCents)}</strong> · Vencimento:{' '}
+                          {formatIsoDatePtBr(ob.dueDate)}
+                        </p>
+                      </div>
+                      {onOpenObligation ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenObligation(ob.id)}
+                          className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          {ob.remainingAmountCents > 0 ? 'Pagar / detalhes' : 'Ver pagamentos'}
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </section>
           ) : null}
 

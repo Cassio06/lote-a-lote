@@ -93,6 +93,8 @@ export interface AcquisitionRecord {
   readonly competence_date: string
   readonly currency_code: CurrencyCode
   readonly contracted_amount_cents: MoneyCents | null
+  readonly direct_freight_cents?: MoneyCents | null
+  readonly freight_mode?: 'not_declared' | 'additional' | 'included'
   readonly cost_allocation_method?: CostAllocationMethod | null
   readonly cost_allocated_at?: string | null
   readonly notes: string | null

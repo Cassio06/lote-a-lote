@@ -699,7 +699,7 @@ export function createSupabaseInventoryService(
           const { data: acqRows, error: acqError } = await client
             .from('acquisitions')
             .select(
-              'id, company_id, acquisition_type, title, status, competence_date, currency_code, contracted_amount_cents, cost_allocation_method, cost_allocated_at, notes, source_system, recorded_by_source, created_by, recorded_at, updated_at',
+              'id, company_id, acquisition_type, title, status, competence_date, currency_code, contracted_amount_cents, direct_freight_cents, freight_mode, cost_allocation_method, cost_allocated_at, notes, source_system, recorded_by_source, created_by, recorded_at, updated_at',
             )
             .eq('company_id', companyId)
             .eq('id', row.item.origin_acquisition_id)

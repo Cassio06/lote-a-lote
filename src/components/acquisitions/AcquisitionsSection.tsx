@@ -10,6 +10,7 @@ import type {
   AcquisitionsService,
   CreateAcquisitionResult,
 } from '../../acquisitions/types'
+import type { FinanceService } from '../../finance/types'
 import {
   ACQUISITION_TYPE_LABELS,
   formatBrlCents,
@@ -26,10 +27,12 @@ interface AcquisitionsSectionProps {
   readonly userId: string
   readonly companyId: string
   readonly service: AcquisitionsService | null
+  readonly financeService?: FinanceService | null
   readonly initialView?: 'list' | 'create'
   readonly initialDetail?: { readonly acquisitionId: string; readonly banner: string | null } | null
   readonly detailBackLabel?: string
   readonly onDetailBackOverride?: () => void
+  readonly onOpenObligation?: (obligationId: string) => void
   readonly autoReconciling?: boolean
   readonly initialReconcileFeedback?: {
     readonly kind: 'status' | 'error'
@@ -59,10 +62,12 @@ export function AcquisitionsSection({
   userId,
   companyId,
   service,
+  financeService = null,
   initialView = 'list',
   initialDetail = null,
   detailBackLabel,
   onDetailBackOverride,
+  onOpenObligation,
   autoReconciling = false,
   initialReconcileFeedback = null,
   onSessionExpired,
@@ -396,9 +401,11 @@ export function AcquisitionsSection({
         companyId={companyId}
         acquisitionId={view.acquisitionId}
         service={service}
+        financeService={financeService}
         initialBanner={view.banner ?? null}
         backLabel={onDetailBackOverride ? (detailBackLabel ?? 'Voltar ao item no estoque') : undefined}
         onBack={onDetailBackOverride ?? returnToList}
+        onOpenObligation={onOpenObligation}
         onSessionExpired={onSessionExpired}
         onPendingMarkerChanged={syncPendingMarker}
       />

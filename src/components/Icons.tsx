@@ -416,3 +416,22 @@ export function WrenchIcon(props: IconProps) {
     </svg>
   )
 }
+
+export function WalletIcon(props: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h12.5a1.5 1.5 0 0 1 1.5 1.5V9h-4.5a2.5 2.5 0 0 0 0 5H20v3.5a1.5 1.5 0 0 1-1.5 1.5H6a2.5 2.5 0 0 1-2.5-2.5v-9Z" />
+      <path d="M20 9v5h-4.5a2.5 2.5 0 0 1 0-5H20Z" />
+      <circle cx="15.75" cy="11.5" r="0.75" fill="currentColor" />
+    </svg>
+  )
+}

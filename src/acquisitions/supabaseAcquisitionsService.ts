@@ -32,8 +32,10 @@ import type {
 const SUMMARY_PAGE_SIZE = 500
 const DETAIL_PAGE_SIZE = 500
 
-interface RawAcquisitionRow extends Omit<AcquisitionRecord, 'contracted_amount_cents'> {
+interface RawAcquisitionRow
+  extends Omit<AcquisitionRecord, 'contracted_amount_cents' | 'direct_freight_cents'> {
   readonly contracted_amount_cents: number | string | null
+  readonly direct_freight_cents?: number | string | null
 }
 
 interface RawAcquisitionSummaryRow extends RawAcquisitionRow {
@@ -41,6 +43,7 @@ interface RawAcquisitionSummaryRow extends RawAcquisitionRow {
   readonly allocated_item_count: number | string
   readonly allocated_sum_cents: number | string | null
   readonly total_acquisitions: number | string
+  readonly distributable_base_cents?: number | string | null
 }
 
 interface RawInventoryItemRow
@@ -84,6 +87,8 @@ function normalizeAcquisitionRow(row: RawAcquisitionRow): AcquisitionRecord {
     competence_date: row.competence_date,
     currency_code: row.currency_code,
     contracted_amount_cents: parseOptionalMoneyCents(row.contracted_amount_cents),
+    direct_freight_cents: parseOptionalMoneyCents(row.direct_freight_cents),
+    freight_mode: row.freight_mode ?? 'not_declared',
     cost_allocation_method: row.cost_allocation_method ?? null,
     cost_allocated_at: row.cost_allocated_at ?? null,
     notes: row.notes,
@@ -124,12 +129,22 @@ function parseCreateResponsePayload(
   payload: Record<string, unknown>,
 ): CreateAcquisitionResult {
   const rawItems = Array.isArray(payload.items) ? payload.items : []
+  const rawObligations = Array.isArray(payload.obligations) ? payload.obligations : []
   return {
     replayed,
     executionId,
     acquisitionId: String(payload.acquisition_id),
     contractedAmountCents: parseOptionalMoneyCents(
       payload.contracted_amount_cents as number | string | null | undefined,
+    ),
+    directFreightCents: parseOptionalMoneyCents(
+      payload.direct_freight_cents as number | string | null | undefined,
+    ),
+    freightMode:
+      (payload.freight_mode as 'not_declared' | 'additional' | 'included' | undefined) ??
+      'not_declared',
+    distributableBaseCents: parseOptionalMoneyCents(
+      payload.distributable_base_cents as number | string | null | undefined,
     ),
     costAllocationMethod: (payload.cost_allocation_method as CostAllocationMethod | null) ?? null,
     costAllocatedAt: (payload.cost_allocated_at as string | null) ?? null,
@@ -151,6 +166,18 @@ function parseCreateResponsePayload(
         event_id: String(record.event_id),
       }
     }),
+    obligations: rawObligations.map((entry) => {
+      const record = entry as Record<string, unknown>
+      return {
+        obligation_id: String(record.obligation_id),
+        obligation_origin: record.obligation_origin as 'acquisition_supplier' | 'acquisition_freight',
+        original_amount_cents: parseMoneyCents(record.original_amount_cents as number | string),
+        paid_amount_cents: parseMoneyCents(record.paid_amount_cents as number | string),
+        remaining_amount_cents: parseMoneyCents(record.remaining_amount_cents as number | string),
+        status: record.status as 'open' | 'partially_paid' | 'paid',
+        cash_entry_id: (record.cash_entry_id as string | null) ?? null,
+      }
+    }),
   }
 }
 
@@ -165,6 +192,16 @@ function parseCompleteAllocationPayload(
     executionId,
     acquisitionId: String(payload.acquisition_id),
     contractedAmountCents: parseMoneyCents(payload.contracted_amount_cents as number | string),
+    directFreightCents: parseOptionalMoneyCents(
+      payload.direct_freight_cents as number | string | null | undefined,
+    ),
+    freightMode:
+      (payload.freight_mode as 'not_declared' | 'additional' | 'included' | undefined) ??
+      'not_declared',
+    distributableBaseCents:
+      payload.distributable_base_cents !== undefined && payload.distributable_base_cents !== null
+        ? parseMoneyCents(payload.distributable_base_cents as number | string)
+        : undefined,
     costAllocationMethod: payload.cost_allocation_method as CostAllocationMethod,
     costAllocatedAt: String(payload.cost_allocated_at),
     itemCount: Number(payload.item_count ?? rawItems.length),
@@ -499,7 +536,7 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
         const { data: acqRows, error: acqError } = await client
           .from('acquisitions')
           .select(
-            'id, company_id, acquisition_type, title, status, competence_date, currency_code, contracted_amount_cents, cost_allocation_method, cost_allocated_at, notes, source_system, recorded_by_source, created_by, recorded_at, updated_at',
+            'id, company_id, acquisition_type, title, status, competence_date, currency_code, contracted_amount_cents, direct_freight_cents, freight_mode, cost_allocation_method, cost_allocated_at, notes, source_system, recorded_by_source, created_by, recorded_at, updated_at',
           )
           .eq('company_id', companyId)
           .eq('id', acquisitionId)
@@ -597,18 +634,27 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
           allocation_weight: item.allocation_weight ?? null,
         }))
 
+        const rpcParams: Record<string, unknown> = {
+          p_company_id: input.companyId,
+          p_idempotency_key: input.idempotencyKey,
+          p_acquisition_type: input.acquisitionType,
+          p_title: input.title,
+          p_competence_date: input.competenceDate,
+          p_contracted_amount_cents: input.contractedAmountCents,
+          p_allocation_mode: input.allocationMode,
+          p_items: rpcItems,
+          p_notes: input.notes ?? null,
+        }
+        if (input.directFreightCents !== undefined || input.freightMode !== undefined) {
+          rpcParams.p_direct_freight_cents = input.directFreightCents ?? null
+          rpcParams.p_freight_mode = input.freightMode ?? 'not_declared'
+        }
+        if (input.paymentSetup !== undefined) {
+          rpcParams.p_payment_setup = input.paymentSetup ?? null
+        }
+
         const { data, error } = await client
-          .rpc('create_acquisition_with_items', {
-            p_company_id: input.companyId,
-            p_idempotency_key: input.idempotencyKey,
-            p_acquisition_type: input.acquisitionType,
-            p_title: input.title,
-            p_competence_date: input.competenceDate,
-            p_contracted_amount_cents: input.contractedAmountCents,
-            p_allocation_mode: input.allocationMode,
-            p_items: rpcItems,
-            p_notes: input.notes ?? null,
-          })
+          .rpc('create_acquisition_with_items', rpcParams)
           .returns<RpcCommandRow[]>()
 
         if (error) {

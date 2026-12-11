@@ -2,6 +2,7 @@ import type {
   AcquisitionAllocationMode,
   DerivedAllocationStatus,
 } from '../domain/acquisitions'
+import type { FreightMode, PaymentMethod } from '../domain/finance'
 import type {
   AcquisitionRecord,
   AcquisitionType,
@@ -69,6 +70,24 @@ export interface CreateAcquisitionItemInput {
   readonly allocation_weight?: number | null
 }
 
+export type InitialObligationSetupMode = 'none' | 'open' | 'paid_now' | 'partial_now'
+
+export interface AcquisitionPaymentLegSetup {
+  readonly mode: InitialObligationSetupMode
+  readonly amount_cents?: MoneyCents | null
+  readonly due_date?: string | null
+  readonly payment_date?: string | null
+  readonly paid_amount_cents?: MoneyCents | null
+  readonly payment_method?: PaymentMethod | null
+  readonly counterparty_name?: string | null
+  readonly notes?: string | null
+}
+
+export interface AcquisitionPaymentSetup {
+  readonly supplier?: AcquisitionPaymentLegSetup | null
+  readonly freight?: AcquisitionPaymentLegSetup | null
+}
+
 export interface CreateAcquisitionInput {
   readonly companyId: string
   readonly idempotencyKey: string
@@ -76,6 +95,9 @@ export interface CreateAcquisitionInput {
   readonly title: string
   readonly competenceDate: string
   readonly contractedAmountCents: MoneyCents | null
+  readonly directFreightCents?: MoneyCents | null
+  readonly freightMode?: FreightMode
+  readonly paymentSetup?: AcquisitionPaymentSetup | null
   readonly allocationMode: AcquisitionAllocationMode
   readonly notes?: string | null
   readonly items: readonly CreateAcquisitionItemInput[]
@@ -95,12 +117,24 @@ export interface CreateAcquisitionResult {
   readonly executionId: string
   readonly acquisitionId: string
   readonly contractedAmountCents: MoneyCents | null
+  readonly directFreightCents?: MoneyCents | null
+  readonly freightMode?: FreightMode
+  readonly distributableBaseCents?: MoneyCents | null
   readonly costAllocationMethod: CostAllocationMethod | null
   readonly costAllocatedAt: string | null
   readonly allocationStatus: DerivedAllocationStatus
   readonly itemCount: number
   readonly allocatedTotalCents: MoneyCents | null
   readonly items: readonly CreateAcquisitionResponseItem[]
+  readonly obligations?: readonly {
+    readonly obligation_id: string
+    readonly obligation_origin: 'acquisition_supplier' | 'acquisition_freight'
+    readonly original_amount_cents: MoneyCents
+    readonly paid_amount_cents: MoneyCents
+    readonly remaining_amount_cents: MoneyCents
+    readonly status: 'open' | 'partially_paid' | 'paid'
+    readonly cash_entry_id: string | null
+  }[]
 }
 
 export interface CompleteAllocationEntryInput {
@@ -122,6 +156,9 @@ export interface CompleteAllocationResult {
   readonly executionId: string
   readonly acquisitionId: string
   readonly contractedAmountCents: MoneyCents
+  readonly directFreightCents?: MoneyCents | null
+  readonly freightMode?: FreightMode
+  readonly distributableBaseCents?: MoneyCents
   readonly costAllocationMethod: CostAllocationMethod
   readonly costAllocatedAt: string
   readonly itemCount: number

@@ -1,0 +1,877 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import {
+  parseMoneyCents,
+  parseOptionalMoneyCents,
+  type ActorSource,
+  type CurrencyCode,
+} from '../domain/contracts'
+import type {
+  CashEntryDirection,
+  FinanceQuery,
+  FinancialObligationOrigin,
+  FinancialObligationStatus,
+  PaymentMethod,
+  ReconciliationStatus,
+} from '../domain/finance'
+import type { PreSaleCostOrigin } from '../domain/technicalEvents'
+import type {
+  AbandonedFinanceCommand,
+  CashEntrySummary,
+  CreateObligationInput,
+  CreateObligationResult,
+  FinanceCommandType,
+  FinanceErrorCode,
+  FinanceResult,
+  FinanceService,
+  FinancialObligationDetail,
+  FinancialObligationSummary,
+  FinancialOverview,
+  FinancialSettlementItem,
+  ReconciledFinanceCommand,
+  RecordSettlementInput,
+  RecordSettlementResult,
+  UnlinkedDirectCostItem,
+} from './types'
+
+interface SupabaseErrorLike {
+  readonly code?: string
+  readonly message?: string
+  readonly details?: string
+}
+
+interface RawObligationRow {
+  readonly id: string
+  readonly company_id: string
+  readonly direction: 'payable'
+  readonly obligation_origin: FinancialObligationOrigin
+  readonly origin_acquisition_id: string | null
+  readonly origin_item_id: string | null
+  readonly origin_cost_entry_id: string | null
+  readonly counterparty_name: string | null
+  readonly description: string
+  readonly competence_date: string
+  readonly due_date: string | null
+  readonly currency_code: CurrencyCode
+  readonly original_amount_cents: number | string
+  readonly paid_amount_cents: number | string
+  readonly remaining_amount_cents: number | string
+  readonly status: FinancialObligationStatus
+  readonly notes: string | null
+  readonly recorded_at: string
+  readonly updated_at: string
+  readonly version: number | string
+  readonly acquisition_title: string | null
+  readonly acquisition_competence_date: string | null
+  readonly item_sku: string | null
+  readonly item_title: string | null
+  readonly settlement_count: number | string
+  readonly is_overdue: boolean
+}
+
+interface RawSettlementRow {
+  readonly id: string
+  readonly obligation_id: string
+  readonly cash_entry_id: string
+  readonly settlement_date: string
+  readonly amount_cents: number | string
+  readonly payment_method: PaymentMethod | null
+  readonly reconciliation_status: ReconciliationStatus
+  readonly notes: string | null
+  readonly actor_user_id: string | null
+  readonly actor_source: ActorSource
+  readonly recorded_at: string
+}
+
+interface RawCashEntryRow {
+  readonly id: string
+  readonly company_id: string
+  readonly entry_direction: CashEntryDirection
+  readonly entry_origin: FinancialObligationOrigin
+  readonly settlement_id: string
+  readonly obligation_id: string
+  readonly origin_acquisition_id: string | null
+  readonly origin_item_id: string | null
+  readonly origin_cost_entry_id: string | null
+  readonly effective_date: string
+  readonly currency_code: CurrencyCode
+  readonly amount_cents: number | string
+  readonly description: string
+  readonly payment_method: PaymentMethod | null
+  readonly reconciliation_status: ReconciliationStatus
+  readonly actor_user_id: string | null
+  readonly actor_source: ActorSource
+  readonly recorded_at: string
+  readonly counterparty_name: string | null
+  readonly obligation_competence_date: string
+  readonly obligation_due_date: string | null
+  readonly acquisition_title: string | null
+  readonly item_sku: string | null
+  readonly item_title: string | null
+}
+
+interface RawUnlinkedDirectCostRow {
+  readonly cost_entry_id: string
+  readonly item_id: string
+  readonly item_sku: string
+  readonly item_title: string
+  readonly cost_origin: PreSaleCostOrigin
+  readonly amount_cents: number | string
+  readonly business_date: string
+  readonly description: string
+  readonly recorded_at: string
+}
+
+interface RawOverviewPayload {
+  readonly company_id: string
+  readonly business_date: string
+  readonly timezone: string
+  readonly has_opening_balance: boolean
+  readonly cash_company: {
+    readonly entry_count: number | string
+    readonly total_inflows_cents: number | string
+    readonly total_outflows_cents: number | string
+    readonly net_registered_movements_cents: number | string
+  }
+  readonly cash_filtered: {
+    readonly entry_count: number | string
+    readonly total_inflows_cents: number | string
+    readonly total_outflows_cents: number | string
+    readonly net_registered_movements_cents: number | string
+    readonly by_origin: Record<FinancialObligationOrigin, number | string>
+  }
+  readonly obligations_summary: {
+    readonly total_count: number | string
+    readonly open_count: number | string
+    readonly partially_paid_count: number | string
+    readonly paid_count: number | string
+    readonly total_expected_remaining_cents: number | string
+    readonly overdue_count: number | string
+    readonly overdue_remaining_cents: number | string
+    readonly no_due_date_open_count: number | string
+  }
+  readonly obligations_filtered_total: number | string
+  readonly obligations: readonly RawObligationRow[]
+  readonly cash_entries: readonly RawCashEntryRow[]
+  readonly unlinked_direct_costs: readonly RawUnlinkedDirectCostRow[]
+}
+
+interface RawObligationDetailPayload {
+  readonly business_date: string
+  readonly timezone: string
+  readonly obligation: RawObligationRow
+  readonly settlements: readonly RawSettlementRow[]
+}
+
+interface RpcCommandRow {
+  readonly replayed: boolean
+  readonly execution_id: string
+  readonly response_payload: Record<string, unknown>
+}
+
+interface RpcReconcileRow {
+  readonly found: boolean
+  readonly command_status: 'completed' | 'in_progress' | 'abandoned' | 'not_found'
+  readonly execution_id: string | null
+  readonly response_payload: Record<string, unknown> | null
+}
+
+interface RpcAbandonRow {
+  readonly outcome: 'completed' | 'abandoned'
+  readonly execution_id: string | null
+  readonly response_payload: Record<string, unknown> | null
+}
+
+function normalizeObligationRow(row: RawObligationRow): FinancialObligationSummary {
+  return {
+    id: row.id,
+    companyId: row.company_id,
+    direction: row.direction,
+    obligationOrigin: row.obligation_origin,
+    originAcquisitionId: row.origin_acquisition_id,
+    originItemId: row.origin_item_id,
+    originCostEntryId: row.origin_cost_entry_id,
+    counterpartyName: row.counterparty_name,
+    description: row.description,
+    competenceDate: row.competence_date,
+    dueDate: row.due_date,
+    currencyCode: row.currency_code,
+    originalAmountCents: parseMoneyCents(row.original_amount_cents),
+    paidAmountCents: parseMoneyCents(row.paid_amount_cents),
+    remainingAmountCents: parseMoneyCents(row.remaining_amount_cents),
+    status: row.status,
+    notes: row.notes,
+    recordedAt: row.recorded_at,
+    updatedAt: row.updated_at,
+    version: Number(row.version),
+    acquisitionTitle: row.acquisition_title,
+    acquisitionCompetenceDate: row.acquisition_competence_date,
+    itemSku: row.item_sku,
+    itemTitle: row.item_title,
+    settlementCount: Number(row.settlement_count ?? 0),
+    isOverdue: Boolean(row.is_overdue),
+  }
+}
+
+function normalizeSettlementRow(row: RawSettlementRow): FinancialSettlementItem {
+  return {
+    id: row.id,
+    obligationId: row.obligation_id,
+    cashEntryId: row.cash_entry_id,
+    settlementDate: row.settlement_date,
+    amountCents: parseMoneyCents(row.amount_cents),
+    paymentMethod: row.payment_method,
+    reconciliationStatus: row.reconciliation_status,
+    notes: row.notes,
+    actorUserId: row.actor_user_id,
+    actorSource: row.actor_source,
+    recordedAt: row.recorded_at,
+  }
+}
+
+function normalizeCashEntryRow(row: RawCashEntryRow): CashEntrySummary {
+  return {
+    id: row.id,
+    companyId: row.company_id,
+    entryDirection: row.entry_direction,
+    entryOrigin: row.entry_origin,
+    settlementId: row.settlement_id,
+    obligationId: row.obligation_id,
+    originAcquisitionId: row.origin_acquisition_id,
+    originItemId: row.origin_item_id,
+    originCostEntryId: row.origin_cost_entry_id,
+    effectiveDate: row.effective_date,
+    currencyCode: row.currency_code,
+    amountCents: parseMoneyCents(row.amount_cents),
+    description: row.description,
+    paymentMethod: row.payment_method,
+    reconciliationStatus: row.reconciliation_status,
+    actorUserId: row.actor_user_id,
+    actorSource: row.actor_source,
+    recordedAt: row.recorded_at,
+    counterpartyName: row.counterparty_name,
+    obligationCompetenceDate: row.obligation_competence_date,
+    obligationDueDate: row.obligation_due_date,
+    acquisitionTitle: row.acquisition_title,
+    itemSku: row.item_sku,
+    itemTitle: row.item_title,
+  }
+}
+
+function normalizeUnlinkedDirectCostRow(row: RawUnlinkedDirectCostRow): UnlinkedDirectCostItem {
+  return {
+    costEntryId: row.cost_entry_id,
+    itemId: row.item_id,
+    itemSku: row.item_sku,
+    itemTitle: row.item_title,
+    costOrigin: row.cost_origin,
+    amountCents: parseMoneyCents(row.amount_cents),
+    businessDate: row.business_date,
+    description: row.description,
+    recordedAt: row.recorded_at,
+  }
+}
+
+function parseCreateObligationPayload(
+  replayed: boolean,
+  executionId: string,
+  payload: Record<string, unknown>,
+): CreateObligationResult {
+  return {
+    replayed,
+    executionId,
+    obligationId: String(payload.obligation_id),
+    obligationOrigin: payload.obligation_origin as FinancialObligationOrigin,
+    originAcquisitionId: (payload.origin_acquisition_id as string | null) ?? null,
+    originItemId: (payload.origin_item_id as string | null) ?? null,
+    originCostEntryId: (payload.origin_cost_entry_id as string | null) ?? null,
+    description: String(payload.description),
+    originalAmountCents: parseMoneyCents(payload.original_amount_cents as number | string),
+    paidAmountCents: parseMoneyCents(payload.paid_amount_cents as number | string),
+    remainingAmountCents: parseMoneyCents(payload.remaining_amount_cents as number | string),
+    status: payload.status as FinancialObligationStatus,
+    settlementId: (payload.settlement_id as string | null) ?? null,
+    cashEntryId: (payload.cash_entry_id as string | null) ?? null,
+    initialPaymentCents: parseOptionalMoneyCents(
+      payload.initial_payment_cents as number | string | null | undefined,
+    ),
+    initialPaymentDate: (payload.initial_payment_date as string | null) ?? null,
+    version: Number(payload.version ?? 1),
+    recordedAt: String(payload.recorded_at),
+  }
+}
+
+function parseRecordSettlementPayload(
+  replayed: boolean,
+  executionId: string,
+  payload: Record<string, unknown>,
+): RecordSettlementResult {
+  return {
+    replayed,
+    executionId,
+    settlementId: String(payload.settlement_id),
+    cashEntryId: String(payload.cash_entry_id),
+    obligationId: String(payload.obligation_id),
+    obligationOrigin: payload.obligation_origin as FinancialObligationOrigin,
+    amountCents: parseMoneyCents(payload.amount_cents as number | string),
+    settlementDate: String(payload.settlement_date),
+    paymentMethod: (payload.payment_method as PaymentMethod | null) ?? null,
+    originalAmountCents: parseMoneyCents(payload.original_amount_cents as number | string),
+    previousPaidAmountCents: parseMoneyCents(
+      payload.previous_paid_amount_cents as number | string,
+    ),
+    paidAmountCents: parseMoneyCents(payload.paid_amount_cents as number | string),
+    remainingAmountCents: parseMoneyCents(payload.remaining_amount_cents as number | string),
+    status: payload.status as FinancialObligationStatus,
+    previousVersion: Number(payload.previous_version),
+    version: Number(payload.version),
+    recordedAt: String(payload.recorded_at),
+  }
+}
+
+function extractCurrentVersion(details?: string): number | undefined {
+  if (!details) return undefined
+  const match = /current_version=(\d+)/.exec(details)
+  if (!match) return undefined
+  const parsed = Number(match[1])
+  return Number.isSafeInteger(parsed) ? parsed : undefined
+}
+
+function mapSupabaseFinanceError(
+  error: SupabaseErrorLike,
+  fallbackMessage: string,
+): {
+  readonly ok: false
+  readonly code: FinanceErrorCode
+  readonly message: string
+  readonly currentVersion?: number
+} {
+  const code = (error.code ?? '').toUpperCase()
+  const message = (error.message ?? '').toLowerCase()
+
+  if (
+    code === 'PGRST301' ||
+    code === 'PGRST302' ||
+    code === 'PGRST303' ||
+    message.includes('jwt expired') ||
+    message.includes('invalid jwt')
+  ) {
+    return {
+      ok: false,
+      code: 'session_expired',
+      message: 'Sua sessão expirou. Entre novamente para continuar.',
+    }
+  }
+
+  if (code === 'P0411' || message.includes('version_conflict')) {
+    const currentVersion = extractCurrentVersion(error.details)
+    return {
+      ok: false,
+      code: 'version_conflict',
+      currentVersion,
+      message:
+        currentVersion !== undefined
+          ? `Esta obrigação foi atualizada por outra operação (versão atual ${currentVersion}). Recarregue o saldo antes de confirmar um novo pagamento.`
+          : 'Esta obrigação foi atualizada por outra operação. Recarregue o saldo antes de confirmar um novo pagamento.',
+    }
+  }
+
+  if (code === 'P0410' || message.includes('idempotency_abandoned')) {
+    return {
+      ok: false,
+      code: 'command_abandoned',
+      message:
+        'A tentativa anterior com esta chave foi cancelada definitivamente no servidor para evitar duplicação.',
+    }
+  }
+
+  if (code === 'P0409' || message.includes('idempotency_conflict')) {
+    return {
+      ok: false,
+      code: 'idempotency_conflict',
+      message:
+        'Esta confirmação já foi registrada com dados diferentes. Atualize a tela antes de iniciar outra operação.',
+    }
+  }
+
+  if (code === '23505' || message.includes('already has an active financial obligation')) {
+    return {
+      ok: false,
+      code: 'duplicate_link',
+      message:
+        'Este gasto direto pré-venda já possui uma obrigação financeira ativa vinculada (evitando dupla liquidação).',
+    }
+  }
+
+  if (code === '42501') {
+    return {
+      ok: false,
+      code: 'forbidden',
+      message: 'Sua conta não tem permissão ativa para consultar ou alterar dados financeiros desta empresa.',
+    }
+  }
+
+  if (code === '23503') {
+    return {
+      ok: false,
+      code: 'not_found',
+      message: 'Registro financeiro ou origem vinculada não encontrados na empresa autorizada.',
+    }
+  }
+
+  if (code === '22023' || code === '22000') {
+    if (message.includes('exceeds remaining obligation balance')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'O valor do pagamento excede o saldo em aberto desta obrigação.',
+      }
+    }
+    if (message.includes('already fully paid')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'Esta obrigação já está totalmente quitada.',
+      }
+    }
+    if (message.includes('settlement_date cannot be before') || message.includes('initial_payment_date cannot be before')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'A data efetiva do pagamento não pode ser futura nem anterior a 01/01/1970.',
+      }
+    }
+    if (message.includes('acquisition obligations exceed distributable base')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message:
+          'A soma das obrigações abertas para esta aquisição ultrapassa a base distribuível (valor contratado + frete adicional).',
+      }
+    }
+    if (message.includes('freight obligations exceed acquisition direct_freight_cents')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'A obrigação de frete a terceiro excede o frete adicional declarado nesta aquisição.',
+      }
+    }
+    if (message.includes('unknown contracted_amount_cents')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message:
+          'Não é possível abrir obrigação sobre uma aquisição com valor contratado desconhecido.',
+      }
+    }
+    if (message.includes('date_from cannot exceed date_to')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'A data inicial do filtro não pode ser maior que a data final.',
+      }
+    }
+    return {
+      ok: false,
+      code: 'validation',
+      message: 'Os dados informados não passaram na validação financeira do servidor. Revise e tente novamente.',
+    }
+  }
+
+  if (
+    message.includes('failed to fetch') ||
+    message.includes('networkerror') ||
+    message.includes('fetch failed') ||
+    message.includes('err_failed') ||
+    message.includes('load failed') ||
+    message.includes('aborted')
+  ) {
+    return {
+      ok: false,
+      code: 'network',
+      message:
+        'A resposta do servidor foi perdida, mas a operação financeira pode já ter sido gravada no banco. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
+    }
+  }
+
+  return {
+    ok: false,
+    code: 'unknown',
+    message: fallbackMessage,
+  }
+}
+
+export function createSupabaseFinanceService(client: SupabaseClient): FinanceService {
+  return {
+    async queryOverview(
+      companyId: string,
+      query?: Partial<FinanceQuery> & { readonly acquisitionId?: string | null },
+    ): Promise<FinanceResult<FinancialOverview>> {
+      try {
+        const { data, error } = await client.rpc('query_company_financial_overview', {
+          p_company_id: companyId,
+          p_date_from: query?.dateFrom?.trim() ? query.dateFrom.trim() : null,
+          p_date_to: query?.dateTo?.trim() ? query.dateTo.trim() : null,
+          p_origin: query?.origin && query.origin !== 'all' ? query.origin : null,
+          p_obligation_status:
+            query?.obligationStatus && query.obligationStatus !== 'all'
+              ? query.obligationStatus
+              : null,
+          p_acquisition_id: query?.acquisitionId ?? null,
+          p_obligations_limit: 200,
+          p_obligations_offset: 0,
+          p_cash_limit: 200,
+          p_cash_offset: 0,
+        })
+
+        if (error) {
+          return mapSupabaseFinanceError(
+            error,
+            'Não foi possível carregar o painel financeiro e o caixa desta empresa.',
+          )
+        }
+
+        const payload = data as RawOverviewPayload | null
+        if (!payload) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message: 'Resposta vazia ao consultar os dados financeiros.',
+          }
+        }
+
+        return {
+          ok: true,
+          data: {
+            companyId: String(payload.company_id),
+            businessDate: String(payload.business_date),
+            timezone: String(payload.timezone),
+            hasOpeningBalance: Boolean(payload.has_opening_balance),
+            cashCompany: {
+              entryCount: Number(payload.cash_company.entry_count ?? 0),
+              totalInflowsCents: parseMoneyCents(payload.cash_company.total_inflows_cents),
+              totalOutflowsCents: parseMoneyCents(payload.cash_company.total_outflows_cents),
+              netRegisteredMovementsCents: parseMoneyCents(
+                payload.cash_company.net_registered_movements_cents,
+                { allowNegative: true },
+              ),
+            },
+            cashFiltered: {
+              entryCount: Number(payload.cash_filtered.entry_count ?? 0),
+              totalInflowsCents: parseMoneyCents(payload.cash_filtered.total_inflows_cents),
+              totalOutflowsCents: parseMoneyCents(payload.cash_filtered.total_outflows_cents),
+              netRegisteredMovementsCents: parseMoneyCents(
+                payload.cash_filtered.net_registered_movements_cents,
+                { allowNegative: true },
+              ),
+              byOrigin: {
+                acquisition_supplier: parseMoneyCents(
+                  payload.cash_filtered.by_origin.acquisition_supplier,
+                ),
+                acquisition_freight: parseMoneyCents(
+                  payload.cash_filtered.by_origin.acquisition_freight,
+                ),
+                direct_item_cost: parseMoneyCents(
+                  payload.cash_filtered.by_origin.direct_item_cost,
+                ),
+                general_expense: parseMoneyCents(
+                  payload.cash_filtered.by_origin.general_expense,
+                ),
+              },
+            },
+            obligationsSummary: {
+              totalCount: Number(payload.obligations_summary.total_count ?? 0),
+              openCount: Number(payload.obligations_summary.open_count ?? 0),
+              partiallyPaidCount: Number(payload.obligations_summary.partially_paid_count ?? 0),
+              paidCount: Number(payload.obligations_summary.paid_count ?? 0),
+              totalExpectedRemainingCents: parseMoneyCents(
+                payload.obligations_summary.total_expected_remaining_cents,
+              ),
+              overdueCount: Number(payload.obligations_summary.overdue_count ?? 0),
+              overdueRemainingCents: parseMoneyCents(
+                payload.obligations_summary.overdue_remaining_cents,
+              ),
+              noDueDateOpenCount: Number(payload.obligations_summary.no_due_date_open_count ?? 0),
+            },
+            obligationsFilteredTotal: Number(payload.obligations_filtered_total ?? 0),
+            obligations: (payload.obligations ?? []).map(normalizeObligationRow),
+            cashEntries: (payload.cash_entries ?? []).map(normalizeCashEntryRow),
+            unlinkedDirectCosts: (payload.unlinked_direct_costs ?? []).map(
+              normalizeUnlinkedDirectCostRow,
+            ),
+          },
+        }
+      } catch (err) {
+        return mapSupabaseFinanceError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível carregar o painel financeiro e o caixa desta empresa.',
+        )
+      }
+    },
+
+    async getObligationDetail(
+      companyId: string,
+      obligationId: string,
+    ): Promise<FinanceResult<FinancialObligationDetail>> {
+      try {
+        const { data, error } = await client.rpc('get_financial_obligation_detail', {
+          p_company_id: companyId,
+          p_obligation_id: obligationId,
+        })
+
+        if (error) {
+          return mapSupabaseFinanceError(
+            error,
+            'Não foi possível carregar o detalhe desta obrigação financeira.',
+          )
+        }
+
+        const payload = data as RawObligationDetailPayload | null
+        if (!payload || !payload.obligation) {
+          return {
+            ok: false,
+            code: 'not_found',
+            message: 'Obrigação financeira não encontrada nesta empresa.',
+          }
+        }
+
+        return {
+          ok: true,
+          data: {
+            businessDate: String(payload.business_date),
+            timezone: String(payload.timezone),
+            obligation: normalizeObligationRow(payload.obligation),
+            settlements: (payload.settlements ?? []).map(normalizeSettlementRow),
+          },
+        }
+      } catch (err) {
+        return mapSupabaseFinanceError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível carregar o detalhe desta obrigação financeira.',
+        )
+      }
+    },
+
+    async createObligation(
+      input: CreateObligationInput,
+    ): Promise<FinanceResult<CreateObligationResult>> {
+      try {
+        const { data, error } = await client
+          .rpc('create_financial_obligation', {
+            p_company_id: input.companyId,
+            p_idempotency_key: input.idempotencyKey,
+            p_obligation_origin: input.obligationOrigin,
+            p_description: input.description,
+            p_competence_date: input.competenceDate,
+            p_original_amount_cents: input.originalAmountCents,
+            p_due_date: input.dueDate ?? null,
+            p_origin_acquisition_id: input.originAcquisitionId ?? null,
+            p_origin_cost_entry_id: input.originCostEntryId ?? null,
+            p_counterparty_name: input.counterpartyName ?? null,
+            p_notes: input.notes ?? null,
+            p_initial_payment_cents: input.initialPaymentCents ?? null,
+            p_initial_payment_date: input.initialPaymentDate ?? null,
+            p_payment_method: input.paymentMethod ?? null,
+          })
+          .returns<RpcCommandRow[]>()
+
+        if (error) {
+          return mapSupabaseFinanceError(
+            error,
+            'A resposta do servidor não pôde ser confirmada ao registrar a obrigação. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
+          )
+        }
+
+        const row = Array.isArray(data) ? data[0] : (data as unknown as RpcCommandRow | undefined)
+        if (!row || !row.response_payload) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message:
+              'Resposta incompleta ao registrar a obrigação financeira. Verifique o resultado antes de tentar novamente.',
+          }
+        }
+
+        return {
+          ok: true,
+          data: parseCreateObligationPayload(Boolean(row.replayed), String(row.execution_id), row.response_payload),
+        }
+      } catch (err) {
+        return mapSupabaseFinanceError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'A resposta do servidor não pôde ser confirmada ao registrar a obrigação. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
+        )
+      }
+    },
+
+    async recordSettlement(
+      input: RecordSettlementInput,
+    ): Promise<FinanceResult<RecordSettlementResult>> {
+      try {
+        const { data, error } = await client
+          .rpc('record_financial_settlement', {
+            p_company_id: input.companyId,
+            p_idempotency_key: input.idempotencyKey,
+            p_obligation_id: input.obligationId,
+            p_amount_cents: input.amountCents,
+            p_settlement_date: input.settlementDate,
+            p_expected_version: input.expectedVersion ?? null,
+            p_payment_method: input.paymentMethod ?? null,
+            p_notes: input.notes ?? null,
+          })
+          .returns<RpcCommandRow[]>()
+
+        if (error) {
+          return mapSupabaseFinanceError(
+            error,
+            'A resposta do servidor não pôde ser confirmada ao registrar o pagamento. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
+          )
+        }
+
+        const row = Array.isArray(data) ? data[0] : (data as unknown as RpcCommandRow | undefined)
+        if (!row || !row.response_payload) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message:
+              'Resposta incompleta ao registrar o pagamento. Verifique o resultado antes de tentar novamente.',
+          }
+        }
+
+        return {
+          ok: true,
+          data: parseRecordSettlementPayload(Boolean(row.replayed), String(row.execution_id), row.response_payload),
+        }
+      } catch (err) {
+        return mapSupabaseFinanceError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'A resposta do servidor não pôde ser confirmada ao registrar o pagamento. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
+        )
+      }
+    },
+
+    async checkCommandResult(
+      companyId: string,
+      commandType: FinanceCommandType,
+      idempotencyKey: string,
+    ): Promise<FinanceResult<ReconciledFinanceCommand>> {
+      try {
+        const { data, error } = await client
+          .rpc('get_idempotent_command_result', {
+            p_company_id: companyId,
+            p_command_type: commandType,
+            p_idempotency_key: idempotencyKey,
+          })
+          .returns<RpcReconcileRow[]>()
+
+        if (error) {
+          return mapSupabaseFinanceError(
+            error,
+            'Não foi possível verificar o resultado da tentativa financeira anterior no servidor.',
+          )
+        }
+
+        const row = Array.isArray(data) ? data[0] : (data as unknown as RpcReconcileRow | undefined)
+        if (!row || row.command_status === 'not_found') {
+          return { ok: true, data: { status: 'not_found' } }
+        }
+        if (row.command_status === 'in_progress') {
+          return { ok: true, data: { status: 'in_progress' } }
+        }
+        if (row.command_status === 'abandoned') {
+          return { ok: true, data: { status: 'abandoned' } }
+        }
+        if (!row.execution_id || !row.response_payload) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message: 'Recibo incompleto retornado pela reconciliação financeira.',
+          }
+        }
+
+        if (commandType === 'create_financial_obligation') {
+          return {
+            ok: true,
+            data: {
+              status: 'completed',
+              commandType,
+              result: parseCreateObligationPayload(true, String(row.execution_id), row.response_payload),
+            },
+          }
+        }
+        return {
+          ok: true,
+          data: {
+            status: 'completed',
+            commandType,
+            result: parseRecordSettlementPayload(true, String(row.execution_id), row.response_payload),
+          },
+        }
+      } catch (err) {
+        return mapSupabaseFinanceError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível verificar o resultado da tentativa financeira anterior no servidor.',
+        )
+      }
+    },
+
+    async abandonCommand(
+      companyId: string,
+      commandType: FinanceCommandType,
+      idempotencyKey: string,
+    ): Promise<FinanceResult<AbandonedFinanceCommand>> {
+      try {
+        const { data, error } = await client
+          .rpc('abandon_idempotent_command', {
+            p_company_id: companyId,
+            p_command_type: commandType,
+            p_idempotency_key: idempotencyKey,
+          })
+          .returns<RpcAbandonRow[]>()
+
+        if (error) {
+          return mapSupabaseFinanceError(
+            error,
+            'Não foi possível cancelar a tentativa financeira anterior no servidor.',
+          )
+        }
+
+        const row = Array.isArray(data) ? data[0] : (data as unknown as RpcAbandonRow | undefined)
+        if (!row) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message: 'Resposta incompleta ao cancelar a tentativa financeira anterior.',
+          }
+        }
+
+        if (row.outcome === 'completed' && row.execution_id && row.response_payload) {
+          if (commandType === 'create_financial_obligation') {
+            return {
+              ok: true,
+              data: {
+                outcome: 'completed',
+                commandType,
+                result: parseCreateObligationPayload(true, String(row.execution_id), row.response_payload),
+              },
+            }
+          }
+          return {
+            ok: true,
+            data: {
+              outcome: 'completed',
+              commandType,
+              result: parseRecordSettlementPayload(true, String(row.execution_id), row.response_payload),
+            },
+          }
+        }
+
+        return { ok: true, data: { outcome: 'abandoned' } }
+      } catch (err) {
+        return mapSupabaseFinanceError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível cancelar a tentativa financeira anterior no servidor.',
+        )
+      }
+    },
+  }
+}
