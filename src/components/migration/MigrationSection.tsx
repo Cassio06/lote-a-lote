@@ -61,6 +61,7 @@ function MigrationWorkspace({
   readonly parseBrowserMigrationBatch: NonNullable<MigrationSectionProps['parseBrowserMigrationBatch']>
 }) {
   const [step, setStep] = useState<Step>('files')
+  const [stepFocusTick, setStepFocusTick] = useState(0)
   const [accepted, setAccepted] = useState<readonly AcceptedFileEntry[]>([])
   const [rejected, setRejected] = useState<readonly RejectedFileEntry[]>([])
   const [notices, setNotices] = useState<readonly NoticeView[]>([])
@@ -85,10 +86,16 @@ function MigrationWorkspace({
     }
   }, [])
 
+  useEffect(() => {
+    if (stepFocusTick > 0) {
+      headingRef.current?.focus()
+    }
+  }, [stepFocusTick])
+
   const goToStep = useCallback((next: Step) => {
     setStep(next)
-    // Leva o foco ao título da etapa para que teclado e leitor de tela acompanhem a troca.
-    requestAnimationFrame(() => headingRef.current?.focus())
+    // Leva o foco ao título da etapa logo após o commit, sem corrida tardia de requestAnimationFrame.
+    setStepFocusTick((current) => current + 1)
   }, [])
 
   const refs = useMemo(() => listSheetRefs(accepted, configs), [accepted, configs])
