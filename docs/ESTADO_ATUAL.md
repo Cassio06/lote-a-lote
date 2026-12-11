@@ -20,7 +20,7 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 | --- | --- | --- |
 | Em execução | NEG-03 · Trocas | Contrato `4ff65d7` revisado, 16 testes focados e CI `48875901176` verdes. AGY implementa backend em `feat/neg-03`, Claude implementa interface em checkout `neg-03-frontend`. Integração e revisão do App pendentes. |
 | Integração pendente · visual | D-21 · Aplicar a identidade aprovada | Base grafite/índigo aprovada em `origin/feat/visual-base` (`9a95f6d`), CI `48878132733` verde. AGY incorpora o checkpoint em `feat/neg-03` e valida o App combinado. |
-| Fila · pausada | MIG-01 · Preparação de planilhas | A implementação parcial está preservada. Antigravity e Claude retomam após coordenação de dependências e disponibilidade. |
+| Em preparação | MIG-01 · Preparação de planilhas | Claude inspeciona o rascunho local sobre 577442a e propõe contrato, verificações e ordem de integração. Codex revisa antes de retomar a implementação. |
 | Aceite de Cássio | NEG-02 · Venda e conversão de reserva | Aceite técnico em `bd43660`. Validação física e integração estável pendentes. |
 | Aceite de Cássio | NEG-01 · Reservas, sinais e devoluções | Aceite técnico em `31a8b3d`. Validação física e integração estável pendentes. |
 | Aceite de Cássio | FIN-01 · Financeiro de compras | Tecnicamente aprovada em `5bb28f5`. Validação física pendente no PC, notebook e Galaxy S25 Ultra. |
