@@ -1,6 +1,7 @@
 import {
   parseLegacyBusinessDate,
   parseMoneyCents,
+  type AggregateMoneyCents,
   type LegacyBusinessDate,
   type MoneyCents,
 } from '../domain/contracts'
@@ -8,10 +9,15 @@ import { formatBrlCents } from '../domain/acquisitions'
 import {
   isExpenseSectionHeaderText,
   isFinalReportControlText,
-  isTotalControlText,
+  isSubtotalControlText,
+  isTotalControlRow,
   normalizeTextToken,
 } from './layoutDetector'
-import { MIGRATION_MAPPING_VERSION } from './limits'
+import {
+  DEFAULT_MIGRATION_LIMITS,
+  MIGRATION_MAPPING_VERSION,
+  type MigrationLimits,
+} from './limits'
 import {
   calculatePercentOfCents,
   formatPtBrPercent,
@@ -22,6 +28,7 @@ import {
 import type {
   ControlRowSummary,
   DetectedSheetProfile,
+  ExcludedRowSummary,
   ExpenseConferenceRow,
   ImportTargetMode,
   InformedAmountSource,
@@ -33,8 +40,11 @@ import type {
   RawParsedSheet,
   RawSheetCell,
   RawSheetRow,
+  RowClassificationKind,
   RowIssue,
   SalesColumnMapping,
+  SheetReconciliationTotals,
+  SheetRowClassificationLedger,
   StockColumnMapping,
 } from './types'
 
@@ -43,6 +53,7 @@ export interface BuildSheetPreviewOptions {
   readonly salesMapping?: SalesColumnMapping
   readonly stockMapping?: StockColumnMapping
   readonly competenceOverride?: LegacyBusinessDate | null
+  readonly limits?: MigrationLimits
 }
 
 const EXPENSE_LABEL_KEYWORDS: readonly string[] = [
@@ -62,6 +73,79 @@ const EXPENSE_LABEL_KEYWORDS: readonly string[] = [
   'envio',
   'custo variavel',
 ]
+
+const EXPENSE_SUBHEADER_LABELS: ReadonlySet<string> = new Set([
+  'descricao',
+  'despesa',
+  'tipo',
+  'percentual',
+  'valor',
+])
+
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER)
+const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER)
+
+export function buildSheetKey(fileId: string, sheetIndex: number): string {
+  return `${fileId}::s${sheetIndex}`
+}
+
+export function buildStableOriginKey(
+  contentSha256: string,
+  sheetIndex: number,
+  rowNumber: number,
+  mappingVersion: string = MIGRATION_MAPPING_VERSION,
+): string {
+  return `${contentSha256}::s${sheetIndex}::r${rowNumber}::${mappingVersion}`
+}
+
+function createEmptyCountsByKind(): Record<RowClassificationKind, number> {
+  return {
+    pre_header_title: 0,
+    header: 0,
+    data_sales: 0,
+    data_stock: 0,
+    control_total: 0,
+    control_subtotal: 0,
+    control_final_report: 0,
+    control_section_header: 0,
+    expense_conference: 0,
+    empty_template: 0,
+    ignored_after_total: 0,
+    ignored_other: 0,
+  }
+}
+
+function buildRowPreviewText(row: RawSheetRow): string {
+  const joined = Object.values(row.cells)
+    .sort((a, b) => a.colIndex - b.colIndex)
+    .map((cell) => cell.displayText.trim())
+    .filter(Boolean)
+    .join(' · ')
+  return joined.length > 160 ? `${joined.slice(0, 157)}...` : joined
+}
+
+function safeBigIntToMoneyCents(value: bigint): MoneyCents | null {
+  if (value > MAX_SAFE_BIGINT || value < MIN_SAFE_BIGINT) {
+    return null
+  }
+  return parseMoneyCents(Number(value), { allowNegative: true })
+}
+
+function safeMultiplyCents(
+  unitCents: MoneyCents,
+  quantity: number,
+): { readonly ok: true; readonly cents: MoneyCents } | { readonly ok: false } {
+  const product = BigInt(unitCents) * BigInt(quantity)
+  const converted = safeBigIntToMoneyCents(product)
+  if (converted === null) {
+    return { ok: false }
+  }
+  return { ok: true, cents: converted }
+}
+
+function safeSubtractCents(a: MoneyCents, b: MoneyCents): MoneyCents | null {
+  return safeBigIntToMoneyCents(BigInt(a) - BigInt(b))
+}
 
 function isNumericOnlyString(value: string): boolean {
   return /^\d+(?:[.,]\d+)?$/.test(value.trim())
@@ -113,10 +197,22 @@ function parseEntryDateCell(
     }
   }
 
+  if (cell.hasUntrustedFormulaPattern) {
+    return {
+      date: parseLegacyBusinessDate({ precision: 'unknown' }),
+      raw: cell.formulaText ?? cell.displayText.trim(),
+      invalid: true,
+    }
+  }
+
   const raw = cell.displayText.trim()
 
   // Data serial numérica do Excel
-  if (cell.valueType === 'number' && typeof cell.rawValue === 'number' && (cell.isDateFormat || cell.rawValue > 20_000)) {
+  if (
+    cell.valueType === 'number' &&
+    typeof cell.rawValue === 'number' &&
+    (cell.isDateFormat || cell.rawValue > 20_000)
+  ) {
     const iso = excelSerialToIsoDate(cell.rawValue, date1904)
     if (iso) {
       try {
@@ -182,6 +278,7 @@ function parseInformedTotalCell(
   cell: RawSheetCell | undefined,
   issues: RowIssue[],
   fieldLabel: string,
+  limits: MigrationLimits,
 ): {
   readonly cents: MoneyCents | null
   readonly source: InformedAmountSource
@@ -190,41 +287,77 @@ function parseInformedTotalCell(
     return { cents: null, source: 'absent' }
   }
 
+  // Para totais de linha/aba, o limite monetário é maior que o unitário (até MAX_SAFE_INTEGER),
+  // evitando falso positivo em somas legítimas grandes e protegendo contra overflow.
+  const totalMaxAbsCents = Math.min(
+    limits.maxUnitAmountCents * Math.max(1, limits.maxQuantityPerRow),
+    Number.MAX_SAFE_INTEGER,
+  )
+
   if (cell.hasFormula) {
     if (cell.hasUntrustedFormulaPattern) {
       issues.push({
         code: 'untrusted_formula_isolated',
         severity: 'error',
-        message: `Fórmula com padrão externo/inseguro em ${fieldLabel} isolada sem execução.`,
+        message: `Fórmula com padrão externo/inseguro em ${fieldLabel} isolada sem execução e sem uso do cache.`,
       })
-    } else {
-      issues.push({
-        code: 'formula_cached_reference',
-        severity: 'info',
-        message: `${fieldLabel} contém fórmula (nunca executada); valor em cache usado apenas como referência.`,
-      })
+      return { cents: null, source: 'invalid' }
     }
+
+    issues.push({
+      code: 'formula_cached_reference',
+      severity: 'info',
+      message: `${fieldLabel} contém fórmula (nunca executada); valor em cache usado apenas como referência.`,
+    })
 
     if (cell.valueType === 'error') {
       return { cents: null, source: 'invalid' }
     }
 
-    const parsedCache = parsePtBrMoneyCell(cell.cachedValue)
+    const parsedCache = parsePtBrMoneyCell(cell.cachedValue, { maxAbsCents: totalMaxAbsCents })
     if (parsedCache.kind === 'absent') {
       return { cents: null, source: 'formula_cache' }
     }
     if (parsedCache.kind === 'invalid') {
+      if (parsedCache.outOfRange) {
+        issues.push({
+          code: 'value_out_of_range',
+          severity: 'error',
+          message: `${fieldLabel} em cache excede a faixa monetária segura ("${parsedCache.rawText}").`,
+        })
+      }
       return { cents: null, source: 'invalid' }
+    }
+    if (parsedCache.ambiguousSeparator) {
+      issues.push({
+        code: 'ambiguous_separator',
+        severity: 'warning',
+        message: `${fieldLabel} ("${parsedCache.rawText}") possui ponto sem vírgula; interpretado como milhar pt-BR (${formatBrlCents(parsedCache.cents)}).`,
+      })
     }
     return { cents: parsedCache.cents, source: 'formula_cache' }
   }
 
-  const parsedDirect = parsePtBrMoneyCell(cell.rawValue)
+  const parsedDirect = parsePtBrMoneyCell(cell.rawValue, { maxAbsCents: totalMaxAbsCents })
   if (parsedDirect.kind === 'absent') {
     return { cents: null, source: 'absent' }
   }
   if (parsedDirect.kind === 'invalid') {
+    if (parsedDirect.outOfRange) {
+      issues.push({
+        code: 'value_out_of_range',
+        severity: 'error',
+        message: `${fieldLabel} excede a faixa monetária segura ("${parsedDirect.rawText}").`,
+      })
+    }
     return { cents: null, source: 'invalid' }
+  }
+  if (parsedDirect.ambiguousSeparator) {
+    issues.push({
+      code: 'ambiguous_separator',
+      severity: 'warning',
+      message: `${fieldLabel} ("${parsedDirect.rawText}") possui ponto sem vírgula; interpretado como milhar pt-BR (${formatBrlCents(parsedDirect.cents)}).`,
+    })
   }
   return { cents: parsedDirect.cents, source: 'direct' }
 }
@@ -233,23 +366,24 @@ function inspectInputCellFormula(
   cell: RawSheetCell | undefined,
   fieldLabel: string,
   issues: RowIssue[],
-): void {
+): boolean {
   if (!cell?.hasFormula) {
-    return
+    return false
   }
   if (cell.hasUntrustedFormulaPattern) {
     issues.push({
       code: 'untrusted_formula_isolated',
       severity: 'error',
-      message: `Fórmula potencialmente insegura em ${fieldLabel} isolada como texto sem execução.`,
+      message: `Fórmula potencialmente insegura em ${fieldLabel} isolada como texto sem execução e sem uso do cache.`,
     })
-  } else {
-    issues.push({
-      code: 'input_formula_requires_review',
-      severity: 'warning',
-      message: `${fieldLabel} contém fórmula (nunca executada); confira o valor em cache antes da efetivação.`,
-    })
+    return true
   }
+  issues.push({
+    code: 'input_formula_requires_review',
+    severity: 'warning',
+    message: `${fieldLabel} contém fórmula (nunca executada); confira o valor em cache antes da efetivação.`,
+  })
+  return false
 }
 
 function isBlankTemplateSalesRow(row: RawSheetRow, mapping: SalesColumnMapping): boolean {
@@ -265,7 +399,6 @@ function isBlankTemplateSalesRow(row: RawSheetRow, mapping: SalesColumnMapping):
     return false
   }
 
-  // Se apenas colunas de total possuem fórmulas com cache 0 ou vazio (linha de modelo), ignora.
   for (const col of [mapping.totalCostCol, mapping.totalSalePriceCol]) {
     if (col === null) {
       continue
@@ -277,7 +410,11 @@ function isBlankTemplateSalesRow(row: RawSheetRow, mapping: SalesColumnMapping):
     if (!cell.hasFormula && cell.displayText.trim().length > 0) {
       return false
     }
-    if (cell.hasFormula && cell.cachedValue !== null && cell.cachedValue !== 0 && cell.cachedValue !== '0') {
+    if (
+      cell.hasFormula &&
+      (cell.hasUntrustedFormulaPattern ||
+        (cell.cachedValue !== null && cell.cachedValue !== 0 && cell.cachedValue !== '0'))
+    ) {
       return false
     }
   }
@@ -287,33 +424,29 @@ function isBlankTemplateSalesRow(row: RawSheetRow, mapping: SalesColumnMapping):
 
 function extractExpenseRowFromCells(
   row: RawSheetRow,
+  sheetKey: string,
   provenance: PreparedProvenance,
   revenueBaseCents: MoneyCents | null,
   baseKind: 'calculated_revenue' | 'sheet_total_revenue' | 'unavailable',
-): ExpenseConferenceRow | null {
+  limits: MigrationLimits,
+): { readonly row: ExpenseConferenceRow | null; readonly isSubheader: boolean } {
   const orderedCells = Object.values(row.cells).sort((a, b) => a.colIndex - b.colIndex)
   if (orderedCells.length === 0) {
-    return null
+    return { row: null, isSubheader: false }
   }
 
   const label = findRowPrimaryLabel(row)
   const normalizedLabel = normalizeTextToken(label)
   if (normalizedLabel.length === 0) {
-    return null
+    return { row: null, isSubheader: false }
   }
 
-  // Ignora subtítulos genéricos de coluna dentro da seção de despesas (ex.: "Descrição | % | Valor")
-  if (
-    normalizedLabel === 'descricao' ||
-    normalizedLabel === 'despesa' ||
-    normalizedLabel === 'tipo' ||
-    normalizedLabel === 'percentual' ||
-    normalizedLabel === 'valor'
-  ) {
-    return null
+  if (EXPENSE_SUBHEADER_LABELS.has(normalizedLabel)) {
+    return { row: null, isSubheader: true }
   }
 
   let percentCell: RawSheetCell | null = null
+  let percentMatchedByHeuristic = false
   let amountCell: RawSheetCell | null = null
 
   for (const cell of orderedCells) {
@@ -325,29 +458,38 @@ function extractExpenseRowFromCells(
       continue
     }
 
-    const looksPercent =
-      cell.isPercentFormat ||
-      trimmed.endsWith('%') ||
-      (cell.valueType === 'number' &&
-        typeof cell.rawValue === 'number' &&
-        cell.rawValue > 0 &&
-        cell.rawValue < 1 &&
-        !cell.isCurrencyFormat &&
-        percentCell === null)
+    const explicitPercent = cell.isPercentFormat || trimmed.endsWith('%')
+    const heuristicDecimalPercent =
+      !explicitPercent &&
+      !cell.hasUntrustedFormulaPattern &&
+      cell.valueType === 'number' &&
+      typeof cell.rawValue === 'number' &&
+      cell.rawValue > 0 &&
+      cell.rawValue < 1 &&
+      !cell.isCurrencyFormat &&
+      percentCell === null
 
-    if (looksPercent && percentCell === null) {
+    if ((explicitPercent || heuristicDecimalPercent) && percentCell === null) {
       percentCell = cell
+      percentMatchedByHeuristic = heuristicDecimalPercent
       continue
     }
 
-    const parsedMoney = parsePtBrMoneyCell(cell.hasFormula ? cell.cachedValue : cell.rawValue)
-    if (parsedMoney.kind === 'valid' || cell.hasFormula) {
+    if (cell.hasUntrustedFormulaPattern) {
+      amountCell = cell
+      continue
+    }
+
+    const parsedMoney = parsePtBrMoneyCell(cell.hasFormula ? cell.cachedValue : cell.rawValue, {
+      maxAbsCents: limits.maxUnitAmountCents,
+    })
+    if (parsedMoney.kind === 'valid' || parsedMoney.outOfRange || cell.hasFormula) {
       amountCell = cell
     }
   }
 
   if (!percentCell && !amountCell) {
-    return null
+    return { row: null, isSubheader: false }
   }
 
   const issues: RowIssue[] = []
@@ -360,27 +502,42 @@ function extractExpenseRowFromCells(
       issues.push({
         code: 'untrusted_formula_isolated',
         severity: 'error',
-        message: 'Fórmula insegura em percentual de despesa isolada sem execução.',
+        message: 'Fórmula insegura em percentual de despesa isolada sem execução e sem uso do cache.',
       })
-    }
-    const rawPctVal = percentCell.hasFormula ? percentCell.cachedValue : percentCell.rawValue
-    const isExcelDecimalPct =
-      percentCell.isPercentFormat ||
-      (typeof rawPctVal === 'number' && rawPctVal > 0 && rawPctVal < 1)
-    const parsedPct = parsePtBrPercentCell(rawPctVal, {
-      isExcelPercentFormat: isExcelDecimalPct,
-    })
-    if (parsedPct.kind === 'valid') {
-      percentBasisPoints = parsedPct.basisPoints
-      rawPercentText = parsedPct.rawText
-      percentRoundingAdjusted = parsedPct.roundingAdjusted
+      rawPercentText = percentCell.formulaText ?? percentCell.displayText.trim()
+    } else {
+      const rawPctVal = percentCell.hasFormula ? percentCell.cachedValue : percentCell.rawValue
+      const isExcelDecimalPct =
+        percentCell.isPercentFormat ||
+        (typeof rawPctVal === 'number' && rawPctVal > 0 && rawPctVal < 1)
+      const parsedPct = parsePtBrPercentCell(rawPctVal, {
+        isExcelPercentFormat: isExcelDecimalPct,
+      })
+      if (parsedPct.kind === 'valid') {
+        percentBasisPoints = parsedPct.basisPoints
+        rawPercentText = parsedPct.rawText
+        percentRoundingAdjusted = parsedPct.roundingAdjusted
+        if (percentMatchedByHeuristic) {
+          issues.push({
+            code: 'percent_heuristic_requires_confirmation',
+            severity: 'warning',
+            message: `Valor decimal (${String(rawPctVal)}) sem formato "%" explícito interpretado como ${formatPtBrPercent(parsedPct.basisPoints)}; confirme antes de efetivar.`,
+          })
+        }
+      } else if (parsedPct.outOfRange) {
+        issues.push({
+          code: 'value_out_of_range',
+          severity: 'error',
+          message: `Percentual da despesa "${label}" fora da faixa suportada ("${parsedPct.rawText}").`,
+        })
+      }
     }
   }
 
   let informedAmountCents: MoneyCents | null = null
   let informedAmountSource: InformedAmountSource = 'absent'
   if (amountCell) {
-    const parsedAmt = parseInformedTotalCell(amountCell, issues, `valor da despesa "${label}"`)
+    const parsedAmt = parseInformedTotalCell(amountCell, issues, `valor da despesa "${label}"`, limits)
     informedAmountCents = parsedAmt.cents
     informedAmountSource = parsedAmt.source
   }
@@ -390,14 +547,22 @@ function extractExpenseRowFromCells(
   if (percentBasisPoints !== null) {
     if (revenueBaseCents !== null) {
       const calc = calculatePercentOfCents(revenueBaseCents, percentBasisPoints)
-      calculatedAmountCents = calc.amountCents
-      roundingAdjusted = roundingAdjusted || calc.roundingAdjusted
-      if (calc.roundingAdjusted) {
+      if (calc.overflow) {
         issues.push({
-          code: 'expense_rounding_applied',
-          severity: 'info',
-          message: `Valor calculado (${formatPtBrPercent(percentBasisPoints)} sobre ${formatBrlCents(revenueBaseCents)}) arredondado em centavos.`,
+          code: 'value_out_of_range',
+          severity: 'error',
+          message: `Cálculo percentual da despesa "${label}" excedeu a faixa monetária segura.`,
         })
+      } else {
+        calculatedAmountCents = calc.amountCents
+        roundingAdjusted = roundingAdjusted || calc.roundingAdjusted
+        if (calc.roundingAdjusted) {
+          issues.push({
+            code: 'expense_rounding_applied',
+            severity: 'info',
+            message: `Valor calculado (${formatPtBrPercent(percentBasisPoints)} sobre ${formatBrlCents(revenueBaseCents)}) arredondado em centavos.`,
+          })
+        }
       }
     } else {
       issues.push({
@@ -409,8 +574,12 @@ function extractExpenseRowFromCells(
   }
 
   let divergenceCents: MoneyCents | null = null
-  if (calculatedAmountCents !== null && informedAmountCents !== null && calculatedAmountCents !== informedAmountCents) {
-    divergenceCents = parseMoneyCents(informedAmountCents - calculatedAmountCents, { allowNegative: true })
+  if (
+    calculatedAmountCents !== null &&
+    informedAmountCents !== null &&
+    calculatedAmountCents !== informedAmountCents
+  ) {
+    divergenceCents = safeSubtractCents(informedAmountCents, calculatedAmountCents)
     issues.push({
       code: 'expense_divergence',
       severity: 'warning',
@@ -419,6 +588,7 @@ function extractExpenseRowFromCells(
   }
 
   const hasFormula = Boolean(percentCell?.hasFormula || amountCell?.hasFormula)
+  const hasPendingReview = issues.some((issue) => issue.severity === 'warning' || issue.severity === 'error')
   const noteParts: string[] = [
     'Linha única de conferência (CA-30): não gera lançamento duplicado de % e R$ nem cria desembolso de caixa.',
   ]
@@ -427,22 +597,52 @@ function extractExpenseRowFromCells(
   }
 
   return {
-    id: `${provenance.fileName}::${provenance.sheetName}::expense::${row.rowNumber}`,
-    provenance,
-    label,
-    percentBasisPoints,
-    rawPercentText,
-    baseKind,
-    baseCents: revenueBaseCents,
-    calculatedAmountCents,
-    informedAmountCents,
-    informedAmountSource,
-    divergenceCents,
-    hasFormula,
-    roundingAdjusted,
-    note: noteParts.join(' '),
-    issues,
+    isSubheader: false,
+    row: {
+      id: `${sheetKey}::expense::r${row.rowNumber}`,
+      stableOriginKey: buildStableOriginKey(
+        provenance.contentSha256,
+        provenance.sheetIndex,
+        row.rowNumber,
+        provenance.mappingVersion,
+      ),
+      provenance,
+      label,
+      percentBasisPoints,
+      rawPercentText,
+      baseKind,
+      baseCents: revenueBaseCents,
+      calculatedAmountCents,
+      informedAmountCents,
+      informedAmountSource,
+      divergenceCents,
+      hasFormula,
+      roundingAdjusted,
+      note: noteParts.join(' '),
+      issues,
+      hasPendingReview,
+      defaultSelected:
+        !hasPendingReview && (calculatedAmountCents !== null || informedAmountCents !== null),
+      requiresConfirmation: hasPendingReview,
+    },
   }
+}
+
+function collectSharedFileSheetIssues(file: RawParsedFile, sheet: RawParsedSheet): RowIssue[] {
+  const issues: RowIssue[] = []
+  if (sheet.isHidden) {
+    issues.push({
+      code: 'hidden_sheet_detected',
+      severity: 'info',
+      message: `A aba "${sheet.name}" está oculta no arquivo XLSX; confira se os registros devem ser considerados.`,
+    })
+  }
+  for (const warning of file.fileWarnings) {
+    if (warning.code === 'encoding_fallback_used' || warning.code === 'encoding_replacement') {
+      issues.push(warning)
+    }
+  }
+  return issues
 }
 
 function buildSalesSheetPreview(
@@ -451,17 +651,39 @@ function buildSalesSheetPreview(
   profile: DetectedSheetProfile,
   mapping: SalesColumnMapping,
   suggestedCompetence: LegacyBusinessDate,
+  limits: MigrationLimits,
 ): PreparedSheetPreview {
-  const sheetKey = `${file.fileId}::${sheet.sheetIndex}`
+  const sheetKey = buildSheetKey(file.fileId, sheet.sheetIndex)
   const salesRows: PreparedSalesRow[] = []
   const controlRows: ControlRowSummary[] = []
   const candidateExpenseRows: RawSheetRow[] = []
-  const sheetWarnings: string[] = []
+  const countsByKind = createEmptyCountsByKind()
+  const excludedRows: ExcludedRowSummary[] = []
+  let substantiveIgnoredAfterTotalCount = 0
+
+  const sheetIssues: RowIssue[] = collectSharedFileSheetIssues(file, sheet)
+  const sheetWarnings: string[] = sheetIssues.map((i) => i.message)
 
   if (mapping.productCol === null) {
     sheetWarnings.push(
       'Coluna de produto não mapeada. Selecione o mapeamento explícito das colunas para preparar a prévia.',
     )
+  }
+
+  const recordExcluded = (
+    row: RawSheetRow,
+    kind: ExcludedRowSummary['kind'],
+    reason: string,
+    hasSubstantiveData: boolean,
+  ): void => {
+    countsByKind[kind] += 1
+    excludedRows.push({
+      rowNumber: row.rowNumber,
+      kind,
+      reason,
+      previewText: buildRowPreviewText(row),
+      hasSubstantiveData,
+    })
   }
 
   const headerRowNum = mapping.headerRowNumber ?? 0
@@ -470,101 +692,138 @@ function buildSalesSheetPreview(
   let inFinalReportSection = false
 
   let sheetControlTotalCostCents: MoneyCents | null = null
+  let sheetControlTotalCostSource: InformedAmountSource = 'absent'
   let sheetControlTotalRevenueCents: MoneyCents | null = null
+  let sheetControlTotalRevenueSource: InformedAmountSource = 'absent'
 
   for (const row of sheet.rows) {
+    if (mapping.headerRowNumber !== null && row.rowNumber < mapping.headerRowNumber) {
+      recordExcluded(row, 'pre_header_title', 'Título ou metadado acima da linha de cabeçalho.', false)
+      continue
+    }
+
+    if (mapping.headerRowNumber !== null && row.rowNumber === mapping.headerRowNumber) {
+      recordExcluded(row, 'header', 'Linha de cabeçalho mapeada.', false)
+      continue
+    }
+
     if (row.rowNumber <= headerRowNum) {
+      recordExcluded(row, 'pre_header_title', 'Linha anterior à tabela de dados.', false)
       continue
     }
 
     const normalizedTexts = getRowTexts(row)
     const hasFinalReport = normalizedTexts.some(isFinalReportControlText)
     const hasExpenseHeader = normalizedTexts.some(isExpenseSectionHeaderText)
-    const hasTotalControl = normalizedTexts.some(isTotalControlText)
+    const hasTotalControl = isTotalControlRow(row, {
+      labelCol: mapping.productCol,
+      unitCostCol: mapping.unitCostCol,
+      unitSalePriceCol: mapping.unitSalePriceCol,
+      quantityCol: mapping.quantityCol,
+    })
 
     if (hasFinalReport) {
       inPostTableSection = true
       inExpensesSection = false
       inFinalReportSection = true
+      const label = findRowPrimaryLabel(row) || 'RELATÓRIO FINAL'
       controlRows.push({
-        id: `${sheetKey}::ctrl::${row.rowNumber}`,
+        id: `${sheetKey}::ctrl::r${row.rowNumber}`,
         kind: 'final_report',
-        label: findRowPrimaryLabel(row) || 'RELATÓRIO FINAL',
+        label,
         rowNumber: row.rowNumber,
         informedTotalCostCents: null,
         informedTotalRevenueCents: null,
         informedTotalQuantity: null,
         hasFormula: Object.values(row.cells).some((c) => c.hasFormula),
-        rawSummaryText: Object.values(row.cells)
-          .map((c) => c.displayText.trim())
-          .filter(Boolean)
-          .join(' · '),
+        rawSummaryText: buildRowPreviewText(row),
       })
+      recordExcluded(
+        row,
+        'control_final_report',
+        'Cabeçalho ou linha de relatório final (controle de conferência, nunca importado como venda ou despesa).',
+        false,
+      )
       continue
     }
 
     if (inFinalReportSection) {
-      // Linhas do relatório final são registradas somente como controles, nunca como vendas ou despesas (CA-30).
+      const label = findRowPrimaryLabel(row) || `Relatório final (linha ${row.rowNumber})`
       controlRows.push({
-        id: `${sheetKey}::ctrl::${row.rowNumber}`,
+        id: `${sheetKey}::ctrl::r${row.rowNumber}`,
         kind: 'final_report',
-        label: findRowPrimaryLabel(row) || `Relatório final (linha ${row.rowNumber})`,
+        label,
         rowNumber: row.rowNumber,
         informedTotalCostCents: null,
         informedTotalRevenueCents: null,
         informedTotalQuantity: null,
         hasFormula: Object.values(row.cells).some((c) => c.hasFormula),
-        rawSummaryText: Object.values(row.cells)
-          .map((c) => c.displayText.trim())
-          .filter(Boolean)
-          .join(' · '),
+        rawSummaryText: buildRowPreviewText(row),
       })
+      recordExcluded(
+        row,
+        'control_final_report',
+        'Linha pertencente à seção de relatório final (controle, nunca importado como venda ou despesa).',
+        false,
+      )
       continue
     }
 
     if (hasExpenseHeader) {
       inPostTableSection = true
       inExpensesSection = true
+      const label = findRowPrimaryLabel(row) || 'Custos variáveis'
       controlRows.push({
-        id: `${sheetKey}::ctrl::${row.rowNumber}`,
+        id: `${sheetKey}::ctrl::r${row.rowNumber}`,
         kind: 'section_header',
-        label: findRowPrimaryLabel(row) || 'Custos variáveis',
+        label,
         rowNumber: row.rowNumber,
         informedTotalCostCents: null,
         informedTotalRevenueCents: null,
         informedTotalQuantity: null,
         hasFormula: Object.values(row.cells).some((c) => c.hasFormula),
-        rawSummaryText: Object.values(row.cells)
-          .map((c) => c.displayText.trim())
-          .filter(Boolean)
-          .join(' · '),
+        rawSummaryText: buildRowPreviewText(row),
       })
+      recordExcluded(
+        row,
+        'control_section_header',
+        'Cabeçalho da seção de despesas/custos variáveis.',
+        false,
+      )
       continue
     }
 
     if (hasTotalControl) {
-      inPostTableSection = true
       const dummyIssues: RowIssue[] = []
       const costCell = mapping.totalCostCol !== null ? row.cells[mapping.totalCostCol] : undefined
       const revCell = mapping.totalSalePriceCol !== null ? row.cells[mapping.totalSalePriceCol] : undefined
       const qtyCell = mapping.quantityCol !== null ? row.cells[mapping.quantityCol] : undefined
 
-      const parsedTotalCost = parseInformedTotalCell(costCell, dummyIssues, 'TOTAL custo')
-      const parsedTotalRev = parseInformedTotalCell(revCell, dummyIssues, 'TOTAL receita')
-      const parsedTotalQty = parseQuantityCell(qtyCell?.hasFormula ? qtyCell.cachedValue : qtyCell?.rawValue)
+      const parsedTotalCost = parseInformedTotalCell(costCell, dummyIssues, 'TOTAL custo', limits)
+      const parsedTotalRev = parseInformedTotalCell(revCell, dummyIssues, 'TOTAL receita', limits)
+      const parsedTotalQty = qtyCell?.hasUntrustedFormulaPattern
+        ? { quantity: null }
+        : parseQuantityCell(qtyCell?.hasFormula ? qtyCell.cachedValue : qtyCell?.rawValue, {
+            maxQuantity: limits.maxQuantityPerRow,
+          })
 
       const label = findRowPrimaryLabel(row) || 'TOTAL'
-      const isSubtotal = normalizeTextToken(label).includes('subtotal')
+      const isSubtotal = isSubtotalControlText(normalizeTextToken(label))
 
-      if (!isSubtotal && sheetControlTotalCostCents === null && parsedTotalCost.cents !== null) {
-        sheetControlTotalCostCents = parsedTotalCost.cents
-      }
-      if (!isSubtotal && sheetControlTotalRevenueCents === null && parsedTotalRev.cents !== null) {
-        sheetControlTotalRevenueCents = parsedTotalRev.cents
+      if (!isSubtotal) {
+        inPostTableSection = true
+        if (sheetControlTotalCostCents === null && parsedTotalCost.cents !== null) {
+          sheetControlTotalCostCents = parsedTotalCost.cents
+          sheetControlTotalCostSource = parsedTotalCost.source
+        }
+        if (sheetControlTotalRevenueCents === null && parsedTotalRev.cents !== null) {
+          sheetControlTotalRevenueCents = parsedTotalRev.cents
+          sheetControlTotalRevenueSource = parsedTotalRev.source
+        }
       }
 
       controlRows.push({
-        id: `${sheetKey}::ctrl::${row.rowNumber}`,
+        id: `${sheetKey}::ctrl::r${row.rowNumber}`,
         kind: isSubtotal ? 'subtotal' : 'total',
         label,
         rowNumber: row.rowNumber,
@@ -572,11 +831,16 @@ function buildSalesSheetPreview(
         informedTotalRevenueCents: parsedTotalRev.cents,
         informedTotalQuantity: parsedTotalQty.quantity,
         hasFormula: Object.values(row.cells).some((c) => c.hasFormula),
-        rawSummaryText: Object.values(row.cells)
-          .map((c) => c.displayText.trim())
-          .filter(Boolean)
-          .join(' · '),
+        rawSummaryText: buildRowPreviewText(row),
       })
+      recordExcluded(
+        row,
+        isSubtotal ? 'control_subtotal' : 'control_total',
+        isSubtotal
+          ? 'Linha de subtotal intermediário (controle; leitura de linhas de produto continua abaixo).'
+          : 'Linha de controle TOTAL usada para reconciliação (não é venda individual).',
+        false,
+      )
       continue
     }
 
@@ -585,12 +849,47 @@ function buildSalesSheetPreview(
       const matchesExpenseKeyword = EXPENSE_LABEL_KEYWORDS.some((kw) => primaryToken.includes(kw))
       if (inExpensesSection || matchesExpenseKeyword) {
         candidateExpenseRows.push(row)
+        continue
       }
+
+      if (mapping.productCol !== null && isBlankTemplateSalesRow(row, mapping)) {
+        recordExcluded(
+          row,
+          'empty_template',
+          'Linha vazia ou apenas com fórmula zerada após TOTAL.',
+          false,
+        )
+        continue
+      }
+
+      substantiveIgnoredAfterTotalCount += 1
+      recordExcluded(
+        row,
+        'ignored_after_total',
+        'Linha com dados relevantes após a linha TOTAL (não reconhecida como despesa nem relatório final). Revise se pertence ao período.',
+        true,
+      )
       continue
     }
 
     // Linha dentro da tabela de produtos (antes de TOTAL / Despesas / Relatório final)
-    if (mapping.productCol === null || isBlankTemplateSalesRow(row, mapping)) {
+    if (mapping.productCol === null) {
+      recordExcluded(
+        row,
+        'ignored_other',
+        'Linha ignorada porque a coluna de produto ainda não foi mapeada.',
+        true,
+      )
+      continue
+    }
+
+    if (isBlankTemplateSalesRow(row, mapping)) {
+      recordExcluded(
+        row,
+        'empty_template',
+        'Linha de modelo sem entradas preenchidas (vazia ou apenas fórmulas de total zeradas).',
+        false,
+      )
       continue
     }
 
@@ -598,6 +897,7 @@ function buildSalesSheetPreview(
       fileName: file.fileName,
       contentSha256: file.contentSha256,
       sheetName: sheet.name,
+      sheetIndex: sheet.sheetIndex,
       rowNumber: row.rowNumber,
       mappingVersion: MIGRATION_MAPPING_VERSION,
       preparedAt: file.preparedAt,
@@ -614,13 +914,15 @@ function buildSalesSheetPreview(
     const totalSalePriceCell =
       mapping.totalSalePriceCol !== null ? row.cells[mapping.totalSalePriceCol] : undefined
 
-    // Produto (preserva original inclusive quando numérico)
-    inspectInputCellFormula(productCell, 'Produto', issues)
-    const rawProductName =
-      productCell && productCell.displayText.trim().length > 0
+    // Produto (preserva original inclusive quando numérico; isola fórmula insegura)
+    const productUntrusted = inspectInputCellFormula(productCell, 'Produto', issues)
+    const rawProductName = productUntrusted
+      ? (productCell?.formulaText ?? productCell?.displayText.trim() ?? null)
+      : productCell && productCell.displayText.trim().length > 0
         ? productCell.displayText.trim()
         : null
     const isNumericProductName =
+      !productUntrusted &&
       rawProductName !== null &&
       (Boolean(productCell?.isNumericStored) || isNumericOnlyString(rawProductName))
 
@@ -639,111 +941,199 @@ function buildSalesSheetPreview(
     }
 
     // Custo unitário
-    inspectInputCellFormula(unitCostCell, 'Custo unitário', issues)
-    const parsedUnitCost = parsePtBrMoneyCell(
-      unitCostCell?.hasFormula ? unitCostCell.cachedValue : unitCostCell?.rawValue,
-    )
-    if (parsedUnitCost.kind === 'absent') {
-      issues.push({
-        code: 'missing_unit_cost',
-        severity: 'warning',
-        message: 'Custo unitário ausente/desconhecido (não presumido como R$ 0,00).',
-      })
-    } else if (parsedUnitCost.kind === 'invalid') {
-      issues.push({
-        code: 'invalid_unit_cost',
-        severity: 'error',
-        message: `Custo unitário inválido ("${parsedUnitCost.rawText}").`,
-      })
-    } else {
-      if (parsedUnitCost.isExplicitZero) {
+    const unitCostUntrusted = inspectInputCellFormula(unitCostCell, 'Custo unitário', issues)
+    const parsedUnitCost = unitCostUntrusted
+      ? {
+          kind: 'invalid' as const,
+          cents: null,
+          isExplicitZero: false,
+          roundingAdjusted: false,
+          ambiguousSeparator: false,
+          outOfRange: false,
+          rawText: unitCostCell?.formulaText ?? unitCostCell?.displayText.trim() ?? '',
+        }
+      : parsePtBrMoneyCell(
+          unitCostCell?.hasFormula ? unitCostCell.cachedValue : unitCostCell?.rawValue,
+          { maxAbsCents: limits.maxUnitAmountCents },
+        )
+
+    if (!unitCostUntrusted) {
+      if (parsedUnitCost.kind === 'absent') {
         issues.push({
-          code: 'explicit_zero_cost',
+          code: 'missing_unit_cost',
           severity: 'warning',
-          message:
-            'Custo unitário R$ 0,00 explícito (diferente de ausente): exige confirmação ou vínculo a lote anterior.',
+          message: 'Custo unitário ausente/desconhecido (não presumido como R$ 0,00).',
         })
-      }
-      if (parsedUnitCost.roundingAdjusted) {
+      } else if (parsedUnitCost.kind === 'invalid') {
         issues.push({
-          code: 'cost_rounding_applied',
-          severity: 'warning',
-          message: `Custo unitário arredondado para centavos (${formatBrlCents(parsedUnitCost.cents)}) a partir de "${parsedUnitCost.rawText}".`,
+          code: parsedUnitCost.outOfRange ? 'value_out_of_range' : 'invalid_unit_cost',
+          severity: 'error',
+          message: parsedUnitCost.outOfRange
+            ? `Custo unitário fora do teto permitido ("${parsedUnitCost.rawText}").`
+            : `Custo unitário inválido ("${parsedUnitCost.rawText}").`,
         })
+      } else {
+        if (parsedUnitCost.isExplicitZero) {
+          issues.push({
+            code: 'explicit_zero_cost',
+            severity: 'warning',
+            message:
+              'Custo unitário R$ 0,00 explícito (diferente de ausente): exige confirmação ou vínculo a lote anterior.',
+          })
+        }
+        if (parsedUnitCost.ambiguousSeparator) {
+          issues.push({
+            code: 'ambiguous_separator',
+            severity: 'warning',
+            message: `Custo unitário "${parsedUnitCost.rawText}" contém ponto sem vírgula; interpretado como milhar pt-BR (${formatBrlCents(parsedUnitCost.cents)}).`,
+          })
+        }
+        if (parsedUnitCost.roundingAdjusted) {
+          issues.push({
+            code: 'cost_rounding_applied',
+            severity: 'warning',
+            message: `Custo unitário arredondado para centavos (${formatBrlCents(parsedUnitCost.cents)}) a partir de "${parsedUnitCost.rawText}".`,
+          })
+        }
       }
     }
 
     // Quantidade
-    inspectInputCellFormula(quantityCell, 'Quantidade', issues)
-    const parsedQty = parseQuantityCell(
-      quantityCell?.hasFormula ? quantityCell.cachedValue : quantityCell?.rawValue,
-    )
-    if (parsedQty.kind === 'absent') {
-      issues.push({
-        code: 'missing_quantity',
-        severity: 'warning',
-        message: 'Quantidade ausente/desconhecida: não presumida como 0 ou 1.',
-      })
-    } else if (parsedQty.kind === 'invalid') {
-      issues.push({
-        code: 'invalid_quantity',
-        severity: 'error',
-        message: `Quantidade inválida ("${parsedQty.rawText}").`,
-      })
-    } else if (parsedQty.isExplicitZero) {
-      issues.push({
-        code: 'explicit_zero_quantity',
-        severity: 'warning',
-        message: 'Quantidade zero explícita (0): exige confirmação.',
-      })
+    const qtyUntrusted = inspectInputCellFormula(quantityCell, 'Quantidade', issues)
+    const parsedQty = qtyUntrusted
+      ? {
+          kind: 'invalid' as const,
+          quantity: null,
+          isExplicitZero: false,
+          outOfRange: false,
+          rawText: quantityCell?.formulaText ?? quantityCell?.displayText.trim() ?? '',
+        }
+      : parseQuantityCell(
+          quantityCell?.hasFormula ? quantityCell.cachedValue : quantityCell?.rawValue,
+          { maxQuantity: limits.maxQuantityPerRow },
+        )
+
+    if (!qtyUntrusted) {
+      if (parsedQty.kind === 'absent') {
+        issues.push({
+          code: 'missing_quantity',
+          severity: 'warning',
+          message: 'Quantidade ausente/desconhecida: não presumida como 0 ou 1.',
+        })
+      } else if (parsedQty.kind === 'invalid') {
+        issues.push({
+          code: parsedQty.outOfRange ? 'quantity_out_of_range' : 'invalid_quantity',
+          severity: 'error',
+          message: parsedQty.outOfRange
+            ? `Quantidade excede o teto permitido de ${limits.maxQuantityPerRow} ("${parsedQty.rawText}").`
+            : `Quantidade inválida ("${parsedQty.rawText}").`,
+        })
+      } else if (parsedQty.isExplicitZero) {
+        issues.push({
+          code: 'explicit_zero_quantity',
+          severity: 'warning',
+          message: 'Quantidade zero explícita (0): exige confirmação.',
+        })
+      }
     }
 
     // Preço de venda unitário
-    inspectInputCellFormula(unitSalePriceCell, 'Preço de venda unitário', issues)
-    const parsedUnitSalePrice = parsePtBrMoneyCell(
-      unitSalePriceCell?.hasFormula ? unitSalePriceCell.cachedValue : unitSalePriceCell?.rawValue,
+    const salePriceUntrusted = inspectInputCellFormula(
+      unitSalePriceCell,
+      'Preço de venda unitário',
+      issues,
     )
-    if (parsedUnitSalePrice.kind === 'absent') {
-      issues.push({
-        code: 'missing_unit_sale_price',
-        severity: 'warning',
-        message: 'Preço de venda unitário ausente/desconhecido.',
-      })
-    } else if (parsedUnitSalePrice.kind === 'invalid') {
-      issues.push({
-        code: 'invalid_unit_sale_price',
-        severity: 'error',
-        message: `Preço de venda unitário inválido ("${parsedUnitSalePrice.rawText}").`,
-      })
-    } else {
-      if (parsedUnitSalePrice.isExplicitZero) {
+    const parsedUnitSalePrice = salePriceUntrusted
+      ? {
+          kind: 'invalid' as const,
+          cents: null,
+          isExplicitZero: false,
+          roundingAdjusted: false,
+          ambiguousSeparator: false,
+          outOfRange: false,
+          rawText: unitSalePriceCell?.formulaText ?? unitSalePriceCell?.displayText.trim() ?? '',
+        }
+      : parsePtBrMoneyCell(
+          unitSalePriceCell?.hasFormula ? unitSalePriceCell.cachedValue : unitSalePriceCell?.rawValue,
+          { maxAbsCents: limits.maxUnitAmountCents },
+        )
+
+    if (!salePriceUntrusted) {
+      if (parsedUnitSalePrice.kind === 'absent') {
         issues.push({
-          code: 'explicit_zero_sale_price',
+          code: 'missing_unit_sale_price',
           severity: 'warning',
-          message: 'Preço de venda unitário R$ 0,00 explícito: exige confirmação.',
+          message: 'Preço de venda unitário ausente/desconhecido.',
         })
-      }
-      if (parsedUnitSalePrice.roundingAdjusted) {
+      } else if (parsedUnitSalePrice.kind === 'invalid') {
         issues.push({
-          code: 'sale_price_rounding_applied',
-          severity: 'warning',
-          message: `Preço unitário arredondado para centavos (${formatBrlCents(parsedUnitSalePrice.cents)}) a partir de "${parsedUnitSalePrice.rawText}".`,
+          code: parsedUnitSalePrice.outOfRange ? 'value_out_of_range' : 'invalid_unit_sale_price',
+          severity: 'error',
+          message: parsedUnitSalePrice.outOfRange
+            ? `Preço de venda unitário fora do teto permitido ("${parsedUnitSalePrice.rawText}").`
+            : `Preço de venda unitário inválido ("${parsedUnitSalePrice.rawText}").`,
+        })
+      } else {
+        if (parsedUnitSalePrice.isExplicitZero) {
+          issues.push({
+            code: 'explicit_zero_sale_price',
+            severity: 'warning',
+            message: 'Preço de venda unitário R$ 0,00 explícito: exige confirmação.',
+          })
+        }
+        if (parsedUnitSalePrice.ambiguousSeparator) {
+          issues.push({
+            code: 'ambiguous_separator',
+            severity: 'warning',
+            message: `Preço unitário "${parsedUnitSalePrice.rawText}" contém ponto sem vírgula; interpretado como milhar pt-BR (${formatBrlCents(parsedUnitSalePrice.cents)}).`,
+          })
+        }
+        if (parsedUnitSalePrice.roundingAdjusted) {
+          issues.push({
+            code: 'sale_price_rounding_applied',
+            severity: 'warning',
+            message: `Preço unitário arredondado para centavos (${formatBrlCents(parsedUnitSalePrice.cents)}) a partir de "${parsedUnitSalePrice.rawText}".`,
+          })
+        }
+      }
+    }
+
+    // Conferência independente de totais (custo × qtd e preço × qtd em BigInt seguro)
+    let calculatedTotalCostCents: MoneyCents | null = null
+    if (parsedUnitCost.cents !== null && parsedQty.quantity !== null) {
+      const mul = safeMultiplyCents(parsedUnitCost.cents, parsedQty.quantity)
+      if (mul.ok) {
+        calculatedTotalCostCents = mul.cents
+      } else {
+        issues.push({
+          code: 'value_out_of_range',
+          severity: 'error',
+          message: 'Custo total recalculado (custo unitário × quantidade) excede a faixa monetária segura.',
         })
       }
     }
 
-    // Conferência independente de totais (custo × qtd e preço × qtd vs informado/cache)
-    const calculatedTotalCostCents =
-      parsedUnitCost.cents !== null && parsedQty.quantity !== null
-        ? parseMoneyCents(parsedUnitCost.cents * parsedQty.quantity, { allowNegative: true })
-        : null
-    const calculatedTotalRevenueCents =
-      parsedUnitSalePrice.cents !== null && parsedQty.quantity !== null
-        ? parseMoneyCents(parsedUnitSalePrice.cents * parsedQty.quantity, { allowNegative: true })
-        : null
+    let calculatedTotalRevenueCents: MoneyCents | null = null
+    if (parsedUnitSalePrice.cents !== null && parsedQty.quantity !== null) {
+      const mul = safeMultiplyCents(parsedUnitSalePrice.cents, parsedQty.quantity)
+      if (mul.ok) {
+        calculatedTotalRevenueCents = mul.cents
+      } else {
+        issues.push({
+          code: 'value_out_of_range',
+          severity: 'error',
+          message: 'Receita total recalculada (preço unitário × quantidade) excede a faixa monetária segura.',
+        })
+      }
+    }
 
-    const informedCost = parseInformedTotalCell(totalCostCell, issues, 'Custo total por item')
-    const informedRevenue = parseInformedTotalCell(totalSalePriceCell, issues, 'Preço de venda total por item')
+    const informedCost = parseInformedTotalCell(totalCostCell, issues, 'Custo total por item', limits)
+    const informedRevenue = parseInformedTotalCell(
+      totalSalePriceCell,
+      issues,
+      'Preço de venda total por item',
+      limits,
+    )
 
     let totalCostDifferenceCents: MoneyCents | null = null
     if (
@@ -751,9 +1141,7 @@ function buildSalesSheetPreview(
       informedCost.cents !== null &&
       calculatedTotalCostCents !== informedCost.cents
     ) {
-      totalCostDifferenceCents = parseMoneyCents(informedCost.cents - calculatedTotalCostCents, {
-        allowNegative: true,
-      })
+      totalCostDifferenceCents = safeSubtractCents(informedCost.cents, calculatedTotalCostCents)
       issues.push({
         code: 'total_cost_divergence',
         severity: 'error',
@@ -767,10 +1155,7 @@ function buildSalesSheetPreview(
       informedRevenue.cents !== null &&
       calculatedTotalRevenueCents !== informedRevenue.cents
     ) {
-      totalRevenueDifferenceCents = parseMoneyCents(
-        informedRevenue.cents - calculatedTotalRevenueCents,
-        { allowNegative: true },
-      )
+      totalRevenueDifferenceCents = safeSubtractCents(informedRevenue.cents, calculatedTotalRevenueCents)
       issues.push({
         code: 'total_revenue_divergence',
         severity: 'error',
@@ -789,20 +1174,31 @@ function buildSalesSheetPreview(
       issues.push({
         code: 'exact_date_absent',
         severity: 'info',
-        message: 'Somente competência mensal sugerida; data exata de venda e pagamento ausentes (sem lançamento de caixa).',
+        message:
+          'Somente competência mensal sugerida; data exata de venda e pagamento ausentes (sem lançamento de caixa).',
       })
     }
 
     const isCompleteBasicFields =
       rawProductName !== null &&
+      !productUntrusted &&
       parsedUnitCost.cents !== null &&
       parsedQty.quantity !== null &&
       parsedUnitSalePrice.cents !== null
 
-    const hasPendingReview = issues.some((issue) => issue.severity === 'warning' || issue.severity === 'error')
+    const hasPendingReview = issues.some(
+      (issue) => issue.severity === 'warning' || issue.severity === 'error',
+    )
 
+    countsByKind.data_sales += 1
     salesRows.push({
-      id: `${sheetKey}::sales::${row.rowNumber}`,
+      id: `${sheetKey}::sales::r${row.rowNumber}`,
+      stableOriginKey: buildStableOriginKey(
+        file.contentSha256,
+        sheet.sheetIndex,
+        row.rowNumber,
+        MIGRATION_MAPPING_VERSION,
+      ),
       provenance,
       rawProductName,
       normalizedProductName: rawProductName,
@@ -827,40 +1223,75 @@ function buildSalesSheetPreview(
       issues,
       hasPendingReview,
       isCompleteBasicFields,
+      defaultSelected: !hasPendingReview && isCompleteBasicFields,
+      requiresConfirmation: hasPendingReview,
     })
   }
 
-  // Soma independente das linhas candidatas
-  let sumCost = 0
-  let sumRevenue = 0
+  // Soma independente em BigInt + cobertura de linhas excluídas do recálculo
+  let sumCostBig: AggregateMoneyCents = 0n
+  let sumRevenueBig: AggregateMoneyCents = 0n
   let sumQuantity = 0
+  let excludedFromRecalculationCount = 0
+  let excludedInformedCostBig = 0n
+  let hasExcludedInformedCost = false
+  let excludedInformedRevenueBig = 0n
+  let hasExcludedInformedRevenue = false
+
   for (const row of salesRows) {
+    const missingCalcCost = row.calculatedTotalCostCents === null
+    const missingCalcRev = row.calculatedTotalRevenueCents === null
+
     if (row.calculatedTotalCostCents !== null) {
-      sumCost += row.calculatedTotalCostCents
+      sumCostBig += BigInt(row.calculatedTotalCostCents)
     }
     if (row.calculatedTotalRevenueCents !== null) {
-      sumRevenue += row.calculatedTotalRevenueCents
+      sumRevenueBig += BigInt(row.calculatedTotalRevenueCents)
     }
     if (row.quantity !== null) {
       sumQuantity += row.quantity
     }
+
+    if (missingCalcCost || missingCalcRev) {
+      excludedFromRecalculationCount += 1
+      if (missingCalcCost && row.informedTotalCostCents !== null) {
+        excludedInformedCostBig += BigInt(row.informedTotalCostCents)
+        hasExcludedInformedCost = true
+      }
+      if (missingCalcRev && row.informedTotalRevenueCents !== null) {
+        excludedInformedRevenueBig += BigInt(row.informedTotalRevenueCents)
+        hasExcludedInformedRevenue = true
+      }
+    }
   }
 
-  const calculatedTotalCostCents = parseMoneyCents(sumCost, { allowNegative: true })
-  const calculatedTotalRevenueCents = parseMoneyCents(sumRevenue, { allowNegative: true })
+  const calculatedTotalCostCents = safeBigIntToMoneyCents(sumCostBig)
+  const calculatedTotalRevenueCents = safeBigIntToMoneyCents(sumRevenueBig)
+  const excludedFromRecalculationInformedCostCents = hasExcludedInformedCost
+    ? safeBigIntToMoneyCents(excludedInformedCostBig)
+    : null
+  const excludedFromRecalculationInformedRevenueCents = hasExcludedInformedRevenue
+    ? safeBigIntToMoneyCents(excludedInformedRevenueBig)
+    : null
 
   const totalCostReconciliationDiffCents =
     sheetControlTotalCostCents !== null
-      ? parseMoneyCents(sheetControlTotalCostCents - calculatedTotalCostCents, { allowNegative: true })
+      ? safeBigIntToMoneyCents(BigInt(sheetControlTotalCostCents) - sumCostBig)
       : null
   const totalRevenueReconciliationDiffCents =
     sheetControlTotalRevenueCents !== null
-      ? parseMoneyCents(sheetControlTotalRevenueCents - calculatedTotalRevenueCents, { allowNegative: true })
+      ? safeBigIntToMoneyCents(BigInt(sheetControlTotalRevenueCents) - sumRevenueBig)
       : null
+
+  const reconciliationOverflow =
+    calculatedTotalCostCents === null ||
+    calculatedTotalRevenueCents === null ||
+    (sheetControlTotalCostCents !== null && totalCostReconciliationDiffCents === null) ||
+    (sheetControlTotalRevenueCents !== null && totalRevenueReconciliationDiffCents === null)
 
   // Consolida cada despesa variável como uma única linha de conferência (CA-30)
   const expenseBaseKind: 'calculated_revenue' | 'sheet_total_revenue' | 'unavailable' =
-    calculatedTotalRevenueCents > 0
+    calculatedTotalRevenueCents !== null && calculatedTotalRevenueCents > 0
       ? 'calculated_revenue'
       : sheetControlTotalRevenueCents !== null && sheetControlTotalRevenueCents > 0
         ? 'sheet_total_revenue'
@@ -879,14 +1310,80 @@ function buildSalesSheetPreview(
       fileName: file.fileName,
       contentSha256: file.contentSha256,
       sheetName: sheet.name,
+      sheetIndex: sheet.sheetIndex,
       rowNumber: rawExpRow.rowNumber,
       mappingVersion: MIGRATION_MAPPING_VERSION,
       preparedAt: file.preparedAt,
     }
-    const built = extractExpenseRowFromCells(rawExpRow, provenance, expenseBaseCents, expenseBaseKind)
-    if (built) {
-      expenseRows.push(built)
+    const extracted = extractExpenseRowFromCells(
+      rawExpRow,
+      sheetKey,
+      provenance,
+      expenseBaseCents,
+      expenseBaseKind,
+      limits,
+    )
+    if (extracted.row) {
+      expenseRows.push(extracted.row)
+      recordExcluded(
+        rawExpRow,
+        'expense_conference',
+        'Linha classificada como despesa variável de conferência (CA-30; exibida na seção própria).',
+        false,
+      )
+    } else if (extracted.isSubheader) {
+      recordExcluded(
+        rawExpRow,
+        'control_section_header',
+        'Subcabeçalho de colunas dentro da seção de despesas.',
+        false,
+      )
+    } else {
+      substantiveIgnoredAfterTotalCount += 1
+      recordExcluded(
+        rawExpRow,
+        'ignored_after_total',
+        'Linha após TOTAL sem percentual nem valor reconhecido de despesa.',
+        true,
+      )
     }
+  }
+
+  if (substantiveIgnoredAfterTotalCount > 0) {
+    const issue: RowIssue = {
+      code: 'rows_ignored_after_total',
+      severity: 'warning',
+      message: `${substantiveIgnoredAfterTotalCount} linha(s) com conteúdo após a linha TOTAL foram excluídas da tabela de vendas. Confira o detalhamento de exclusões.`,
+    }
+    sheetIssues.push(issue)
+    sheetWarnings.push(issue.message)
+  }
+
+  excludedRows.sort((a, b) => a.rowNumber - b.rowNumber)
+
+  const ledger: SheetRowClassificationLedger = {
+    totalRowsRead: sheet.rows.length,
+    countsByKind,
+    excludedRows,
+    substantiveIgnoredAfterTotalCount,
+  }
+
+  const totals: SheetReconciliationTotals = {
+    calculatedTotalCostCents,
+    calculatedTotalRevenueCents,
+    calculatedTotalCostAggregateCents: sumCostBig,
+    calculatedTotalRevenueAggregateCents: sumRevenueBig,
+    calculatedTotalQuantity: sumQuantity,
+    sheetControlTotalCostCents,
+    sheetControlTotalCostSource,
+    sheetControlTotalRevenueCents,
+    sheetControlTotalRevenueSource,
+    totalCostReconciliationDiffCents,
+    totalRevenueReconciliationDiffCents,
+    excludedFromRecalculationCount,
+    excludedFromRecalculationInformedCostCents,
+    excludedFromRecalculationInformedRevenueCents,
+    reconciliationOverflow,
   }
 
   const pendingRowsCount = salesRows.filter((r) => r.hasPendingReview).length
@@ -899,6 +1396,8 @@ function buildSalesSheetPreview(
     fileName: file.fileName,
     contentSha256: file.contentSha256,
     sheetName: sheet.name,
+    sheetIndex: sheet.sheetIndex,
+    isHiddenSheet: sheet.isHidden,
     mappingVersion: MIGRATION_MAPPING_VERSION,
     preparedAt: file.preparedAt,
     targetMode: 'historical_sales',
@@ -911,17 +1410,11 @@ function buildSalesSheetPreview(
     stockRows: [],
     controlRows,
     expenseRows,
-    totals: {
-      calculatedTotalCostCents,
-      calculatedTotalRevenueCents,
-      calculatedTotalQuantity: sumQuantity,
-      sheetControlTotalCostCents,
-      sheetControlTotalRevenueCents,
-      totalCostReconciliationDiffCents,
-      totalRevenueReconciliationDiffCents,
-    },
+    ledger,
+    totals,
     pendingRowsCount,
     completeRowsCount,
+    sheetIssues,
     sheetWarnings,
   }
 }
@@ -932,11 +1425,16 @@ function buildStockSheetPreview(
   profile: DetectedSheetProfile,
   mapping: StockColumnMapping,
   suggestedCompetence: LegacyBusinessDate,
+  limits: MigrationLimits,
 ): PreparedSheetPreview {
-  const sheetKey = `${file.fileId}::${sheet.sheetIndex}`
+  const sheetKey = buildSheetKey(file.fileId, sheet.sheetIndex)
   const stockRows: PreparedStockRow[] = []
   const controlRows: ControlRowSummary[] = []
-  const sheetWarnings: string[] = []
+  const countsByKind = createEmptyCountsByKind()
+  const excludedRows: ExcludedRowSummary[] = []
+
+  const sheetIssues: RowIssue[] = collectSharedFileSheetIssues(file, sheet)
+  const sheetWarnings: string[] = sheetIssues.map((i) => i.message)
 
   if (mapping.productCol === null) {
     sheetWarnings.push(
@@ -944,33 +1442,79 @@ function buildStockSheetPreview(
     )
   }
 
+  const recordExcluded = (
+    row: RawSheetRow,
+    kind: ExcludedRowSummary['kind'],
+    reason: string,
+    hasSubstantiveData: boolean,
+  ): void => {
+    countsByKind[kind] += 1
+    excludedRows.push({
+      rowNumber: row.rowNumber,
+      kind,
+      reason,
+      previewText: buildRowPreviewText(row),
+      hasSubstantiveData,
+    })
+  }
+
   const headerRowNum = mapping.headerRowNumber ?? 0
 
   for (const row of sheet.rows) {
+    if (mapping.headerRowNumber !== null && row.rowNumber < mapping.headerRowNumber) {
+      recordExcluded(row, 'pre_header_title', 'Título ou metadado acima da linha de cabeçalho.', false)
+      continue
+    }
+
+    if (mapping.headerRowNumber !== null && row.rowNumber === mapping.headerRowNumber) {
+      recordExcluded(row, 'header', 'Linha de cabeçalho mapeada.', false)
+      continue
+    }
+
     if (row.rowNumber <= headerRowNum) {
+      recordExcluded(row, 'pre_header_title', 'Linha anterior à tabela de estoque.', false)
       continue
     }
 
     const normalizedTexts = getRowTexts(row)
-    if (normalizedTexts.some(isTotalControlText) || normalizedTexts.some(isFinalReportControlText)) {
+    const isFinalReport = normalizedTexts.some(isFinalReportControlText)
+    const isTotal = isTotalControlRow(row, {
+      labelCol: mapping.productCol,
+      unitCostCol: mapping.unitCostCol,
+      unitSalePriceCol: mapping.listedPriceCol,
+      quantityCol: mapping.quantityCol,
+    })
+
+    if (isFinalReport || isTotal) {
+      const label = findRowPrimaryLabel(row) || 'TOTAL'
+      const isSubtotal = !isFinalReport && isSubtotalControlText(normalizeTextToken(label))
       controlRows.push({
-        id: `${sheetKey}::ctrl::${row.rowNumber}`,
-        kind: normalizedTexts.some(isFinalReportControlText) ? 'final_report' : 'total',
-        label: findRowPrimaryLabel(row) || 'TOTAL',
+        id: `${sheetKey}::ctrl::r${row.rowNumber}`,
+        kind: isFinalReport ? 'final_report' : isSubtotal ? 'subtotal' : 'total',
+        label,
         rowNumber: row.rowNumber,
         informedTotalCostCents: null,
         informedTotalRevenueCents: null,
         informedTotalQuantity: null,
         hasFormula: Object.values(row.cells).some((c) => c.hasFormula),
-        rawSummaryText: Object.values(row.cells)
-          .map((c) => c.displayText.trim())
-          .filter(Boolean)
-          .join(' · '),
+        rawSummaryText: buildRowPreviewText(row),
       })
+      recordExcluded(
+        row,
+        isFinalReport ? 'control_final_report' : isSubtotal ? 'control_subtotal' : 'control_total',
+        'Linha de controle/totalização excluída da lista de itens de estoque inicial.',
+        false,
+      )
       continue
     }
 
     if (mapping.productCol === null) {
+      recordExcluded(
+        row,
+        'ignored_other',
+        'Linha ignorada porque a coluna de produto de estoque não foi mapeada.',
+        true,
+      )
       continue
     }
 
@@ -994,9 +1538,10 @@ function buildStockSheetPreview(
       statusCell,
       entryDateCell,
       notesCell,
-    ].some((c) => c !== undefined && c.displayText.trim().length > 0)
+    ].some((c) => c !== undefined && (c.displayText.trim().length > 0 || c.hasFormula))
 
     if (!hasAnyMappedContent) {
+      recordExcluded(row, 'empty_template', 'Linha sem conteúdo nas colunas mapeadas de estoque.', false)
       continue
     }
 
@@ -1004,6 +1549,7 @@ function buildStockSheetPreview(
       fileName: file.fileName,
       contentSha256: file.contentSha256,
       sheetName: sheet.name,
+      sheetIndex: sheet.sheetIndex,
       rowNumber: row.rowNumber,
       mappingVersion: MIGRATION_MAPPING_VERSION,
       preparedAt: file.preparedAt,
@@ -1011,12 +1557,14 @@ function buildStockSheetPreview(
 
     const issues: RowIssue[] = []
 
-    inspectInputCellFormula(productCell, 'Produto', issues)
-    const rawProductName =
-      productCell && productCell.displayText.trim().length > 0
+    const productUntrusted = inspectInputCellFormula(productCell, 'Produto', issues)
+    const rawProductName = productUntrusted
+      ? (productCell?.formulaText ?? productCell?.displayText.trim() ?? null)
+      : productCell && productCell.displayText.trim().length > 0
         ? productCell.displayText.trim()
         : null
     const isNumericProductName =
+      !productUntrusted &&
       rawProductName !== null &&
       (Boolean(productCell?.isNumericStored) || isNumericOnlyString(rawProductName))
 
@@ -1034,109 +1582,177 @@ function buildStockSheetPreview(
       })
     }
 
-    inspectInputCellFormula(quantityCell, 'Quantidade', issues)
-    const parsedQty = parseQuantityCell(
-      quantityCell?.hasFormula ? quantityCell.cachedValue : quantityCell?.rawValue,
-    )
-    if (parsedQty.kind === 'absent') {
-      issues.push({
-        code: 'missing_quantity',
-        severity: 'warning',
-        message: 'Quantidade real ausente (não presumida como 1).',
-      })
-    } else if (parsedQty.kind === 'invalid') {
-      issues.push({
-        code: 'invalid_quantity',
-        severity: 'error',
-        message: `Quantidade inválida ("${parsedQty.rawText}").`,
-      })
-    } else if (parsedQty.isExplicitZero) {
-      issues.push({
-        code: 'explicit_zero_quantity',
-        severity: 'warning',
-        message: 'Quantidade zero explícita em estoque inicial.',
-      })
-    }
-
-    inspectInputCellFormula(costCell, 'Custo unitário', issues)
-    const parsedCost = parsePtBrMoneyCell(
-      costCell?.hasFormula ? costCell.cachedValue : costCell?.rawValue,
-    )
-    if (parsedCost.kind === 'absent') {
-      issues.push({
-        code: 'missing_unit_cost',
-        severity: 'warning',
-        message: 'Custo unitário desconhecido (ausente; lucro individual ficará indisponível até complemento).',
-      })
-    } else if (parsedCost.kind === 'invalid') {
-      issues.push({
-        code: 'invalid_unit_cost',
-        severity: 'error',
-        message: `Custo unitário inválido ("${parsedCost.rawText}").`,
-      })
-    } else {
-      if (parsedCost.isExplicitZero) {
+    const qtyUntrusted = inspectInputCellFormula(quantityCell, 'Quantidade', issues)
+    const parsedQty = qtyUntrusted
+      ? {
+          kind: 'invalid' as const,
+          quantity: null,
+          isExplicitZero: false,
+          outOfRange: false,
+          rawText: quantityCell?.formulaText ?? quantityCell?.displayText.trim() ?? '',
+        }
+      : parseQuantityCell(
+          quantityCell?.hasFormula ? quantityCell.cachedValue : quantityCell?.rawValue,
+          { maxQuantity: limits.maxQuantityPerRow },
+        )
+    if (!qtyUntrusted) {
+      if (parsedQty.kind === 'absent') {
         issues.push({
-          code: 'explicit_zero_cost',
+          code: 'missing_quantity',
           severity: 'warning',
-          message: 'Custo unitário R$ 0,00 explícito: exige confirmação.',
+          message: 'Quantidade real ausente (não presumida como 1).',
         })
-      }
-      if (parsedCost.roundingAdjusted) {
+      } else if (parsedQty.kind === 'invalid') {
         issues.push({
-          code: 'cost_rounding_applied',
+          code: parsedQty.outOfRange ? 'quantity_out_of_range' : 'invalid_quantity',
+          severity: 'error',
+          message: parsedQty.outOfRange
+            ? `Quantidade excede o teto permitido de ${limits.maxQuantityPerRow} ("${parsedQty.rawText}").`
+            : `Quantidade inválida ("${parsedQty.rawText}").`,
+        })
+      } else if (parsedQty.isExplicitZero) {
+        issues.push({
+          code: 'explicit_zero_quantity',
           severity: 'warning',
-          message: `Custo unitário arredondado para centavos (${formatBrlCents(parsedCost.cents)}).`,
+          message: 'Quantidade zero explícita em estoque inicial.',
         })
       }
     }
 
-    inspectInputCellFormula(listedCell, 'Preço anunciado', issues)
-    const parsedListed = parsePtBrMoneyCell(
-      listedCell?.hasFormula ? listedCell.cachedValue : listedCell?.rawValue,
-    )
-    if (parsedListed.kind === 'invalid') {
-      issues.push({
-        code: 'invalid_listed_price',
-        severity: 'error',
-        message: `Preço anunciado inválido ("${parsedListed.rawText}").`,
-      })
-    } else if (parsedListed.kind === 'valid') {
-      if (parsedListed.isExplicitZero) {
-        issues.push({
-          code: 'explicit_zero_listed_price',
-          severity: 'warning',
-          message: 'Preço anunciado R$ 0,00 explícito.',
+    const costUntrusted = inspectInputCellFormula(costCell, 'Custo unitário', issues)
+    const parsedCost = costUntrusted
+      ? {
+          kind: 'invalid' as const,
+          cents: null,
+          isExplicitZero: false,
+          roundingAdjusted: false,
+          ambiguousSeparator: false,
+          outOfRange: false,
+          rawText: costCell?.formulaText ?? costCell?.displayText.trim() ?? '',
+        }
+      : parsePtBrMoneyCell(costCell?.hasFormula ? costCell.cachedValue : costCell?.rawValue, {
+          maxAbsCents: limits.maxUnitAmountCents,
         })
-      }
-      if (parsedListed.roundingAdjusted) {
+    if (!costUntrusted) {
+      if (parsedCost.kind === 'absent') {
         issues.push({
-          code: 'sale_price_rounding_applied',
+          code: 'missing_unit_cost',
           severity: 'warning',
-          message: `Preço anunciado arredondado para centavos (${formatBrlCents(parsedListed.cents)}).`,
+          message:
+            'Custo unitário desconhecido (ausente; lucro individual ficará indisponível até complemento).',
         })
+      } else if (parsedCost.kind === 'invalid') {
+        issues.push({
+          code: parsedCost.outOfRange ? 'value_out_of_range' : 'invalid_unit_cost',
+          severity: 'error',
+          message: parsedCost.outOfRange
+            ? `Custo unitário fora do teto permitido ("${parsedCost.rawText}").`
+            : `Custo unitário inválido ("${parsedCost.rawText}").`,
+        })
+      } else {
+        if (parsedCost.isExplicitZero) {
+          issues.push({
+            code: 'explicit_zero_cost',
+            severity: 'warning',
+            message: 'Custo unitário R$ 0,00 explícito: exige confirmação.',
+          })
+        }
+        if (parsedCost.ambiguousSeparator) {
+          issues.push({
+            code: 'ambiguous_separator',
+            severity: 'warning',
+            message: `Custo unitário "${parsedCost.rawText}" contém ponto sem vírgula; interpretado como milhar pt-BR (${formatBrlCents(parsedCost.cents)}).`,
+          })
+        }
+        if (parsedCost.roundingAdjusted) {
+          issues.push({
+            code: 'cost_rounding_applied',
+            severity: 'warning',
+            message: `Custo unitário arredondado para centavos (${formatBrlCents(parsedCost.cents)}).`,
+          })
+        }
       }
     }
 
+    const listedUntrusted = inspectInputCellFormula(listedCell, 'Preço anunciado', issues)
+    const parsedListed = listedUntrusted
+      ? {
+          kind: 'invalid' as const,
+          cents: null,
+          isExplicitZero: false,
+          roundingAdjusted: false,
+          ambiguousSeparator: false,
+          outOfRange: false,
+          rawText: listedCell?.formulaText ?? listedCell?.displayText.trim() ?? '',
+        }
+      : parsePtBrMoneyCell(
+          listedCell?.hasFormula ? listedCell.cachedValue : listedCell?.rawValue,
+          { maxAbsCents: limits.maxUnitAmountCents },
+        )
+    if (!listedUntrusted) {
+      if (parsedListed.kind === 'invalid') {
+        issues.push({
+          code: parsedListed.outOfRange ? 'value_out_of_range' : 'invalid_listed_price',
+          severity: 'error',
+          message: parsedListed.outOfRange
+            ? `Preço anunciado fora do teto permitido ("${parsedListed.rawText}").`
+            : `Preço anunciado inválido ("${parsedListed.rawText}").`,
+        })
+      } else if (parsedListed.kind === 'valid') {
+        if (parsedListed.isExplicitZero) {
+          issues.push({
+            code: 'explicit_zero_listed_price',
+            severity: 'warning',
+            message: 'Preço anunciado R$ 0,00 explícito.',
+          })
+        }
+        if (parsedListed.ambiguousSeparator) {
+          issues.push({
+            code: 'ambiguous_separator',
+            severity: 'warning',
+            message: `Preço anunciado "${parsedListed.rawText}" contém ponto sem vírgula; interpretado como milhar pt-BR (${formatBrlCents(parsedListed.cents)}).`,
+          })
+        }
+        if (parsedListed.roundingAdjusted) {
+          issues.push({
+            code: 'sale_price_rounding_applied',
+            severity: 'warning',
+            message: `Preço anunciado arredondado para centavos (${formatBrlCents(parsedListed.cents)}).`,
+          })
+        }
+      }
+    }
+
+    const dateUntrusted = inspectInputCellFormula(entryDateCell, 'Data de entrada', issues)
     const parsedEntryDate = parseEntryDateCell(entryDateCell, file.date1904)
-    if (parsedEntryDate.invalid) {
-      issues.push({
-        code: 'invalid_entry_date',
-        severity: 'error',
-        message: `Data de entrada inválida ("${parsedEntryDate.raw ?? ''}").`,
-      })
-    } else if (parsedEntryDate.date.precision === 'unknown') {
-      issues.push({
-        code: 'missing_entry_date',
-        severity: 'warning',
-        message: 'Data de entrada ausente (preservada como desconhecida; não entra em cálculo de giro).',
-      })
+    if (!dateUntrusted) {
+      if (parsedEntryDate.invalid) {
+        issues.push({
+          code: 'invalid_entry_date',
+          severity: 'error',
+          message: `Data de entrada inválida ("${parsedEntryDate.raw ?? ''}").`,
+        })
+      } else if (parsedEntryDate.date.precision === 'unknown') {
+        issues.push({
+          code: 'missing_entry_date',
+          severity: 'warning',
+          message:
+            'Data de entrada ausente (preservada como desconhecida; não entra em cálculo de giro).',
+        })
+      }
     }
 
     const hasPendingReview = issues.some((i) => i.severity === 'warning' || i.severity === 'error')
 
+    countsByKind.data_stock += 1
     stockRows.push({
-      id: `${sheetKey}::stock::${row.rowNumber}`,
+      id: `${sheetKey}::stock::r${row.rowNumber}`,
+      stableOriginKey: buildStableOriginKey(
+        file.contentSha256,
+        sheet.sheetIndex,
+        row.rowNumber,
+        MIGRATION_MAPPING_VERSION,
+      ),
       provenance,
       rawProductName,
       normalizedProductName: rawProductName,
@@ -1157,22 +1773,38 @@ function buildStockSheetPreview(
       notes: notesCell?.displayText.trim() || null,
       issues,
       hasPendingReview,
+      defaultSelected: !hasPendingReview && rawProductName !== null && parsedQty.quantity !== null,
+      requiresConfirmation: hasPendingReview,
     })
   }
 
-  let sumCost = 0
-  let sumListed = 0
+  let sumCostBig: AggregateMoneyCents = 0n
+  let sumListedBig: AggregateMoneyCents = 0n
   let sumQty = 0
+  let excludedFromRecalculationCount = 0
+
   for (const row of stockRows) {
     if (row.quantity !== null) {
       sumQty += row.quantity
     }
     if (row.unitCostCents !== null && row.quantity !== null) {
-      sumCost += row.unitCostCents * row.quantity
+      sumCostBig += BigInt(row.unitCostCents) * BigInt(row.quantity)
+    } else {
+      excludedFromRecalculationCount += 1
     }
     if (row.listedPriceCents !== null && row.quantity !== null) {
-      sumListed += row.listedPriceCents * row.quantity
+      sumListedBig += BigInt(row.listedPriceCents) * BigInt(row.quantity)
     }
+  }
+
+  const calculatedTotalCostCents = safeBigIntToMoneyCents(sumCostBig)
+  const calculatedTotalRevenueCents = safeBigIntToMoneyCents(sumListedBig)
+
+  const ledger: SheetRowClassificationLedger = {
+    totalRowsRead: sheet.rows.length,
+    countsByKind,
+    excludedRows,
+    substantiveIgnoredAfterTotalCount: 0,
   }
 
   const pendingRowsCount = stockRows.filter((r) => r.hasPendingReview).length
@@ -1184,6 +1816,8 @@ function buildStockSheetPreview(
     fileName: file.fileName,
     contentSha256: file.contentSha256,
     sheetName: sheet.name,
+    sheetIndex: sheet.sheetIndex,
+    isHiddenSheet: sheet.isHidden,
     mappingVersion: MIGRATION_MAPPING_VERSION,
     preparedAt: file.preparedAt,
     targetMode: 'initial_stock',
@@ -1196,17 +1830,28 @@ function buildStockSheetPreview(
     stockRows,
     controlRows,
     expenseRows: [],
+    ledger,
     totals: {
-      calculatedTotalCostCents: parseMoneyCents(sumCost, { allowNegative: true }),
-      calculatedTotalRevenueCents: parseMoneyCents(sumListed, { allowNegative: true }),
+      calculatedTotalCostCents,
+      calculatedTotalRevenueCents,
+      calculatedTotalCostAggregateCents: sumCostBig,
+      calculatedTotalRevenueAggregateCents: sumListedBig,
       calculatedTotalQuantity: sumQty,
       sheetControlTotalCostCents: null,
+      sheetControlTotalCostSource: 'absent',
       sheetControlTotalRevenueCents: null,
+      sheetControlTotalRevenueSource: 'absent',
       totalCostReconciliationDiffCents: null,
       totalRevenueReconciliationDiffCents: null,
+      excludedFromRecalculationCount,
+      excludedFromRecalculationInformedCostCents: null,
+      excludedFromRecalculationInformedRevenueCents: null,
+      reconciliationOverflow:
+        calculatedTotalCostCents === null || calculatedTotalRevenueCents === null,
     },
     pendingRowsCount,
     completeRowsCount,
+    sheetIssues,
     sheetWarnings,
   }
 }
@@ -1221,15 +1866,35 @@ export function buildSheetPreview(
   profile: DetectedSheetProfile,
   options: BuildSheetPreviewOptions,
 ): PreparedSheetPreview {
+  const limits = options.limits ?? DEFAULT_MIGRATION_LIMITS
   const suggestedCompetence = options.competenceOverride ?? profile.suggestedCompetence
 
   if (profile.layoutKind === 'patrimony_optional') {
+    const countsByKind = createEmptyCountsByKind()
+    const excludedRows: ExcludedRowSummary[] = sheet.rows.map((row) => {
+      countsByKind.ignored_other += 1
+      return {
+        rowNumber: row.rowNumber,
+        kind: 'ignored_other',
+        reason: 'Aba patrimonial opcional (reservada para MIG-04; não entra em vendas ou estoque).',
+        previewText: buildRowPreviewText(row),
+        hasSubstantiveData: false,
+      }
+    })
+    const sheetIssues = collectSharedFileSheetIssues(file, sheet)
+    const sheetWarnings = [
+      ...sheetIssues.map((i) => i.message),
+      'Aba identificada como histórico patrimonial opcional. A importação patrimonial segue em MIG-04 (D-17/D-23) e não entra em vendas históricas ou estoque.',
+    ]
+
     return {
-      sheetKey: `${file.fileId}::${sheet.sheetIndex}`,
+      sheetKey: buildSheetKey(file.fileId, sheet.sheetIndex),
       fileId: file.fileId,
       fileName: file.fileName,
       contentSha256: file.contentSha256,
       sheetName: sheet.name,
+      sheetIndex: sheet.sheetIndex,
+      isHiddenSheet: sheet.isHidden,
       mappingVersion: MIGRATION_MAPPING_VERSION,
       preparedAt: file.preparedAt,
       targetMode: options.targetMode,
@@ -1242,20 +1907,33 @@ export function buildSheetPreview(
       stockRows: [],
       controlRows: [],
       expenseRows: [],
+      ledger: {
+        totalRowsRead: sheet.rows.length,
+        countsByKind,
+        excludedRows,
+        substantiveIgnoredAfterTotalCount: 0,
+      },
       totals: {
         calculatedTotalCostCents: parseMoneyCents(0),
         calculatedTotalRevenueCents: parseMoneyCents(0),
+        calculatedTotalCostAggregateCents: 0n,
+        calculatedTotalRevenueAggregateCents: 0n,
         calculatedTotalQuantity: 0,
         sheetControlTotalCostCents: null,
+        sheetControlTotalCostSource: 'absent',
         sheetControlTotalRevenueCents: null,
+        sheetControlTotalRevenueSource: 'absent',
         totalCostReconciliationDiffCents: null,
         totalRevenueReconciliationDiffCents: null,
+        excludedFromRecalculationCount: 0,
+        excludedFromRecalculationInformedCostCents: null,
+        excludedFromRecalculationInformedRevenueCents: null,
+        reconciliationOverflow: false,
       },
       pendingRowsCount: 0,
       completeRowsCount: 0,
-      sheetWarnings: [
-        'Aba identificada como histórico patrimonial opcional. A importação patrimonial segue em MIG-04 (D-17/D-23) e não entra em vendas históricas ou estoque.',
-      ],
+      sheetIssues,
+      sheetWarnings,
     }
   }
 
@@ -1266,6 +1944,7 @@ export function buildSheetPreview(
       profile,
       options.stockMapping ?? profile.stockMapping,
       suggestedCompetence,
+      limits,
     )
   }
 
@@ -1275,5 +1954,6 @@ export function buildSheetPreview(
     profile,
     options.salesMapping ?? profile.salesMapping,
     suggestedCompetence,
+    limits,
   )
 }

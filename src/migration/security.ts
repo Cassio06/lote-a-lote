@@ -139,7 +139,12 @@ export function validateZipEntryPath(entryName: string): { readonly ok: true; re
   return { ok: true, normalized }
 }
 
+const INERT_PRINTER_SETTINGS_PATTERN = /^xl\/printerSettings\/printerSettings\d+\.bin$/i
+
 export function isForbiddenActiveZipEntry(normalizedPath: string): boolean {
+  if (INERT_PRINTER_SETTINGS_PATTERN.test(normalizedPath)) {
+    return false
+  }
   return FORBIDDEN_ZIP_ENTRY_PATTERNS.some((pattern) => pattern.test(normalizedPath))
 }
 
@@ -269,9 +274,13 @@ function sha256Pure(bytes: Uint8Array): string {
 export async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
   if (typeof globalThis.crypto?.subtle?.digest === 'function') {
     try {
-      const copy = new Uint8Array(bytes.byteLength)
-      copy.set(bytes)
-      const digest = await globalThis.crypto.subtle.digest('SHA-256', copy)
+      const digestInput: BufferSource =
+        bytes.buffer instanceof ArrayBuffer &&
+        bytes.byteOffset === 0 &&
+        bytes.byteLength === bytes.buffer.byteLength
+          ? bytes.buffer
+          : bytes.slice()
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', digestInput)
       return Array.from(new Uint8Array(digest))
         .map((byte) => byte.toString(16).padStart(2, '0'))
         .join('')

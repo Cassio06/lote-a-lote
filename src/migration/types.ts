@@ -1,4 +1,4 @@
-import type { LegacyBusinessDate, MoneyCents } from '../domain/contracts'
+import type { AggregateMoneyCents, LegacyBusinessDate, MoneyCents } from '../domain/contracts'
 import type { AllowedMigrationExtension } from './limits'
 
 export type MigrationErrorCode =
@@ -11,6 +11,8 @@ export type MigrationErrorCode =
   | 'unsafe_archive_path'
   | 'xlsx_expansion_exceeded'
   | 'limit_exceeded'
+  | 'batch_cell_limit_exceeded'
+  | 'cancelled'
 
 export interface MigrationIssueError {
   readonly code: MigrationErrorCode
@@ -46,6 +48,7 @@ export interface RawSheetRow {
 export interface RawParsedSheet {
   readonly name: string
   readonly sheetIndex: number
+  readonly isHidden: boolean
   readonly rows: readonly RawSheetRow[]
   readonly rowCount: number
   readonly maxColumnCount: number
@@ -55,6 +58,14 @@ export interface RawParsedSheet {
 
 export type CsvDelimiter = ';' | ',' | '\t'
 
+export type CsvEncodingOption = 'auto' | 'utf-8' | 'windows-1252'
+
+export type CsvResolvedEncoding =
+  | 'utf-8'
+  | 'utf-8-bom'
+  | 'windows-1252'
+  | 'utf-8-with-replacement'
+
 export interface RawParsedFile {
   readonly fileId: string
   readonly fileName: string
@@ -63,7 +74,10 @@ export interface RawParsedFile {
   readonly contentSha256: string
   readonly preparedAt: string
   readonly detectedDelimiter: CsvDelimiter | null
+  readonly detectedEncoding: CsvResolvedEncoding | null
   readonly date1904: boolean
+  readonly totalCells: number
+  readonly fileWarnings: readonly RowIssue[]
   readonly sheets: readonly RawParsedSheet[]
 }
 
@@ -80,6 +94,33 @@ export type ParsedFileOutcome =
       readonly contentSha256: string | null
       readonly error: MigrationIssueError
     }
+
+export interface MigrationBatchNotice {
+  readonly code: MigrationErrorCode | 'duplicate_content_detected'
+  readonly severity: 'error' | 'warning' | 'info'
+  readonly message: string
+}
+
+export interface DuplicateContentGroup {
+  readonly contentSha256: string
+  readonly fileIds: readonly string[]
+  readonly fileNames: readonly string[]
+}
+
+export interface BatchUsageSummary {
+  readonly filesCount: number
+  readonly totalBytes: number
+  readonly totalCells: number
+}
+
+export interface MigrationBatchSessionContext {
+  readonly existingFileCount: number
+  readonly existingTotalBytes: number
+  readonly existingTotalCells: number
+  readonly existingHashesByFileId?: Readonly<Record<string, string>>
+  readonly existingFileNamesByFileId?: Readonly<Record<string, string>>
+  readonly nextOccurrenceByHash?: Readonly<Record<string, number>>
+}
 
 export type DetectedLayoutKind =
   | 'monthly_sales'
@@ -116,6 +157,7 @@ export interface StockColumnMapping {
 export interface DetectedSheetProfile {
   readonly sheetName: string
   readonly sheetIndex: number
+  readonly isHidden: boolean
   readonly layoutKind: DetectedLayoutKind
   readonly layoutLabel: string
   readonly layoutReason: string
@@ -138,12 +180,15 @@ export type RowIssueCode =
   | 'missing_quantity'
   | 'explicit_zero_quantity'
   | 'invalid_quantity'
+  | 'quantity_out_of_range'
   | 'missing_unit_cost'
   | 'explicit_zero_cost'
   | 'invalid_unit_cost'
   | 'missing_unit_sale_price'
   | 'explicit_zero_sale_price'
   | 'invalid_unit_sale_price'
+  | 'value_out_of_range'
+  | 'ambiguous_separator'
   | 'total_cost_divergence'
   | 'total_revenue_divergence'
   | 'cost_rounding_applied'
@@ -160,6 +205,11 @@ export type RowIssueCode =
   | 'expense_divergence'
   | 'expense_base_unavailable'
   | 'expense_rounding_applied'
+  | 'percent_heuristic_requires_confirmation'
+  | 'encoding_fallback_used'
+  | 'encoding_replacement'
+  | 'rows_ignored_after_total'
+  | 'hidden_sheet_detected'
 
 export interface RowIssue {
   readonly code: RowIssueCode
@@ -171,6 +221,7 @@ export interface PreparedProvenance {
   readonly fileName: string
   readonly contentSha256: string
   readonly sheetName: string
+  readonly sheetIndex: number
   readonly rowNumber: number
   readonly mappingVersion: string
   readonly preparedAt: string
@@ -178,8 +229,38 @@ export interface PreparedProvenance {
 
 export type InformedAmountSource = 'direct' | 'formula_cache' | 'absent' | 'invalid'
 
+export type RowClassificationKind =
+  | 'pre_header_title'
+  | 'header'
+  | 'data_sales'
+  | 'data_stock'
+  | 'control_total'
+  | 'control_subtotal'
+  | 'control_final_report'
+  | 'control_section_header'
+  | 'expense_conference'
+  | 'empty_template'
+  | 'ignored_after_total'
+  | 'ignored_other'
+
+export interface ExcludedRowSummary {
+  readonly rowNumber: number
+  readonly kind: Exclude<RowClassificationKind, 'data_sales' | 'data_stock'>
+  readonly reason: string
+  readonly previewText: string
+  readonly hasSubstantiveData: boolean
+}
+
+export interface SheetRowClassificationLedger {
+  readonly totalRowsRead: number
+  readonly countsByKind: Readonly<Record<RowClassificationKind, number>>
+  readonly excludedRows: readonly ExcludedRowSummary[]
+  readonly substantiveIgnoredAfterTotalCount: number
+}
+
 export interface PreparedSalesRow {
   readonly id: string
+  readonly stableOriginKey: string
   readonly provenance: PreparedProvenance
   readonly rawProductName: string | null
   readonly normalizedProductName: string | null
@@ -204,10 +285,13 @@ export interface PreparedSalesRow {
   readonly issues: readonly RowIssue[]
   readonly hasPendingReview: boolean
   readonly isCompleteBasicFields: boolean
+  readonly defaultSelected: boolean
+  readonly requiresConfirmation: boolean
 }
 
 export interface PreparedStockRow {
   readonly id: string
+  readonly stableOriginKey: string
   readonly provenance: PreparedProvenance
   readonly rawProductName: string | null
   readonly normalizedProductName: string | null
@@ -228,6 +312,8 @@ export interface PreparedStockRow {
   readonly notes: string | null
   readonly issues: readonly RowIssue[]
   readonly hasPendingReview: boolean
+  readonly defaultSelected: boolean
+  readonly requiresConfirmation: boolean
 }
 
 export interface ControlRowSummary {
@@ -244,6 +330,7 @@ export interface ControlRowSummary {
 
 export interface ExpenseConferenceRow {
   readonly id: string
+  readonly stableOriginKey: string
   readonly provenance: PreparedProvenance
   readonly label: string
   readonly percentBasisPoints: number | null
@@ -258,16 +345,27 @@ export interface ExpenseConferenceRow {
   readonly roundingAdjusted: boolean
   readonly note: string
   readonly issues: readonly RowIssue[]
+  readonly hasPendingReview: boolean
+  readonly defaultSelected: boolean
+  readonly requiresConfirmation: boolean
 }
 
 export interface SheetReconciliationTotals {
-  readonly calculatedTotalCostCents: MoneyCents
-  readonly calculatedTotalRevenueCents: MoneyCents
+  readonly calculatedTotalCostCents: MoneyCents | null
+  readonly calculatedTotalRevenueCents: MoneyCents | null
+  readonly calculatedTotalCostAggregateCents: AggregateMoneyCents
+  readonly calculatedTotalRevenueAggregateCents: AggregateMoneyCents
   readonly calculatedTotalQuantity: number
   readonly sheetControlTotalCostCents: MoneyCents | null
+  readonly sheetControlTotalCostSource: InformedAmountSource
   readonly sheetControlTotalRevenueCents: MoneyCents | null
+  readonly sheetControlTotalRevenueSource: InformedAmountSource
   readonly totalCostReconciliationDiffCents: MoneyCents | null
   readonly totalRevenueReconciliationDiffCents: MoneyCents | null
+  readonly excludedFromRecalculationCount: number
+  readonly excludedFromRecalculationInformedCostCents: MoneyCents | null
+  readonly excludedFromRecalculationInformedRevenueCents: MoneyCents | null
+  readonly reconciliationOverflow: boolean
 }
 
 export interface PreparedSheetPreview {
@@ -276,6 +374,8 @@ export interface PreparedSheetPreview {
   readonly fileName: string
   readonly contentSha256: string
   readonly sheetName: string
+  readonly sheetIndex: number
+  readonly isHiddenSheet: boolean
   readonly mappingVersion: string
   readonly preparedAt: string
   readonly targetMode: ImportTargetMode
@@ -288,8 +388,29 @@ export interface PreparedSheetPreview {
   readonly stockRows: readonly PreparedStockRow[]
   readonly controlRows: readonly ControlRowSummary[]
   readonly expenseRows: readonly ExpenseConferenceRow[]
+  readonly ledger: SheetRowClassificationLedger
   readonly totals: SheetReconciliationTotals
   readonly pendingRowsCount: number
   readonly completeRowsCount: number
+  readonly sheetIssues: readonly RowIssue[]
   readonly sheetWarnings: readonly string[]
+}
+
+export interface SheetLocalSelectionState {
+  readonly sheetKey: string
+  readonly selectedRowIds: readonly string[]
+  readonly confirmedPendingRowIds: readonly string[]
+}
+
+export interface SheetLocalSelectionSummary {
+  readonly totalCandidateRows: number
+  readonly selectedRowsCount: number
+  readonly selectedReadyRowsCount: number
+  readonly selectedPendingRowsCount: number
+  readonly unselectedPendingRowsCount: number
+  readonly selectedCostAggregateCents: AggregateMoneyCents
+  readonly selectedRevenueAggregateCents: AggregateMoneyCents
+  readonly selectedCostCents: MoneyCents | null
+  readonly selectedRevenueCents: MoneyCents | null
+  readonly selectedQuantity: number
 }

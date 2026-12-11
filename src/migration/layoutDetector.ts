@@ -186,16 +186,96 @@ export function suggestCompetenceForSheet(
   }
 }
 
+const STRICT_SUBTOTAL_CONTROL_REGEX =
+  /^(?:sub[\s-]*total|total\s+parcial)(?:\s*[:(-].*|\s+(?:geral|vendas|de\s+vendas|do\s+mes|mensal|custos?|receitas?|itens|produtos|bruto|liquido))?$/
+
+const STRICT_TOTAL_CONTROL_REGEX =
+  /^(?:total|totais|sub[\s-]*total)(?:\s*[:(-].*|\s+(?:geral|gerais|parcial|parciais|vendas|de\s+vendas|do\s+mes|mensal|custos?|receitas?|itens|produtos|bruto|liquido|despesas?|variaveis))?$/
+
+export function isSubtotalControlText(normalized: string): boolean {
+  return STRICT_SUBTOTAL_CONTROL_REGEX.test(normalized)
+}
+
 export function isTotalControlText(normalized: string): boolean {
-  return (
-    normalized === 'total' ||
-    normalized === 'totais' ||
-    normalized === 'total geral' ||
-    normalized === 'subtotal' ||
-    normalized.startsWith('total ') ||
-    normalized.startsWith('totais ') ||
-    normalized.startsWith('subtotal ')
-  )
+  return STRICT_TOTAL_CONTROL_REGEX.test(normalized)
+}
+
+export interface TotalControlRowContext {
+  readonly labelCol?: number | null
+  readonly unitCostCol?: number | null
+  readonly unitSalePriceCol?: number | null
+  readonly quantityCol?: number | null
+}
+
+/**
+ * Determina se uma linha representa um controle de TOTAL/SUBTOTAL, evitando
+ * classificar erroneamente produtos iniciados por "Total" (ex.: "Total Armor 650W").
+ */
+export function isTotalControlRow(
+  row: RawSheetRow,
+  context: TotalControlRowContext = {},
+): boolean {
+  const orderedCells = Object.values(row.cells).sort((a, b) => a.colIndex - b.colIndex)
+  if (orderedCells.length === 0) {
+    return false
+  }
+
+  const labelCell =
+    context.labelCol !== undefined && context.labelCol !== null
+      ? row.cells[context.labelCol]
+      : orderedCells.find((cell) => {
+          const t = cell.displayText.trim()
+          return t.length > 0 && !/^\d+(?:[.,]\d+)?$/.test(t) && !t.endsWith('%')
+        })
+
+  const labelToken = labelCell ? normalizeTextToken(labelCell.displayText) : ''
+
+  // Se houver texto de produto na coluna de produto junto com custo unitário/preço unitário,
+  // só aceita como controle se o rótulo for estritamente palavra-chave de controle.
+  const hasUnitCost =
+    context.unitCostCol !== undefined &&
+    context.unitCostCol !== null &&
+    Boolean(row.cells[context.unitCostCol]?.displayText.trim())
+  const hasUnitPrice =
+    context.unitSalePriceCol !== undefined &&
+    context.unitSalePriceCol !== null &&
+    Boolean(row.cells[context.unitSalePriceCol]?.displayText.trim())
+  const hasQty =
+    context.quantityCol !== undefined &&
+    context.quantityCol !== null &&
+    Boolean(row.cells[context.quantityCol]?.displayText.trim())
+
+  const isExactStandaloneTotal =
+    labelToken === 'total' ||
+    labelToken === 'total:' ||
+    labelToken === 'totais' ||
+    labelToken === 'total geral' ||
+    labelToken === 'subtotal' ||
+    labelToken === 'sub-total' ||
+    labelToken === 'sub total' ||
+    labelToken === 'total parcial'
+
+  if (hasUnitCost && (hasUnitPrice || hasQty) && !isExactStandaloneTotal) {
+    return false
+  }
+
+  if (labelToken.length > 0 && isTotalControlText(labelToken)) {
+    return true
+  }
+
+  // Fallback para planilhas em que "TOTAL" fica na coluna A à esquerda da coluna B de produto
+  if (context.labelCol !== undefined && context.labelCol !== null) {
+    for (const cell of orderedCells) {
+      if (cell.colIndex <= context.labelCol) {
+        const token = normalizeTextToken(cell.displayText)
+        if (isTotalControlText(token)) {
+          return true
+        }
+      }
+    }
+  }
+
+  return false
 }
 
 export function isFinalReportControlText(normalized: string): boolean {
@@ -592,9 +672,23 @@ function checkIsBlankSalesTemplate(sheet: RawParsedSheet, mapping: SalesColumnMa
       continue
     }
     const tokens = getRowNormalizedTexts(row)
+    if (tokens.some((t) => isFinalReportControlText(t) || isExpenseSectionHeaderText(t))) {
+      break
+    }
     if (
-      tokens.some((t) => isTotalControlText(t) || isFinalReportControlText(t) || isExpenseSectionHeaderText(t))
+      isTotalControlRow(row, {
+        labelCol: mapping.productCol,
+        unitCostCol: mapping.unitCostCol,
+        unitSalePriceCol: mapping.unitSalePriceCol,
+        quantityCol: mapping.quantityCol,
+      })
     ) {
+      const labelCell =
+        mapping.productCol !== null ? row.cells[mapping.productCol] : Object.values(row.cells)[0]
+      const labelToken = labelCell ? normalizeTextToken(labelCell.displayText) : ''
+      if (isSubtotalControlText(labelToken)) {
+        continue
+      }
       break
     }
 
@@ -639,6 +733,7 @@ export function detectSheetProfile(file: RawParsedFile, sheet: RawParsedSheet): 
     return {
       sheetName: sheet.name,
       sheetIndex: sheet.sheetIndex,
+      isHidden: sheet.isHidden,
       layoutKind: 'empty_sheet',
       layoutLabel: 'Planilha vazia',
       layoutReason: 'A aba está íntegra, mas não contém células preenchidas.',
@@ -662,6 +757,7 @@ export function detectSheetProfile(file: RawParsedFile, sheet: RawParsedSheet): 
     return {
       sheetName: sheet.name,
       sheetIndex: sheet.sheetIndex,
+      isHidden: sheet.isHidden,
       layoutKind: 'patrimony_optional',
       layoutLabel: 'Patrimônio histórico (opcional · MIG-04)',
       layoutReason:
@@ -699,11 +795,17 @@ export function detectSheetProfile(file: RawParsedFile, sheet: RawParsedSheet): 
   // Varre linhas de controle (TOTAL / RELATÓRIO FINAL) em toda a aba
   const totalRowNumbers: number[] = []
   const finalReportRowNumbers: number[] = []
+  const controlRowCtx: TotalControlRowContext = {
+    labelCol: bestSales?.mapping.productCol ?? bestStock?.mapping.productCol ?? null,
+    unitCostCol: bestSales?.mapping.unitCostCol ?? bestStock?.mapping.unitCostCol ?? null,
+    unitSalePriceCol: bestSales?.mapping.unitSalePriceCol ?? bestStock?.mapping.listedPriceCol ?? null,
+    quantityCol: bestSales?.mapping.quantityCol ?? bestStock?.mapping.quantityCol ?? null,
+  }
   for (const row of sheet.rows) {
     const tokens = getRowNormalizedTexts(row)
     if (tokens.some(isFinalReportControlText)) {
       finalReportRowNumbers.push(row.rowNumber)
-    } else if (tokens.some(isTotalControlText)) {
+    } else if (isTotalControlRow(row, controlRowCtx)) {
       totalRowNumbers.push(row.rowNumber)
     }
   }
@@ -724,6 +826,7 @@ export function detectSheetProfile(file: RawParsedFile, sheet: RawParsedSheet): 
     return {
       sheetName: sheet.name,
       sheetIndex: sheet.sheetIndex,
+      isHidden: sheet.isHidden,
       layoutKind: hasDataBelowHeader ? 'initial_stock' : 'empty_sheet',
       layoutLabel: hasDataBelowHeader ? 'Estoque inicial' : 'Planilha vazia (somente cabeçalho)',
       layoutReason: hasDataBelowHeader
@@ -752,6 +855,7 @@ export function detectSheetProfile(file: RawParsedFile, sheet: RawParsedSheet): 
     return {
       sheetName: sheet.name,
       sheetIndex: sheet.sheetIndex,
+      isHidden: sheet.isHidden,
       layoutKind,
       layoutLabel: isEmptyTemplate
         ? 'Planilha vazia / modelo sem registros'
@@ -779,6 +883,7 @@ export function detectSheetProfile(file: RawParsedFile, sheet: RawParsedSheet): 
   return {
     sheetName: sheet.name,
     sheetIndex: sheet.sheetIndex,
+    isHidden: sheet.isHidden,
     layoutKind: 'custom_tabular',
     layoutLabel: 'Formato compatível com mapeamento explícito',
     layoutReason:

@@ -18,6 +18,7 @@ import type {
   RawParsedSheet,
   RawSheetCell,
   RawSheetRow,
+  RowIssue,
 } from './types'
 import {
   collectDescendantText,
@@ -202,9 +203,11 @@ function parseWorksheetXml(
   xmlText: string,
   sheetName: string,
   sheetIndex: number,
+  isHidden: boolean,
   sharedStrings: readonly string[],
   styles: readonly ParsedStyleInfo[],
   limits: MigrationLimits,
+  workbookCellsBudget: { total: number },
 ): RawParsedSheet {
   const root = parseSafeXml(xmlText)
 
@@ -220,6 +223,7 @@ function parseWorksheetXml(
     return {
       name: sheetName,
       sheetIndex,
+      isHidden,
       rows: [],
       rowCount: 0,
       maxColumnCount: 0,
@@ -229,16 +233,19 @@ function parseWorksheetXml(
   }
 
   const parsedRows: RawSheetRow[] = []
-  let totalCells = 0
+  let totalFilledCells = 0
+  let visitedCellNodes = 0
   let maxColumnIndex = -1
   let lastRowNumber = 0
   let hasAnyContent = false
 
   const rowNodes = findChildren(sheetData, 'row')
-  if (rowNodes.length > limits.maxRowsPerSheet) {
+  const maxRawRowNodes = Math.max(limits.maxRowsPerSheet * 4, 20_000)
+  const maxRawCellNodes = Math.max(limits.maxCellsPerSheet * 4, 200_000)
+  if (rowNodes.length > maxRawRowNodes) {
     throw new XlsxGuardError({
       code: 'limit_exceeded',
-      message: `A aba "${sheetName}" excede o limite de ${limits.maxRowsPerSheet} linhas (${rowNodes.length}).`,
+      message: `A aba "${sheetName}" excede o limite estrutural de ${maxRawRowNodes} nós de linha (${rowNodes.length}).`,
     })
   }
 
@@ -247,18 +254,27 @@ function parseWorksheetXml(
     const rowNumber = Number.isInteger(parsedRowAttr) && parsedRowAttr >= 1 ? parsedRowAttr : lastRowNumber + 1
     lastRowNumber = rowNumber
 
-    if (rowNumber > limits.maxRowsPerSheet * 2) {
+    if (rowNumber > 1_048_576) {
       throw new XlsxGuardError({
         code: 'limit_exceeded',
-        message: `A aba "${sheetName}" referencia linha além do limite permitido (linha ${rowNumber}).`,
+        message: `A aba "${sheetName}" referencia linha fora da faixa suportada (linha ${rowNumber}).`,
       })
     }
 
     const cells: Record<number, RawSheetCell> = {}
     let lastColIndex = -1
     let rowMaxCol = -1
+    let rowHasMeaningfulContent = false
 
     for (const cNode of findChildren(rowNode, 'c')) {
+      visitedCellNodes += 1
+      if (visitedCellNodes > maxRawCellNodes) {
+        throw new XlsxGuardError({
+          code: 'limit_exceeded',
+          message: `A aba "${sheetName}" excede o limite estrutural de ${maxRawCellNodes} nós de célula.`,
+        })
+      }
+
       const refAttr = cNode.attrs.r
       let colIndex = lastColIndex + 1
       let cellRowNumber = rowNumber
@@ -282,21 +298,7 @@ function parseWorksheetXml(
         })
       }
 
-      totalCells += 1
-      if (totalCells > limits.maxCellsPerSheet) {
-        throw new XlsxGuardError({
-          code: 'limit_exceeded',
-          message: `A aba "${sheetName}" excede o limite de ${limits.maxCellsPerSheet} células.`,
-        })
-      }
-
       lastColIndex = colIndex
-      if (colIndex > rowMaxCol) {
-        rowMaxCol = colIndex
-      }
-      if (colIndex > maxColumnIndex) {
-        maxColumnIndex = colIndex
-      }
 
       const cellTypeAttr = cNode.attrs.t ?? ''
       const styleIdx = Number.parseInt(cNode.attrs.s ?? '', 10)
@@ -369,8 +371,34 @@ function parseWorksheetXml(
         }
       }
 
-      if (valueType !== 'empty' || hasFormula) {
-        hasAnyContent = true
+      // Ignora células estilizadas completamente vazias (sem valor nem fórmula) para evitar falso positivo em modelos Excel.
+      if (valueType === 'empty' && !hasFormula) {
+        continue
+      }
+
+      totalFilledCells += 1
+      if (totalFilledCells > limits.maxCellsPerSheet) {
+        throw new XlsxGuardError({
+          code: 'limit_exceeded',
+          message: `A aba "${sheetName}" excede o limite de ${limits.maxCellsPerSheet} células preenchidas.`,
+        })
+      }
+
+      workbookCellsBudget.total += 1
+      if (workbookCellsBudget.total > limits.maxCellsPerWorkbook) {
+        throw new XlsxGuardError({
+          code: 'limit_exceeded',
+          message: `Arquivo XLSX excede o limite de ${limits.maxCellsPerWorkbook} células por pasta de trabalho.`,
+        })
+      }
+
+      hasAnyContent = true
+      rowHasMeaningfulContent = true
+      if (colIndex > rowMaxCol) {
+        rowMaxCol = colIndex
+      }
+      if (colIndex > maxColumnIndex) {
+        maxColumnIndex = colIndex
       }
 
       cells[colIndex] = {
@@ -391,28 +419,37 @@ function parseWorksheetXml(
       }
     }
 
-    if (rowMaxCol >= 0) {
+    if (rowHasMeaningfulContent && rowMaxCol >= 0) {
       parsedRows.push({
         rowNumber,
         cells,
         maxColIndex: rowMaxCol,
       })
+      if (parsedRows.length > limits.maxRowsPerSheet) {
+        throw new XlsxGuardError({
+          code: 'limit_exceeded',
+          message: `A aba "${sheetName}" excede o limite de ${limits.maxRowsPerSheet} linhas preenchidas.`,
+        })
+      }
     }
   }
 
   return {
     name: sheetName,
     sheetIndex,
+    isHidden,
     rows: parsedRows,
     rowCount: parsedRows.length,
     maxColumnCount: maxColumnIndex + 1,
-    cellCount: totalCells,
+    cellCount: totalFilledCells,
     hasAnyContent,
   }
 }
 
 export interface ParsedXlsxWorkbook {
   readonly date1904: boolean
+  readonly totalCells: number
+  readonly warnings: readonly RowIssue[]
   readonly sheets: readonly RawParsedSheet[]
 }
 
@@ -656,9 +693,22 @@ export function parseXlsxBytes(
     const styles = parseStylesXml(readXmlText(stylesPath))
 
     const sheets: RawParsedSheet[] = []
+    const warnings: RowIssue[] = []
+    const workbookCellsBudget = { total: 0 }
+
     for (let i = 0; i < sheetDefs.length; i += 1) {
       const sheetDef = sheetDefs[i]!
       const name = sheetDef.attrs.name?.trim() || `Aba ${i + 1}`
+      const stateAttr = (sheetDef.attrs.state ?? '').trim().toLowerCase()
+      const isHidden = stateAttr === 'hidden' || stateAttr === 'veryhidden'
+      if (isHidden) {
+        warnings.push({
+          code: 'hidden_sheet_detected',
+          severity: 'info',
+          message: `Aba oculta detectada no arquivo XLSX: "${name}".`,
+        })
+      }
+
       const relId = sheetDef.attrs['r:id'] ?? sheetDef.attrs.id ?? ''
       const relEntry = relId ? workbookRels.get(relId) : undefined
 
@@ -676,6 +726,7 @@ export function parseXlsxBytes(
         sheets.push({
           name,
           sheetIndex: i,
+          isHidden,
           rows: [],
           rowCount: 0,
           maxColumnCount: 0,
@@ -702,13 +753,26 @@ export function parseXlsxBytes(
         }
       }
 
-      sheets.push(parseWorksheetXml(sheetXml, name, i, sharedStrings, styles, limits))
+      sheets.push(
+        parseWorksheetXml(
+          sheetXml,
+          name,
+          i,
+          isHidden,
+          sharedStrings,
+          styles,
+          limits,
+          workbookCellsBudget,
+        ),
+      )
     }
 
     return {
       ok: true,
       workbook: {
         date1904,
+        totalCells: workbookCellsBudget.total,
+        warnings,
         sheets,
       },
     }
