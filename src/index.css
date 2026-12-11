@@ -1,0 +1,149 @@
+@import "tailwindcss";
+
+:root {
+  --hm-bg: #f4f6f9;
+  --hm-surface: #ffffff;
+  --hm-surface-subtle: #eef1f6;
+  --hm-surface-elevated: #ffffff;
+  --hm-border: #d5dce6;
+  --hm-border-strong: #b7c2d2;
+
+  --hm-text: #11161f;
+  --hm-text-secondary: #475467;
+  --hm-text-muted: #5a677a;
+
+  --hm-action: #1d4ed8;
+  --hm-action-hover: #1e40af;
+  --hm-action-text: #ffffff;
+  --hm-action-soft: #eff6ff;
+  --hm-action-soft-border: #bfdbfe;
+  --hm-action-soft-text: #1e40af;
+
+  --hm-gain: #166534;
+  --hm-gain-soft: #ecfdf3;
+  --hm-gain-border: #a7f3d0;
+
+  --hm-attention: #92400e;
+  --hm-attention-soft: #fffbeb;
+  --hm-attention-border: #fde68a;
+
+  --hm-focus-ring: #1d4ed8;
+}
+
+:root[data-theme="dark"] {
+  --hm-bg: #111317;
+  --hm-surface: #181b20;
+  --hm-surface-subtle: #20242c;
+  --hm-surface-elevated: #242933;
+  --hm-border: #2e3440;
+  --hm-border-strong: #3e4656;
+
+  --hm-text: #f3f5f8;
+  --hm-text-secondary: #b6bfcc;
+  --hm-text-muted: #939ead;
+
+  --hm-action: #2563eb;
+  --hm-action-hover: #1d4ed8;
+  --hm-action-text: #ffffff;
+  --hm-action-soft: rgba(59, 130, 246, 0.16);
+  --hm-action-soft-border: rgba(96, 165, 250, 0.38);
+  --hm-action-soft-text: #93c5fd;
+
+  --hm-gain: #4ade80;
+  --hm-gain-soft: rgba(34, 197, 94, 0.14);
+  --hm-gain-border: rgba(74, 222, 128, 0.34);
+
+  --hm-attention: #fbbf24;
+  --hm-attention-soft: rgba(245, 158, 11, 0.14);
+  --hm-attention-border: rgba(251, 191, 36, 0.36);
+
+  --hm-focus-ring: #60a5fa;
+}
+
+@layer base {
+  html {
+    background-color: var(--hm-bg);
+    color: var(--hm-text);
+    font-family:
+      "Segoe UI",
+      system-ui,
+      -apple-system,
+      BlinkMacSystemFont,
+      Roboto,
+      "Helvetica Neue",
+      Arial,
+      sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--hm-bg);
+    color: var(--hm-text);
+  }
+
+  button,
+  a,
+  [tabindex] {
+    outline-color: var(--hm-focus-ring);
+  }
+
+  :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 3px solid var(--hm-focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.hm-skip-link {
+  position: absolute;
+  left: 1rem;
+  top: 0.75rem;
+  z-index: 60;
+  transform: translateY(-200%);
+  border-radius: 0.5rem;
+  background-color: var(--hm-action);
+  color: var(--hm-action-text);
+  padding: 0.625rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 150ms ease;
+}
+
+.hm-skip-link:focus {
+  transform: translateY(0);
+}
+
+.hm-surface {
+  background-color: var(--hm-surface);
+  border: 1px solid var(--hm-border);
+}
+
+.hm-surface-subtle {
+  background-color: var(--hm-surface-subtle);
+  border: 1px solid var(--hm-border);
+}
+
+.hm-badge-gain {
+  background-color: var(--hm-gain-soft);
+  border: 1px solid var(--hm-gain-border);
+  color: var(--hm-gain);
+}
+
+.hm-badge-attention {
+  background-color: var(--hm-attention-soft);
+  border: 1px solid var(--hm-attention-border);
+  color: var(--hm-attention);
+}
+
+.hm-badge-action {
+  background-color: var(--hm-action-soft);
+  border: 1px solid var(--hm-action-soft-border);
+  color: var(--hm-action-soft-text);
+}
+
+.hm-safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}

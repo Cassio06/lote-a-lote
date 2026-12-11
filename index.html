@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Hardware Manager — fundação local da gestão de revenda de hardware."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <title>Hardware Manager</title>
+    <script>
+      ;(function () {
+        try {
+          var key = 'hm.themePreference'
+          var saved = window.localStorage.getItem(key)
+          var preference =
+            saved === 'light' || saved === 'dark' || saved === 'system'
+              ? saved
+              : 'system'
+          var prefersDark =
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches
+          var resolved =
+            preference === 'system' ? (prefersDark ? 'dark' : 'light') : preference
+          var root = document.documentElement
+          root.dataset.theme = resolved
+          root.classList.toggle('dark', resolved === 'dark')
+          root.style.colorScheme = resolved
+        } catch (_error) {
+          // Armazenamento local indisponível: segue o tema do aparelho sem interromper o carregamento.
+          var fallbackDark =
+            typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches
+          var fallback = fallbackDark ? 'dark' : 'light'
+          document.documentElement.dataset.theme = fallback
+          document.documentElement.classList.toggle('dark', fallback === 'dark')
+          document.documentElement.style.colorScheme = fallback
+        }
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
