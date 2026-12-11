@@ -56,6 +56,8 @@ O Windows reconheceu a virtualização ativa. Docker Engine 29.10.1 respondeu no
 - No navegador, o formulário com Supabase configurado abriu, rejeitou credenciais inválidas e manteve a área protegida fechada. Em largura de 390 px, a tela coube na viewport. O login com senha válida foi conferido pela suíte de integração.
 - Após a rodada, o Supabase foi encerrado com preservação dos volumes locais e a prévia temporária foi fechada. O código e o parecer técnico da FND-02 permanecem vinculados ao SHA testado.
 
+**Observação local não bloqueante.** O SDK emitiu um aviso sobre múltiplas instâncias do GoTrue com a mesma chave de armazenamento na prévia Vite. Nenhuma falha de login foi observada na suíte local. Na próxima revisão da autenticação, o Antigravity deve conferir a criação do cliente em `src/App.tsx` sob `StrictMode`, garantir uma instância por configuração ativa e verificar novamente login, restauração de sessão e recuperação.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
