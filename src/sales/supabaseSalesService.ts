@@ -290,10 +290,22 @@ function mapSupabaseSaleError(
   }
 
   if (code === '22023' || code === '22P02' || code === '23514' || code === '22007') {
+    let friendly = rawMessage || 'Os dados informados não atendem às regras da operação de venda.'
+    if (lower.includes('cannot exceed company business_date')) {
+      friendly = 'A data do fato efetivo não pode ser futura em relação à data atual da empresa.'
+    } else if (lower.includes('cannot precede known unit entry_date')) {
+      friendly =
+        'A data de entrega não pode ser anterior à data de entrada real conhecida de uma das unidades no estoque.'
+    } else if (lower.includes('unlinked_receipt_exceeds_unscheduled_balance')) {
+      friendly =
+        'O recebimento sem vínculo excede o saldo ainda não comprometido com previsões em aberto. Selecione uma previsão ou ajuste as previsões.'
+    } else if (lower.includes('sum of planned installments exceeds remaining receivable')) {
+      friendly = 'A soma das previsões excede o saldo ainda a receber desta venda.'
+    }
     return {
       ok: false,
       code: 'validation',
-      message: rawMessage || 'Os dados informados não atendem às regras da operação de venda.',
+      message: friendly,
     }
   }
 

@@ -35,6 +35,18 @@ describe('NEG-02 · Serviço Supabase de vendas (erros, BigInt, retenção, eleg
       { error: { code: '23503', message: 'sale not found' }, expectedCode: 'not_found' },
       { error: { code: '22023', message: 'discount_amount_cents must be strictly less' }, expectedCode: 'validation' },
       {
+        error: { code: '22023', message: 'delivery_date (2026-12-12) cannot exceed company business_date (2026-12-11)' },
+        expectedCode: 'validation',
+      },
+      {
+        error: { code: '22023', message: 'delivery_date (2026-11-01) cannot precede known unit entry_date (2026-11-06) for item GPU-1' },
+        expectedCode: 'validation',
+      },
+      {
+        error: { code: '22023', message: 'unlinked_receipt_exceeds_unscheduled_balance: receipt without installment_id (50000) exceeds unscheduled receivable balance (0)' },
+        expectedCode: 'validation',
+      },
+      {
         error: {
           code: 'P0422',
           message: 'item_unavailable',

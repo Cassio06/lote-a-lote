@@ -970,6 +970,10 @@ describe('NEG-02 · detalhe da venda', () => {
   it('registra recebimento com taxa retida: o líquido é a única entrada e o saldo vem do servidor', async () => {
     const user = userEvent.setup()
     const service = createService()
+    service.getSaleDetail.mockResolvedValue({
+      ok: true,
+      data: saleDetail({ installments: [] }, { installmentCount: 0, nextDueDate: null }),
+    })
     renderSection(service, open)
 
     await openReceiptReview(user, '300,00', '30,00')
@@ -998,6 +1002,10 @@ describe('NEG-02 · detalhe da venda', () => {
   it('aceita retenção integral, sem entrada no caixa', async () => {
     const user = userEvent.setup()
     const service = createService()
+    service.getSaleDetail.mockResolvedValue({
+      ok: true,
+      data: saleDetail({ installments: [] }, { installmentCount: 0, nextDueDate: null }),
+    })
     renderSection(service, open)
 
     await openReceiptReview(user, '30,00', '30,00')
@@ -1038,6 +1046,10 @@ describe('NEG-02 · detalhe da venda', () => {
   it('não confirma sobre uma venda que mudou depois da revisão', async () => {
     const user = userEvent.setup()
     const service = createService()
+    service.getSaleDetail.mockResolvedValueOnce({
+      ok: true,
+      data: saleDetail({ installments: [] }, { installmentCount: 0, nextDueDate: null }),
+    })
     renderSection(service, open)
 
     await openReceiptReview(user, '300,00')
@@ -1045,7 +1057,10 @@ describe('NEG-02 · detalhe da venda', () => {
 
     service.getSaleDetail.mockResolvedValue({
       ok: true,
-      data: saleDetail({}, { version: 4, receivableRemainingCents: cents(60000) }),
+      data: saleDetail(
+        { installments: [] },
+        { version: 4, receivableRemainingCents: cents(60000), installmentCount: 0, nextDueDate: null },
+      ),
     })
     await user.click(screen.getByRole('button', { name: 'Atualizar' }))
 
@@ -1063,6 +1078,10 @@ describe('NEG-02 · detalhe da venda', () => {
   it('recusa por sobrepagamento no servidor encerra a revisão, nada gravado, e relê', async () => {
     const user = userEvent.setup()
     const service = createService()
+    service.getSaleDetail.mockResolvedValue({
+      ok: true,
+      data: saleDetail({ installments: [] }, { installmentCount: 0, nextDueDate: null }),
+    })
     service.recordReceipt.mockResolvedValueOnce({
       ok: false,
       code: 'overpayment',
@@ -1077,6 +1096,105 @@ describe('NEG-02 · detalhe da venda', () => {
     expect(storedKey()).toBeUndefined()
     await waitFor(() => expect(service.getSaleDetail).toHaveBeenCalledTimes(2))
     expect(screen.getByLabelText('Valor pago pelo cliente (R$)')).toHaveValue('300,00')
+  })
+
+  it('P1.1 e P1.2 (criação): bloqueia entrega antes da entrada conhecida e recebimento inicial sem vínculo acima do saldo livre com foco por teclado', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    renderSection(service, { initialView: 'create_direct', initialItemIds: ['item-1'] })
+
+    await reviewDirectSaleFields(user)
+
+    // P1.1: SKU-0001 entrou em 06/11/2026 -> entrega em 05/11/2026 deve bloquear e levar foco ao campo de data
+    const deliveryInput = screen.getByLabelText('Data da entrega ou saída')
+    await user.clear(deliveryInput)
+    await user.type(deliveryInput, '2026-11-05')
+    await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /entrega não pode ser anterior à entrada no estoque de SKU-0001 \(06\/11\/2026\)/,
+    )
+    expect(deliveryInput).toHaveFocus()
+    expect(service.confirmSale).not.toHaveBeenCalled()
+
+    // Corrige data para 11/12/2026 e testa P1.2: previsão compromete os R$ 900,00 -> recebimento inicial sem vínculo exige vínculo e foca o select
+    await user.clear(deliveryInput)
+    await user.type(deliveryInput, '2026-12-11')
+    await user.click(screen.getByRole('button', { name: 'Adicionar previsão' }))
+    await user.type(screen.getByLabelText('Valor previsto (R$)'), '900,00')
+    await user.type(screen.getByLabelText('Vencimento'), '2027-01-10')
+    await user.click(screen.getByLabelText('Já recebi um valor do cliente'))
+    await user.type(screen.getByLabelText('Valor pago pelo cliente (R$)'), '300,00')
+    await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
+
+    const selectInst = screen.getByLabelText('Vincular a uma previsão')
+    expect(screen.getByRole('alert')).toHaveTextContent(/comprometido nas previsões/)
+    expect(selectInst).toHaveFocus()
+    expect(selectInst).toHaveAttribute('aria-invalid', 'true')
+    expect(service.confirmSale).not.toHaveBeenCalled()
+
+    // Vincula à previsão 1 -> permite revisar e confirmar com installmentSequence: 1
+    await user.selectOptions(selectInst, '1')
+    await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar venda' }))
+    await screen.findByText(/Venda confirmada/)
+    expect(service.confirmSale).toHaveBeenCalledTimes(1)
+    expect(service.confirmSale.mock.calls[0]![0].initialReceipt).toMatchObject({
+      grossAmountCents: 30000,
+      installmentSequence: 1,
+    })
+  })
+
+  it('P1.2 (recebimento posterior): permite sem vínculo até o saldo livre e exige seleção explícita acima dele com foco no campo', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    service.getSaleDetail.mockResolvedValue({
+      ok: true,
+      data: saleDetail({
+        installments: [
+          {
+            id: 'inst-1',
+            saleId: 'sale-1',
+            sequenceNumber: 1,
+            label: 'Parcela 1',
+            dueDate: '2026-12-20',
+            expectedAmountCents: cents(60000),
+            receivedAmountCents: cents(0),
+            remainingAmountCents: cents(60000),
+            status: 'pending',
+            isOverdue: false,
+            notes: null,
+          },
+        ],
+      }),
+    })
+    renderSection(service, open)
+
+    // Saldo livre = R$ 900 - R$ 600 = R$ 300. Tentar R$ 400 sem vínculo bloqueia e foca #receipt-installment.
+    await openReceiptReview(user, '400,00')
+    const selectInst = screen.getByLabelText('Vincular a uma previsão')
+    expect(screen.getByRole('alert')).toHaveTextContent(/vai até R\$\s300,00/)
+    expect(selectInst).toHaveFocus()
+    expect(selectInst).toHaveAttribute('aria-invalid', 'true')
+    expect(service.recordReceipt).not.toHaveBeenCalled()
+
+    // Seleciona a previsão -> permite confirmar R$ 400 vinculado
+    await user.selectOptions(selectInst, 'inst-1')
+    await user.click(screen.getByRole('button', { name: 'Revisar recebimento' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar recebimento' }))
+    await screen.findByText(/Recebimento de R\$\s400,00/)
+    expect(service.recordReceipt.mock.calls[0]![0]).toMatchObject({
+      grossAmountCents: 40000,
+      installmentId: 'inst-1',
+    })
+
+    // Recebimento de R$ 300 sem vínculo (dentro do saldo livre) -> permitido
+    await openReceiptReview(user, '300,00')
+    await user.click(screen.getByRole('button', { name: 'Confirmar recebimento' }))
+    await screen.findByText(/Recebimento de R\$\s300,00/)
+    expect(service.recordReceipt.mock.calls[1]![0]).toMatchObject({
+      grossAmountCents: 30000,
+      installmentId: null,
+    })
   })
 
   it('liquida o encargo em separado e respeita o saldo restante', async () => {

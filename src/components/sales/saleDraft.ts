@@ -34,6 +34,7 @@ export interface SaleUnit {
   readonly title: string
   readonly category: string
   readonly originTitle: string | null
+  readonly entryDate: string | null
   readonly allocatedCostCents: MoneyCents | null
   readonly directCostCents: MoneyCents
   readonly listedPriceCents: MoneyCents | null
@@ -50,6 +51,7 @@ export function unitFromInventory(row: InventoryListItem): SaleUnit {
     title: row.item.title,
     category: row.item.category,
     originTitle: row.origin?.title ?? null,
+    entryDate: row.item.entry_date,
     allocatedCostCents: allocated,
     directCostCents: row.directCostCents ?? parseMoneyCents(derivedDirect),
     listedPriceCents: row.item.listed_price_cents,
@@ -64,6 +66,7 @@ export function unitFromReservation(item: ReservationItemSnapshot): SaleUnit {
     title: item.title,
     category: item.category,
     originTitle: item.originAcquisitionTitle,
+    entryDate: null,
     allocatedCostCents: item.allocatedCostCents,
     directCostCents: item.directCostCents,
     listedPriceCents: item.listedPriceCents,
@@ -255,6 +258,15 @@ export function validateSaleDraft(
   if (!isIsoDate(deliveryDate) || deliveryDate > businessDate) {
     return fail('sale-delivery-date', `Informe a data da entrega ou saída, até ${today}.`)
   }
+  const unitWithLaterEntry = units.find(
+    (unit) => unit.entryDate !== null && deliveryDate < unit.entryDate,
+  )
+  if (unitWithLaterEntry && unitWithLaterEntry.entryDate !== null) {
+    return fail(
+      'sale-delivery-date',
+      `A entrega não pode ser anterior à entrada no estoque de ${unitWithLaterEntry.sku} (${formatIsoDatePtBr(unitWithLaterEntry.entryDate)}).`,
+    )
+  }
 
   for (const unit of units) {
     if (readCents(draft.gross[unit.itemId] ?? '') === null) {
@@ -316,6 +328,13 @@ export function validateSaleDraft(
       label: text(installment.label),
     })
   }
+  const installmentsTotal = installments.reduce((sum, item) => sum + item.expectedAmountCents, 0)
+  if (installmentsTotal > receivable && draft.installments.length > 0) {
+    return fail(
+      `sale-installment-amount-${draft.installments[0]!.key}`,
+      `A soma das previsões (${formatBrlCents(parseMoneyCents(installmentsTotal))}) excede o saldo a receber (${formatBrlCents(receivable)}).`,
+    )
+  }
 
   let initialReceipt: ConfirmSaleInitialReceiptInput | null = null
   let withheldFee = 0
@@ -365,6 +384,17 @@ export function validateSaleDraft(
         'sale-receipt-amount',
         `O recebimento supera a previsão ${linkedIndex + 1} (${formatBrlCents(linked.expectedAmountCents)}). Ajuste o valor ou o vínculo.`,
       )
+    }
+    if (!linked && installmentsTotal > 0) {
+      const unscheduled = receivable - installmentsTotal
+      if (amount > unscheduled) {
+        return fail(
+          'sale-receipt-installment',
+          unscheduled <= 0
+            ? 'Todo o saldo a receber já está comprometido nas previsões. Vincule este recebimento a uma previsão ou reduza o valor das previsões.'
+            : `Sem vínculo, o recebimento inicial vai até ${formatBrlCents(parseMoneyCents(unscheduled))} (saldo fora das previsões). Acima disso, vincule a uma previsão.`,
+        )
+      }
     }
     withheldFee = feeHeld
     withheldFreight = freightHeld

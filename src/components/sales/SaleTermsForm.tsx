@@ -419,6 +419,8 @@ export function SaleTermsForm({
                 id="sale-receipt-installment"
                 value={draft.receiptInstallment}
                 onChange={(event) => onChange({ receiptInstallment: event.target.value })}
+                aria-invalid={errorFieldId === 'sale-receipt-installment' || undefined}
+                aria-describedby={errorFieldId === 'sale-receipt-installment' ? SALE_ERROR_ID : undefined}
                 className={FIELD}
               >
                 <option value="">Não vincular</option>

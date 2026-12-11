@@ -663,39 +663,51 @@ async function main() {
     await waitForText(cdp, 'Somam 4 vendas')
     await waitForText(cdp, 'Cliente Retida E2E')
 
-    // === 7. Perda de resposta + recarga da página + reconciliação sem duplicação ===
+    // === 7. Perda de resposta + recarga da página + reconciliação sem duplicação (venda + saída + caixa 1x) ===
     await clickButtonByText(cdp, 'Nova venda')
     await waitForText(cdp, 'Fonte Recarga E2E')
     await setCheckboxByLabel(cdp, unitRecarga.sku, true)
     await setInputByLabel(cdp, `Valor de venda de ${unitRecarga.sku}`, '350,00')
     await setInputValueBySelector(cdp, '#sale-customer', 'Cliente Recarga E2E')
+    await setCheckboxByLabel(cdp, 'Já recebi um valor do cliente', true)
+    await setInputByLabel(cdp, 'Valor pago pelo cliente', '100,00')
     await clickButtonByText(cdp, 'Revisar venda')
     await waitForText(cdp, 'Confirmar venda')
 
-    // Intercepta a RESPOSTA de confirm_sale após o servidor gravar e simula queda de conexão
-    await cdp.send('Fetch.enable', {
-      patterns: [{ urlPattern: '*/rpc/confirm_sale*', requestStage: 'Response' }],
-    })
+    // Intercepta apenas a RESPOSTA do POST /rest/v1/rpc/confirm_sale após o commit no servidor
+    // (preflight CORS OPTIONS e demais respostas seguem via Fetch.continueResponse).
     cdp.allowSimulatedNetworkErrors = true
-    let interceptedOnce = false
+    let interceptedPost = false
     const unsubscribeFetch = cdp.on('Fetch.requestPaused', async (params) => {
-      if (!interceptedOnce) {
-        interceptedOnce = true
-        await cdp.send('Fetch.failRequest', {
-          requestId: params.requestId,
-          errorReason: 'ConnectionReset',
-        })
-      } else {
-        await cdp.send('Fetch.continueRequest', { requestId: params.requestId })
+      try {
+        if (params.request?.method === 'POST' && !interceptedPost) {
+          interceptedPost = true
+          await cdp.send('Fetch.failRequest', {
+            requestId: params.requestId,
+            errorReason: 'ConnectionReset',
+          })
+          return
+        }
+        await cdp.send('Fetch.continueResponse', { requestId: params.requestId })
+      } catch {
+        // ignore if request already finished
       }
+    })
+    await cdp.send('Fetch.enable', {
+      patterns: [{ urlPattern: '*/rest/v1/rpc/confirm_sale*', requestStage: 'Response' }],
     })
 
     await clickButtonByText(cdp, 'Confirmar venda')
+    await waitForText(cdp, 'Confirmação pendente')
     await waitForText(cdp, 'Verificar no servidor')
 
-    unsubscribeFetch()
     await cdp.send('Fetch.disable')
+    unsubscribeFetch()
     cdp.allowSimulatedNetworkErrors = false
+
+    if (!interceptedPost) {
+      throw new Error('Interceptação CDP não capturou o POST de confirm_sale.')
+    }
 
     // Recarrega a página real: marcador opaco deve redirecionar para Vendas e manter trava
     await cdp.send('Page.reload', { ignoreCache: false })
@@ -725,12 +737,14 @@ async function main() {
     // 3) sale_receipt:inflow:100000 (restante da conversão de reserva!)
     // 4) sale_receipt:inflow:40000 (recebimento parcial da venda separada!)
     // 5) sale_fee_settlement:outflow:3000 (taxa paga em separado!)
+    // 6) sale_receipt:inflow:10000 (recebimento inicial da venda recuperada após queda + F5 — exatamente 1x!)
     const expectedEntries = [
       'reservation_receipt:inflow:50000',
       'sale_receipt:inflow:87000',
       'sale_receipt:inflow:100000',
       'sale_receipt:inflow:40000',
       'sale_fee_settlement:outflow:3000',
+      'sale_receipt:inflow:10000',
     ]
     if (JSON.stringify(byOriginDir) !== JSON.stringify(expectedEntries)) {
       throw new Error(
@@ -741,12 +755,28 @@ async function main() {
       throw new Error('ID original do movimento de sinal da reserva não foi preservado!')
     }
 
-    const reloadCount = await pgClient.query(
-      `select count(*)::int as c from public.sales where company_id = $1 and customer_name = 'Cliente Recarga E2E'`,
-      [companyId],
+    const reloadProof = await pgClient.query(
+      `
+        select
+          (select count(*)::int from public.sales where company_id = $1 and customer_name = 'Cliente Recarga E2E') as sales_count,
+          (select count(*)::int from public.sale_lines where company_id = $1 and item_id = $2) as lines_count,
+          (select count(*)::int from public.inventory_item_events where company_id = $1 and item_id = $2 and event_type = 'sold') as sold_events_count,
+          (select operational_status from public.inventory_items where company_id = $1 and id = $2) as item_status,
+          (select count(*)::int from public.cash_entries ce
+            join public.sales s on s.id = ce.origin_sale_id
+            where ce.company_id = $1 and s.customer_name = 'Cliente Recarga E2E') as cash_count
+      `,
+      [companyId, unitRecarga.id],
     )
-    if (reloadCount.rows[0].c !== 1) {
-      throw new Error(`Esperava 1 venda após recarga/reconciliação, obteve ${reloadCount.rows[0].c}`)
+    const rp = reloadProof.rows[0]
+    if (
+      rp.sales_count !== 1 ||
+      rp.lines_count !== 1 ||
+      rp.sold_events_count !== 1 ||
+      rp.item_status !== 'sold' ||
+      rp.cash_count !== 1
+    ) {
+      throw new Error(`Reconciliação após F5 inconsistente no Postgres: ${JSON.stringify(rp)}`)
     }
 
     if (cdp.errors.length > 0) {
@@ -761,7 +791,7 @@ async function main() {
           mobile390Nav,
           desktopMetrics,
           cashEntriesVerified: byOriginDir,
-          reconciledSalesCount: reloadCount.rows[0].c,
+          reconciledAfterF5: rp,
         },
         null,
         2,

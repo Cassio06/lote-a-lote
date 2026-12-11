@@ -30,7 +30,7 @@ export interface SaleActionProps {
   readonly onClose: () => void
 }
 
-type ErrorField = 'amount' | 'date' | 'fee' | 'freight'
+type ErrorField = 'amount' | 'date' | 'fee' | 'freight' | 'installment'
 
 export function SaleReceiptForm({
   companyId,
@@ -61,6 +61,8 @@ export function SaleReceiptForm({
   const freightRemaining =
     charges.find((charge) => charge.chargeKind === 'seller_freight')?.remainingAmountCents ?? zero
   const openInstallments = installments.filter((item) => item.remainingAmountCents > 0)
+  const scheduledRemaining = openInstallments.reduce((sum, item) => sum + item.remainingAmountCents, 0)
+  const unscheduledRemaining = Math.max(0, sale.receivableRemainingCents - scheduledRemaining)
 
   function reject(field: ErrorField, message: string) {
     setError({ field, message })
@@ -108,6 +110,15 @@ export function SaleReceiptForm({
       reject(
         'amount',
         `O valor excede o saldo da previsão ${linked.sequenceNumber} (${formatBrlCents(linked.remainingAmountCents)}). Ajuste o valor ou o vínculo.`,
+      )
+      return
+    }
+    if (!linked && openInstallments.length > 0 && gross > unscheduledRemaining) {
+      reject(
+        'installment',
+        unscheduledRemaining <= 0
+          ? 'Todo o saldo a receber está comprometido nas previsões em aberto. Selecione a previsão que este recebimento quita.'
+          : `Sem vínculo, este recebimento vai até ${formatBrlCents(parseMoneyCents(unscheduledRemaining))} (saldo fora das previsões). Acima disso, selecione uma previsão em aberto.`,
       )
       return
     }
@@ -265,7 +276,12 @@ export function SaleReceiptForm({
               <select
                 id="receipt-installment"
                 value={installmentId}
-                onChange={(event) => setInstallmentId(event.target.value)}
+                onChange={(event) => {
+                  setInstallmentId(event.target.value)
+                  setError(null)
+                }}
+                aria-invalid={error?.field === 'installment' || undefined}
+                aria-describedby={error?.field === 'installment' ? 'receipt-error' : undefined}
                 className={FIELD}
               >
                 <option value="">Não vincular</option>

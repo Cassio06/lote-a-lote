@@ -54,6 +54,15 @@ function shiftIsoDate(isoDate: string, deltaDays: number): string {
   return `${yy}-${mm}-${dd}`
 }
 
+function monthDayRelative(isoDate: string, deltaMonths: number, day: number): string {
+  const [y, m] = isoDate.split('-').map(Number)
+  const dt = new Date(Date.UTC(y!, m! - 1 + deltaMonths, day))
+  const yy = dt.getUTCFullYear()
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0')
+  const dd = String(dt.getUTCDate()).padStart(2, '0')
+  return `${yy}-${mm}-${dd}`
+}
+
 const cents = (v: number) => parseMoneyCents(v)
 const signedCents = (v: number) => parseMoneyCents(v, { allowNegative: true })
 
@@ -95,16 +104,19 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
     costCents: number | null,
     directRepairCents = 0,
     acquisitionTitle?: string,
-  ): Promise<{ itemId: string; version: number; acquisitionId: string }> {
+    entryDateOverride?: string,
+  ): Promise<{ itemId: string; version: number; acquisitionId: string; entryDate: string }> {
     const acqService = createSupabaseAcquisitionsService(ownerAClient)
     const invService = createSupabaseInventoryService(ownerAClient)
+    const entryDate = entryDateOverride ?? shiftIsoDate(today, -15)
+    const inspectionDate = entryDate > shiftIsoDate(today, -10) ? entryDate : shiftIsoDate(today, -10)
 
     const acq = await acqService.createAcquisition({
       companyId: companyAId,
       idempotencyKey: `neg02-acq-${label}-${runSuffix}`,
       acquisitionType: 'single_item',
       title: acquisitionTitle ?? `Compra ${label}`,
-      competenceDate: shiftIsoDate(today, -15),
+      competenceDate: entryDate,
       contractedAmountCents: costCents === null ? null : cents(costCents),
       allocationMode: costCents === null ? 'unknown_cost' : 'manual',
       items: [
@@ -129,7 +141,7 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
       itemId,
       expectedVersion: 1,
       recordKind: directRepairCents > 0 ? 'maintenance_complete' : 'inspection',
-      businessDate: shiftIsoDate(today, -10),
+      businessDate: inspectionDate,
       summary: directRepairCents > 0 ? `Reparo pré-venda ${label}` : `Triagem ${label}`,
       targetStatus: 'available',
       directCostCents: directRepairCents > 0 ? cents(directRepairCents) : null,
@@ -139,7 +151,7 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
       throw new Error(`Falha ao disponibilizar unidade ${label}: ${insp.message}`)
     }
 
-    return { itemId, version: insp.data.version, acquisitionId }
+    return { itemId, version: insp.data.version, acquisitionId, entryDate }
   }
 
   beforeAll(async () => {
@@ -295,13 +307,13 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
     expect(dupFeePay.ok).toBe(false)
     if (!dupFeePay.ok) expect(dupFeePay.code).toBe('charge_overpayment')
 
-    // 2) Taxa liquidada em separado -> entrada R$ 900 + saída R$ 30 = efeito líquido R$ 870
+    // 2) Taxa liquidada em separado (venda ontem, taxa liquidada hoje) -> entrada R$ 900 + saída R$ 30 = efeito líquido R$ 870
     const unitSep = await createAvailableUnit('CA08-SEPARADA', 60000, 5000)
     const saleSep = await salesService.confirmSale({
       originKind: 'direct',
       companyId: companyAId,
       idempotencyKey: `neg02-ca08-sep-${runSuffix}`,
-      deliveryDate: today,
+      deliveryDate: yesterday,
       items: [
         { itemId: unitSep.itemId, expectedVersion: unitSep.version, grossAmountCents: cents(90000) },
       ],
@@ -309,7 +321,7 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
       customerName: 'Comprador CA-08 Separada',
       initialReceipt: {
         grossAmountCents: cents(90000),
-        effectiveDate: today,
+        effectiveDate: yesterday,
         paymentMethod: 'credit_card',
       },
     })
@@ -331,7 +343,7 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
       expectedVersion: detailSepBefore.data.sale.version,
       chargeId: feeChargeSep.id,
       amountCents: cents(3000),
-      effectiveDate: shiftIsoDate(today, 1),
+      effectiveDate: today,
       paymentMethod: 'pix',
     })
     expect(settleSep.ok).toBe(true)
@@ -657,23 +669,31 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
     const invService = createSupabaseInventoryService(ownerAClient)
     const salesService = createSupabaseSalesService(ownerAClient)
 
-    // --- CA-15: entrega em 2026-11-28, parcela prevista em 2026-12-10, recebimento efetivo em 2026-12-10 ---
-    const unitTerm = await createAvailableUnit('CA15-PRAZO', 70000, 0)
+    // --- CA-15: entrega no mês anterior, parcela prevista futura, recebimento efetivo no mês atual ---
+    const prevMonthDelivery = monthDayRelative(today, -1, 20)
+    const [prevYear, prevMonth] = prevMonthDelivery.split('-').map(Number)
+    const unitTerm = await createAvailableUnit(
+      'CA15-PRAZO',
+      70000,
+      0,
+      undefined,
+      shiftIsoDate(prevMonthDelivery, -10),
+    )
     const saleTerm = await salesService.confirmSale({
       originKind: 'direct',
       companyId: companyAId,
       idempotencyKey: `neg02-ca15-${runSuffix}`,
-      deliveryDate: '2026-11-28',
+      deliveryDate: prevMonthDelivery,
       items: [
         { itemId: unitTerm.itemId, expectedVersion: unitTerm.version, grossAmountCents: cents(120000) },
       ],
-      installments: [{ dueDate: '2026-12-10', expectedAmountCents: cents(120000), label: 'Parcela única' }],
+      installments: [{ dueDate: nextWeek, expectedAmountCents: cents(120000), label: 'Parcela única' }],
       customerName: 'Cliente A Prazo',
     })
     expect(saleTerm.ok).toBe(true)
     if (!saleTerm.ok) return
-    expect(saleTerm.data.competenceYear).toBe(2026)
-    expect(saleTerm.data.competenceMonth).toBe(11)
+    expect(saleTerm.data.competenceYear).toBe(prevYear)
+    expect(saleTerm.data.competenceMonth).toBe(prevMonth)
     expect(saleTerm.data.receivableRemainingCents).toBe(cents(120000))
 
     // Zero caixa na confirmação (parcela prevista nunca gera caixa)
@@ -694,7 +714,7 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
       saleId: saleTerm.data.saleId,
       expectedVersion: 1,
       grossAmountCents: cents(120000),
-      effectiveDate: '2026-12-10',
+      effectiveDate: today,
       installmentId: instId,
       paymentMethod: 'bank_transfer',
     })
@@ -703,7 +723,7 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
       `select to_char(effective_date, 'YYYY-MM-DD') as effective_date, amount_cents::text from public.cash_entries where origin_sale_id = $1`,
       [saleTerm.data.saleId],
     )
-    expect(termCashAfter.rows).toEqual([{ effective_date: '2026-12-10', amount_cents: '120000' }])
+    expect(termCashAfter.rows).toEqual([{ effective_date: today, amount_cents: '120000' }])
 
     // --- CA-22: Kit com 3 peças -> paridade SQL vs TS + validação de snapshot divergente + custo parcial (0 vs null) ---
     const kitA = await createAvailableUnit('CA22-A', 0, 0) // custo ZERO confirmado
@@ -777,12 +797,19 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
     }
 
     // --- CA-50: duas peças do mesmo PC vendidas em meses distintos com lucros de R$ 500 e R$ 1.000 ---
+    const ca50AcqDate = monthDayRelative(today, -2, 15)
+    const ca50InspDate = shiftIsoDate(ca50AcqDate, 1)
+    const ca50Sale1Date = monthDayRelative(today, -1, 15)
+    const ca50Sale2Date = today
+    const [sale1Year, sale1Month] = ca50Sale1Date.split('-').map(Number)
+    const [sale2Year, sale2Month] = ca50Sale2Date.split('-').map(Number)
+
     const pcAcq = await acqService.createAcquisition({
       companyId: companyAId,
       idempotencyKey: `neg02-ca50-pc-${runSuffix}`,
       acquisitionType: 'pc',
       title: `PC Completo CA-50 ${runSuffix}`,
-      competenceDate: '2026-10-15',
+      competenceDate: ca50AcqDate,
       contractedAmountCents: cents(250000),
       allocationMode: 'manual',
       items: [
@@ -799,7 +826,7 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
       itemId: pcPartA!.id,
       expectedVersion: 1,
       recordKind: 'inspection',
-      businessDate: '2026-10-16',
+      businessDate: ca50InspDate,
       summary: 'Triagem peça A',
       targetStatus: 'available',
     })
@@ -809,7 +836,7 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
       itemId: pcPartB!.id,
       expectedVersion: 1,
       recordKind: 'inspection',
-      businessDate: '2026-10-16',
+      businessDate: ca50InspDate,
       summary: 'Triagem peça B',
       targetStatus: 'available',
     })
@@ -819,14 +846,14 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
       originKind: 'direct',
       companyId: companyAId,
       idempotencyKey: `neg02-ca50-nov-${runSuffix}`,
-      deliveryDate: '2026-11-15',
+      deliveryDate: ca50Sale1Date,
       items: [{ itemId: pcPartA!.id, expectedVersion: inspA.data.version, grossAmountCents: cents(150000) }],
     })
     const saleDec = await salesService.confirmSale({
       originKind: 'direct',
       companyId: companyAId,
       idempotencyKey: `neg02-ca50-dec-${runSuffix}`,
-      deliveryDate: '2026-12-10',
+      deliveryDate: ca50Sale2Date,
       items: [{ itemId: pcPartB!.id, expectedVersion: inspB.data.version, grossAmountCents: cents(250000) }],
     })
     expect(saleNov.ok && saleDec.ok).toBe(true)
@@ -839,16 +866,16 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
 
     expect(detailNov.data.lines[0]).toMatchObject({
       originAcquisitionId: pcAcq.data.acquisitionId,
-      originAcquisitionCompetenceDate: '2026-10-15',
-      competenceYear: 2026,
-      competenceMonth: 11,
+      originAcquisitionCompetenceDate: ca50AcqDate,
+      competenceYear: sale1Year,
+      competenceMonth: sale1Month,
       profitCents: signedCents(50000),
     })
     expect(detailDec.data.lines[0]).toMatchObject({
       originAcquisitionId: pcAcq.data.acquisitionId,
-      originAcquisitionCompetenceDate: '2026-10-15',
-      competenceYear: 2026,
-      competenceMonth: 12,
+      originAcquisitionCompetenceDate: ca50AcqDate,
+      competenceYear: sale2Year,
+      competenceMonth: sale2Month,
       profitCents: signedCents(100000),
     })
     expect(
@@ -1068,5 +1095,560 @@ describe('NEG-02 · Vendas, conversão de reserva, recebíveis, retenção, kit,
         (entry) => entry.entryOrigin === 'sale_receipt' && entry.originSaleId !== null,
       ),
     ).toBe(true)
+  }, 60_000)
+
+  it('P1.1: bloqueia datas futuras (entrega, recebimentos e liquidações) e saída anterior à entrada conhecida sem escrita residual, respeita entryDate nula, vencimentos futuros, fuso horário e fallback', async () => {
+    const resService = createSupabaseReservationsService(ownerAClient)
+    const salesService = createSupabaseSalesService(ownerAClient)
+    const tomorrow = shiftIsoDate(today, 1)
+    const futureDue = shiftIsoDate(today, 30)
+
+    const countRowsForItem = async (itemId: string) => {
+      const res = await pgAdmin.query<{
+        sales_lines: number
+        sold_events: number
+        status: string
+      }>(
+        `
+          select
+            (select count(*)::int from public.sale_lines where company_id = $1 and item_id = $2) as sales_lines,
+            (select count(*)::int from public.inventory_item_events where company_id = $1 and item_id = $2 and event_type = 'sold') as sold_events,
+            (select operational_status from public.inventory_items where company_id = $1 and id = $2) as status
+        `,
+        [companyAId, itemId],
+      )
+      return res.rows[0]!
+    }
+
+    const companyCounts = async () => {
+      const res = await pgAdmin.query<{
+        sales: number
+        receipts: number
+        settlements: number
+        cash: number
+      }>(
+        `
+          select
+            (select count(*)::int from public.sales where company_id = $1) as sales,
+            (select count(*)::int from public.sale_receipts where company_id = $1) as receipts,
+            (select count(*)::int from public.sale_charge_settlements where company_id = $1) as settlements,
+            (select count(*)::int from public.cash_entries where company_id = $1) as cash
+        `,
+        [companyAId],
+      )
+      return res.rows[0]!
+    }
+
+    // 1) Datas futuras rejeitadas em confirm_sale (delivery_date, initial_receipt, initial_charge_settlement) sem nenhuma escrita
+    const unitFut = await createAvailableUnit('P11-FUT', 50000, 0, undefined, shiftIsoDate(today, -10))
+    const beforeReject = await companyCounts()
+
+    const rejDelivery = await salesService.confirmSale({
+      originKind: 'direct',
+      companyId: companyAId,
+      idempotencyKey: `neg02-p11-fut-del-${runSuffix}`,
+      deliveryDate: tomorrow,
+      items: [{ itemId: unitFut.itemId, expectedVersion: unitFut.version, grossAmountCents: cents(80000) }],
+    })
+    expect(rejDelivery.ok).toBe(false)
+    if (!rejDelivery.ok) expect(rejDelivery.code).toBe('validation')
+
+    const rejInitRec = await salesService.confirmSale({
+      originKind: 'direct',
+      companyId: companyAId,
+      idempotencyKey: `neg02-p11-fut-rec-${runSuffix}`,
+      deliveryDate: today,
+      items: [{ itemId: unitFut.itemId, expectedVersion: unitFut.version, grossAmountCents: cents(80000) }],
+      initialReceipt: { grossAmountCents: cents(40000), effectiveDate: tomorrow, paymentMethod: 'pix' },
+    })
+    expect(rejInitRec.ok).toBe(false)
+    if (!rejInitRec.ok) expect(rejInitRec.code).toBe('validation')
+
+    const rejInitCharge = await salesService.confirmSale({
+      originKind: 'direct',
+      companyId: companyAId,
+      idempotencyKey: `neg02-p11-fut-cs-${runSuffix}`,
+      deliveryDate: today,
+      feeAmountCents: cents(3000),
+      items: [{ itemId: unitFut.itemId, expectedVersion: unitFut.version, grossAmountCents: cents(80000) }],
+      initialChargeSettlements: [
+        { chargeKind: 'sale_fee', amountCents: cents(3000), effectiveDate: tomorrow, paymentMethod: 'pix' },
+      ],
+    })
+    expect(rejInitCharge.ok).toBe(false)
+    if (!rejInitCharge.ok) expect(rejInitCharge.code).toBe('validation')
+
+    // 2) Saída anterior à entrada real conhecida bloqueada em venda direta e kit (sem escrita)
+    const rejBeforeEntry = await salesService.confirmSale({
+      originKind: 'direct',
+      companyId: companyAId,
+      idempotencyKey: `neg02-p11-pre-entry-${runSuffix}`,
+      deliveryDate: shiftIsoDate(unitFut.entryDate, -1),
+      items: [{ itemId: unitFut.itemId, expectedVersion: unitFut.version, grossAmountCents: cents(80000) }],
+    })
+    expect(rejBeforeEntry.ok).toBe(false)
+    if (!rejBeforeEntry.ok) expect(rejBeforeEntry.code).toBe('validation')
+
+    const unitOlder = await createAvailableUnit('P11-KIT-OLD', 40000, 0, undefined, shiftIsoDate(today, -20))
+    const unitNewer = await createAvailableUnit('P11-KIT-NEW', 40000, 0, undefined, shiftIsoDate(today, -4))
+    const rejKitPreEntry = await salesService.confirmSale({
+      originKind: 'direct',
+      companyId: companyAId,
+      idempotencyKey: `neg02-p11-kit-pre-${runSuffix}`,
+      deliveryDate: shiftIsoDate(today, -6),
+      items: [
+        { itemId: unitOlder.itemId, expectedVersion: unitOlder.version, grossAmountCents: cents(60000) },
+        { itemId: unitNewer.itemId, expectedVersion: unitNewer.version, grossAmountCents: cents(60000) },
+      ],
+    })
+    expect(rejKitPreEntry.ok).toBe(false)
+    if (!rejKitPreEntry.ok) expect(rejKitPreEntry.code).toBe('validation')
+
+    expect(await companyCounts()).toEqual(beforeReject)
+    expect(await countRowsForItem(unitFut.itemId)).toEqual({ sales_lines: 0, sold_events: 0, status: 'available' })
+    expect(await countRowsForItem(unitOlder.itemId)).toEqual({ sales_lines: 0, sold_events: 0, status: 'available' })
+    expect(await countRowsForItem(unitNewer.itemId)).toEqual({ sales_lines: 0, sold_events: 0, status: 'available' })
+
+    // 3) Saída anterior à entrada conhecida bloqueada também na conversão de reserva (reserva permanece aberta)
+    const unitRes = await createAvailableUnit('P11-RES-PRE', 50000, 0, undefined, shiftIsoDate(today, -5))
+    const createdRes = await resService.createReservation({
+      companyId: companyAId,
+      idempotencyKey: `neg02-p11-res-${runSuffix}`,
+      items: [{ itemId: unitRes.itemId, expectedVersion: unitRes.version }],
+      agreedAmountCents: cents(90000),
+      expiresOn: nextWeek,
+      customerName: 'Cliente P11 Reserva',
+    })
+    expect(createdRes.ok).toBe(true)
+    if (!createdRes.ok) return
+    const resItemVer = (
+      await pgAdmin.query<{ version: number }>(`select version from public.inventory_items where id = $1`, [
+        unitRes.itemId,
+      ])
+    ).rows[0]!.version
+
+    const rejConvPreEntry = await salesService.confirmSale({
+      originKind: 'reservation_conversion',
+      companyId: companyAId,
+      idempotencyKey: `neg02-p11-conv-pre-${runSuffix}`,
+      deliveryDate: shiftIsoDate(unitRes.entryDate, -1),
+      items: [{ itemId: unitRes.itemId, expectedVersion: resItemVer, grossAmountCents: cents(90000) }],
+      reservationId: createdRes.data.reservationId,
+      expectedReservationVersion: 1,
+      expectedNetDepositCents: cents(0),
+    })
+    expect(rejConvPreEntry.ok).toBe(false)
+    if (!rejConvPreEntry.ok) expect(rejConvPreEntry.code).toBe('validation')
+    const resStillOpen = await pgAdmin.query<{ status: string }>(
+      `select status from public.reservations where id = $1`,
+      [createdRes.data.reservationId],
+    )
+    expect(resStillOpen.rows[0]!.status).toBe('open')
+
+    // 4) Confirma venda válida com vencimentos futuros (+30d), entrega retroativa e recebimento/liquidação futuros rejeitados em RPCs posteriores
+    const prevMonthDel = monthDayRelative(today, -1, 18)
+    const unitValid = await createAvailableUnit(
+      'P11-VALID',
+      50000,
+      0,
+      undefined,
+      shiftIsoDate(prevMonthDel, -5),
+    )
+    const validSale = await salesService.confirmSale({
+      originKind: 'direct',
+      companyId: companyAId,
+      idempotencyKey: `neg02-p11-valid-${runSuffix}`,
+      deliveryDate: prevMonthDel,
+      feeAmountCents: cents(3000),
+      feeDueDate: futureDue,
+      sellerFreightAmountCents: cents(2000),
+      sellerFreightDueDate: futureDue,
+      installments: [{ dueDate: futureDue, expectedAmountCents: cents(80000), label: 'Futura válida' }],
+      items: [{ itemId: unitValid.itemId, expectedVersion: unitValid.version, grossAmountCents: cents(80000) }],
+    })
+    expect(validSale.ok).toBe(true)
+    if (!validSale.ok) return
+
+    const validDetail = await salesService.getSaleDetail(companyAId, validSale.data.saleId)
+    expect(validDetail.ok).toBe(true)
+    if (!validDetail.ok) return
+    const validInstId = validDetail.data.installments[0]!.id
+    const validFeeId = validDetail.data.charges.find((c) => c.chargeKind === 'sale_fee')!.id
+
+    const countsBeforePostFut = await companyCounts()
+    const rejRecFut = await salesService.recordReceipt({
+      companyId: companyAId,
+      idempotencyKey: `neg02-p11-post-rec-fut-${runSuffix}`,
+      saleId: validSale.data.saleId,
+      expectedVersion: 1,
+      grossAmountCents: cents(40000),
+      effectiveDate: tomorrow,
+      installmentId: validInstId,
+    })
+    expect(rejRecFut.ok).toBe(false)
+    if (!rejRecFut.ok) expect(rejRecFut.code).toBe('validation')
+
+    const rejChargeFut = await salesService.recordChargeSettlement({
+      companyId: companyAId,
+      idempotencyKey: `neg02-p11-post-cs-fut-${runSuffix}`,
+      saleId: validSale.data.saleId,
+      expectedVersion: 1,
+      chargeId: validFeeId,
+      amountCents: cents(3000),
+      effectiveDate: tomorrow,
+    })
+    expect(rejChargeFut.ok).toBe(false)
+    if (!rejChargeFut.ok) expect(rejChargeFut.code).toBe('validation')
+    expect(await companyCounts()).toEqual(countsBeforePostFut)
+
+    // Recebimento válido no mês atual (mês diferente da entrega) funciona normalmente
+    const okDiffMonthRec = await salesService.recordReceipt({
+      companyId: companyAId,
+      idempotencyKey: `neg02-p11-diff-month-rec-${runSuffix}`,
+      saleId: validSale.data.saleId,
+      expectedVersion: 1,
+      grossAmountCents: cents(80000),
+      effectiveDate: today,
+      installmentId: validInstId,
+    })
+    expect(okDiffMonthRec.ok).toBe(true)
+
+    // 5) Unidade com entry_date nula aceita entrega retroativa sem presumir data
+    const unitNullEntry = await createAvailableUnit('P11-NULL-ENTRY', 30000, 0)
+    await pgAdmin.query(`update public.inventory_items set entry_date = null where id = $1`, [
+      unitNullEntry.itemId,
+    ])
+    const nullEntrySale = await salesService.confirmSale({
+      originKind: 'direct',
+      companyId: companyAId,
+      idempotencyKey: `neg02-p11-null-entry-${runSuffix}`,
+      deliveryDate: shiftIsoDate(today, -60),
+      items: [
+        {
+          itemId: unitNullEntry.itemId,
+          expectedVersion: unitNullEntry.version,
+          grossAmountCents: cents(60000),
+        },
+      ],
+    })
+    expect(nullEntrySale.ok).toBe(true)
+
+    // 6) Fronteiras de fuso horário (Pacific/Kiritimati UTC+14 vs Pacific/Niue UTC-11) e fallback inválido + replay preservado
+    const tzDates = await pgAdmin.query<{ d_plus: string; d_minus: string }>(
+      `select to_char((now() at time zone 'Pacific/Kiritimati')::date, 'YYYY-MM-DD') as d_plus,
+              to_char((now() at time zone 'Pacific/Niue')::date, 'YYYY-MM-DD') as d_minus`,
+    )
+    const { d_plus: dPlus, d_minus: dMinus } = tzDates.rows[0]!
+    expect(dPlus > dMinus).toBe(true)
+
+    const salesB = createSupabaseSalesService(ownerBClient)
+    const acqB = createSupabaseAcquisitionsService(ownerBClient)
+    const invB = createSupabaseInventoryService(ownerBClient)
+    const tzAcq = await acqB.createAcquisition({
+      companyId: companyBId,
+      idempotencyKey: `neg02-p11-tz-acq-${runSuffix}`,
+      acquisitionType: 'single_item',
+      title: 'Compra Fuso B',
+      competenceDate: shiftIsoDate(dMinus, -10),
+      contractedAmountCents: cents(40000),
+      allocationMode: 'manual',
+      items: [{ category: 'GPU', title: 'GPU Fuso B', condition: 'used', allocated_cost_cents: cents(40000) }],
+    })
+    if (!tzAcq.ok) throw new Error(tzAcq.message)
+    const tzItemId = tzAcq.data.items[0]!.id
+    const tzInsp = await invB.recordTechnicalEvent!({
+      companyId: companyBId,
+      idempotencyKey: `neg02-p11-tz-insp-${runSuffix}`,
+      itemId: tzItemId,
+      expectedVersion: 1,
+      recordKind: 'inspection',
+      businessDate: shiftIsoDate(dMinus, -5),
+      summary: 'Triagem fuso',
+      targetStatus: 'available',
+    })
+    if (!tzInsp.ok) throw new Error(tzInsp.message)
+
+    try {
+      // Em Pacific/Niue (UTC-11), dPlus (UTC+14) é futuro e deve ser bloqueado
+      await pgAdmin.query(`update public.companies set timezone = 'Pacific/Niue' where id = $1`, [
+        companyBId,
+      ])
+      const rejTz = await salesB.confirmSale({
+        originKind: 'direct',
+        companyId: companyBId,
+        idempotencyKey: `neg02-p11-tz-rej-${runSuffix}`,
+        deliveryDate: dPlus,
+        items: [{ itemId: tzItemId, expectedVersion: tzInsp.data.version, grossAmountCents: cents(70000) }],
+      })
+      expect(rejTz.ok).toBe(false)
+      if (!rejTz.ok) expect(rejTz.code).toBe('validation')
+
+      // Em Pacific/Kiritimati (UTC+14), a mesma data dPlus é hoje e deve ser aceita
+      await pgAdmin.query(`update public.companies set timezone = 'Pacific/Kiritimati' where id = $1`, [
+        companyBId,
+      ])
+      const tzOkKey = `neg02-p11-tz-ok-${runSuffix}`
+      const okTz = await salesB.confirmSale({
+        originKind: 'direct',
+        companyId: companyBId,
+        idempotencyKey: tzOkKey,
+        deliveryDate: dPlus,
+        items: [{ itemId: tzItemId, expectedVersion: tzInsp.data.version, grossAmountCents: cents(70000) }],
+      })
+      expect(okTz.ok).toBe(true)
+
+      // Mesmo se o fuso recuar depois (ou ficar inválido com fallback America/Sao_Paulo), replay do comando já concluído continua válido!
+      await pgAdmin.query(`update public.companies set timezone = 'Invalid/Zone_Test' where id = $1`, [
+        companyBId,
+      ])
+      const replayTz = await salesB.confirmSale({
+        originKind: 'direct',
+        companyId: companyBId,
+        idempotencyKey: tzOkKey,
+        deliveryDate: dPlus,
+        items: [{ itemId: tzItemId, expectedVersion: tzInsp.data.version, grossAmountCents: cents(70000) }],
+      })
+      expect(replayTz.ok).toBe(true)
+      if (replayTz.ok && okTz.ok) {
+        expect(replayTz.data.replayed).toBe(true)
+        expect(replayTz.data.saleId).toBe(okTz.data.saleId)
+      }
+
+      // Com fuso inválido, fallback America/Sao_Paulo bloqueia today + 1 no recebimento posterior
+      if (okTz.ok) {
+        const rejFallback = await salesB.recordReceipt({
+          companyId: companyBId,
+          idempotencyKey: `neg02-p11-tz-fallback-${runSuffix}`,
+          saleId: okTz.data.saleId,
+          expectedVersion: 1,
+          grossAmountCents: cents(70000),
+          effectiveDate: tomorrow,
+        })
+        expect(rejFallback.ok).toBe(false)
+        if (!rejFallback.ok) expect(rejFallback.code).toBe('validation')
+      }
+    } finally {
+      await pgAdmin.query(`update public.companies set timezone = 'America/Sao_Paulo' where id = $1`, [
+        companyBId,
+      ])
+    }
+  }, 60_000)
+
+  it('P1.2: impede previsões acima do saldo e falsa inadimplência (recebimento inicial/posterior com e sem vínculo, saldo livre, retenção, reserva e filtros/totais)', async () => {
+    const resService = createSupabaseReservationsService(ownerAClient)
+    const salesService = createSupabaseSalesService(ownerAClient)
+    const pastDue = shiftIsoDate(today, -5)
+    const futureDue = shiftIsoDate(today, 12)
+
+    // 1) Venda R$ 1.000 com previsões comprometendo todo o saldo (600 vencida + 400 futura):
+    //    recebimento inicial sem vínculo deve ser bloqueado (zero escrita); vinculado à parcela 1 é aceito.
+    const unitFullSched = await createAvailableUnit('P12-FULL', 50000, 0)
+    const rejInitUnlinked = await salesService.confirmSale({
+      originKind: 'direct',
+      companyId: companyAId,
+      idempotencyKey: `neg02-p12-init-rej-${runSuffix}`,
+      deliveryDate: shiftIsoDate(today, -8),
+      items: [
+        { itemId: unitFullSched.itemId, expectedVersion: unitFullSched.version, grossAmountCents: cents(100000) },
+      ],
+      installments: [
+        { dueDate: pastDue, expectedAmountCents: cents(60000), label: 'P1 vencida' },
+        { dueDate: futureDue, expectedAmountCents: cents(40000), label: 'P2 futura' },
+      ],
+      initialReceipt: {
+        grossAmountCents: cents(20000),
+        effectiveDate: today,
+      },
+    })
+    expect(rejInitUnlinked.ok).toBe(false)
+    if (!rejInitUnlinked.ok) expect(rejInitUnlinked.code).toBe('validation')
+
+    // 2) Venda R$ 1.000 com 1 previsão vencida de R$ 600 -> saldo livre = R$ 400
+    const unitPartialSched = await createAvailableUnit('P12-PARTIAL', 50000, 0)
+    const rejOverUnschedInit = await salesService.confirmSale({
+      originKind: 'direct',
+      companyId: companyAId,
+      idempotencyKey: `neg02-p12-init-over-${runSuffix}`,
+      deliveryDate: shiftIsoDate(today, -8),
+      feeAmountCents: cents(3000),
+      items: [
+        { itemId: unitPartialSched.itemId, expectedVersion: unitPartialSched.version, grossAmountCents: cents(100000) },
+      ],
+      installments: [{ dueDate: pastDue, expectedAmountCents: cents(60000), label: 'Parcela única' }],
+      initialReceipt: {
+        grossAmountCents: cents(45000),
+        effectiveDate: today,
+      },
+    })
+    expect(rejOverUnschedInit.ok).toBe(false)
+    if (!rejOverUnschedInit.ok) expect(rejOverUnschedInit.code).toBe('validation')
+
+    // Recebimento inicial sem vínculo de R$ 400 (exatamente o saldo livre) -> aceito!
+    const okFreeInit = await salesService.confirmSale({
+      originKind: 'direct',
+      companyId: companyAId,
+      idempotencyKey: `neg02-p12-init-ok-${runSuffix}`,
+      deliveryDate: shiftIsoDate(today, -8),
+      feeAmountCents: cents(3000),
+      customerName: `Cliente P12 Parcial ${runSuffix}`,
+      items: [
+        { itemId: unitPartialSched.itemId, expectedVersion: unitPartialSched.version, grossAmountCents: cents(100000) },
+      ],
+      installments: [{ dueDate: pastDue, expectedAmountCents: cents(60000), label: 'Parcela única' }],
+      initialReceipt: {
+        grossAmountCents: cents(40000),
+        effectiveDate: yesterday,
+        paymentMethod: 'pix',
+      },
+    })
+    expect(okFreeInit.ok).toBe(true)
+    if (!okFreeInit.ok) return
+    const p12SaleId = okFreeInit.data.saleId
+    expect(okFreeInit.data.receivableRemainingCents).toBe(cents(60000))
+
+    // Agora saldo livre = 0 -> recebimento posterior sem vínculo deve ser bloqueado (zero novo caixa)
+    const rejPostUnlinked = await salesService.recordReceipt({
+      companyId: companyAId,
+      idempotencyKey: `neg02-p12-post-rej-${runSuffix}`,
+      saleId: p12SaleId,
+      expectedVersion: 1,
+      grossAmountCents: cents(10000),
+      effectiveDate: today,
+    })
+    expect(rejPostUnlinked.ok).toBe(false)
+    if (!rejPostUnlinked.ok) expect(rejPostUnlinked.code).toBe('validation')
+
+    // Antes de quitar a parcela vencida: aparece no filtro overdue e conta nos totais
+    const overdueBefore = await salesService.listSales(companyAId, {
+      receivableStatus: 'overdue',
+      search: `Cliente P12 Parcial ${runSuffix}`,
+    })
+    expect(overdueBefore.ok).toBe(true)
+    if (!overdueBefore.ok) return
+    expect(overdueBefore.data.items).toHaveLength(1)
+    expect(overdueBefore.data.totals.overdueReceivableCount).toBe(1)
+
+    const detMid = await salesService.getSaleDetail(companyAId, p12SaleId)
+    expect(detMid.ok).toBe(true)
+    if (!detMid.ok) return
+    const p12InstId = detMid.data.installments[0]!.id
+    expect(detMid.data.installments[0]!.remainingAmountCents).toBe(cents(60000))
+    expect(detMid.data.installments[0]!.isOverdue).toBe(true)
+
+    // Recebimento parcial vinculado (R$ 200) + quitação final vinculada com retenção de R$ 30 (R$ 400 -> caixa R$ 370)
+    const recPart1 = await salesService.recordReceipt({
+      companyId: companyAId,
+      idempotencyKey: `neg02-p12-post-part1-${runSuffix}`,
+      saleId: p12SaleId,
+      expectedVersion: 1,
+      grossAmountCents: cents(20000),
+      effectiveDate: today,
+      installmentId: p12InstId,
+      paymentMethod: 'pix',
+    })
+    expect(recPart1.ok).toBe(true)
+
+    const recPart2 = await salesService.recordReceipt({
+      companyId: companyAId,
+      idempotencyKey: `neg02-p12-post-part2-${runSuffix}`,
+      saleId: p12SaleId,
+      expectedVersion: 2,
+      grossAmountCents: cents(40000),
+      withheldFeeCents: cents(3000),
+      effectiveDate: today,
+      installmentId: p12InstId,
+      paymentMethod: 'pix',
+    })
+    expect(recPart2.ok).toBe(true)
+
+    // Após quitação: fora do filtro overdue, overdueInstallmentCount = 0, nextDueDate = null e caixa exato 1x por recibo
+    const overdueAfter = await salesService.listSales(companyAId, {
+      receivableStatus: 'overdue',
+      search: `Cliente P12 Parcial ${runSuffix}`,
+    })
+    expect(overdueAfter.ok).toBe(true)
+    if (overdueAfter.ok) {
+      expect(overdueAfter.data.items).toHaveLength(0)
+      expect(overdueAfter.data.totals.overdueReceivableCount).toBe(0)
+    }
+
+    const detFinal = await salesService.getSaleDetail(companyAId, p12SaleId)
+    expect(detFinal.ok).toBe(true)
+    if (!detFinal.ok) return
+    expect(detFinal.data.sale.receivableStatus).toBe('received')
+    expect(detFinal.data.sale.receivableRemainingCents).toBe(cents(0))
+    expect(detFinal.data.sale.overdueInstallmentCount).toBe(0)
+    expect(detFinal.data.sale.nextDueDate).toBeNull()
+    expect(detFinal.data.installments[0]!.remainingAmountCents).toBe(cents(0))
+    expect(detFinal.data.installments[0]!.isOverdue).toBe(false)
+    expect(detFinal.data.installments[0]!.status).toBe('received')
+
+    const p12Cash = await pgAdmin.query<{ amount_cents: string }>(
+      `select amount_cents::text from public.cash_entries where origin_sale_id = $1 order by recorded_at asc, id asc`,
+      [p12SaleId],
+    )
+    expect(p12Cash.rows.map((r) => r.amount_cents)).toEqual(['40000', '20000', '37000'])
+
+    // 3) Conversão de reserva com sinal R$ 300 + saldo restante R$ 700 + previsão R$ 500 -> saldo livre = R$ 200
+    const unitResP12 = await createAvailableUnit('P12-RES', 50000, 0)
+    const resP12 = await resService.createReservation({
+      companyId: companyAId,
+      idempotencyKey: `neg02-p12-res-${runSuffix}`,
+      items: [{ itemId: unitResP12.itemId, expectedVersion: unitResP12.version }],
+      agreedAmountCents: cents(100000),
+      expiresOn: nextWeek,
+      customerName: `Cliente P12 Reserva ${runSuffix}`,
+      initialPayment: { amountCents: cents(30000), effectiveDate: yesterday, paymentMethod: 'pix' },
+    })
+    expect(resP12.ok).toBe(true)
+    if (!resP12.ok) return
+    const resP12ItemVer = (
+      await pgAdmin.query<{ version: number }>(`select version from public.inventory_items where id = $1`, [
+        unitResP12.itemId,
+      ])
+    ).rows[0]!.version
+
+    const convP12 = await salesService.confirmSale({
+      originKind: 'reservation_conversion',
+      companyId: companyAId,
+      idempotencyKey: `neg02-p12-conv-${runSuffix}`,
+      deliveryDate: today,
+      items: [{ itemId: unitResP12.itemId, expectedVersion: resP12ItemVer, grossAmountCents: cents(100000) }],
+      reservationId: resP12.data.reservationId,
+      expectedReservationVersion: 1,
+      expectedNetDepositCents: cents(30000),
+      installments: [{ dueDate: futureDue, expectedAmountCents: cents(50000), label: 'Saldo parcelado' }],
+      initialReceipt: { grossAmountCents: cents(20000), effectiveDate: today, paymentMethod: 'pix' },
+    })
+    expect(convP12.ok).toBe(true)
+    if (!convP12.ok) return
+    expect(convP12.data.receivableRemainingCents).toBe(cents(50000))
+
+    // Após consumir os R$ 200 livres, próximo recebimento sem vínculo falha; vinculado à parcela quita 100%
+    const rejConvUnlinked = await salesService.recordReceipt({
+      companyId: companyAId,
+      idempotencyKey: `neg02-p12-conv-unlinked-${runSuffix}`,
+      saleId: convP12.data.saleId,
+      expectedVersion: 1,
+      grossAmountCents: cents(10000),
+      effectiveDate: today,
+    })
+    expect(rejConvUnlinked.ok).toBe(false)
+    if (!rejConvUnlinked.ok) expect(rejConvUnlinked.code).toBe('validation')
+
+    const convDet = await salesService.getSaleDetail(companyAId, convP12.data.saleId)
+    expect(convDet.ok).toBe(true)
+    if (!convDet.ok) return
+    const convInstId = convDet.data.installments[0]!.id
+    const okConvLinked = await salesService.recordReceipt({
+      companyId: companyAId,
+      idempotencyKey: `neg02-p12-conv-linked-${runSuffix}`,
+      saleId: convP12.data.saleId,
+      expectedVersion: 1,
+      grossAmountCents: cents(50000),
+      effectiveDate: today,
+      installmentId: convInstId,
+    })
+    expect(okConvLinked.ok).toBe(true)
   }, 60_000)
 })
