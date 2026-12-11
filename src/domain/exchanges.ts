@@ -114,12 +114,28 @@ export type ExchangePendingDecisionId = 'D-05' | 'D-07' | 'D-22'
  */
 export type ExchangeScopeGuardReason =
   | 'multi_origin_pending_d07'
+  | 'unknown_origin_acquisition_for_multi_exchange_pending_d07'
   | 'unknown_origin_cost_pending_decision'
   | 'boot_paid_pending_decision'
   | 'boot_deferred_pending_d07'
   | 'boot_exceeds_origin_cost_pending_d07'
   | 'shared_exchange_expense_pending_d05_d07'
   | 'post_confirmation_adjustment_pending_d07'
+
+/**
+ * Origem rastreável preservada pela troca no recorte aprovado:
+ * - `'acquisition'`: todas as unidades entregues possuem a mesma `originAcquisitionId` conhecida.
+ * - `'delivered_item_only'`: exclusivamente troca 1:1 de unidade com custo-base conhecido e
+ *   `originAcquisitionId === null`, preservando rastreabilidade explícita à unidade entregue
+ *   sem inventar aquisição externa.
+ */
+export type ExchangeOriginTraceabilityKind = 'acquisition' | 'delivered_item_only'
+
+export interface ExchangeOriginTraceability {
+  readonly kind: ExchangeOriginTraceabilityKind
+  readonly originAcquisitionId: string | null
+  readonly originDeliveredItemId: string | null
+}
 
 /**
  * Motivos explícitos de inelegibilidade de uma unidade física para sair em troca.
@@ -187,6 +203,8 @@ export const EXCHANGE_RESALE_FILTER_LABELS: Record<ExchangeResaleFilter, string>
 export const EXCHANGE_SCOPE_GUARD_LABELS: Record<ExchangeScopeGuardReason, string> = {
   multi_origin_pending_d07:
     'Troca combinando unidades entregues de lotes de aquisição distintos aguarda definição dos complementos de D-07 por Cássio.',
+  unknown_origin_acquisition_for_multi_exchange_pending_d07:
+    'Troca com múltiplas unidades no recorte aprovado exige origem de aquisição conhecida e idêntica em todas as unidades entregues; origens nulas não são tratadas como um único lote (aguarda complementos de D-07).',
   unknown_origin_cost_pending_decision:
     'Troca de unidade com custo-base nulo/pendente não está fechada no recorte aprovado.',
   boot_paid_pending_decision:
@@ -432,6 +450,12 @@ export interface ExchangeDeliveredEvaluationItem {
   readonly itemId: string
   readonly operationalStatus?: ItemOperationalStatus
   readonly originAcquisitionId: string | null
+  /**
+   * Data real de entrada da unidade em estoque (`inventory_items.entry_date`), quando conhecida.
+   * Se informada, a saída (`exchangeDate`) não pode precedê-la; quando `null`/ausente,
+   * nenhuma data é pressuposta ou imputada.
+   */
+  readonly entryDate?: string | null
   /** Custo-base vigente da unidade entregue (`null` = pendente/desconhecido; `0` = zero confirmado). */
   readonly allocatedCostCents: MoneyCents | null
   /** Soma dos custos diretos pré-venda vigentes (EST-03) da unidade entregue. */
@@ -477,6 +501,11 @@ export type ExchangeBootEvaluationInput =
 
 export interface ExchangeEvaluationInput {
   readonly exchangeDate: string
+  /**
+   * Data de negócio vigente no fuso da empresa (`YYYY-MM-DD`, fallback `America/Sao_Paulo` no servidor).
+   * Quando informada, valida que nem `exchangeDate` nem `boot.effectiveDate` sejam futuras.
+   */
+  readonly businessDate?: string | null
   /** Padrão `'proportional'` (D-07 parcial); `'manual'` permite ajuste durante a conferência. */
   readonly allocationMode?: ExchangeAllocationMode
   /** Exigido na confirmação (`true`) para garantir revisão explícita pelo proprietário (RF-06 / D-07). */
@@ -517,6 +546,8 @@ export interface ExchangeBreakdown {
   /** Preserva a aquisição raiz sem criar nova compra externa. */
   readonly createsExternalAcquisition: false
   readonly preservedOriginAcquisitionId: string | null
+  /** Rastreabilidade explícita da origem (aquisição comum ou, apenas em 1:1, unidade entregue). */
+  readonly originTraceability: ExchangeOriginTraceability
   readonly originShareBasisPoints: typeof FULL_ORIGIN_SHARE_BASIS_POINTS
   readonly deliveredCount: number
   readonly receivedCount: number
@@ -603,6 +634,36 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
     })
   }
 
+  let normalizedBusinessDate: string | null = null
+  if (input.businessDate !== undefined && input.businessDate !== null) {
+    try {
+      normalizedBusinessDate = parseExchangeIsoDate(
+        input.businessDate,
+        'data de negócio da empresa',
+      ).isoDate
+    } catch (error) {
+      issues.push({
+        kind: 'validation',
+        reason: 'validation',
+        pendingDecisionId: null,
+        message: error instanceof Error ? error.message : 'Data de negócio da empresa inválida.',
+      })
+    }
+  }
+
+  if (
+    normalizedExchangeDate.length > 0 &&
+    normalizedBusinessDate !== null &&
+    normalizedExchangeDate > normalizedBusinessDate
+  ) {
+    issues.push({
+      kind: 'validation',
+      reason: 'validation',
+      pendingDecisionId: null,
+      message: `A data da troca (${normalizedExchangeDate}) não pode ser futura em relação à data de negócio da empresa (${normalizedBusinessDate}).`,
+    })
+  }
+
   if (input.hasSharedExchangeExpenses) {
     issues.push({
       kind: 'pending_decision',
@@ -646,10 +707,16 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
     })
   }
 
-  // Valida unicidade das unidades entregues e restrição de origem única (multi-lote pendente D-07)
+  // Valida unicidade das unidades entregues e restrição de origem única:
+  // - Troca múltipla (> 1 entregue ou > 1 recebida): exige origem de aquisição conhecida e idêntica
+  //   em todas as unidades entregues (dois ids nulos nunca são tratados como um único lote).
+  // - Troca 1:1 com custo conhecido: preserva `originAcquisitionId === null` sem inventar origem,
+  //   mantendo rastreabilidade explícita à unidade entregue (`originTraceability.kind = 'delivered_item_only'`).
+  const isOneToOne = input.deliveredItems.length === 1 && input.receivedItems.length === 1
   const seenDeliveredIds = new Set<string>()
-  const distinctOriginKeys = new Set<string>()
-  let preservedOriginAcquisitionId: string | null = null
+  const knownOriginAcquisitionIds = new Set<string>()
+  let nullOriginCount = 0
+  let firstNormalizedDeliveredId = ''
 
   const deliveredAllocatedCosts: MoneyCents[] = []
   const deliveredDirectCosts: MoneyCents[] = []
@@ -659,6 +726,9 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
   for (let index = 0; index < input.deliveredItems.length; index += 1) {
     const item = input.deliveredItems[index]!
     const normalizedId = item.itemId.trim()
+    if (index === 0) {
+      firstNormalizedDeliveredId = normalizedId
+    }
     if (normalizedId.length === 0) {
       issues.push({
         kind: 'validation',
@@ -677,10 +747,48 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
       seenDeliveredIds.add(normalizedId)
     }
 
-    const originKey = item.originAcquisitionId ?? '__no_origin__'
-    distinctOriginKeys.add(originKey)
-    if (index === 0) {
-      preservedOriginAcquisitionId = item.originAcquisitionId
+    if (item.originAcquisitionId === null) {
+      nullOriginCount += 1
+    } else {
+      const normalizedOriginId = item.originAcquisitionId.trim()
+      if (normalizedOriginId.length === 0) {
+        issues.push({
+          kind: 'validation',
+          reason: 'validation',
+          pendingDecisionId: null,
+          message: `Unidade entregue ${index + 1} não pode informar origem de aquisição em branco; use null quando não houver aquisição vinculada.`,
+        })
+      } else {
+        knownOriginAcquisitionIds.add(normalizedOriginId)
+      }
+    }
+
+    // Valida saída anterior à entrada conhecida sem pressupor data quando `entryDate` for nula/ausente
+    if (item.entryDate !== undefined && item.entryDate !== null) {
+      try {
+        const normalizedEntryDate = parseExchangeIsoDate(
+          item.entryDate,
+          `data de entrada da unidade entregue ${index + 1}`,
+        ).isoDate
+        if (normalizedExchangeDate.length > 0 && normalizedExchangeDate < normalizedEntryDate) {
+          issues.push({
+            kind: 'validation',
+            reason: 'validation',
+            pendingDecisionId: null,
+            message: `A data da troca (${normalizedExchangeDate}) não pode ser anterior à data de entrada conhecida (${normalizedEntryDate}) da unidade entregue "${normalizedId || `#${index + 1}`}".`,
+          })
+        }
+      } catch (error) {
+        issues.push({
+          kind: 'validation',
+          reason: 'validation',
+          pendingDecisionId: null,
+          message:
+            error instanceof Error
+              ? error.message
+              : `Data de entrada da unidade entregue ${index + 1} inválida.`,
+        })
+      }
     }
 
     if (item.operationalStatus !== undefined) {
@@ -757,13 +865,50 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
     }
   }
 
-  if (distinctOriginKeys.size > 1) {
-    issues.push({
-      kind: 'pending_decision',
-      reason: 'multi_origin_pending_d07',
-      pendingDecisionId: 'D-07',
-      message: EXCHANGE_SCOPE_GUARD_LABELS.multi_origin_pending_d07,
-    })
+  let preservedOriginAcquisitionId: string | null = null
+  let originTraceability: ExchangeOriginTraceability | null = null
+
+  if (!isOneToOne && input.deliveredItems.length > 0 && input.receivedItems.length > 0) {
+    if (nullOriginCount > 0) {
+      issues.push({
+        kind: 'pending_decision',
+        reason: 'unknown_origin_acquisition_for_multi_exchange_pending_d07',
+        pendingDecisionId: 'D-07',
+        message: EXCHANGE_SCOPE_GUARD_LABELS.unknown_origin_acquisition_for_multi_exchange_pending_d07,
+      })
+    }
+    if (knownOriginAcquisitionIds.size > 1) {
+      issues.push({
+        kind: 'pending_decision',
+        reason: 'multi_origin_pending_d07',
+        pendingDecisionId: 'D-07',
+        message: EXCHANGE_SCOPE_GUARD_LABELS.multi_origin_pending_d07,
+      })
+    }
+    if (nullOriginCount === 0 && knownOriginAcquisitionIds.size === 1) {
+      preservedOriginAcquisitionId = [...knownOriginAcquisitionIds][0]!
+      originTraceability = {
+        kind: 'acquisition',
+        originAcquisitionId: preservedOriginAcquisitionId,
+        originDeliveredItemId: null,
+      }
+    }
+  } else if (isOneToOne) {
+    if (knownOriginAcquisitionIds.size === 1) {
+      preservedOriginAcquisitionId = [...knownOriginAcquisitionIds][0]!
+      originTraceability = {
+        kind: 'acquisition',
+        originAcquisitionId: preservedOriginAcquisitionId,
+        originDeliveredItemId: null,
+      }
+    } else if (nullOriginCount === 1 && firstNormalizedDeliveredId.length > 0) {
+      preservedOriginAcquisitionId = null
+      originTraceability = {
+        kind: 'delivered_item_only',
+        originAcquisitionId: null,
+        originDeliveredItemId: firstNormalizedDeliveredId,
+      }
+    }
   }
 
   const receivedAgreedValues: MoneyCents[] = []
@@ -880,10 +1025,23 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
     }
 
     try {
+      if (typeof input.boot.effectiveDate !== 'string' || input.boot.effectiveDate.trim().length === 0) {
+        throw new RangeError(
+          'Quando houver volta recebida, a data efetiva de caixa é obrigatória e não é inferida da data da troca.',
+        )
+      }
       bootEffectiveDate = parseExchangeIsoDate(
         input.boot.effectiveDate,
         'data efetiva da volta',
       ).isoDate
+      if (normalizedBusinessDate !== null && bootEffectiveDate > normalizedBusinessDate) {
+        issues.push({
+          kind: 'validation',
+          reason: 'validation',
+          pendingDecisionId: null,
+          message: `A data efetiva da volta (${bootEffectiveDate}) não pode ser futura em relação à data de negócio da empresa (${normalizedBusinessDate}).`,
+        })
+      }
     } catch (error) {
       issues.push({
         kind: 'validation',
@@ -905,6 +1063,7 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
 
   if (
     issues.length > 0 ||
+    originTraceability === null ||
     deliveredAllocatedCostTotalCents === null ||
     deliveredDirectCostTotalCents === null ||
     originCostBasisTotalCents === null ||
@@ -1139,10 +1298,11 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
       originScope: 'single_origin',
       allocationMode,
       allocationConfirmedByUser,
-      isOneToOne: input.deliveredItems.length === 1 && input.receivedItems.length === 1,
+      isOneToOne,
       exchangeDate: normalizedExchangeDate,
       createsExternalAcquisition: false,
       preservedOriginAcquisitionId,
+      originTraceability,
       originShareBasisPoints: FULL_ORIGIN_SHARE_BASIS_POINTS,
       deliveredCount: input.deliveredItems.length,
       receivedCount: input.receivedItems.length,
@@ -1172,6 +1332,52 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
   }
 }
 
+/**
+ * Movimento real de recebimento de caixa de uma revenda (ou parcela/sinal reaproveitado).
+ * Exige data efetiva comprovada (ISO `YYYY-MM-DD`) e nunca imputa a data de entrega/competência.
+ */
+export interface ExchangeResaleCashReceiptInput {
+  /**
+   * Identificador opcional do lançamento real em `public.cash_entries`.
+   * Quando duas ou mais unidades recebidas forem revendidas no mesmo kit (`saleId`),
+   * repetir o mesmo `cashEntryId` deduplica o dinheiro no consolidado da linhagem.
+   */
+  readonly cashEntryId?: string | null
+  /** Identificador opcional da venda de origem (útil para auditoria de vendas de kit). */
+  readonly saleId?: string | null
+  /** Valor efetivamente recebido neste movimento (`> 0`). */
+  readonly amountCents: MoneyCents
+  /** Data efetiva comprovada de caixa (`YYYY-MM-DD`); ausente/nula é rejeitada sem imputação. */
+  readonly effectiveDate: string | null
+}
+
+export interface ExchangeResaleCashReceipt {
+  readonly cashEntryId: string | null
+  readonly saleId: string | null
+  readonly amountCents: MoneyCents
+  readonly effectiveDate: string
+  readonly effectiveYear: number
+  readonly effectiveMonth: number
+}
+
+export type ExchangeChainCashEventKind = 'exchange_boot_receipt' | 'sale_receipt'
+
+/**
+ * Evento real de caixa na reconciliação de linhagem, preservando origem temporal comprovada
+ * por movimento (sem forçar uma única data agregada para várias parcelas e sem duplicar
+ * lançamentos compartilhados de venda de kit).
+ */
+export interface ExchangeChainCashEvent {
+  readonly cashEntryId: string | null
+  readonly kind: ExchangeChainCashEventKind
+  readonly saleId: string | null
+  readonly relatedUnitLabels: readonly string[]
+  readonly amountCents: MoneyCents
+  readonly effectiveDate: string
+  readonly effectiveYear: number
+  readonly effectiveMonth: number
+}
+
 export interface ExchangeUnitResaleInput {
   readonly unitLabel: string
   readonly allocatedOriginCostCents: MoneyCents
@@ -1182,9 +1388,12 @@ export interface ExchangeUnitResaleInput {
   readonly resaleNetRevenueCents: SignedMoneyCents | null
   /** Data de entrega/saída da revenda (define o mês de competência do lucro); `null` se em estoque. */
   readonly resaleDeliveryDate: string | null
-  /** Caixa efetivamente recebido pela revenda desta peça (`0` se ainda em estoque ou a receber). */
-  readonly resaleCashCollectedCents: MoneyCents
-  readonly resaleCashEffectiveDate?: string | null
+  /**
+   * Movimentos reais de recebimento em caixa vinculados à revenda desta peça, preservando
+   * a data efetiva comprovada de cada movimento (inclusive várias parcelas em meses distintos).
+   * Omitido ou `[]` indica nenhum recebimento efetivo registrado até o momento (ex.: venda a prazo).
+   */
+  readonly resaleCashReceipts?: readonly ExchangeResaleCashReceiptInput[]
 }
 
 export interface ExchangeUnitResaleResult {
@@ -1201,8 +1410,15 @@ export interface ExchangeUnitResaleResult {
   readonly profitCompetenceMonth: number | null
   readonly profitRecognizedOnResaleCents: SignedMoneyCents | null
   readonly reconcilesWithUnitFormula: boolean
+  /**
+   * Resumo de valor dos recebimentos listados nesta unidade (sem forçar data única agregada).
+   * Quando `hasSharedKitCashReceipts === true`, não somar este campo entre linhas da mesma venda;
+   * use `ExchangeChainResaleReconciliation.totalCashCollectedCents` e `cashEvents`.
+   */
   readonly resaleCashCollectedCents: MoneyCents
-  readonly resaleCashEffectiveDate: string | null
+  /** Origem temporal comprovada de cada movimento real de caixa desta unidade. */
+  readonly resaleCashReceipts: readonly ExchangeResaleCashReceipt[]
+  readonly hasSharedKitCashReceipts: boolean
 }
 
 export interface ExchangeChainResaleReconciliation {
@@ -1220,7 +1436,15 @@ export interface ExchangeChainResaleReconciliation {
   readonly accumulatedRealizedProfitCents: AggregateMoneyCents
   /** Lucro agrupado por competência (`YYYY-MM`), refletindo cada revenda no mês da entrega. */
   readonly profitByCompetenceMonth: Readonly<Record<string, AggregateMoneyCents>>
-  /** Caixa total acumulado da cadeia (`bootReceived + sum(resaleCashCollected)`), sem duplicar volta. */
+  /**
+   * Origem temporal comprovada de cada movimento real de caixa da cadeia (volta + recebimentos
+   * de revenda deduplicados por `cashEntryId`, ordenados por `effectiveDate`), sem imputação
+   * de data de entrega nem colapso de várias parcelas em uma única data agregada.
+   */
+  readonly cashEvents: readonly ExchangeChainCashEvent[]
+  /** Caixa efetivo consolidado agrupado por mês real de recebimento (`YYYY-MM`), deduplicado por `cashEntryId`. */
+  readonly cashCollectedByEffectiveMonth: Readonly<Record<string, AggregateMoneyCents>>
+  /** Resumo de valor do caixa total acumulado da cadeia (`bootReceived + sum(deduplicated resaleCash)`), sem duplicar volta nem venda de kit. */
   readonly totalCashCollectedCents: AggregateMoneyCents
   readonly recoveredByBootCents: MoneyCents
   readonly remainingToRecoverBeforeResalesCents: MoneyCents
@@ -1231,6 +1455,17 @@ export interface ExchangeChainResaleReconciliation {
   readonly closedChainReconciles: boolean | null
 }
 
+function normalizeOptionalReferenceId(value: string | null | undefined, label: string): string | null {
+  if (value === undefined || value === null) {
+    return null
+  }
+  const trimmed = value.trim()
+  if (trimmed.length === 0) {
+    throw new RangeError(`${label} não pode ser texto em branco; omita ou informe null quando ausente.`)
+  }
+  return trimmed
+}
+
 /**
  * Reconcilia uma cadeia completa de troca (1:1 de CA-51 ou multi-unidade de CA-09) com revendas
  * parciais ou totais em meses diferentes, comprovando:
@@ -1238,21 +1473,59 @@ export interface ExchangeChainResaleReconciliation {
  *    no mês da sua revenda (`resaleDeliveryDate`).
  * 2. A volta entra uma única vez no caixa (na `bootEffectiveDate`) e uma única vez na apuração
  *    (via `carriedCostBasisCents = allocatedOriginCostCents - allocatedBootReceivedCents`).
- * 3. Recuperação de capital acompanha os recebimentos efetivos, separada da competência mensal.
+ * 3. Recuperação de capital acompanha exclusivamente os movimentos reais de caixa nas suas
+ *    datas efetivas comprovadas (inclusive várias parcelas em meses distintos), sem nunca
+ *    imputar a data de entrega e sem duplicar recebimentos compartilhados de venda de kit.
  */
 export function evaluateExchangeChainResaleReconciliation(input: {
   readonly bootEffectiveDate: string | null
+  readonly bootCashEntryId?: string | null
   readonly units: readonly ExchangeUnitResaleInput[]
 }): ExchangeChainResaleReconciliation {
   if (input.units.length < 1) {
     throw new RangeError('Informe ao menos uma unidade recebida para reconciliar a cadeia.')
   }
 
+  const normalizedBootCashEntryId = normalizeOptionalReferenceId(
+    input.bootCashEntryId,
+    'bootCashEntryId',
+  )
+
   const originCosts: MoneyCents[] = []
   const allocatedBoots: MoneyCents[] = []
   const postTradeDirects: MoneyCents[] = []
 
-  const unitResults: ExchangeUnitResaleResult[] = []
+  interface MutableChainCashEvent {
+    readonly cashEntryId: string | null
+    readonly kind: ExchangeChainCashEventKind
+    readonly saleId: string | null
+    readonly relatedUnitLabels: string[]
+    readonly amountCents: MoneyCents
+    readonly effectiveDate: string
+    readonly effectiveYear: number
+    readonly effectiveMonth: number
+  }
+
+  const draftUnitResults: Array<{
+    readonly unitLabel: string
+    readonly allocatedOriginCostCents: MoneyCents
+    readonly allocatedBootReceivedCents: MoneyCents
+    readonly carriedCostBasisCents: MoneyCents
+    readonly postTradeDirectCostCents: MoneyCents
+    readonly resaleTotalCostCents: MoneyCents
+    readonly isResold: boolean
+    readonly resaleNetRevenueCents: SignedMoneyCents | null
+    readonly resaleDeliveryDate: string | null
+    readonly profitCompetenceYear: number | null
+    readonly profitCompetenceMonth: number | null
+    readonly profitRecognizedOnResaleCents: SignedMoneyCents | null
+    readonly reconcilesWithUnitFormula: boolean
+    readonly resaleCashCollectedCents: MoneyCents
+    readonly resaleCashReceipts: readonly ExchangeResaleCashReceipt[]
+  }> = []
+
+  const resaleCashEvents: MutableChainCashEvent[] = []
+  const seenResaleEventsByCashEntryId = new Map<string, MutableChainCashEvent>()
   let resoldUnitCount = 0
   let inStockUnitCount = 0
   let accumulatedRealizedProfitCents = 0n
@@ -1273,12 +1546,11 @@ export function evaluateExchangeChainResaleReconciliation(input: {
       throw new RangeError('Custo total da unidade recebida excede a faixa segura.')
     }
     const resaleTotalCostCents = parseMoneyCents(Number(resaleTotalCostBig))
-    const resaleCash = parseMoneyCents(unit.resaleCashCollectedCents)
+    const rawReceipts = unit.resaleCashReceipts ?? []
 
     originCosts.push(originCost)
     allocatedBoots.push(boot)
     postTradeDirects.push(postDirect)
-    totalResaleCashCents += BigInt(resaleCash)
 
     const isResold = unit.resaleNetRevenueCents !== null || unit.resaleDeliveryDate !== null
     if (isResold) {
@@ -1292,15 +1564,100 @@ export function evaluateExchangeChainResaleReconciliation(input: {
         unit.resaleDeliveryDate,
         `data de entrega da revenda (${unit.unitLabel})`,
       )
-      const cashDate =
-        unit.resaleCashEffectiveDate !== undefined && unit.resaleCashEffectiveDate !== null
-          ? parseExchangeIsoDate(
-              unit.resaleCashEffectiveDate,
-              `data efetiva do recebimento (${unit.unitLabel})`,
-            ).isoDate
-          : resaleCash > 0
-            ? delivery.isoDate
-            : null
+
+      const normalizedReceipts: ExchangeResaleCashReceipt[] = []
+      const seenUnitCashEntryIds = new Set<string>()
+      let unitReceiptsTotalBig = 0n
+
+      for (let receiptIndex = 0; receiptIndex < rawReceipts.length; receiptIndex += 1) {
+        const rawReceipt = rawReceipts[receiptIndex]!
+        const amountCents = parseMoneyCents(rawReceipt.amountCents)
+        if (amountCents <= 0) {
+          throw new RangeError(
+            `Recebimento efetivo #${receiptIndex + 1} da revenda (${unit.unitLabel}) deve ter valor maior que zero.`,
+          )
+        }
+        if (typeof rawReceipt.effectiveDate !== 'string' || rawReceipt.effectiveDate.trim().length === 0) {
+          throw new RangeError(
+            `Recebimento efetivo #${receiptIndex + 1} da revenda (${unit.unitLabel}) exige data efetiva de caixa comprovada; não imputar pela data de entrega.`,
+          )
+        }
+        const parsedCashDate = parseExchangeIsoDate(
+          rawReceipt.effectiveDate,
+          `data efetiva do recebimento #${receiptIndex + 1} (${unit.unitLabel})`,
+        )
+        const cashEntryId = normalizeOptionalReferenceId(
+          rawReceipt.cashEntryId,
+          `cashEntryId do recebimento #${receiptIndex + 1} (${unit.unitLabel})`,
+        )
+        const saleId = normalizeOptionalReferenceId(
+          rawReceipt.saleId,
+          `saleId do recebimento #${receiptIndex + 1} (${unit.unitLabel})`,
+        )
+
+        if (cashEntryId !== null) {
+          if (normalizedBootCashEntryId !== null && cashEntryId === normalizedBootCashEntryId) {
+            throw new RangeError(
+              `Movimento de caixa "${cashEntryId}" não pode ser reutilizado entre volta da troca e recebimento de revenda.`,
+            )
+          }
+          if (seenUnitCashEntryIds.has(cashEntryId)) {
+            throw new RangeError(
+              `Movimento de caixa "${cashEntryId}" informado em duplicidade na mesma unidade "${unit.unitLabel}".`,
+            )
+          }
+          seenUnitCashEntryIds.add(cashEntryId)
+        }
+
+        const normalizedReceipt: ExchangeResaleCashReceipt = {
+          cashEntryId,
+          saleId,
+          amountCents,
+          effectiveDate: parsedCashDate.isoDate,
+          effectiveYear: parsedCashDate.year,
+          effectiveMonth: parsedCashDate.month,
+        }
+        normalizedReceipts.push(normalizedReceipt)
+        unitReceiptsTotalBig += BigInt(amountCents)
+
+        if (cashEntryId !== null && seenResaleEventsByCashEntryId.has(cashEntryId)) {
+          const existing = seenResaleEventsByCashEntryId.get(cashEntryId)!
+          if (
+            existing.amountCents !== amountCents ||
+            existing.effectiveDate !== parsedCashDate.isoDate ||
+            existing.saleId !== saleId
+          ) {
+            throw new RangeError(
+              `Movimento de caixa compartilhado "${cashEntryId}" possui dados conflitantes entre unidades da cadeia.`,
+            )
+          }
+          if (!existing.relatedUnitLabels.includes(unit.unitLabel)) {
+            existing.relatedUnitLabels.push(unit.unitLabel)
+          }
+        } else {
+          const event: MutableChainCashEvent = {
+            cashEntryId,
+            kind: 'sale_receipt',
+            saleId,
+            relatedUnitLabels: [unit.unitLabel],
+            amountCents,
+            effectiveDate: parsedCashDate.isoDate,
+            effectiveYear: parsedCashDate.year,
+            effectiveMonth: parsedCashDate.month,
+          }
+          resaleCashEvents.push(event)
+          if (cashEntryId !== null) {
+            seenResaleEventsByCashEntryId.set(cashEntryId, event)
+          }
+          totalResaleCashCents += BigInt(amountCents)
+        }
+      }
+
+      if (unitReceiptsTotalBig > BigInt(MAX_SAFE_CENTS)) {
+        throw new RangeError(
+          `Soma de recebimentos efetivos da unidade "${unit.unitLabel}" excede a faixa segura.`,
+        )
+      }
 
       const profitViaCarried = BigInt(netRev) - resaleTotalCostBig
       const profitViaUnit = BigInt(netRev) + BigInt(boot) - BigInt(originCost) - BigInt(postDirect)
@@ -1316,7 +1673,7 @@ export function evaluateExchangeChainResaleReconciliation(input: {
       totalResaleNetRevenueCents += BigInt(netRev)
       resoldUnitCount += 1
 
-      unitResults.push({
+      draftUnitResults.push({
         unitLabel: unit.unitLabel,
         allocatedOriginCostCents: originCost,
         allocatedBootReceivedCents: boot,
@@ -1330,17 +1687,17 @@ export function evaluateExchangeChainResaleReconciliation(input: {
         profitCompetenceMonth: delivery.month,
         profitRecognizedOnResaleCents: profitCents,
         reconcilesWithUnitFormula: profitViaCarried === profitViaUnit,
-        resaleCashCollectedCents: resaleCash,
-        resaleCashEffectiveDate: cashDate,
+        resaleCashCollectedCents: parseMoneyCents(Number(unitReceiptsTotalBig)),
+        resaleCashReceipts: normalizedReceipts,
       })
     } else {
-      if (resaleCash > 0) {
+      if (rawReceipts.length > 0) {
         throw new RangeError(
           `Unidade "${unit.unitLabel}" ainda em estoque não pode registrar recebimento de revenda.`,
         )
       }
       inStockUnitCount += 1
-      unitResults.push({
+      draftUnitResults.push({
         unitLabel: unit.unitLabel,
         allocatedOriginCostCents: originCost,
         allocatedBootReceivedCents: boot,
@@ -1355,7 +1712,7 @@ export function evaluateExchangeChainResaleReconciliation(input: {
         profitRecognizedOnResaleCents: null,
         reconcilesWithUnitFormula: true,
         resaleCashCollectedCents: parseMoneyCents(0),
-        resaleCashEffectiveDate: null,
+        resaleCashReceipts: [],
       })
     }
   }
@@ -1371,17 +1728,75 @@ export function evaluateExchangeChainResaleReconciliation(input: {
     'Base de capital total da cadeia',
   )
 
-  let normalizedBootDate: string | null = null
+  let normalizedBootDate: ReturnType<typeof parseExchangeIsoDate> | null = null
   if (bootReceivedTotalCents > 0) {
     if (!input.bootEffectiveDate) {
       throw new RangeError('Volta recebida maior que zero exige data efetiva de caixa.')
     }
-    normalizedBootDate = parseExchangeIsoDate(
-      input.bootEffectiveDate,
-      'data efetiva da volta',
-    ).isoDate
+    normalizedBootDate = parseExchangeIsoDate(input.bootEffectiveDate, 'data efetiva da volta')
   } else if (input.bootEffectiveDate !== null) {
     throw new RangeError('Troca sem volta não deve informar data efetiva da volta.')
+  }
+
+  const unitResults: ExchangeUnitResaleResult[] = draftUnitResults.map((unit) => {
+    const hasSharedKitCashReceipts = unit.resaleCashReceipts.some((receipt) => {
+      if (receipt.cashEntryId === null) {
+        return false
+      }
+      const event = seenResaleEventsByCashEntryId.get(receipt.cashEntryId)
+      return event !== undefined && event.relatedUnitLabels.length > 1
+    })
+    return {
+      ...unit,
+      hasSharedKitCashReceipts,
+    }
+  })
+
+  const allCashEvents: ExchangeChainCashEvent[] = []
+  if (bootReceivedTotalCents > 0 && normalizedBootDate !== null) {
+    const bootRelatedUnits = unitResults
+      .filter((unit) => unit.allocatedBootReceivedCents > 0)
+      .map((unit) => unit.unitLabel)
+    allCashEvents.push({
+      cashEntryId: normalizedBootCashEntryId,
+      kind: 'exchange_boot_receipt',
+      saleId: null,
+      relatedUnitLabels:
+        bootRelatedUnits.length > 0 ? bootRelatedUnits : unitResults.map((unit) => unit.unitLabel),
+      amountCents: bootReceivedTotalCents,
+      effectiveDate: normalizedBootDate.isoDate,
+      effectiveYear: normalizedBootDate.year,
+      effectiveMonth: normalizedBootDate.month,
+    })
+  }
+  for (const resaleEvent of resaleCashEvents) {
+    allCashEvents.push({
+      cashEntryId: resaleEvent.cashEntryId,
+      kind: resaleEvent.kind,
+      saleId: resaleEvent.saleId,
+      relatedUnitLabels: [...resaleEvent.relatedUnitLabels],
+      amountCents: resaleEvent.amountCents,
+      effectiveDate: resaleEvent.effectiveDate,
+      effectiveYear: resaleEvent.effectiveYear,
+      effectiveMonth: resaleEvent.effectiveMonth,
+    })
+  }
+
+  allCashEvents.sort((a, b) => {
+    if (a.effectiveDate !== b.effectiveDate) {
+      return a.effectiveDate < b.effectiveDate ? -1 : 1
+    }
+    if (a.kind !== b.kind) {
+      return a.kind === 'exchange_boot_receipt' ? -1 : 1
+    }
+    return (a.cashEntryId ?? '').localeCompare(b.cashEntryId ?? '')
+  })
+
+  const cashCollectedByEffectiveMonth: Record<string, AggregateMoneyCents> = {}
+  for (const event of allCashEvents) {
+    const monthKey = `${event.effectiveYear}-${String(event.effectiveMonth).padStart(2, '0')}`
+    cashCollectedByEffectiveMonth[monthKey] =
+      (cashCollectedByEffectiveMonth[monthKey] ?? 0n) + BigInt(event.amountCents)
   }
 
   const totalCashCollectedCents = BigInt(bootReceivedTotalCents) + totalResaleCashCents
@@ -1406,7 +1821,7 @@ export function evaluateExchangeChainResaleReconciliation(input: {
     units: unitResults,
     originCostBasisTotalCents,
     bootReceivedTotalCents,
-    bootEffectiveDate: normalizedBootDate,
+    bootEffectiveDate: normalizedBootDate ? normalizedBootDate.isoDate : null,
     postTradeDirectCostTotalCents,
     totalCapitalBasisCents,
     profitRecognizedOnExchangeCents: parseMoneyCents(0, { allowNegative: true }),
@@ -1415,6 +1830,8 @@ export function evaluateExchangeChainResaleReconciliation(input: {
     isChainClosed,
     accumulatedRealizedProfitCents,
     profitByCompetenceMonth,
+    cashEvents: allCashEvents,
+    cashCollectedByEffectiveMonth,
     totalCashCollectedCents,
     recoveredByBootCents: bootReceivedTotalCents,
     remainingToRecoverBeforeResalesCents: parseMoneyCents(Number(remainingBeforeResalesBig)),

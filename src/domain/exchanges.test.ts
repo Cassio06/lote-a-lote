@@ -56,6 +56,11 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
     expect(breakdown.originScope).toBe('single_origin')
     expect(breakdown.createsExternalAcquisition).toBe(false)
     expect(breakdown.preservedOriginAcquisitionId).toBe('acq-1')
+    expect(breakdown.originTraceability).toEqual({
+      kind: 'acquisition',
+      originAcquisitionId: 'acq-1',
+      originDeliveredItemId: null,
+    })
     expect(breakdown.originShareBasisPoints).toBe(FULL_ORIGIN_SHARE_BASIS_POINTS)
 
     // Separação explícita entre custo de origem, valor atribuído, caixa e recuperação
@@ -90,6 +95,7 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
     // Revenda da peça recebida em outro mês por R$ 900 à vista, sem despesas adicionais
     const resale = evaluateExchangeChainResaleReconciliation({
       bootEffectiveDate: breakdown.bootEffectiveDate,
+      bootCashEntryId: 'ce-boot-ca51',
       units: [
         {
           unitLabel: 'GPU B',
@@ -97,8 +103,14 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
           allocatedBootReceivedCents: receivedAlloc.allocatedBootReceivedCents,
           resaleNetRevenueCents: signedCents(90000),
           resaleDeliveryDate: '2026-11-15',
-          resaleCashCollectedCents: cents(90000),
-          resaleCashEffectiveDate: '2026-11-15',
+          resaleCashReceipts: [
+            {
+              cashEntryId: 'ce-sale-ca51',
+              saleId: 'sale-ca51',
+              amountCents: cents(90000),
+              effectiveDate: '2026-11-15',
+            },
+          ],
         },
       ],
     })
@@ -112,6 +124,11 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
     expect(resale.surplusCashAboveCapitalCents).toBe(20000n)
     expect(resale.accumulatedRealizedProfitCents).toBe(20000n)
     expect(resale.profitByCompetenceMonth).toEqual({ '2026-11': 20000n })
+    expect(resale.cashCollectedByEffectiveMonth).toEqual({
+      '2026-10': 30000n,
+      '2026-11': 90000n,
+    })
+    expect(resale.cashEvents).toHaveLength(2)
     expect(resale.closedChainReconciles).toBe(true)
     expect(resale.units[0]).toMatchObject({
       carriedCostBasisCents: cents(70000),
@@ -119,7 +136,19 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
       profitCompetenceMonth: 11,
       profitRecognizedOnResaleCents: signedCents(20000),
       reconcilesWithUnitFormula: true,
+      resaleCashCollectedCents: cents(90000),
+      hasSharedKitCashReceipts: false,
     })
+    expect(resale.units[0]!.resaleCashReceipts).toEqual([
+      {
+        cashEntryId: 'ce-sale-ca51',
+        saleId: 'sale-ca51',
+        amountCents: cents(90000),
+        effectiveDate: '2026-11-15',
+        effectiveYear: 2026,
+        effectiveMonth: 11,
+      },
+    ])
   })
 
   it('cobre troca 1:1 sem volta (troca pura) com custo direto pré-venda e revenda posterior com lucro ou prejuízo', () => {
@@ -169,15 +198,22 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
           postTradeDirectCostCents: cents(4000),
           resaleNetRevenueCents: signedCents(125000),
           resaleDeliveryDate: '2026-12-01',
-          resaleCashCollectedCents: cents(125000),
+          resaleCashReceipts: [
+            {
+              cashEntryId: 'ce-pure-profit',
+              amountCents: cents(125000),
+              effectiveDate: '2026-12-01',
+            },
+          ],
         },
       ],
     })
     expect(resaleProfit.accumulatedRealizedProfitCents).toBe(21000n)
     expect(resaleProfit.totalCashCollectedCents).toBe(125000n)
+    expect(resaleProfit.cashCollectedByEffectiveMonth).toEqual({ '2026-12': 125000n })
     expect(resaleProfit.closedChainReconciles).toBe(true)
 
-    // Revenda com prejuízo e venda a prazo (recebimento parcial)
+    // Revenda com prejuízo e venda a prazo (recebimento parcial em data distinta da entrega)
     const resaleLoss = evaluateExchangeChainResaleReconciliation({
       bootEffectiveDate: null,
       units: [
@@ -187,8 +223,13 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
           allocatedBootReceivedCents: cents(0),
           resaleNetRevenueCents: signedCents(85000),
           resaleDeliveryDate: '2026-12-01',
-          resaleCashCollectedCents: cents(40000),
-          resaleCashEffectiveDate: '2026-12-20',
+          resaleCashReceipts: [
+            {
+              cashEntryId: 'ce-pure-loss-1',
+              amountCents: cents(40000),
+              effectiveDate: '2026-12-20',
+            },
+          ],
         },
       ],
     })
@@ -254,7 +295,13 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
             hop2.breakdown.receivedAllocations[0]!.allocatedBootReceivedCents,
           resaleNetRevenueCents: signedCents(90000),
           resaleDeliveryDate: '2026-11-20',
-          resaleCashCollectedCents: cents(90000),
+          resaleCashReceipts: [
+            {
+              cashEntryId: 'ce-chain-c',
+              amountCents: cents(90000),
+              effectiveDate: '2026-11-20',
+            },
+          ],
         },
       ],
     })
@@ -331,7 +378,13 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
           allocatedBootReceivedCents: gpuB!.allocatedBootReceivedCents,
           resaleNetRevenueCents: signedCents(170000),
           resaleDeliveryDate: '2026-10-22',
-          resaleCashCollectedCents: cents(170000),
+          resaleCashReceipts: [
+            {
+              cashEntryId: 'ce-ca09-gpu',
+              amountCents: cents(170000),
+              effectiveDate: '2026-10-22',
+            },
+          ],
         },
         {
           unitLabel: 'Fonte B',
@@ -339,7 +392,7 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
           allocatedBootReceivedCents: fonteB!.allocatedBootReceivedCents,
           resaleNetRevenueCents: null,
           resaleDeliveryDate: null,
-          resaleCashCollectedCents: cents(0),
+          resaleCashReceipts: [],
         },
       ],
     })
@@ -361,7 +414,13 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
           allocatedBootReceivedCents: gpuB!.allocatedBootReceivedCents,
           resaleNetRevenueCents: signedCents(170000),
           resaleDeliveryDate: '2026-10-22',
-          resaleCashCollectedCents: cents(170000),
+          resaleCashReceipts: [
+            {
+              cashEntryId: 'ce-ca09-gpu',
+              amountCents: cents(170000),
+              effectiveDate: '2026-10-22',
+            },
+          ],
         },
         {
           unitLabel: 'Fonte B',
@@ -369,7 +428,13 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
           allocatedBootReceivedCents: fonteB!.allocatedBootReceivedCents,
           resaleNetRevenueCents: signedCents(22500),
           resaleDeliveryDate: '2026-11-08',
-          resaleCashCollectedCents: cents(22500),
+          resaleCashReceipts: [
+            {
+              cashEntryId: 'ce-ca09-fonte',
+              amountCents: cents(22500),
+              effectiveDate: '2026-11-08',
+            },
+          ],
         },
       ],
     })
@@ -380,6 +445,10 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
     expect(closedResale.profitByCompetenceMonth).toEqual({
       '2026-10': 85556n, // R$ 855,56
       '2026-11': 11944n, // R$ 119,44
+    })
+    expect(closedResale.cashCollectedByEffectiveMonth).toEqual({
+      '2026-10': 225000n, // R$ 550 + R$ 1.700
+      '2026-11': 22500n, // R$ 225
     })
     expect(closedResale.closedChainReconciles).toBe(true)
   })
@@ -455,7 +524,13 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
           allocatedBootReceivedCents: gpuB!.allocatedBootReceivedCents,
           resaleNetRevenueCents: signedCents(170000),
           resaleDeliveryDate: '2026-10-22',
-          resaleCashCollectedCents: cents(170000),
+          resaleCashReceipts: [
+            {
+              cashEntryId: 'ce-manual-gpu',
+              amountCents: cents(170000),
+              effectiveDate: '2026-10-22',
+            },
+          ],
         },
         {
           unitLabel: 'Fonte B',
@@ -463,7 +538,13 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
           allocatedBootReceivedCents: fonteB!.allocatedBootReceivedCents,
           resaleNetRevenueCents: signedCents(22500),
           resaleDeliveryDate: '2026-11-08',
-          resaleCashCollectedCents: cents(22500),
+          resaleCashReceipts: [
+            {
+              cashEntryId: 'ce-manual-fonte',
+              amountCents: cents(22500),
+              effectiveDate: '2026-11-08',
+            },
+          ],
         },
       ],
     })
@@ -823,5 +904,522 @@ describe('NEG-03 · Domínio de trocas rastreáveis (CA-09, CA-51, D-07 parcial 
       },
     }
     expect(sampleConfirm.allocationConfirmedByUser).toBe(true)
+  })
+
+  it('P1.1 · rejeita recebimento efetivo sem data de caixa (sem imputar data de entrega) e aceita revenda a prazo sem recebimento', () => {
+    // Data de caixa ausente (null) com valor > 0 deve falhar explicitamente, jamais imputando resaleDeliveryDate
+    expect(() =>
+      evaluateExchangeChainResaleReconciliation({
+        bootEffectiveDate: '2026-10-10',
+        units: [
+          {
+            unitLabel: 'GPU B',
+            allocatedOriginCostCents: cents(100000),
+            allocatedBootReceivedCents: cents(30000),
+            resaleNetRevenueCents: signedCents(90000),
+            resaleDeliveryDate: '2026-11-15',
+            resaleCashReceipts: [
+              {
+                cashEntryId: 'ce-missing-date',
+                amountCents: cents(90000),
+                effectiveDate: null,
+              },
+            ],
+          },
+        ],
+      }),
+    ).toThrow(/data efetiva de caixa comprovada/i)
+
+    // Data de caixa em branco também é rejeitada sem imputação
+    expect(() =>
+      evaluateExchangeChainResaleReconciliation({
+        bootEffectiveDate: null,
+        units: [
+          {
+            unitLabel: 'GPU B',
+            allocatedOriginCostCents: cents(100000),
+            allocatedBootReceivedCents: cents(0),
+            resaleNetRevenueCents: signedCents(110000),
+            resaleDeliveryDate: '2026-11-15',
+            resaleCashReceipts: [
+              {
+                amountCents: cents(50000),
+                effectiveDate: '   ',
+              },
+            ],
+          },
+        ],
+      }),
+    ).toThrow(/data efetiva de caixa comprovada/i)
+
+    // Revenda a prazo (sem recebimento efetivo ainda): lucro na competência da entrega, zero caixa e nenhum evento inventado
+    const creditSaleNoReceipts = evaluateExchangeChainResaleReconciliation({
+      bootEffectiveDate: '2026-10-10',
+      bootCashEntryId: 'ce-boot-only',
+      units: [
+        {
+          unitLabel: 'GPU B',
+          allocatedOriginCostCents: cents(100000),
+          allocatedBootReceivedCents: cents(30000),
+          resaleNetRevenueCents: signedCents(90000),
+          resaleDeliveryDate: '2026-11-15',
+          resaleCashReceipts: [],
+        },
+      ],
+    })
+    expect(creditSaleNoReceipts.profitByCompetenceMonth).toEqual({ '2026-11': 20000n })
+    expect(creditSaleNoReceipts.totalCashCollectedCents).toBe(30000n)
+    expect(creditSaleNoReceipts.cashCollectedByEffectiveMonth).toEqual({ '2026-10': 30000n })
+    expect(creditSaleNoReceipts.cashEvents).toHaveLength(1)
+    expect(creditSaleNoReceipts.cashEvents[0]).toMatchObject({
+      kind: 'exchange_boot_receipt',
+      effectiveDate: '2026-10-10',
+      amountCents: cents(30000),
+    })
+    expect(creditSaleNoReceipts.units[0]!.resaleCashCollectedCents).toBe(cents(0))
+    expect(creditSaleNoReceipts.units[0]!.resaleCashReceipts).toEqual([])
+  })
+
+  it('P1.1 · preserva múltiplas parcelas em meses distintos sem forçar data única agregada e separa competência do lucro de caixa efetivo', () => {
+    // Troca em 2026-10 (volta R$ 300 em 2026-10-10); revenda entregue em 2026-10-28 por R$ 900,
+    // recebida em duas parcelas reais em meses distintos (R$ 500 em 2026-11-05 e R$ 400 em 2026-12-10)
+    const multiInstallment = evaluateExchangeChainResaleReconciliation({
+      bootEffectiveDate: '2026-10-10',
+      bootCashEntryId: 'ce-boot-1',
+      units: [
+        {
+          unitLabel: 'GPU B',
+          allocatedOriginCostCents: cents(100000),
+          allocatedBootReceivedCents: cents(30000),
+          resaleNetRevenueCents: signedCents(90000),
+          resaleDeliveryDate: '2026-10-28',
+          resaleCashReceipts: [
+            {
+              cashEntryId: 'ce-parcela-1',
+              saleId: 'sale-parcelada-1',
+              amountCents: cents(50000),
+              effectiveDate: '2026-11-05',
+            },
+            {
+              cashEntryId: 'ce-parcela-2',
+              saleId: 'sale-parcelada-1',
+              amountCents: cents(40000),
+              effectiveDate: '2026-12-10',
+            },
+          ],
+        },
+      ],
+    })
+
+    // Competência do lucro pertence exclusivamente ao mês da entrega (2026-10)
+    expect(multiInstallment.profitByCompetenceMonth).toEqual({ '2026-10': 20000n })
+    // Caixa efetivo preserva os três movimentos nos seus meses reais (2026-10, 2026-11 e 2026-12)
+    expect(multiInstallment.cashCollectedByEffectiveMonth).toEqual({
+      '2026-10': 30000n,
+      '2026-11': 50000n,
+      '2026-12': 40000n,
+    })
+    expect(multiInstallment.totalCashCollectedCents).toBe(120000n)
+    expect(multiInstallment.units[0]!.resaleCashCollectedCents).toBe(cents(90000))
+    expect(multiInstallment.units[0]!.resaleCashReceipts.map((r) => r.effectiveDate)).toEqual([
+      '2026-11-05',
+      '2026-12-10',
+    ])
+    expect(multiInstallment.cashEvents.map((e) => ({ kind: e.kind, date: e.effectiveDate, amount: e.amountCents }))).toEqual([
+      { kind: 'exchange_boot_receipt', date: '2026-10-10', amount: cents(30000) },
+      { kind: 'sale_receipt', date: '2026-11-05', amount: cents(50000) },
+      { kind: 'sale_receipt', date: '2026-12-10', amount: cents(40000) },
+    ])
+    expect(multiInstallment.closedChainReconciles).toBe(true)
+  })
+
+  it('P1.1 · deduplica movimentos compartilhados de venda em kit por cashEntryId sem dobrar caixa da linhagem', () => {
+    // GPU B e Fonte B (da troca CA-09) revendidas juntas no mesmo kit (sale-kit-1),
+    // pago em duas parcelas (R$ 1.000 em 2026-11-10 e R$ 925 em 2026-12-10)
+    const kitReceipts = [
+      {
+        cashEntryId: 'ce-kit-p1',
+        saleId: 'sale-kit-1',
+        amountCents: cents(100000),
+        effectiveDate: '2026-11-10',
+      },
+      {
+        cashEntryId: 'ce-kit-p2',
+        saleId: 'sale-kit-1',
+        amountCents: cents(92500),
+        effectiveDate: '2026-12-10',
+      },
+    ] as const
+
+    const kitReconciliation = evaluateExchangeChainResaleReconciliation({
+      bootEffectiveDate: '2026-10-10',
+      bootCashEntryId: 'ce-boot-kit',
+      units: [
+        {
+          unitLabel: 'GPU B',
+          allocatedOriginCostCents: cents(133333),
+          allocatedBootReceivedCents: cents(48889),
+          resaleNetRevenueCents: signedCents(170000),
+          resaleDeliveryDate: '2026-11-10',
+          resaleCashReceipts: kitReceipts,
+        },
+        {
+          unitLabel: 'Fonte B',
+          allocatedOriginCostCents: cents(16667),
+          allocatedBootReceivedCents: cents(6111),
+          resaleNetRevenueCents: signedCents(22500),
+          resaleDeliveryDate: '2026-11-10',
+          resaleCashReceipts: kitReceipts,
+        },
+      ],
+    })
+
+    // Caixa consolidado conta volta (550) + parcela 1 (1.000) + parcela 2 (925) = R$ 2.475,00 (nunca R$ 4.400,00)
+    expect(kitReconciliation.totalCashCollectedCents).toBe(247500n)
+    expect(kitReconciliation.cashCollectedByEffectiveMonth).toEqual({
+      '2026-10': 55000n,
+      '2026-11': 100000n,
+      '2026-12': 92500n,
+    })
+    expect(kitReconciliation.cashEvents).toHaveLength(3)
+    expect(kitReconciliation.cashEvents[1]!.relatedUnitLabels).toEqual(['GPU B', 'Fonte B'])
+    expect(kitReconciliation.cashEvents[2]!.relatedUnitLabels).toEqual(['GPU B', 'Fonte B'])
+    expect(kitReconciliation.units[0]!.hasSharedKitCashReceipts).toBe(true)
+    expect(kitReconciliation.units[1]!.hasSharedKitCashReceipts).toBe(true)
+    expect(kitReconciliation.accumulatedRealizedProfitCents).toBe(97500n)
+    expect(kitReconciliation.closedChainReconciles).toBe(true)
+
+    // Divergência de valor/data para o mesmo cashEntryId compartilhado é rejeitada
+    expect(() =>
+      evaluateExchangeChainResaleReconciliation({
+        bootEffectiveDate: null,
+        units: [
+          {
+            unitLabel: 'GPU B',
+            allocatedOriginCostCents: cents(50000),
+            allocatedBootReceivedCents: cents(0),
+            resaleNetRevenueCents: signedCents(60000),
+            resaleDeliveryDate: '2026-11-10',
+            resaleCashReceipts: [
+              { cashEntryId: 'ce-dup', saleId: 'sale-kit', amountCents: cents(80000), effectiveDate: '2026-11-10' },
+            ],
+          },
+          {
+            unitLabel: 'Fonte B',
+            allocatedOriginCostCents: cents(10000),
+            allocatedBootReceivedCents: cents(0),
+            resaleNetRevenueCents: signedCents(20000),
+            resaleDeliveryDate: '2026-11-10',
+            resaleCashReceipts: [
+              { cashEntryId: 'ce-dup', saleId: 'sale-kit', amountCents: cents(79999), effectiveDate: '2026-11-10' },
+            ],
+          },
+        ],
+      }),
+    ).toThrow(/dados conflitantes/i)
+  })
+
+  it('P1.2 · exige origem de aquisição conhecida e idêntica em troca múltipla (rejeita dois nulos) e preserva 1:1 com custo conhecido rastreável à unidade entregue', () => {
+    // 1. Troca 2:1 com dois originAcquisitionId = null NÃO pode tratá-los como um único lote
+    const twoNullOrigins = evaluateExchangeBreakdown({
+      exchangeDate: '2026-10-10',
+      deliveredItems: [
+        {
+          itemId: 'legacy-1',
+          operationalStatus: 'available',
+          originAcquisitionId: null,
+          allocatedCostCents: cents(50000),
+          directCostCents: cents(0),
+          agreedValueCents: cents(60000),
+        },
+        {
+          itemId: 'legacy-2',
+          operationalStatus: 'available',
+          originAcquisitionId: null,
+          allocatedCostCents: cents(40000),
+          directCostCents: cents(0),
+          agreedValueCents: cents(50000),
+        },
+      ],
+      receivedItems: [{ agreedValueCents: cents(110000) }],
+      boot: { kind: 'none' },
+    })
+    expect(twoNullOrigins.ok).toBe(false)
+    if (!twoNullOrigins.ok) {
+      expect(
+        twoNullOrigins.issues.some(
+          (i) =>
+            i.reason === 'unknown_origin_acquisition_for_multi_exchange_pending_d07' &&
+            i.pendingDecisionId === 'D-07',
+        ),
+      ).toBe(true)
+    }
+
+    // 2. Troca 2:1 misturando origem conhecida e nula também é bloqueada
+    const mixedKnownAndNull = evaluateExchangeBreakdown({
+      exchangeDate: '2026-10-10',
+      deliveredItems: [
+        {
+          itemId: 'acq-item-1',
+          operationalStatus: 'available',
+          originAcquisitionId: 'acq-1',
+          allocatedCostCents: cents(50000),
+          directCostCents: cents(0),
+          agreedValueCents: cents(60000),
+        },
+        {
+          itemId: 'legacy-item-2',
+          operationalStatus: 'available',
+          originAcquisitionId: null,
+          allocatedCostCents: cents(40000),
+          directCostCents: cents(0),
+          agreedValueCents: cents(50000),
+        },
+      ],
+      receivedItems: [{ agreedValueCents: cents(110000) }],
+      boot: { kind: 'none' },
+    })
+    expect(mixedKnownAndNull.ok).toBe(false)
+    if (!mixedKnownAndNull.ok) {
+      expect(
+        mixedKnownAndNull.issues.some(
+          (i) => i.reason === 'unknown_origin_acquisition_for_multi_exchange_pending_d07',
+        ),
+      ).toBe(true)
+    }
+
+    // 3. Troca 1:2 com unidade entregue de origem nula (troca múltipla) também é bloqueada
+    const oneToTwoNullOrigin = evaluateExchangeBreakdown({
+      exchangeDate: '2026-10-10',
+      deliveredItems: [
+        {
+          itemId: 'legacy-only',
+          operationalStatus: 'available',
+          originAcquisitionId: null,
+          allocatedCostCents: cents(100000),
+          directCostCents: cents(0),
+          agreedValueCents: cents(120000),
+        },
+      ],
+      receivedItems: [{ agreedValueCents: cents(80000) }, { agreedValueCents: cents(40000) }],
+      boot: { kind: 'none' },
+    })
+    expect(oneToTwoNullOrigin.ok).toBe(false)
+    if (!oneToTwoNullOrigin.ok) {
+      expect(
+        oneToTwoNullOrigin.issues.some(
+          (i) => i.reason === 'unknown_origin_acquisition_for_multi_exchange_pending_d07',
+        ),
+      ).toBe(true)
+    }
+
+    // 4. Troca múltipla (2:1) com origem de aquisição conhecida e comum passa com rastreabilidade à aquisição
+    const commonKnownOrigin = evaluateExchangeBreakdown({
+      exchangeDate: '2026-10-10',
+      deliveredItems: [
+        {
+          itemId: 'pc-part-1',
+          operationalStatus: 'available',
+          originAcquisitionId: 'acq-common-1',
+          allocatedCostCents: cents(70000),
+          directCostCents: cents(0),
+          agreedValueCents: cents(80000),
+        },
+        {
+          itemId: 'pc-part-2',
+          operationalStatus: 'available',
+          originAcquisitionId: 'acq-common-1',
+          allocatedCostCents: cents(30000),
+          directCostCents: cents(0),
+          agreedValueCents: cents(40000),
+        },
+      ],
+      receivedItems: [{ agreedValueCents: cents(120000) }],
+      boot: { kind: 'none' },
+    })
+    expect(commonKnownOrigin.ok).toBe(true)
+    if (commonKnownOrigin.ok) {
+      expect(commonKnownOrigin.breakdown.preservedOriginAcquisitionId).toBe('acq-common-1')
+      expect(commonKnownOrigin.breakdown.originTraceability).toEqual({
+        kind: 'acquisition',
+        originAcquisitionId: 'acq-common-1',
+        originDeliveredItemId: null,
+      })
+    }
+
+    // 5. Troca 1:1 com originAcquisitionId = null e custo conhecido é preservada sem inventar aquisição
+    const oneToOneNullOrigin = evaluateExchangeBreakdown({
+      exchangeDate: '2026-10-10',
+      allocationConfirmedByUser: true,
+      deliveredItems: [
+        {
+          itemId: 'gpu-legacy-1',
+          operationalStatus: 'available',
+          originAcquisitionId: null,
+          allocatedCostCents: cents(80000),
+          directCostCents: cents(5000),
+          agreedValueCents: cents(95000),
+        },
+      ],
+      receivedItems: [{ agreedValueCents: cents(75000) }],
+      boot: {
+        kind: 'received_now',
+        amountCents: cents(20000),
+        effectiveDate: '2026-10-10',
+      },
+    })
+    expect(oneToOneNullOrigin.ok).toBe(true)
+    if (oneToOneNullOrigin.ok) {
+      expect(oneToOneNullOrigin.breakdown.isOneToOne).toBe(true)
+      expect(oneToOneNullOrigin.breakdown.preservedOriginAcquisitionId).toBeNull()
+      expect(oneToOneNullOrigin.breakdown.originTraceability).toEqual({
+        kind: 'delivered_item_only',
+        originAcquisitionId: null,
+        originDeliveredItemId: 'gpu-legacy-1',
+      })
+      expect(oneToOneNullOrigin.breakdown.carriedCostBasisTotalCents).toBe(cents(65000))
+    }
+
+    // 6. Troca 1:1 com originAcquisitionId = null E custo nulo continua bloqueada
+    const oneToOneNullOriginUnknownCost = evaluateExchangeBreakdown({
+      exchangeDate: '2026-10-10',
+      deliveredItems: [
+        {
+          itemId: 'gpu-legacy-unknown-cost',
+          operationalStatus: 'available',
+          originAcquisitionId: null,
+          allocatedCostCents: null,
+          directCostCents: cents(0),
+          agreedValueCents: cents(95000),
+        },
+      ],
+      receivedItems: [{ agreedValueCents: cents(95000) }],
+      boot: { kind: 'none' },
+    })
+    expect(oneToOneNullOriginUnknownCost.ok).toBe(false)
+    if (!oneToOneNullOriginUnknownCost.ok) {
+      expect(
+        oneToOneNullOriginUnknownCost.issues.some(
+          (i) => i.reason === 'unknown_origin_cost_pending_decision',
+        ),
+      ).toBe(true)
+    }
+  })
+
+  it('valida data futura pelo businessDate, bloqueia saída anterior à entrada conhecida sem pressupor entrada ausente e mantém data da volta independente', () => {
+    // 1. Data da troca futura em relação ao businessDate da empresa é rejeitada
+    const futureExchange = evaluateExchangeBreakdown({
+      exchangeDate: '2026-10-12',
+      businessDate: '2026-10-11',
+      deliveredItems: [
+        {
+          itemId: 'gpu-1',
+          operationalStatus: 'available',
+          originAcquisitionId: 'acq-1',
+          entryDate: '2026-10-01',
+          allocatedCostCents: cents(100000),
+          directCostCents: cents(0),
+          agreedValueCents: cents(100000),
+        },
+      ],
+      receivedItems: [{ agreedValueCents: cents(100000) }],
+      boot: { kind: 'none' },
+    })
+    expect(futureExchange.ok).toBe(false)
+    if (!futureExchange.ok) {
+      expect(futureExchange.issues.some((i) => /futura/i.test(i.message))).toBe(true)
+    }
+
+    // 2. Data efetiva da volta futura em relação ao businessDate é rejeitada
+    const futureBoot = evaluateExchangeBreakdown({
+      exchangeDate: '2026-10-10',
+      businessDate: '2026-10-11',
+      deliveredItems: [
+        {
+          itemId: 'gpu-1',
+          operationalStatus: 'available',
+          originAcquisitionId: 'acq-1',
+          entryDate: '2026-10-01',
+          allocatedCostCents: cents(100000),
+          directCostCents: cents(0),
+          agreedValueCents: cents(100000),
+        },
+      ],
+      receivedItems: [{ agreedValueCents: cents(70000) }],
+      boot: { kind: 'received_now', amountCents: cents(30000), effectiveDate: '2026-10-12' },
+    })
+    expect(futureBoot.ok).toBe(false)
+    if (!futureBoot.ok) {
+      expect(futureBoot.issues.some((i) => /volta.*futura/i.test(i.message))).toBe(true)
+    }
+
+    // 3. Saída anterior à data de entrada conhecida é rejeitada
+    const exitBeforeEntry = evaluateExchangeBreakdown({
+      exchangeDate: '2026-10-05',
+      businessDate: '2026-10-11',
+      deliveredItems: [
+        {
+          itemId: 'gpu-1',
+          operationalStatus: 'available',
+          originAcquisitionId: 'acq-1',
+          entryDate: '2026-10-08',
+          allocatedCostCents: cents(100000),
+          directCostCents: cents(0),
+          agreedValueCents: cents(100000),
+        },
+      ],
+      receivedItems: [{ agreedValueCents: cents(100000) }],
+      boot: { kind: 'none' },
+    })
+    expect(exitBeforeEntry.ok).toBe(false)
+    if (!exitBeforeEntry.ok) {
+      expect(exitBeforeEntry.issues.some((i) => /anterior à data de entrada conhecida/i.test(i.message))).toBe(true)
+    }
+
+    // 4. Entrada ausente (null) não é pressuposta; data efetiva da volta independente (anterior ou posterior à troca até businessDate) é aceita
+    const independentBootAndNullEntry = evaluateExchangeBreakdown({
+      exchangeDate: '2026-10-09',
+      businessDate: '2026-10-11',
+      deliveredItems: [
+        {
+          itemId: 'gpu-null-entry',
+          operationalStatus: 'available',
+          originAcquisitionId: 'acq-1',
+          entryDate: null,
+          allocatedCostCents: cents(100000),
+          directCostCents: cents(0),
+          agreedValueCents: cents(100000),
+        },
+      ],
+      receivedItems: [{ agreedValueCents: cents(70000) }],
+      boot: { kind: 'received_now', amountCents: cents(30000), effectiveDate: '2026-10-11' },
+    })
+    expect(independentBootAndNullEntry.ok).toBe(true)
+    if (independentBootAndNullEntry.ok) {
+      expect(independentBootAndNullEntry.breakdown.exchangeDate).toBe('2026-10-09')
+      expect(independentBootAndNullEntry.breakdown.bootEffectiveDate).toBe('2026-10-11')
+    }
+
+    // 5. Volta recebida com data ausente/em branco é rejeitada (nunca inferida da exchangeDate)
+    const missingBootDate = evaluateExchangeBreakdown({
+      exchangeDate: '2026-10-09',
+      businessDate: '2026-10-11',
+      deliveredItems: [
+        {
+          itemId: 'gpu-1',
+          operationalStatus: 'available',
+          originAcquisitionId: 'acq-1',
+          allocatedCostCents: cents(100000),
+          directCostCents: cents(0),
+          agreedValueCents: cents(100000),
+        },
+      ],
+      receivedItems: [{ agreedValueCents: cents(70000) }],
+      boot: { kind: 'received_now', amountCents: cents(30000), effectiveDate: '' },
+    })
+    expect(missingBootDate.ok).toBe(false)
+    if (!missingBootDate.ok) {
+      expect(missingBootDate.issues.some((i) => /data efetiva de caixa é obrigatória/i.test(i.message))).toBe(true)
+    }
   })
 })

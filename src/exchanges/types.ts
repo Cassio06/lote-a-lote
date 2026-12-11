@@ -16,6 +16,7 @@ import type {
   ExchangeItemIneligibilityReason,
   ExchangeListQuery,
   ExchangeOriginScope,
+  ExchangeOriginTraceabilityKind,
   ExchangePendingDecisionId,
   ExchangeReceivedInitialStatus,
   ExchangeRequestedBootKind,
@@ -91,20 +92,26 @@ export type ExchangeResult<T> =
     }
 
 /**
- * Participação exata de um lote de aquisição na origem das unidades recebidas.
- * No recorte `single_origin` atual há 1 origem com `shareBasisPoints = 10000` (100,00%);
- * o formato em array evita pares fixos 1:1 e prepara a futura `item_origin_allocations`
- * para quando os complementos de D-07 fecharem múltiplos lotes distintos.
+ * Participação exata da origem nas unidades recebidas.
+ * - Em trocas com aquisição conhecida (`traceabilityKind = 'acquisition'`), há 1 origem com
+ *   `shareBasisPoints = 10000` (100,00%), preparada em array para evolução aditiva quando os
+ *   complementos de D-07 fecharem múltiplos lotes distintos.
+ * - Em troca 1:1 de unidade com custo-base conhecido e `originAcquisitionId === null`, preserva
+ *   `traceabilityKind = 'delivered_item_only'` com referência explícita à unidade entregue
+ *   (`originDeliveredItemId`, `originDeliveredItemSku`), sem inventar aquisição externa.
  */
 export interface ExchangeOriginAllocationSnapshot {
+  readonly traceabilityKind: ExchangeOriginTraceabilityKind
   readonly originAcquisitionId: string | null
   readonly originAcquisitionTitle: string | null
   readonly originAcquisitionCompetenceDate: string | null
+  readonly originDeliveredItemId: string | null
+  readonly originDeliveredItemSku: string | null
   /** Fração exata em basis points (`10000` = 100,00%; soma dos registros = `10000`). */
   readonly shareBasisPoints: number
-  /** Parcela do custo de origem vinculada a esta aquisição. */
+  /** Parcela do custo de origem vinculada a esta origem. */
   readonly originCostBasisCents: MoneyCents
-  /** Parcela do custo carregado líquido vinculada a esta aquisição. */
+  /** Parcela do custo carregado líquido vinculada a esta origem. */
   readonly carriedCostBasisCents: MoneyCents
 }
 
@@ -208,7 +215,14 @@ export interface ExchangeBootSettlementSnapshot {
 
 /**
  * Resumo da revenda futura (NEG-02) de uma unidade recebida na troca, expondo a reconciliação
- * mensal da unidade e o impacto acumulado na cadeia (CA-09 / CA-51) sem duplicar a volta.
+ * mensal da unidade (competência) separada do resumo de valor no nível da venda (`saleId`).
+ *
+ * Atenção a vendas de kit e múltiplos recebimentos:
+ * - `saleCashCollectedCents` e `saleReceivableRemainingCents` são **resumos de valor no nível da venda**
+ *   (`public.sales`), nunca por linha individual e sem forçar data única agregada.
+ * - Quando duas peças da mesma troca são vendidas no mesmo kit (`saleId` repetido em `downstreamResales`),
+ *   **nunca somar `saleCashCollectedCents` entre linhas**; a origem temporal comprovada e deduplicada
+ *   por `cashEntryId` está em `ExchangeDetail.lineage.cashEvents`.
  */
 export interface ExchangeDownstreamResaleSummary {
   readonly saleId: string
@@ -227,8 +241,16 @@ export interface ExchangeDownstreamResaleSummary {
   readonly totalCostCents: MoneyCents
   /** Lucro gerencial realizado exclusivamente no mês da revenda (`netRevenue - totalCost`). */
   readonly profitCents: SignedMoneyCents
-  readonly cashCollectedFromSaleCents: MoneyCents
-  readonly receivableRemainingCents: MoneyCents
+  /** Quantidade total de linhas na venda `saleId` (`> 1` indica venda em kit). */
+  readonly saleLineCount: number
+  /** `true` quando a venda `saleId` combina unidades desta linhagem com unidades externas. */
+  readonly saleIncludesExternalItems: boolean
+  /** Quantidade de movimentos reais de caixa vinculados à venda `saleId` (0, 1 ou N parcelas). */
+  readonly saleCashReceiptCount: number
+  /** Resumo de valor recebido no nível da venda `saleId` (não somar entre linhas do mesmo kit). */
+  readonly saleCashCollectedCents: MoneyCents
+  /** Saldo a receber no nível da venda `saleId`. */
+  readonly saleReceivableRemainingCents: MoneyCents
 }
 
 export interface ExchangeSummary {
@@ -236,6 +258,7 @@ export interface ExchangeSummary {
   readonly companyId: string
   readonly status: ExchangeStatus
   readonly originScope: ExchangeOriginScope
+  readonly originTraceabilityKind: ExchangeOriginTraceabilityKind
   readonly allocationMode: ExchangeAllocationMode
   readonly allocationConfirmedByUser: boolean
   readonly version: number
@@ -339,12 +362,36 @@ export interface ExchangeLineageEdge {
   readonly carriedCostBasisTotalCents: MoneyCents
 }
 
-export type ExchangeLineageCashEventKind = 'exchange_boot_receipt' | 'sale_receipt'
+export type ExchangeLineageCashEventKind =
+  | 'exchange_boot_receipt'
+  | 'sale_receipt'
+  | 'reservation_deposit_carried'
 
+/**
+ * Escopo de atribuição de um evento real de caixa na linhagem:
+ * - `'exchange_lineage_only'`: movimento pertence exclusivamente a unidades desta linhagem
+ *   (inclusive venda em kit contendo apenas unidades nascidas desta linhagem).
+ * - `'shared_kit_sale'`: movimento pertence a uma venda em kit que combina unidades desta
+ *   linhagem com unidades externas; listado uma única vez por `cashEntryId` sem inventar
+ *   rateio arbitrário de caixa por linha.
+ */
+export type ExchangeLineageCashEventScope = 'exchange_lineage_only' | 'shared_kit_sale'
+
+/**
+ * Origem temporal comprovada de cada movimento real em `public.cash_entries` vinculado à linhagem.
+ * Regras de integridade:
+ * - Deduplicação obrigatória por `cashEntryId` (`DISTINCT cash_entries.id`): mesmo quando 2+ peças
+ *   da linhagem são vendidas no mesmo kit (`saleId`), o lançamento entra uma única vez.
+ * - `effectiveDate` vem sempre de `public.cash_entries.effective_date`, preservando cada parcela
+ *   no seu mês real, sem imputar data de entrega nem colapsar múltiplos movimentos em uma data única.
+ */
 export interface ExchangeLineageCashEvent {
   readonly cashEntryId: string
   readonly kind: ExchangeLineageCashEventKind
   readonly sourceId: string
+  /** IDs das unidades desta linhagem alcançadas por este lançamento real de caixa. */
+  readonly relatedItemIds: readonly string[]
+  readonly attributionScope: ExchangeLineageCashEventScope
   readonly effectiveDate: string
   readonly amountCents: MoneyCents
   readonly paymentMethod: PaymentMethod | null
@@ -358,13 +405,31 @@ export interface ExchangeMonthlyProfitSlice {
   readonly realizedProfitCents: AggregateMoneyCents
 }
 
+/**
+ * Resumo de valor da linhagem (sem data agregada fictícia; a origem temporal comprovada de cada
+ * recebimento permanece em `ExchangeLineageChain.cashEvents`).
+ */
 export interface ExchangeLineageChainSummary {
   readonly hopCount: number
   readonly rootOriginCostCents: MoneyCents | null
   readonly cumulativeDirectCostsCents: AggregateMoneyCents
   readonly totalCapitalBasisCents: AggregateMoneyCents | null
+  /** Soma dos lançamentos reais `exchange_boot_receipt` (deduplicados por `cashEntryId`). */
   readonly totalBootCashReceivedCents: AggregateMoneyCents
+  /**
+   * Soma dos lançamentos reais de venda (`sale_receipt` e sinais reaproveitados de reserva)
+   * com `attributionScope === 'exchange_lineage_only'`, deduplicados por `cashEntryId`
+   * (evita duplicação quando várias peças da linhagem são vendidas no mesmo kit).
+   */
   readonly totalSaleCashCollectedCents: AggregateMoneyCents
+  /**
+   * Soma deduplicada por `cashEntryId` de lançamentos em vendas de kit misto (`shared_kit_sale`,
+   * contendo também peças externas à linhagem), mantida em campo separado para não superestimar
+   * o caixa exclusivo da linhagem nem inventar rateio de caixa por linha.
+   */
+  readonly sharedKitSaleCashCollectedCents: AggregateMoneyCents
+  readonly hasSharedKitSaleCashEvents: boolean
+  /** Caixa exclusivo da linhagem (`totalBootCashReceivedCents + totalSaleCashCollectedCents`). */
   readonly totalCashCollectedCents: AggregateMoneyCents
   readonly currentInStockCarriedCostTotalCents: AggregateMoneyCents
   readonly accumulatedRealizedProfitCents: AggregateMoneyCents
@@ -509,6 +574,8 @@ export interface ReviewedExchangeDeliveredItem {
   readonly originAcquisition: InventoryOriginSummary | null
   readonly priorOriginExchangeId: string | null
   readonly priorChainDepth: number
+  /** Data de entrada conhecida em `inventory_items.entry_date` (`null` se ausente; jamais presumida). */
+  readonly itemEntryDate: string | null
   readonly allocatedCostCents: MoneyCents | null
   readonly directCostCents: MoneyCents
   readonly directCostEntryCount: number
@@ -655,6 +722,7 @@ export interface ConfirmExchangeResult {
   readonly exchangeId: string
   readonly status: ExchangeStatus
   readonly originScope: ExchangeOriginScope
+  readonly originTraceabilityKind: ExchangeOriginTraceabilityKind
   readonly allocationMode: ExchangeAllocationMode
   readonly allocationConfirmedByUser: boolean
   readonly version: number
