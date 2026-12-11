@@ -2,6 +2,11 @@
 
 ## Em planejamento
 
+### Início da fundação · 11/12/2026
+
+- Cássio aprovou a direção visual e autorizou o primeiro incremento de fundação em branch de trabalho.
+- Escopo inicial definido como ambiente local reproduzível, verificações e interface responsiva mínima.
+
 ### Esclarecimentos de uso e troca · 11/12/2026
 
 - Aprovado o acesso pelo navegador com um login e dados sincronizados no Galaxy S25 Ultra, no PC atual e no notebook, com internet para confirmar operações.

@@ -8,12 +8,19 @@ Registro inicial de 11/12/2026, vinculado à seção 16 do [documento mestre](..
 - **D-06 · Compra e venda.** Cássio confirmou que o lucro pertence ao mês da venda e o gasto da compra fica no mês da compra. A competência da aquisição e a data do pagamento efetivo são registradas em campos próprios. A venda de peças de um mesmo PC em meses diferentes gera lucro próprio em cada mês, usando o custo atribuído às peças vendidas, com acumulado por aquisição.
 - **D-07 · Rastreabilidade e competência nas trocas.** O MVP deve registrar várias unidades entregues e recebidas em uma mesma negociação, com volta quando houver. O vínculo preserva a origem das unidades recebidas. Na troca de uma unidade por outra, o lucro final entra no mês da revenda e a volta entra uma vez no cálculo. Para várias unidades recebidas, falta fechar o rateio e a apuração quando forem vendidas em meses diferentes.
 - **D-22 · Recuperação do investimento.** Cássio aprovou mostrar o mês do lucro gerencial e a data de recuperação do investimento como medidas distintas. A volta recebida abate quanto falta recuperar na data do recebimento. Os demais recebimentos também afetam a recuperação nas suas datas efetivas. Restam os critérios do indicador definitivo para compra em parcelas e contraprestação em itens.
+- **D-21 · Direção visual.** Cássio aprovou o estilo do esboço. A interface usa grafite no tema escuro, azul cobalto para ações, verde para ganhos e âmbar para atenção. O padrão acompanha o tema do aparelho, com opção manual. No PC e notebook, navegação lateral e espaço para tabelas. No S25 Ultra, navegação inferior, ações confortáveis ao toque e um acesso direto para nova operação quando os fluxos estiverem disponíveis.
+
+## Liberação de FND-01 · 11/12/2026
+
+Cássio autorizou o início após validar a direção visual. Para FND-01, o Codex registra React, TypeScript, Vite e Tailwind como base de trabalho. Supabase Auth e PostgreSQL permanecem como direção de backend, sujeitos às tarefas de autenticação e modelagem. O primeiro incremento entrega somente ambiente local, ferramentas e interface responsiva mínima.
+
+A autorização abre a branch de trabalho e a preparação do prompt. O aceite dos detalhes financeiros, da migração, das permissões de produção e da política de integração continua registrado por decisão. A liberação de FND-01 não inclui integração à `main`, deploy ou contratação.
 
 ## Necessárias para aprovar o plano e iniciar a fundação
 
 | ID | Proposta | Decisão solicitada |
 |---|---|---|
-| D-02, D-03 | PWA responsiva, online para confirmar operações, conforme formato aprovado. Stack proposta com React, TypeScript, Vite, Tailwind, Supabase Auth e PostgreSQL. Fundar em ambiente local isolado. | Aprovar a stack (D-03). Registrar os navegadores no roteiro de testes. |
+| D-02, D-03 | PWA responsiva, online para confirmar operações. React, TypeScript, Vite e Tailwind formam a base de FND-01, em ambiente local isolado. Supabase Auth e PostgreSQL permanecem como direção do backend. | Validar configuração de Auth e banco nas tarefas seguintes. Registrar os navegadores no roteiro de testes. |
 | D-09 | Uma conta de proprietário provisionada com recuperação de acesso. Empresa e associação no banco, RLS e arquivos privados. | Aprova acesso somente ao proprietário e esse modelo de isolamento? |
 | D-04, D-05 | Alocação manual ou por maior resto em centavos. Capitalizar entrada e manutenção direta confirmadas antes da saída. Deduzir desconto, taxa e frete de venda uma vez. Exibir despesas gerais no resultado operacional separado. | Aprova essa classificação? Frete de compra e testes/reparos pré-venda entram no custo quando ligados a uma unidade ou lote? Para reparo pós-venda, é adequado lançar despesa vinculada à venda no período do evento? |
 | D-06 | Competência mensal confirmada para compra e venda. O marco operacional proposto para a venda é a entrega/saída confirmada. Recebimentos alteram caixa e saldo, com sinal reaproveitado na conversão. | Aprova o marco de entrega/saída e o tratamento do sinal? |
@@ -28,7 +35,7 @@ Registro inicial de 11/12/2026, vinculado à seção 16 do [documento mestre](..
 
 | ID | Proposta | Decisão solicitada e momento |
 |---|---|---|
-| D-01, D-21 | Manter Hardware Manager como nome provisório. Direção visual original em português, com wireframes desktop/celular para as jornadas principais. | Validar nome, navegação e direção visual com os wireframes em UX-01, antes do acabamento. |
+| D-01, D-21 | Manter Hardware Manager como nome provisório. Direção visual aprovada para o início. | Validar nome definitivo e jornadas completas desktop/celular em UX-01, antes do acabamento. |
 | D-08 | Alertas internos nas transições de 16, 31 e 46 dias, configuráveis por categoria. | Confirmar faixas e se itens reservados ou em manutenção geram o mesmo aviso, antes de ALT-01. |
 | D-12, D-16 | Incluir cadastro manual da garantia e vencimentos básicos e fotos essenciais privadas se couberem na fundação. | Confirmar prioridade, quais fotos/documentos e seus limites de retenção antes de EST-04/GAR-01. |
 | D-13 | Validar ambiente local primeiro. Avaliar preço, região, Auth, limites de banco e arquivos, HTTPS e backups antes de contratar. | Informar teto mensal, volume aproximado de fotos e objetivos de restauração antes de MVP-02. |

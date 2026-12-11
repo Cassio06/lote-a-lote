@@ -12,7 +12,11 @@
 | Pontos de decisão | Competência, apropriação de despesas, trocas, recuperação em compras parceladas, devolução, comparabilidade e patrimônio registrados em [decisões](DECISOES.md) |
 | Implementação | Fase documental. Os testes de aplicação e o aceite das planilhas reais pertencem às tarefas do backlog. |
 
-O registro acompanha o commit documental inicial. A evidência de CA-47 é a confirmação da visibilidade privada, da referência remota `refs/heads/main` e do SHA do commit informado na entrega. A verificação pode ser repetida com `gh repo view Cassio06/hardware-manager --json url,visibility,defaultBranchRef`, `git ls-remote origin refs/heads/main` e `git status --short --branch`.
+O commit documental `273344c53398cf20b813fde04ddd7cb0dcf62fa1` foi confirmado em `refs/heads/main` no repositório privado. CA-47 foi verificado por metadados do GitHub, referência remota e comparação dos arquivos publicados com o commit local. A verificação pode ser repetida com `gh repo view Cassio06/hardware-manager --json url,visibility,defaultBranchRef`, `git ls-remote origin refs/heads/main` e `git status --short --branch`.
+
+## FND-01 · Preparação da tarefa · 11/12/2026
+
+Cássio autorizou o início da fundação e aceitou a direção visual. O Codex conferiu o estado do repositório privado e definiu o escopo de FND-01 em [decisões](DECISOES.md) e no [backlog](BACKLOG.md). O parecer de código aguarda entrega com branch, SHA e evidências do Antigravity.
 
 ## Evidências de cada revisão futura
 
