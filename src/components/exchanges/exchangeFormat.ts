@@ -93,4 +93,3 @@ export const PENDING_FLOWS: readonly {
     title: 'Correção depois de confirmar a troca',
   },
 ]
-

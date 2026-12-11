@@ -640,4 +640,3 @@ export function ExchangeDetailView({
     </div>
   )
 }
-
