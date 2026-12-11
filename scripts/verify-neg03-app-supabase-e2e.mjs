@@ -164,7 +164,7 @@ async function waitForText(cdp, text, timeoutMs = 15000) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
     const found = await cdp.eval(
-      `Boolean(document.body && document.body.innerText.includes(${JSON.stringify(text)}))`,
+      `Boolean(document.body && (document.body.innerText || '').replace(/\\s+/g, ' ').includes(${JSON.stringify(text)}))`,
     )
     if (found) return
     await new Promise((r) => setTimeout(r, 140))
@@ -233,7 +233,7 @@ async function setInputByLabel(cdp, labelText, value) {
 async function clickRadioByLabel(cdp, labelText) {
   const ok = await cdp.eval(`(() => {
     const labels = Array.from(document.querySelectorAll('label'));
-    const label = labels.find((l) => (l.innerText || '').trim().includes(${JSON.stringify(labelText)}));
+    const label = labels.find((l) => (l.textContent || '').replace(/\\s+/g, ' ').trim().includes(${JSON.stringify(labelText)}));
     if (!label) return false;
     const input = label.querySelector('input[type="radio"]');
     if (!input) return false;
@@ -331,8 +331,8 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav) {
 async function assertFinanceVisualBaseInTheme(cdp, expectedTheme, companyToday, earlierDate) {
   await setInputValueBySelector(cdp, '#finance-date-from', companyToday)
   await setInputValueBySelector(cdp, '#finance-date-to', earlierDate)
-  await clickButtonByText(cdp, 'Aplicar')
-  await waitForText(cdp, 'não pode ser maior')
+  await clickButtonByText(cdp, 'Aplicar recorte')
+  await waitForText(cdp, 'A data inicial não pode ser posterior à data final.')
 
   const result = await cdp.eval(`(() => {
     const theme = document.documentElement.dataset.theme;
@@ -340,32 +340,33 @@ async function assertFinanceVisualBaseInTheme(cdp, expectedTheme, companyToday, 
     const validEl = document.getElementById('finance-origin');
     if (!invalidEl || !validEl) return { ok: false, reason: 'missing_elements' };
     invalidEl.focus();
-    const rootStyle = getComputedStyle(document.documentElement);
-    const attentionToken = rootStyle.getPropertyValue('--hm-attention').trim();
-    const borderStrongToken = rootStyle.getPropertyValue('--hm-border-strong').trim();
 
-    // Resolve tokens para rgb() usando elementos temporários para comparação fiel
     const probe = document.createElement('span');
     probe.style.display = 'none';
     document.body.appendChild(probe);
     probe.style.color = 'var(--hm-attention)';
     const expectedAttentionRgb = getComputedStyle(probe).color;
-    probe.style.color = 'var(--hm-border-strong)';
-    const expectedBorderStrongRgb = getComputedStyle(probe).color;
+    probe.style.color = 'var(--hm-action)';
+    const expectedActionRgb = getComputedStyle(probe).color;
+    probe.style.color = 'var(--hm-border)';
+    const neutralBorderRgb = getComputedStyle(probe).color;
     probe.remove();
 
-    const invalidBorder = getComputedStyle(invalidEl).borderTopColor;
-    const validBorder = getComputedStyle(validEl).borderTopColor;
+    const invalidFocusedBorder = getComputedStyle(invalidEl).borderTopColor;
+    const validBlurredBorder = getComputedStyle(validEl).borderTopColor;
+    validEl.focus();
+    const validFocusedBorder = getComputedStyle(validEl).borderTopColor;
+    validEl.blur();
     return {
       ok: true,
       theme,
       ariaInvalid: invalidEl.getAttribute('aria-invalid'),
-      attentionToken,
-      borderStrongToken,
       expectedAttentionRgb,
-      expectedBorderStrongRgb,
-      invalidBorder,
-      validBorder,
+      expectedActionRgb,
+      neutralBorderRgb,
+      invalidFocusedBorder,
+      validBlurredBorder,
+      validFocusedBorder,
     };
   })()`)
 
@@ -378,19 +379,26 @@ async function assertFinanceVisualBaseInTheme(cdp, expectedTheme, companyToday, 
   if (result.ariaInvalid !== 'true') {
     throw new Error(`#finance-date-from deveria estar com aria-invalid="true" em ${expectedTheme}.`)
   }
-  if (result.invalidBorder !== result.expectedAttentionRgb) {
+  if (result.invalidFocusedBorder !== result.expectedAttentionRgb) {
     throw new Error(
-      `Regressão visual-base (${expectedTheme}): campo inválido no Financeiro perdeu borda de atenção! esperado=${result.expectedAttentionRgb} obtido=${result.invalidBorder}`,
+      `Regressão visual-base (${expectedTheme}): campo inválido focado no Financeiro perdeu borda de atenção! esperado=${result.expectedAttentionRgb} obtido=${result.invalidFocusedBorder}`,
     )
   }
-  if (result.validBorder === result.expectedAttentionRgb) {
+  if (result.validBlurredBorder === result.expectedAttentionRgb || result.validBlurredBorder === result.neutralBorderRgb) {
     throw new Error(
-      `Campo válido #finance-origin não deveria exibir cor de atenção em ${expectedTheme}.`,
+      `Regressão visual-base (${expectedTheme}): campo válido #finance-origin não aplicou contraste 3:1 da base visual! obtido=${result.validBlurredBorder}`,
+    )
+  }
+  if (result.validFocusedBorder !== result.expectedActionRgb) {
+    throw new Error(
+      `Regressão visual-base (${expectedTheme}): campo válido focado #finance-origin não aplicou borda --hm-action! esperado=${result.expectedActionRgb} obtido=${result.validFocusedBorder}`,
     )
   }
 
   // Limpa filtro inválido para deixar o Financeiro pronto
-  await clickButtonByText(cdp, 'Limpar')
+  await setInputValueBySelector(cdp, '#finance-date-from', '')
+  await setInputValueBySelector(cdp, '#finance-date-to', '')
+  await clickButtonByText(cdp, 'Aplicar recorte')
   await waitForText(cdp, 'Movimentos de caixa')
   return result
 }
@@ -910,13 +918,15 @@ async function main() {
           desktopMetrics,
           lightVisualCheck: {
             theme: lightVisualCheck.theme,
-            invalidBorder: lightVisualCheck.invalidBorder,
-            expectedAttentionRgb: lightVisualCheck.expectedAttentionRgb,
+            invalidFocusedBorder: lightVisualCheck.invalidFocusedBorder,
+            validBlurredBorder: lightVisualCheck.validBlurredBorder,
+            validFocusedBorder: lightVisualCheck.validFocusedBorder,
           },
           darkVisualCheck: {
             theme: darkVisualCheck.theme,
-            invalidBorder: darkVisualCheck.invalidBorder,
-            expectedAttentionRgb: darkVisualCheck.expectedAttentionRgb,
+            invalidFocusedBorder: darkVisualCheck.invalidFocusedBorder,
+            validBlurredBorder: darkVisualCheck.validBlurredBorder,
+            validFocusedBorder: darkVisualCheck.validFocusedBorder,
           },
           cashEntries: byOriginDir,
           dbProof: proof,
