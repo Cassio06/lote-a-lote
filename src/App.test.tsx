@@ -360,11 +360,15 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(document.documentElement.dataset.theme).toBe('light')
   })
 
-  it('troca o link de recuperação apenas uma vez sob StrictMode e limpa a URL com segurança', async () => {
+  it('troca o link de recuperação apenas uma vez sob StrictMode e limpa a URL mesmo quando PASSWORD_RECOVERY dispara antes do resolve', async () => {
     mockMatchMedia(false)
     window.history.replaceState(null, '', '/redefinir-senha?code=codigo-strict-mode')
 
     const fake = createFakeAuthService()
+    fake.spies.completeRecovery.mockImplementation(async () => {
+      fake.emit('PASSWORD_RECOVERY', { id: 'user-1', email: 'owner@exemplo.invalid' })
+      return { ok: true }
+    })
 
     render(
       <StrictMode>
@@ -382,6 +386,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     })
     expect(window.location.pathname).toBe('/redefinir-senha')
     expect(window.location.search).toBe('')
+    expect(window.location.hash).toBe('')
   })
 
   it('impede que uma consulta atrasada de vínculo restaure a interface autorizada após logout', async () => {

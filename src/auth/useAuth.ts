@@ -193,6 +193,7 @@ export function useAuth(
       if (event === 'PASSWORD_RECOVERY') {
         invalidatePendingChecks()
         inRecoveryRef.current = true
+        sanitizeBrowserUrl(RECOVERY_PATH)
         setState({ status: 'recovery_form' })
         return
       }

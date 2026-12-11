@@ -308,11 +308,7 @@ describe('FND-02 · Integração real em Supabase efêmero (Auth, RLS, Grants e 
     const confirmationUrl = await waitForRecoveryLinkInMailpit(mailpitUrl, ownerAEmail)
     expect(confirmationUrl).toContain('type=recovery')
 
-    // 4. Link adulterado/inválido é rejeitado
-    const invalidCodeResult = await recoveryClient.auth.exchangeCodeForSession('codigo-invalido-000')
-    expect(invalidCodeResult.error).not.toBeNull()
-
-    // 5. Consome o link real no GoTrue (sem seguir redirect para localhost:5173)
+    // 4. Consome o link real no GoTrue (sem seguir redirect para localhost:5173)
     const verifyResponse = await fetch(confirmationUrl, { redirect: 'manual' })
     const redirectLocation = verifyResponse.headers.get('location')
     expect(redirectLocation).toBeTruthy()
@@ -330,12 +326,12 @@ describe('FND-02 · Integração real em Supabase efêmero (Auth, RLS, Grants e 
       throw new Error(`Payload inesperado no redirecionamento de recuperação: ${payload.kind}`)
     }
 
-    // 6. Outro navegador (sem code_verifier PKCE) não consegue trocar o código
+    // 5. Outro navegador (sem code_verifier PKCE) não consegue trocar o código
     const otherBrowserClient = createPublicClient(supabaseUrl, publishableKey, 'pkce')
     const crossBrowserExchange = await otherBrowserClient.auth.exchangeCodeForSession(payload.code)
     expect(crossBrowserExchange.error).not.toBeNull()
 
-    // 7. Mesmo cliente PKCE troca o código e atualiza a senha
+    // 6. Mesmo cliente PKCE troca o código e atualiza a senha
     const exchangeResult = await recoveryClient.auth.exchangeCodeForSession(payload.code)
     expect(exchangeResult.error).toBeNull()
     expect(exchangeResult.data.session).not.toBeNull()
@@ -347,7 +343,13 @@ describe('FND-02 · Integração real em Supabase efêmero (Auth, RLS, Grants e 
 
     await recoveryClient.auth.signOut({ scope: 'local' })
 
-    // 8. Reutilização do mesmo link já consumido é rejeitada como inválido/expirado
+    // 7. Código inválido e reutilização do link já consumido são rejeitados
+    const invalidLinkClient = createPublicClient(supabaseUrl, publishableKey, 'pkce')
+    const invalidCodeResult = await invalidLinkClient.auth.exchangeCodeForSession(
+      'codigo-invalido-000',
+    )
+    expect(invalidCodeResult.error).not.toBeNull()
+
     const replayResponse = await fetch(confirmationUrl, { redirect: 'manual' })
     const replayLocation = replayResponse.headers.get('location')
     expect(replayLocation).toBeTruthy()
