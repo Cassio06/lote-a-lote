@@ -1,9 +1,14 @@
 /**
- * Estado da única confirmação financeira pendente por (usuário, empresa).
+ * Estado da confirmação financeira pendente por (usuário, empresa).
  *
  * Vive fora do React para sobreviver à troca de seção: uma resposta que chega depois da
  * desmontagem ainda resolve o marcador, e o conteúdo original continua disponível para
  * reenvio enquanto a página não for recarregada. Em Web Storage fica só o marcador opaco.
+ *
+ * Regras de integridade:
+ * - Nunca sobrescreve um marcador pendente já gravado em Compra ou Financeiro.
+ * - Exige confirmação de persistência do marcador opaco antes de enviar qualquer escrita.
+ * - Limpa somente o marcador do comando e chave resolvidos, preservando quaisquer outros.
  */
 import { formatBrlCents, formatIsoDatePtBr } from '../../domain/acquisitions'
 import type { MoneyCents } from '../../domain/contracts'
@@ -16,7 +21,9 @@ import {
 } from '../../finance/pendingFinanceCommandStorage'
 import {
   isUncertainFinanceOutcome,
+  type CreateObligationInput,
   type CreateObligationResult,
+  type FinanceCommandType,
   type FinanceErrorCode,
   type FinanceResult,
   type FinanceService,
@@ -24,11 +31,16 @@ import {
   type RecordSettlementResult,
 } from '../../finance/types'
 
-/** Conteúdo revisado pela pessoa. Existe apenas em memória. */
+/** Conteúdo revisado pela pessoa para pagamento. Existe apenas em memória. */
 export interface SettlementAttempt {
   readonly payload: RecordSettlementInput
   readonly balanceBeforeCents: MoneyCents
   readonly balanceAfterCents: MoneyCents
+}
+
+/** Conteúdo revisado pela pessoa para abertura de obrigação. Existe apenas em memória. */
+export interface ObligationAttempt {
+  readonly payload: CreateObligationInput
 }
 
 export type PendingActivity = 'idle' | 'submitting' | 'resending' | 'checking' | 'abandoning'
@@ -43,6 +55,7 @@ export interface FinanceResolution {
 export interface PendingFinanceSnapshot {
   readonly marker: PendingFinanceCommandMarker | null
   readonly attempt: SettlementAttempt | null
+  readonly obligationAttempt: ObligationAttempt | null
   readonly activity: PendingActivity
   /** Explica por que a tentativa segue pendente. */
   readonly detail: string | null
@@ -65,20 +78,26 @@ export interface PendingFinanceController {
   readonly getSnapshot: () => PendingFinanceSnapshot
   readonly setHandlers: (handlers: PendingFinanceHandlers) => void
   readonly sync: () => void
+  readonly reset: () => void
   readonly expireSession: () => void
   readonly dismissResolution: () => void
   readonly submit: (attempt: SettlementAttempt) => Promise<void>
+  readonly submitObligation: (attempt: ObligationAttempt) => Promise<void>
   readonly resend: () => Promise<void>
   readonly check: () => Promise<void>
   readonly abandon: () => Promise<void>
 }
 
-const NOT_FOUND_DETAIL =
+const NOT_FOUND_SETTLEMENT_DETAIL =
   'O servidor ainda não tem recibo desta tentativa, mas ela pode estar em trânsito. Isso não prova que o pagamento falhou.'
+const NOT_FOUND_OBLIGATION_DETAIL =
+  'O servidor ainda não tem recibo desta tentativa, mas ela pode estar em trânsito. Isso não prova que a obrigação falhou.'
 const IN_PROGRESS_DETAIL =
   'A tentativa ainda está em processamento no servidor. Aguarde instantes e verifique novamente.'
 const LOST_RESPONSE_DETAIL =
   'A resposta do servidor não chegou. A gravação pode ou não ter acontecido.'
+const STORAGE_UNAVAILABLE_MESSAGE =
+  'Não foi possível salvar o marcador de segurança na sessão do navegador para recuperação após recarga. Nada foi enviado ao servidor. Libere o armazenamento de sessão e tente novamente.'
 
 function createController(
   service: FinanceService,
@@ -92,6 +111,7 @@ function createController(
   let snapshot: PendingFinanceSnapshot = {
     marker: null,
     attempt: null,
+    obligationAttempt: null,
     activity: 'idle',
     detail: null,
     attention: 0,
@@ -107,8 +127,10 @@ function createController(
     }
   }
 
-  function isCurrent(key: string): boolean {
-    return snapshot.marker?.idempotencyKey === key
+  function isCurrent(commandType: FinanceCommandType, key: string): boolean {
+    return (
+      snapshot.marker?.commandType === commandType && snapshot.marker.idempotencyKey === key
+    )
   }
 
   function sync() {
@@ -118,36 +140,55 @@ function createController(
     const stored = loadPendingFinanceCommandMarker(userId, companyId)
     if (stored) {
       persisted = true
-      if (!isCurrent(stored.idempotencyKey)) {
-        update({ marker: stored, attempt: null, detail: null })
+      if (!isCurrent(stored.commandType, stored.idempotencyKey)) {
+        update({ marker: stored, attempt: null, obligationAttempt: null, detail: null })
       }
       return
     }
     // Marcador gravado que sumiu foi limpo por fim de sessão ou resolvido em outro fluxo.
     if (snapshot.marker && persisted) {
-      update({ marker: null, attempt: null, detail: null, resolution: null })
+      persisted = false
+      update({ marker: null, attempt: null, obligationAttempt: null, detail: null, resolution: null })
     }
+  }
+
+  function reset() {
+    persisted = false
+    update({
+      marker: null,
+      attempt: null,
+      obligationAttempt: null,
+      activity: 'idle',
+      detail: null,
+      resolution: null,
+    })
   }
 
   function expireSession() {
     clearAllPendingFinanceCommandMarkers()
-    update({ marker: null, attempt: null, activity: 'idle', detail: null, resolution: null })
+    reset()
     handlers.onPendingMarkerChanged?.()
     handlers.onSessionExpired()
   }
 
   function resolve(
+    commandType: FinanceCommandType,
     key: string,
     resolution: Omit<FinanceResolution, 'id'>,
     wasRecorded: boolean,
   ) {
-    if (loadPendingFinanceCommandMarker(userId, companyId)?.idempotencyKey === key) {
-      clearPendingFinanceCommandMarker(userId, companyId)
-    }
+    // Limpa estritamente o marcador correspondente (escopo + comando + chave), preservando outros.
+    clearPendingFinanceCommandMarker(userId, companyId, {
+      commandType,
+      idempotencyKey: key,
+    })
+    const remainingMarker = loadPendingFinanceCommandMarker(userId, companyId)
+    persisted = remainingMarker !== null
     sequence += 1
     update({
-      marker: null,
+      marker: remainingMarker,
       attempt: null,
+      obligationAttempt: null,
       activity: 'idle',
       detail: null,
       resolution: { ...resolution, id: sequence },
@@ -155,6 +196,18 @@ function createController(
       confirmed: snapshot.confirmed + (wasRecorded ? 1 : 0),
     })
     handlers.onPendingMarkerChanged?.()
+  }
+
+  function reportBlockedBeforeSend(message: string, obligationId: string | null) {
+    sequence += 1
+    update({
+      resolution: {
+        id: sequence,
+        tone: 'error',
+        obligationId,
+        message,
+      },
+    })
   }
 
   function keepPending(detail: string) {
@@ -166,6 +219,7 @@ function createController(
     const date = formatIsoDatePtBr(result.settlementDate)
     const balance = formatBrlCents(result.remainingAmountCents)
     resolve(
+      'record_financial_settlement',
       key,
       {
         tone: 'success',
@@ -178,13 +232,20 @@ function createController(
     )
   }
 
-  function resolveObligation(key: string, result: CreateObligationResult) {
+  function resolveObligation(key: string, result: CreateObligationResult, recovered: boolean) {
+    const amount = formatBrlCents(result.originalAmountCents)
+    const message = recovered
+      ? `A obrigação de ${amount} já estava registrada e foi recuperada sem duplicação.`
+      : result.cashEntryId && result.initialPaymentDate
+        ? `Obrigação de ${amount} confirmada com saída no caixa em ${formatIsoDatePtBr(result.initialPaymentDate)}.`
+        : `Obrigação de ${amount} registrada em aberto (sem saída imediata no caixa).`
     resolve(
+      'create_financial_obligation',
       key,
       {
         tone: 'success',
         obligationId: result.obligationId,
-        message: `A obrigação de ${formatBrlCents(result.originalAmountCents)} já estava registrada e foi recuperada sem duplicação.`,
+        message,
       },
       true,
     )
@@ -207,10 +268,10 @@ function createController(
     return !(isResend && code === 'forbidden')
   }
 
-  async function send(attempt: SettlementAttempt, isResend: boolean) {
+  async function sendSettlement(attempt: SettlementAttempt, isResend: boolean) {
     const key = attempt.payload.idempotencyKey
     const res = await guard(service.recordSettlement(attempt.payload))
-    if (!isCurrent(key)) {
+    if (!isCurrent('record_financial_settlement', key)) {
       return
     }
     if (res.ok) {
@@ -223,6 +284,7 @@ function createController(
     }
     if (isDefinitiveRejection(res.code, isResend)) {
       resolve(
+        'record_financial_settlement',
         key,
         {
           tone: 'error',
@@ -231,6 +293,36 @@ function createController(
             res.code === 'version_conflict'
               ? `${res.message} Nada foi gravado: confira o saldo atualizado e revise novamente.`
               : res.message,
+        },
+        false,
+      )
+      return
+    }
+    keepPending(isUncertainFinanceOutcome(res.code) ? LOST_RESPONSE_DETAIL : res.message)
+  }
+
+  async function sendObligation(attempt: ObligationAttempt, isResend: boolean) {
+    const key = attempt.payload.idempotencyKey
+    const res = await guard(service.createObligation(attempt.payload))
+    if (!isCurrent('create_financial_obligation', key)) {
+      return
+    }
+    if (res.ok) {
+      resolveObligation(key, res.data, res.data.replayed)
+      return
+    }
+    if (res.code === 'session_expired') {
+      expireSession()
+      return
+    }
+    if (isDefinitiveRejection(res.code, isResend)) {
+      resolve(
+        'create_financial_obligation',
+        key,
+        {
+          tone: 'error',
+          obligationId: null,
+          message: res.message,
         },
         false,
       )
@@ -251,6 +343,7 @@ function createController(
       handlers = next
     },
     sync,
+    reset,
     expireSession,
     dismissResolution() {
       if (snapshot.resolution) {
@@ -269,22 +362,75 @@ function createController(
         obligationId: attempt.payload.obligationId,
         startedAt: new Date().toISOString(),
       }
-      savePendingFinanceCommandMarker(userId, companyId, marker)
-      persisted =
-        loadPendingFinanceCommandMarker(userId, companyId)?.idempotencyKey ===
-        marker.idempotencyKey
-      update({ marker, attempt, activity: 'submitting', detail: null, resolution: null })
+      const saved = savePendingFinanceCommandMarker(userId, companyId, marker)
+      if (!saved) {
+        reportBlockedBeforeSend(STORAGE_UNAVAILABLE_MESSAGE, attempt.payload.obligationId)
+        return
+      }
+      persisted = true
+      update({
+        marker,
+        attempt,
+        obligationAttempt: null,
+        activity: 'submitting',
+        detail: null,
+        resolution: null,
+      })
       handlers.onPendingMarkerChanged?.()
-      await send(attempt, false)
+      await sendSettlement(attempt, false)
+    },
+
+    async submitObligation(attempt) {
+      sync()
+      if (snapshot.marker || snapshot.activity !== 'idle') {
+        return
+      }
+      const marker: PendingFinanceCommandMarker = {
+        commandType: 'create_financial_obligation',
+        idempotencyKey: attempt.payload.idempotencyKey,
+        acquisitionId: attempt.payload.originAcquisitionId ?? null,
+        startedAt: new Date().toISOString(),
+      }
+      const saved = savePendingFinanceCommandMarker(userId, companyId, marker)
+      if (!saved) {
+        reportBlockedBeforeSend(STORAGE_UNAVAILABLE_MESSAGE, null)
+        return
+      }
+      persisted = true
+      update({
+        marker,
+        attempt: null,
+        obligationAttempt: attempt,
+        activity: 'submitting',
+        detail: null,
+        resolution: null,
+      })
+      handlers.onPendingMarkerChanged?.()
+      await sendObligation(attempt, false)
     },
 
     async resend() {
-      const { attempt, activity } = snapshot
-      if (!attempt || activity !== 'idle' || !isCurrent(attempt.payload.idempotencyKey)) {
+      const { marker, attempt, obligationAttempt, activity } = snapshot
+      if (!marker || activity !== 'idle') {
         return
       }
-      update({ activity: 'resending', detail: null })
-      await send(attempt, true)
+      if (
+        attempt &&
+        marker.commandType === 'record_financial_settlement' &&
+        isCurrent('record_financial_settlement', attempt.payload.idempotencyKey)
+      ) {
+        update({ activity: 'resending', detail: null })
+        await sendSettlement(attempt, true)
+        return
+      }
+      if (
+        obligationAttempt &&
+        marker.commandType === 'create_financial_obligation' &&
+        isCurrent('create_financial_obligation', obligationAttempt.payload.idempotencyKey)
+      ) {
+        update({ activity: 'resending', detail: null })
+        await sendObligation(obligationAttempt, true)
+      }
     },
 
     async check() {
@@ -293,9 +439,10 @@ function createController(
         return
       }
       const key = marker.idempotencyKey
+      const commandType = marker.commandType
       update({ activity: 'checking', detail: null })
-      const res = await guard(service.checkCommandResult(companyId, marker.commandType, key))
-      if (!isCurrent(key)) {
+      const res = await guard(service.checkCommandResult(companyId, commandType, key))
+      if (!isCurrent(commandType, key)) {
         return
       }
       if (!res.ok) {
@@ -314,24 +461,31 @@ function createController(
         if (res.data.commandType === 'record_financial_settlement') {
           resolveSettlement(key, res.data.result, true)
         } else {
-          resolveObligation(key, res.data.result)
+          resolveObligation(key, res.data.result, true)
         }
         return
       }
       if (res.data.status === 'abandoned') {
         resolve(
+          commandType,
           key,
           {
             tone: 'info',
             obligationId: marker.obligationId ?? null,
             message:
-              'A tentativa anterior já estava cancelada no servidor: ela não gravou nada. Novos pagamentos estão liberados.',
+              'A tentativa anterior já estava cancelada no servidor: ela não gravou nada. Novas operações estão liberadas.',
           },
           false,
         )
         return
       }
-      keepPending(res.data.status === 'in_progress' ? IN_PROGRESS_DETAIL : NOT_FOUND_DETAIL)
+      keepPending(
+        res.data.status === 'in_progress'
+          ? IN_PROGRESS_DETAIL
+          : commandType === 'record_financial_settlement'
+            ? NOT_FOUND_SETTLEMENT_DETAIL
+            : NOT_FOUND_OBLIGATION_DETAIL,
+      )
     },
 
     async abandon() {
@@ -340,9 +494,10 @@ function createController(
         return
       }
       const key = marker.idempotencyKey
+      const commandType = marker.commandType
       update({ activity: 'abandoning', detail: null })
-      const res = await guard(service.abandonCommand(companyId, marker.commandType, key))
-      if (!isCurrent(key)) {
+      const res = await guard(service.abandonCommand(companyId, commandType, key))
+      if (!isCurrent(commandType, key)) {
         return
       }
       if (!res.ok) {
@@ -361,17 +516,18 @@ function createController(
         if (res.data.commandType === 'record_financial_settlement') {
           resolveSettlement(key, res.data.result, true)
         } else {
-          resolveObligation(key, res.data.result)
+          resolveObligation(key, res.data.result, true)
         }
         return
       }
       resolve(
+        commandType,
         key,
         {
           tone: 'info',
           obligationId: marker.obligationId ?? null,
           message:
-            'Tentativa anterior cancelada no servidor: ela não gravou e não poderá mais gravar. Novos pagamentos estão liberados.',
+            'Tentativa anterior cancelada no servidor: ela não gravou e não poderá mais gravar. Novas operações estão liberadas.',
         },
         false,
       )
@@ -380,6 +536,7 @@ function createController(
 }
 
 const controllers = new WeakMap<FinanceService, Map<string, PendingFinanceController>>()
+const activeControllers = new Set<PendingFinanceController>()
 
 export function getPendingFinanceController(
   service: FinanceService,
@@ -396,7 +553,14 @@ export function getPendingFinanceController(
   if (!controller) {
     controller = createController(service, userId, companyId)
     byScope.set(scope, controller)
+    activeControllers.add(controller)
   }
   controller.sync()
   return controller
+}
+
+export function resetAllPendingFinanceControllers(): void {
+  for (const controller of activeControllers) {
+    controller.reset()
+  }
 }

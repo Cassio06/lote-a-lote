@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   clearAllPendingFinanceCommandMarkers,
   clearPendingFinanceCommandMarker,
@@ -88,5 +88,22 @@ describe('FIN-01 · Armazenamento escopado de marcadores opacos financeiros', ()
 
     clearAllPendingFinanceCommandMarkers()
     expect(loadPendingFinanceCommandMarkers('user-2', 'comp-b')).toHaveLength(0)
+  })
+
+  it('retorna false quando sessionStorage falha ao gravar o marcador opaco', () => {
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    try {
+      const saved = savePendingFinanceCommandMarker('user-1', 'comp-1', {
+        commandType: 'record_financial_settlement',
+        idempotencyKey: 'key-blocked',
+        obligationId: 'ob-1',
+        startedAt: '2026-12-11T15:00:00.000Z',
+      })
+      expect(saved).toBe(false)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

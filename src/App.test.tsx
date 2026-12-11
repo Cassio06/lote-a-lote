@@ -764,4 +764,144 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     ).toBeInTheDocument()
     expect(loadPendingFinanceCommandMarker('user-1', 'comp-1')).toBeNull()
   })
+
+  it('FIN-01 · navega Financeiro → Compra de origem → Voltar ao financeiro', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+
+    const fakeAuth = createFakeAuthService({
+      initialUser: { id: 'user-1', email: 'owner@exemplo.invalid' },
+    })
+    const fakeFinance = {
+      queryOverview: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          companyId: 'comp-1',
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+          hasOpeningBalance: false,
+          acquisitionCoverage: null,
+          cashCompany: {
+            entryCount: 0,
+            totalInflowsCents: 0n,
+            totalOutflowsCents: 0n,
+            netRegisteredMovementsCents: 0n,
+          },
+          cashFiltered: {
+            entryCount: 0,
+            totalInflowsCents: 0n,
+            totalOutflowsCents: 0n,
+            netRegisteredMovementsCents: 0n,
+            byOrigin: {
+              acquisition_supplier: 0n,
+              acquisition_freight: 0n,
+              direct_item_cost: 0n,
+              general_expense: 0n,
+            },
+          },
+          obligationsSummary: {
+            totalCount: 1,
+            openCount: 1,
+            partiallyPaidCount: 0,
+            paidCount: 0,
+            totalExpectedRemainingCents: 100000n,
+            overdueCount: 0,
+            overdueRemainingCents: 0n,
+            noDueDateOpenCount: 1,
+          },
+          obligationsFilteredTotal: 1,
+          obligations: [
+            {
+              id: 'ob-nav-1',
+              companyId: 'comp-1',
+              direction: 'payable' as const,
+              obligationOrigin: 'acquisition_supplier' as const,
+              originAcquisitionId: 'acq-nav-1',
+              originItemId: null,
+              originCostEntryId: null,
+              counterpartyName: 'Fornecedor Nav',
+              description: 'Compra · Lote Navegação',
+              competenceDate: '2026-12-10',
+              dueDate: null,
+              currencyCode: 'BRL' as const,
+              originalAmountCents: parseMoneyCents(100000),
+              paidAmountCents: parseMoneyCents(0),
+              remainingAmountCents: parseMoneyCents(100000),
+              status: 'open' as const,
+              notes: null,
+              recordedAt: '2026-12-10T10:00:00Z',
+              updatedAt: '2026-12-10T10:00:00Z',
+              version: 1,
+              acquisitionTitle: 'Lote Navegação',
+              acquisitionCompetenceDate: '2026-12-10',
+              itemSku: null,
+              itemTitle: null,
+              settlementCount: 0,
+              isOverdue: false,
+            },
+          ],
+          cashEntries: [],
+          unlinkedDirectCosts: [],
+        },
+      })),
+      getObligationDetail: vi.fn(),
+      createObligation: vi.fn(),
+      recordSettlement: vi.fn(),
+      checkCommandResult: vi.fn(),
+      abandonCommand: vi.fn(),
+    }
+    const fakeAcquisitions: AcquisitionsService = {
+      listAcquisitions: vi.fn(async () => ({ ok: true as const, data: [] })),
+      getAcquisitionDetail: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          acquisition: {
+            id: 'acq-nav-1',
+            company_id: 'comp-1',
+            acquisition_type: 'lot' as const,
+            title: 'Lote Navegação',
+            status: 'open' as const,
+            competence_date: '2026-12-10',
+            currency_code: 'BRL' as const,
+            contracted_amount_cents: parseMoneyCents(100000),
+            direct_freight_cents: null,
+            freight_mode: 'not_declared' as const,
+            cost_allocation_method: 'manual' as const,
+            cost_allocated_at: '2026-12-10T10:00:00Z',
+            notes: null,
+            source_system: 'app' as const,
+            recorded_by_source: 'user' as const,
+            created_by: 'user-1',
+            recorded_at: '2026-12-10T10:00:00Z',
+            updated_at: '2026-12-10T10:00:00Z',
+          },
+          items: [],
+          events: [],
+          allocatedSumCents: parseMoneyCents(100000),
+          allocationStatus: 'allocated' as const,
+        },
+      })),
+      createAcquisition: vi.fn(),
+      completeInitialCostAllocation: vi.fn(),
+    }
+
+    render(
+      <App
+        authServiceOverride={fakeAuth.service}
+        acquisitionsServiceOverride={fakeAcquisitions}
+        inventoryServiceOverride={null}
+        financeServiceOverride={fakeFinance}
+        configurationIssueOverride={null}
+      />,
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Abrir financeiro' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
+
+    await user.click(await screen.findByRole('button', { name: /Ver compra de origem: Lote Navegação/i }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Lote Navegação' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Voltar ao financeiro/i }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
+  })
 })

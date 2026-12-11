@@ -783,6 +783,19 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     expect(screen.getByText(/Revisão antes de confirmar a obrigação/i)).toBeInTheDocument()
     expect(screen.getByText(/Data efetiva:\s*11\/12\/2026/i)).toBeInTheDocument()
 
+    // Enquanto existir outro marcador pendente na mesma empresa, NÃO sobrescreve nem envia
+    await user.click(screen.getByRole('button', { name: 'Confirmar abertura de obrigação' }))
+    expect(createObligationSpy).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent(/Já existe outra confirmação financeira pendente/i)
+    expect(
+      loadPendingFinanceCommandMarker('user-1', 'comp-1', {
+        commandType: 'record_financial_settlement',
+        obligationId: 'ob-other',
+      }),
+    ).not.toBeNull()
+
+    // Após resolver a pendência anterior, o envio segue normalmente
+    clearAllPendingFinanceCommandMarkers()
     await user.click(screen.getByRole('button', { name: 'Confirmar abertura de obrigação' }))
     expect(createObligationSpy).toHaveBeenCalledTimes(1)
     const sentInput = createObligationSpy.mock.calls[0]![0] as CreateObligationInput
@@ -796,6 +809,14 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
       acquisitionId: 'acq-fin-1',
     })
     expect(marker?.idempotencyKey).toBe(sentInput.idempotencyKey)
+
+    // Insere marcador paralelo de outro fluxo para confirmar limpeza escopada na resolução
+    savePendingFinanceCommandMarker('user-1', 'comp-1', {
+      commandType: 'record_financial_settlement',
+      idempotencyKey: 'fin01-other-settlement',
+      obligationId: 'ob-other',
+      startedAt: '2026-12-11T12:00:00.000Z',
+    })
 
     // Simula F5: desmonta e remonta componente sem payload em memória
     unmount()

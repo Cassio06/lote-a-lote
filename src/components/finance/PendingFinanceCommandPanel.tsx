@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { formatBrlCents, formatIsoDatePtBr, formatTimestampPtBr } from '../../domain/acquisitions'
-import { PAYMENT_METHOD_LABELS } from '../../domain/finance'
+import { OBLIGATION_ORIGIN_LABELS, PAYMENT_METHOD_LABELS } from '../../domain/finance'
 import { AlertTriangleIcon, RefreshIcon } from '../Icons'
 import { ATTENTION_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from './financeStyles'
 import type { PendingFinanceController, PendingFinanceSnapshot } from './pendingFinanceController'
@@ -18,7 +18,7 @@ export function PendingFinanceCommandPanel({
   viewedObligationId,
   onOpenObligation,
 }: PendingFinanceCommandPanelProps) {
-  const { marker, attempt, activity, detail, attention } = snapshot
+  const { marker, attempt, obligationAttempt, activity, detail, attention } = snapshot
   const headingRef = useRef<HTMLHeadingElement>(null)
   const seenAttention = useRef(attention)
   const hasMarker = marker !== null
@@ -47,6 +47,8 @@ export function PendingFinanceCommandPanel({
   const targetId = marker.obligationId ?? null
   const isOtherObligation = viewedObligationId !== null && targetId !== viewedObligationId
   const method = attempt?.payload.paymentMethod
+  const obligationMethod = obligationAttempt?.payload.paymentMethod
+  const canResend = attempt !== null || obligationAttempt !== null
 
   return (
     <section
@@ -63,7 +65,11 @@ export function PendingFinanceCommandPanel({
             tabIndex={-1}
             className="text-base font-bold text-[var(--hm-text)]"
           >
-            {sendingFirstTime ? 'Enviando pagamento' : 'Confirmação pendente'}
+            {sendingFirstTime
+              ? isSettlement
+                ? 'Enviando pagamento'
+                : 'Enviando obrigação'
+              : 'Confirmação pendente'}
           </h2>
           <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
             {isSettlement ? 'Pagamento de obrigação' : 'Abertura de obrigação'} · tentativa de{' '}
@@ -103,6 +109,45 @@ export function PendingFinanceCommandPanel({
             </dd>
           </div>
         </dl>
+      ) : obligationAttempt ? (
+        <dl className="grid grid-cols-1 gap-3 tabular-nums min-[380px]:grid-cols-2 lg:grid-cols-4">
+          <div className="min-w-0">
+            <dt className="text-xs text-[var(--hm-text-muted)]">Origem</dt>
+            <dd className="text-sm font-bold break-words text-[var(--hm-text)]">
+              {OBLIGATION_ORIGIN_LABELS[obligationAttempt.payload.obligationOrigin]}
+            </dd>
+            <dd className="text-xs break-words text-[var(--hm-text-secondary)]">
+              {obligationAttempt.payload.description}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-xs text-[var(--hm-text-muted)]">Valor da obrigação</dt>
+            <dd className="text-sm font-bold break-words text-[var(--hm-text)]">
+              {formatBrlCents(obligationAttempt.payload.originalAmountCents)}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-xs text-[var(--hm-text-muted)]">Saída imediata no caixa</dt>
+            <dd className="text-sm font-bold break-words text-[var(--hm-text)]">
+              {obligationAttempt.payload.initialPaymentCents
+                ? formatBrlCents(obligationAttempt.payload.initialPaymentCents)
+                : 'Nenhuma (em aberto)'}
+            </dd>
+            <dd className="text-xs text-[var(--hm-text-secondary)]">
+              {obligationAttempt.payload.initialPaymentDate
+                ? formatIsoDatePtBr(obligationAttempt.payload.initialPaymentDate)
+                : obligationAttempt.payload.dueDate
+                  ? `Venc.: ${formatIsoDatePtBr(obligationAttempt.payload.dueDate)}`
+                  : 'Sem vencimento'}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-xs text-[var(--hm-text-muted)]">Meio de pagamento</dt>
+            <dd className="text-sm font-bold text-[var(--hm-text)]">
+              {obligationMethod ? PAYMENT_METHOD_LABELS[obligationMethod] : 'Não informado'}
+            </dd>
+          </div>
+        </dl>
       ) : (
         <p className="hm-surface-subtle rounded-xl p-3 text-sm text-[var(--hm-text-secondary)]">
           <strong className="text-[var(--hm-text)]">Prévia indisponível.</strong> Os valores desta
@@ -113,14 +158,18 @@ export function PendingFinanceCommandPanel({
 
       <p role="status" className="text-sm font-semibold text-[var(--hm-attention)]">
         {activity === 'submitting' ? 'Aguardando a resposta do servidor...' : null}
-        {activity === 'resending' ? 'Reenviando o mesmo pagamento...' : null}
+        {activity === 'resending'
+          ? isSettlement
+            ? 'Reenviando o mesmo pagamento...'
+            : 'Reenviando a mesma obrigação...'
+          : null}
         {activity === 'checking' ? 'Consultando o servidor...' : null}
         {activity === 'abandoning' ? 'Cancelando a tentativa...' : null}
         {activity === 'idle' ? (detail ?? 'Ainda não há resultado definitivo desta tentativa.') : null}
       </p>
 
       <p className="text-xs text-[var(--hm-text-secondary)] sm:text-sm">
-        Novos pagamentos desta empresa ficam bloqueados até uma resposta definitiva.
+        Novas operações financeiras desta empresa ficam bloqueadas até uma resposta definitiva.
         {activity === 'idle'
           ? ' Verificar apenas consulta; cancelar impede que a tentativa grave depois.'
           : ''}
@@ -138,14 +187,14 @@ export function PendingFinanceCommandPanel({
               <RefreshIcon className="h-4 w-4 shrink-0" />
               <span>Verificar no servidor</span>
             </button>
-            {attempt ? (
+            {canResend ? (
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void controller.resend()}
                 className={SECONDARY_BUTTON}
               >
-                Reenviar mesmo pagamento
+                {isSettlement ? 'Reenviar mesmo pagamento' : 'Reenviar mesma obrigação'}
               </button>
             ) : null}
             <button

@@ -66,6 +66,8 @@ interface InventorySectionProps {
   readonly selectedItemBanner?: string | null
   readonly onSelectItem: (itemId: string | null, banner?: string | null) => void
   readonly onOpenAcquisition: (acquisitionId: string) => void
+  readonly detailBackLabel?: string
+  readonly onDetailBackOverride?: () => void
   readonly autoReconciling?: boolean
   readonly initialReconcileFeedback?: {
     readonly kind: 'status' | 'error'
@@ -120,6 +122,8 @@ export function InventorySection({
   selectedItemBanner = null,
   onSelectItem,
   onOpenAcquisition,
+  detailBackLabel,
+  onDetailBackOverride,
   autoReconciling = false,
   initialReconcileFeedback = null,
   onSessionExpired,
@@ -531,11 +535,15 @@ export function InventorySection({
         itemId={selectedItemId}
         service={service}
         initialBanner={selectedItemBanner}
-        onBack={() => {
-          syncPendingMarker()
-          onSelectItem(null, null)
-          setReloadToken((prev) => prev + 1)
-        }}
+        backLabel={onDetailBackOverride ? (detailBackLabel ?? 'Voltar ao financeiro') : undefined}
+        onBack={
+          onDetailBackOverride ??
+          (() => {
+            syncPendingMarker()
+            onSelectItem(null, null)
+            setReloadToken((prev) => prev + 1)
+          })
+        }
         onOpenAcquisition={onOpenAcquisition}
         onItemUpdated={() => setReloadToken((prev) => prev + 1)}
         onSessionExpired={onSessionExpired}

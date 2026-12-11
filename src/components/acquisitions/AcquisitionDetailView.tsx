@@ -388,17 +388,38 @@ export function AcquisitionDetailView({
 
   async function submitOpenAcqObligation(payload: CreateObligationInput) {
     if (!financeService) return
-    setOpenObSubmitting(true)
     setOpenObError(null)
     setOpenObNotice(null)
 
-    savePendingFinanceCommandMarker(userId, companyId, {
+    // Nunca sobrescreve um marcador pendente já existente em outra operação da mesma empresa.
+    const existingOtherMarker = loadPendingFinanceCommandMarker(userId, companyId)
+    if (
+      existingOtherMarker &&
+      !(
+        existingOtherMarker.commandType === 'create_financial_obligation' &&
+        existingOtherMarker.idempotencyKey === payload.idempotencyKey
+      )
+    ) {
+      setOpenObError(
+        'Já existe outra confirmação financeira pendente de reconciliação nesta empresa. Resolva a tentativa pendente no Financeiro antes de confirmar uma nova obrigação.',
+      )
+      return
+    }
+
+    const saved = savePendingFinanceCommandMarker(userId, companyId, {
       commandType: 'create_financial_obligation',
       idempotencyKey: payload.idempotencyKey,
       acquisitionId: payload.originAcquisitionId ?? acquisitionId,
       startedAt: new Date().toISOString(),
     })
+    if (!saved) {
+      setOpenObError(
+        'Não foi possível salvar o marcador de segurança na sessão do navegador para recuperação após recarga. Nada foi enviado ao servidor. Libere o armazenamento de sessão e tente novamente.',
+      )
+      return
+    }
     onPendingMarkerChanged?.()
+    setOpenObSubmitting(true)
 
     const res = await financeService.createObligation(payload)
     setOpenObSubmitting(false)

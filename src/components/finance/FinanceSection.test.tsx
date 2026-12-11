@@ -92,23 +92,24 @@ const CASH_ENTRY: CashEntrySummary = {
 function overview(patch: Partial<FinancialOverview> = {}): FinancialOverview {
   const totals = {
     entryCount: 1,
-    totalInflowsCents: cents(0),
-    totalOutflowsCents: cents(40000),
-    netRegisteredMovementsCents: cents(-40000),
+    totalInflowsCents: 0n,
+    totalOutflowsCents: 40000n,
+    netRegisteredMovementsCents: -40000n,
   }
   return {
     companyId: 'comp-1',
     businessDate: '2026-12-11',
     timezone: 'America/Sao_Paulo',
     hasOpeningBalance: false,
+    acquisitionCoverage: null,
     cashCompany: totals,
     cashFiltered: {
       ...totals,
       byOrigin: {
-        acquisition_supplier: cents(40000),
-        acquisition_freight: cents(0),
-        direct_item_cost: cents(0),
-        general_expense: cents(0),
+        acquisition_supplier: 40000n,
+        acquisition_freight: 0n,
+        direct_item_cost: 0n,
+        general_expense: 0n,
       },
     },
     obligationsSummary: {
@@ -116,9 +117,9 @@ function overview(patch: Partial<FinancialOverview> = {}): FinancialOverview {
       openCount: 0,
       partiallyPaidCount: 2,
       paidCount: 0,
-      totalExpectedRemainingCents: cents(120000),
+      totalExpectedRemainingCents: 120000n,
       overdueCount: 1,
-      overdueRemainingCents: cents(60000),
+      overdueRemainingCents: 60000n,
       noDueDateOpenCount: 1,
     },
     obligationsFilteredTotal: 2,
@@ -132,18 +133,18 @@ function overview(patch: Partial<FinancialOverview> = {}): FinancialOverview {
 const EMPTY_OVERVIEW = overview({
   cashCompany: {
     entryCount: 0,
-    totalInflowsCents: cents(0),
-    totalOutflowsCents: cents(0),
-    netRegisteredMovementsCents: cents(0),
+    totalInflowsCents: 0n,
+    totalOutflowsCents: 0n,
+    netRegisteredMovementsCents: 0n,
   },
   obligationsSummary: {
     totalCount: 0,
     openCount: 0,
     partiallyPaidCount: 0,
     paidCount: 0,
-    totalExpectedRemainingCents: cents(0),
+    totalExpectedRemainingCents: 0n,
     overdueCount: 0,
-    overdueRemainingCents: cents(0),
+    overdueRemainingCents: 0n,
     noDueDateOpenCount: 0,
   },
   obligationsFilteredTotal: 0,
@@ -652,5 +653,173 @@ describe('FIN-01 · resultado incerto após recarga', () => {
     expect(service.recordSettlement).not.toHaveBeenCalled()
     expect(storedKey()).toBe('fin01-pay-outro-fluxo')
     expect(pendingPanel()).toBeInTheDocument()
+  })
+
+  it('exibe totais agregados acima de Number.MAX_SAFE_INTEGER sem perda de centavos', async () => {
+    const service = createService()
+    service.queryOverview.mockResolvedValueOnce({
+      ok: true,
+      data: overview({
+        cashCompany: {
+          entryCount: 2,
+          totalInflowsCents: 0n,
+          totalOutflowsCents: 9007199254740993n,
+          netRegisteredMovementsCents: -9007199254740993n,
+        },
+        cashFiltered: {
+          entryCount: 2,
+          totalInflowsCents: 0n,
+          totalOutflowsCents: 9007199254740993n,
+          netRegisteredMovementsCents: -9007199254740993n,
+          byOrigin: {
+            acquisition_supplier: 9007199254740991n,
+            acquisition_freight: 2n,
+            direct_item_cost: 0n,
+            general_expense: 0n,
+          },
+        },
+      }),
+    })
+    renderSection(service)
+
+    expect(await screen.findByText(/^-R\$\s*90\.071\.992\.547\.409,93$/)).toBeInTheDocument()
+    expect(screen.getByText(/^R\$\s*90\.071\.992\.547\.409,93$/)).toBeInTheDocument()
+  })
+
+  it('bloqueia envio com erro recuperável quando o armazenamento de sessão falha ao salvar o marcador', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('SecurityError: storage blocked')
+    })
+    try {
+      renderSection(service, { initialObligationId: 'ob-1' })
+      await reviewPayment(user)
+      await user.click(screen.getByRole('button', { name: 'Confirmar pagamento' }))
+
+      expect(service.recordSettlement).not.toHaveBeenCalled()
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /Não foi possível salvar o marcador de segurança/i,
+      )
+    } finally {
+      setItemSpy.mockRestore()
+    }
+  })
+
+  it('limpa somente o marcador do comando resolvido e preserva outro marcador pendente na empresa', async () => {
+    const user = userEvent.setup()
+    savePendingFinanceCommandMarker('user-1', 'comp-1', {
+      commandType: 'create_financial_obligation',
+      idempotencyKey: 'fin01-acq-ob-preservado',
+      acquisitionId: 'acq-1',
+      startedAt: '2026-12-11T10:00:00Z',
+    })
+    seedMarker('ob-1', 'fin01-pay-resolvido')
+    const service = createService()
+    renderSection(service, { initialObligationId: 'ob-1' })
+
+    await user.click(screen.getByRole('button', { name: 'Cancelar tentativa anterior' }))
+
+    expect(service.abandonCommand).toHaveBeenCalledWith(
+      'comp-1',
+      'record_financial_settlement',
+      'fin01-pay-resolvido',
+    )
+    expect(
+      loadPendingFinanceCommandMarker('user-1', 'comp-1', {
+        commandType: 'record_financial_settlement',
+        idempotencyKey: 'fin01-pay-resolvido',
+      }),
+    ).toBeNull()
+    expect(
+      loadPendingFinanceCommandMarker('user-1', 'comp-1', {
+        commandType: 'create_financial_obligation',
+        idempotencyKey: 'fin01-acq-ob-preservado',
+      }),
+    ).not.toBeNull()
+  })
+
+  it('registra despesa geral e vincula/paga custo direto EST-03 com revisão explícita antes de enviar', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    service.queryOverview.mockResolvedValue({
+      ok: true,
+      data: overview({
+        unlinkedDirectCosts: [
+          {
+            costEntryId: 'ce-est03-1',
+            itemId: 'item-gpu-1',
+            itemSku: 'GPU-0001',
+            itemTitle: 'RTX 3070 Bancada',
+            costOrigin: 'pre_sale_maintenance',
+            amountCents: cents(5000),
+            businessDate: '2026-12-10',
+            description: 'Troca de pasta térmica',
+            recordedAt: '2026-12-10T10:00:00Z',
+          },
+        ],
+      }),
+    })
+    service.createObligation.mockImplementation(async (input) => ({
+      ok: true,
+      data: {
+        replayed: false,
+        executionId: 'exec-ob-1',
+        obligationId: 'ob-created-1',
+        obligationOrigin: input.obligationOrigin,
+        originAcquisitionId: input.originAcquisitionId ?? null,
+        originItemId: input.originCostEntryId ? 'item-gpu-1' : null,
+        originCostEntryId: input.originCostEntryId ?? null,
+        description: input.description,
+        originalAmountCents: input.originalAmountCents,
+        paidAmountCents: input.initialPaymentCents ?? cents(0),
+        remainingAmountCents: cents(input.originalAmountCents - (input.initialPaymentCents ?? 0)),
+        status: input.initialPaymentCents ? 'paid' : 'open',
+        settlementId: input.initialPaymentCents ? 'set-new' : null,
+        cashEntryId: input.initialPaymentCents ? 'cash-new' : null,
+        initialPaymentCents: input.initialPaymentCents ?? null,
+        initialPaymentDate: input.initialPaymentDate ?? null,
+        version: 1,
+        recordedAt: '2026-12-11T12:00:00Z',
+      },
+    }))
+
+    renderSection(service)
+
+    // 1. Fluxo de despesa geral (revisão explícita -> confirmação)
+    await user.click(await screen.findByRole('button', { name: 'Registrar despesa geral' }))
+    await user.type(screen.getByLabelText('Descrição'), 'Embalagens antiestáticas')
+    await user.type(screen.getByLabelText('Valor (R$)'), '75,00')
+    await user.click(screen.getByLabelText(/Confirmar pagamento integral imediato no caixa/i))
+    await user.click(screen.getByRole('button', { name: 'Revisar despesa geral' }))
+
+    expect(screen.getByRole('heading', { name: 'Revisão antes de confirmar' })).toBeInTheDocument()
+    expect(screen.getByText(/Data efetiva:\s*11\/12\/2026/)).toBeInTheDocument()
+    expect(service.createObligation).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Confirmar despesa geral' }))
+    expect(service.createObligation).toHaveBeenCalledTimes(1)
+    expect(service.createObligation.mock.calls[0]![0]).toMatchObject({
+      obligationOrigin: 'general_expense',
+      description: 'Embalagens antiestáticas',
+      originalAmountCents: 7500,
+      initialPaymentCents: 7500,
+      initialPaymentDate: '2026-12-11',
+    })
+
+    // 2. Fluxo de custo direto EST-03 (valor fixo da peça, revisão explícita -> confirmação)
+    await user.click(screen.getByRole('button', { name: /Vincular ou pagar custo direto: GPU-0001/i }))
+    await user.click(screen.getByRole('button', { name: 'Revisar vínculo de custo direto' }))
+    expect(screen.getByRole('heading', { name: 'Revisão antes de confirmar' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Confirmar vínculo de custo direto' }))
+
+    expect(service.createObligation).toHaveBeenCalledTimes(2)
+    expect(service.createObligation.mock.calls[1]![0]).toMatchObject({
+      obligationOrigin: 'direct_item_cost',
+      originCostEntryId: 'ce-est03-1',
+      originalAmountCents: 5000,
+      initialPaymentCents: 5000,
+      initialPaymentDate: '2026-12-11',
+    })
   })
 })

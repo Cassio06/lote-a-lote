@@ -29,6 +29,8 @@ import {
 } from './components/Icons'
 import { ThemeSelector } from './components/ThemeSelector'
 import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
+import { FinanceSection } from './components/finance/FinanceSection'
+import { resetAllPendingFinanceControllers } from './components/finance/pendingFinanceController'
 import { InventorySection } from './components/inventory/InventorySection'
 import { DEFAULT_INVENTORY_QUERY } from './domain/inventory'
 import {
@@ -243,6 +245,9 @@ export function App({
     readonly banner: string | null
   } | null>(null)
   const [returnToInventoryItemId, setReturnToInventoryItemId] = useState<string | null>(null)
+  const [returnAcqToFinance, setReturnAcqToFinance] = useState(false)
+  const [returnItemToFinance, setReturnItemToFinance] = useState(false)
+  const [selectedObligationId, setSelectedObligationId] = useState<string | null>(null)
   const [autoReconciling, setAutoReconciling] = useState(false)
   const [reloadReconcileFeedback, setReloadReconcileFeedback] = useState<{
     readonly kind: 'status' | 'error'
@@ -278,6 +283,7 @@ export function App({
       clearAllPendingPriceChangeMarkers()
       clearAllPendingTechnicalEventMarkers()
       clearAllPendingFinanceCommandMarkers()
+      resetAllPendingFinanceControllers()
     }
   }, [auth.state.status])
 
@@ -609,6 +615,7 @@ export function App({
   const handleOpenNewAcquisition = useCallback(() => {
     setRecoveredDetail(null)
     setReturnToInventoryItemId(null)
+    setReturnAcqToFinance(false)
     setReloadReconcileFeedback(null)
     setAcquisitionsInitialView('create')
     setAcquisitionsViewKey((prev) => prev + 1)
@@ -619,6 +626,7 @@ export function App({
     if (sectionId === 'aquisicoes') {
       setRecoveredDetail(null)
       setReturnToInventoryItemId(null)
+      setReturnAcqToFinance(false)
       setReloadReconcileFeedback(null)
       setAcquisitionsInitialView('list')
       setAcquisitionsViewKey((prev) => prev + 1)
@@ -626,7 +634,11 @@ export function App({
     if (sectionId === 'estoque') {
       setSelectedInventoryItemId(null)
       setSelectedInventoryItemBanner(null)
+      setReturnItemToFinance(false)
       setInventoryReconcileFeedback(null)
+    }
+    if (sectionId === 'financeiro') {
+      setSelectedObligationId(null)
     }
     setActiveSection(sectionId)
   }, [])
@@ -634,6 +646,7 @@ export function App({
   const handleOpenOriginAcquisitionFromInventory = useCallback(
     (acquisitionId: string) => {
       setReturnToInventoryItemId(selectedInventoryItemId)
+      setReturnAcqToFinance(false)
       setRecoveredDetail({ acquisitionId, banner: null })
       setReloadReconcileFeedback(null)
       setAcquisitionsInitialView('list')
@@ -643,14 +656,50 @@ export function App({
     [selectedInventoryItemId],
   )
 
+  const handleOpenOriginAcquisitionFromFinance = useCallback((acquisitionId: string) => {
+    setReturnToInventoryItemId(null)
+    setReturnAcqToFinance(true)
+    setRecoveredDetail({ acquisitionId, banner: null })
+    setReloadReconcileFeedback(null)
+    setAcquisitionsInitialView('list')
+    setAcquisitionsViewKey((prev) => prev + 1)
+    setActiveSection('aquisicoes')
+  }, [])
+
   const handleReturnFromOriginAcquisition = useCallback(() => {
+    if (returnAcqToFinance) {
+      setReturnAcqToFinance(false)
+      setRecoveredDetail(null)
+      setActiveSection('financeiro')
+      return
+    }
     const targetItemId = returnToInventoryItemId
     setReturnToInventoryItemId(null)
     setRecoveredDetail(null)
     setSelectedInventoryItemId(targetItemId)
     setSelectedInventoryItemBanner(null)
     setActiveSection('estoque')
-  }, [returnToInventoryItemId])
+  }, [returnAcqToFinance, returnToInventoryItemId])
+
+  const handleOpenOriginInventoryItemFromFinance = useCallback((itemId: string) => {
+    setReturnItemToFinance(true)
+    setSelectedInventoryItemId(itemId)
+    setSelectedInventoryItemBanner(null)
+    setInventoryReconcileFeedback(null)
+    setActiveSection('estoque')
+  }, [])
+
+  const handleReturnFromOriginInventoryItem = useCallback(() => {
+    setReturnItemToFinance(false)
+    setSelectedInventoryItemId(null)
+    setSelectedInventoryItemBanner(null)
+    setActiveSection('financeiro')
+  }, [])
+
+  const handleOpenObligationFromAcquisition = useCallback((obligationId: string) => {
+    setSelectedObligationId(obligationId)
+    setActiveSection('financeiro')
+  }, [])
 
   const handleSignOut = useCallback(async () => {
     handledReloadKeyRef.current = null
@@ -660,8 +709,12 @@ export function App({
     clearAllPendingPriceChangeMarkers()
     clearAllPendingTechnicalEventMarkers()
     clearAllPendingFinanceCommandMarkers()
+    resetAllPendingFinanceControllers()
     setRecoveredDetail(null)
     setReturnToInventoryItemId(null)
+    setReturnAcqToFinance(false)
+    setReturnItemToFinance(false)
+    setSelectedObligationId(null)
     setReloadReconcileFeedback(null)
     setAutoReconciling(false)
     setInventoryQuery(DEFAULT_INVENTORY_QUERY)
@@ -872,6 +925,14 @@ export function App({
                         </button>
                         <button
                           type="button"
+                          onClick={() => handleSelectNavSection('financeiro')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <WalletIcon className="h-4 w-4 shrink-0" />
+                          <span>Abrir financeiro</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setActiveSection('aparencia')}
                           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
@@ -923,10 +984,15 @@ export function App({
                 selectedItemId={selectedInventoryItemId}
                 selectedItemBanner={selectedInventoryItemBanner}
                 onSelectItem={(itemId, banner) => {
+                  setReturnItemToFinance(false)
                   setSelectedInventoryItemId(itemId)
                   setSelectedInventoryItemBanner(banner ?? null)
                 }}
                 onOpenAcquisition={handleOpenOriginAcquisitionFromInventory}
+                detailBackLabel={returnItemToFinance ? 'Voltar ao financeiro' : undefined}
+                onDetailBackOverride={
+                  returnItemToFinance ? handleReturnFromOriginInventoryItem : undefined
+                }
                 autoReconciling={inventoryAutoReconciling}
                 initialReconcileFeedback={inventoryReconcileFeedback}
                 onSessionExpired={handleSessionExpired}
@@ -941,13 +1007,30 @@ export function App({
                 initialView={acquisitionsInitialView}
                 initialDetail={recoveredDetail}
                 detailBackLabel={
-                  returnToInventoryItemId !== null ? 'Voltar ao item no estoque' : undefined
+                  returnAcqToFinance
+                    ? 'Voltar ao financeiro'
+                    : returnToInventoryItemId !== null
+                      ? 'Voltar ao item no estoque'
+                      : undefined
                 }
                 onDetailBackOverride={
-                  returnToInventoryItemId !== null ? handleReturnFromOriginAcquisition : undefined
+                  returnAcqToFinance || returnToInventoryItemId !== null
+                    ? handleReturnFromOriginAcquisition
+                    : undefined
                 }
+                onOpenObligation={handleOpenObligationFromAcquisition}
                 autoReconciling={autoReconciling}
                 initialReconcileFeedback={reloadReconcileFeedback}
+                onSessionExpired={handleSessionExpired}
+              />
+            ) : activeSection === 'financeiro' ? (
+              <FinanceSection
+                userId={user.id}
+                companyId={company.companyId}
+                service={financeService}
+                initialObligationId={selectedObligationId}
+                onOpenAcquisition={handleOpenOriginAcquisitionFromFinance}
+                onOpenInventoryItem={handleOpenOriginInventoryItemFromFinance}
                 onSessionExpired={handleSessionExpired}
               />
             ) : (

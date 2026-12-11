@@ -144,6 +144,7 @@ function FinanceWorkspace({
           companyId={companyId}
           service={service}
           controller={controller}
+          snapshot={snapshot}
           revision={snapshot.revision}
           query={query}
           onQueryChange={setQuery}

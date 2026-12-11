@@ -1,25 +1,42 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { formatBrlCents, formatIsoDatePtBr } from '../../domain/acquisitions'
+import {
+  formatBrlCents,
+  formatIsoDatePtBr,
+  generateIdempotencyKey,
+  parseBrlInputToCents,
+} from '../../domain/acquisitions'
 import {
   DEFAULT_FINANCE_QUERY,
   OBLIGATION_ORIGIN_LABELS,
   OBLIGATION_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
+  PAYMENT_METHOD_OPTIONS,
   areFinanceQueriesEqual,
   type FinanceObligationStatusFilter,
   type FinanceOriginFilter,
   type FinanceQuery,
   type FinancialObligationOrigin,
+  type PaymentMethod,
 } from '../../domain/finance'
-import type { FinanceService, FinancialOverview } from '../../finance/types'
-import { RefreshIcon } from '../Icons'
+import type {
+  CreateObligationInput,
+  FinanceService,
+  FinancialOverview,
+  UnlinkedDirectCostItem,
+} from '../../finance/types'
+import { PlusIcon, RefreshIcon } from '../Icons'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from './financeStyles'
-import type { PendingFinanceController } from './pendingFinanceController'
+import type {
+  ObligationAttempt,
+  PendingFinanceController,
+  PendingFinanceSnapshot,
+} from './pendingFinanceController'
 
 interface FinanceOverviewViewProps {
   readonly companyId: string
   readonly service: FinanceService
   readonly controller: PendingFinanceController
+  readonly snapshot: PendingFinanceSnapshot
   readonly revision: number
   readonly query: FinanceQuery
   readonly onQueryChange: (query: FinanceQuery) => void
@@ -28,6 +45,10 @@ interface FinanceOverviewViewProps {
   readonly onOpenAcquisition?: (acquisitionId: string) => void
   readonly onOpenInventoryItem?: (itemId: string) => void
 }
+
+type ComposerMode =
+  | { readonly kind: 'general_expense' }
+  | { readonly kind: 'direct_item_cost'; readonly cost: UnlinkedDirectCostItem }
 
 interface OverviewLoad {
   readonly queryKey: string
@@ -113,6 +134,7 @@ export function FinanceOverviewView({
   companyId,
   service,
   controller,
+  snapshot,
   revision,
   query,
   onQueryChange,
@@ -125,10 +147,34 @@ export function FinanceOverviewView({
   const [load, setLoad] = useState<OverviewLoad | null>(null)
   const [draft, setDraft] = useState<FinanceQuery>(query)
   const [filterError, setFilterError] = useState<string | null>(null)
+  const [composer, setComposer] = useState<ComposerMode | null>(null)
+  const [obDescription, setObDescription] = useState('')
+  const [obAmountInput, setObAmountInput] = useState('')
+  const [obCounterparty, setObCounterparty] = useState('')
+  const [obDueDate, setObDueDate] = useState('')
+  const [obPayNow, setObPayNow] = useState(false)
+  const [obPayDate, setObPayDate] = useState('')
+  const [obPayMethod, setObPayMethod] = useState<PaymentMethod | ''>('pix')
+  const [obNotes, setObNotes] = useState('')
+  const [obError, setObError] = useState<string | null>(null)
+  const [obReview, setObReview] = useState<ObligationAttempt | null>(null)
+  const [seenConfirmed, setSeenConfirmed] = useState(snapshot.confirmed)
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const composerHeadingRef = useRef<HTMLHeadingElement>(null)
+  const reviewHeadingRef = useRef<HTMLHeadingElement>(null)
   const dateFromRef = useRef<HTMLInputElement>(null)
   const restoreRef = useRef<HTMLButtonElement>(null)
   const pendingRestore = useRef(restoreFocusId !== null)
+
+  // Uma gravação confirmada fecha e limpa o rascunho; recusas e cancelamentos o preservam.
+  if (seenConfirmed !== snapshot.confirmed) {
+    setSeenConfirmed(snapshot.confirmed)
+    setComposer(null)
+    setObReview(null)
+    setObError(null)
+  }
+
+  const locked = snapshot.marker !== null
 
   const queryKey = [query.dateFrom, query.dateTo, query.origin, query.obligationStatus].join('|')
   const requestKey = `${queryKey}#${reloadToken}#${revision}`
@@ -169,7 +215,111 @@ export function FinanceOverviewView({
     }
   }, [data])
 
+  useEffect(() => {
+    if (obReview) {
+      reviewHeadingRef.current?.focus()
+    } else if (composer) {
+      composerHeadingRef.current?.focus()
+    }
+  }, [composer, obReview])
+
   const reload = () => setReloadToken((previous) => previous + 1)
+
+  function openGeneralExpenseComposer() {
+    if (!data || locked) return
+    controller.dismissResolution()
+    setComposer({ kind: 'general_expense' })
+    setObDescription('')
+    setObAmountInput('')
+    setObCounterparty('')
+    setObDueDate('')
+    setObPayNow(false)
+    setObPayDate(data.businessDate)
+    setObPayMethod('pix')
+    setObNotes('')
+    setObError(null)
+    setObReview(null)
+  }
+
+  function openDirectCostComposer(cost: UnlinkedDirectCostItem) {
+    if (!data || locked) return
+    controller.dismissResolution()
+    setComposer({ kind: 'direct_item_cost', cost })
+    setObDescription(`${cost.itemSku} · ${cost.description}`)
+    setObAmountInput('')
+    setObCounterparty('')
+    setObDueDate('')
+    setObPayNow(true)
+    setObPayDate(data.businessDate)
+    setObPayMethod('pix')
+    setObNotes('')
+    setObError(null)
+    setObReview(null)
+  }
+
+  function handlePrepareObligationReview(event: FormEvent) {
+    event.preventDefault()
+    if (!data || !composer || locked) return
+    controller.dismissResolution()
+    setObError(null)
+
+    const trimmedDesc = obDescription.trim()
+    if (trimmedDesc.length === 0 || trimmedDesc.length > 240) {
+      setObError('Informe uma descrição entre 1 e 240 caracteres.')
+      return
+    }
+
+    let amountCents = composer.kind === 'direct_item_cost' ? composer.cost.amountCents : null
+    if (composer.kind === 'general_expense') {
+      const parsed = parseBrlInputToCents(obAmountInput)
+      if (!parsed.ok || parsed.value === null || parsed.value <= 0) {
+        setObError('Informe um valor positivo em reais (ex.: 120,00).')
+        return
+      }
+      amountCents = parsed.value
+    }
+
+    const effectivePayDate = obPayDate || data.businessDate
+    if (obPayNow) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(effectivePayDate) || effectivePayDate < '1970-01-01') {
+        setObError('Informe a data efetiva do pagamento.')
+        return
+      }
+      if (effectivePayDate > data.businessDate) {
+        setObError(
+          `A data efetiva não pode ser posterior a ${formatIsoDatePtBr(data.businessDate)}, data atual da empresa.`,
+        )
+        return
+      }
+    }
+
+    const payload: CreateObligationInput = {
+      companyId,
+      idempotencyKey: generateIdempotencyKey(
+        composer.kind === 'direct_item_cost' ? 'fin01-dcost' : 'fin01-gexp',
+      ),
+      obligationOrigin: composer.kind,
+      description: trimmedDesc,
+      competenceDate:
+        composer.kind === 'direct_item_cost' ? composer.cost.businessDate : data.businessDate,
+      originalAmountCents: amountCents!,
+      dueDate: obPayNow ? null : obDueDate.trim() || null,
+      originCostEntryId: composer.kind === 'direct_item_cost' ? composer.cost.costEntryId : null,
+      counterpartyName: obCounterparty.trim() || null,
+      notes: obNotes.trim() || null,
+      initialPaymentCents: obPayNow ? amountCents! : null,
+      initialPaymentDate: obPayNow ? effectivePayDate : null,
+      paymentMethod: obPayNow && obPayMethod ? obPayMethod : null,
+    }
+    setObReview({ payload })
+  }
+
+  function handleConfirmObligation() {
+    if (!obReview || locked) return
+    const attempt = obReview
+    setObReview(null)
+    void controller.submitObligation(attempt)
+  }
 
   function applyQuery(next: FinanceQuery) {
     setFilterError(null)
@@ -209,11 +359,302 @@ export function FinanceOverviewView({
               : 'Contas a pagar e caixa'}
           </p>
         </div>
-        <button type="button" onClick={reload} disabled={refreshing} className={SECONDARY_BUTTON}>
-          <RefreshIcon className="h-4 w-4 shrink-0" />
-          <span>{refreshing && data ? 'Atualizando...' : 'Atualizar'}</span>
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {data ? (
+            <button
+              type="button"
+              onClick={openGeneralExpenseComposer}
+              disabled={locked}
+              className={PRIMARY_BUTTON}
+            >
+              <PlusIcon className="h-4 w-4 shrink-0" />
+              <span>Registrar despesa geral</span>
+            </button>
+          ) : null}
+          <button type="button" onClick={reload} disabled={refreshing} className={SECONDARY_BUTTON}>
+            <RefreshIcon className="h-4 w-4 shrink-0" />
+            <span>{refreshing && data ? 'Atualizando...' : 'Atualizar'}</span>
+          </button>
+        </div>
       </div>
+
+      {composer && data ? (
+        <section
+          aria-labelledby="titulo-nova-obrigacao-financeiro"
+          className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-5"
+        >
+          {!obReview ? (
+            <form noValidate onSubmit={handlePrepareObligationReview} className="flex flex-col gap-3">
+              <div>
+                <h2
+                  id="titulo-nova-obrigacao-financeiro"
+                  ref={composerHeadingRef}
+                  tabIndex={-1}
+                  className="text-base font-bold text-[var(--hm-text)] focus:outline-none"
+                >
+                  {composer.kind === 'direct_item_cost'
+                    ? `Vincular / pagar custo direto · ${composer.cost.itemSku}`
+                    : 'Registrar despesa geral da empresa'}
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                  {composer.kind === 'direct_item_cost'
+                    ? `Valor exato já registrado na peça (${formatBrlCents(composer.cost.amountCents)} em ${formatIsoDatePtBr(composer.cost.businessDate)}). A liquidação gera saída no caixa uma única vez sem duplicar o custo da unidade.`
+                    : 'Despesa geral vinculada à empresa, sem imputar custo a nenhuma peça. Você revisará valor e data antes de confirmar.'}
+                </p>
+              </div>
+
+              {obError ? (
+                <p role="alert" className="hm-badge-attention rounded-xl p-3 text-sm">
+                  {obError}
+                </p>
+              ) : null}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-1.5 sm:col-span-2">
+                  <label htmlFor="fin-ob-desc" className={FIELD_LABEL}>
+                    Descrição
+                  </label>
+                  <input
+                    id="fin-ob-desc"
+                    type="text"
+                    maxLength={240}
+                    value={obDescription}
+                    onChange={(event) => {
+                      setObDescription(event.target.value)
+                      setObError(null)
+                    }}
+                    placeholder={
+                      composer.kind === 'direct_item_cost'
+                        ? 'Descrição do custo direto'
+                        : 'Ex.: Embalagens antiestáticas, internet bancada'
+                    }
+                    className={FIELD}
+                  />
+                </div>
+
+                {composer.kind === 'general_expense' ? (
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <label htmlFor="fin-ob-amount" className={FIELD_LABEL}>
+                      Valor (R$)
+                    </label>
+                    <input
+                      id="fin-ob-amount"
+                      type="text"
+                      inputMode="decimal"
+                      value={obAmountInput}
+                      onChange={(event) => {
+                        setObAmountInput(event.target.value)
+                        setObError(null)
+                      }}
+                      placeholder="Ex.: 120,00"
+                      className={FIELD}
+                    />
+                  </div>
+                ) : (
+                  <div className="hm-surface-subtle flex flex-col justify-center rounded-xl p-3">
+                    <span className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                      Valor vinculado (EST-03)
+                    </span>
+                    <span className="mt-0.5 text-sm font-bold tabular-nums text-[var(--hm-text)]">
+                      {formatBrlCents(composer.cost.amountCents)}
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <label htmlFor="fin-ob-counterparty" className={FIELD_LABEL}>
+                    Fornecedor / destinatário (opcional)
+                  </label>
+                  <input
+                    id="fin-ob-counterparty"
+                    type="text"
+                    maxLength={160}
+                    value={obCounterparty}
+                    onChange={(event) => setObCounterparty(event.target.value)}
+                    placeholder="Ex.: Loja de insumos / técnico"
+                    className={FIELD}
+                  />
+                </div>
+
+                {!obPayNow ? (
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <label htmlFor="fin-ob-due" className={FIELD_LABEL}>
+                      Vencimento (opcional)
+                    </label>
+                    <input
+                      id="fin-ob-due"
+                      type="date"
+                      value={obDueDate}
+                      onChange={(event) => setObDueDate(event.target.value)}
+                      className={FIELD}
+                    />
+                  </div>
+                ) : null}
+
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <label htmlFor="fin-ob-notes" className={FIELD_LABEL}>
+                    Observações (opcional)
+                  </label>
+                  <input
+                    id="fin-ob-notes"
+                    type="text"
+                    maxLength={240}
+                    value={obNotes}
+                    onChange={(event) => setObNotes(event.target.value)}
+                    className={FIELD}
+                  />
+                </div>
+              </div>
+
+              <label className="flex min-h-10 cursor-pointer items-center gap-2 text-xs text-[var(--hm-text)] sm:text-sm">
+                <input
+                  type="checkbox"
+                  checked={obPayNow}
+                  onChange={(event) => {
+                    setObPayNow(event.target.checked)
+                    setObError(null)
+                  }}
+                  className="h-4 w-4 accent-[var(--hm-action)]"
+                />
+                <span>Confirmar pagamento integral imediato no caixa</span>
+              </label>
+
+              {obPayNow ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <label htmlFor="fin-ob-paydate" className={FIELD_LABEL}>
+                      Data efetiva do pagamento
+                    </label>
+                    <input
+                      id="fin-ob-paydate"
+                      type="date"
+                      max={data.businessDate}
+                      value={obPayDate || data.businessDate}
+                      onChange={(event) => {
+                        setObPayDate(event.target.value)
+                        setObError(null)
+                      }}
+                      className={FIELD}
+                    />
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <label htmlFor="fin-ob-method" className={FIELD_LABEL}>
+                      Meio de pagamento (opcional)
+                    </label>
+                    <select
+                      id="fin-ob-method"
+                      value={obPayMethod}
+                      onChange={(event) => setObPayMethod(event.target.value as PaymentMethod | '')}
+                      className={FIELD}
+                    >
+                      <option value="">Não informado</option>
+                      {PAYMENT_METHOD_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setComposer(null)
+                    setObError(null)
+                  }}
+                  className={SECONDARY_BUTTON}
+                >
+                  Cancelar
+                </button>
+                <button type="submit" disabled={locked} className={PRIMARY_BUTTON}>
+                  {composer.kind === 'direct_item_cost'
+                    ? 'Revisar vínculo de custo direto'
+                    : 'Revisar despesa geral'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="hm-surface-subtle flex flex-col gap-4 rounded-xl p-4">
+              <h2
+                id="titulo-nova-obrigacao-financeiro"
+                ref={reviewHeadingRef}
+                tabIndex={-1}
+                className="text-base font-bold text-[var(--hm-text)] focus:outline-none"
+              >
+                Revisão antes de confirmar
+              </h2>
+              <dl className="grid grid-cols-1 gap-3 tabular-nums sm:grid-cols-2 lg:grid-cols-4">
+                <div className="min-w-0">
+                  <dt className="text-xs text-[var(--hm-text-muted)]">Origem</dt>
+                  <dd className="text-sm font-bold break-words text-[var(--hm-text)]">
+                    {OBLIGATION_ORIGIN_LABELS[obReview.payload.obligationOrigin]}
+                  </dd>
+                  <dd className="text-xs break-words text-[var(--hm-text-secondary)]">
+                    {obReview.payload.description}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-xs text-[var(--hm-text-muted)]">Valor da obrigação</dt>
+                  <dd className="text-sm font-bold break-words text-[var(--hm-text)]">
+                    {formatBrlCents(obReview.payload.originalAmountCents)}
+                  </dd>
+                  <dd className="text-xs text-[var(--hm-text-secondary)]">
+                    Competência {formatIsoDatePtBr(obReview.payload.competenceDate)}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-xs text-[var(--hm-text-muted)]">Saída imediata no caixa</dt>
+                  <dd className="text-sm font-bold break-words text-[var(--hm-text)]">
+                    {obReview.payload.initialPaymentCents
+                      ? formatBrlCents(obReview.payload.initialPaymentCents)
+                      : 'Nenhuma (fica em aberto)'}
+                  </dd>
+                  <dd className="text-xs text-[var(--hm-text-secondary)]">
+                    {obReview.payload.initialPaymentDate
+                      ? `Data efetiva: ${formatIsoDatePtBr(obReview.payload.initialPaymentDate)}`
+                      : `Vencimento: ${obReview.payload.dueDate ? formatIsoDatePtBr(obReview.payload.dueDate) : 'Não informado'}`}
+                  </dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-xs text-[var(--hm-text-muted)]">
+                    {obReview.payload.initialPaymentCents ? 'Meio de pagamento' : 'Saldo previsto'}
+                  </dt>
+                  <dd className="text-sm font-bold text-[var(--hm-text)]">
+                    {obReview.payload.initialPaymentCents
+                      ? obReview.payload.paymentMethod
+                        ? PAYMENT_METHOD_LABELS[obReview.payload.paymentMethod]
+                        : 'Não informado'
+                      : formatBrlCents(obReview.payload.originalAmountCents)}
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--hm-border)] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setObReview(null)}
+                  className={SECONDARY_BUTTON}
+                >
+                  Editar dados
+                </button>
+                <button
+                  type="button"
+                  disabled={locked}
+                  onClick={handleConfirmObligation}
+                  className={PRIMARY_BUTTON}
+                >
+                  {obReview.payload.obligationOrigin === 'direct_item_cost'
+                    ? 'Confirmar vínculo de custo direto'
+                    : 'Confirmar despesa geral'}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      ) : null}
 
       <form
         noValidate
@@ -584,16 +1025,27 @@ export function FinanceOverviewView({
                         {cost.description} · {formatIsoDatePtBr(cost.businessDate)}
                       </p>
                     </div>
-                    {onOpenInventoryItem ? (
+                    <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => onOpenInventoryItem(cost.itemId)}
-                        aria-label={`Ver peça sem obrigação: ${cost.itemSku}`}
-                        className={SECONDARY_BUTTON}
+                        disabled={locked}
+                        onClick={() => openDirectCostComposer(cost)}
+                        aria-label={`Vincular ou pagar custo direto: ${cost.itemSku}`}
+                        className={PRIMARY_BUTTON}
                       >
-                        Ver peça
+                        Vincular / pagar
                       </button>
-                    ) : null}
+                      {onOpenInventoryItem ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenInventoryItem(cost.itemId)}
+                          aria-label={`Ver peça sem obrigação: ${cost.itemSku}`}
+                          className={SECONDARY_BUTTON}
+                        >
+                          Ver peça
+                        </button>
+                      ) : null}
+                    </div>
                   </li>
                 ))}
               </ul>

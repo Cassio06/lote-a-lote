@@ -81,6 +81,7 @@ interface InventoryItemDetailViewProps {
   readonly itemId: string
   readonly service: InventoryService
   readonly initialBanner?: string | null
+  readonly backLabel?: string
   readonly onBack: () => void
   readonly onOpenAcquisition: (acquisitionId: string) => void
   readonly onItemUpdated?: () => void
@@ -111,6 +112,7 @@ export function InventoryItemDetailView({
   itemId,
   service,
   initialBanner = null,
+  backLabel = 'Voltar ao estoque',
   onBack,
   onOpenAcquisition,
   onItemUpdated,
@@ -544,7 +546,7 @@ export function InventoryItemDetailView({
           className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
         >
           <ArrowLeftIcon className="h-4 w-4 shrink-0" />
-          <span>Voltar ao estoque</span>
+          <span>{backLabel}</span>
         </button>
 
         <button
@@ -701,7 +703,7 @@ export function InventoryItemDetailView({
               onClick={onBack}
               className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
             >
-              Voltar ao estoque
+              {backLabel}
             </button>
           </div>
         </section>

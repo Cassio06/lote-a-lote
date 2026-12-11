@@ -89,11 +89,11 @@ function writeRawMarkers(
   storage: Storage,
   key: string,
   markers: readonly PendingFinanceCommandMarker[],
-): void {
+): boolean {
   try {
     if (markers.length === 0) {
       storage.removeItem(key)
-      return
+      return true
     }
     // Persiste exclusivamente campos opacos (sem valores ou dados financeiros).
     const opaquePayload = markers.map((entry) => ({
@@ -104,8 +104,16 @@ function writeRawMarkers(
       startedAt: entry.startedAt,
     }))
     storage.setItem(key, JSON.stringify(opaquePayload))
+    const verified = readRawMarkers(storage, key)
+    return markers.every((expected) =>
+      verified.some(
+        (actual) =>
+          actual.commandType === expected.commandType &&
+          actual.idempotencyKey === expected.idempotencyKey,
+      ),
+    )
   } catch {
-    // Armazenamento indisponível ou bloqueado; segue em memória.
+    return false
   }
 }
 
@@ -134,18 +142,23 @@ function matchesFilter(
   return true
 }
 
+/**
+ * Salva o marcador opaco em `sessionStorage` e retorna `true` somente quando a
+ * gravação foi confirmada na leitura de volta. Retorna `false` se o navegador
+ * não permitir persistência (impedindo envios sem recuperação segura após F5).
+ */
 export function savePendingFinanceCommandMarker(
   userId: string,
   companyId: string,
   marker: PendingFinanceCommandMarker,
-): void {
+): boolean {
   const storage = getSessionStorageSafe()
   if (!storage) {
-    return
+    return false
   }
   const normalized = sanitizeMarker(marker)
   if (!normalized) {
-    return
+    return false
   }
   const key = getStorageKey(userId, companyId)
   const existing = readRawMarkers(storage, key)
@@ -157,7 +170,7 @@ export function savePendingFinanceCommandMarker(
       ),
   )
   next.push(normalized)
-  writeRawMarkers(storage, key, next)
+  return writeRawMarkers(storage, key, next)
 }
 
 export function loadPendingFinanceCommandMarkers(
