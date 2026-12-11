@@ -40,6 +40,10 @@ describe('EST-02 · Upgrade aditivo desde EST-01 preservando dados anteriores e 
       resolve(migrationsDir, '20261211000700_est02_inventory_query_and_price_change.sql'),
       'utf8',
     )
+    const est02HardeningSql = await readFile(
+      resolve(migrationsDir, '20261211000800_est02_review_hardening.sql'),
+      'utf8',
+    )
 
     const adminConn = new PgClient({ connectionString: databaseUrl })
     await adminConn.connect()
@@ -111,8 +115,9 @@ describe('EST-02 · Upgrade aditivo desde EST-01 preservando dados anteriores e 
         const acqId = createdPre.rows[0]!.response_payload.acquisition_id
         const itemId = createdPre.rows[0]!.response_payload.items[0]!.id
 
-        // Aplica migration aditiva da EST-02
+        // Aplica migrations aditivas da EST-02 em ordem
         await upgradeConn.query(est02Sql)
+        await upgradeConn.query(est02HardeningSql)
 
         // 1. Consulta item preexistente via EST-02
         const queryRes = await upgradeConn.query<{
@@ -190,6 +195,44 @@ describe('EST-02 · Upgrade aditivo desde EST-01 preservando dados anteriores e 
         )
         expect(Number(summaryRes.rows[0]?.item_count)).toBe(1)
         expect(Number(summaryRes.rows[0]?.allocated_sum_cents)).toBe(100000)
+
+        // 4. Regressão CA-14 pós-upgrade (000800): saída futura fica indisponível
+        const futItem = await upgradeConn.query<{ id: string }>(
+          `
+            insert into public.inventory_items (
+              company_id, origin_acquisition_id, sku, category, title,
+              condition, operational_status, entry_date, recorded_by_source, created_by
+            )
+            values (
+              $1, $2, 'UPG-FUT-1', 'GPU', 'Saida Futura Upgrade',
+              'used', 'sold', ((now() at time zone 'America/Sao_Paulo')::date - 5), 'user', $3
+            )
+            returning id
+          `,
+          [companyId, acqId, userId],
+        )
+        await upgradeConn.query(
+          `
+            insert into public.inventory_item_events (
+              company_id, item_id, acquisition_id, event_type, previous_status, new_status,
+              business_date, actor_user_id, actor_source, summary, details
+            )
+            values (
+              $1, $2, $3, 'sold', 'available', 'sold',
+              ((now() at time zone 'America/Sao_Paulo')::date + 30), $4, 'user', 'Saida futura', '{}'::jsonb
+            )
+          `,
+          [companyId, futItem.rows[0]!.id, acqId, userId],
+        )
+        const futQuery = await upgradeConn.query<{
+          payload: { items: { age_state: string; age_days: number | null }[] }
+        }>(
+          `select public.query_company_inventory($1, p_item_id => $2) as payload`,
+          [companyId, futItem.rows[0]!.id],
+        )
+        expect(futQuery.rows[0]?.payload.items[0]).toEqual(
+          expect.objectContaining({ age_state: 'future_exit_date', age_days: null }),
+        )
       } finally {
         await upgradeConn.end()
       }

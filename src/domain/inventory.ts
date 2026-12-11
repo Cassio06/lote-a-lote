@@ -88,6 +88,24 @@ export const DEFAULT_INVENTORY_QUERY: InventoryQuery = {
   page: 0,
 }
 
+/** Compara duas consultas de estoque por valor para evitar carregamentos órfãos. */
+export function areInventoryQueriesEqual(a: InventoryQuery, b: InventoryQuery): boolean {
+  return (
+    a.search === b.search &&
+    a.origin === b.origin &&
+    a.condition === b.condition &&
+    a.status === b.status &&
+    a.ageMode === b.ageMode &&
+    a.ageMinDays === b.ageMinDays &&
+    a.ageMaxDays === b.ageMaxDays &&
+    a.priceMode === b.priceMode &&
+    a.priceMinCents === b.priceMinCents &&
+    a.priceMaxCents === b.priceMaxCents &&
+    a.sort === b.sort &&
+    a.page === b.page
+  )
+}
+
 /** Conta os filtros ativos (ordenação e página não são filtros). */
 export function countActiveInventoryFilters(query: InventoryQuery): number {
   let count = 0
@@ -150,6 +168,7 @@ export const AGE_UNAVAILABLE_REASONS: Record<Exclude<AgeState, 'known'>, string>
   future_entry_date: 'data de entrada no futuro',
   exit_not_recorded: 'saída sem data registrada',
   invalid_exit_date: 'saída anterior à entrada',
+  future_exit_date: 'data de saída no futuro',
 }
 
 export interface AgeDescription {

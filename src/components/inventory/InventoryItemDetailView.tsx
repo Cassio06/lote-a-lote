@@ -65,6 +65,7 @@ type DetailState =
   | { readonly status: 'loaded'; readonly detail: InventoryItemDetail }
 
 interface PendingReviewDraft {
+  readonly expectedVersion: number
   readonly newCents: MoneyCents
   readonly previousCents: MoneyCents | null
   readonly deltaCents: number | null
@@ -162,6 +163,12 @@ export function InventoryItemDetailView({
   const hasExternalPendingLock = pendingMarker !== null && lockedSubmission === null
   const isEditingLocked =
     lockedSubmission !== null || hasExternalPendingLock || submitting || checking || abandoning
+  const isReviewOutdated =
+    lockedSubmission === null &&
+    reviewDraft !== null &&
+    detail !== null &&
+    (detail.row.item.version !== reviewDraft.expectedVersion ||
+      detail.row.item.listed_price_cents !== reviewDraft.previousCents)
 
   function openPriceEditor() {
     if (!detail || hasExternalPendingLock) {
@@ -204,6 +211,7 @@ export function InventoryItemDetailView({
 
     setIdempotencyKey(generateIdempotencyKey('est02-price'))
     setReviewDraft({
+      expectedVersion: detail.row.item.version,
       newCents: validation.newCents,
       previousCents: validation.previousCents,
       deltaCents: validation.deltaCents,
@@ -277,11 +285,20 @@ export function InventoryItemDetailView({
     if (!detail || !reviewDraft) {
       return
     }
+    if (
+      detail.row.item.version !== reviewDraft.expectedVersion ||
+      detail.row.item.listed_price_cents !== reviewDraft.previousCents
+    ) {
+      setPriceError(
+        `A unidade foi atualizada após a revisão (versão revisada v${reviewDraft.expectedVersion}, versão atual v${detail.row.item.version}). Revise novamente com os valores atuais antes de confirmar.`,
+      )
+      return
+    }
     await submitPriceChangePayload({
       companyId,
       idempotencyKey,
       itemId: detail.row.item.id,
-      expectedVersion: detail.row.item.version,
+      expectedVersion: reviewDraft.expectedVersion,
       newListedPriceCents: reviewDraft.newCents,
     })
   }
@@ -750,7 +767,7 @@ export function InventoryItemDetailView({
                 </section>
 
                 {/* Painel de alteração auditável de preço anunciado */}
-                {editorOpen && !exited ? (
+                {editorOpen && (!exited || lockedSubmission !== null) ? (
                   <section
                     aria-labelledby="titulo-alterar-preco"
                     className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
@@ -880,6 +897,44 @@ export function InventoryItemDetailView({
                       </form>
                     ) : (
                       <div className="flex flex-col gap-4">
+                        {isReviewOutdated ? (
+                          <div
+                            role="alert"
+                            className="hm-badge-attention flex flex-col gap-2.5 rounded-xl p-3.5 text-sm"
+                          >
+                            <div className="flex items-start gap-2.5">
+                              <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                              <div>
+                                <p className="font-semibold">
+                                  Revisão desatualizada — nova conferência obrigatória
+                                </p>
+                                <p className="mt-0.5">
+                                  Esta unidade mudou após você abrir a revisão (versão revisada v
+                                  {reviewDraft.expectedVersion}, preço anterior{' '}
+                                  {formatBrlCents(reviewDraft.previousCents, 'Sem preço')}; versão
+                                  atual v{item.version}, preço atual {priceDesc.value}). Nenhuma
+                                  sobrescrita foi aplicada.
+                                </p>
+                              </div>
+                            </div>
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReviewDraft(null)
+                                  setPriceError(null)
+                                  setPriceNotice(null)
+                                  setIdempotencyKey(generateIdempotencyKey('est02-price'))
+                                }}
+                                className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+                              >
+                                <RefreshIcon className="h-4 w-4 shrink-0" />
+                                <span>Revisar novamente com os dados atuais</span>
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
+
                         <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                           <div className="hm-surface-subtle rounded-xl p-3.5">
                             <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
@@ -914,7 +969,7 @@ export function InventoryItemDetailView({
 
                         <p className="text-xs leading-relaxed text-[var(--hm-text-secondary)]">
                           Conferência: unidade <span className="font-mono">{item.sku}</span> (versão
-                          esperada v{item.version}). Custo atribuído (
+                          revisada v{reviewDraft.expectedVersion}). Custo atribuído (
                           <strong>{costDesc.value}</strong>), resultado realizado, caixa e situação{' '}
                           <strong>{OPERATIONAL_STATUS_LABELS[item.operational_status]}</strong> não
                           serão alterados.
@@ -923,9 +978,9 @@ export function InventoryItemDetailView({
                         <div className="flex flex-wrap gap-2.5">
                           <button
                             type="button"
-                            disabled={submitting || checking || abandoning}
+                            disabled={submitting || checking || abandoning || isReviewOutdated}
                             onClick={() => void handleConfirmPriceChange()}
-                            className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
+                            className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
                           >
                             {submitting
                               ? 'Confirmando no servidor...'

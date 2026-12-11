@@ -796,4 +796,75 @@ describe('EST-02 · Consulta de estoque, filtros, totais, preço anunciado, conc
       .eq('id', itemA1Id)
     expect(directUpdate.error).not.toBeNull()
   })
+
+  it('regressão P1 (CA-14): data de saída futura retorna idade indisponível em detalhe, filtros e totais preservando saída passada válida', async () => {
+    const serviceA = createSupabaseInventoryService(ownerAClient)
+
+    // Insere unidade vendida com entrada 5 dias atrás e evento de saída 30 dias no futuro (fuso America/Sao_Paulo)
+    const futureExitItemRes = await pgAdmin.query<{ id: string }>(
+      `
+        insert into public.inventory_items (
+          company_id, origin_acquisition_id, sku, category, title, brand, model,
+          condition, operational_status, entry_date, allocated_cost_cents, listed_price_cents,
+          recorded_by_source, created_by
+        )
+        values (
+          $1, $2, 'ALFA-FUT-EXIT-1', 'GPU', 'RTX Saida Futura Fixture', 'ASUS', 'RTX 4060',
+          'used', 'sold', ((now() at time zone 'America/Sao_Paulo')::date - 5),
+          120000, 150000, 'user', $3
+        )
+        returning id
+      `,
+      [companyAId, acqA1Id, ownerAUserId],
+    )
+    const futureExitItemId = futureExitItemRes.rows[0]!.id
+
+    await pgAdmin.query(
+      `
+        insert into public.inventory_item_events (
+          company_id, item_id, acquisition_id, event_type, previous_status, new_status,
+          business_date, actor_user_id, actor_source, summary, details
+        )
+        values (
+          $1, $2, $3, 'sold', 'available', 'sold',
+          ((now() at time zone 'America/Sao_Paulo')::date + 30),
+          $4, 'user', 'Saida futura sintetica', '{}'::jsonb
+        )
+      `,
+      [companyAId, futureExitItemId, acqA1Id, ownerAUserId],
+    )
+
+    // 1. Detalhe sinaliza future_exit_date e ageDays nulo (nunca 35 dias!)
+    const detailFuture = await serviceA.getItemDetail(companyAId, futureExitItemId)
+    expect(detailFuture.ok).toBe(true)
+    if (!detailFuture.ok) throw new Error(detailFuture.message)
+    expect(detailFuture.data.row.ageState).toBe('future_exit_date')
+    expect(detailFuture.data.row.ageDays).toBeNull()
+
+    // 2. Filtro ageMode = 'unavailable' inclui a unidade e incrementa ageUnavailable nos totais
+    const unavailableRes = await serviceA.queryInventory(companyAId, {
+      ...DEFAULT_INVENTORY_QUERY,
+      search: 'ALFA-FUT-EXIT-1',
+      ageMode: 'unavailable',
+    })
+    expect(unavailableRes.ok).toBe(true)
+    if (!unavailableRes.ok) throw new Error(unavailableRes.message)
+    expect(unavailableRes.data.items.map((r) => r.item.sku)).toEqual(['ALFA-FUT-EXIT-1'])
+    expect(unavailableRes.data.filtered.ageUnavailable).toBe(1)
+    expect(unavailableRes.data.company.ageUnavailable).toBe(4)
+
+    // 3. Filtro numérico de faixa (0..365 dias) EXCLUI saída futura e PRESERVA saída passada válida (4 dias)
+    const rangeRes = await serviceA.queryInventory(companyAId, {
+      ...DEFAULT_INVENTORY_QUERY,
+      status: 'sold',
+      ageMode: 'range',
+      ageMinDays: 0,
+      ageMaxDays: 365,
+    })
+    expect(rangeRes.ok).toBe(true)
+    if (!rangeRes.ok) throw new Error(rangeRes.message)
+    expect(rangeRes.data.items.map((r) => r.item.sku)).toEqual(['ALFA-SOLD-1'])
+    expect(rangeRes.data.items[0]?.ageState).toBe('known')
+    expect(rangeRes.data.items[0]?.ageDays).toBe(4)
+  })
 })

@@ -3,6 +3,7 @@ import { parseMoneyCents, type InventoryItemEventRecord } from './contracts'
 import {
   DEFAULT_INVENTORY_QUERY,
   MAX_AGE_DAYS,
+  areInventoryQueriesEqual,
   countActiveInventoryFilters,
   describeActor,
   describeAge,
@@ -147,6 +148,29 @@ describe('domain/inventory — regras puras da EST-02', () => {
       value: 'Indisponível',
       note: 'saída anterior à entrada',
     })
+    expect(describeAge(null, 'future_exit_date')).toEqual({
+      available: false,
+      value: 'Indisponível',
+      note: 'data de saída no futuro',
+    })
+  })
+
+  it('compara consultas de estoque por valor para evitar recargas órfãs', () => {
+    expect(areInventoryQueriesEqual(DEFAULT_INVENTORY_QUERY, { ...DEFAULT_INVENTORY_QUERY })).toBe(
+      true,
+    )
+    expect(
+      areInventoryQueriesEqual(DEFAULT_INVENTORY_QUERY, {
+        ...DEFAULT_INVENTORY_QUERY,
+        search: 'RTX',
+      }),
+    ).toBe(false)
+    expect(
+      areInventoryQueriesEqual(DEFAULT_INVENTORY_QUERY, {
+        ...DEFAULT_INVENTORY_QUERY,
+        page: 1,
+      }),
+    ).toBe(false)
   })
 
   it('valida limites de idade inteiros em dias', () => {

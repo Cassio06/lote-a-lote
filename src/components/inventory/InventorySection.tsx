@@ -11,6 +11,7 @@ import {
   DEFAULT_INVENTORY_QUERY,
   INVENTORY_SORT_OPTIONS,
   INVENTORY_STATUS_FILTER_OPTIONS,
+  areInventoryQueriesEqual,
   countActiveInventoryFilters,
   describeAge,
   describeCost,
@@ -293,6 +294,24 @@ export function InventorySection({
     triggerReload()
   }
 
+  function applyQueryUpdate(nextQuery: InventoryQuery) {
+    if (!service) {
+      setListState({
+        status: 'error',
+        message: 'Serviço de estoque não está disponível neste ambiente.',
+      })
+      return
+    }
+    if (areInventoryQueriesEqual(query, nextQuery)) {
+      if (listState.status === 'error') {
+        triggerReload()
+      }
+      return
+    }
+    setListState({ status: 'loading' })
+    onQueryChange(nextQuery)
+  }
+
   function handleApplyFilters(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setFilterError(null)
@@ -347,8 +366,7 @@ export function InventorySection({
       priceMaxCents = maxRes.value
     }
 
-    setListState({ status: 'loading' })
-    onQueryChange({
+    applyQueryUpdate({
       search: draft.search.trim(),
       origin: draft.origin,
       condition: draft.condition,
@@ -367,14 +385,12 @@ export function InventorySection({
   function handleClearFilters() {
     setFilterError(null)
     setDraft(queryToDraft(DEFAULT_INVENTORY_QUERY))
-    setListState({ status: 'loading' })
-    onQueryChange(DEFAULT_INVENTORY_QUERY)
+    applyQueryUpdate({ ...DEFAULT_INVENTORY_QUERY })
   }
 
   function handleSortChange(nextSort: InventorySort) {
     setDraft((prev) => ({ ...prev, sort: nextSort }))
-    setListState({ status: 'loading' })
-    onQueryChange({
+    applyQueryUpdate({
       ...query,
       sort: nextSort,
       page: 0,
@@ -382,8 +398,7 @@ export function InventorySection({
   }
 
   function handlePageChange(nextPage: number) {
-    setListState({ status: 'loading' })
-    onQueryChange({
+    applyQueryUpdate({
       ...query,
       page: Math.max(0, nextPage),
     })

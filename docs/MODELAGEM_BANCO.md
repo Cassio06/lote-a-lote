@@ -256,7 +256,7 @@ As tabelas `public.acquisitions`, `public.inventory_items` e `public.inventory_i
 
 ## 9. Extensão operacional da EST-02 (consulta de estoque e alteração auditável de preço anunciado)
 
-Implementada na migration estritamente aditiva `20261211000700_est02_inventory_query_and_price_change.sql`, preservando integralmente as migrations de FND-02, FND-03 e EST-01 (`20261211000100` a `20261211000600`) sem alterar tabelas, colunas, constraints ou triggers existentes.
+Implementada nas migrations estritamente aditivas `20261211000700_est02_inventory_query_and_price_change.sql` e `20261211000800_est02_review_hardening.sql` (sinalização de idade indisponível `future_exit_date` quando a data de saída excede a data de negócio — CA-14), preservando integralmente as migrations de FND-02, FND-03 e EST-01 (`20261211000100` a `20261211000600`) sem alterar tabelas, colunas, constraints ou triggers existentes.
 
 ### 9.1 Índices aditivos (RNF-08)
 

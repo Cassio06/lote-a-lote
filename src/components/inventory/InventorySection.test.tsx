@@ -507,4 +507,182 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
     expect(screen.getByRole('alert')).toHaveTextContent(/idade mínima não pode ser maior/i)
     expect(querySpy).toHaveBeenCalledTimes(2)
   })
+
+  it('regressão P1 (revisão + versão): exige nova revisão explícita se a unidade mudar após recarregar e preserva reenvio com mesma chave sob erro incerto', async () => {
+    const user = userEvent.setup()
+
+    let serverPrice = parseMoneyCents(10000)
+    let serverVersion = 1
+
+    const getDetailSpy = vi.fn(async () => ({
+      ok: true as const,
+      data: {
+        row: makeListItem({
+          listed_price_cents: serverPrice,
+          version: serverVersion,
+        }),
+        origin: ORIGIN_ACQ,
+        events: [],
+        businessDate: '2026-12-11',
+        timezone: 'America/Sao_Paulo',
+      },
+    }))
+
+    const changePriceSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false as const,
+        code: 'network' as const,
+        message: 'A resposta do servidor foi perdida.',
+      })
+      .mockResolvedValueOnce({
+        ok: true as const,
+        data: {
+          replayed: true,
+          executionId: 'cmd-replay-1',
+          itemId: 'item-1',
+          sku: 'GPU-0001',
+          previousListedPriceCents: parseMoneyCents(13000),
+          listedPriceCents: parseMoneyCents(15000),
+          previousVersion: 2,
+          version: 3,
+          eventId: 'evt-price-replay',
+          businessDate: '2026-12-11',
+          recordedAt: '2026-12-11T12:15:00Z',
+        },
+      })
+
+    const service: InventoryService = {
+      queryInventory: vi.fn(async () => ({
+        ok: true as const,
+        data: makePage([makeListItem({ listed_price_cents: serverPrice, version: serverVersion })]),
+      })),
+      listOriginOptions: vi.fn(async () => ({ ok: true as const, data: [] })),
+      getItemDetail: getDetailSpy,
+      changeListedPrice: changePriceSpy,
+      checkPriceChange: vi.fn(),
+      abandonPriceChange: vi.fn(),
+    }
+
+    render(<StatefulInventoryHarness service={service} />)
+    const openBtns = await screen.findAllByRole('button', { name: /Ver detalhe de RTX 4070 Dual OC/i })
+    await user.click(openBtns[0]!)
+
+    // Abre revisão de R$ 100 -> R$ 150 na versão 1
+    await user.click(await screen.findByRole('button', { name: /Alterar preço anunciado/i }))
+    const priceInput = screen.getByLabelText(/Novo preço anunciado/i)
+    await user.clear(priceInput)
+    await user.type(priceInput, '150,00')
+    await user.click(screen.getByRole('button', { name: /Revisar alteração/i }))
+    expect(screen.getByText(/versão revisada v1/i)).toBeInTheDocument()
+
+    // Outra sessão grava R$ 130 (versão 2) e o usuário recarrega o detalhe
+    serverPrice = parseMoneyCents(13000)
+    serverVersion = 2
+    await user.click(screen.getByRole('button', { name: /^Recarregar$/i }))
+
+    // Revisão antiga fica bloqueada e exige nova revisão explícita (nunca sobrescreve com v2!)
+    expect(await screen.findByText(/Revisão desatualizada — nova conferência obrigatória/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Confirmar alteração de preço/i })).toBeDisabled()
+    expect(changePriceSpy).not.toHaveBeenCalled()
+
+    // Usuário revisa novamente sobre v2 (R$ 130 -> R$ 150) e confirma
+    await user.click(screen.getByRole('button', { name: /Revisar novamente com os dados atuais/i }))
+    await user.click(screen.getByRole('button', { name: /Revisar alteração/i }))
+    expect(screen.getByText(/versão revisada v2/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Confirmar alteração de preço/i })).toBeEnabled()
+
+    // 1ª confirmação sofre falha de rede incerta -> trava o payload/chave original (v2)
+    await user.click(screen.getByRole('button', { name: /Confirmar alteração de preço/i }))
+    expect(await screen.findByText(/Resultado incerto após perda da resposta/i)).toBeInTheDocument()
+    const firstCallPayload = changePriceSpy.mock.calls[0]?.[0]
+    expect(firstCallPayload).toMatchObject({
+      expectedVersion: 2,
+      newListedPriceCents: parseMoneyCents(15000),
+    })
+
+    // Mesmo se a tela recarregar mostrando v3, o reenvio preserva exatamente a chave e payload originais (v2)
+    serverPrice = parseMoneyCents(15000)
+    serverVersion = 3
+    await user.click(screen.getByRole('button', { name: /^Recarregar$/i }))
+    const retryBtn = await screen.findByRole('button', { name: /Reenviar mesma confirmação/i })
+    expect(retryBtn).toBeEnabled()
+    await user.click(retryBtn)
+
+    expect(changePriceSpy).toHaveBeenCalledTimes(2)
+    expect(changePriceSpy.mock.calls[1]?.[0]).toEqual(firstCallPayload)
+    expect(await screen.findByRole('status')).toHaveTextContent(/reaproveitada sem duplicar eventos/i)
+  })
+
+  it('regressão P1 (limpar filtros): não entra em carregamento órfão na consulta padrão, limpa filtro ativo e recupera estado de erro', async () => {
+    const user = userEvent.setup()
+    let failNext = false
+    const item = makeListItem()
+
+    const querySpy = vi.fn(async (_companyId: string, query: InventoryQuery) => {
+      if (failNext) {
+        failNext = false
+        return {
+          ok: false as const,
+          code: 'network' as const,
+          message: 'Erro temporário na consulta.',
+        }
+      }
+      if (query.search === 'NAO-EXISTE') {
+        return {
+          ok: true as const,
+          data: makePage([], {
+            company: {
+              total: 1,
+              physical: 1,
+              available: 1,
+              costMissing: 0,
+              priceMissing: 0,
+              ageUnavailable: 0,
+            },
+          }),
+        }
+      }
+      return { ok: true as const, data: makePage([item]) }
+    })
+
+    const service: InventoryService = {
+      queryInventory: querySpy,
+      listOriginOptions: vi.fn(async () => ({ ok: true as const, data: [] })),
+      getItemDetail: vi.fn(),
+      changeListedPrice: vi.fn(),
+      checkPriceChange: vi.fn(),
+      abandonPriceChange: vi.fn(),
+    }
+
+    render(<StatefulInventoryHarness service={service} />)
+
+    // 1. Primeira abertura sem filtros + cliques repetidos em Limpar filtros mantém resultado visível
+    expect(await screen.findAllByText('GPU-0001')).not.toHaveLength(0)
+    expect(querySpy).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: /^Limpar filtros$/i }))
+    await user.click(screen.getByRole('button', { name: /^Limpar filtros$/i }))
+    expect(screen.queryByText(/Carregando estoque/i)).not.toBeInTheDocument()
+    expect(screen.getAllByText('GPU-0001').length).toBeGreaterThan(0)
+    expect(querySpy).toHaveBeenCalledTimes(1)
+
+    // 2. Limpeza após filtro aplicado volta à lista padrão concluindo o carregamento
+    await user.type(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), 'NAO-EXISTE')
+    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    expect(await screen.findByText(/Nenhuma unidade encontrada com os filtros atuais/i)).toBeInTheDocument()
+
+    const clearButtons = screen.getAllByRole('button', { name: /Limpar filtros/i })
+    await user.click(clearButtons[0]!)
+    expect(await screen.findAllByText('GPU-0001')).not.toHaveLength(0)
+
+    // 3. Recuperação a partir de erro na consulta padrão via Limpar filtros
+    failNext = true
+    await user.click(screen.getByRole('button', { name: /Atualizar/i }))
+    expect(await screen.findByText(/Erro ao consultar o estoque/i)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /^Limpar filtros$/i }))
+    expect(await screen.findAllByText('GPU-0001')).not.toHaveLength(0)
+    expect(screen.queryByText(/Erro ao consultar o estoque/i)).not.toBeInTheDocument()
+  })
 })

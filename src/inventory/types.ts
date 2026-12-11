@@ -58,6 +58,7 @@ export type AgeState =
   | 'future_entry_date'
   | 'exit_not_recorded'
   | 'invalid_exit_date'
+  | 'future_exit_date'
 
 export interface InventoryOriginSummary {
   readonly acquisitionId: string
