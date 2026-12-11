@@ -97,9 +97,9 @@ describe('NEG-01 · Upgrade aditivo desde FIN-01 preservando caixa, obrigações
             select response_payload
             from public.create_acquisition_with_items(
               $1::uuid, 'upg-neg01-acq'::text, 'single_item'::text, 'Compra Pré-NEG-01'::text, $2::date,
-              100000::bigint, 'manual'::text, null::text,
+              100000::bigint, 'manual'::text,
               '[{"category":"GPU","title":"RTX Pré-NEG-01","condition":"used","allocated_cost_cents":100000}]'::jsonb,
-              null::bigint, 'not_declared'::text,
+              null::text, null::bigint, 'not_declared'::text,
               jsonb_build_object(
                 'supplier', jsonb_build_object(
                   'mode', 'paid_now',

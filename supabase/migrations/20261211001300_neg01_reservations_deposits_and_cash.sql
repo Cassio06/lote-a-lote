@@ -1065,7 +1065,7 @@ begin
       i.sku,
       i.operational_status,
       i.version,
-      inp.expected_version,
+      v_expected_versions[inp.ord] as expected_version,
       exists (
         select 1
         from public.reservation_items ri
@@ -1074,7 +1074,7 @@ begin
           and ri.released_at is null
       ) as has_active_reservation
     from public.inventory_items i
-    join pg_catalog.unnest(v_item_ids, v_expected_versions) as inp(item_id, expected_version)
+    join pg_catalog.unnest(v_item_ids) with ordinality as inp(item_id, ord)
       on inp.item_id = i.id
     where i.company_id = p_company_id
     order by i.id asc
