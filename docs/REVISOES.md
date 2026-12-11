@@ -33,6 +33,21 @@ Cássio autorizou o início da fundação e aceitou a direção visual. O Codex 
 
 O Galaxy S25 Ultra e o notebook permanecem no aceite físico do MVP. A revisão aqui usou emulação de celular e navegador no PC. O resultado técnico é da branch de trabalho e aguarda autorização de integração.
 
+## FND-02 · Revisão técnica · 11/12/2026
+
+**Parecer — aprovado tecnicamente na branch de trabalho.** Revisão independente do Codex do SHA `422759ce891ab07098e06318ebe72016f6c510dc` em `feat/fnd-02`, com base `ce29df4d74ffb011a44df33ac0c504d45e03f11c`. O GitHub confirmou o mesmo SHA na branch publicada. A autoria de código, testes e migrations é do Antigravity.
+
+| Critério | Evidência |
+|---|---|
+| FND-02.1 · Sessão | Login, restauração e encerramento de sessão e bloqueio sem vínculo. Testes locais cobrem descarte de resposta atrasada após logout. A interface fica fechada sem configuração de autenticação. |
+| FND-02.2 · Recuperação | Cadastro público recusado. E-mail de recuperação recebido no Mailpit local, PKCE validado, senha redefinida e novo login comprovado. Testes cobrem rejeição de código inválido, reutilização de link, tentativa em outro navegador e remoção do código da URL ao concluir o evento de recuperação. |
+| FND-02.3 · Isolamento | Duas empresas e uma conta sem vínculo exercitadas no Supabase real. RLS e grants verificados no PostgreSQL. Consulta cruzada retorna zero linhas. Escritas por visitantes e clientes autenticados sem privilégios administrativos foram recusadas. |
+| FND-02.4 · Reprodutibilidade | O Codex repetiu `npm ci --no-fund`, lint, checagem de tipos, `npm test` e build em cópia limpa do SHA final. Todos passaram, com 19 testes locais. O CI passou as mesmas verificações, a inspeção do bundle e os 4 testes reais de integração. |
+
+As primeiras tentativas de CI falharam na preparação das variáveis e, depois, na recuperação por reuso do mesmo verificador entre casos. O resultado válido é a [execução no SHA final](https://github.com/Cassio06/hardware-manager/actions/runs/48718096592), com as correções também revisadas no diff. A ocorrência do padrão de chave administrativa no teste de configuração é um valor fictício usado para testar rejeição.
+
+A validação de autenticação real ocorreu no runner Linux, em ambiente descartável e com contas fictícias. A recuperação PKCE exige abrir o link no mesmo navegador em que foi pedida. O teste físico no S25 Ultra e no notebook fica para o aceite do MVP. A integração à `main` depende da autorização de Cássio.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |

@@ -2,6 +2,11 @@
 
 ## Em planejamento
 
+### Acesso privado e isolamento · 11/12/2026
+
+- FND-02 adicionou login, recuperação de senha, controle de sessão e acesso à empresa autorizada.
+- O Supabase descartável validou cadastro público fechado, acesso negado a visitante e isolamento entre duas empresas. O parecer técnico está publicado na documentação de FND-02.
+
 ### Início da fundação · 11/12/2026
 
 - Cássio aprovou a direção visual e autorizou o primeiro incremento de fundação em branch de trabalho.
