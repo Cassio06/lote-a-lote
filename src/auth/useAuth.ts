@@ -4,6 +4,7 @@ import {
   parseRecoveryUrl,
   RECOVERY_PATH,
   sanitizeBrowserUrl,
+  type RecoveryUrlPayload,
 } from './redirect'
 import type { ActionResult, AuthScreenState, AuthService, AuthSessionUser } from './types'
 
@@ -15,6 +16,44 @@ export interface UseAuthResult {
   readonly signOut: () => Promise<void>
   readonly retryAccessCheck: () => Promise<void>
   readonly returnToLogin: () => void
+}
+
+const recoveryAttemptCache = new WeakMap<AuthService, Map<string, Promise<ActionResult>>>()
+
+function getRecoveryCacheKey(payload: Exclude<RecoveryUrlPayload, { kind: 'none' }>): string {
+  switch (payload.kind) {
+    case 'code':
+      return `code:${payload.code}`
+    case 'token_hash':
+      return `token_hash:${payload.tokenHash}`
+    case 'hash_tokens':
+      return `hash_tokens:${payload.accessToken}`
+    case 'error':
+      return `error:${payload.errorCode ?? 'unknown'}:${payload.message}`
+    case 'missing_token':
+      return 'missing_token'
+  }
+}
+
+function executeRecoveryOnce(
+  authService: AuthService,
+  payload: Exclude<RecoveryUrlPayload, { kind: 'none' }>,
+): Promise<ActionResult> {
+  let serviceCache = recoveryAttemptCache.get(authService)
+  if (!serviceCache) {
+    serviceCache = new Map<string, Promise<ActionResult>>()
+    recoveryAttemptCache.set(authService, serviceCache)
+  }
+
+  const key = getRecoveryCacheKey(payload)
+  const existing = serviceCache.get(key)
+  if (existing) {
+    return existing
+  }
+
+  const promise = authService.completeRecovery(payload)
+  serviceCache.set(key, promise)
+  return promise
 }
 
 export function useAuth(
@@ -34,6 +73,11 @@ export function useAuth(
   const explicitSignOutRef = useRef(false)
   const hadSessionRef = useRef(false)
   const inRecoveryRef = useRef(false)
+  const accessGenerationRef = useRef(0)
+
+  const invalidatePendingChecks = useCallback(() => {
+    accessGenerationRef.current += 1
+  }, [])
 
   const evaluateCompanyAccess = useCallback(
     async (user: AuthSessionUser) => {
@@ -41,8 +85,13 @@ export function useAuth(
         return
       }
 
+      const generation = ++accessGenerationRef.current
       setState({ status: 'loading' })
       const access = await authService.getAuthorizedCompany(user.id)
+
+      if (generation !== accessGenerationRef.current) {
+        return
+      }
 
       if (access.status === 'authorized') {
         hadSessionRef.current = true
@@ -68,6 +117,9 @@ export function useAuth(
         explicitSignOutRef.current = true
         await authService.signOutLocal()
         explicitSignOutRef.current = false
+        if (generation !== accessGenerationRef.current) {
+          return
+        }
         setState({
           status: 'unauthenticated',
           notice: 'Sua sessão expirou. Entre novamente para continuar.',
@@ -96,13 +148,14 @@ export function useAuth(
         return
       }
 
+      const bootstrapGeneration = ++accessGenerationRef.current
       const recoveryPayload =
         typeof window !== 'undefined' ? parseRecoveryUrl(window.location) : { kind: 'none' as const }
 
       if (recoveryPayload.kind !== 'none') {
         inRecoveryRef.current = true
-        const result = await authService.completeRecovery(recoveryPayload)
-        if (cancelled) {
+        const result = await executeRecoveryOnce(authService, recoveryPayload)
+        if (cancelled || bootstrapGeneration !== accessGenerationRef.current) {
           return
         }
 
@@ -117,7 +170,7 @@ export function useAuth(
       }
 
       const user = await authService.getSessionUser()
-      if (cancelled) {
+      if (cancelled || bootstrapGeneration !== accessGenerationRef.current) {
         return
       }
 
@@ -138,12 +191,14 @@ export function useAuth(
       }
 
       if (event === 'PASSWORD_RECOVERY') {
+        invalidatePendingChecks()
         inRecoveryRef.current = true
         setState({ status: 'recovery_form' })
         return
       }
 
       if (event === 'SIGNED_OUT') {
+        invalidatePendingChecks()
         const wasExplicit = explicitSignOutRef.current
         const previouslyAuthenticated = hadSessionRef.current
         explicitSignOutRef.current = false
@@ -170,9 +225,10 @@ export function useAuth(
 
     return () => {
       cancelled = true
+      invalidatePendingChecks()
       unsubscribe()
     }
-  }, [authService, evaluateCompanyAccess])
+  }, [authService, evaluateCompanyAccess, invalidatePendingChecks])
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<ActionResult> => {
@@ -254,6 +310,7 @@ export function useAuth(
       return
     }
 
+    invalidatePendingChecks()
     explicitSignOutRef.current = true
     hadSessionRef.current = false
     inRecoveryRef.current = false
@@ -261,7 +318,7 @@ export function useAuth(
     sanitizeBrowserUrl('/')
     setState({ status: 'unauthenticated', notice: null })
     explicitSignOutRef.current = false
-  }, [authService])
+  }, [authService, invalidatePendingChecks])
 
   const retryAccessCheck = useCallback(async () => {
     if (!authService) {
@@ -270,6 +327,7 @@ export function useAuth(
 
     const user = await authService.getSessionUser()
     if (!user) {
+      invalidatePendingChecks()
       hadSessionRef.current = false
       setState({
         status: 'unauthenticated',
@@ -279,13 +337,14 @@ export function useAuth(
     }
 
     await evaluateCompanyAccess(user)
-  }, [authService, evaluateCompanyAccess])
+  }, [authService, evaluateCompanyAccess, invalidatePendingChecks])
 
   const returnToLogin = useCallback(() => {
+    invalidatePendingChecks()
     inRecoveryRef.current = false
     sanitizeBrowserUrl('/')
     setState({ status: 'unauthenticated', notice: null })
-  }, [])
+  }, [invalidatePendingChecks])
 
   return {
     state,

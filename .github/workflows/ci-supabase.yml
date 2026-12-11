@@ -48,9 +48,19 @@ jobs:
           echo "Bundle verificado: nenhuma credencial ou chave privilegiada encontrada."
 
       - name: Iniciar Supabase efêmero local (Postgres, Auth, PostgREST e Mailpit)
+        shell: bash
         run: |
+          set -euo pipefail
+          set +x
           npx supabase --version
-          npx supabase start --exclude realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          START_LOG="$(mktemp)"
+          trap 'rm -f "$START_LOG"' EXIT
+          if ! npx supabase start --exclude realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor >"$START_LOG" 2>&1; then
+            echo "Falha ao iniciar o Supabase efêmero (saída filtrada sem credenciais):"
+            grep -viE "(key|secret|password|token|postgres://)" "$START_LOG" || true
+            exit 1
+          fi
+          echo "Supabase efêmero iniciado com sucesso (credenciais omitidas do log)."
 
       - name: Evidenciar RLS, FORCE RLS, políticas e grants no PostgreSQL
         shell: bash
@@ -58,7 +68,21 @@ jobs:
           set -euo pipefail
           set +x
           STATUS_ENV="$(npx supabase status -o env)"
-          DB_URL="$(printf '%s\n' "$STATUS_ENV" | grep -E '^DB_URL=' | head -n 1 | cut -d= -f2- | tr -d '"')"
+          get_var() {
+            local line
+            line="$(printf '%s\n' "$STATUS_ENV" | grep -E "^$1=" | head -n 1 || true)"
+            if [ -z "$line" ]; then
+              printf ''
+              return 0
+            fi
+            printf '%s' "${line#*=}" | tr -d '"'
+          }
+
+          DB_URL="$(get_var DB_URL)"
+          if [ -z "$DB_URL" ]; then
+            echo "Erro: DB_URL não encontrada no status do Supabase efêmero."
+            exit 1
+          fi
           echo "::add-mask::${DB_URL}"
 
           psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
@@ -102,7 +126,13 @@ jobs:
           set +x
           STATUS_ENV="$(npx supabase status -o env)"
           get_var() {
-            printf '%s\n' "$STATUS_ENV" | grep -E "^$1=" | head -n 1 | cut -d= -f2- | tr -d '"'
+            local line
+            line="$(printf '%s\n' "$STATUS_ENV" | grep -E "^$1=" | head -n 1 || true)"
+            if [ -z "$line" ]; then
+              printf ''
+              return 0
+            fi
+            printf '%s' "${line#*=}" | tr -d '"'
           }
 
           API_URL="$(get_var API_URL)"
@@ -123,6 +153,13 @@ jobs:
             fi
           done
 
+          if [ -z "$API_URL" ] || [ -z "$PUBLIC_KEY" ] || [ -z "$ADMIN_KEY" ]; then
+            echo "Erro: configuração incompleta do Supabase efêmero (API_URL, chave pública ou chave administrativa ausentes)."
+            exit 1
+          fi
+
+          echo "Endpoint local resolvido: API_URL=${API_URL}, LOCAL_SMTP_URL=${SMTP_UI_URL}"
+
           SUPABASE_URL="$API_URL" \
           SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
           SUPABASE_ANON_KEY="$ANON_KEY" \
@@ -132,4 +169,4 @@ jobs:
 
       - name: Encerrar containers efêmeros do Supabase
         if: always()
-        run: npx supabase stop --no-backup
+        run: npx supabase stop --no-backup >/dev/null 2>&1 || true

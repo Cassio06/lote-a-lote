@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -357,5 +358,77 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     const themeGroup = screen.getByRole('group', { name: /Selecionar tema da interface/i })
     await user.click(within(themeGroup).getByRole('button', { name: 'Claro' }))
     expect(document.documentElement.dataset.theme).toBe('light')
+  })
+
+  it('troca o link de recuperação apenas uma vez sob StrictMode e limpa a URL com segurança', async () => {
+    mockMatchMedia(false)
+    window.history.replaceState(null, '', '/redefinir-senha?code=codigo-strict-mode')
+
+    const fake = createFakeAuthService()
+
+    render(
+      <StrictMode>
+        <App authServiceOverride={fake.service} configurationIssueOverride={null} />
+      </StrictMode>,
+    )
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Definir nova senha/i }),
+    ).toBeInTheDocument()
+    expect(fake.spies.completeRecovery).toHaveBeenCalledTimes(1)
+    expect(fake.spies.completeRecovery).toHaveBeenCalledWith({
+      kind: 'code',
+      code: 'codigo-strict-mode',
+    })
+    expect(window.location.pathname).toBe('/redefinir-senha')
+    expect(window.location.search).toBe('')
+  })
+
+  it('impede que uma consulta atrasada de vínculo restaure a interface autorizada após logout', async () => {
+    mockMatchMedia(false)
+
+    let resolveDelayedAccess: ((value: CompanyAccessResult) => void) | null = null
+    const delayedAccessPromise = new Promise<CompanyAccessResult>((resolve) => {
+      resolveDelayedAccess = resolve
+    })
+
+    const fake = createFakeAuthService({
+      initialUser: { id: 'user-1', email: 'owner@exemplo.invalid' },
+    })
+    vi.spyOn(fake.service, 'getAuthorizedCompany').mockImplementation(() => delayedAccessPromise)
+
+    render(<App authServiceOverride={fake.service} configurationIssueOverride={null} />)
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Verificando sessão/i }),
+    ).toBeInTheDocument()
+
+    // Logout/encerramento acontece enquanto a consulta de vínculo ainda está em voo
+    act(() => {
+      fake.emit('SIGNED_OUT', null)
+    })
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i }),
+    ).toBeInTheDocument()
+
+    // A resposta antiga chega atrasada com empresa autorizada, mas deve ser descartada
+    await act(async () => {
+      resolveDelayedAccess?.({
+        status: 'authorized',
+        company: {
+          companyId: 'comp-1',
+          companyName: 'Loja Teste Hardware',
+          role: 'owner',
+          timezone: 'America/Sao_Paulo',
+        },
+      })
+      await delayedAccessPromise
+    })
+
+    expect(
+      screen.getByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 1, name: 'Loja Teste Hardware' })).not.toBeInTheDocument()
   })
 })
