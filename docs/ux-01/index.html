@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f6f9" id="meta-theme-color">
+  <title>Hardware Manager — Protótipo UX-01</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a href="#conteudo-principal" class="hm-skip-link">Pular para o conteúdo principal</a>
+
+  <div class="hm-shell">
+    <!-- Navegação lateral: PC e notebook (>= 1024px) -->
+    <aside class="hm-sidebar" aria-label="Navegação lateral do aplicativo">
+      <div class="hm-brand">
+        <span class="hm-brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="6" y="6" width="12" height="12" rx="2"></rect>
+            <rect x="9" y="9" width="6" height="6" rx="1"></rect>
+            <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"></path>
+          </svg>
+        </span>
+        <div class="hm-brand-text">
+          <p class="hm-brand-title" translate="no">Hardware Manager</p>
+          <p class="hm-brand-sub">Protótipo UX-01 · Exemplos</p>
+        </div>
+      </div>
+
+      <div class="hm-sidebar-cta">
+        <button type="button" class="hm-btn hm-btn-primary hm-btn-full" data-open-new-op>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14"></path>
+          </svg>
+          <span>Nova operação</span>
+        </button>
+      </div>
+
+      <nav class="hm-sidebar-nav" aria-label="Seções principais" id="sidebar-nav">
+        <!-- Renderizado por app.js -->
+      </nav>
+
+      <div class="hm-sidebar-footer">
+        <div class="hm-sidebar-control">
+          <label class="hm-control-label" for="sidebar-theme-select">Tema visual</label>
+          <select id="sidebar-theme-select" class="hm-select hm-select-compact" data-theme-select>
+            <option value="system">Sistema (aparelho)</option>
+            <option value="light">Claro</option>
+            <option value="dark">Escuro (grafite)</option>
+          </select>
+        </div>
+
+        <div class="hm-sidebar-control">
+          <label class="hm-control-label" for="sidebar-state-select">Simular estado da tela</label>
+          <select id="sidebar-state-select" class="hm-select hm-select-compact" data-ui-state-select>
+            <option value="normal">Normal (exemplos)</option>
+            <option value="empty">Estado vazio</option>
+            <option value="loading">Carregando…</option>
+            <option value="error">Erro recuperável</option>
+          </select>
+        </div>
+
+        <button type="button" class="hm-btn hm-btn-ghost hm-btn-full hm-btn-sm" data-open-decisions>
+          Decisões pendentes (D-04 a D-23)
+        </button>
+      </div>
+    </aside>
+
+    <!-- Coluna principal -->
+    <div class="hm-workspace">
+      <header class="hm-topbar">
+        <div class="hm-topbar-inner">
+          <div class="hm-topbar-title-wrap">
+            <span class="hm-brand-mark hm-brand-mark-mobile" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="6" y="6" width="12" height="12" rx="2"></rect>
+                <rect x="9" y="9" width="6" height="6" rx="1"></rect>
+                <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"></path>
+              </svg>
+            </span>
+            <div class="hm-min-w-0">
+              <p class="hm-topbar-title" id="topbar-title">Dashboard</p>
+              <p class="hm-topbar-subtitle" id="topbar-subtitle">Visão ilustrativa com dados sintéticos</p>
+            </div>
+          </div>
+
+          <div class="hm-topbar-actions">
+            <form class="hm-quick-search" id="quick-search-form" role="search" aria-label="Busca rápida no estoque">
+              <label for="quick-search-input" class="sr-only">Buscar peça por modelo, marca ou SKU</label>
+              <input
+                id="quick-search-input"
+                name="q"
+                type="search"
+                autocomplete="off"
+                placeholder="Buscar modelo ou SKU…"
+                class="hm-input hm-input-search"
+              >
+              <button type="submit" class="hm-btn hm-btn-subtle hm-btn-icon" aria-label="Buscar no estoque">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <path d="m21 21-4.3-4.3"></path>
+                </svg>
+              </button>
+            </form>
+
+            <span class="hm-pill hm-pill-demo" id="demo-pill" title="Protótipo de validação com exemplos sintéticos">
+              Protótipo · Exemplos
+            </span>
+
+            <button
+              type="button"
+              class="hm-btn hm-btn-subtle hm-btn-mobile-prefs"
+              data-open-prefs
+              aria-label="Tema e estados de teste"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"></path>
+              </svg>
+              <span class="hm-prefs-label">Tema</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main id="conteudo-principal" class="hm-main" tabindex="-1">
+        <!-- Conteúdo dinâmico da jornada ativa -->
+      </main>
+    </div>
+  </div>
+
+  <!-- Navegação inferior: celular / Android (< 1024px) -->
+  <nav class="hm-bottom-nav" aria-label="Navegação inferior" id="bottom-nav">
+    <!-- Renderizado por app.js -->
+  </nav>
+
+  <!-- Modal / Drawer acessível -->
+  <div class="hm-modal-backdrop" id="modal-backdrop" hidden>
+    <div
+      class="hm-modal-dialog"
+      id="modal-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-title"
+      tabindex="-1"
+    >
+      <div class="hm-modal-header">
+        <div class="hm-min-w-0">
+          <h2 class="hm-modal-title" id="modal-title">Detalhes</h2>
+          <p class="hm-modal-subtitle" id="modal-subtitle"></p>
+        </div>
+        <button type="button" class="hm-btn hm-btn-subtle hm-btn-icon" id="modal-close-btn" aria-label="Fechar janela">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12"></path>
+          </svg>
+        </button>
+      </div>
+      <div class="hm-modal-body" id="modal-body"></div>
+      <div class="hm-modal-footer" id="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- Região de avisos acessíveis -->
+  <div class="hm-toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
