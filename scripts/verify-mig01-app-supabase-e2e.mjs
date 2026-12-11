@@ -638,17 +638,13 @@ async function main() {
       p_title: 'Lote Base Intacto MIG-01',
       p_competence_date: companyToday,
       p_contracted_amount_cents: 120000,
-      p_cost_allocation_method: 'manual',
+      p_allocation_mode: 'manual',
       p_notes: 'Item base para prova de zero efeito colateral na MIG-01',
       p_items: [
         {
-          sku: 'MIG01-BASE-1',
           category: 'GPU',
           title: 'GPU Base Intacta MIG-01',
-          brand: 'Marca Sintética',
-          model: 'Modelo Base',
           condition: 'used',
-          entry_date: companyToday,
           allocated_cost_cents: 120000,
           listed_price_cents: 150000,
         },
