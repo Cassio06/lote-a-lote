@@ -72,6 +72,7 @@ describe('EST-03 · Inspeção, avarias, testes, manutenção, custos diretos pr
   let revokedUserId = ''
 
   let gpuBase600Id = ''
+  let gpuBase600WinningRaceDirectCostCents: number | null = null
   let itemZeroDirectId = ''
   let itemPendingCostId = ''
   let itemReservedId = ''
@@ -623,11 +624,29 @@ describe('EST-03 · Inspeção, avarias, testes, manutenção, custos diretos pr
     const failCount = [race1, race2].filter((r) => !r.ok).length
     expect(okCount).toBe(1)
     expect(failCount).toBe(1)
+    const winningRace = [race1, race2].find((r) => r.ok)!
     const failedRace = [race1, race2].find((r) => !r.ok)!
     if (!failedRace.ok) {
       expect(failedRace.code).toBe('version_conflict')
       expect(failedRace.currentVersion).toBe(5)
     }
+    if (winningRace.ok) {
+      expect([1000, 2000]).toContain(winningRace.data.directCostCents)
+      gpuBase600WinningRaceDirectCostCents = winningRace.data.directCostCents!
+      expect(winningRace.data.directCostTotalCents).toBe(5000 + gpuBase600WinningRaceDirectCostCents)
+      expect(winningRace.data.totalCostCents).toBe(60000 + 5000 + gpuBase600WinningRaceDirectCostCents)
+    }
+
+    const afterRaceCounts = await pgAdmin.query<{ events: string; costs: string }>(
+      `
+        select
+          (select count(*) from public.inventory_item_events where company_id = $1 and item_id = $2) as events,
+          (select count(*) from public.item_cost_entries where company_id = $1 and item_id = $2) as costs
+      `,
+      [companyAId, gpuBase600Id],
+    )
+    expect(Number(afterRaceCounts.rows[0]!.events)).toBe(Number(beforeCounts.rows[0]!.events) + 1)
+    expect(Number(afterRaceCounts.rows[0]!.costs)).toBe(Number(beforeCounts.rows[0]!.costs) + 1)
 
     // 4. Reconciliação e tombstone no servidor bloqueando chegada atrasada (P0410)
     const abandonedKey = `est03-tombstone-${runSuffix}`
@@ -1424,9 +1443,11 @@ describe('EST-03 · Inspeção, avarias, testes, manutenção, custos diretos pr
 
     const gpu600Row = fullList.data.items.find((r) => r.item.id === gpuBase600Id)
     expect(gpu600Row).toBeDefined()
+    expect([1000, 2000]).toContain(gpuBase600WinningRaceDirectCostCents)
+    const expectedGpu600DirectCost = 5000 + gpuBase600WinningRaceDirectCostCents!
     expect(gpu600Row?.item.allocated_cost_cents).toBe(60000)
-    expect(gpu600Row?.directCostCents).toBe(7000)
-    expect(gpu600Row?.totalCostCents).toBe(67000)
+    expect(gpu600Row?.directCostCents).toBe(expectedGpu600DirectCost)
+    expect(gpu600Row?.totalCostCents).toBe(60000 + expectedGpu600DirectCost)
 
     const rev1Row = fullList.data.items.find((r) => r.item.id === reverseItem1Id)
     expect(rev1Row?.totalCostCents).toBe(maxSafe)
