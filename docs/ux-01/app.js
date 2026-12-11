@@ -996,8 +996,22 @@
       };
     }
 
-    // Liquidada
-    const cashDate = trade.bootCashDate ? formatDateBr(trade.bootCashDate) : formatDateBr(trade.date);
+    // Liquidada exige data efetiva válida (D-22); nunca grava caixa com data vazia ou “Não informada”
+    if (!isValidDateString(trade.bootCashDate)) {
+      const isRecv = dir === 'recebida';
+      return {
+        cashLabel: 'R$ 0,00',
+        cashToneClass: 'hm-kpi-value-loss',
+        cashHint: 'Data efetiva ausente: informe a data da liquidação ou mantenha a volta como pendente (sem movimento no caixa · D-22).',
+        pendingLabel: `${isRecv ? 'A receber' : 'A pagar'} (data obrigatória): ${formatBRL(cents)}`,
+        pendingHint: 'Nenhum lançamento efetivo no caixa é permitido sem data válida.',
+        summaryLine: `Volta ${isRecv ? 'recebida' : 'paga'} sem data efetiva — informe a data ou altere para pendente.`,
+        reconciliationRecvAdd: isRecv ? cents : 0,
+        reconciliationDelivAdd: isRecv ? 0 : cents,
+      };
+    }
+
+    const cashDate = formatDateBr(trade.bootCashDate);
     if (dir === 'recebida') {
       return {
         cashLabel: `+${formatBRL(cents)}`,
@@ -1022,8 +1036,19 @@
     };
   }
 
+  function isValidDateString(value) {
+    if (!value) return false;
+    const str = String(value).trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(str) || /^\d{2}\/\d{2}\/\d{4}$/.test(str);
+  }
+
+  function isTradeBootDateMissing(w) {
+    const bootCents = w.bootDirection === 'nenhuma' ? 0 : parseReaisToCents(w.bootReais) || 0;
+    return w.bootDirection !== 'nenhuma' && bootCents > 0 && w.bootStatus === 'liquidada' && !isValidDateString(w.bootDate);
+  }
+
   // =========================================================================
-  // HELPERS DE IMPORTAÇÃO (P1-1: origem ativa, reimportação idêntica, conflitos)
+  // HELPERS DE IMPORTAÇÃO (P1-1 + elegibilidade RF-10.4 / CA-26/27/28/31)
   // =========================================================================
   function getCompatibleImportFiles(mode = state.importMode) {
     return DATA.importSample.files.filter((f) => f.mode === mode);
@@ -1044,12 +1069,47 @@
     return state.patrimonySnapshots.filter((p) => activeIds.has(p.fileId));
   }
 
+  function getRowEffectKind(row) {
+    if ((row.isSimilarConflict && row.conflictAction === 'vincular') || Boolean(row.linkedTargetId)) {
+      return 'link';
+    }
+    return 'new';
+  }
+
+  function getImportLinkTargetOptions() {
+    const openAcqs = state.acquisitions
+      .filter((a) => a.closingDays === null)
+      .map((a) => ({ id: a.id, label: `${a.id} · ${a.title}` }));
+    const existingSales = state.sales.map((s) => ({ id: s.id, label: `${s.id} · ${s.title}` }));
+    return [...openAcqs, ...existingSales];
+  }
+
   function isRowSelectableForImport(row) {
     if (row.committedBatchId) return false;
     if (row.issueType === 'duplicate_exact') return false;
-    if (row.isSimilarConflict && row.conflictAction === 'pendente') return false;
-    if (row.unitCostCents === 0 && !row.zeroCostConfirmed) return false;
     if (row.classification === 'Ignorado' || row.classification === 'Ignorado (conflito)') return false;
+    if (row.isSimilarConflict && row.conflictAction === 'pendente') return false;
+
+    // Vínculo explícito a registro existente ou aquisição aberta (não gera nova venda fechada)
+    if (getRowEffectKind(row) === 'link') {
+      return Boolean(row.linkedTargetId);
+    }
+
+    // Estoque inicial (CA-31): permite custo/data desconhecidos quando a unidade e quantidade são válidas
+    if (row.mode === 'estoque') {
+      if (row.quantity === null || row.quantity < 1) return false;
+      if (row.unitCostCents === 0 && !row.zeroCostConfirmed) return false;
+      return true;
+    }
+
+    // Venda histórica (RF-10.4 / CA-26): exige classificação de venda, campos preenchidos, divergência resolvida e zero confirmado
+    const isSaleClass =
+      row.classification === 'Venda histórica' || row.classification === 'Venda histórica (ocorrência distinta)';
+    if (!isSaleClass) return false;
+    if (row.quantity === null || row.quantity < 1) return false;
+    if (row.unitCostCents === null) return false;
+    if (row.unitCostCents === 0 && !row.zeroCostConfirmed) return false;
+    if (row.issueType === 'divergence' && !row.divergenceResolved) return false;
     return true;
   }
 
@@ -3153,6 +3213,7 @@
     const deliveredCostSum = w.delivered.reduce((acc, d) => acc + (d.costCents || 0), 0);
     const receivedAgreedSum = w.received.reduce((acc, r) => acc + (parseReaisToCents(r.agreedReais) || 0), 0);
     const bootCents = w.bootDirection === 'nenhuma' ? 0 : parseReaisToCents(w.bootReais) || 0;
+    const missingLiquidatedDate = isTradeBootDateMissing(w);
     const previewBoot = describeTradeBoot({
       bootDirection: w.bootDirection,
       bootStatus: w.bootDirection === 'nenhuma' ? 'nenhuma' : w.bootStatus,
@@ -3284,8 +3345,9 @@
                 `
                     : `
                   <div class="hm-field">
-                    <label class="hm-label" for="trade-boot-date">Data efetiva do caixa (volta)</label>
+                    <label class="hm-label" for="trade-boot-date">Data efetiva do caixa (volta · obrigatória se liquidada)</label>
                     <input id="trade-boot-date" type="date" class="hm-input" value="${escapeHtml(w.bootDate)}" data-trade-field="bootDate">
+                    <span class="hm-error-text" data-live="trade-boot-date-error" ${missingLiquidatedDate ? '' : 'hidden'}>Informe a data efetiva do caixa ou altere a situação da volta para Pendente (D-22).</span>
                   </div>
                 `
                   : ''
@@ -3324,6 +3386,20 @@
           `
           }
 
+          ${
+            missingLiquidatedDate
+              ? `
+            <div class="hm-callout hm-callout-loss" role="alert" style="margin-bottom:0.9rem">
+              <div class="hm-callout-title">Data efetiva do caixa obrigatória para volta liquidada (D-22)</div>
+              <p>A volta de ${formatBRL(bootCents)} está marcada como liquidada, mas sem data efetiva preenchida. Volte à etapa 2 para informar a data real do caixa ou altere a volta para Pendente (sem lançamento no caixa).</p>
+              <div class="hm-actions-row" style="margin-top:0.4rem">
+                <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-trade-set-pending>Preservar volta como pendente (sem caixa)</button>
+              </div>
+            </div>
+          `
+              : ''
+          }
+
           <div class="hm-kpi-grid" style="margin-bottom:1rem">
             <div class="hm-panel-subtle">
               <p class="hm-kpi-label">Ativos entregues (custo)</p>
@@ -3342,14 +3418,14 @@
             </div>
             <div class="hm-panel-subtle">
               <p class="hm-kpi-label">Saldo pendente da volta</p>
-              <p class="hm-kpi-value ${w.bootStatus === 'pendente' && w.bootDirection !== 'nenhuma' ? 'hm-kpi-value-attention' : ''} hm-num">${escapeHtml(previewBoot.pendingLabel)}</p>
+              <p class="hm-kpi-value ${(w.bootStatus === 'pendente' || missingLiquidatedDate) && w.bootDirection !== 'nenhuma' ? 'hm-kpi-value-attention' : ''} hm-num">${escapeHtml(previewBoot.pendingLabel)}</p>
               <p class="hm-hint">${escapeHtml(previewBoot.pendingHint)}</p>
             </div>
           </div>
 
           <div class="hm-actions-row" style="justify-content:space-between">
             <button type="button" class="hm-btn hm-btn-subtle" data-trade-step="2">Voltar às recebidas</button>
-            <button type="button" class="hm-btn hm-btn-primary" data-trade-confirm>Confirmar troca (simulação)</button>
+            <button type="button" class="hm-btn hm-btn-primary" data-trade-confirm ${missingLiquidatedDate ? 'disabled' : ''}>Confirmar troca (simulação)</button>
           </div>
         </section>
       `;
@@ -3696,14 +3772,24 @@
                     <div class="hm-actions-row">
                       <span class="hm-pill">Classificação: ${escapeHtml(r.classification)}</span>
                       ${
+                        r.linkedTargetLabel
+                          ? `<span class="hm-pill">Alvo do vínculo: ${escapeHtml(r.linkedTargetLabel)} (sem nova venda)</span>`
+                          : ''
+                      }
+                      ${
                         !isCommittedDup
                           ? `<button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-imp-edit-row="${r.id}">Corrigir / classificar</button>`
                           : ''
                       }
                       ${
+                        !isCommittedDup && r.classification === 'Operação em andamento' && !r.linkedTargetId && r.suggestedTargetId
+                          ? `<button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-imp-link-open="${r.id}">Vincular à aquisição aberta (${escapeHtml(r.suggestedTargetId)})</button>`
+                          : ''
+                      }
+                      ${
                         !isCommittedDup && isUnresolvedConflict
                           ? `
-                        <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-imp-conflict="${r.id}" data-conflict-choice="vincular">Vincular existente</button>
+                        <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-imp-conflict="${r.id}" data-conflict-choice="vincular">Vincular existente (${escapeHtml(r.suggestedTargetId || 'alvo')})</button>
                         <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-imp-conflict="${r.id}" data-conflict-choice="distinta">Importar como distinta</button>
                         <button type="button" class="hm-btn hm-btn-ghost hm-btn-sm" data-imp-conflict="${r.id}" data-conflict-choice="ignorar">Ignorar conflito</button>
                       `
@@ -3724,7 +3810,9 @@
         `;
       }
     } else if (state.importStep === 4) {
-      const countToImport = state.importMode === 'patrimonio' ? selectedPatrimony.length : selectedRows.length;
+      const selectedNewRows = state.importMode === 'patrimonio' ? selectedPatrimony : selectedRows.filter((r) => getRowEffectKind(r) === 'new');
+      const selectedLinkRows = state.importMode === 'patrimonio' ? [] : selectedRows.filter((r) => getRowEffectKind(r) === 'link');
+      const countToImport = selectedNewRows.length + selectedLinkRows.length;
       const duplicatesBlocked = state.importMode === 'patrimonio' ? alreadyCommittedPatrimony.length : alreadyCommittedRows.length;
       const totalActive = state.importMode === 'patrimonio' ? activePatrimony.length : activeRows.length;
       const pendingCount = Math.max(0, totalActive - countToImport - duplicatesBlocked);
@@ -3752,26 +3840,41 @@
 
           <div class="hm-kpi-grid" style="margin-bottom:1rem">
             <div class="hm-panel-subtle">
-              <p class="hm-kpi-label">Registros selecionados</p>
-              <p class="hm-kpi-value hm-kpi-value-gain">${countToImport}</p>
-              <p class="hm-hint">Somente linhas marcadas por você serão efetivadas.</p>
+              <p class="hm-kpi-label">${state.importMode === 'estoque' ? 'Novas unidades de estoque' : state.importMode === 'patrimonio' ? 'Fotografias selecionadas' : 'Novas vendas históricas'}</p>
+              <p class="hm-kpi-value hm-kpi-value-gain">${selectedNewRows.length}</p>
+              <p class="hm-hint">Somente novos registros selecionados (nunca soma vínculos).</p>
+            </div>
+            <div class="hm-panel-subtle">
+              <p class="hm-kpi-label">Vínculos a existentes (sem nova venda)</p>
+              <p class="hm-kpi-value">${selectedLinkRows.length}</p>
+              <p class="hm-hint">Contagem separada de novas vendas/entradas (CA-27/28).</p>
             </div>
             <div class="hm-panel-subtle">
               <p class="hm-kpi-label">Duplicadas bloqueadas / pendentes</p>
               <p class="hm-kpi-value">${duplicatesBlocked} / ${pendingCount}</p>
-              <p class="hm-hint">Reenvio idempotente não gera cópias; pendentes seguem rastreáveis.</p>
+              <p class="hm-hint">Reenvio idempotente não gera cópias; pendentes seguem em revisão.</p>
             </div>
             <div class="hm-panel-subtle">
-              <p class="hm-kpi-label">Impacto no Caixa atual</p>
+              <p class="hm-kpi-label">Impacto no Caixa / Corte (D-11)</p>
               <p class="hm-kpi-value hm-num">R$ 0,00</p>
-              <p class="hm-hint">Importação legada nunca cria caixa fictício (CA-29).</p>
-            </div>
-            <div class="hm-panel-subtle">
-              <p class="hm-kpi-label">Data de corte operacional (D-11)</p>
-              <p class="hm-kpi-value hm-num">${escapeHtml(DATA.meta.dataCorteMigracao)}</p>
-              <p class="hm-hint">Evita sobreposição com vendas do aplicativo.</p>
+              <p class="hm-hint">Corte ${escapeHtml(DATA.meta.dataCorteMigracao)} · Nunca cria caixa fictício (CA-29).</p>
             </div>
           </div>
+
+          ${
+            selectedLinkRows.length > 0
+              ? `
+            <div class="hm-callout hm-callout-action" style="margin-bottom:1rem">
+              <div class="hm-callout-title">Vínculos selecionados (${selectedLinkRows.length}) — não criam nova venda</div>
+              <ul style="margin:0.25rem 0 0 1.1rem;padding:0;font-size:0.85rem;color:var(--hm-text-secondary)">
+                ${selectedLinkRows
+                  .map((r) => `<li><strong translate="no">${escapeHtml(r.id)}</strong> (${escapeHtml(r.normalizedProduct)}) → <strong>${escapeHtml(r.linkedTargetLabel)}</strong></li>`)
+                  .join('')}
+              </ul>
+            </div>
+          `
+              : ''
+          }
 
           <div class="hm-actions-row" style="justify-content:space-between">
             <button type="button" class="hm-btn hm-btn-subtle" data-imp-step="3">Voltar à prévia</button>
@@ -3808,22 +3911,44 @@
               <p>Selecione ao menos uma origem na Etapa 1, revise a prévia e confirme na Etapa 4 para gerar um novo lote auditável.</p>
             </div>
           `
-              : rep.failed > 0
+              : rep.undone
                 ? `
+            <div class="hm-callout hm-callout-action" style="margin-bottom:0.9rem">
+              <div class="hm-callout-title">Lote ${escapeHtml(rep.batchId)} revertido por evento compensatório</div>
+              <p>Origem: ${escapeHtml(rep.filesLabel)} · Revertidos separadamente: ${rep.newImported} nova(s) entrada(s) e ${rep.linksApplied} vínculo(s) a existente(s), sem exclusão em cascata.</p>
+            </div>
+          `
+                : rep.failed > 0
+                  ? `
             <div class="hm-callout hm-callout-loss" style="margin-bottom:0.9rem">
               <div class="hm-callout-title">Falha parcial simulada no lote ${escapeHtml(rep.batchId)} — recuperação idempotente (CA-33)</div>
-              <p>Origem: ${escapeHtml(rep.filesLabel)}. ${rep.imported} linha(s) confirmada(s) e ${rep.failed} falhou por interrupção simulada. Repita o lote sem duplicar as linhas já efetivadas.</p>
+              <p>Origem: ${escapeHtml(rep.filesLabel)} · Efetivados até o momento: ${rep.newImported} nova(s) entrada(s) e ${rep.linksApplied} vínculo(s) a existente(s). Falharam: ${rep.failedNew} nova(s) e ${rep.failedLinks} vínculo(s). Repita o lote sem duplicar o que já foi confirmado.</p>
               <div class="hm-actions-row" style="margin-top:0.35rem">
                 <button type="button" class="hm-btn hm-btn-primary hm-btn-sm" data-imp-retry>Repetir somente pendentes (idempotente)</button>
               </div>
             </div>
           `
-                : `
+                  : `
             <div class="hm-callout hm-callout-gain" style="margin-bottom:0.9rem">
               <div class="hm-callout-title">Lote ${escapeHtml(rep.batchId)} registrado com proveniência completa</div>
-              <p>Origem: ${escapeHtml(rep.filesLabel)} · ${rep.imported} registro(s) efetivado(s) · ${rep.duplicates} duplicata(s) bloqueada(s) · ${rep.pending} linha(s) mantida(s) fora · Caixa atual inalterado (R$ 0,00). Reimportar a mesma origem nesta sessão bloqueará automaticamente as linhas já efetivadas.</p>
+              <p>Origem: ${escapeHtml(rep.filesLabel)} · ${rep.newImported} nova(s) entrada(s) efetivada(s) · ${rep.linksApplied} vínculo(s) a existente(s) (sem nova venda) · ${rep.duplicates} duplicata(s) bloqueada(s) · ${rep.pending} linha(s) mantida(s) fora · Caixa atual inalterado (R$ 0,00).</p>
             </div>
           `
+          }
+
+          ${
+            rep && rep.linkedDetails && rep.linkedDetails.length > 0
+              ? `
+            <div class="hm-panel-subtle" style="margin-bottom:0.9rem">
+              <strong class="hm-record-title">${rep.undone ? 'Vínculos revertidos neste lote' : 'Vínculos aplicados neste lote (sem nova venda)'}</strong>
+              <ul style="margin:0.35rem 0 0 1.1rem;padding:0;font-size:0.85rem;color:var(--hm-text-secondary)">
+                ${rep.linkedDetails
+                  .map((ld) => `<li><strong translate="no">${escapeHtml(ld.rowId)}</strong> (${escapeHtml(ld.product)}) → <strong>${escapeHtml(ld.targetLabel)}</strong></li>`)
+                  .join('')}
+              </ul>
+            </div>
+          `
+              : ''
           }
 
           <div class="hm-actions-row" style="margin-bottom:1rem">
@@ -3844,7 +3969,8 @@
                   <th>Lote</th>
                   <th>Data</th>
                   <th>Arquivo(s)</th>
-                  <th class="hm-num">Importadas</th>
+                  <th class="hm-num">Novas</th>
+                  <th class="hm-num">Vínculos</th>
                   <th class="hm-num">Pendentes</th>
                   <th>Situação</th>
                 </tr>
@@ -3858,6 +3984,7 @@
                     <td class="hm-num">${escapeHtml(b.date)}</td>
                     <td>${escapeHtml(b.file)}</td>
                     <td class="hm-num">${b.imported}</td>
+                    <td class="hm-num">${b.links || 0}</td>
                     <td class="hm-num">${b.pending}</td>
                     <td>${escapeHtml(b.status)}</td>
                   </tr>
@@ -3902,10 +4029,12 @@
     `;
   }
 
-  // Modal de edição na prévia preservando identidade, decisão de conflito e confirmação de zero (CA-26/28)
+  // Modal de edição na prévia preservando identidade, decisão de conflito, divergência e vínculo (CA-26/28)
   function openEditImportRowModal(rowId) {
     const row = state.importRows.find((r) => r.id === rowId);
     if (!row) return;
+    const linkTargets = getImportLinkTargetOptions();
+    const showLinkSelector = row.isSimilarConflict || row.classification === 'Operação em andamento' || Boolean(row.suggestedTargetId);
     openModal({
       title: `Corrigir linha ${row.id}`,
       subtitle: `${row.sourceRef} · Identidade preservada (${row.id})`,
@@ -3926,7 +4055,7 @@
           <div class="hm-field" style="grid-column:1 / -1">
             <label class="hm-label" for="imp-edit-class">Classificação da linha</label>
             <select id="imp-edit-class" name="classification" class="hm-select">
-              ${['Venda histórica', 'Estoque inicial', 'Operação em andamento', 'Pendência (confirmar custo R$ 0,00)', 'Conflito por similaridade', 'Ignorado']
+              ${['Venda histórica', 'Estoque inicial', 'Operação em andamento', 'Vínculo a registro existente', 'Pendência (confirmar custo R$ 0,00)', 'Conflito por similaridade', 'Ignorado']
                 .map((opt) => `<option value="${opt}" ${row.classification === opt ? 'selected' : ''}>${opt}</option>`)
                 .join('')}
             </select>
@@ -3938,12 +4067,38 @@
               <label class="hm-label" for="imp-edit-conflict">Decisão explícita de conflito por similaridade (obrigatória · CA-28)</label>
               <select id="imp-edit-conflict" name="conflictAction" class="hm-select">
                 <option value="pendente" ${row.conflictAction === 'pendente' ? 'selected' : ''}>Pendente (permanece bloqueada até decisão)</option>
-                <option value="vincular" ${row.conflictAction === 'vincular' ? 'selected' : ''}>Vincular ao registro existente</option>
+                <option value="vincular" ${row.conflictAction === 'vincular' ? 'selected' : ''}>Vincular ao registro existente (não cria nova venda)</option>
                 <option value="distinta" ${row.conflictAction === 'distinta' ? 'selected' : ''}>Importar como ocorrência distinta</option>
                 <option value="ignorar" ${row.conflictAction === 'ignorar' ? 'selected' : ''}>Ignorar linha</option>
               </select>
               <span class="hm-hint">Editar nome ou valores nunca remove automaticamente o estado de conflito.</span>
             </div>
+          `
+              : ''
+          }
+          ${
+            showLinkSelector
+              ? `
+            <div class="hm-field" style="grid-column:1 / -1">
+              <label class="hm-label" for="imp-edit-link">Vínculo explícito a aquisição aberta ou registro existente (opcional)</label>
+              <select id="imp-edit-link" name="linkedTargetId" class="hm-select">
+                <option value="">Sem vínculo (manter em revisão ou importar como nova)</option>
+                ${linkTargets
+                  .map((t) => `<option value="${escapeHtml(t.id)}" ${(row.linkedTargetId || '') === t.id ? 'selected' : ''}>${escapeHtml(t.label)}</option>`)
+                  .join('')}
+              </select>
+              <span class="hm-hint">Vínculos são contados separadamente de novas vendas e não criam venda fechada duplicada.</span>
+            </div>
+          `
+              : ''
+          }
+          ${
+            row.issueType === 'divergence' || row.divergenceResolved !== undefined
+              ? `
+            <label class="hm-check-label" style="grid-column:1 / -1">
+              <input type="checkbox" name="resolveDivergence" ${row.divergenceResolved ? 'checked' : ''}>
+              <span>Confirmo a conferência dos valores e resolvo a divergência de total da planilha (CA-26)</span>
+            </label>
           `
               : ''
           }
@@ -4026,6 +4181,11 @@
       const { receivableOrBalanceCents } = computeSaleWizardTotals();
       const recEl = document.querySelector('[data-live="sale-receivable"]');
       if (recEl) recEl.textContent = formatBRL(receivableOrBalanceCents);
+    }
+
+    if (state.route === 'troca-nova' && state.tradeWizard.step === 2) {
+      const errEl = document.querySelector('[data-live="trade-boot-date-error"]');
+      if (errEl) errEl.hidden = !isTradeBootDateMissing(state.tradeWizard);
     }
   }
 
@@ -4572,8 +4732,19 @@
       return;
     }
 
+    if (target.hasAttribute('data-trade-set-pending')) {
+      state.tradeWizard.bootStatus = 'pendente';
+      renderApp();
+      showToast('Volta alterada para Pendente (sem lançamento efetivo no caixa).');
+      return;
+    }
+
     if (target.hasAttribute('data-trade-confirm')) {
       const w = state.tradeWizard;
+      if (isTradeBootDateMissing(w)) {
+        showToast('Informe a data efetiva do caixa ou altere a volta para Pendente antes de confirmar (D-22).');
+        return;
+      }
       const isMulti = w.received.length > 1;
       const bootCents = w.bootDirection === 'nenhuma' ? 0 : parseReaisToCents(w.bootReais) || 0;
       const effBootStatus = w.bootDirection === 'nenhuma' || bootCents === 0 ? 'nenhuma' : w.bootStatus;
@@ -4606,7 +4777,7 @@
         bootStatus: effBootStatus,
         bootCents,
         bootCashDate: effBootStatus === 'liquidada' ? formatDateBr(w.bootDate) : null,
-        bootDueDate: effBootStatus === 'pendente' ? formatDateBr(w.bootDueDate) : null,
+        bootDueDate: effBootStatus === 'pendente' && isValidDateString(w.bootDueDate) ? formatDateBr(w.bootDueDate) : null,
         expensesCents: parseReaisToCents(w.expensesReais) || 0,
         profitRuleText: isMulti
           ? 'Pendente de decisão D-07: o protótipo não calcula nem assume rateio ou lucro intermediário.'
@@ -4650,6 +4821,22 @@
       return;
     }
 
+    if (target.hasAttribute('data-imp-link-open')) {
+      const rowId = target.getAttribute('data-imp-link-open');
+      const row = state.importRows.find((r) => r.id === rowId);
+      if (row && row.suggestedTargetId) {
+        row.linkedTargetId = row.suggestedTargetId;
+        row.linkedTargetLabel = row.suggestedTargetLabel;
+        row.classification = 'Vínculo a aquisição aberta';
+        row.issueType = 'ok';
+        row.issueLabel = `Vínculo à aquisição ${row.suggestedTargetId}`;
+        row.selected = true;
+        renderApp();
+        showToast(`${rowId} vinculado à aquisição aberta ${row.suggestedTargetId} (não cria venda fechada).`);
+      }
+      return;
+    }
+
     if (target.hasAttribute('data-imp-conflict')) {
       const rowId = target.getAttribute('data-imp-conflict');
       const choice = target.getAttribute('data-conflict-choice');
@@ -4657,18 +4844,24 @@
       if (row) {
         row.conflictAction = choice;
         if (choice === 'distinta') {
+          row.linkedTargetId = null;
+          row.linkedTargetLabel = null;
           row.issueType = 'ok';
           row.issueLabel = 'Conflito resolvido · Ocorrência distinta';
           row.classification = 'Venda histórica (ocorrência distinta)';
           row.selected = true;
           showToast(`Conflito ${rowId} marcado para importar como ocorrência distinta.`);
         } else if (choice === 'vincular') {
+          row.linkedTargetId = row.suggestedTargetId || 'VN-2026-10';
+          row.linkedTargetLabel = row.suggestedTargetLabel || 'VN-2026-10 · Venda avulsa SSD + Gabinete (Lote AQ-2026-01)';
           row.issueType = 'ok';
-          row.issueLabel = 'Conflito resolvido · Vinculada existente';
+          row.issueLabel = `Vínculo → ${row.linkedTargetId}`;
           row.classification = 'Vínculo a registro existente';
           row.selected = true;
-          showToast(`Conflito ${rowId} marcado para vincular ao registro existente.`);
+          showToast(`Conflito ${rowId} vinculado ao registro ${row.linkedTargetId} (sem criar nova venda).`);
         } else {
+          row.linkedTargetId = null;
+          row.linkedTargetLabel = null;
           row.classification = 'Ignorado (conflito)';
           row.issueLabel = 'Conflito ignorado';
           row.selected = false;
@@ -4708,10 +4901,14 @@
           batchId,
           mode: 'patrimonio',
           filesLabel,
-          imported: toCommit.length,
+          newImported: toCommit.length,
+          linksApplied: 0,
+          linkedDetails: [],
           duplicates: dupCount,
           pending: Math.max(0, activePat.length - toCommit.length - dupCount),
           failed: failedItems.length,
+          failedNew: failedItems.length,
+          failedLinks: 0,
           committedIds: toCommit.map((p) => p.id),
           undone: false,
         };
@@ -4730,14 +4927,28 @@
         });
         state.importPendingRetryIds = failedItems.map((r) => r.id);
         const dupCount = activeRows.filter((r) => (r.committedBatchId && r.committedBatchId !== batchId) || r.issueType === 'duplicate_exact').length;
+        const committedNew = toCommit.filter((r) => getRowEffectKind(r) === 'new');
+        const committedLinks = toCommit.filter((r) => getRowEffectKind(r) === 'link');
+        const failedNew = failedItems.filter((r) => getRowEffectKind(r) === 'new').length;
+        const failedLinks = failedItems.filter((r) => getRowEffectKind(r) === 'link').length;
+
         state.importConfirmedReport = {
           batchId,
           mode: state.importMode,
           filesLabel,
-          imported: toCommit.length,
+          newImported: committedNew.length,
+          linksApplied: committedLinks.length,
+          linkedDetails: committedLinks.map((r) => ({
+            rowId: r.id,
+            product: r.normalizedProduct,
+            targetId: r.linkedTargetId,
+            targetLabel: r.linkedTargetLabel,
+          })),
           duplicates: dupCount,
           pending: Math.max(0, activeRows.length - toCommit.length - dupCount),
           failed: failedItems.length,
+          failedNew,
+          failedLinks,
           committedIds: toCommit.map((r) => r.id),
           undone: false,
         };
@@ -4747,7 +4958,8 @@
         id: batchId,
         date: DATA.meta.dataReferencia,
         file: filesLabel,
-        imported: state.importConfirmedReport.imported,
+        imported: state.importConfirmedReport.newImported,
+        links: state.importConfirmedReport.linksApplied,
         pending: state.importConfirmedReport.pending,
         status: isFail ? 'Falha parcial (retentável)' : 'Efetivado seletivamente',
       });
@@ -4767,7 +4979,7 @@
               p.committedBatchId = rep.batchId;
               p.include = false;
               rep.committedIds.push(p.id);
-              rep.imported += 1;
+              rep.newImported += 1;
               rep.pending = Math.max(0, rep.pending - 1);
             }
           });
@@ -4777,22 +4989,35 @@
               r.committedBatchId = rep.batchId;
               r.selected = false;
               rep.committedIds.push(r.id);
-              rep.imported += 1;
+              if (getRowEffectKind(r) === 'link') {
+                rep.linksApplied += 1;
+                rep.linkedDetails.push({
+                  rowId: r.id,
+                  product: r.normalizedProduct,
+                  targetId: r.linkedTargetId,
+                  targetLabel: r.linkedTargetLabel,
+                });
+              } else {
+                rep.newImported += 1;
+              }
               rep.pending = Math.max(0, rep.pending - 1);
             }
           });
         }
         rep.failed = 0;
+        rep.failedNew = 0;
+        rep.failedLinks = 0;
         state.importPendingRetryIds = [];
         const batchEntry = state.importBatches.find((b) => b.id === rep.batchId);
         if (batchEntry) {
-          batchEntry.imported = rep.imported;
+          batchEntry.imported = rep.newImported;
+          batchEntry.links = rep.linksApplied;
           batchEntry.pending = rep.pending;
           batchEntry.status = 'Concluído após retentativa idempotente';
         }
       }
       renderApp();
-      showToast('Retentativa concluída sem duplicar registros já confirmados.');
+      showToast('Retentativa concluída preservando a separação entre novas entradas e vínculos.');
       return;
     }
 
@@ -4815,11 +5040,11 @@
         }
         const batchEntry = state.importBatches.find((b) => b.id === rep.batchId);
         if (batchEntry) {
-          batchEntry.status = 'Revertido por evento compensatório';
+          batchEntry.status = `Revertido por compensação (${rep.newImported} novas, ${rep.linksApplied} vínculos)`;
         }
       }
       renderApp();
-      showToast('Lote revertido com segurança sem exclusão em cascata.');
+      showToast('Lote revertido com segurança preservando a distinção entre novas entradas e vínculos.');
     }
   });
 
@@ -4863,6 +5088,7 @@
 
     if (el.hasAttribute('data-trade-field') && el.tagName === 'INPUT') {
       state.tradeWizard[el.getAttribute('data-trade-field')] = el.value;
+      refreshLiveFormOutputs();
       return;
     }
 
@@ -5080,12 +5306,31 @@
         row.quantity = qtyRaw === '' ? null : Math.max(1, parseInt(qtyRaw, 10));
         row.classification = form.elements.classification.value;
         row.zeroCostConfirmed = Boolean(form.elements.confirmZeroCost && form.elements.confirmZeroCost.checked);
-
+        if (form.elements.resolveDivergence) {
+          row.divergenceResolved = Boolean(form.elements.resolveDivergence.checked);
+        }
         if (row.isSimilarConflict && form.elements.conflictAction) {
           row.conflictAction = form.elements.conflictAction.value;
         }
+        if (form.elements.linkedTargetId) {
+          const chosenId = form.elements.linkedTargetId.value;
+          if (chosenId) {
+            const match = getImportLinkTargetOptions().find((t) => t.id === chosenId);
+            row.linkedTargetId = chosenId;
+            row.linkedTargetLabel = match ? match.label : chosenId;
+          } else if (row.conflictAction === 'vincular') {
+            row.linkedTargetId = row.suggestedTargetId || 'VN-2026-10';
+            row.linkedTargetLabel = row.suggestedTargetLabel || 'VN-2026-10 · Venda avulsa SSD + Gabinete (Lote AQ-2026-01)';
+          } else {
+            row.linkedTargetId = null;
+            row.linkedTargetLabel = null;
+          }
+        } else if (row.isSimilarConflict && row.conflictAction === 'vincular' && !row.linkedTargetId) {
+          row.linkedTargetId = row.suggestedTargetId || 'VN-2026-10';
+          row.linkedTargetLabel = row.suggestedTargetLabel || 'VN-2026-10 · Venda avulsa SSD + Gabinete (Lote AQ-2026-01)';
+        }
 
-        // Recalcula estado sem nunca apagar conflito pendente nem confirmar zero silenciosamente!
+        // Recalcula estado sem liberar venda histórica com pendência ou conflito não resolvido
         if (row.isSimilarConflict && row.conflictAction === 'pendente') {
           row.issueType = 'conflict_similar';
           row.issueLabel = 'Conflito · Decisão obrigatória';
@@ -5094,7 +5339,19 @@
           row.issueType = 'conflict_similar';
           row.issueLabel = 'Conflito ignorado';
           row.classification = 'Ignorado (conflito)';
+          row.linkedTargetId = null;
+          row.linkedTargetLabel = null;
           row.selected = false;
+        } else if (getRowEffectKind(row) === 'link' && row.linkedTargetId) {
+          row.issueType = 'ok';
+          row.issueLabel = `Vínculo → ${row.linkedTargetId}`;
+          if (row.classification === 'Conflito por similaridade') row.classification = 'Vínculo a registro existente';
+          row.selected = true;
+        } else if (row.mode === 'estoque' && row.quantity !== null && row.quantity >= 1 && (row.unitCostCents !== 0 || row.zeroCostConfirmed)) {
+          // Estoque inicial (CA-31): unidade com custo desconhecido permanece elegível e sinalizada
+          row.issueType = row.unitCostCents === null ? 'missing_fields' : 'ok';
+          row.issueLabel = row.unitCostCents === null ? 'Custo/data desconhecidos (CA-31)' : 'Pronta (unidade física)';
+          row.selected = row.classification !== 'Ignorado';
         } else if (row.unitCostCents === 0 && !row.zeroCostConfirmed) {
           row.issueType = 'zero_cost';
           row.issueLabel = 'Custo R$ 0,00 (confirmar zero)';
@@ -5103,15 +5360,16 @@
           row.issueType = 'missing_fields';
           row.issueLabel = 'Ausência (campos vazios)';
           row.selected = false;
+        } else if (row.issueType === 'divergence' && !row.divergenceResolved) {
+          row.issueLabel = 'Divergência pendente de confirmação';
+          row.selected = false;
         } else {
           row.issueType = 'ok';
           row.issueLabel =
             row.isSimilarConflict && row.conflictAction === 'distinta'
               ? 'Corrigida · Ocorrência distinta'
-              : row.isSimilarConflict && row.conflictAction === 'vincular'
-                ? 'Corrigida · Vinculada existente'
-                : 'Corrigida na prévia';
-          row.selected = row.classification !== 'Ignorado';
+              : 'Corrigida na prévia';
+          row.selected = isRowSelectableForImport(row);
         }
 
         closeModal(true);
