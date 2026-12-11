@@ -1,6 +1,7 @@
 import type { ActorSource, AggregateMoneyCents, CurrencyCode, MoneyCents } from '../domain/contracts'
 import type {
   CashEntryDirection,
+  CashEntryOrigin,
   FinanceQuery,
   FinancialObligationOrigin,
   FinancialObligationStatus,
@@ -91,12 +92,15 @@ export interface CashEntrySummary {
   readonly id: string
   readonly companyId: string
   readonly entryDirection: CashEntryDirection
-  readonly entryOrigin: FinancialObligationOrigin
-  readonly settlementId: string
-  readonly obligationId: string
+  readonly entryOrigin: CashEntryOrigin
+  readonly settlementId: string | null
+  readonly obligationId: string | null
   readonly originAcquisitionId: string | null
   readonly originItemId: string | null
   readonly originCostEntryId: string | null
+  readonly originReservationId?: string | null
+  readonly reservationPaymentId?: string | null
+  readonly reservationRefundId?: string | null
   readonly effectiveDate: string
   readonly currencyCode: CurrencyCode
   readonly amountCents: MoneyCents
@@ -107,11 +111,12 @@ export interface CashEntrySummary {
   readonly actorSource: ActorSource
   readonly recordedAt: string
   readonly counterpartyName: string | null
-  readonly obligationCompetenceDate: string
+  readonly obligationCompetenceDate: string | null
   readonly obligationDueDate: string | null
   readonly acquisitionTitle: string | null
   readonly itemSku: string | null
   readonly itemTitle: string | null
+  readonly reservationCustomerName?: string | null
 }
 
 export interface UnlinkedDirectCostItem {
@@ -150,7 +155,10 @@ export interface CashSummaryTotals {
 }
 
 export interface CashFilteredTotals extends CashSummaryTotals {
-  readonly byOrigin: Record<FinancialObligationOrigin, AggregateMoneyCents>
+  readonly byOrigin: Record<FinancialObligationOrigin, AggregateMoneyCents> & {
+    readonly reservation_receipt?: AggregateMoneyCents
+    readonly reservation_refund?: AggregateMoneyCents
+  }
 }
 
 export interface ObligationsSummaryTotals {

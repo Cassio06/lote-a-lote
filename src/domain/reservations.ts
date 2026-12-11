@@ -1,5 +1,5 @@
 import { MAX_SAFE_CENTS } from './acquisitions'
-import { parseMoneyCents, type MoneyCents } from './contracts'
+import { parseMoneyCents, type AggregateMoneyCents, type MoneyCents } from './contracts'
 
 /**
  * Domínio compartilhado da NEG-01 (Reservas, sinais, previsões, devoluções e retenção).
@@ -129,16 +129,21 @@ export interface ReservationBalanceBreakdown {
 
 /**
  * Calcula o líquido efetivamente recebido (`recebido - devolvido`) e o saldo restante
- * sobre o valor combinado, preservando centavos inteiros exatos.
+ * sobre o valor combinado, preservando centavos inteiros exatos mesmo quando os totais
+ * brutos acumulados de recebimentos e devoluções excedem `Number.MAX_SAFE_INTEGER`.
  */
 export function computeReservationBalanceCents(
   agreedAmountCents: MoneyCents,
-  totalReceivedCents: MoneyCents,
-  totalRefundedCents: MoneyCents,
+  totalReceivedCents: AggregateMoneyCents,
+  totalRefundedCents: AggregateMoneyCents,
 ): ReservationBalanceBreakdown {
   const agreed = BigInt(parseMoneyCents(agreedAmountCents))
-  const received = BigInt(parseMoneyCents(totalReceivedCents))
-  const refunded = BigInt(parseMoneyCents(totalRefundedCents))
+  const received = totalReceivedCents
+  const refunded = totalRefundedCents
+
+  if (received < 0n || refunded < 0n) {
+    throw new RangeError('Totais acumulados de recebimentos e devoluções não podem ser negativos.')
+  }
 
   if (refunded > received) {
     throw new RangeError('O total devolvido não pode superar o total efetivamente recebido.')

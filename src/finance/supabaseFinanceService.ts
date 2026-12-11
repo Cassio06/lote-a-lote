@@ -8,6 +8,7 @@ import {
 } from '../domain/contracts'
 import type {
   CashEntryDirection,
+  CashEntryOrigin,
   FinanceQuery,
   FinancialObligationOrigin,
   FinancialObligationStatus,
@@ -91,12 +92,15 @@ interface RawCashEntryRow {
   readonly id: string
   readonly company_id: string
   readonly entry_direction: CashEntryDirection
-  readonly entry_origin: FinancialObligationOrigin
-  readonly settlement_id: string
-  readonly obligation_id: string
+  readonly entry_origin: CashEntryOrigin
+  readonly settlement_id: string | null
+  readonly obligation_id: string | null
   readonly origin_acquisition_id: string | null
   readonly origin_item_id: string | null
   readonly origin_cost_entry_id: string | null
+  readonly origin_reservation_id?: string | null
+  readonly reservation_payment_id?: string | null
+  readonly reservation_refund_id?: string | null
   readonly effective_date: string
   readonly currency_code: CurrencyCode
   readonly amount_cents: number | string
@@ -107,11 +111,12 @@ interface RawCashEntryRow {
   readonly actor_source: ActorSource
   readonly recorded_at: string
   readonly counterparty_name: string | null
-  readonly obligation_competence_date: string
+  readonly obligation_competence_date: string | null
   readonly obligation_due_date: string | null
   readonly acquisition_title: string | null
   readonly item_sku: string | null
   readonly item_title: string | null
+  readonly reservation_customer_name?: string | null
 }
 
 interface RawUnlinkedDirectCostRow {
@@ -157,7 +162,10 @@ interface RawOverviewPayload {
     readonly total_inflows_cents: number | string
     readonly total_outflows_cents: number | string
     readonly net_registered_movements_cents: number | string
-    readonly by_origin: Record<FinancialObligationOrigin, number | string>
+    readonly by_origin: Record<FinancialObligationOrigin, number | string> & {
+      readonly reservation_receipt?: number | string
+      readonly reservation_refund?: number | string
+    }
   }
   readonly obligations_summary: {
     readonly total_count: number | string
@@ -270,6 +278,9 @@ function normalizeCashEntryRow(row: RawCashEntryRow): CashEntrySummary {
     originAcquisitionId: row.origin_acquisition_id,
     originItemId: row.origin_item_id,
     originCostEntryId: row.origin_cost_entry_id,
+    originReservationId: row.origin_reservation_id ?? null,
+    reservationPaymentId: row.reservation_payment_id ?? null,
+    reservationRefundId: row.reservation_refund_id ?? null,
     effectiveDate: row.effective_date,
     currencyCode: row.currency_code,
     amountCents: parseMoneyCents(row.amount_cents),
@@ -285,6 +296,7 @@ function normalizeCashEntryRow(row: RawCashEntryRow): CashEntrySummary {
     acquisitionTitle: row.acquisition_title,
     itemSku: row.item_sku,
     itemTitle: row.item_title,
+    reservationCustomerName: row.reservation_customer_name ?? null,
   }
 }
 
@@ -639,6 +651,12 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
                 ),
                 general_expense: parseAggregateMoneyCents(
                   payload.cash_filtered.by_origin.general_expense,
+                ),
+                reservation_receipt: parseAggregateMoneyCents(
+                  payload.cash_filtered.by_origin.reservation_receipt ?? 0,
+                ),
+                reservation_refund: parseAggregateMoneyCents(
+                  payload.cash_filtered.by_origin.reservation_refund ?? 0,
                 ),
               },
             },
