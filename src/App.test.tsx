@@ -3,6 +3,11 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
+import {
+  clearAllPendingCommandMarkers,
+  savePendingCommandMarker,
+} from './acquisitions/pendingCommandStorage'
+import type { AcquisitionsService } from './acquisitions/types'
 import type {
   ActionResult,
   AuthChangeEvent,
@@ -158,6 +163,8 @@ function createFakeAuthService(options: FakeAuthOptions = {}) {
 describe('App — autenticação privada, proteção por empresa e tema', () => {
   beforeEach(() => {
     window.localStorage.clear()
+    window.sessionStorage.clear()
+    clearAllPendingCommandMarkers()
     window.history.replaceState(null, '', '/')
     document.documentElement.removeAttribute('data-theme')
     document.documentElement.classList.remove('dark')
@@ -435,5 +442,79 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
       screen.getByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('heading', { level: 1, name: 'Loja Teste Hardware' })).not.toBeInTheDocument()
+  })
+
+  it('executa no máximo uma consulta automática de reconciliação na recarga sob falha de rede persistente (regressão P1)', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+
+    savePendingCommandMarker('user-1', 'comp-1', {
+      commandType: 'create_acquisition_with_items',
+      idempotencyKey: 'est01-acq-reload-network-fail',
+      startedAt: '2026-12-11T08:00:00Z',
+    })
+
+    const fakeAuth = createFakeAuthService({
+      initialUser: { id: 'user-1', email: 'owner@exemplo.invalid' },
+    })
+
+    const checkSpy = vi.fn(async () => ({
+      ok: false as const,
+      code: 'network' as const,
+      message: 'Sem conexão com o servidor para verificar a confirmação pendente.',
+    }))
+
+    const fakeAcquisitions: AcquisitionsService = {
+      listAcquisitions: vi.fn(async () => ({ ok: true as const, data: [] })),
+      getAcquisitionDetail: vi.fn(async () => ({
+        ok: false as const,
+        code: 'not_found' as const,
+        message: 'Não encontrada',
+      })),
+      createAcquisition: vi.fn(async () => ({
+        ok: false as const,
+        code: 'network' as const,
+        message: 'Sem rede',
+      })),
+      completeInitialCostAllocation: vi.fn(async () => ({
+        ok: false as const,
+        code: 'network' as const,
+        message: 'Sem rede',
+      })),
+      checkIdempotentCommandResult: checkSpy,
+      abandonIdempotentCommand: vi.fn(async () => ({
+        ok: false as const,
+        code: 'network' as const,
+        message: 'Sem rede',
+      })),
+    }
+
+    render(
+      <StrictMode>
+        <App
+          authServiceOverride={fakeAuth.service}
+          acquisitionsServiceOverride={fakeAcquisitions}
+          configurationIssueOverride={null}
+        />
+      </StrictMode>,
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 2,
+        name: /Confirmação anterior com resultado incerto/i,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Sem conexão com o servidor para verificar a confirmação pendente/i),
+    ).toBeInTheDocument()
+
+    // Aguarda um ciclo extra para comprovar que nenhuma nova tentativa automática é disparada em loop
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    expect(checkSpy).toHaveBeenCalledTimes(1)
+
+    // Nova consulta ocorre somente por ação manual explícita do usuário
+    await user.click(screen.getByRole('button', { name: 'Verificar confirmação pendente' }))
+    expect(checkSpy).toHaveBeenCalledTimes(2)
   })
 })

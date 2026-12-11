@@ -22,6 +22,7 @@ export type ServiceErrorCode =
   | 'validation'
   | 'duplicate_sku'
   | 'idempotency_conflict'
+  | 'command_abandoned'
   | 'already_allocated'
   | 'not_found'
   | 'network'
@@ -143,14 +144,29 @@ export interface AcquisitionsPage {
 }
 
 export type ReconciledCommandResult =
-  | { readonly found: false }
+  | { readonly status: 'in_progress' }
+  | { readonly status: 'not_found' }
+  | { readonly status: 'abandoned' }
   | {
-      readonly found: true
+      readonly status: 'completed'
       readonly commandType: 'create_acquisition_with_items'
       readonly result: CreateAcquisitionResult
     }
   | {
-      readonly found: true
+      readonly status: 'completed'
+      readonly commandType: 'complete_acquisition_cost_allocation'
+      readonly result: CompleteAllocationResult
+    }
+
+export type AbandonCommandResult =
+  | { readonly outcome: 'abandoned' }
+  | {
+      readonly outcome: 'completed'
+      readonly commandType: 'create_acquisition_with_items'
+      readonly result: CreateAcquisitionResult
+    }
+  | {
+      readonly outcome: 'completed'
       readonly commandType: 'complete_acquisition_cost_allocation'
       readonly result: CompleteAllocationResult
     }
@@ -174,4 +190,9 @@ export interface AcquisitionsService {
     commandType: IdempotentCommandType,
     idempotencyKey: string,
   ): Promise<ServiceResult<ReconciledCommandResult>>
+  abandonIdempotentCommand?(
+    companyId: string,
+    commandType: IdempotentCommandType,
+    idempotencyKey: string,
+  ): Promise<ServiceResult<AbandonCommandResult>>
 }

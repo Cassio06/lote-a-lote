@@ -135,6 +135,7 @@ jobs:
                     'create_acquisition_with_items',
                     'complete_acquisition_cost_allocation',
                     'get_idempotent_command_result',
+                    'abandon_idempotent_command',
                     'list_company_acquisitions_summary'
                   )
                 )

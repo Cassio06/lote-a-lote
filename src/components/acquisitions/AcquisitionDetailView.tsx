@@ -87,12 +87,14 @@ export function AcquisitionDetailView({
   const [allocNotice, setAllocNotice] = useState<string | null>(null)
   const [allocSubmitting, setAllocSubmitting] = useState(false)
   const [allocChecking, setAllocChecking] = useState(false)
+  const [allocAbandoning, setAllocAbandoning] = useState(false)
   const [lockedAllocation, setLockedAllocation] = useState<LockedUncertainAllocation | null>(null)
   const [allocIdempotencyKey, setAllocIdempotencyKey] = useState<string>(() =>
     generateIdempotencyKey('est01-alloc'),
   )
 
-  const isAllocEditingLocked = lockedAllocation !== null || allocSubmitting || allocChecking
+  const isAllocEditingLocked =
+    lockedAllocation !== null || allocSubmitting || allocChecking || allocAbandoning
 
   const triggerReload = useCallback(() => {
     setState({ status: 'loading' })
@@ -364,7 +366,7 @@ export function AcquisitionDetailView({
     }
 
     if (
-      checkRes.data.found &&
+      checkRes.data.status === 'completed' &&
       checkRes.data.commandType === 'complete_acquisition_cost_allocation'
     ) {
       clearPendingCommandMarker(userId, companyId)
@@ -379,12 +381,80 @@ export function AcquisitionDetailView({
       return
     }
 
+    if (checkRes.data.status === 'abandoned') {
+      clearPendingCommandMarker(userId, companyId)
+      onPendingMarkerChanged?.()
+      setLockedAllocation(null)
+      setAllocIdempotencyKey(generateIdempotencyKey('est01-alloc'))
+      setAllocError(null)
+      setAllocNotice(
+        'A tentativa anterior de alocação já estava cancelada no servidor. Você pode ajustar os valores e confirmar com uma nova chave.',
+      )
+      return
+    }
+
+    if (checkRes.data.status === 'in_progress') {
+      setAllocError(
+        'A alocação original ainda está em processamento no servidor. Aguarde instantes e clique novamente em "Verificar se já foi confirmada".',
+      )
+      return
+    }
+
+    // Recibo ausente ('not_found') mantém trava e marcador até confirmar, reenviar ou cancelar no servidor.
+    setAllocError(
+      'Nenhum recibo confirmado até o momento — a tentativa original pode ainda estar em trânsito. Verifique novamente, reenvie a mesma alocação ou cancele definitivamente a tentativa anterior no servidor para liberar edição.',
+    )
+  }
+
+  async function handleAbandonAllocationOnServer() {
+    if (!lockedAllocation || !service.abandonIdempotentCommand) {
+      return
+    }
+
+    setAllocAbandoning(true)
+    setAllocError(null)
+    setAllocNotice(null)
+
+    const abandonRes = await service.abandonIdempotentCommand(
+      companyId,
+      'complete_acquisition_cost_allocation',
+      lockedAllocation.payload.idempotencyKey,
+    )
+
+    setAllocAbandoning(false)
+
+    if (!abandonRes.ok) {
+      if (abandonRes.code === 'session_expired') {
+        clearAllPendingCommandMarkers()
+        onPendingMarkerChanged?.()
+        onSessionExpired()
+        return
+      }
+      setAllocError(abandonRes.message)
+      return
+    }
+
     clearPendingCommandMarker(userId, companyId)
     onPendingMarkerChanged?.()
     setLockedAllocation(null)
+
+    if (
+      abandonRes.data.outcome === 'completed' &&
+      abandonRes.data.commandType === 'complete_acquisition_cost_allocation'
+    ) {
+      setEditorOpen(false)
+      setBanner(
+        `A alocação original concluiu no servidor antes do cancelamento — recuperada com segurança (${formatBrlCents(abandonRes.data.result.allocatedTotalCents)}).`,
+      )
+      onAllocationCompleted?.()
+      triggerReload()
+      return
+    }
+
+    setAllocIdempotencyKey(generateIdempotencyKey('est01-alloc'))
     setAllocError(null)
     setAllocNotice(
-      'Confirmado no servidor: a alocação anterior não chegou a ser gravada. Você já pode ajustar os valores ou confirmar novamente.',
+      'Tentativa anterior de alocação cancelada definitivamente no servidor (chegadas atrasadas serão bloqueadas). Você já pode editar e confirmar novamente.',
     )
   }
 
@@ -844,7 +914,7 @@ export function AcquisitionDetailView({
                 {lockedAllocation && service.checkIdempotentCommandResult ? (
                   <button
                     type="button"
-                    disabled={allocSubmitting || allocChecking}
+                    disabled={allocSubmitting || allocChecking || allocAbandoning}
                     onClick={() => void handleVerifyAllocationOnServer()}
                     className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
                   >
@@ -855,9 +925,24 @@ export function AcquisitionDetailView({
                   </button>
                 ) : null}
 
+                {lockedAllocation && service.abandonIdempotentCommand ? (
+                  <button
+                    type="button"
+                    disabled={allocSubmitting || allocChecking || allocAbandoning}
+                    onClick={() => void handleAbandonAllocationOnServer()}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-attention-soft)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+                  >
+                    <span>
+                      {allocAbandoning
+                        ? 'Cancelando no servidor...'
+                        : 'Cancelar tentativa anterior e liberar edição'}
+                    </span>
+                  </button>
+                ) : null}
+
                 <button
                   type="button"
-                  disabled={allocSubmitting || allocChecking}
+                  disabled={allocSubmitting || allocChecking || allocAbandoning}
                   onClick={() => void handleConfirmAllocation()}
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
                 >

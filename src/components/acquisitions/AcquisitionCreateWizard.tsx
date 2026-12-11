@@ -120,6 +120,7 @@ export function AcquisitionCreateWizard({
   const [reconciliationNotice, setReconciliationNotice] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [checkingServer, setCheckingServer] = useState(false)
+  const [abandoningServer, setAbandoningServer] = useState(false)
   const [lockedSubmission, setLockedSubmission] = useState<LockedUncertainSubmission | null>(null)
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
     generateIdempotencyKey('est01-acq'),
@@ -129,7 +130,8 @@ export function AcquisitionCreateWizard({
     ? 'unknown_cost'
     : allocationMode
 
-  const isEditingLocked = lockedSubmission !== null || submitting || checkingServer
+  const isEditingLocked =
+    lockedSubmission !== null || submitting || checkingServer || abandoningServer
 
   function rotateIdempotencyKey() {
     if (lockedSubmission !== null) {
@@ -522,7 +524,10 @@ export function AcquisitionCreateWizard({
       return
     }
 
-    if (checkRes.data.found && checkRes.data.commandType === 'create_acquisition_with_items') {
+    if (
+      checkRes.data.status === 'completed' &&
+      checkRes.data.commandType === 'create_acquisition_with_items'
+    ) {
       clearPendingCommandMarker(userId, companyId)
       onPendingMarkerChanged?.()
       setLockedSubmission(null)
@@ -533,13 +538,81 @@ export function AcquisitionCreateWizard({
       return
     }
 
-    // Confirmado no banco que a tentativa anterior NÃO foi gravada: libera edição com segurança.
+    if (checkRes.data.status === 'abandoned') {
+      clearPendingCommandMarker(userId, companyId)
+      onPendingMarkerChanged?.()
+      setLockedSubmission(null)
+      setIdempotencyKey(generateIdempotencyKey('est01-acq'))
+      setSubmitError(null)
+      setReconciliationNotice(
+        'A tentativa anterior já estava cancelada definitivamente no servidor. Você pode editar os dados e confirmar com uma nova chave.',
+      )
+      return
+    }
+
+    if (checkRes.data.status === 'in_progress') {
+      // Transação original ainda em andamento no banco: mantém trava e marcador intactos.
+      setSubmitError(
+        'A confirmação original ainda está em processamento no servidor. Aguarde instantes e clique novamente em "Verificar se já foi gravada".',
+      )
+      return
+    }
+
+    // Recibo ausente ('not_found') NÃO é rejeição definitiva (tentativa pode estar atrasada).
+    // Mantém trava e marcador intactos até recuperar, reenviar a mesma chave ou cancelar no servidor.
+    setSubmitError(
+      'Nenhum recibo confirmado até o momento — a tentativa original pode ainda estar em trânsito. Verifique novamente, reenvie exatamente a mesma confirmação ou cancele definitivamente a tentativa anterior no servidor para liberar edição.',
+    )
+  }
+
+  async function handleAbandonOnServer() {
+    if (!lockedSubmission || !service.abandonIdempotentCommand) {
+      return
+    }
+
+    setAbandoningServer(true)
+    setSubmitError(null)
+    setReconciliationNotice(null)
+
+    const abandonRes = await service.abandonIdempotentCommand(
+      companyId,
+      'create_acquisition_with_items',
+      lockedSubmission.payload.idempotencyKey,
+    )
+
+    setAbandoningServer(false)
+
+    if (!abandonRes.ok) {
+      if (abandonRes.code === 'session_expired') {
+        clearAllPendingCommandMarkers()
+        onPendingMarkerChanged?.()
+        onSessionExpired()
+        return
+      }
+      setSubmitError(abandonRes.message)
+      return
+    }
+
     clearPendingCommandMarker(userId, companyId)
     onPendingMarkerChanged?.()
     setLockedSubmission(null)
+
+    if (
+      abandonRes.data.outcome === 'completed' &&
+      abandonRes.data.commandType === 'create_acquisition_with_items'
+    ) {
+      onCreated(
+        abandonRes.data.result,
+        'A confirmação original concluiu no servidor antes do cancelamento — compra recuperada com segurança, sem duplicação.',
+      )
+      return
+    }
+
+    // Tombstone registrado no servidor: gera nova chave limpa e desbloqueia edição com garantia contra chegada atrasada.
+    setIdempotencyKey(generateIdempotencyKey('est01-acq'))
     setSubmitError(null)
     setReconciliationNotice(
-      'Confirmado no servidor: a tentativa anterior não chegou a ser gravada no banco. Você já pode editar os dados ou confirmar novamente.',
+      'Tentativa anterior cancelada definitivamente no servidor (qualquer chegada atrasada será bloqueada). Você já pode editar os dados ou confirmar novamente.',
     )
   }
 
@@ -1426,7 +1499,7 @@ export function AcquisitionCreateWizard({
               {lockedSubmission && service.checkIdempotentCommandResult ? (
                 <button
                   type="button"
-                  disabled={submitting || checkingServer}
+                  disabled={submitting || checkingServer || abandoningServer}
                   onClick={() => void handleVerifyOnServer()}
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
                 >
@@ -1437,9 +1510,24 @@ export function AcquisitionCreateWizard({
                 </button>
               ) : null}
 
+              {lockedSubmission && service.abandonIdempotentCommand ? (
+                <button
+                  type="button"
+                  disabled={submitting || checkingServer || abandoningServer}
+                  onClick={() => void handleAbandonOnServer()}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-attention-soft)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+                >
+                  <span>
+                    {abandoningServer
+                      ? 'Cancelando no servidor...'
+                      : 'Cancelar tentativa anterior e liberar edição'}
+                  </span>
+                </button>
+              ) : null}
+
               <button
                 type="button"
-                disabled={submitting || checkingServer}
+                disabled={submitting || checkingServer || abandoningServer}
                 onClick={() => void handleConfirmSubmit()}
                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
               >

@@ -28,6 +28,11 @@ interface AcquisitionsSectionProps {
   readonly service: AcquisitionsService | null
   readonly initialView?: 'list' | 'create'
   readonly initialDetail?: { readonly acquisitionId: string; readonly banner: string } | null
+  readonly autoReconciling?: boolean
+  readonly initialReconcileFeedback?: {
+    readonly kind: 'status' | 'error'
+    readonly message: string
+  } | null
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void
 }
@@ -54,6 +59,8 @@ export function AcquisitionsSection({
   service,
   initialView = 'list',
   initialDetail = null,
+  autoReconciling = false,
+  initialReconcileFeedback = null,
   onSessionExpired,
   onPendingMarkerChanged,
 }: AcquisitionsSectionProps) {
@@ -81,8 +88,13 @@ export function AcquisitionsSection({
   )
   const [reloadToken, setReloadToken] = useState(0)
   const [reconciling, setReconciling] = useState(false)
-  const [reconcileMessage, setReconcileMessage] = useState<string | null>(null)
-  const [reconcileError, setReconcileError] = useState<string | null>(null)
+  const [abandoning, setAbandoning] = useState(false)
+  const [reconcileMessage, setReconcileMessage] = useState<string | null>(() =>
+    initialReconcileFeedback?.kind === 'status' ? initialReconcileFeedback.message : null,
+  )
+  const [reconcileError, setReconcileError] = useState<string | null>(() =>
+    initialReconcileFeedback?.kind === 'error' ? initialReconcileFeedback.message : null,
+  )
 
   const syncPendingMarker = useCallback(() => {
     setPendingMarker(loadPendingCommandMarker(userId, companyId))
@@ -229,10 +241,9 @@ export function AcquisitionsSection({
       return
     }
 
-    clearPendingCommandMarker(userId, companyId)
-    syncPendingMarker()
-
-    if (res.data.found) {
+    if (res.data.status === 'completed') {
+      clearPendingCommandMarker(userId, companyId)
+      syncPendingMarker()
       const targetId = res.data.result.acquisitionId
       const banner =
         res.data.commandType === 'create_acquisition_with_items'
@@ -246,8 +257,77 @@ export function AcquisitionsSection({
       return
     }
 
+    if (res.data.status === 'abandoned') {
+      clearPendingCommandMarker(userId, companyId)
+      syncPendingMarker()
+      setReconcileMessage(
+        'A tentativa anterior já estava cancelada definitivamente no servidor. Você pode iniciar uma nova operação com segurança.',
+      )
+      triggerListReload()
+      return
+    }
+
+    if (res.data.status === 'in_progress') {
+      // Transação em andamento no servidor: mantém marcador e trava!
+      setReconcileError(
+        'A confirmação anterior ainda está em processamento no servidor. Aguarde instantes e clique novamente em "Verificar confirmação pendente".',
+      )
+      return
+    }
+
+    // Recibo ausente ('not_found') mantém marcador e trava até recuperar ou cancelar definitivamente no servidor.
+    setReconcileError(
+      'Nenhum recibo confirmado até o momento — a tentativa anterior pode estar atrasada. Verifique novamente ou cancele definitivamente a tentativa anterior no servidor para liberar novas operações.',
+    )
+  }
+
+  async function handleAbandonPendingCommand() {
+    if (!pendingMarker || !service?.abandonIdempotentCommand) {
+      return
+    }
+
+    setAbandoning(true)
+    setReconcileError(null)
+    setReconcileMessage(null)
+
+    const res = await service.abandonIdempotentCommand(
+      companyId,
+      pendingMarker.commandType,
+      pendingMarker.idempotencyKey,
+    )
+
+    setAbandoning(false)
+
+    if (!res.ok) {
+      if (res.code === 'session_expired') {
+        clearAllPendingCommandMarkers()
+        syncPendingMarker()
+        onSessionExpired()
+        return
+      }
+      setReconcileError(res.message)
+      return
+    }
+
+    clearPendingCommandMarker(userId, companyId)
+    syncPendingMarker()
+
+    if (res.data.outcome === 'completed') {
+      const targetId = res.data.result.acquisitionId
+      const banner =
+        res.data.commandType === 'create_acquisition_with_items'
+          ? 'A confirmação anterior concluiu no servidor antes do cancelamento — aquisição recuperada sem duplicação.'
+          : 'A alocação anterior concluiu no servidor antes do cancelamento — recuperada com segurança.'
+      setView({
+        kind: 'detail',
+        acquisitionId: targetId,
+        banner,
+      })
+      return
+    }
+
     setReconcileMessage(
-      'Verificação concluída: a confirmação anterior não foi gravada no banco. Você pode iniciar uma nova operação com segurança.',
+      'Tentativa anterior cancelada definitivamente no servidor (chegadas atrasadas serão bloqueadas). Você já pode iniciar uma nova operação.',
     )
     triggerListReload()
   }
@@ -369,8 +449,14 @@ export function AcquisitionsSection({
               </h2>
               <p className="mt-1 text-xs sm:text-sm">
                 Uma confirmação anterior perdeu a resposta do servidor nesta sessão. Verifique no
-                banco se ela foi gravada antes de iniciar uma nova aquisição, evitando duplicação.
+                banco ou cancele definitivamente a chave anterior no servidor antes de iniciar uma
+                nova aquisição, evitando duplicação.
               </p>
+              {autoReconciling ? (
+                <p role="status" className="mt-1.5 text-xs font-semibold">
+                  Verificando automaticamente a confirmação pendente no servidor...
+                </p>
+              ) : null}
               {reconcileError ? (
                 <p className="mt-1.5 text-xs font-semibold">{reconcileError}</p>
               ) : null}
@@ -381,13 +467,30 @@ export function AcquisitionsSection({
             {service?.checkIdempotentCommandResult ? (
               <button
                 type="button"
-                disabled={reconciling}
+                disabled={reconciling || abandoning || autoReconciling}
                 onClick={() => void handleVerifyPendingCommand()}
                 className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
               >
                 <RefreshIcon className="h-4 w-4 shrink-0" />
                 <span>
-                  {reconciling ? 'Verificando no servidor...' : 'Verificar confirmação pendente'}
+                  {reconciling || autoReconciling
+                    ? 'Verificando no servidor...'
+                    : 'Verificar confirmação pendente'}
+                </span>
+              </button>
+            ) : null}
+
+            {service?.abandonIdempotentCommand ? (
+              <button
+                type="button"
+                disabled={reconciling || abandoning || autoReconciling}
+                onClick={() => void handleAbandonPendingCommand()}
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+              >
+                <span>
+                  {abandoning
+                    ? 'Cancelando no servidor...'
+                    : 'Cancelar tentativa anterior no servidor'}
                 </span>
               </button>
             ) : null}

@@ -44,6 +44,10 @@ describe('EST-01 · Upgrade aditivo desde FND-03 preservando aquisições, unida
       resolve(migrationsDir, '20261211000500_est01_review_hardening.sql'),
       'utf8',
     )
+    const est01TombstoneSql = await readFile(
+      resolve(migrationsDir, '20261211000600_est01_reconciliation_tombstone.sql'),
+      'utf8',
+    )
 
     const adminConn = new PgClient({ connectionString: databaseUrl })
     await adminConn.connect()
@@ -150,6 +154,7 @@ describe('EST-01 · Upgrade aditivo desde FND-03 preservando aquisições, unida
         // 3. Aplica as migrations aditivas da EST-01 em ordem
         await upgradeConn.query(est01Sql)
         await upgradeConn.query(est01HardeningSql)
+        await upgradeConn.query(est01TombstoneSql)
 
         // 4. Confirma preservação integral dos registros FND-03
         const preserved = await upgradeConn.query<{
@@ -215,10 +220,10 @@ describe('EST-01 · Upgrade aditivo desde FND-03 preservando aquisições, unida
           allocUpgradeRes.rows[0]?.response_payload.items.map((i) => i.allocated_cost_cents),
         ).toEqual([34, 33, 33])
 
-        // 7. Confirma reconciliação e consulta agregada pós-upgrade
-        const reconcileRes = await upgradeConn.query<{ found: boolean }>(
+        // 7. Confirma reconciliação, abandono seguro e consulta agregada pós-upgrade
+        const reconcileRes = await upgradeConn.query<{ found: boolean; command_status: string }>(
           `
-            select found
+            select found, command_status
             from public.get_idempotent_command_result(
               $1, 'complete_acquisition_cost_allocation', 'upg-complete-pending'
             )
@@ -226,6 +231,18 @@ describe('EST-01 · Upgrade aditivo desde FND-03 preservando aquisições, unida
           [existingCompanyId],
         )
         expect(reconcileRes.rows[0]?.found).toBe(true)
+        expect(reconcileRes.rows[0]?.command_status).toBe('completed')
+
+        const abandonRes = await upgradeConn.query<{ outcome: string }>(
+          `
+            select outcome
+            from public.abandon_idempotent_command(
+              $1, 'create_acquisition_with_items', 'upg-abandoned-key'
+            )
+          `,
+          [existingCompanyId],
+        )
+        expect(abandonRes.rows[0]?.outcome).toBe('abandoned')
 
         const summaryRes = await upgradeConn.query<{
           id: string

@@ -82,7 +82,11 @@ function createFakeAcquisitionsService(overrides: Partial<AcquisitionsService> =
   }))
   const checkIdempotentCommandResult = vi.fn(async () => ({
     ok: true as const,
-    data: { found: false as const },
+    data: { status: 'not_found' as const },
+  }))
+  const abandonIdempotentCommand = vi.fn(async () => ({
+    ok: true as const,
+    data: { outcome: 'abandoned' as const },
   }))
 
   const service: AcquisitionsService = {
@@ -91,6 +95,7 @@ function createFakeAcquisitionsService(overrides: Partial<AcquisitionsService> =
     createAcquisition,
     completeInitialCostAllocation,
     checkIdempotentCommandResult,
+    abandonIdempotentCommand,
     ...overrides,
   }
 
@@ -102,11 +107,12 @@ function createFakeAcquisitionsService(overrides: Partial<AcquisitionsService> =
       createAcquisition,
       completeInitialCostAllocation,
       checkIdempotentCommandResult,
+      abandonIdempotentCommand,
     },
   }
 }
 
-describe('EST-01 · Interface de Aquisições, reconciliação de resultado incerto e alocação pendente', () => {
+describe('EST-01 · Interface de Aquisições, reconciliação segura e alocação pendente', () => {
   beforeEach(() => {
     window.sessionStorage.clear()
     clearAllPendingCommandMarkers()
@@ -155,7 +161,7 @@ describe('EST-01 · Interface de Aquisições, reconciliação de resultado ince
     ).toBeInTheDocument()
   })
 
-  it('bloqueia edição em resultado incerto, grava apenas marcador opaco, permite reconciliar e reenviar mesma chave', async () => {
+  it('bloqueia edição em resultado incerto, grava marcador opaco e reenvia exatamente a mesma chave', async () => {
     const user = userEvent.setup()
 
     const createdDetail: AcquisitionDetail = {
@@ -291,12 +297,10 @@ describe('EST-01 · Interface de Aquisições, reconciliação de resultado ince
       />,
     )
 
-    // Passo 1
     await user.type(screen.getByLabelText('Identificação da aquisição'), 'Lote Teste Centavos')
     await user.type(screen.getByLabelText('Valor contratado (R$)'), '1,00')
     await user.click(screen.getByRole('button', { name: 'Continuar para unidades' }))
 
-    // Passo 2 — 3 unidades idênticas com peso 1 cada
     await user.type(screen.getByLabelText('Identificação da unidade #1'), 'Pente DDR4 8GB')
     await user.click(screen.getAllByRole('button', { name: 'Duplicar' })[0]!)
     await user.click(screen.getAllByRole('button', { name: 'Duplicar' })[0]!)
@@ -308,16 +312,12 @@ describe('EST-01 · Interface de Aquisições, reconciliação de resultado ince
     expect(within(unit2Card).getByText(/0,33/)).toBeInTheDocument()
     expect(within(unit3Card).getByText(/0,33/)).toBeInTheDocument()
 
-    // Passo 3 — Revisão
     await user.click(screen.getByRole('button', { name: 'Revisar antes de confirmar' }))
     await user.click(screen.getByRole('button', { name: 'Confirmar aquisição' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/Resultado incerto após perda da resposta/i)
-
-    // Edição DEVE estar bloqueada enquanto resultado está incerto
     expect(screen.getByRole('button', { name: 'Editar unidades' })).toBeDisabled()
 
-    // Marcador em sessionStorage deve ser opaco (sem título, unidades ou valores) e restrito ao par (userId, companyId)
     const storedRaw = window.sessionStorage.getItem('hm:est01:pending-command:user-1:comp-1')
     expect(storedRaw).toBeTruthy()
     expect(storedRaw).not.toContain('Lote Teste Centavos')
@@ -325,7 +325,6 @@ describe('EST-01 · Interface de Aquisições, reconciliação de resultado ince
     expect(loadPendingCommandMarker('user-2', 'comp-1')).toBeNull()
     expect(loadPendingCommandMarker('user-1', 'comp-2')).toBeNull()
 
-    // Reenvia exatamente a mesma confirmação com a MESMA chave de idempotência
     await user.click(screen.getByRole('button', { name: 'Reenviar mesma confirmação' }))
 
     expect(createSpy).toHaveBeenCalledTimes(2)
@@ -333,14 +332,13 @@ describe('EST-01 · Interface de Aquisições, reconciliação de resultado ince
     const secondKey = (createSpy.mock.calls[1]![0] as CreateAcquisitionInput).idempotencyKey
     expect(secondKey).toBe(firstKey)
 
-    // Marcador limpo após sucesso e detalhe aberto
     expect(loadPendingCommandMarker('user-1', 'comp-1')).toBeNull()
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Lote Teste Centavos' }),
     ).toBeInTheDocument()
   })
 
-  it('mantém edição liberada após rejeição definitiva do servidor e libera edição quando servidor confirma ausência de commit', async () => {
+  it('NÃO libera edição quando recibo está ausente ou em processamento; só libera após rejeição definitiva ou abandono confirmado no servidor', async () => {
     const user = userEvent.setup()
 
     const createSpy = vi
@@ -356,14 +354,20 @@ describe('EST-01 · Interface de Aquisições, reconciliação de resultado ince
         message: 'Conexão interrompida.',
       })
 
-    const checkSpy = vi.fn().mockResolvedValueOnce({
+    const checkSpy = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true as const, data: { status: 'in_progress' as const } })
+      .mockResolvedValueOnce({ ok: true as const, data: { status: 'not_found' as const } })
+
+    const abandonSpy = vi.fn().mockResolvedValueOnce({
       ok: true as const,
-      data: { found: false as const },
+      data: { outcome: 'abandoned' as const },
     })
 
     const fake = createFakeAcquisitionsService({
       createAcquisition: createSpy,
       checkIdempotentCommandResult: checkSpy,
+      abandonIdempotentCommand: abandonSpy,
     })
 
     render(
@@ -382,30 +386,43 @@ describe('EST-01 · Interface de Aquisições, reconciliação de resultado ince
     await user.type(screen.getByLabelText('Identificação da unidade #1'), 'Placa Vídeo')
     await user.click(screen.getByRole('button', { name: 'Revisar antes de confirmar' }))
 
-    // 1. Rejeição definitiva do servidor (SKU duplicado) -> marcador limpo e edição liberada!
+    // 1. Rejeição definitiva do servidor -> edição liberada e marcador limpo
     await user.click(screen.getByRole('button', { name: 'Confirmar aquisição' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/Já existe uma unidade com este SKU/i)
     expect(screen.getByRole('button', { name: 'Editar unidades' })).toBeEnabled()
     expect(loadPendingCommandMarker('user-1', 'comp-1')).toBeNull()
 
-    // Edita normalmente e tenta confirmar de novo -> cai em erro incerto de rede
+    // 2. Perda de resposta -> resultado incerto -> trava edição e grava marcador
     await user.click(screen.getByRole('button', { name: 'Editar unidades' }))
     await user.type(screen.getByLabelText('Identificação da unidade #1'), ' RTX')
     await user.click(screen.getByRole('button', { name: 'Revisar antes de confirmar' }))
     await user.click(screen.getByRole('button', { name: 'Confirmar aquisição' }))
-
     expect(await screen.findByRole('alert')).toHaveTextContent(/Resultado incerto/i)
     expect(screen.getByRole('button', { name: 'Editar unidades' })).toBeDisabled()
 
-    // Verifica no servidor -> servidor confirma que NÃO foi gravado -> edição desbloqueia!
+    // 3. Consulta retorna 'in_progress' -> MANTÉM trava e marcador!
     await user.click(screen.getByRole('button', { name: 'Verificar se já foi gravada' }))
-    expect(checkSpy).toHaveBeenCalledTimes(1)
-    expect(await screen.findByRole('status')).toHaveTextContent(/não chegou a ser gravada/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/ainda está em processamento/i)
+    expect(screen.getByRole('button', { name: 'Editar unidades' })).toBeDisabled()
+    expect(loadPendingCommandMarker('user-1', 'comp-1')).not.toBeNull()
+
+    // 4. Consulta retorna 'not_found' -> MANTÉM trava e marcador (recibo ausente != rejeição definitiva)!
+    await user.click(screen.getByRole('button', { name: 'Verificar se já foi gravada' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Nenhum recibo confirmado até o momento/i)
+    expect(screen.getByRole('button', { name: 'Editar unidades' })).toBeDisabled()
+    expect(loadPendingCommandMarker('user-1', 'comp-1')).not.toBeNull()
+
+    // 5. Abandono explícito no servidor -> registra tombstone, limpa marcador e desbloqueia edição!
+    await user.click(
+      screen.getByRole('button', { name: 'Cancelar tentativa anterior e liberar edição' }),
+    )
+    expect(abandonSpy).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('status')).toHaveTextContent(/cancelada definitivamente no servidor/i)
     expect(screen.getByRole('button', { name: 'Editar unidades' })).toBeEnabled()
     expect(loadPendingCommandMarker('user-1', 'comp-1')).toBeNull()
   })
 
-  it('permite concluir a primeira alocação pendente no detalhe e exibe confirmação auditável', async () => {
+  it('aplica o mesmo contrato de resultado incerto e abandono seguro à conclusão da primeira alocação pendente', async () => {
     const user = userEvent.setup()
 
     const pendingDetail: AcquisitionDetail = {
@@ -513,19 +530,36 @@ describe('EST-01 · Interface de Aquisições, reconciliação de resultado ince
       allocationStatus: 'allocated',
     }
 
-    const completeSpy = vi.fn().mockResolvedValue({
+    const completeSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false as const,
+        code: 'network' as const,
+        message: 'Resposta perdida na alocação.',
+      })
+      .mockResolvedValueOnce({
+        ok: true as const,
+        data: {
+          replayed: false,
+          executionId: 'exec-alloc-1',
+          acquisitionId: 'acq-pend',
+          contractedAmountCents: parseMoneyCents(100),
+          costAllocationMethod: 'manual' as const,
+          costAllocatedAt: '2026-12-10T15:00:00Z',
+          itemCount: 2,
+          allocatedTotalCents: parseMoneyCents(100),
+          items: [],
+        },
+      })
+
+    const checkSpy = vi.fn().mockResolvedValueOnce({
       ok: true as const,
-      data: {
-        replayed: false,
-        executionId: 'exec-alloc-1',
-        acquisitionId: 'acq-pend',
-        contractedAmountCents: parseMoneyCents(100),
-        costAllocationMethod: 'manual' as const,
-        costAllocatedAt: '2026-12-10T15:00:00Z',
-        itemCount: 2,
-        allocatedTotalCents: parseMoneyCents(100),
-        items: [],
-      },
+      data: { status: 'not_found' as const },
+    })
+
+    const abandonSpy = vi.fn().mockResolvedValueOnce({
+      ok: true as const,
+      data: { outcome: 'abandoned' as const },
     })
 
     const fake = createFakeAcquisitionsService({
@@ -545,6 +579,8 @@ describe('EST-01 · Interface de Aquisições, reconciliação de resultado ince
         .mockResolvedValueOnce({ ok: true, data: pendingDetail })
         .mockResolvedValueOnce({ ok: true, data: allocatedDetail }),
       completeInitialCostAllocation: completeSpy,
+      checkIdempotentCommandResult: checkSpy,
+      abandonIdempotentCommand: abandonSpy,
     })
 
     render(
@@ -567,7 +603,28 @@ describe('EST-01 · Interface de Aquisições, reconciliação de resultado ince
     await user.type(screen.getByLabelText(/Custo alocado \(R\$\) — #2/i), '0,40')
     await user.click(screen.getByRole('button', { name: 'Confirmar primeira alocação' }))
 
-    expect(completeSpy).toHaveBeenCalledTimes(1)
+    // Perda de resposta bloqueia inputs de alocação
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Resultado incerto após perda da resposta/i)
+    expect(screen.getByLabelText(/Custo alocado \(R\$\) — #1/i)).toBeDisabled()
+
+    // Recibo ausente mantém trava e marcador
+    await user.click(screen.getByRole('button', { name: 'Verificar se já foi confirmada' }))
+    expect(screen.getByLabelText(/Custo alocado \(R\$\) — #1/i)).toBeDisabled()
+    expect(loadPendingCommandMarker('user-1', 'comp-1')).not.toBeNull()
+
+    // Abandono no servidor libera inputs com nova chave e permite confirmar
+    await user.click(
+      screen.getByRole('button', { name: 'Cancelar tentativa anterior e liberar edição' }),
+    )
+    expect(abandonSpy).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText(/Custo alocado \(R\$\) — #1/i)).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: 'Confirmar primeira alocação' }))
+    expect(completeSpy).toHaveBeenCalledTimes(2)
+    expect(
+      (completeSpy.mock.calls[0]![0] as CompleteAllocationInput).idempotencyKey,
+    ).not.toBe((completeSpy.mock.calls[1]![0] as CompleteAllocationInput).idempotencyKey)
+
     expect(await screen.findByText(/Custo inicial confirmado/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Concluir primeira alocação de custo' })).not.toBeInTheDocument()
     expect(screen.getByText(/Alocação inicial de custo confirmada \(manual\)/i)).toBeInTheDocument()

@@ -14,6 +14,7 @@ import {
   type MoneyCents,
 } from '../domain/contracts'
 import type {
+  AbandonCommandResult,
   AcquisitionDetail,
   AcquisitionSummary,
   AcquisitionsPage,
@@ -56,6 +57,13 @@ interface RpcCommandRow {
 
 interface RpcReconcileRow {
   readonly found: boolean
+  readonly command_status: 'completed' | 'in_progress' | 'abandoned' | 'not_found'
+  readonly execution_id: string | null
+  readonly response_payload: Record<string, unknown> | null
+}
+
+interface RpcAbandonRow {
+  readonly outcome: 'completed' | 'abandoned'
   readonly execution_id: string | null
   readonly response_payload: Record<string, unknown> | null
 }
@@ -193,6 +201,15 @@ function mapSupabaseError(error: SupabaseErrorLike, fallbackMessage: string): {
       ok: false,
       code: 'session_expired',
       message: 'Sua sessão expirou. Entre novamente para continuar.',
+    }
+  }
+
+  if (code === 'P0410' || message.includes('idempotency_abandoned')) {
+    return {
+      ok: false,
+      code: 'command_abandoned',
+      message:
+        'A tentativa anterior com esta chave foi cancelada definitivamente no servidor para evitar duplicação.',
     }
   }
 
@@ -697,15 +714,27 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
           ? data[0]
           : (data as unknown as RpcReconcileRow | undefined)
 
-        if (!row || !row.found || !row.execution_id || !row.response_payload) {
-          return { ok: true, data: { found: false } }
+        if (!row || row.command_status === 'not_found') {
+          return { ok: true, data: { status: 'not_found' } }
+        }
+
+        if (row.command_status === 'in_progress') {
+          return { ok: true, data: { status: 'in_progress' } }
+        }
+
+        if (row.command_status === 'abandoned') {
+          return { ok: true, data: { status: 'abandoned' } }
+        }
+
+        if (!row.found || !row.execution_id || !row.response_payload) {
+          return { ok: true, data: { status: 'not_found' } }
         }
 
         if (commandType === 'create_acquisition_with_items') {
           return {
             ok: true,
             data: {
-              found: true,
+              status: 'completed',
               commandType,
               result: parseCreateResponsePayload(true, row.execution_id, row.response_payload),
             },
@@ -715,7 +744,7 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
         return {
           ok: true,
           data: {
-            found: true,
+            status: 'completed',
             commandType,
             result: parseCompleteAllocationPayload(true, row.execution_id, row.response_payload),
           },
@@ -724,6 +753,71 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
         return mapSupabaseError(
           { message: err instanceof Error ? err.message : String(err) },
           'Não foi possível verificar se a confirmação anterior foi gravada no banco.',
+        )
+      }
+    },
+
+    async abandonIdempotentCommand(
+      companyId: string,
+      commandType: IdempotentCommandType,
+      idempotencyKey: string,
+    ): Promise<ServiceResult<AbandonCommandResult>> {
+      try {
+        const { data, error } = await client
+          .rpc('abandon_idempotent_command', {
+            p_company_id: companyId,
+            p_command_type: commandType,
+            p_idempotency_key: idempotencyKey,
+          })
+          .returns<RpcAbandonRow[]>()
+
+        if (error) {
+          return mapSupabaseError(
+            error,
+            'Não foi possível cancelar a tentativa anterior no servidor. A trava foi mantida para evitar duplicação.',
+          )
+        }
+
+        const row = Array.isArray(data)
+          ? data[0]
+          : (data as unknown as RpcAbandonRow | undefined)
+
+        if (!row) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message:
+              'Resposta incompleta ao cancelar tentativa anterior. A trava foi mantida para evitar duplicação.',
+          }
+        }
+
+        if (row.outcome === 'completed' && row.execution_id && row.response_payload) {
+          if (commandType === 'create_acquisition_with_items') {
+            return {
+              ok: true,
+              data: {
+                outcome: 'completed',
+                commandType,
+                result: parseCreateResponsePayload(true, row.execution_id, row.response_payload),
+              },
+            }
+          }
+
+          return {
+            ok: true,
+            data: {
+              outcome: 'completed',
+              commandType,
+              result: parseCompleteAllocationPayload(true, row.execution_id, row.response_payload),
+            },
+          }
+        }
+
+        return { ok: true, data: { outcome: 'abandoned' } }
+      } catch (err) {
+        return mapSupabaseError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível cancelar a tentativa anterior no servidor. A trava foi mantida para evitar duplicação.',
         )
       }
     },

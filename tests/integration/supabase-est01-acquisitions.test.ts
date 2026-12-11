@@ -738,6 +738,7 @@ describe('EST-01 · Aquisições, unidades físicas, alocação D-04, idempotên
                 'create_acquisition_with_items',
                 'complete_acquisition_cost_allocation',
                 'get_idempotent_command_result',
+                'abandon_idempotent_command',
                 'list_company_acquisitions_summary'
               )
             )
@@ -747,6 +748,11 @@ describe('EST-01 · Aquisições, unidades físicas, alocação D-04, idempotên
       `,
     )
     expect(rpcGrants.rows).toEqual([
+      {
+        routine_schema: 'public',
+        routine_name: 'abandon_idempotent_command',
+        grantee: 'authenticated',
+      },
       {
         routine_schema: 'public',
         routine_name: 'complete_acquisition_cost_allocation',
@@ -769,7 +775,7 @@ describe('EST-01 · Aquisições, unidades físicas, alocação D-04, idempotên
       },
     ])
 
-    // Isolamento em get_idempotent_command_result e list_company_acquisitions_summary
+    // Isolamento em get_idempotent_command_result, abandon_idempotent_command e list_company_acquisitions_summary
     const reconcileCross = await serviceA.checkIdempotentCommandResult!(
       companyBId,
       'create_acquisition_with_items',
@@ -780,6 +786,16 @@ describe('EST-01 · Aquisições, unidades físicas, alocação D-04, idempotên
       expect(reconcileCross.code).toBe('forbidden')
     }
 
+    const abandonCross = await serviceA.abandonIdempotentCommand!(
+      companyBId,
+      'create_acquisition_with_items',
+      `beta-pending-${runSuffix}`,
+    )
+    expect(abandonCross.ok).toBe(false)
+    if (!abandonCross.ok) {
+      expect(abandonCross.code).toBe('forbidden')
+    }
+
     const reconcileOwn = await serviceB.checkIdempotentCommandResult!(
       companyBId,
       'create_acquisition_with_items',
@@ -787,8 +803,8 @@ describe('EST-01 · Aquisições, unidades físicas, alocação D-04, idempotên
     )
     expect(reconcileOwn.ok).toBe(true)
     if (reconcileOwn.ok) {
-      expect(reconcileOwn.data.found).toBe(true)
-      if (reconcileOwn.data.found) {
+      expect(reconcileOwn.data.status).toBe('completed')
+      if (reconcileOwn.data.status === 'completed') {
         expect(reconcileOwn.data.result.acquisitionId).toBe(pendingAcqBId)
       }
     }
@@ -798,7 +814,7 @@ describe('EST-01 · Aquisições, unidades físicas, alocação D-04, idempotên
       'create_acquisition_with_items',
       `never-committed-${runSuffix}`,
     )
-    expect(reconcileMissing).toEqual({ ok: true, data: { found: false } })
+    expect(reconcileMissing).toEqual({ ok: true, data: { status: 'not_found' } })
 
     const anonReconcile = await anonClient.rpc('get_idempotent_command_result', {
       p_company_id: companyBId,
@@ -806,6 +822,13 @@ describe('EST-01 · Aquisições, unidades físicas, alocação D-04, idempotên
       p_idempotency_key: `beta-pending-${runSuffix}`,
     })
     expect(anonReconcile.error).not.toBeNull()
+
+    const anonAbandon = await anonClient.rpc('abandon_idempotent_command', {
+      p_company_id: companyBId,
+      p_command_type: 'create_acquisition_with_items',
+      p_idempotency_key: `beta-pending-${runSuffix}`,
+    })
+    expect(anonAbandon.error).not.toBeNull()
 
     const unlinkedSummary = await unlinkedClient.rpc('list_company_acquisitions_summary', {
       p_company_id: companyAId,
@@ -1062,5 +1085,208 @@ describe('EST-01 · Aquisições, unidades físicas, alocação D-04, idempotên
       scaleCompanyId,
     )
     expect(crossList).toEqual({ ok: true, data: [] })
+  })
+
+  it('coordena consulta durante transação em curso e impede gravação atrasada após abandono no servidor em aquisição e alocação (regressão P1)', async () => {
+    const serviceA = createSupabaseAcquisitionsService(ownerAClient)
+    const inFlightKey = `inflight-acq-${runSuffix}`
+
+    // 1. Transação ainda em curso (segurando o advisory lock da chave antes do COMMIT)
+    const txConn = new PgClient({ connectionString: databaseUrl })
+    await txConn.connect()
+    try {
+      await txConn.query('begin')
+      await txConn.query(`select set_config('request.jwt.claim.sub', $1, true)`, [ownerAUserId])
+      const txInsert = await txConn.query<{
+        replayed: boolean
+        execution_id: string
+        response_payload: { acquisition_id: string }
+      }>(
+        `
+          select replayed, execution_id, response_payload
+          from public.create_acquisition_with_items(
+            $1, $2, 'single_item', 'Compra Em Curso Lock', '2026-12-10',
+            50000, 'manual', $3::jsonb, null
+          )
+        `,
+        [
+          companyAId,
+          inFlightKey,
+          JSON.stringify([
+            { title: 'GPU Em Curso', category: 'GPU', condition: 'used', allocated_cost_cents: 50000 },
+          ]),
+        ],
+      )
+      expect(txInsert.rows[0]?.replayed).toBe(false)
+      const committedAcqId = txInsert.rows[0]!.response_payload.acquisition_id
+
+      // Consulta de recibo ENQUANTO a transação ainda não concluiu -> DEVE retornar 'in_progress'
+      const duringTxCheck = await serviceA.checkIdempotentCommandResult!(
+        companyAId,
+        'create_acquisition_with_items',
+        inFlightKey,
+      )
+      expect(duringTxCheck).toEqual({ ok: true, data: { status: 'in_progress' } })
+
+      // Abandono chamado enquanto a transação está em curso aguarda o lock e devolve 'completed' após COMMIT!
+      const abandonPromise = serviceA.abandonIdempotentCommand!(
+        companyAId,
+        'create_acquisition_with_items',
+        inFlightKey,
+      )
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      await txConn.query('commit')
+
+      const abandonAfterCommit = await abandonPromise
+      expect(abandonAfterCommit.ok).toBe(true)
+      if (abandonAfterCommit.ok) {
+        expect(abandonAfterCommit.data.outcome).toBe('completed')
+        if (abandonAfterCommit.data.outcome === 'completed') {
+          expect(abandonAfterCommit.data.result.acquisitionId).toBe(committedAcqId)
+        }
+      }
+    } finally {
+      await txConn.query('rollback').catch(() => undefined)
+      await txConn.end()
+    }
+
+    // 2. Abandono explícito antes da chegada atrasada da aquisição -> tentativa atrasada rejeitada com P0410 sem gravar
+    const beforeDelayed = await countCompanyRows(companyAId)
+    const delayedAcqKey = `delayed-acq-${runSuffix}`
+
+    const abandonRes = await serviceA.abandonIdempotentCommand!(
+      companyAId,
+      'create_acquisition_with_items',
+      delayedAcqKey,
+    )
+    expect(abandonRes).toEqual({ ok: true, data: { outcome: 'abandoned' } })
+
+    const checkAbandoned = await serviceA.checkIdempotentCommandResult!(
+      companyAId,
+      'create_acquisition_with_items',
+      delayedAcqKey,
+    )
+    expect(checkAbandoned).toEqual({ ok: true, data: { status: 'abandoned' } })
+
+    const delayedArrival = await serviceA.createAcquisition({
+      companyId: companyAId,
+      idempotencyKey: delayedAcqKey,
+      acquisitionType: 'single_item',
+      title: 'Compra Atrasada Deve Ser Bloqueada',
+      competenceDate: '2026-12-10',
+      contractedAmountCents: parseMoneyCents(25000),
+      allocationMode: 'manual',
+      items: [
+        { title: 'SSD Atrasado', category: 'SSD', condition: 'used', allocated_cost_cents: parseMoneyCents(25000) },
+      ],
+    })
+    expect(delayedArrival.ok).toBe(false)
+    if (!delayedArrival.ok) {
+      expect(delayedArrival.code).toBe('command_abandoned')
+    }
+
+    const afterDelayed = await countCompanyRows(companyAId)
+    expect(afterDelayed.acquisitions).toBe(beforeDelayed.acquisitions)
+    expect(afterDelayed.items).toBe(beforeDelayed.items)
+    expect(afterDelayed.events).toBe(beforeDelayed.events)
+
+    // 3. Mesmo contrato para conclusão da primeira alocação pendente:
+    //    - consulta durante transação em curso -> 'in_progress'
+    //    - abandono antes de chegada atrasada -> rejeita chegada atrasada com P0410 sem alocar
+    const pendForAbandon = await serviceA.createAcquisition({
+      companyId: companyAId,
+      idempotencyKey: `pend-abandon-${runSuffix}`,
+      acquisitionType: 'kit',
+      title: 'Kit Pendente Para Abandono de Alocação',
+      competenceDate: '2026-12-10',
+      contractedAmountCents: parseMoneyCents(100),
+      allocationMode: 'pending',
+      items: [
+        { title: 'Item A', category: 'RAM', condition: 'used' },
+        { title: 'Item B', category: 'RAM', condition: 'used' },
+      ],
+    })
+    expect(pendForAbandon.ok).toBe(true)
+    if (!pendForAbandon.ok) return
+
+    const delayedAllocKey = `delayed-alloc-${runSuffix}`
+    const abandonAllocRes = await serviceA.abandonIdempotentCommand!(
+      companyAId,
+      'complete_acquisition_cost_allocation',
+      delayedAllocKey,
+    )
+    expect(abandonAllocRes).toEqual({ ok: true, data: { outcome: 'abandoned' } })
+
+    const delayedAllocArrival = await serviceA.completeInitialCostAllocation({
+      companyId: companyAId,
+      idempotencyKey: delayedAllocKey,
+      acquisitionId: pendForAbandon.data.acquisitionId,
+      allocationMode: 'proportional',
+      allocations: pendForAbandon.data.items.map((item) => ({
+        item_id: item.id,
+        allocation_weight: 1,
+      })),
+    })
+    expect(delayedAllocArrival.ok).toBe(false)
+    if (!delayedAllocArrival.ok) {
+      expect(delayedAllocArrival.code).toBe('command_abandoned')
+    }
+
+    // Aquisição continua pendente (nenhum item foi alocado pela chegada atrasada)
+    const detailStillPending = await serviceA.getAcquisitionDetail(
+      companyAId,
+      pendForAbandon.data.acquisitionId,
+    )
+    expect(detailStillPending.ok).toBe(true)
+    if (detailStillPending.ok) {
+      expect(detailStillPending.data.allocationStatus).toBe('pending')
+      expect(detailStillPending.data.items.every((i) => i.allocated_cost_cents === null)).toBe(true)
+    }
+
+    // Transação em curso na conclusão de alocação -> consulta retorna 'in_progress'
+    const inFlightAllocKey = `inflight-alloc-${runSuffix}`
+    const allocTxConn = new PgClient({ connectionString: databaseUrl })
+    await allocTxConn.connect()
+    try {
+      await allocTxConn.query('begin')
+      await allocTxConn.query(`select set_config('request.jwt.claim.sub', $1, true)`, [ownerAUserId])
+      await allocTxConn.query(
+        `
+          select * from public.complete_acquisition_cost_allocation(
+            $1, $2, $3, 'proportional', $4::jsonb
+          )
+        `,
+        [
+          companyAId,
+          inFlightAllocKey,
+          pendForAbandon.data.acquisitionId,
+          JSON.stringify(
+            pendForAbandon.data.items.map((item) => ({ item_id: item.id, allocation_weight: 1 })),
+          ),
+        ],
+      )
+
+      const allocInProgressCheck = await serviceA.checkIdempotentCommandResult!(
+        companyAId,
+        'complete_acquisition_cost_allocation',
+        inFlightAllocKey,
+      )
+      expect(allocInProgressCheck).toEqual({ ok: true, data: { status: 'in_progress' } })
+
+      await allocTxConn.query('commit')
+
+      const allocAfterCommitCheck = await serviceA.checkIdempotentCommandResult!(
+        companyAId,
+        'complete_acquisition_cost_allocation',
+        inFlightAllocKey,
+      )
+      expect(allocAfterCommitCheck.ok).toBe(true)
+      if (allocAfterCommitCheck.ok) {
+        expect(allocAfterCommitCheck.data.status).toBe('completed')
+      }
+    } finally {
+      await allocTxConn.query('rollback').catch(() => undefined)
+      await allocTxConn.end()
+    }
   })
 })

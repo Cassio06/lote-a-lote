@@ -1,11 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   clearAllPendingCommandMarkers,
   clearPendingCommandMarker,
   loadPendingCommandMarker,
 } from './acquisitions/pendingCommandStorage'
 import { createSupabaseAcquisitionsService } from './acquisitions/supabaseAcquisitionsService'
-import type { AcquisitionsService } from './acquisitions/types'
+import type {
+  AcquisitionsService,
+  IdempotentCommandType,
+  ReconciledCommandResult,
+  ServiceResult,
+} from './acquisitions/types'
 import { getAppConfig } from './app/config'
 import { NAV_ITEMS, type NavSectionId } from './app/navigation'
 import { createSupabaseAuthService } from './auth/supabaseAuthService'
@@ -41,6 +46,32 @@ function renderNavIcon(id: NavSectionId) {
     return <LayersIcon className={iconClass} />
   }
   return <SlidersIcon className={iconClass} />
+}
+
+const reloadReconcileCache = new WeakMap<
+  AcquisitionsService,
+  Map<string, Promise<ServiceResult<ReconciledCommandResult>>>
+>()
+
+function executeReloadReconcileOnce(
+  service: AcquisitionsService,
+  cacheKey: string,
+  companyId: string,
+  commandType: IdempotentCommandType,
+  idempotencyKey: string,
+): Promise<ServiceResult<ReconciledCommandResult>> {
+  let serviceMap = reloadReconcileCache.get(service)
+  if (!serviceMap) {
+    serviceMap = new Map()
+    reloadReconcileCache.set(service, serviceMap)
+  }
+  const existing = serviceMap.get(cacheKey)
+  if (existing) {
+    return existing
+  }
+  const promise = service.checkIdempotentCommandResult!(companyId, commandType, idempotencyKey)
+  serviceMap.set(cacheKey, promise)
+  return promise
 }
 
 export function App({
@@ -87,6 +118,7 @@ export function App({
 
   const theme = useTheme()
   const auth = useAuth(authService, configurationIssue)
+  const authSignOut = auth.signOut
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio')
   const [acquisitionsViewKey, setAcquisitionsViewKey] = useState(0)
   const [acquisitionsInitialView, setAcquisitionsInitialView] = useState<'list' | 'create'>('list')
@@ -94,6 +126,12 @@ export function App({
     readonly acquisitionId: string
     readonly banner: string
   } | null>(null)
+  const [autoReconciling, setAutoReconciling] = useState(false)
+  const [reloadReconcileFeedback, setReloadReconcileFeedback] = useState<{
+    readonly kind: 'status' | 'error'
+    readonly message: string
+  } | null>(null)
+  const handledReloadKeyRef = useRef<string | null>(null)
 
   const authenticatedUserId = auth.state.status === 'authenticated' ? auth.state.user.id : null
   const authenticatedCompanyId =
@@ -105,12 +143,13 @@ export function App({
       auth.state.status === 'unauthenticated' ||
       auth.state.status === 'unauthorized_no_company'
     ) {
+      handledReloadKeyRef.current = null
       clearAllPendingCommandMarkers()
     }
   }, [auth.state.status])
 
-  // Reconcilia automaticamente confirmação de resultado incerto após recarga da página
-  // mantendo o estado restrito ao par (userId, companyId) autorizado.
+  // Reconcilia no máximo UMA VEZ por (usuário, empresa, chave) após recarga da página.
+  // Não depende do objeto `auth` (recriado a cada render) e nunca entra em loop sob falha de rede.
   useEffect(() => {
     if (!authenticatedUserId || !authenticatedCompanyId || !acquisitionsService?.checkIdempotentCommandResult) {
       return
@@ -121,38 +160,62 @@ export function App({
       return
     }
 
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.commandType}:${marker.idempotencyKey}`
+    if (handledReloadKeyRef.current === attemptKey) {
+      return
+    }
+
     let active = true
-    async function reconcileOnLoad() {
-      const checkRes = await acquisitionsService!.checkIdempotentCommandResult!(
+    async function reconcileOnceOnLoad() {
+      const promise = executeReloadReconcileOnce(
+        acquisitionsService!,
+        attemptKey,
         authenticatedCompanyId!,
         marker!.commandType,
         marker!.idempotencyKey,
       )
+
+      // Sinaliza verificação em curso somente após agendar a chamada (sem setState síncrono no corpo do effect).
+      await Promise.resolve()
+      if (!active) {
+        return
+      }
+      setAutoReconciling(true)
+      setActiveSection('aquisicoes')
+
+      const checkRes = await promise
       if (!active) {
         return
       }
 
+      handledReloadKeyRef.current = attemptKey
+      setAutoReconciling(false)
+
       if (!checkRes.ok) {
         if (checkRes.code === 'session_expired') {
           clearAllPendingCommandMarkers()
-          void auth.signOut()
+          await authSignOut()
           return
         }
-        // Rede ainda indisponível: abre Aquisições para exibir o aviso de verificação pendente.
+        // Falha de rede persistente: mantém marcador e trava, sem disparar novas consultas automáticas.
         setRecoveredDetail(null)
+        setReloadReconcileFeedback({
+          kind: 'error',
+          message: checkRes.message,
+        })
         setAcquisitionsInitialView('list')
         setAcquisitionsViewKey((prev) => prev + 1)
         setActiveSection('aquisicoes')
         return
       }
 
-      clearPendingCommandMarker(authenticatedUserId!, authenticatedCompanyId!)
-
-      if (checkRes.data.found) {
+      if (checkRes.data.status === 'completed') {
+        clearPendingCommandMarker(authenticatedUserId!, authenticatedCompanyId!)
         const banner =
           checkRes.data.commandType === 'create_acquisition_with_items'
             ? 'Confirmação anterior recuperada após recarga: a aquisição já havia sido gravada no banco (sem duplicação).'
             : 'Alocação inicial anterior recuperada após recarga: já havia sido confirmada no banco.'
+        setReloadReconcileFeedback(null)
         setRecoveredDetail({
           acquisitionId: checkRes.data.result.acquisitionId,
           banner,
@@ -163,20 +226,43 @@ export function App({
         return
       }
 
+      if (checkRes.data.status === 'abandoned') {
+        clearPendingCommandMarker(authenticatedUserId!, authenticatedCompanyId!)
+        setRecoveredDetail(null)
+        setReloadReconcileFeedback({
+          kind: 'status',
+          message:
+            'A tentativa anterior já estava cancelada definitivamente no servidor. Você pode iniciar novas operações normalmente.',
+        })
+        setAcquisitionsInitialView('list')
+        setAcquisitionsViewKey((prev) => prev + 1)
+        setActiveSection('aquisicoes')
+        return
+      }
+
+      // 'in_progress' ou 'not_found': NÃO limpa marcador nem libera edição/nova compra.
       setRecoveredDetail(null)
+      setReloadReconcileFeedback({
+        kind: 'error',
+        message:
+          checkRes.data.status === 'in_progress'
+            ? 'A confirmação anterior ainda está em processamento no servidor. Aguarde instantes e clique em "Verificar confirmação pendente".'
+            : 'Nenhum recibo confirmado até o momento — a tentativa anterior pode estar atrasada. Verifique novamente ou cancele definitivamente a tentativa anterior no servidor.',
+      })
       setAcquisitionsInitialView('list')
       setAcquisitionsViewKey((prev) => prev + 1)
       setActiveSection('aquisicoes')
     }
 
-    void reconcileOnLoad()
+    void reconcileOnceOnLoad()
     return () => {
       active = false
     }
-  }, [acquisitionsService, auth, authenticatedCompanyId, authenticatedUserId])
+  }, [acquisitionsService, authSignOut, authenticatedCompanyId, authenticatedUserId])
 
   const handleOpenNewAcquisition = useCallback(() => {
     setRecoveredDetail(null)
+    setReloadReconcileFeedback(null)
     setAcquisitionsInitialView('create')
     setAcquisitionsViewKey((prev) => prev + 1)
     setActiveSection('aquisicoes')
@@ -185,6 +271,7 @@ export function App({
   const handleSelectNavSection = useCallback((sectionId: NavSectionId) => {
     if (sectionId === 'aquisicoes') {
       setRecoveredDetail(null)
+      setReloadReconcileFeedback(null)
       setAcquisitionsInitialView('list')
       setAcquisitionsViewKey((prev) => prev + 1)
     }
@@ -192,10 +279,13 @@ export function App({
   }, [])
 
   const handleSignOut = useCallback(async () => {
+    handledReloadKeyRef.current = null
     clearAllPendingCommandMarkers()
     setRecoveredDetail(null)
-    await auth.signOut()
-  }, [auth])
+    setReloadReconcileFeedback(null)
+    setAutoReconciling(false)
+    await authSignOut()
+  }, [authSignOut])
 
   const handleSessionExpired = useCallback(() => {
     void handleSignOut()
@@ -435,6 +525,8 @@ export function App({
                 service={acquisitionsService}
                 initialView={acquisitionsInitialView}
                 initialDetail={recoveredDetail}
+                autoReconciling={autoReconciling}
+                initialReconcileFeedback={reloadReconcileFeedback}
                 onSessionExpired={handleSessionExpired}
               />
             ) : (
