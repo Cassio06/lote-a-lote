@@ -127,6 +127,17 @@ A recuperação na interface foi verificada após recarga na sessão da mesma ab
 
 A validação física no notebook e no Galaxy S25 Ultra e a integração à `main` seguem pendentes. EST-03 depende da definição dos custos diretos de inspeção e manutenção em D-05.
 
+## EST-03 · Revisão técnica inicial · 11/12/2026
+
+**Parecer. Mudanças exigidas.** Base `219d4b59e4f2a6dfcb070629479a16a96fb4a15a`. SHA revisado `6aece74a337aab5eaae7d57763ce840992fc212c`, confirmado em `origin/feat/est-03`. [CI da entrega](https://github.com/Cassio06/hardware-manager/actions/runs/48762844314)
+
+1. **P1 · Avaria incompleta é confirmada e desaparece do acompanhamento.** Com uma conta proprietária sintética, enviei a RPC com descrição válida e sem categoria e gravidade. O banco registrou um evento de avaria, mas o agrupamento da aplicação retornou zero avarias acompanháveis. Os testes `NOT IN` passam por campos nulos nas validações de categoria, gravidade e ação de atualização. Rejeite valores obrigatórios ausentes ou inválidos tanto no registro quanto na reclassificação/resolução, antes de alterar evento ou versão. Cubra campos omitidos, nulos e atualização válida com vínculo à avaria original. [Validação SQL](../supabase/migrations/20261211000900_est03_inspection_maintenance_and_direct_costs.sql#L788) · [Agrupamento](../src/domain/technicalEvents.ts#L322)
+2. **P1 · Concluir alocação pendente pode deixar estoque e detalhe ilegíveis.** Em Supabase efêmero, cadastrei uma peça com valor contratado no limite aceito de `9007199254740991` centavos e alocação pendente. Registrei 1 centavo de teste e concluí a alocação com o valor contratado. Ambas as operações foram aceitas. O total persistido ficou em `9007199254740992` centavos e o serviço deixou de carregar a lista e o detalhe. Valide a soma de custo atribuído e custos diretos dentro das transações que podem alterar qualquer parcela. Cubra a ordem inversa, concorrência, valor exatamente no limite e rejeição sem efeitos parciais. Preserve a leitura autorizada e exata dos registros já válidos. [Validação de custo direto](../supabase/migrations/20261211000900_est03_inspection_maintenance_and_direct_costs.sql#L949) · [Conclusão de alocação](../supabase/migrations/20261211000400_est01_acquisitions_and_cost_allocation.sql#L1062)
+
+**Verificações independentes.** `npm test` passou com 71 testes e `npm run typecheck` passou. As 29 integrações passaram em Supabase efêmero local. Teste adicional confirmou R$ 650 para R$ 600 de aquisição e R$ 50 de custo direto. Dois cenários adicionais reproduziram os achados acima. `git diff --check` passou. A instância de revisão foi encerrada. A validação física segue pendente.
+
+**Retorno.** Corrigir os dois achados na mesma branch e incluir regressões com Supabase real. A próxima etapa aguarda o aceite técnico.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
