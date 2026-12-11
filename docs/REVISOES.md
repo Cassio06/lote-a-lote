@@ -165,6 +165,16 @@ Validação física no notebook e no Galaxy S25 Ultra e integração à `main` p
 
 **Evidências.** CI `48817531868` verde no SHA revisado. Reexecução independente de 49 testes em seis arquivos de domínio, serviço e UI e de sete testes de integração e upgrade da FIN-01 no Supabase isolado. Ambos passaram. O ambiente isolado foi encerrado, e `git diff --check` passou. O Chromium reportado pelo Antigravity usou serviços sintéticos no App. A reavaliação deve testar a jornada afetada com App e Supabase juntos. Validação física segue pendente.
 
+### Aceite técnico da FIN-01
+
+**Aprovada tecnicamente na branch de trabalho.** SHA `5bb28f5356c89a5dfc3f0787b2a734283bdb8ddf`, confirmado em `origin/feat/fin-01`. CI `48823240266` verde no SHA com build, verificações de permissões, integrações e E2E com Supabase.
+
+- A confirmação financeira no assistente de compra exige gravação e verificação do marcador opaco. No Chromium com App e Supabase efêmero local, impedir a gravação do marcador resultou em zero compras, obrigações e movimentos. Ao restabelecer o armazenamento, a mesma chave produziu uma compra e uma saída de R$ 1.050.
+- A migration aditiva torna os custos diretos acessíveis com busca e paginação no servidor, preservando RLS e vínculo único. No mesmo teste local, localizei e liquidei o 101º custo, o mais antigo. A lista voltou para a última página válida e a obrigação apareceu no Financeiro.
+- Reexecutei 31 testes de componentes/serviço em três arquivos, oito integrações reais e o E2E em Chromium a 320 e 1280 px, sem estouro horizontal. Mobile mostrou cinco destinos numa linha, com alvos de pelo menos 61 × 48 px. Os dois ambientes efêmeros de revisão foram encerrados.
+
+Validação de Cássio no Galaxy S25 Ultra, PC e notebook e integração à `main` seguem pendentes. A próxima entrega dependente no backlog é NEG-01 e precisa especificar o tratamento de sinal em expiração.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
