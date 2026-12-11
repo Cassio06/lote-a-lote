@@ -1,6 +1,6 @@
 # Estado atual do Hardware Manager
 
-Atualizado em 11/12/2026. A frente de trabalho é NEG-03, sobre a NEG-02 aprovada. Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
+Atualizado em 11/12/2026. A frente de trabalho é MIG-01, sobre a NEG-03 aprovada. O MVP tem 12 de 25 marcos obrigatórios com aceite técnico (48%). Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
 
 | Entrega | Estado e referência |
 | --- | --- |
@@ -10,17 +10,17 @@ Atualizado em 11/12/2026. A frente de trabalho é NEG-03, sobre a NEG-02 aprovad
 | FIN-01 | Aprovada tecnicamente em `origin/feat/fin-01` (`5bb28f5`), CI `48823240266`. Os dois achados do parecer foram corrigidos e reexecutados no App com Supabase real. Aceite físico pendente. |
 | NEG-01 | Aprovada tecnicamente em `origin/feat/neg-01` (`31a8b3d`), com CI `48837978475` verde e revisão independente do diff de contingência. Aceite físico pendente. |
 | NEG-02 | Aprovada tecnicamente em `origin/feat/neg-02` (`bd43660`), com CI `48851340301` verde e 74 testes focados reexecutados. Aceite físico pendente. [Escopo](tarefas/NEG-02.md) · [Parecer](REVISOES.md#reavaliação-da-neg-02--11122026). |
-| MIG-01 | Implementação parcial local em `feat/mig-01`, em `C:/Users/cassi/orca/workspaces/hardware-manager/mig-01`. Base inicial `577442a`. Preservar o avanço e retomar após preparar o contrato do parser e confirmar a ordem de integração. |
+| NEG-03 | Aprovada tecnicamente em `origin/feat/neg-03` (`90f16bd`), CI `48889212605` verde. Trocas, linhagem e base visual integradas no App. Aceite físico pendente. [Parecer](REVISOES.md#aceite-técnico-da-neg-03). |
+| MIG-01 | Parser aprovado para a prévia em `origin/feat/mig-01-preparacao` (`58f7b7f`), CI `48888508020` verde. O rascunho original em `feat/mig-01` sobre `577442a` foi preservado. |
 
 ## Quadro de trabalho
 
-Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO_ENTREGAS.md). O objetivo do ciclo atual é chegar à primeira venda completa.
+Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO_ENTREGAS.md). O objetivo do ciclo atual é validar a preparação local de planilhas no App.
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em execução | NEG-03 · Trocas | Contrato `4ff65d7` revisado, 16 testes focados e CI `48875901176` verdes. AGY implementa backend em `feat/neg-03`, Claude implementa interface em checkout `neg-03-frontend`. Integração e revisão do App pendentes. |
-| Integração pendente · visual | D-21 · Aplicar a identidade aprovada | Base grafite/índigo aprovada em `origin/feat/visual-base` (`9a95f6d`), CI `48878132733` verde. AGY incorpora o checkpoint em `feat/neg-03` e valida o App combinado. |
-| Em preparação · prévia | MIG-01 · Preparação de planilhas | Leitor `58f7b7f` verificado com 12 testes focados e tipos. Claude implementa a interface em checkout separado. Montagem no App e E2E pendentes. [Escopo](tarefas/MIG-01.md). |
+| Em execução | MIG-01 · Preparação de planilhas | Claude conclui a prévia no checkout `mig-01-frontend`. Antigravity prepara o shell e o E2E em checkout separado sobre `90f16bd`. Codex revisa o resultado integrado. [Escopo](tarefas/MIG-01.md). |
+| Aceite de Cássio | NEG-03 · Trocas e base visual | Aceite técnico em `90f16bd`. A base grafite/índigo `9a95f6d` foi incorporada via `91297e2` e revalidada no App. Validação física e integração estável pendentes. |
 | Aceite de Cássio | NEG-02 · Venda e conversão de reserva | Aceite técnico em `bd43660`. Validação física e integração estável pendentes. |
 | Aceite de Cássio | NEG-01 · Reservas, sinais e devoluções | Aceite técnico em `31a8b3d`. Validação física e integração estável pendentes. |
 | Aceite de Cássio | FIN-01 · Financeiro de compras | Tecnicamente aprovada em `5bb28f5`. Validação física pendente no PC, notebook e Galaxy S25 Ultra. |
@@ -42,4 +42,4 @@ Os 30% Codex, 40% Antigravity e 30% Claude orientam responsabilidades. A ordem a
 
 - Preserve React, TypeScript, Vite, Tailwind, Supabase e PostgreSQL, a direção visual D-21 e o mês da venda para lucro. O caixa segue pagamentos efetivos. Confira as [decisões registradas](DECISOES.md) antes de tocar em trocas de várias unidades, estornos, migração ou métricas.
 - Com o Antigravity bloqueado pela cota, Codex pode assumir a tarefa de backend em andamento. Em troca de sessão ou conta autorizada, reconfirme o checkpoint remoto, a branch e o diff local antes de operar. Código escrito pelo Codex requer revisão por outro agente antes do aceite.
-- Retome pela [entrega FIN-01](tarefas/FIN-01-RETOMADA.md), pelo [parecer de frontend](tarefas/FIN-01-PARECER-FRONTEND.md) e pelos prompts de [Antigravity](tarefas/FIN-01-ANTIGRAVITY.md) e [Claude Code](tarefas/FIN-01-CLAUDE.md). Em cada marco, registre SHA, testes, aceite, pendências e o responsável seguinte.
+- Retome a prévia pelo [escopo MIG-01](tarefas/MIG-01.md) e pelo [parecer do leitor](REVISOES.md#revisão-do-leitor-local-mig-01). Em cada marco, registre SHA, testes, aceite, pendências e o responsável seguinte.

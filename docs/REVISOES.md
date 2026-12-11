@@ -232,6 +232,12 @@ O Codex conferiu `9a95f6d8523bb73bda6a67577ed014cf9c9fc254` em `origin/feat/visu
 
 O Codex conferiu o contrato `fc222de` e encontrou leitura de todos os arquivos antes do limite de tamanho. O checkpoint `58f7b7f` em `origin/feat/mig-01-preparacao` inclui `parseBrowserMigrationBatch`, que aplica limites por metadados antes de abrir cada arquivo, lê sequencialmente e isola falha de leitura. Reexecutei 12 testes focados e a checagem de tipos. A interface deve usar essa entrada e preservar a prévia das planilhas válidas mesmo quando um arquivo do lote falhar. Falta o teste pelo App integrado com arquivos sintéticos.
 
+## Aceite técnico da NEG-03
+
+Checkpoint integrado `90f16bda6a98971c6066dd979cb11b6116f8c3d9` em `origin/feat/neg-03`. O Codex verificou o SHA remoto, executou `git diff --check` contra `bd43660` e reexecutou 79 testes focados de App, interface, domínio e serviço. Na revisão de código, conferiu a distinção de caixa compartilhado em kits, as datas efetivas e a situação física da cadeia. No [CI 48889212605](https://github.com/Cassio06/hardware-manager/actions/runs/48889212605), passaram 278 testes unitários, 17 suítes de integração e upgrade em Supabase e os quatro E2Es FIN-01, NEG-01, NEG-02 e NEG-03. O E2E de Trocas cobre CA-09/10/51, navegação a partir de outras áreas e recuperação após perda de resposta sem duplicação. O teste também confirmou a borda de erro do Financeiro e o foco nos dois temas com a base visual D-21 integrada.
+
+Parecer aprovado para o recorte autorizado de D-07/D-22. O rateio proporcional tem ajuste manual na revisão, a volta recebida entra uma vez na data efetiva e as revendas reconhecem lucro por competência. O App mostra caixa de kit misto como compartilhado e pode mostrar saldo a receber mesmo com a cadeia fisicamente encerrada. Complementos de D-07 e o indicador definitivo de recuperação de capital de D-22 continuam em aberto. Validação física e integração à `main` pendentes.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
