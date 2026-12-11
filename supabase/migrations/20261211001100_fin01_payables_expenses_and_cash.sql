@@ -160,6 +160,7 @@ create table public.financial_obligations (
     foreign key (company_id, command_execution_id)
     references internal.command_executions(company_id, id)
     on delete restrict
+    deferrable initially deferred
 );
 
 create index idx_financial_obligations_company_status_due
@@ -289,6 +290,7 @@ create table public.financial_settlements (
     foreign key (company_id, command_execution_id)
     references internal.command_executions(company_id, id)
     on delete restrict
+    deferrable initially deferred
 );
 
 create index idx_financial_settlements_company_obligation_date
@@ -392,6 +394,7 @@ create table public.cash_entries (
     foreign key (company_id, command_execution_id)
     references internal.command_executions(company_id, id)
     on delete restrict
+    deferrable initially deferred
 );
 
 create index idx_cash_entries_company_date_origin
