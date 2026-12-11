@@ -538,6 +538,8 @@ export interface ReservationsSectionProps {
   readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
   readonly onOpenFinance?: () => void
+  readonly onConvertToSale?: (reservationId: string) => void
+  readonly onOpenSale?: (saleId: string) => void
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void
 }

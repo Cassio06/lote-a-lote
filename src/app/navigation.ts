@@ -3,6 +3,7 @@ export type NavSectionId =
   | 'estoque'
   | 'aquisicoes'
   | 'reservas'
+  | 'vendas'
   | 'financeiro'
   | 'aparencia'
 
@@ -34,6 +35,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
     description: 'Reservas de unidades, sinais, parcelas previstas e devoluções',
   },
   {
+    id: 'vendas',
+    label: 'Vendas',
+    description: 'Vendas diretas, kits, conversão de reservas, recebíveis e encargos',
+  },
+  {
     id: 'financeiro',
     label: 'Financeiro',
     description: 'Obrigações a pagar, pagamentos, despesas gerais e caixa',
@@ -44,3 +50,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
     description: 'Preferência de tema deste aparelho',
   },
 ] as const
+
+/**
+ * Seis destinos operacionais na barra inferior mobile (320/390 px, alvos >= 48 px em uma linha).
+ * Aparência permanece acessível pelo atalho da tela Início e na navegação lateral em desktop.
+ */
+export const MOBILE_NAV_ITEMS: readonly NavItem[] = NAV_ITEMS.filter(
+  (item) => item.id !== 'aparencia',
+)

@@ -59,6 +59,8 @@ function ReservationsWorkspace({
   onOpenInventoryItem,
   onOpenAcquisition,
   onOpenFinance,
+  onConvertToSale,
+  onOpenSale,
   onSessionExpired,
   onPendingMarkerChanged,
 }: ReservationsSectionProps & { readonly service: ReservationsService }) {
@@ -174,6 +176,8 @@ function ReservationsWorkspace({
           onOpenInventoryItem={onOpenInventoryItem}
           onOpenAcquisition={onOpenAcquisition}
           onOpenFinance={onOpenFinance}
+          onConvertToSale={onConvertToSale}
+          onOpenSale={onOpenSale}
         />
       ) : view.kind === 'create' ? (
         <ReservationCreateView

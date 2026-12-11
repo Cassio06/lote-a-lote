@@ -70,6 +70,7 @@ import {
   CheckCircleIcon,
   LayersIcon,
   RefreshIcon,
+  ShoppingBagIcon,
   TagIcon,
   WrenchIcon,
 } from '../Icons'
@@ -87,6 +88,8 @@ interface InventoryItemDetailViewProps {
   readonly onOpenAcquisition: (acquisitionId: string) => void
   readonly onReserveItem?: (itemId: string) => void
   readonly onOpenReservations?: () => void
+  readonly onSellItem?: (itemId: string) => void
+  readonly onOpenSales?: () => void
   readonly onItemUpdated?: () => void
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void
@@ -120,6 +123,8 @@ export function InventoryItemDetailView({
   onOpenAcquisition,
   onReserveItem,
   onOpenReservations,
+  onSellItem,
+  onOpenSales,
   onItemUpdated,
   onSessionExpired,
   onPendingMarkerChanged,
@@ -775,6 +780,18 @@ export function InventoryItemDetailView({
                     </div>
 
                     <div className="flex flex-wrap gap-2">
+                      {item.operational_status === 'available' && onSellItem ? (
+                        <button
+                          type="button"
+                          disabled={hasExternalPendingLock}
+                          onClick={() => onSellItem(item.id)}
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                        >
+                          <ShoppingBagIcon className="h-4 w-4 shrink-0" />
+                          <span>Vender unidade</span>
+                        </button>
+                      ) : null}
+
                       {item.operational_status === 'available' && onReserveItem ? (
                         <button
                           type="button"
@@ -795,6 +812,17 @@ export function InventoryItemDetailView({
                         >
                           <BookmarkIcon className="h-4 w-4 shrink-0" />
                           <span>Ver reservas</span>
+                        </button>
+                      ) : null}
+
+                      {item.operational_status === 'sold' && onOpenSales ? (
+                        <button
+                          type="button"
+                          onClick={onOpenSales}
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <ShoppingBagIcon className="h-4 w-4 shrink-0" />
+                          <span>Ver vendas</span>
                         </button>
                       ) : null}
 

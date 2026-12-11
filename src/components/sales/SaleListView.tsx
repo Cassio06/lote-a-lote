@@ -259,6 +259,7 @@ export function SaleListView({
 
   const totals = data?.totals
   const active = countActiveFilters(query)
+  const hasActiveSearchOrFilters = active > 0 || query.search.trim() !== ''
   const pageCount = data ? Math.max(1, Math.ceil(data.filteredTotalCount / query.limit)) : 1
 
   return (
@@ -296,7 +297,7 @@ export function SaleListView({
       {totals ? (
         <section aria-labelledby="titulo-totais-vendas" className="hm-surface rounded-2xl p-4 sm:p-5">
           <h2 id="titulo-totais-vendas" className="text-base font-bold text-[var(--hm-text)]">
-            Totais do servidor
+            Totais do recorte
           </h2>
           <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
             Somam {plural(totals.totalCount, 'venda', 'vendas')} · {totals.directCount} diretas,{' '}
@@ -449,7 +450,7 @@ export function SaleListView({
       {data ? (
         <Panel id="titulo-lista-vendas" title="Vendas">
           {data.items.length === 0 ? (
-            data.totals.totalCount === 0 ? (
+            !hasActiveSearchOrFilters && data.totals.totalCount === 0 ? (
               <Notice>
                 Nenhuma venda registrada. Use "Nova venda" para vender unidades disponíveis ou
                 "Converter reserva" para fechar uma reserva aberta.

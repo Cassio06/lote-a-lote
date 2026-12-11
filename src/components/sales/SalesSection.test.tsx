@@ -103,7 +103,7 @@ describe('NEG-02 · lista de vendas', () => {
     renderSection(createService())
 
     expect(screen.getByRole('status')).toHaveTextContent('Carregando vendas')
-    const totals = await screen.findByRole('region', { name: 'Totais do servidor' })
+    const totals = await screen.findByRole('region', { name: 'Totais do recorte' })
     expect(totals).toHaveTextContent('Somam 1 venda')
     expect(within(totals).getByText('Competência (pela entrega)')).toBeInTheDocument()
     expect(within(totals).getByText('Previsão e caixa pendente')).toBeInTheDocument()
@@ -212,10 +212,8 @@ describe('NEG-02 · lista de vendas', () => {
     })
     service.listSales.mockResolvedValueOnce(NETWORK)
     service.listSales.mockResolvedValueOnce({ ok: true, data: empty })
-    service.listSales.mockResolvedValue({
-      ok: true,
-      data: salesPage({ filteredTotalCount: 0, items: [] }),
-    })
+    service.listSales.mockResolvedValueOnce({ ok: true, data: empty })
+    service.listSales.mockResolvedValue({ ok: true, data: salesPage() })
     renderSection(service)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível carregar')
@@ -226,7 +224,8 @@ describe('NEG-02 · lista de vendas', () => {
     await user.selectOptions(screen.getByLabelText('Origem'), 'reservation_conversion')
     await user.click(screen.getByRole('button', { name: 'Aplicar' }))
     expect(await screen.findByText(/Nenhuma venda neste recorte/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Limpar filtros' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Limpar filtros' }))
+    expect(await screen.findByRole('heading', { name: 'Cliente Sintético' })).toBeInTheDocument()
   })
 
   it('encerra a seção e limpa os marcadores quando a sessão expira na leitura', async () => {

@@ -12,7 +12,7 @@ import type {
   ServiceResult,
 } from './acquisitions/types'
 import { getAppConfig } from './app/config'
-import { NAV_ITEMS, type NavSectionId } from './app/navigation'
+import { MOBILE_NAV_ITEMS, NAV_ITEMS, type NavSectionId } from './app/navigation'
 import { createSupabaseAuthService } from './auth/supabaseAuthService'
 import type { AuthService } from './auth/types'
 import { useAuth } from './auth/useAuth'
@@ -25,6 +25,7 @@ import {
   LogOutIcon,
   PackageIcon,
   PlusIcon,
+  ShoppingBagIcon,
   SlidersIcon,
   WalletIcon,
 } from './components/Icons'
@@ -35,6 +36,8 @@ import { resetAllPendingFinanceControllers } from './components/finance/pendingF
 import { InventorySection } from './components/inventory/InventorySection'
 import { ReservationsSection } from './components/reservations/ReservationsSection'
 import { resetAllPendingReservationControllers } from './components/reservations/pendingReservationController'
+import { SalesSection } from './components/sales/SalesSection'
+import { resetAllPendingSaleControllers } from './components/sales/pendingSaleController'
 import { DEFAULT_INVENTORY_QUERY } from './domain/inventory'
 import {
   clearAllPendingPriceChangeMarkers,
@@ -63,6 +66,12 @@ import {
 } from './reservations/pendingReservationCommandStorage'
 import { createSupabaseReservationsService } from './reservations/supabaseReservationsService'
 import type { ReservationsService } from './reservations/types'
+import {
+  clearAllPendingSaleCommandMarkers,
+  loadPendingSaleCommandMarker,
+} from './sales/pendingSaleCommandStorage'
+import { createSupabaseSalesService } from './sales/supabaseSalesService'
+import type { SalesService } from './sales/types'
 import { createAppSupabaseClient } from './lib/supabaseClient'
 import { formatPreferenceLabel, formatResolvedThemeLabel } from './theme/theme'
 import { useTheme } from './theme/useTheme'
@@ -73,6 +82,7 @@ export interface AppProps {
   readonly inventoryServiceOverride?: InventoryService | null
   readonly financeServiceOverride?: FinanceService | null
   readonly reservationsServiceOverride?: ReservationsService | null
+  readonly salesServiceOverride?: SalesService | null
   readonly configurationIssueOverride?: string | null
 }
 
@@ -89,6 +99,9 @@ function renderNavIcon(id: NavSectionId) {
   }
   if (id === 'reservas') {
     return <BookmarkIcon className={iconClass} />
+  }
+  if (id === 'vendas') {
+    return <ShoppingBagIcon className={iconClass} />
   }
   if (id === 'financeiro') {
     return <WalletIcon className={iconClass} />
@@ -178,6 +191,7 @@ export function App({
   inventoryServiceOverride,
   financeServiceOverride,
   reservationsServiceOverride,
+  salesServiceOverride,
   configurationIssueOverride,
 }: AppProps = {}) {
   const config = useMemo(() => getAppConfig(), [])
@@ -191,7 +205,8 @@ export function App({
       acquisitionsServiceOverride !== undefined &&
       inventoryServiceOverride !== undefined &&
       financeServiceOverride !== undefined &&
-      reservationsServiceOverride !== undefined
+      reservationsServiceOverride !== undefined &&
+      salesServiceOverride !== undefined
     ) {
       return null
     }
@@ -203,6 +218,7 @@ export function App({
     financeServiceOverride,
     inventoryServiceOverride,
     reservationsServiceOverride,
+    salesServiceOverride,
   ])
 
   const authService = useMemo(() => {
@@ -255,6 +271,16 @@ export function App({
     return createSupabaseReservationsService(sharedSupabaseClient, inventoryService)
   }, [inventoryService, reservationsServiceOverride, sharedSupabaseClient])
 
+  const salesService = useMemo(() => {
+    if (salesServiceOverride !== undefined) {
+      return salesServiceOverride
+    }
+    if (!sharedSupabaseClient || !inventoryService) {
+      return null
+    }
+    return createSupabaseSalesService(sharedSupabaseClient, inventoryService)
+  }, [inventoryService, salesServiceOverride, sharedSupabaseClient])
+
   const configurationIssue =
     configurationIssueOverride !== undefined
       ? configurationIssueOverride
@@ -274,9 +300,12 @@ export function App({
     | null
     | { readonly kind: 'financeiro' }
     | { readonly kind: 'reservas' }
+    | { readonly kind: 'vendas' }
     | { readonly kind: 'estoque'; readonly itemId: string | null }
   >(null)
-  const [returnItemOrigin, setReturnItemOrigin] = useState<null | 'financeiro' | 'reservas'>(null)
+  const [returnItemOrigin, setReturnItemOrigin] = useState<
+    null | 'financeiro' | 'reservas' | 'vendas'
+  >(null)
   const [selectedObligationId, setSelectedObligationId] = useState<string | null>(null)
   const [reservationsInitialId, setReservationsInitialId] = useState<string | null>(null)
   const [reservationsInitialItemIds, setReservationsInitialItemIds] = useState<
@@ -286,7 +315,24 @@ export function App({
     'list' | 'create' | undefined
   >(undefined)
   const [reservationsReturnOrigin, setReservationsReturnOrigin] = useState<
-    null | { readonly kind: 'financeiro' } | { readonly kind: 'estoque'; readonly itemId: string }
+    | null
+    | { readonly kind: 'financeiro' }
+    | { readonly kind: 'vendas' }
+    | { readonly kind: 'estoque'; readonly itemId: string }
+  >(null)
+  const [salesInitialId, setSalesInitialId] = useState<string | null>(null)
+  const [salesInitialItemIds, setSalesInitialItemIds] = useState<readonly string[] | undefined>(
+    undefined,
+  )
+  const [salesInitialReservationId, setSalesInitialReservationId] = useState<string | null>(null)
+  const [salesInitialView, setSalesInitialView] = useState<
+    'list' | 'create_direct' | 'convert_reservation' | undefined
+  >(undefined)
+  const [salesReturnOrigin, setSalesReturnOrigin] = useState<
+    | null
+    | { readonly kind: 'financeiro' }
+    | { readonly kind: 'reservas'; readonly reservationId: string }
+    | { readonly kind: 'estoque'; readonly itemId: string }
   >(null)
   const [autoReconciling, setAutoReconciling] = useState(false)
   const [reloadReconcileFeedback, setReloadReconcileFeedback] = useState<{
@@ -295,6 +341,7 @@ export function App({
   } | null>(null)
   const handledReloadKeyRef = useRef<string | null>(null)
   const handledReservationReloadKeyRef = useRef<string | null>(null)
+  const handledSaleReloadKeyRef = useRef<string | null>(null)
 
   const [inventoryQuery, setInventoryQuery] = useState<InventoryQuery>(DEFAULT_INVENTORY_QUERY)
   const [selectedInventoryItemId, setSelectedInventoryItemId] = useState<string | null>(null)
@@ -321,6 +368,7 @@ export function App({
       handledPriceReloadKeyRef.current = null
       handledTechnicalReloadKeyRef.current = null
       handledReservationReloadKeyRef.current = null
+      handledSaleReloadKeyRef.current = null
       clearAllPendingCommandMarkers()
       clearAllPendingPriceChangeMarkers()
       clearAllPendingTechnicalEventMarkers()
@@ -328,6 +376,8 @@ export function App({
       resetAllPendingFinanceControllers()
       clearAllPendingReservationCommandMarkers()
       resetAllPendingReservationControllers()
+      clearAllPendingSaleCommandMarkers()
+      resetAllPendingSaleControllers()
     }
   }, [auth.state.status])
 
@@ -687,6 +737,38 @@ export function App({
     }
   }, [authenticatedCompanyId, authenticatedUserId, reservationsService])
 
+  // Se houver marcador pendente de venda (NEG-02) após recarga, direciona uma vez para Vendas.
+  useEffect(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId || !salesService) {
+      return
+    }
+    if (
+      loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingTechnicalEventMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingReservationCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    ) {
+      return
+    }
+    const marker = loadPendingSaleCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.commandType}:${marker.idempotencyKey}`
+    if (handledSaleReloadKeyRef.current === attemptKey) {
+      return
+    }
+    handledSaleReloadKeyRef.current = attemptKey
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      setActiveSection('vendas')
+    })
+    return () => {
+      active = false
+    }
+  }, [authenticatedCompanyId, authenticatedUserId, salesService])
+
   const handleOpenNewAcquisition = useCallback(() => {
     setRecoveredDetail(null)
     setReturnAcqOrigin(null)
@@ -715,6 +797,13 @@ export function App({
       setReservationsInitialItemIds(undefined)
       setReservationsInitialView(undefined)
       setReservationsReturnOrigin(null)
+    }
+    if (sectionId === 'vendas') {
+      setSalesInitialId(null)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin(null)
     }
     if (sectionId === 'financeiro') {
       setSelectedObligationId(null)
@@ -752,6 +841,22 @@ export function App({
     setActiveSection('aquisicoes')
   }, [])
 
+  const clearOneShotSaleComposerProps = useCallback(() => {
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(null)
+    setSalesInitialView(undefined)
+  }, [])
+
+  const handleOpenOriginAcquisitionFromSale = useCallback((acquisitionId: string) => {
+    clearOneShotSaleComposerProps()
+    setReturnAcqOrigin({ kind: 'vendas' })
+    setRecoveredDetail({ acquisitionId, banner: null })
+    setReloadReconcileFeedback(null)
+    setAcquisitionsInitialView('list')
+    setAcquisitionsViewKey((prev) => prev + 1)
+    setActiveSection('aquisicoes')
+  }, [clearOneShotSaleComposerProps])
+
   const handleReturnFromOriginAcquisition = useCallback(() => {
     if (returnAcqOrigin?.kind === 'financeiro') {
       setReturnAcqOrigin(null)
@@ -763,6 +868,12 @@ export function App({
       setReturnAcqOrigin(null)
       setRecoveredDetail(null)
       setActiveSection('reservas')
+      return
+    }
+    if (returnAcqOrigin?.kind === 'vendas') {
+      setReturnAcqOrigin(null)
+      setRecoveredDetail(null)
+      setActiveSection('vendas')
       return
     }
     const targetItemId = returnAcqOrigin?.kind === 'estoque' ? returnAcqOrigin.itemId : null
@@ -789,8 +900,22 @@ export function App({
     setActiveSection('estoque')
   }, [])
 
+  const handleOpenOriginInventoryItemFromSale = useCallback((itemId: string) => {
+    clearOneShotSaleComposerProps()
+    setReturnItemOrigin('vendas')
+    setSelectedInventoryItemId(itemId)
+    setSelectedInventoryItemBanner(null)
+    setInventoryReconcileFeedback(null)
+    setActiveSection('estoque')
+  }, [clearOneShotSaleComposerProps])
+
   const handleReturnFromOriginInventoryItem = useCallback(() => {
-    const targetSection = returnItemOrigin === 'reservas' ? 'reservas' : 'financeiro'
+    const targetSection =
+      returnItemOrigin === 'reservas'
+        ? 'reservas'
+        : returnItemOrigin === 'vendas'
+          ? 'vendas'
+          : 'financeiro'
     setReturnItemOrigin(null)
     setSelectedInventoryItemId(null)
     setSelectedInventoryItemBanner(null)
@@ -821,6 +946,15 @@ export function App({
     setActiveSection('reservas')
   }, [])
 
+  const handleOpenOriginReservationFromSale = useCallback((reservationId: string) => {
+    clearOneShotSaleComposerProps()
+    setReservationsInitialId(reservationId)
+    setReservationsInitialItemIds(undefined)
+    setReservationsInitialView(undefined)
+    setReservationsReturnOrigin({ kind: 'vendas' })
+    setActiveSection('reservas')
+  }, [clearOneShotSaleComposerProps])
+
   const handleReturnFromReservation = useCallback(() => {
     if (reservationsReturnOrigin?.kind === 'estoque') {
       const targetItemId = reservationsReturnOrigin.itemId
@@ -834,6 +968,14 @@ export function App({
       setActiveSection('estoque')
       return
     }
+    if (reservationsReturnOrigin?.kind === 'vendas') {
+      setReservationsReturnOrigin(null)
+      setReservationsInitialId(null)
+      setReservationsInitialItemIds(undefined)
+      setReservationsInitialView(undefined)
+      setActiveSection('vendas')
+      return
+    }
     setReservationsReturnOrigin(null)
     setReservationsInitialId(null)
     setReservationsInitialItemIds(undefined)
@@ -841,10 +983,98 @@ export function App({
     setActiveSection('financeiro')
   }, [reservationsReturnOrigin])
 
+  const handleSellItemFromInventory = useCallback((itemId: string) => {
+    setSalesInitialId(null)
+    setSalesInitialItemIds([itemId])
+    setSalesInitialReservationId(null)
+    setSalesInitialView('create_direct')
+    setSalesReturnOrigin({ kind: 'estoque', itemId })
+    setActiveSection('vendas')
+  }, [])
+
+  const handleOpenSalesFromInventory = useCallback(() => {
+    setSalesInitialId(null)
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(null)
+    setSalesInitialView('list')
+    setSalesReturnOrigin(null)
+    setActiveSection('vendas')
+  }, [])
+
+  const handleConvertReservationToSale = useCallback((reservationId: string) => {
+    setSalesInitialId(null)
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(reservationId)
+    setSalesInitialView('convert_reservation')
+    setSalesReturnOrigin({ kind: 'reservas', reservationId })
+    setActiveSection('vendas')
+  }, [])
+
+  const handleOpenSaleFromReservation = useCallback((saleId: string) => {
+    setSalesInitialId(saleId)
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(null)
+    setSalesInitialView(undefined)
+    setSalesReturnOrigin(
+      reservationsInitialId ? { kind: 'reservas', reservationId: reservationsInitialId } : null,
+    )
+    setActiveSection('vendas')
+  }, [reservationsInitialId])
+
+  const handleOpenSaleFromFinance = useCallback((saleId: string) => {
+    setSalesInitialId(saleId)
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(null)
+    setSalesInitialView(undefined)
+    setSalesReturnOrigin({ kind: 'financeiro' })
+    setActiveSection('vendas')
+  }, [])
+
+  const handleReturnFromSale = useCallback(() => {
+    if (salesReturnOrigin?.kind === 'estoque') {
+      const targetItemId = salesReturnOrigin.itemId
+      setSalesReturnOrigin(null)
+      setSalesInitialId(null)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setReturnItemOrigin(null)
+      setSelectedInventoryItemId(targetItemId)
+      setSelectedInventoryItemBanner(null)
+      setActiveSection('estoque')
+      return
+    }
+    if (salesReturnOrigin?.kind === 'reservas') {
+      const targetResId = salesReturnOrigin.reservationId
+      setSalesReturnOrigin(null)
+      setSalesInitialId(null)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setReservationsInitialId(targetResId)
+      setReservationsInitialItemIds(undefined)
+      setReservationsInitialView(undefined)
+      setActiveSection('reservas')
+      return
+    }
+    setSalesReturnOrigin(null)
+    setSalesInitialId(null)
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(null)
+    setSalesInitialView(undefined)
+    setActiveSection('financeiro')
+  }, [salesReturnOrigin])
+
   const handleOpenFinanceFromReservation = useCallback(() => {
     setSelectedObligationId(null)
     setActiveSection('financeiro')
   }, [])
+
+  const handleOpenFinanceFromSale = useCallback(() => {
+    clearOneShotSaleComposerProps()
+    setSelectedObligationId(null)
+    setActiveSection('financeiro')
+  }, [clearOneShotSaleComposerProps])
 
   const handleOpenObligationFromAcquisition = useCallback((obligationId: string) => {
     setSelectedObligationId(obligationId)
@@ -856,6 +1086,7 @@ export function App({
     handledPriceReloadKeyRef.current = null
     handledTechnicalReloadKeyRef.current = null
     handledReservationReloadKeyRef.current = null
+    handledSaleReloadKeyRef.current = null
     clearAllPendingCommandMarkers()
     clearAllPendingPriceChangeMarkers()
     clearAllPendingTechnicalEventMarkers()
@@ -863,6 +1094,8 @@ export function App({
     resetAllPendingFinanceControllers()
     clearAllPendingReservationCommandMarkers()
     resetAllPendingReservationControllers()
+    clearAllPendingSaleCommandMarkers()
+    resetAllPendingSaleControllers()
     setRecoveredDetail(null)
     setReturnAcqOrigin(null)
     setReturnItemOrigin(null)
@@ -871,6 +1104,11 @@ export function App({
     setReservationsInitialItemIds(undefined)
     setReservationsInitialView(undefined)
     setReservationsReturnOrigin(null)
+    setSalesInitialId(null)
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(null)
+    setSalesInitialView(undefined)
+    setSalesReturnOrigin(null)
     setReloadReconcileFeedback(null)
     setAutoReconciling(false)
     setInventoryQuery(DEFAULT_INVENTORY_QUERY)
@@ -1089,6 +1327,14 @@ export function App({
                         </button>
                         <button
                           type="button"
+                          onClick={() => handleSelectNavSection('vendas')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <ShoppingBagIcon className="h-4 w-4 shrink-0" />
+                          <span>Abrir vendas</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleSelectNavSection('financeiro')}
                           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
@@ -1125,16 +1371,17 @@ export function App({
                     id="titulo-operacao-disponivel"
                     className="text-base font-semibold text-[var(--hm-text)]"
                   >
-                    Operações disponíveis nesta etapa (EST-01 a EST-03, FIN-01 e NEG-01)
+                    Operações disponíveis nesta etapa (EST-01 a EST-03, FIN-01, NEG-01 e NEG-02)
                   </h2>
                   <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--hm-text-secondary)]">
                     Os módulos de <strong>Aquisições</strong>, <strong>Estoque</strong>,{' '}
-                    <strong>Reservas</strong> e <strong>Financeiro</strong> operam sobre o banco
-                    autorizado com cadastro de lotes, alocação de custo em centavos, busca e filtros
-                    combinados, histórico auditável de preço anunciado, inspeções e custos diretos
-                    pré-venda, obrigações e caixa, além de reservas com sinal, parcelas previstas,
-                    devoluções e vencimento com retenção revisada. Fotos privadas (EST-04), alertas
-                    (ALT-01) e vendas/trocas (NEG-02+) chegam nas próximas etapas.
+                    <strong>Reservas</strong>, <strong>Vendas</strong> e <strong>Financeiro</strong>{' '}
+                    operam sobre o banco autorizado com cadastro de lotes, alocação de custo em
+                    centavos, busca e filtros combinados, histórico auditável de preço anunciado,
+                    inspeções e custos diretos pré-venda, reservas com sinal e conversão integral em
+                    venda, vendas diretas e em kit com recebíveis, retenção na fonte e liquidação de
+                    encargos. Trocas (NEG-03), estornos (NEG-04) e módulos complementares chegam nas
+                    próximas etapas.
                   </p>
                 </section>
               </div>
@@ -1155,12 +1402,16 @@ export function App({
                 onOpenAcquisition={handleOpenOriginAcquisitionFromInventory}
                 onReserveItem={handleReserveItemFromInventory}
                 onOpenReservations={handleOpenReservationsFromInventory}
+                onSellItem={handleSellItemFromInventory}
+                onOpenSales={handleOpenSalesFromInventory}
                 detailBackLabel={
                   returnItemOrigin === 'financeiro'
                     ? 'Voltar ao financeiro'
                     : returnItemOrigin === 'reservas'
                       ? 'Voltar às reservas'
-                      : undefined
+                      : returnItemOrigin === 'vendas'
+                        ? 'Voltar às vendas'
+                        : undefined
                 }
                 onDetailBackOverride={
                   returnItemOrigin !== null ? handleReturnFromOriginInventoryItem : undefined
@@ -1183,9 +1434,11 @@ export function App({
                     ? 'Voltar ao financeiro'
                     : returnAcqOrigin?.kind === 'reservas'
                       ? 'Voltar às reservas'
-                      : returnAcqOrigin?.kind === 'estoque' && returnAcqOrigin.itemId !== null
-                        ? 'Voltar ao item no estoque'
-                        : undefined
+                      : returnAcqOrigin?.kind === 'vendas'
+                        ? 'Voltar às vendas'
+                        : returnAcqOrigin?.kind === 'estoque' && returnAcqOrigin.itemId !== null
+                          ? 'Voltar ao item no estoque'
+                          : undefined
                 }
                 onDetailBackOverride={
                   returnAcqOrigin !== null &&
@@ -1209,9 +1462,11 @@ export function App({
                 detailBackLabel={
                   reservationsReturnOrigin?.kind === 'financeiro'
                     ? 'Voltar ao financeiro'
-                    : reservationsReturnOrigin?.kind === 'estoque'
-                      ? 'Voltar ao item no estoque'
-                      : undefined
+                    : reservationsReturnOrigin?.kind === 'vendas'
+                      ? 'Voltar às vendas'
+                      : reservationsReturnOrigin?.kind === 'estoque'
+                        ? 'Voltar ao item no estoque'
+                        : undefined
                 }
                 onDetailBackOverride={
                   reservationsReturnOrigin !== null ? handleReturnFromReservation : undefined
@@ -1219,6 +1474,35 @@ export function App({
                 onOpenInventoryItem={handleOpenOriginInventoryItemFromReservation}
                 onOpenAcquisition={handleOpenOriginAcquisitionFromReservation}
                 onOpenFinance={handleOpenFinanceFromReservation}
+                onConvertToSale={handleConvertReservationToSale}
+                onOpenSale={handleOpenSaleFromReservation}
+                onSessionExpired={handleSessionExpired}
+              />
+            ) : activeSection === 'vendas' ? (
+              <SalesSection
+                userId={user.id}
+                companyId={company.companyId}
+                service={salesService}
+                initialSaleId={salesInitialId}
+                initialItemIds={salesInitialItemIds}
+                initialReservationId={salesInitialReservationId}
+                initialView={salesInitialView}
+                detailBackLabel={
+                  salesReturnOrigin?.kind === 'financeiro'
+                    ? 'Voltar ao financeiro'
+                    : salesReturnOrigin?.kind === 'reservas'
+                      ? 'Voltar à reserva'
+                      : salesReturnOrigin?.kind === 'estoque'
+                        ? 'Voltar ao item no estoque'
+                        : undefined
+                }
+                onDetailBackOverride={
+                  salesReturnOrigin !== null ? handleReturnFromSale : undefined
+                }
+                onOpenInventoryItem={handleOpenOriginInventoryItemFromSale}
+                onOpenAcquisition={handleOpenOriginAcquisitionFromSale}
+                onOpenReservation={handleOpenOriginReservationFromSale}
+                onOpenFinance={handleOpenFinanceFromSale}
                 onSessionExpired={handleSessionExpired}
               />
             ) : activeSection === 'financeiro' ? (
@@ -1230,6 +1514,7 @@ export function App({
                 onOpenAcquisition={handleOpenOriginAcquisitionFromFinance}
                 onOpenInventoryItem={handleOpenOriginInventoryItemFromFinance}
                 onOpenReservation={handleOpenReservationFromFinance}
+                onOpenSale={handleOpenSaleFromFinance}
                 onSessionExpired={handleSessionExpired}
               />
             ) : (
@@ -1291,7 +1576,7 @@ export function App({
         className="hm-safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-[var(--hm-border)] bg-[var(--hm-surface)]/95 backdrop-blur-xs lg:hidden"
       >
         <div className="mx-auto grid max-w-lg grid-cols-6 gap-0.5 px-1 pt-1.5 sm:gap-1 sm:px-2">
-          {NAV_ITEMS.map((item) => {
+          {MOBILE_NAV_ITEMS.map((item) => {
             const isCurrent = activeSection === item.id
             return (
               <button

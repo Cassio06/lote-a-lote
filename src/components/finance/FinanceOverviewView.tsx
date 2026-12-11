@@ -47,6 +47,7 @@ interface FinanceOverviewViewProps {
   readonly onOpenAcquisition?: (acquisitionId: string) => void
   readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenReservation?: (reservationId: string) => void
+  readonly onOpenSale?: (saleId: string) => void
 }
 
 type ComposerMode =
@@ -155,6 +156,7 @@ export function FinanceOverviewView({
   onOpenAcquisition,
   onOpenInventoryItem,
   onOpenReservation,
+  onOpenSale,
 }: FinanceOverviewViewProps) {
   const [reloadToken, setReloadToken] = useState(0)
   const [load, setLoad] = useState<OverviewLoad | null>(null)
@@ -1103,6 +1105,16 @@ export function FinanceOverviewView({
                               className={SECONDARY_BUTTON}
                             >
                               Ver reserva
+                            </button>
+                          ) : null}
+                          {entry.originSaleId && onOpenSale ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenSale(entry.originSaleId!)}
+                              aria-label={`Ver venda do movimento: ${entry.description}`}
+                              className={SECONDARY_BUTTON}
+                            >
+                              Ver venda
                             </button>
                           ) : null}
                           {entry.originAcquisitionId && onOpenAcquisition ? (

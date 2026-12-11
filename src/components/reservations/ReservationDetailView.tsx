@@ -41,6 +41,8 @@ interface ReservationDetailViewProps {
   readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
   readonly onOpenFinance?: () => void
+  readonly onConvertToSale?: (reservationId: string) => void
+  readonly onOpenSale?: (saleId: string) => void
 }
 
 interface DetailLoad {
@@ -65,6 +67,8 @@ export function ReservationDetailView({
   onOpenInventoryItem,
   onOpenAcquisition,
   onOpenFinance,
+  onConvertToSale,
+  onOpenSale,
 }: ReservationDetailViewProps) {
   const [reloadToken, setReloadToken] = useState(0)
   const [load, setLoad] = useState<DetailLoad | null>(null)
@@ -279,14 +283,50 @@ export function ReservationDetailView({
               </div>
             ) : null}
 
+            {reservation.status === 'converted' && reservation.convertedSaleId ? (
+              <div className="hm-surface-subtle flex flex-wrap items-center justify-between gap-3 rounded-xl p-3.5 text-sm text-[var(--hm-text-secondary)]">
+                <div>
+                  <p className="font-semibold text-[var(--hm-text)]">
+                    Convertida em venda
+                    {reservation.convertedAt
+                      ? ` · ${formatTimestampPtBr(reservation.convertedAt)}`
+                      : ''}
+                  </p>
+                  <p>
+                    Os recibos de sinal registrados nesta reserva permanecem preservados na data
+                    original de caixa e vinculados à venda.
+                  </p>
+                </div>
+                {onOpenSale ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSale(reservation.convertedSaleId!)}
+                    className={SECONDARY_BUTTON}
+                  >
+                    Abrir venda
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
             {isOpen ? (
               <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                {!reservation.isExpiredPending && onConvertToSale ? (
+                  <button
+                    type="button"
+                    disabled={locked}
+                    onClick={() => onConvertToSale(reservation.id)}
+                    className={PRIMARY_BUTTON}
+                  >
+                    Converter em venda
+                  </button>
+                ) : null}
                 {!reservation.isExpiredPending && reservation.remainingAgreedCents > 0 ? (
                   <button
                     type="button"
                     disabled={locked}
                     onClick={(event) => openAction({ kind: 'payment' }, event.currentTarget)}
-                    className={PRIMARY_BUTTON}
+                    className={onConvertToSale ? SECONDARY_BUTTON : PRIMARY_BUTTON}
                   >
                     Registrar recebimento
                   </button>

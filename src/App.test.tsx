@@ -23,6 +23,17 @@ import {
   resetAllPendingReservationControllers,
 } from './components/reservations/pendingReservationController'
 import type { ReservationsService } from './reservations/types'
+import {
+  clearAllPendingSaleCommandMarkers,
+  loadPendingSaleCommandMarker,
+  savePendingSaleCommandMarker,
+} from './sales/pendingSaleCommandStorage'
+import {
+  getPendingSaleController,
+  resetAllPendingSaleControllers,
+} from './components/sales/pendingSaleController'
+import { createService as createMockSalesService } from './components/sales/saleTestService'
+import { saleDetail, saleSummary } from './components/sales/saleTestFixtures'
 import { parseMoneyCents } from './domain/contracts'
 import {
   clearAllPendingPriceChangeMarkers,
@@ -1356,5 +1367,253 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
 
     await user.click(screen.getByRole('button', { name: 'Voltar ao financeiro' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
+  })
+
+  it('NEG-02 · integra Vendas no shell (Estoque -> Vender unidade, Financeiro -> Ver venda -> voltar) e limpa marcadores e controllers de venda ao sair', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+    clearAllPendingSaleCommandMarkers()
+    resetAllPendingSaleControllers()
+
+    const fakeAuth = createFakeAuthService({
+      initialUser: { id: 'u-1', email: 'owner@exemplo.invalid' },
+      companyAccess: {
+        status: 'authorized',
+        company: {
+          companyId: 'comp-1',
+          companyName: 'Empresa NEG-02',
+          role: 'owner',
+          timezone: 'America/Sao_Paulo',
+        },
+      },
+    })
+
+    const sampleRow = {
+      item: {
+        id: 'item-sale-nav-1',
+        company_id: 'comp-1',
+        origin_acquisition_id: 'acq-1',
+        sku: 'GPU-SALE-01',
+        category: 'GPU',
+        title: 'RTX 4070 Venda Nav',
+        brand: 'NVIDIA',
+        model: 'RTX 4070',
+        serial_number: null,
+        condition: 'used' as const,
+        operational_status: 'available' as const,
+        entry_date: '2026-12-01',
+        currency_code: 'BRL' as const,
+        allocated_cost_cents: parseMoneyCents(60000),
+        listed_price_cents: parseMoneyCents(90000),
+        notes: null,
+        recorded_by_source: 'user' as const,
+        created_by: 'u-1',
+        recorded_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-01T10:00:00Z',
+        version: 2,
+      },
+      origin: null,
+      costState: 'declared' as const,
+      directCostCents: parseMoneyCents(5000),
+      directCostEntryCount: 1,
+      totalCostCents: parseMoneyCents(65000),
+      isPhysical: true,
+      isAvailable: true,
+      ageState: 'known' as const,
+      ageDays: 10,
+    }
+
+    const fakeInventory: InventoryService = {
+      queryInventory: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          items: [sampleRow],
+          filtered: { total: 1, physical: 1, available: 1, costMissing: 0, priceMissing: 0, ageUnavailable: 0 },
+          company: { total: 1, physical: 1, available: 1, costMissing: 0, priceMissing: 0, ageUnavailable: 0 },
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+          limit: 25,
+          offset: 0,
+          page: 0,
+          pageCount: 1,
+        },
+      })),
+      listOriginOptions: vi.fn(async () => ({ ok: true as const, data: [] })),
+      getItemDetail: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          row: sampleRow,
+          origin: null,
+          events: [],
+          costEntries: [],
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+        },
+      })),
+      changeListedPrice: vi.fn(),
+      checkPriceChange: vi.fn(),
+      abandonPriceChange: vi.fn(),
+    }
+
+    const mockSales = createMockSalesService()
+    const detail = saleDetail({
+      sale: saleSummary({ id: 'sale-nav-1', customerName: 'Comprador Financeiro Nav' }),
+    })
+    mockSales.getSaleDetail.mockResolvedValue({ ok: true, data: detail })
+    mockSales.getEligibleItemsByIds.mockResolvedValue({
+      ok: true,
+      data: {
+        businessDate: '2026-12-11',
+        timezone: 'America/Sao_Paulo',
+        items: [sampleRow],
+        unavailableItemIds: [],
+      },
+    })
+
+    const fakeFinance = {
+      queryOverview: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          companyId: 'comp-1',
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+          hasOpeningBalance: false,
+          acquisitionCoverage: null,
+          cashCompany: {
+            entryCount: 1,
+            totalInflowsCents: 87000n,
+            totalOutflowsCents: 0n,
+            netRegisteredMovementsCents: 87000n,
+          },
+          cashFiltered: {
+            entryCount: 1,
+            totalInflowsCents: 87000n,
+            totalOutflowsCents: 0n,
+            netRegisteredMovementsCents: 87000n,
+            byOrigin: {
+              acquisition_supplier: 0n,
+              acquisition_freight: 0n,
+              direct_item_cost: 0n,
+              general_expense: 0n,
+              reservation_receipt: 0n,
+              reservation_refund: 0n,
+              sale_receipt: 87000n,
+              sale_fee_settlement: 0n,
+              sale_freight_settlement: 0n,
+            },
+          },
+          obligationsSummary: {
+            totalCount: 0,
+            openCount: 0,
+            partiallyPaidCount: 0,
+            paidCount: 0,
+            totalExpectedRemainingCents: 0n,
+            overdueCount: 0,
+            overdueRemainingCents: 0n,
+            noDueDateOpenCount: 0,
+          },
+          obligationsFilteredTotal: 0,
+          obligations: [],
+          cashEntries: [
+            {
+              id: 'ce-sale-1',
+              companyId: 'comp-1',
+              entryDirection: 'inflow' as const,
+              entryOrigin: 'sale_receipt' as const,
+              settlementId: null,
+              obligationId: null,
+              originAcquisitionId: null,
+              originItemId: null,
+              originCostEntryId: null,
+              originReservationId: null,
+              reservationPaymentId: null,
+              reservationRefundId: null,
+              originSaleId: 'sale-nav-1',
+              saleReceiptId: 'rc-1',
+              saleChargeSettlementId: null,
+              effectiveDate: '2026-12-11',
+              currencyCode: 'BRL' as const,
+              amountCents: parseMoneyCents(87000),
+              description: 'Recebimento de venda (líquido após retenção)',
+              paymentMethod: 'pix' as const,
+              reconciliationStatus: 'unreconciled' as const,
+              actorUserId: 'u-1',
+              actorSource: 'user' as const,
+              recordedAt: '2026-12-11T15:00:00Z',
+              counterpartyName: 'Comprador Financeiro Nav',
+              obligationCompetenceDate: null,
+              obligationDueDate: null,
+              acquisitionTitle: null,
+              itemSku: null,
+              itemTitle: null,
+              reservationCustomerName: null,
+              saleCustomerName: 'Comprador Financeiro Nav',
+            },
+          ],
+          unlinkedDirectCostsTotal: 0,
+          unlinkedDirectCosts: [],
+        },
+      })),
+      getObligationDetail: vi.fn(),
+      createObligation: vi.fn(),
+      recordSettlement: vi.fn(),
+      checkCommandResult: vi.fn(),
+      abandonCommand: vi.fn(),
+    }
+
+    render(
+      <App
+        authServiceOverride={fakeAuth.service}
+        acquisitionsServiceOverride={null}
+        inventoryServiceOverride={fakeInventory}
+        financeServiceOverride={fakeFinance}
+        reservationsServiceOverride={null}
+        salesServiceOverride={mockSales}
+        configurationIssueOverride={null}
+      />,
+    )
+
+    // Navegação inferior tem os 6 destinos operacionais (incluindo Vendas) e lateral tem 7 (incluindo Aparência)
+    const bottomNav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
+    expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
+    expect(within(bottomNav).getByRole('button', { name: 'Vendas' })).toBeInTheDocument()
+    const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
+    expect(within(mainNav).getAllByRole('button')).toHaveLength(7)
+
+    // 1. Estoque -> detalhe da unidade disponível -> Vender unidade -> consulta pontual por ID
+    await user.click(screen.getByRole('button', { name: 'Consultar estoque' }))
+    const detailBtns = await screen.findAllByRole('button', {
+      name: /Ver detalhe de RTX 4070 Venda Nav/i,
+    })
+    await user.click(detailBtns[0]!)
+    await user.click(await screen.findByRole('button', { name: 'Vender unidade' }))
+    expect(await screen.findByRole('heading', { level: 1, name: /Nova venda/i })).toBeInTheDocument()
+    expect(mockSales.getEligibleItemsByIds).toHaveBeenCalledWith('comp-1', ['item-sale-nav-1'])
+
+    // 2. Financeiro -> entrada de caixa de venda -> Ver venda -> Voltar ao financeiro
+    await user.click(within(bottomNav).getByRole('button', { name: 'Financeiro' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: /Ver venda/i }))
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Venda para Comprador Financeiro Nav/i }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Voltar ao financeiro' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
+
+    // 3. Semeia marcador opaco de venda e controller em memória -> sair limpa ambos
+    savePendingSaleCommandMarker('u-1', 'comp-1', {
+      commandType: 'confirm_sale',
+      idempotencyKey: 'neg02-signout-marker',
+      startedAt: '2026-12-11T15:10:00Z',
+    })
+    const saleController = getPendingSaleController(mockSales, 'u-1', 'comp-1')
+    saleController.sync()
+    expect(saleController.getSnapshot().marker?.idempotencyKey).toBe('neg02-signout-marker')
+
+    const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
+    await user.click(signOutButtons[0]!)
+    expect(await screen.findByRole('button', { name: /Entrar/i })).toBeInTheDocument()
+    expect(loadPendingSaleCommandMarker('u-1', 'comp-1')).toBeNull()
+    expect(saleController.getSnapshot().marker).toBeNull()
   })
 })

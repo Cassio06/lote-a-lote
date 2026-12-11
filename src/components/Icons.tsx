@@ -453,3 +453,21 @@ export function BookmarkIcon(props: IconProps) {
     </svg>
   )
 }
+
+export function ShoppingBagIcon(props: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M6.5 8.5h11l1 11a1.5 1.5 0 0 1-1.5 1.5h-10a1.5 1.5 0 0 1-1.5-1.5l1-11Z" />
+      <path d="M9 8.5V6.5a3 3 0 0 1 6 0v2" />
+    </svg>
+  )
+}
