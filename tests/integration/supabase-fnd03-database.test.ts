@@ -885,11 +885,14 @@ describe('FND-03 · Modelagem fundacional, integridade composta, isolamento, ide
         [companyAId, concurrentDivergentKey, pcPsuItemAId, pcAcquisitionAId, ownerAUserId],
       )
 
+      // Anexa o tratador de rejeição antes do commit de divConn1 para evitar unhandledRejection transitório
+      const divConn2Assertion = expectPgErrorCode(divConn2Promise, 'P0409')
+
       // Aguarda brevemente para garantir enfileiramento no lock e libera conn1
       await new Promise((resolve) => setTimeout(resolve, 100))
       await divConn1.query('commit')
 
-      await expectPgErrorCode(divConn2Promise, 'P0409')
+      await divConn2Assertion
       await divConn2.query('rollback')
 
       const divCounts = await pgAdmin.query<{ commands: string; events: string }>(
