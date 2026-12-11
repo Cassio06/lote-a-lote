@@ -138,6 +138,15 @@ A validação física no notebook e no Galaxy S25 Ultra e a integração à `mai
 
 **Retorno.** Corrigir os dois achados na mesma branch e incluir regressões com Supabase real. A próxima etapa aguarda o aceite técnico.
 
+### Reavaliação da EST-03 após correções
+
+**Parecer. Correções funcionais verificadas. Aceite técnico aguarda estabilização do teste de integração.** Base `41158ae3293c595baa34015ac5ecc55e294059ec`. SHA revisado `803095cd7ec17de568ec9fe984984f8d23ecbd00`, confirmado em `origin/feat/est-03`.
+
+- No Supabase efêmero local, a avaria incompleta retornou `22023` e deixou zero eventos de avaria. A conclusão de alocação que excederia o teto também retornou `22023`. A alocação permaneceu pendente, e a lista e o detalhe continuaram legíveis. O caso de custo regular retornou R$ 650. Passaram `npm test` com 71 testes, `npm run typecheck` e `git diff --check`.
+- **P1 · A suíte depende de uma corrida com vencedor específico.** O teste de concorrência envia simultaneamente dois registros de inspeção com custos de R$ 10 e R$ 20 para a mesma peça que já tinha R$ 50 de custo direto. O contrato permite que qualquer um confirme, com o outro recebendo `P0411`. O teste posterior exige R$ 70 de custo direto e R$ 670 de custo total. Na execução local, venceu a inspeção de R$ 10. O estoque retornou corretamente R$ 60 de custo direto e a suíte ficou em 30/31. Use uma fixture independente para a verificação final ou derive os totais do vencedor observado, mantendo a prova de uma única gravação e do conflito da tentativa perdedora. [Corrida](../tests/integration/supabase-est03-technical.test.ts#L600) · [Expectativa](../tests/integration/supabase-est03-technical.test.ts#L1428)
+
+O [CI original desse SHA](https://github.com/Cassio06/hardware-manager/actions/runs/48765433891) passou. A instância de revisão local foi encerrada. Publique a correção da suíte na mesma branch com evidência de execuções repetidas e CI do novo SHA.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
