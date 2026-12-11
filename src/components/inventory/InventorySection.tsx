@@ -25,6 +25,16 @@ import {
   loadPendingPriceChangeMarker,
   type PendingPriceChangeMarker,
 } from '../../inventory/pendingPriceChangeStorage'
+import {
+  clearAllPendingTechnicalEventMarkers,
+  clearPendingTechnicalEventMarker,
+  loadPendingTechnicalEventMarker,
+  type PendingTechnicalEventMarker,
+} from '../../inventory/pendingTechnicalEventStorage'
+import {
+  TECHNICAL_RECORD_KIND_LABELS,
+  describeTotalUnitCost,
+} from '../../domain/technicalEvents'
 import type {
   InventoryAgeMode,
   InventoryOriginOption,
@@ -127,6 +137,10 @@ export function InventorySection({
   const [pendingMarker, setPendingMarker] = useState<PendingPriceChangeMarker | null>(() =>
     loadPendingPriceChangeMarker(userId, companyId),
   )
+  const [pendingTechnicalMarker, setPendingTechnicalMarker] =
+    useState<PendingTechnicalEventMarker | null>(() =>
+      loadPendingTechnicalEventMarker(userId, companyId),
+    )
   const [reconciling, setReconciling] = useState(false)
   const [abandoning, setAbandoning] = useState(false)
   const [reconcileMessage, setReconcileMessage] = useState<string | null>(() =>
@@ -138,6 +152,7 @@ export function InventorySection({
 
   const syncPendingMarker = useCallback(() => {
     setPendingMarker(loadPendingPriceChangeMarker(userId, companyId))
+    setPendingTechnicalMarker(loadPendingTechnicalEventMarker(userId, companyId))
     onPendingMarkerChanged?.()
   }, [companyId, onPendingMarkerChanged, userId])
 
@@ -290,6 +305,99 @@ export function InventorySection({
 
     setReconcileMessage(
       'Tentativa anterior cancelada definitivamente no servidor (chegadas atrasadas serão bloqueadas).',
+    )
+    triggerReload()
+  }
+
+  async function handleVerifyPendingTechnicalMarker() {
+    if (!pendingTechnicalMarker || !service?.checkTechnicalEvent) {
+      return
+    }
+    setReconciling(true)
+    setReconcileError(null)
+    setReconcileMessage(null)
+
+    const res = await service.checkTechnicalEvent(companyId, pendingTechnicalMarker.idempotencyKey)
+    setReconciling(false)
+
+    if (!res.ok) {
+      if (res.code === 'session_expired') {
+        clearAllPendingPriceChangeMarkers()
+        clearAllPendingTechnicalEventMarkers()
+        syncPendingMarker()
+        onSessionExpired()
+        return
+      }
+      setReconcileError(res.message)
+      return
+    }
+
+    if (res.data.status === 'completed') {
+      clearPendingTechnicalEventMarker(userId, companyId)
+      syncPendingMarker()
+      onSelectItem(
+        res.data.result.itemId,
+        `${TECHNICAL_RECORD_KIND_LABELS[res.data.result.recordKind]} anterior recuperado com segurança (sem duplicação).`,
+      )
+      return
+    }
+
+    if (res.data.status === 'abandoned') {
+      clearPendingTechnicalEventMarker(userId, companyId)
+      syncPendingMarker()
+      setReconcileMessage(
+        'A tentativa anterior de registro técnico já estava cancelada definitivamente no servidor.',
+      )
+      triggerReload()
+      return
+    }
+
+    setReconcileError(
+      res.data.status === 'in_progress'
+        ? 'O registro técnico anterior ainda está em processamento no servidor. Aguarde instantes e verifique novamente.'
+        : 'Nenhum recibo confirmado até o momento — a tentativa anterior pode estar atrasada. Verifique novamente ou cancele definitivamente no servidor.',
+    )
+  }
+
+  async function handleAbandonPendingTechnicalMarker() {
+    if (!pendingTechnicalMarker || !service?.abandonTechnicalEvent) {
+      return
+    }
+    setAbandoning(true)
+    setReconcileError(null)
+    setReconcileMessage(null)
+
+    const res = await service.abandonTechnicalEvent(
+      companyId,
+      pendingTechnicalMarker.idempotencyKey,
+    )
+    setAbandoning(false)
+
+    if (!res.ok) {
+      if (res.code === 'session_expired') {
+        clearAllPendingPriceChangeMarkers()
+        clearAllPendingTechnicalEventMarkers()
+        syncPendingMarker()
+        onSessionExpired()
+        return
+      }
+      setReconcileError(res.message)
+      return
+    }
+
+    clearPendingTechnicalEventMarker(userId, companyId)
+    syncPendingMarker()
+
+    if (res.data.outcome === 'completed') {
+      onSelectItem(
+        res.data.result.itemId,
+        'O registro técnico anterior concluiu no servidor antes do cancelamento — recuperado sem duplicação.',
+      )
+      return
+    }
+
+    setReconcileMessage(
+      'Tentativa anterior de registro técnico cancelada definitivamente no servidor (chegadas atrasadas serão bloqueadas).',
     )
     triggerReload()
   }
@@ -605,6 +713,64 @@ export function InventorySection({
               type="button"
               disabled={reconciling || abandoning || autoReconciling}
               onClick={() => void handleAbandonPendingMarker()}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+            >
+              <span>
+                {abandoning
+                  ? 'Cancelando no servidor...'
+                  : 'Cancelar tentativa anterior no servidor'}
+              </span>
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {pendingTechnicalMarker ? (
+        <section
+          role="alert"
+          aria-labelledby="titulo-reconciliacao-tecnico-lista"
+          className="hm-badge-attention flex flex-col gap-3 rounded-2xl p-4 sm:p-5"
+        >
+          <div className="flex items-start gap-2.5 text-sm leading-relaxed">
+            <AlertTriangleIcon className="mt-0.5 h-5 w-5 shrink-0" />
+            <div>
+              <h2 id="titulo-reconciliacao-tecnico-lista" className="font-bold">
+                Registro de inspeção/manutenção anterior com resultado incerto
+              </h2>
+              <p className="mt-1 text-xs sm:text-sm">
+                Uma confirmação anterior de inspeção, avaria ou manutenção perdeu a resposta do
+                servidor nesta sessão. Verifique o recibo ou cancele definitivamente a chave no
+                servidor antes de novos registros.
+              </p>
+              {autoReconciling ? (
+                <p role="status" className="mt-1.5 text-xs font-semibold">
+                  Verificando automaticamente o registro pendente no servidor...
+                </p>
+              ) : null}
+              {reconcileError ? (
+                <p className="mt-1.5 text-xs font-semibold">{reconcileError}</p>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={reconciling || abandoning || autoReconciling}
+              onClick={() => void handleVerifyPendingTechnicalMarker()}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshIcon className="h-4 w-4 shrink-0" />
+              <span>
+                {reconciling || autoReconciling
+                  ? 'Verificando no servidor...'
+                  : 'Verificar registro pendente'}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={reconciling || abandoning || autoReconciling}
+              onClick={() => void handleAbandonPendingTechnicalMarker()}
               className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
             >
               <span>
@@ -1061,6 +1227,15 @@ export function InventorySection({
                 {pageData.items.map((row) => {
                   const { item } = row
                   const costDesc = describeCost(row.costState, item.allocated_cost_cents)
+                  const totalCostDesc =
+                    row.directCostCents !== undefined && row.directCostCents !== null
+                      ? describeTotalUnitCost(
+                          row.costState,
+                          item.allocated_cost_cents,
+                          row.directCostCents,
+                          row.totalCostCents ?? null,
+                        )
+                      : null
                   const priceDesc = describeListedPrice(item.listed_price_cents)
                   const ageDesc = describeAge(row.ageDays, row.ageState)
 
@@ -1116,15 +1291,15 @@ export function InventorySection({
                         <p
                           className={[
                             'font-semibold',
-                            costDesc.tone === 'attention'
+                            (totalCostDesc ? totalCostDesc.tone : costDesc.tone) === 'attention'
                               ? 'text-[var(--hm-attention)]'
                               : 'text-[var(--hm-text)]',
                           ].join(' ')}
                         >
-                          {costDesc.value}
+                          {totalCostDesc ? totalCostDesc.value : costDesc.value}
                         </p>
                         <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-                          {costDesc.note}
+                          {totalCostDesc ? totalCostDesc.note : costDesc.note}
                         </p>
                       </td>
                       <td className="px-4 py-3.5 text-right align-top tabular-nums">
@@ -1164,6 +1339,15 @@ export function InventorySection({
             {pageData.items.map((row) => {
               const { item } = row
               const costDesc = describeCost(row.costState, item.allocated_cost_cents)
+              const totalCostDesc =
+                row.directCostCents !== undefined && row.directCostCents !== null
+                  ? describeTotalUnitCost(
+                      row.costState,
+                      item.allocated_cost_cents,
+                      row.directCostCents,
+                      row.totalCostCents ?? null,
+                    )
+                  : null
               const priceDesc = describeListedPrice(item.listed_price_cents)
               const ageDesc = describeAge(row.ageDays, row.ageState)
 
@@ -1207,18 +1391,22 @@ export function InventorySection({
                       <p className="text-[11px] text-[var(--hm-text-secondary)]">{priceDesc.note}</p>
                     </div>
                     <div className="hm-surface-subtle rounded-lg p-2.5">
-                      <dt className="text-[var(--hm-text-muted)]">Custo atribuído</dt>
+                      <dt className="text-[var(--hm-text-muted)]">
+                        {totalCostDesc ? 'Custo total' : 'Custo atribuído'}
+                      </dt>
                       <dd
                         className={[
                           'mt-0.5 font-bold',
-                          costDesc.tone === 'attention'
+                          (totalCostDesc ? totalCostDesc.tone : costDesc.tone) === 'attention'
                             ? 'text-[var(--hm-attention)]'
                             : 'text-[var(--hm-text)]',
                         ].join(' ')}
                       >
-                        {costDesc.value}
+                        {totalCostDesc ? totalCostDesc.value : costDesc.value}
                       </dd>
-                      <p className="text-[11px] text-[var(--hm-text-secondary)]">{costDesc.note}</p>
+                      <p className="text-[11px] text-[var(--hm-text-secondary)]">
+                        {totalCostDesc ? totalCostDesc.note : costDesc.note}
+                      </p>
                     </div>
                     <div className="hm-surface-subtle rounded-lg p-2.5">
                       <dt className="text-[var(--hm-text-muted)]">Idade em estoque</dt>

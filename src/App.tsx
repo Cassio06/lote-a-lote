@@ -35,12 +35,18 @@ import {
   clearPendingPriceChangeMarker,
   loadPendingPriceChangeMarker,
 } from './inventory/pendingPriceChangeStorage'
+import {
+  clearAllPendingTechnicalEventMarkers,
+  clearPendingTechnicalEventMarker,
+  loadPendingTechnicalEventMarker,
+} from './inventory/pendingTechnicalEventStorage'
 import { createSupabaseInventoryService } from './inventory/supabaseInventoryService'
 import type {
   InventoryQuery,
   InventoryResult,
   InventoryService,
   PriceChangeReconciliation,
+  TechnicalEventReconciliation,
 } from './inventory/types'
 import { createAppSupabaseClient } from './lib/supabaseClient'
 import { formatPreferenceLabel, formatResolvedThemeLabel } from './theme/theme'
@@ -114,6 +120,31 @@ function executeReloadPriceReconcileOnce(
     return existing
   }
   const promise = service.checkPriceChange(companyId, idempotencyKey)
+  serviceMap.set(cacheKey, promise)
+  return promise
+}
+
+const reloadTechnicalReconcileCache = new WeakMap<
+  InventoryService,
+  Map<string, Promise<InventoryResult<TechnicalEventReconciliation>>>
+>()
+
+function executeReloadTechnicalReconcileOnce(
+  service: InventoryService,
+  cacheKey: string,
+  companyId: string,
+  idempotencyKey: string,
+): Promise<InventoryResult<TechnicalEventReconciliation>> {
+  let serviceMap = reloadTechnicalReconcileCache.get(service)
+  if (!serviceMap) {
+    serviceMap = new Map()
+    reloadTechnicalReconcileCache.set(service, serviceMap)
+  }
+  const existing = serviceMap.get(cacheKey)
+  if (existing) {
+    return existing
+  }
+  const promise = service.checkTechnicalEvent!(companyId, idempotencyKey)
   serviceMap.set(cacheKey, promise)
   return promise
 }
@@ -202,6 +233,7 @@ export function App({
     readonly message: string
   } | null>(null)
   const handledPriceReloadKeyRef = useRef<string | null>(null)
+  const handledTechnicalReloadKeyRef = useRef<string | null>(null)
 
   const authenticatedUserId = auth.state.status === 'authenticated' ? auth.state.user.id : null
   const authenticatedCompanyId =
@@ -215,8 +247,10 @@ export function App({
     ) {
       handledReloadKeyRef.current = null
       handledPriceReloadKeyRef.current = null
+      handledTechnicalReloadKeyRef.current = null
       clearAllPendingCommandMarkers()
       clearAllPendingPriceChangeMarkers()
+      clearAllPendingTechnicalEventMarkers()
     }
   }, [auth.state.status])
 
@@ -435,6 +469,116 @@ export function App({
     }
   }, [authSignOut, authenticatedCompanyId, authenticatedUserId, inventoryService])
 
+  // Reconcilia no máximo UMA VEZ por (usuário, empresa, chave) registro técnico pendente após recarga (EST-03).
+  useEffect(() => {
+    if (
+      !authenticatedUserId ||
+      !authenticatedCompanyId ||
+      !inventoryService?.checkTechnicalEvent
+    ) {
+      return
+    }
+    if (
+      loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId)
+    ) {
+      return
+    }
+
+    const marker = loadPendingTechnicalEventMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.idempotencyKey}`
+    if (handledTechnicalReloadKeyRef.current === attemptKey) {
+      return
+    }
+
+    let active = true
+    async function reconcileTechnicalOnceOnLoad() {
+      const promise = executeReloadTechnicalReconcileOnce(
+        inventoryService!,
+        attemptKey,
+        authenticatedCompanyId!,
+        marker!.idempotencyKey,
+      )
+
+      await Promise.resolve()
+      if (!active) {
+        return
+      }
+      setInventoryAutoReconciling(true)
+      setActiveSection('estoque')
+
+      const checkRes = await promise
+      if (!active) {
+        return
+      }
+
+      handledTechnicalReloadKeyRef.current = attemptKey
+      setInventoryAutoReconciling(false)
+
+      if (!checkRes.ok) {
+        if (checkRes.code === 'session_expired') {
+          clearAllPendingCommandMarkers()
+          clearAllPendingPriceChangeMarkers()
+          clearAllPendingTechnicalEventMarkers()
+          await authSignOut()
+          return
+        }
+        setSelectedInventoryItemId(null)
+        setSelectedInventoryItemBanner(null)
+        setInventoryReconcileFeedback({
+          kind: 'error',
+          message: checkRes.message,
+        })
+        setActiveSection('estoque')
+        return
+      }
+
+      if (checkRes.data.status === 'completed') {
+        clearPendingTechnicalEventMarker(authenticatedUserId!, authenticatedCompanyId!)
+        setInventoryReconcileFeedback(null)
+        setSelectedInventoryItemId(checkRes.data.result.itemId)
+        setSelectedInventoryItemBanner(
+          'Registro de inspeção/manutenção anterior recuperado após recarga: já havia sido confirmado no banco (sem duplicação).',
+        )
+        setActiveSection('estoque')
+        return
+      }
+
+      if (checkRes.data.status === 'abandoned') {
+        clearPendingTechnicalEventMarker(authenticatedUserId!, authenticatedCompanyId!)
+        setSelectedInventoryItemId(null)
+        setSelectedInventoryItemBanner(null)
+        setInventoryReconcileFeedback({
+          kind: 'status',
+          message:
+            'A tentativa anterior de registro técnico já estava cancelada definitivamente no servidor.',
+        })
+        setActiveSection('estoque')
+        return
+      }
+
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      setInventoryReconcileFeedback({
+        kind: 'error',
+        message:
+          checkRes.data.status === 'in_progress'
+            ? 'O registro técnico anterior ainda está em processamento no servidor. Aguarde instantes e clique em "Verificar registro pendente".'
+            : 'Nenhum recibo confirmado até o momento — a tentativa anterior pode estar atrasada. Verifique novamente ou cancele definitivamente no servidor.',
+      })
+      setActiveSection('estoque')
+    }
+
+    void reconcileTechnicalOnceOnLoad()
+    return () => {
+      active = false
+    }
+  }, [authSignOut, authenticatedCompanyId, authenticatedUserId, inventoryService])
+
   const handleOpenNewAcquisition = useCallback(() => {
     setRecoveredDetail(null)
     setReturnToInventoryItemId(null)
@@ -484,8 +628,10 @@ export function App({
   const handleSignOut = useCallback(async () => {
     handledReloadKeyRef.current = null
     handledPriceReloadKeyRef.current = null
+    handledTechnicalReloadKeyRef.current = null
     clearAllPendingCommandMarkers()
     clearAllPendingPriceChangeMarkers()
+    clearAllPendingTechnicalEventMarkers()
     setRecoveredDetail(null)
     setReturnToInventoryItemId(null)
     setReloadReconcileFeedback(null)
@@ -726,15 +872,16 @@ export function App({
                     id="titulo-operacao-disponivel"
                     className="text-base font-semibold text-[var(--hm-text)]"
                   >
-                    Operações disponíveis nesta etapa (EST-01 e EST-02)
+                    Operações disponíveis nesta etapa (EST-01 a EST-03)
                   </h2>
                   <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--hm-text-secondary)]">
                     Os módulos de <strong>Aquisições</strong> e <strong>Estoque</strong> já operam
                     sobre o banco autorizado com cadastro de lotes, alocação inicial de custo em
                     centavos, busca e filtros combinados, totais físico/disponível separados, origem
-                    navegável e histórico auditável de preço anunciado. Inspeção/manutenção (EST-03),
-                    pagamentos (FIN-01), alertas (ALT-01) e vendas/trocas (NEG) chegam nas próximas
-                    etapas.
+                    navegável, histórico auditável de preço anunciado e registro de inspeções,
+                    avarias, testes, manutenção e custos diretos pré-venda (D-05). Fotos privadas
+                    (EST-04), pagamentos (FIN-01), alertas (ALT-01) e vendas/trocas (NEG) chegam nas
+                    próximas etapas.
                   </p>
                 </section>
               </div>

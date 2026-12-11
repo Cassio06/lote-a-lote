@@ -22,6 +22,27 @@ import {
   splitEventsIntoCycles,
   validateListedPriceInput,
 } from '../../domain/inventory'
+import {
+  DEFECT_CATEGORY_LABELS,
+  DEFECT_RESOLUTION_LABELS,
+  DEFECT_SEVERITY_LABELS,
+  INSPECTION_RESULT_LABELS,
+  PHYSICAL_OPENING_LABELS,
+  PRE_SALE_COST_ORIGIN_LABELS,
+  TECHNICAL_RECORD_KIND_LABELS,
+  TESTED_STATUS_LABELS,
+  describeDirectCosts,
+  describeTotalUnitCost,
+  extractTrackedDefects,
+  getTechnicalEventKind,
+  isEligibleForTechnicalWorkflow,
+  readEventConditionChange,
+  readEventDirectCostCents,
+  type InspectionResult,
+  type PhysicalOpeningState,
+  type TechnicalRecordKind,
+  type TestedStatus,
+} from '../../domain/technicalEvents'
 import type { MoneyCents } from '../../domain/contracts'
 import {
   clearAllPendingPriceChangeMarkers,
@@ -30,6 +51,12 @@ import {
   savePendingPriceChangeMarker,
   type PendingPriceChangeMarker,
 } from '../../inventory/pendingPriceChangeStorage'
+import {
+  clearAllPendingTechnicalEventMarkers,
+  clearPendingTechnicalEventMarker,
+  loadPendingTechnicalEventMarker,
+  type PendingTechnicalEventMarker,
+} from '../../inventory/pendingTechnicalEventStorage'
 import {
   isUncertainInventoryOutcome,
   type ChangeListedPriceInput,
@@ -43,8 +70,10 @@ import {
   LayersIcon,
   RefreshIcon,
   TagIcon,
+  WrenchIcon,
 } from '../Icons'
 import { InventoryStatusBadge } from './InventoryStatusBadge'
+import { TechnicalRecordPanel } from './TechnicalRecordPanel'
 
 interface InventoryItemDetailViewProps {
   readonly userId: string
@@ -89,12 +118,25 @@ export function InventoryItemDetailView({
   onPendingMarkerChanged,
 }: InventoryItemDetailViewProps) {
   const [state, setState] = useState<DetailState>({ status: 'loading' })
+  const [reloading, setReloading] = useState(false)
   const [reloadToken, setReloadToken] = useState(0)
   const [banner, setBanner] = useState<string | null>(initialBanner)
 
   const [pendingMarker, setPendingMarker] = useState<PendingPriceChangeMarker | null>(() =>
     loadPendingPriceChangeMarker(userId, companyId),
   )
+  const [pendingTechnicalMarker, setPendingTechnicalMarker] =
+    useState<PendingTechnicalEventMarker | null>(() =>
+      loadPendingTechnicalEventMarker(userId, companyId),
+    )
+  const [techPanelState, setTechPanelState] = useState<{
+    readonly open: boolean
+    readonly kind: TechnicalRecordKind
+    readonly relatedDefectId: string | null
+  }>({ open: false, kind: 'inspection', relatedDefectId: null })
+  const [techReconciling, setTechReconciling] = useState(false)
+  const [techAbandoning, setTechAbandoning] = useState(false)
+  const [techReconcileError, setTechReconcileError] = useState<string | null>(null)
 
   const [editorOpen, setEditorOpen] = useState(false)
   const [priceInput, setPriceInput] = useState('')
@@ -115,11 +157,12 @@ export function InventoryItemDetailView({
 
   const syncPendingMarker = useCallback(() => {
     setPendingMarker(loadPendingPriceChangeMarker(userId, companyId))
+    setPendingTechnicalMarker(loadPendingTechnicalEventMarker(userId, companyId))
     onPendingMarkerChanged?.()
   }, [companyId, onPendingMarkerChanged, userId])
 
   const triggerReload = useCallback(() => {
-    setState({ status: 'loading' })
+    setReloading(true)
     setVersionConflict(null)
     setReloadToken((prev) => prev + 1)
   }, [])
@@ -132,9 +175,11 @@ export function InventoryItemDetailView({
       if (!active) {
         return
       }
+      setReloading(false)
       if (!result.ok) {
         if (result.code === 'session_expired') {
           clearAllPendingPriceChangeMarkers()
+          clearAllPendingTechnicalEventMarkers()
           onSessionExpired()
           return
         }
@@ -159,6 +204,11 @@ export function InventoryItemDetailView({
     () => (detail ? splitEventsIntoCycles(detail.events) : []),
     [detail],
   )
+  const defects = useMemo(
+    () => (detail ? extractTrackedDefects(detail.events) : []),
+    [detail],
+  )
+  const costEntries = detail?.costEntries ?? []
 
   const hasExternalPendingLock = pendingMarker !== null && lockedSubmission === null
   const isEditingLocked =
@@ -410,6 +460,81 @@ export function InventoryItemDetailView({
     )
   }
 
+  async function handleVerifyExternalTechnicalMarker() {
+    if (!pendingTechnicalMarker || !service.checkTechnicalEvent) return
+    setTechReconciling(true)
+    setTechReconcileError(null)
+    const res = await service.checkTechnicalEvent(companyId, pendingTechnicalMarker.idempotencyKey)
+    setTechReconciling(false)
+    if (!res.ok) {
+      if (res.code === 'session_expired') {
+        clearAllPendingPriceChangeMarkers()
+        clearAllPendingTechnicalEventMarkers()
+        syncPendingMarker()
+        onSessionExpired()
+        return
+      }
+      setTechReconcileError(res.message)
+      return
+    }
+    if (res.data.status === 'completed') {
+      clearPendingTechnicalEventMarker(userId, companyId)
+      syncPendingMarker()
+      setBanner(
+        `${TECHNICAL_RECORD_KIND_LABELS[res.data.result.recordKind]} anterior recuperado com segurança (sem duplicação).`,
+      )
+      onItemUpdated?.()
+      triggerReload()
+      return
+    }
+    if (res.data.status === 'abandoned') {
+      clearPendingTechnicalEventMarker(userId, companyId)
+      syncPendingMarker()
+      setBanner(
+        'A tentativa anterior de registro técnico já estava cancelada definitivamente no servidor.',
+      )
+      return
+    }
+    setTechReconcileError(
+      res.data.status === 'in_progress'
+        ? 'O registro técnico anterior ainda está em processamento no servidor. Aguarde instantes e verifique novamente.'
+        : 'Nenhum recibo confirmado até o momento. Verifique novamente ou cancele definitivamente no servidor.',
+    )
+  }
+
+  async function handleAbandonExternalTechnicalMarker() {
+    if (!pendingTechnicalMarker || !service.abandonTechnicalEvent) return
+    setTechAbandoning(true)
+    setTechReconcileError(null)
+    const res = await service.abandonTechnicalEvent(
+      companyId,
+      pendingTechnicalMarker.idempotencyKey,
+    )
+    setTechAbandoning(false)
+    if (!res.ok) {
+      if (res.code === 'session_expired') {
+        clearAllPendingPriceChangeMarkers()
+        clearAllPendingTechnicalEventMarkers()
+        syncPendingMarker()
+        onSessionExpired()
+        return
+      }
+      setTechReconcileError(res.message)
+      return
+    }
+    clearPendingTechnicalEventMarker(userId, companyId)
+    syncPendingMarker()
+    if (res.data.outcome === 'completed') {
+      setBanner(
+        'O registro técnico anterior concluiu no servidor antes do cancelamento — recuperado sem duplicação.',
+      )
+      onItemUpdated?.()
+      triggerReload()
+      return
+    }
+    setBanner('Tentativa anterior de registro técnico cancelada definitivamente no servidor.')
+  }
+
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -425,11 +550,11 @@ export function InventoryItemDetailView({
         <button
           type="button"
           onClick={triggerReload}
-          disabled={state.status === 'loading'}
+          disabled={state.status === 'loading' || reloading}
           className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
         >
           <RefreshIcon className="h-4 w-4 shrink-0" />
-          <span>Recarregar</span>
+          <span>{reloading ? 'Recarregando...' : 'Recarregar'}</span>
         </button>
       </div>
 
@@ -487,6 +612,56 @@ export function InventoryItemDetailView({
         </section>
       ) : null}
 
+      {pendingTechnicalMarker && !techPanelState.open ? (
+        <section
+          role="alert"
+          aria-labelledby="titulo-reconciliacao-tecnico-detalhe"
+          className="hm-badge-attention flex flex-col gap-3 rounded-2xl p-4 sm:p-5"
+        >
+          <div className="flex items-start gap-2.5 text-sm leading-relaxed">
+            <AlertTriangleIcon className="mt-0.5 h-5 w-5 shrink-0" />
+            <div>
+              <h2 id="titulo-reconciliacao-tecnico-detalhe" className="font-bold">
+                Registro de inspeção/manutenção anterior com resultado incerto
+              </h2>
+              <p className="mt-1 text-xs sm:text-sm">
+                Uma confirmação anterior perdeu a resposta do servidor nesta sessão. Verifique no
+                servidor ou cancele definitivamente a chave anterior antes de enviar um novo
+                registro técnico.
+              </p>
+              {techReconcileError ? (
+                <p className="mt-1.5 text-xs font-semibold">{techReconcileError}</p>
+              ) : null}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              disabled={techReconciling || techAbandoning}
+              onClick={() => void handleVerifyExternalTechnicalMarker()}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshIcon className="h-4 w-4 shrink-0" />
+              <span>
+                {techReconciling ? 'Verificando no servidor...' : 'Verificar registro pendente'}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={techReconciling || techAbandoning}
+              onClick={() => void handleAbandonExternalTechnicalMarker()}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+            >
+              <span>
+                {techAbandoning
+                  ? 'Cancelando no servidor...'
+                  : 'Cancelar tentativa anterior no servidor'}
+              </span>
+            </button>
+          </div>
+        </section>
+      ) : null}
+
       {state.status === 'loading' ? (
         <section
           role="status"
@@ -538,9 +713,22 @@ export function InventoryItemDetailView({
             const { row, origin, businessDate, timezone } = detail
             const { item } = row
             const costDesc = describeCost(row.costState, item.allocated_cost_cents)
+            const directCostDesc = describeDirectCosts(
+              row.directCostCents ?? null,
+              row.directCostEntryCount ?? costEntries.length,
+            )
+            const totalCostDesc = describeTotalUnitCost(
+              row.costState,
+              item.allocated_cost_cents,
+              row.directCostCents ?? null,
+              row.totalCostCents !== undefined ? row.totalCostCents : item.allocated_cost_cents,
+            )
             const priceDesc = describeListedPrice(item.listed_price_cents)
             const ageDesc = describeAge(row.ageDays, row.ageState)
             const exited = isExitedStatus(item.operational_status)
+            const canRecordTechnical =
+              isEligibleForTechnicalWorkflow(item.operational_status) &&
+              Boolean(service.recordTechnicalEvent)
 
             return (
               <>
@@ -579,24 +767,44 @@ export function InventoryItemDetailView({
                       </p>
                     </div>
 
-                    {!exited && !editorOpen ? (
-                      <button
-                        type="button"
-                        disabled={hasExternalPendingLock}
-                        onClick={openPriceEditor}
-                        className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-                      >
-                        <TagIcon className="h-4 w-4 shrink-0" />
-                        <span>
-                          {item.listed_price_cents === null
-                            ? 'Definir preço anunciado'
-                            : 'Alterar preço anunciado'}
-                        </span>
-                      </button>
-                    ) : null}
+                    <div className="flex flex-wrap gap-2">
+                      {canRecordTechnical && !techPanelState.open ? (
+                        <button
+                          type="button"
+                          disabled={pendingTechnicalMarker !== null}
+                          onClick={() =>
+                            setTechPanelState({
+                              open: true,
+                              kind: 'inspection',
+                              relatedDefectId: null,
+                            })
+                          }
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                        >
+                          <WrenchIcon className="h-4 w-4 shrink-0" />
+                          <span>Inspeção / manutenção</span>
+                        </button>
+                      ) : null}
+
+                      {!exited && !editorOpen ? (
+                        <button
+                          type="button"
+                          disabled={hasExternalPendingLock}
+                          onClick={openPriceEditor}
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                        >
+                          <TagIcon className="h-4 w-4 shrink-0" />
+                          <span>
+                            {item.listed_price_cents === null
+                              ? 'Definir preço anunciado'
+                              : 'Alterar preço anunciado'}
+                          </span>
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
 
-                  <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     <div className="hm-surface-subtle rounded-xl p-3.5">
                       <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
                         Preço anunciado atual
@@ -618,7 +826,7 @@ export function InventoryItemDetailView({
 
                     <div className="hm-surface-subtle rounded-xl p-3.5">
                       <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                        Custo atribuído
+                        Custo atribuído (compra)
                       </dt>
                       <dd
                         className={[
@@ -632,6 +840,37 @@ export function InventoryItemDetailView({
                       </dd>
                       <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
                         {costDesc.note}
+                      </p>
+                    </div>
+
+                    <div className="hm-surface-subtle rounded-xl p-3.5">
+                      <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                        Custos diretos pré-venda
+                      </dt>
+                      <dd className="mt-1 text-lg font-bold text-[var(--hm-text)] tabular-nums">
+                        {directCostDesc.value}
+                      </dd>
+                      <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                        {directCostDesc.note}
+                      </p>
+                    </div>
+
+                    <div className="hm-surface-subtle rounded-xl p-3.5">
+                      <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                        Custo total da unidade
+                      </dt>
+                      <dd
+                        className={[
+                          'mt-1 text-lg font-bold tabular-nums',
+                          totalCostDesc.tone === 'attention'
+                            ? 'text-[var(--hm-attention)]'
+                            : 'text-[var(--hm-text)]',
+                        ].join(' ')}
+                      >
+                        {totalCostDesc.value}
+                      </dd>
+                      <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                        {totalCostDesc.note}
                       </p>
                     </div>
 
@@ -760,11 +999,38 @@ export function InventoryItemDetailView({
                   ) : null}
 
                   <p className="text-xs leading-relaxed text-[var(--hm-text-muted)]">
-                    Escopo da EST-02: inspeção e manutenção (EST-03), reservas, vendas, trocas,
-                    devoluções e descarte (NEG) e faixas de alerta de giro (D-08 / ALT-01) pertencem
-                    às tarefas próprias.
+                    Escopo atual (EST-01 a EST-03): fotos privadas (EST-04), caixa e pagamentos
+                    (FIN-01), reservas, vendas, trocas, devoluções e descarte (NEG) e faixas de
+                    alerta de giro (D-08 / ALT-01) pertencem às tarefas próprias.
                   </p>
                 </section>
+
+                {/* Painel de inspeção, avarias, testes e manutenção (EST-03) */}
+                {techPanelState.open ? (
+                  <TechnicalRecordPanel
+                    key={`${techPanelState.kind}:${techPanelState.relatedDefectId ?? 'none'}`}
+                    userId={userId}
+                    companyId={companyId}
+                    detail={detail}
+                    service={service}
+                    defects={defects}
+                    initialKind={techPanelState.kind}
+                    initialRelatedDefectId={techPanelState.relatedDefectId}
+                    externalLocked={pendingTechnicalMarker !== null}
+                    onClose={() =>
+                      setTechPanelState({ open: false, kind: 'inspection', relatedDefectId: null })
+                    }
+                    onRecorded={(successBanner) => {
+                      setTechPanelState({ open: false, kind: 'inspection', relatedDefectId: null })
+                      setBanner(successBanner)
+                      onItemUpdated?.()
+                      triggerReload()
+                    }}
+                    onRequestReload={triggerReload}
+                    onSessionExpired={onSessionExpired}
+                    onPendingMarkerChanged={syncPendingMarker}
+                  />
+                ) : null}
 
                 {/* Painel de alteração auditável de preço anunciado */}
                 {editorOpen && (!exited || lockedSubmission !== null) ? (
@@ -1044,6 +1310,195 @@ export function InventoryItemDetailView({
                   </section>
                 ) : null}
 
+                {/* Avarias registradas e atualizações vinculadas (EST-03) */}
+                <section
+                  aria-labelledby="titulo-avarias-unidade"
+                  className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2
+                        id="titulo-avarias-unidade"
+                        className="text-base font-bold text-[var(--hm-text)] sm:text-lg"
+                      >
+                        Avarias registradas
+                      </h2>
+                      <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                        Resoluções e reclassificações geram novos eventos ligados ao registro
+                        original, preservando a linha do tempo.
+                      </p>
+                    </div>
+                    {canRecordTechnical ? (
+                      <button
+                        type="button"
+                        disabled={pendingTechnicalMarker !== null}
+                        onClick={() =>
+                          setTechPanelState({
+                            open: true,
+                            kind: 'defect_reported',
+                            relatedDefectId: null,
+                          })
+                        }
+                        className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-50 cursor-pointer"
+                      >
+                        Registrar avaria
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {defects.length === 0 ? (
+                    <p className="hm-surface-subtle rounded-xl p-4 text-sm text-[var(--hm-text-secondary)]">
+                      Nenhuma avaria registrada para esta unidade.
+                    </p>
+                  ) : (
+                    <ol className="flex flex-col gap-3" aria-label="Avarias registradas">
+                      {defects.map((def) => (
+                        <li
+                          key={def.eventId}
+                          className="hm-surface-subtle flex flex-col gap-2.5 rounded-xl p-3.5"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={[
+                                  'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold',
+                                  def.status === 'resolved'
+                                    ? 'hm-badge-gain'
+                                    : def.status === 'reclassified'
+                                      ? 'hm-badge-action'
+                                      : 'hm-badge-attention',
+                                ].join(' ')}
+                              >
+                                {def.status === 'open'
+                                  ? 'Aberta'
+                                  : DEFECT_RESOLUTION_LABELS[def.status]}
+                              </span>
+                              <span className="text-xs font-semibold text-[var(--hm-text)]">
+                                {DEFECT_CATEGORY_LABELS[def.currentCategory]} · Gravidade{' '}
+                                {DEFECT_SEVERITY_LABELS[def.currentSeverity]}
+                              </span>
+                            </div>
+
+                            {canRecordTechnical ? (
+                              <button
+                                type="button"
+                                disabled={pendingTechnicalMarker !== null}
+                                onClick={() =>
+                                  setTechPanelState({
+                                    open: true,
+                                    kind: 'defect_update',
+                                    relatedDefectId: def.eventId,
+                                  })
+                                }
+                                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-50 cursor-pointer"
+                              >
+                                Resolver / reclassificar
+                              </button>
+                            ) : null}
+                          </div>
+
+                          <p className="break-words text-sm font-semibold text-[var(--hm-text)]">
+                            {def.description}
+                          </p>
+                          {def.pricingImpact ? (
+                            <p className="text-xs text-[var(--hm-text-secondary)]">
+                              Efeito na precificação: {def.pricingImpact}
+                            </p>
+                          ) : null}
+                          <p className="text-xs text-[var(--hm-text-secondary)]">
+                            Registrada por{' '}
+                            <strong className="text-[var(--hm-text)]">
+                              {describeActor(def.actorUserId, def.actorSource, userId)}
+                            </strong>{' '}
+                            em {formatIsoDatePtBr(def.businessDate)} (
+                            {formatTimestampPtBr(def.recordedAt)})
+                          </p>
+
+                          {def.updates.length > 0 ? (
+                            <ul
+                              className="mt-1 flex flex-col gap-1.5 border-l-2 border-[var(--hm-border-strong)] pl-3"
+                              aria-label="Atualizações da avaria"
+                            >
+                              {def.updates.map((upd) => (
+                                <li key={upd.eventId} className="text-xs text-[var(--hm-text-secondary)]">
+                                  <strong className="text-[var(--hm-text)]">
+                                    {DEFECT_RESOLUTION_LABELS[upd.action]}
+                                  </strong>
+                                  {upd.action === 'reclassified' && upd.category && upd.severity
+                                    ? ` (${DEFECT_CATEGORY_LABELS[upd.category]} · ${DEFECT_SEVERITY_LABELS[upd.severity]})`
+                                    : ''}
+                                  : {upd.note} —{' '}
+                                  {describeActor(upd.actorUserId, upd.actorSource, userId)} em{' '}
+                                  {formatIsoDatePtBr(upd.businessDate)}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </section>
+
+                {/* Custos diretos pré-venda (D-05) */}
+                <section
+                  aria-labelledby="titulo-custos-diretos"
+                  className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
+                >
+                  <div>
+                    <h2
+                      id="titulo-custos-diretos"
+                      className="text-base font-bold text-[var(--hm-text)] sm:text-lg"
+                    >
+                      Custos diretos pré-venda (D-05)
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                      Lançamentos imutáveis vinculados uma única vez ao evento de teste ou reparo
+                      pré-venda. Sem lançamento de caixa, frete ou rateio compartilhado.
+                    </p>
+                  </div>
+
+                  {costEntries.length === 0 ? (
+                    <p className="hm-surface-subtle rounded-xl p-4 text-sm text-[var(--hm-text-secondary)]">
+                      Nenhum custo direto pré-venda registrado para esta unidade.
+                    </p>
+                  ) : (
+                    <ol className="flex flex-col gap-2.5" aria-label="Custos diretos pré-venda">
+                      {costEntries.map((entry) => (
+                        <li
+                          key={entry.id}
+                          className="hm-surface-subtle flex flex-col gap-1.5 rounded-xl p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="hm-badge-action inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold">
+                                {PRE_SALE_COST_ORIGIN_LABELS[entry.cost_origin]}
+                              </span>
+                              <span className="text-sm font-bold text-[var(--hm-text)] tabular-nums">
+                                {formatBrlCents(entry.amount_cents)}
+                                {entry.amount_cents === 0 ? ' (zero declarado)' : ''}
+                              </span>
+                            </div>
+                            <p className="mt-1 break-words text-sm text-[var(--hm-text)]">
+                              {entry.description}
+                            </p>
+                            <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                              Autor:{' '}
+                              <strong className="text-[var(--hm-text)]">
+                                {describeActor(entry.actor_user_id, entry.actor_source, userId)}
+                              </strong>{' '}
+                              · Data de negócio: {formatIsoDatePtBr(entry.business_date)}
+                            </p>
+                          </div>
+                          <p className="shrink-0 text-xs text-[var(--hm-text-muted)] tabular-nums">
+                            {formatTimestampPtBr(entry.recorded_at)}
+                          </p>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </section>
+
                 {/* Histórico de preço anunciado */}
                 <section
                   aria-labelledby="titulo-historico-preco"
@@ -1143,6 +1598,29 @@ export function InventoryItemDetailView({
                           <ol className="flex flex-col gap-2" aria-label={`Eventos do ciclo ${cycle.number}`}>
                             {cycle.events.map((evt) => {
                               const isPriceEvt = isListedPriceChangeEvent(evt)
+                              const techKind = getTechnicalEventKind(evt)
+                              const condChange = readEventConditionChange(evt)
+                              const evtDirectCost = readEventDirectCostCents(evt)
+                              const opening =
+                                typeof evt.details?.physical_opening === 'string' &&
+                                evt.details.physical_opening in PHYSICAL_OPENING_LABELS
+                                  ? (evt.details.physical_opening as PhysicalOpeningState)
+                                  : null
+                              const tested =
+                                typeof evt.details?.tested_status === 'string' &&
+                                evt.details.tested_status in TESTED_STATUS_LABELS
+                                  ? (evt.details.tested_status as TestedStatus)
+                                  : null
+                              const inspResult =
+                                typeof evt.details?.inspection_result === 'string' &&
+                                evt.details.inspection_result in INSPECTION_RESULT_LABELS
+                                  ? (evt.details.inspection_result as InspectionResult)
+                                  : null
+                              const testBlock =
+                                evt.details?.test && typeof evt.details.test === 'object'
+                                  ? (evt.details.test as Record<string, unknown>)
+                                  : null
+
                               return (
                                 <li
                                   key={evt.id}
@@ -1153,13 +1631,21 @@ export function InventoryItemDetailView({
                                       <span className="hm-badge-action inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold">
                                         {isPriceEvt
                                           ? 'Alteração de preço anunciado'
-                                          : EVENT_TYPE_LABELS[evt.event_type]}
+                                          : techKind
+                                            ? TECHNICAL_RECORD_KIND_LABELS[techKind]
+                                            : EVENT_TYPE_LABELS[evt.event_type]}
                                       </span>
                                       {evt.new_status ? (
                                         <span className="text-xs text-[var(--hm-text-secondary)]">
                                           {evt.previous_status && evt.previous_status !== evt.new_status
                                             ? `${OPERATIONAL_STATUS_LABELS[evt.previous_status]} → ${OPERATIONAL_STATUS_LABELS[evt.new_status]}`
                                             : OPERATIONAL_STATUS_LABELS[evt.new_status]}
+                                        </span>
+                                      ) : null}
+                                      {evtDirectCost !== null ? (
+                                        <span className="hm-badge-gain inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums">
+                                          Custo direto: {formatBrlCents(evtDirectCost)}
+                                          {evtDirectCost === 0 ? ' (zero declarado)' : ''}
                                         </span>
                                       ) : null}
                                     </div>
@@ -1172,6 +1658,50 @@ export function InventoryItemDetailView({
                                   <p className="break-words text-sm font-semibold text-[var(--hm-text)]">
                                     {evt.summary}
                                   </p>
+                                  {condChange ? (
+                                    <p className="text-xs text-[var(--hm-text-secondary)]">
+                                      Condição física: {ITEM_CONDITION_LABELS[condChange.previous]} →{' '}
+                                      {ITEM_CONDITION_LABELS[condChange.next]}
+                                    </p>
+                                  ) : null}
+                                  {tested || inspResult || opening ? (
+                                    <p className="text-xs text-[var(--hm-text-secondary)]">
+                                      {[
+                                        tested ? `Teste: ${TESTED_STATUS_LABELS[tested]}` : null,
+                                        inspResult
+                                          ? `Resultado: ${INSPECTION_RESULT_LABELS[inspResult]}`
+                                          : null,
+                                        opening
+                                          ? `Abertura física: ${PHYSICAL_OPENING_LABELS[opening]}`
+                                          : null,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </p>
+                                  ) : null}
+                                  {testBlock ? (
+                                    <p className="text-xs text-[var(--hm-text-secondary)] tabular-nums">
+                                      {[
+                                        typeof testBlock.name === 'string' && testBlock.name
+                                          ? `Teste ${testBlock.name}`
+                                          : 'Teste registrado',
+                                        typeof testBlock.result === 'string' &&
+                                        testBlock.result in INSPECTION_RESULT_LABELS
+                                          ? INSPECTION_RESULT_LABELS[
+                                              testBlock.result as InspectionResult
+                                            ]
+                                          : null,
+                                        typeof testBlock.duration_minutes === 'number'
+                                          ? `${testBlock.duration_minutes} min`
+                                          : null,
+                                        typeof testBlock.temperature_celsius === 'number'
+                                          ? `${testBlock.temperature_celsius} °C`
+                                          : null,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · ')}
+                                    </p>
+                                  ) : null}
                                   <p className="text-xs text-[var(--hm-text-secondary)]">
                                     Autor: {describeActor(evt.actor_user_id, evt.actor_source, userId)}
                                   </p>

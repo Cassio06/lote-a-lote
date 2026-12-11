@@ -13,6 +13,7 @@ import {
   clearAllPendingPriceChangeMarkers,
   savePendingPriceChangeMarker,
 } from './inventory/pendingPriceChangeStorage'
+import { clearAllPendingTechnicalEventMarkers } from './inventory/pendingTechnicalEventStorage'
 import type { InventoryService } from './inventory/types'
 import type {
   ActionResult,
@@ -172,6 +173,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     window.sessionStorage.clear()
     clearAllPendingCommandMarkers()
     clearAllPendingPriceChangeMarkers()
+    clearAllPendingTechnicalEventMarkers()
     window.history.replaceState(null, '', '/')
     document.documentElement.removeAttribute('data-theme')
     document.documentElement.classList.remove('dark')

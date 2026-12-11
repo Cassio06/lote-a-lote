@@ -2,11 +2,17 @@ import type {
   AcquisitionRecord,
   AcquisitionType,
   InventoryItemEventRecord,
+  InventoryItemEventType,
   InventoryItemRecord,
   ItemCondition,
   ItemOperationalStatus,
   MoneyCents,
 } from '../domain/contracts'
+import type {
+  ItemCostEntryRecord,
+  TechnicalRecordKind,
+  TechnicalTargetStatus,
+} from '../domain/technicalEvents'
 
 /**
  * Contratos da consulta de estoque e do comando de alteração do preço anunciado (EST-02).
@@ -72,6 +78,9 @@ export interface InventoryListItem {
   readonly item: InventoryItemRecord
   readonly origin: InventoryOriginSummary | null
   readonly costState: CostState
+  readonly directCostCents?: MoneyCents | null
+  readonly directCostEntryCount?: number
+  readonly totalCostCents?: MoneyCents | null
   readonly isPhysical: boolean
   readonly isAvailable: boolean
   readonly ageState: AgeState
@@ -110,6 +119,7 @@ export interface InventoryItemDetail {
   readonly row: InventoryListItem
   readonly origin: AcquisitionRecord | null
   readonly events: readonly InventoryItemEventRecord[]
+  readonly costEntries?: readonly ItemCostEntryRecord[]
   readonly businessDate: string
   readonly timezone: string
 }
@@ -172,6 +182,55 @@ export type PriceChangeAbandonment =
   | { readonly outcome: 'abandoned' }
   | { readonly outcome: 'completed'; readonly result: ChangeListedPriceResult }
 
+export interface RecordTechnicalEventInput {
+  readonly companyId: string
+  readonly idempotencyKey: string
+  readonly itemId: string
+  readonly expectedVersion: number
+  readonly recordKind: TechnicalRecordKind
+  readonly businessDate: string
+  readonly summary: string
+  readonly targetStatus?: TechnicalTargetStatus | null
+  readonly newCondition?: ItemCondition | null
+  readonly relatedEventId?: string | null
+  readonly directCostCents?: MoneyCents | null
+  readonly costDescription?: string | null
+  readonly details?: Record<string, unknown>
+}
+
+export interface RecordTechnicalEventResult {
+  readonly replayed: boolean
+  readonly executionId: string
+  readonly itemId: string
+  readonly sku: string
+  readonly recordKind: TechnicalRecordKind
+  readonly eventType: InventoryItemEventType
+  readonly eventId: string
+  readonly costEntryId: string | null
+  readonly directCostCents: MoneyCents | null
+  readonly allocatedCostCents: MoneyCents | null
+  readonly directCostTotalCents: MoneyCents | null
+  readonly totalCostCents: MoneyCents | null
+  readonly previousStatus: ItemOperationalStatus
+  readonly newStatus: ItemOperationalStatus
+  readonly previousCondition: ItemCondition
+  readonly newCondition: ItemCondition
+  readonly previousVersion: number
+  readonly version: number
+  readonly businessDate: string
+  readonly recordedAt: string
+}
+
+export type TechnicalEventReconciliation =
+  | { readonly status: 'in_progress' }
+  | { readonly status: 'not_found' }
+  | { readonly status: 'abandoned' }
+  | { readonly status: 'completed'; readonly result: RecordTechnicalEventResult }
+
+export type TechnicalEventAbandonment =
+  | { readonly outcome: 'abandoned' }
+  | { readonly outcome: 'completed'; readonly result: RecordTechnicalEventResult }
+
 export interface InventoryService {
   queryInventory(companyId: string, query: InventoryQuery): Promise<InventoryResult<InventoryPage>>
   listOriginOptions(companyId: string): Promise<InventoryResult<readonly InventoryOriginOption[]>>
@@ -185,4 +244,15 @@ export interface InventoryService {
     companyId: string,
     idempotencyKey: string,
   ): Promise<InventoryResult<PriceChangeAbandonment>>
+  recordTechnicalEvent?(
+    input: RecordTechnicalEventInput,
+  ): Promise<InventoryResult<RecordTechnicalEventResult>>
+  checkTechnicalEvent?(
+    companyId: string,
+    idempotencyKey: string,
+  ): Promise<InventoryResult<TechnicalEventReconciliation>>
+  abandonTechnicalEvent?(
+    companyId: string,
+    idempotencyKey: string,
+  ): Promise<InventoryResult<TechnicalEventAbandonment>>
 }

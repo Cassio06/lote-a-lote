@@ -8,6 +8,11 @@ import {
   clearAllPendingPriceChangeMarkers,
   loadPendingPriceChangeMarker,
 } from '../../inventory/pendingPriceChangeStorage'
+import {
+  clearAllPendingTechnicalEventMarkers,
+  loadPendingTechnicalEventMarker,
+} from '../../inventory/pendingTechnicalEventStorage'
+import type { ItemCostEntryRecord } from '../../domain/technicalEvents'
 import type {
   InventoryItemDetail,
   InventoryListItem,
@@ -151,6 +156,7 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
   beforeEach(() => {
     window.sessionStorage.clear()
     clearAllPendingPriceChangeMarkers()
+    clearAllPendingTechnicalEventMarkers()
   })
 
   it('exibe totais físico e disponível separados, aplica busca/filtros e preserva filtros ao abrir e voltar do detalhe', async () => {
@@ -253,7 +259,7 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
     expect(screen.getByText(/Conta no estoque físico e fica fora do estoque disponível/i)).toBeInTheDocument()
     expect(screen.getByText('Pendente')).toBeInTheDocument()
     expect(screen.getByText('Sem preço')).toBeInTheDocument()
-    expect(screen.getByText('Indisponível')).toBeInTheDocument()
+    expect(screen.getAllByText('Indisponível').length).toBeGreaterThanOrEqual(1)
 
     await user.click(screen.getByRole('button', { name: /Abrir aquisição de origem/i }))
     expect(onOpenAcquisition).toHaveBeenCalledWith('acq-1')
@@ -684,5 +690,242 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
     await user.click(screen.getByRole('button', { name: /^Limpar filtros$/i }))
     expect(await screen.findAllByText('GPU-0001')).not.toHaveLength(0)
     expect(screen.queryByText(/Erro ao consultar o estoque/i)).not.toBeInTheDocument()
+  })
+
+  it('EST-03 (CA-04): registra limpeza com custo direto de R$ 50 sobre base de R$ 600, preserva custo atribuído e exibe total R$ 650', async () => {
+    const user = userEvent.setup()
+    let currentVersion = 1
+    let currentStatus: 'pending_inspection' | 'available' = 'pending_inspection'
+    let directCost: ReturnType<typeof parseMoneyCents> | null = null
+    let totalCost = parseMoneyCents(60000)
+    const events: InventoryItemEventRecord[] = []
+    const costEntries: ItemCostEntryRecord[] = []
+
+    const recordTechnicalSpy = vi.fn(async (input) => {
+      currentVersion += 1
+      currentStatus = (input.targetStatus ?? currentStatus) as 'pending_inspection' | 'available'
+      if (input.directCostCents !== null && input.directCostCents !== undefined) {
+        directCost = parseMoneyCents((directCost ?? 0) + input.directCostCents)
+        totalCost = parseMoneyCents(60000 + directCost)
+        costEntries.unshift({
+          id: 'ce-1',
+          company_id: 'comp-1',
+          item_id: 'item-1',
+          source_event_id: 'evt-tech-1',
+          cost_origin: 'pre_sale_maintenance',
+          currency_code: 'BRL',
+          amount_cents: input.directCostCents,
+          business_date: input.businessDate,
+          description: input.costDescription ?? input.summary,
+          actor_user_id: 'user-1',
+          actor_source: 'user',
+          command_execution_id: 'cmd-tech-1',
+          recorded_at: '2026-12-11T12:00:00Z',
+        })
+      }
+      events.unshift({
+        id: 'evt-tech-1',
+        company_id: 'comp-1',
+        item_id: 'item-1',
+        acquisition_id: 'acq-1',
+        event_type: 'maintenance_completed',
+        previous_status: 'pending_inspection',
+        new_status: currentStatus,
+        business_date: input.businessDate,
+        recorded_at: '2026-12-11T12:00:00Z',
+        actor_user_id: 'user-1',
+        actor_source: 'user',
+        command_execution_id: 'cmd-tech-1',
+        summary: input.summary,
+        details: {
+          ...(input.details ?? {}),
+          kind: input.recordKind,
+          direct_cost_cents: input.directCostCents ?? null,
+          cost_entry_id: 'ce-1',
+        },
+      })
+      return {
+        ok: true as const,
+        data: {
+          replayed: false,
+          executionId: 'cmd-tech-1',
+          itemId: 'item-1',
+          sku: 'GPU-0001',
+          recordKind: input.recordKind,
+          eventType: 'maintenance_completed' as const,
+          eventId: 'evt-tech-1',
+          costEntryId: 'ce-1',
+          directCostCents: input.directCostCents ?? null,
+          allocatedCostCents: parseMoneyCents(60000),
+          directCostTotalCents: directCost,
+          totalCostCents: totalCost,
+          previousStatus: 'pending_inspection' as const,
+          newStatus: currentStatus,
+          previousCondition: 'used' as const,
+          newCondition: 'used' as const,
+          previousVersion: 1,
+          version: currentVersion,
+          businessDate: input.businessDate,
+          recordedAt: '2026-12-11T12:00:00Z',
+        },
+      }
+    })
+
+    const service: InventoryService = {
+      queryInventory: vi.fn(async () => ({
+        ok: true as const,
+        data: makePage([
+          makeListItem(
+            {
+              allocated_cost_cents: parseMoneyCents(60000),
+              operational_status: currentStatus,
+              condition: 'used',
+              version: currentVersion,
+            },
+            {
+              directCostCents: directCost,
+              directCostEntryCount: costEntries.length,
+              totalCostCents: totalCost,
+              isAvailable: currentStatus === 'available',
+            },
+          ),
+        ]),
+      })),
+      listOriginOptions: vi.fn(async () => ({ ok: true as const, data: [] })),
+      getItemDetail: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          row: makeListItem(
+            {
+              allocated_cost_cents: parseMoneyCents(60000),
+              operational_status: currentStatus,
+              condition: 'used',
+              version: currentVersion,
+            },
+            {
+              directCostCents: directCost,
+              directCostEntryCount: costEntries.length,
+              totalCostCents: totalCost,
+              isAvailable: currentStatus === 'available',
+            },
+          ),
+          origin: ORIGIN_ACQ,
+          events: [...events],
+          costEntries: [...costEntries],
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+        },
+      })),
+      changeListedPrice: vi.fn(),
+      checkPriceChange: vi.fn(),
+      abandonPriceChange: vi.fn(),
+      recordTechnicalEvent: recordTechnicalSpy,
+      checkTechnicalEvent: vi.fn(),
+      abandonTechnicalEvent: vi.fn(),
+    }
+
+    render(<StatefulInventoryHarness service={service} />)
+    const openBtns = await screen.findAllByRole('button', { name: /Ver detalhe de RTX 4070 Dual OC/i })
+    await user.click(openBtns[0]!)
+
+    await user.click(await screen.findByRole('button', { name: /Inspeção \/ manutenção/i }))
+    await user.selectOptions(screen.getByLabelText(/Tipo de registro/i), 'maintenance_complete')
+    await user.type(
+      screen.getByLabelText(/Resumo da ocorrência ou serviço/i),
+      'Abertura física, limpeza e pasta térmica',
+    )
+    await user.selectOptions(screen.getByLabelText(/Abertura física/i), 'yes')
+    await user.type(screen.getByLabelText(/Motivo da abertura/i), 'Troca de pasta térmica')
+    await user.type(screen.getByLabelText(/Valor do teste ou reparo pré-venda/i), '50,00')
+
+    await user.click(screen.getByRole('button', { name: /Revisar registro/i }))
+    expect(screen.getByText(/Total após confirmar: R\$\s*650,00/i)).toBeInTheDocument()
+    expect(recordTechnicalSpy).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: /Confirmar registro/i }))
+    expect(recordTechnicalSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedVersion: 1,
+        recordKind: 'maintenance_complete',
+        targetStatus: 'available',
+        directCostCents: parseMoneyCents(5000),
+      }),
+    )
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/50,00/)
+    expect(screen.getByText(/Compra R\$\s*600,00 \+ diretos R\$\s*50,00/i)).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: /Custos diretos pré-venda/i })).toHaveTextContent(
+      /Abertura física, limpeza e pasta térmica/i,
+    )
+  })
+
+  it('EST-03: protege revisão contra recarga concorrente e grava apenas marcador opaco sob resultado incerto', async () => {
+    const user = userEvent.setup()
+    let serverVersion = 1
+
+    const recordSpy = vi.fn().mockResolvedValueOnce({
+      ok: false as const,
+      code: 'network' as const,
+      message: 'Conexão perdida ao gravar evento técnico.',
+    })
+    const abandonSpy = vi.fn(async () => ({
+      ok: true as const,
+      data: { outcome: 'abandoned' as const },
+    }))
+
+    const service: InventoryService = {
+      queryInventory: vi.fn(async () => ({ ok: true as const, data: makePage([makeListItem()]) })),
+      listOriginOptions: vi.fn(async () => ({ ok: true as const, data: [] })),
+      getItemDetail: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          row: makeListItem({ version: serverVersion }),
+          origin: ORIGIN_ACQ,
+          events: [],
+          costEntries: [],
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+        },
+      })),
+      changeListedPrice: vi.fn(),
+      checkPriceChange: vi.fn(),
+      abandonPriceChange: vi.fn(),
+      recordTechnicalEvent: recordSpy,
+      checkTechnicalEvent: vi.fn(async () => ({
+        ok: true as const,
+        data: { status: 'not_found' as const },
+      })),
+      abandonTechnicalEvent: abandonSpy,
+    }
+
+    render(<StatefulInventoryHarness service={service} />)
+    const openBtns = await screen.findAllByRole('button', { name: /Ver detalhe de RTX 4070 Dual OC/i })
+    await user.click(openBtns[0]!)
+
+    await user.click(await screen.findByRole('button', { name: /Inspeção \/ manutenção/i }))
+    await user.type(screen.getByLabelText(/Resumo da ocorrência ou serviço/i), 'Inspeção inicial GPU')
+    await user.click(screen.getByRole('button', { name: /Revisar registro/i }))
+
+    // Outra sessão altera versão e usuário recarrega: confirmação fica bloqueada até nova revisão
+    serverVersion = 2
+    await user.click(screen.getByRole('button', { name: /^Recarregar$/i }))
+    expect(await screen.findByText(/Revisão desatualizada — nova conferência obrigatória/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Confirmar registro/i })).toBeDisabled()
+
+    // Revisa novamente sobre v2 e sofre erro incerto -> trava e grava marcador opaco sem dados de negócio
+    await user.click(screen.getByRole('button', { name: /Revisar novamente com os dados atuais/i }))
+    await user.click(screen.getByRole('button', { name: /Revisar registro/i }))
+    await user.click(screen.getByRole('button', { name: /Confirmar registro/i }))
+
+    expect(await screen.findByText(/Resultado incerto após perda da resposta/i)).toBeInTheDocument()
+    const marker = loadPendingTechnicalEventMarker('user-1', 'comp-1')
+    expect(marker?.itemId).toBe('item-1')
+    const rawStorage =
+      window.sessionStorage.getItem('hm:est03:pending-technical-event:user-1:comp-1') ?? ''
+    expect(rawStorage).not.toContain('Inspeção inicial GPU')
+
+    await user.click(screen.getByRole('button', { name: /Cancelar tentativa anterior no servidor/i }))
+    expect(abandonSpy).toHaveBeenCalledTimes(1)
+    expect(loadPendingTechnicalEventMarker('user-1', 'comp-1')).toBeNull()
   })
 })

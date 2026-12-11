@@ -5,8 +5,12 @@ import {
   type AcquisitionRecord,
   type AcquisitionType,
   type InventoryItemEventRecord,
+  type InventoryItemEventType,
   type InventoryItemRecord,
+  type ItemCondition,
+  type ItemOperationalStatus,
 } from '../domain/contracts'
+import type { ItemCostEntryRecord, TechnicalRecordKind } from '../domain/technicalEvents'
 import {
   INVENTORY_PAGE_SIZE,
   MAX_INVENTORY_PAGE_SIZE,
@@ -25,11 +29,17 @@ import {
   type InventoryTotals,
   type PriceChangeAbandonment,
   type PriceChangeReconciliation,
+  type RecordTechnicalEventInput,
+  type RecordTechnicalEventResult,
+  type TechnicalEventAbandonment,
+  type TechnicalEventReconciliation,
 } from './types'
 
 const EVENTS_PAGE_SIZE = 500
+const COST_ENTRIES_PAGE_SIZE = 500
 const ORIGIN_OPTIONS_PAGE_SIZE = 500
 const PRICE_CHANGE_COMMAND_TYPE = 'change_inventory_item_listed_price'
+const TECHNICAL_EVENT_COMMAND_TYPE = 'record_inventory_item_technical_event'
 
 interface RawAcquisitionRow extends Omit<AcquisitionRecord, 'contracted_amount_cents'> {
   readonly contracted_amount_cents: number | string | null
@@ -45,6 +55,9 @@ interface RawOriginOptionRow {
 interface RawQueryInventoryRow
   extends Omit<InventoryItemRecord, 'allocated_cost_cents' | 'listed_price_cents'> {
   readonly allocated_cost_cents: number | string | null
+  readonly direct_cost_cents?: number | string | null
+  readonly direct_cost_entry_count?: number | string | null
+  readonly total_cost_cents?: number | string | null
   readonly listed_price_cents: number | string | null
   readonly origin_title: string | null
   readonly origin_type: AcquisitionType | null
@@ -55,6 +68,10 @@ interface RawQueryInventoryRow
   readonly is_available: boolean
   readonly age_state: AgeState
   readonly age_days: number | string | null
+}
+
+interface RawItemCostEntryRow extends Omit<ItemCostEntryRecord, 'amount_cents'> {
+  readonly amount_cents: number | string
 }
 
 interface RawTotals {
@@ -171,14 +188,68 @@ function normalizeListItem(row: RawQueryInventoryRow): InventoryListItem {
         }
       : null
 
+  const directCostCents = parseOptionalMoneyCents(row.direct_cost_cents)
+  const directCostEntryCount = Number(row.direct_cost_entry_count ?? 0)
+  const totalCostCents =
+    row.total_cost_cents !== undefined
+      ? parseOptionalMoneyCents(row.total_cost_cents)
+      : item.allocated_cost_cents
+
   return {
     item,
     origin,
     costState: row.cost_state,
+    directCostCents,
+    directCostEntryCount,
+    totalCostCents,
     isPhysical: Boolean(row.is_physical),
     isAvailable: Boolean(row.is_available),
     ageState: row.age_state,
     ageDays: row.age_days === null || row.age_days === undefined ? null : Number(row.age_days),
+  }
+}
+
+function normalizeCostEntryRow(row: RawItemCostEntryRow): ItemCostEntryRecord {
+  return {
+    ...row,
+    amount_cents: parseMoneyCents(row.amount_cents),
+  }
+}
+
+function parseTechnicalEventPayload(
+  replayed: boolean,
+  executionId: string,
+  payload: Record<string, unknown>,
+): RecordTechnicalEventResult {
+  return {
+    replayed,
+    executionId,
+    itemId: String(payload.item_id),
+    sku: String(payload.sku),
+    recordKind: payload.record_kind as TechnicalRecordKind,
+    eventType: payload.event_type as InventoryItemEventType,
+    eventId: String(payload.event_id),
+    costEntryId: payload.cost_entry_id ? String(payload.cost_entry_id) : null,
+    directCostCents: parseOptionalMoneyCents(
+      payload.direct_cost_cents as number | string | null | undefined,
+    ),
+    allocatedCostCents: parseOptionalMoneyCents(
+      payload.allocated_cost_cents as number | string | null | undefined,
+    ),
+    directCostTotalCents: parseOptionalMoneyCents(
+      payload.direct_cost_total_cents as number | string | null | undefined,
+    ),
+    totalCostCents: parseOptionalMoneyCents(
+      payload.total_cost_cents as number | string | null | undefined,
+    ),
+    previousStatus: payload.previous_status as ItemOperationalStatus,
+    newStatus: payload.new_status as ItemOperationalStatus,
+    previousCondition: payload.previous_condition as ItemCondition,
+    newCondition: payload.new_condition as ItemCondition,
+    previousVersion: Number(payload.previous_version),
+    version: Number(payload.version),
+    businessDate: String(payload.business_date),
+    recordedAt: String(payload.recorded_at),
   }
 }
 
@@ -298,6 +369,28 @@ function mapSupabaseInventoryError(
           'Não é permitido alterar o preço anunciado de uma unidade já vendida, trocada ou descartada.',
       }
     }
+    if (message.includes('technical workflow is not permitted for unit in status')) {
+      return {
+        ok: false,
+        code: 'status_locked',
+        message:
+          'Inspeção, avaria e manutenção pré-venda não são permitidas para unidade reservada, vendida, trocada ou descartada.',
+      }
+    }
+    if (message.includes('unit is already in_maintenance')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'Esta unidade já está em manutenção. Conclua a manutenção ou registre uma inspeção/avaria.',
+      }
+    }
+    if (message.includes('business_date cannot be before')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'A data de negócio não pode ser futura nem anterior a 01/01/1970.',
+      }
+    }
     if (message.includes('new listed price must differ')) {
       return {
         ok: false,
@@ -374,6 +467,45 @@ export function createSupabaseInventoryService(
         break
       }
       offset += EVENTS_PAGE_SIZE
+    }
+
+    return { ok: true, data: collected }
+  }
+
+  async function fetchAllItemCostEntries(
+    companyId: string,
+    itemId: string,
+  ): Promise<InventoryResult<readonly ItemCostEntryRecord[]>> {
+    const collected: ItemCostEntryRecord[] = []
+    let offset = 0
+
+    for (;;) {
+      const { data, error } = await client
+        .from('item_cost_entries')
+        .select(
+          'id, company_id, item_id, source_event_id, cost_origin, currency_code, amount_cents, business_date, description, actor_user_id, actor_source, command_execution_id, recorded_at',
+        )
+        .eq('company_id', companyId)
+        .eq('item_id', itemId)
+        .order('business_date', { ascending: false })
+        .order('recorded_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(offset, offset + COST_ENTRIES_PAGE_SIZE - 1)
+        .returns<RawItemCostEntryRow[]>()
+
+      if (error) {
+        return mapSupabaseInventoryError(
+          error,
+          'Não foi possível carregar os custos diretos pré-venda desta unidade.',
+        )
+      }
+
+      const batch = (data ?? []).map(normalizeCostEntryRow)
+      collected.push(...batch)
+      if (batch.length < COST_ENTRIES_PAGE_SIZE) {
+        break
+      }
+      offset += COST_ENTRIES_PAGE_SIZE
     }
 
     return { ok: true, data: collected }
@@ -504,7 +636,7 @@ export function createSupabaseInventoryService(
       itemId: string,
     ): Promise<InventoryResult<InventoryItemDetail>> {
       try {
-        const [queryRes, eventsRes] = await Promise.all([
+        const [queryRes, eventsRes, costEntriesRes] = await Promise.all([
           client.rpc('query_company_inventory', {
             p_company_id: companyId,
             p_item_id: itemId,
@@ -512,6 +644,7 @@ export function createSupabaseInventoryService(
             p_offset: 0,
           }),
           fetchAllItemEvents(companyId, itemId),
+          fetchAllItemCostEntries(companyId, itemId),
         ])
 
         if (queryRes.error) {
@@ -533,6 +666,10 @@ export function createSupabaseInventoryService(
 
         if (!eventsRes.ok) {
           return eventsRes
+        }
+
+        if (!costEntriesRes.ok) {
+          return costEntriesRes
         }
 
         const row = normalizeListItem(rawRow)
@@ -567,6 +704,7 @@ export function createSupabaseInventoryService(
             row,
             origin,
             events: eventsRes.data,
+            costEntries: costEntriesRes.data,
             businessDate: String(payload.business_date),
             timezone: String(payload.timezone),
           },
@@ -722,6 +860,161 @@ export function createSupabaseInventoryService(
         return mapSupabaseInventoryError(
           { message: err instanceof Error ? err.message : String(err) },
           'Não foi possível cancelar a tentativa anterior no servidor. A trava foi mantida para evitar duplicação.',
+        )
+      }
+    },
+
+    async recordTechnicalEvent(
+      input: RecordTechnicalEventInput,
+    ): Promise<InventoryResult<RecordTechnicalEventResult>> {
+      try {
+        const { data, error } = await client
+          .rpc('record_inventory_item_technical_event', {
+            p_company_id: input.companyId,
+            p_idempotency_key: input.idempotencyKey,
+            p_item_id: input.itemId,
+            p_expected_version: input.expectedVersion,
+            p_record_kind: input.recordKind,
+            p_business_date: input.businessDate,
+            p_summary: input.summary,
+            p_target_status: input.targetStatus ?? null,
+            p_new_condition: input.newCondition ?? null,
+            p_related_event_id: input.relatedEventId ?? null,
+            p_direct_cost_cents: input.directCostCents ?? null,
+            p_cost_description: input.costDescription ?? null,
+            p_details: input.details ?? {},
+          })
+          .returns<RpcCommandRow[]>()
+
+        if (error) {
+          return mapSupabaseInventoryError(
+            error,
+            'A resposta do servidor não pôde ser confirmada ao registrar o evento técnico. Verifique o resultado ou reenvie a mesma confirmação antes de editar.',
+          )
+        }
+
+        const row = Array.isArray(data) ? data[0] : (data as unknown as RpcCommandRow | undefined)
+        if (!row || !row.response_payload) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message:
+              'Resposta incompleta ao registrar evento técnico. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
+          }
+        }
+
+        return {
+          ok: true,
+          data: parseTechnicalEventPayload(Boolean(row.replayed), row.execution_id, row.response_payload),
+        }
+      } catch (err) {
+        return mapSupabaseInventoryError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'A resposta do servidor foi perdida ao registrar o evento técnico. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
+        )
+      }
+    },
+
+    async checkTechnicalEvent(
+      companyId: string,
+      idempotencyKey: string,
+    ): Promise<InventoryResult<TechnicalEventReconciliation>> {
+      try {
+        const { data, error } = await client
+          .rpc('get_idempotent_command_result', {
+            p_company_id: companyId,
+            p_command_type: TECHNICAL_EVENT_COMMAND_TYPE,
+            p_idempotency_key: idempotencyKey,
+          })
+          .returns<RpcReconcileRow[]>()
+
+        if (error) {
+          return mapSupabaseInventoryError(
+            error,
+            'Não foi possível verificar se o registro técnico anterior foi gravado no banco.',
+          )
+        }
+
+        const row = Array.isArray(data)
+          ? data[0]
+          : (data as unknown as RpcReconcileRow | undefined)
+
+        if (!row || row.command_status === 'not_found') {
+          return { ok: true, data: { status: 'not_found' } }
+        }
+        if (row.command_status === 'in_progress') {
+          return { ok: true, data: { status: 'in_progress' } }
+        }
+        if (row.command_status === 'abandoned') {
+          return { ok: true, data: { status: 'abandoned' } }
+        }
+        if (!row.found || !row.execution_id || !row.response_payload) {
+          return { ok: true, data: { status: 'not_found' } }
+        }
+
+        return {
+          ok: true,
+          data: {
+            status: 'completed',
+            result: parseTechnicalEventPayload(true, row.execution_id, row.response_payload),
+          },
+        }
+      } catch (err) {
+        return mapSupabaseInventoryError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível verificar se o registro técnico anterior foi gravado no banco.',
+        )
+      }
+    },
+
+    async abandonTechnicalEvent(
+      companyId: string,
+      idempotencyKey: string,
+    ): Promise<InventoryResult<TechnicalEventAbandonment>> {
+      try {
+        const { data, error } = await client
+          .rpc('abandon_idempotent_command', {
+            p_company_id: companyId,
+            p_command_type: TECHNICAL_EVENT_COMMAND_TYPE,
+            p_idempotency_key: idempotencyKey,
+          })
+          .returns<RpcAbandonRow[]>()
+
+        if (error) {
+          return mapSupabaseInventoryError(
+            error,
+            'Não foi possível cancelar o registro técnico anterior no servidor. A trava foi mantida para evitar duplicação.',
+          )
+        }
+
+        const row = Array.isArray(data)
+          ? data[0]
+          : (data as unknown as RpcAbandonRow | undefined)
+
+        if (!row) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message:
+              'Resposta incompleta ao cancelar a tentativa anterior. A trava foi mantida para evitar duplicação.',
+          }
+        }
+
+        if (row.outcome === 'completed' && row.execution_id && row.response_payload) {
+          return {
+            ok: true,
+            data: {
+              outcome: 'completed',
+              result: parseTechnicalEventPayload(true, row.execution_id, row.response_payload),
+            },
+          }
+        }
+
+        return { ok: true, data: { outcome: 'abandoned' } }
+      } catch (err) {
+        return mapSupabaseInventoryError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível cancelar o registro técnico anterior no servidor. A trava foi mantida para evitar duplicação.',
         )
       }
     },
