@@ -110,7 +110,8 @@
 }
 
 /* Campos: o contorno identifica o controle, então precisa de 3:1 contra as superfícies.
-   Derivado de tokens existentes, sem elevar --hm-border-strong, que também separa conteúdo. */
+   Derivado de tokens existentes, sem elevar --hm-border-strong, que também separa conteúdo.
+   Campos com aria-invalid="true" ficam de fora: a classe Tailwind de erro define o contorno. */
 :is(
     input:not(
       [type="checkbox"],
@@ -126,7 +127,7 @@
     ),
     select,
     textarea
-  ) {
+  ):not([aria-invalid="true"]) {
   border-color: color-mix(in srgb, var(--hm-text-muted) 80%, var(--hm-surface));
 }
 
@@ -145,7 +146,7 @@
     ),
     select,
     textarea
-  ):focus {
+  ):not([aria-invalid="true"]):focus {
   border-color: var(--hm-action);
 }
 
