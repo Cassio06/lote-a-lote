@@ -218,6 +218,12 @@ O Codex conferiu `4ff65d7` em `origin/feat/neg-03`, reexecutou 16 testes focados
 
 Checkpoint `d3741d8` em `origin/feat/visual-base`, CI `48875375555` verde. O Codex verificou o diff restrito a `src/index.css`, reexecutou o build e inspecionou as capturas dos dois temas. Antes de integrar, Claude ajusta a descrição de cobalto para índigo e reforça o contraste do contorno dos campos que dependem dele para serem reconhecidos. Aceite físico pendente.
 
+## Reavaliação da base visual D-21 · 11/12/2026
+
+Checkpoint `2a98bed` publicado em `feat/visual-base`, com CI `48876885799` verde. O Codex reexecutou 19 testes de App/tema e o build. A descrição de tema agora corresponde ao índigo e os contornos comuns ganharam contraste nos dois temas.
+
+**Correção exigida antes de integrar.** As regras globais em `src/index.css:114` se sobrepõem à borda semântica de campos inválidos usada no Financeiro. Em Chromium com o CSS de produção e as classes do campo real, a base mantém o contorno âmbar do campo inválido com e sem foco. Na alteração, o campo inválido fica neutro sem foco e índigo quando focado. Claude deve preservar o destaque de erro, refazer a verificação no caso real e manter a melhora de contraste para campos válidos.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
