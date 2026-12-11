@@ -1,0 +1,44 @@
+# Backlog inicial
+
+Planejamento para aprovação, baseado nas seções 9 e 10 do [documento mestre](../DOCUMENTO_MESTRE.md). F0-01 registra a entrega documental. F0-02 aguarda decisão de Cássio. As tarefas de implementação estão planejadas e dependem da aprovação do plano. As coberturas abaixo descrevem evidências a produzir. Os pareceres realizados ficam no [registro de revisão](REVISOES.md).
+
+## Fundação e operação
+
+| ID · prioridade | Entrega | Depende de | Aceite e verificação independente |
+|---|---|---|---|
+| F0-01 · P0 | Repositório privado e documentação inicial | Acesso autenticado | CA-47. Conferir visibilidade, URL, branch, commit remoto e arquivos rastreados. |
+| F0-02 · P0 | Aceite da arquitetura, do núcleo financeiro e do fluxo Git | F0-01 | Registrar decisões aprovadas e entregar o prompt de FND-01 com a base Git verificada. |
+| FND-01 · P0 | Ambiente local reproduzível, ferramentas, build, testes iniciais e interface responsiva mínima funcional | F0-02 | Instalar a partir do lockfile em ambiente limpo. Executar análise estática, checagem de tipos, testes e build. Verificar configuração de exemplo sem segredos e navegação real sob teclado e toque. RNF-03/07/09/10. |
+| FND-02 · P0 | Auth privada, recuperação de sessão, organização e isolamento | FND-01 | CA-18. Exercitar APIs, dados e arquivos quando habilitados com proprietário A, usuário B e visitante. Verificar escopo de funções, grants e acesso direto. RNF-01/02. |
+| FND-03 · P0 | Modelagem, migrations fundacionais, contratos de comandos, eventos, linhagem e granularidade legada | FND-02 | Revisar chaves compostas, datas, precisão, dependências e invariantes. Testar migrations limpas, unicidade, rejeição de vínculos cruzados e retry com conteúdo divergente. RNF-04/05/11/13. |
+| UX-01 · P0 | Wireframes e fluxos de compra, estoque, venda, troca, importação e dashboard | FND-01, D-21 | Cássio valida as jornadas desktop/mobile. Conferir navegação, filtros, foco, confirmação, estados de ausência, erro e carregamento. RNF-07/15. |
+| EST-01 · P0 | Cadastro de aquisições e unidades, alocação exata manual e proporcional | FND-03, UX-01, D-04 | CA-01/02/14. Lote de 7 peças, divisão 34/33/33, soma exata e tratamento de custo desconhecido. |
+| EST-02 · P0 | Estoque, busca, filtros, ciclo, histórico de preços e movimentos | EST-01 | CA-03/14. Estoque físico e disponível conferem por status, busca e filtros abrem origens e preço anunciado preserva resultado realizado. |
+| EST-03 · P0 | Avarias, inspeções, testes, histórico de abertura e manutenção | EST-02, D-05 | CA-04. Teste de inspeção e custo de manutenção lançado e reconhecido uma vez. Histórico anterior preservado. |
+| EST-04 · Conforme D-16 | Fotos de evidências privadas | EST-03, D-16 | RNF-12/CA-18. Validar limites, acesso de empresa e exclusão autorizada. |
+| FIN-01 · P0 | Obrigações de compras, despesas, caixa real e pagamentos parciais idempotentes | EST-01, D-05 | CA-12/21. Repetir confirmação, liquidar compra em duas etapas, reconciliar custo contratado, saldo e caixa. |
+| NEG-01 · P0 | Reservas, sinais, cancelamento, expiração e liberação | EST-02, FIN-01, D-06 | CA-05/07. Verificar sinal, reembolso, histórico, caixa e exclusividade de reserva. Expiração com sinal exige decisão. |
+| NEG-02 · P0 | Venda simples e por kit, descontos, taxas, recebíveis e conversão de reserva | EST-03, NEG-01 | CA-06/08/11/15/20/22. Uma saída por unidade, um crédito do sinal, receita na entrega, caixa no pagamento, somas exatas e corrida decidida no banco. |
+| NEG-03 · P0 | Trocas encadeadas, linhagem, entrada/saída, volta e despesas | NEG-02, D-07/D-22 | CA-09/10. Validar a cadeia da seção 4.4, trocas a pagar e a receber, preservação da origem e atomicidade diante de falha parcial. |
+| NEG-04 · P0 | Estornos, devoluções, nova avaliação e descarte | NEG-02, NEG-03, D-14 | CA-16/36. Exercitar devolução parcial/integral, reversão auditável, caixa, custo, novo ciclo e perda. |
+
+## Migração, inteligência comercial e entrega
+
+| ID · prioridade | Entrega | Depende de | Aceite e verificação independente |
+|---|---|---|---|
+| MIG-01 · P0 | Suporte a seleção múltipla XLSX/CSV, layouts, mapeamento e preparação segura | FND-03, UX-01 | CA-24/25/26/30/34. Variar cabeçalho e posição do total, valores pt-BR, campos vazios, zero, fórmulas/cache, nome numérico e despesas. Antes do aceite, domínio efetivo sem alterações. |
+| MIG-02 · P0 | Prévia editável, conflito, efetivação idempotente, proveniência, erros e reversão segura | MIG-01, D-11/D-18 | CA-25 a 30 e CA-33. Reenviar arquivo idêntico, testar similaridade em versões modificadas, validar registro histórico mensal com seleção e precisão, falha/retentativa e fonte consultável. |
+| MIG-03 · P0 | Data de corte, conciliação de sobreposição e abertura de caixa, estoque e obrigações | MIG-02, FIN-01, NEG-04 | CA-29/31/43. Conferir unidades existentes, deduplicação e saldos. Desconhecidos permanecem sinalizados. |
+| MIG-04 · P0 opcional ao usar | Fotografias patrimoniais privadas | MIG-02, D-17/D-23 | CA-32. Períodos reais selecionáveis, vazios excluídos, projeções identificadas, composição reconciliada e bens pessoais fora da posição empresarial. |
+| MIG-05 · P0 | Ensaio privado da migração, guia final e conciliação com Cássio | MIG-03, MIG-04 quando selecionado | CA-35, com autorização para uso do ZIP real em ambiente privado. Conferir 72 candidatas, 9 incompletas e modelo vazio conforme diagnóstico. Registrar divergências sem efetivação automática. |
+| BI-01 · P0 | Contrato de métricas, evolução mensal, faturamento, lucro e recordes | NEG-04, MIG-02, D-19 | CA-36/37/43/45. Conferir cálculo independente, competência mensal, fechado/parcial, empate, ausência, reversão e fonte. |
+| BI-02 · P0 | Rankings de volume, giro, sell-through, lucro total/unitário, margem e ROI | BI-01, D-19 | CA-38/39/40/44/45. Comparar unidades elegíveis, média/mediana, retornos ponderados, exclusões e coorte de 9/15 = 60%. |
+| BI-03 · P0 | Desempenho de aquisições, recuperação líquida, capital remanescente e projeções | BI-01, NEG-03, D-22 | CA-09/41. Separar aberto, encerrado fisicamente e financeiramente. Conferir cadeia, parcelas, sinais e ranking por lucro, ROI e prazo. |
+| BI-04 · P0 | Dashboard, evolução patrimonial, filtros, detalhe e exportação | BI-02/03, MIG-03, MIG-04 quando selecionado, ALT-01, D-23 | CA-42/43/46. Reconciliar cartões, gráficos, rankings, exportações e detalhe. Ações reais, patrimônio por base/escopo e testes dos filtros no PC/celular. |
+| ALT-01 · P0 | Alertas internos e capital parado | EST-02, NEG-04, D-08 | CA-13/14. Cruzar faixas 16/31/46, verificar frequência, deduplicação por ciclo, repetição de rotina e resolução na saída. |
+| GAR-01 · Conforme D-12 | Garantias cadastradas e vencimentos | NEG-04, ALT-01, D-12 | Validar termos/prazos manuais, vínculo ao item, eventos de suporte, alertas e tratamento da devolução. |
+| MVP-01 · P0 | Sincronização, sessão, fluxo completo e experiência em dispositivos | BI-04, MIG-05, GAR-01/EST-04 quando incluídos | CA-17/18/20/46. Testar PC/celular real, reconexão, sessão expirada, teclas/toque, confirmação, conflito e instalação nos navegadores aprovados. |
+| MVP-02 · P0 | Exportação consistente, backup/restauração, acesso e aceite | MVP-01, D-13 | CA-19, RNF-06/09. Restaurar banco e objetos de teste e conferir contagens, relações, saldo e escopo. Avaliar hosting e HTTPS com Cássio sem contratação ou deploy antecipados. |
+| EVO-01 · P1 | Múltiplas contas, transferências, notificações externas e demais evoluções aprovadas | Aceite MVP, D-10/D-15 | CA-23 para transferências. Notificações exigem prova de entrega por dispositivo. |
+
+Em todos os marcos, CA-48/49 aplicam-se ao histórico e à integração. Testes unitários são a base para fórmulas e datas. Testes de integração com banco verificam concorrência, permissões, migrations e efeitos financeiros. Use E2E para fluxos completos e evidências manuais para acessibilidade, conciliação e teste entre dispositivos.
