@@ -152,7 +152,9 @@ async function waitForUrl(url, timeoutMs = 20000) {
 async function waitForText(cdp, text, timeoutMs = 15000) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
-    const found = await cdp.eval(`document.body.innerText.includes(${JSON.stringify(text)})`)
+    const found = await cdp.eval(
+      `document.body.innerText.replaceAll(String.fromCharCode(160), ' ').includes(${JSON.stringify(text)})`,
+    )
     if (found) return
     await new Promise((r) => setTimeout(r, 150))
   }
@@ -173,7 +175,8 @@ async function waitForSelector(cdp, selector, timeoutMs = 15000) {
 }
 
 async function clickButtonByText(cdp, label, containerSelector = null) {
-  const ok = await cdp.eval(`(() => {
+  const deadline = Date.now() + 15000
+  const click = `(() => {
     const root = ${containerSelector ? `document.querySelector(${JSON.stringify(containerSelector)})` : 'document'};
     if (!root) return false;
     const btns = Array.from(root.querySelectorAll('button')).filter(b => !b.disabled && b.offsetParent !== null);
@@ -185,15 +188,17 @@ async function clickButtonByText(cdp, label, containerSelector = null) {
     target.scrollIntoView({ block: 'center' });
     target.click();
     return true;
-  })()`)
-  if (!ok) {
-    const visible = await cdp.eval(
-      `Array.from(document.querySelectorAll('button')).filter(b => b.offsetParent !== null).map(b => ({ text: b.innerText.trim(), aria: b.getAttribute('aria-label'), disabled: b.disabled }))`,
-    )
-    throw new Error(
-      `Botão não encontrado/habilitado: "${label}". Visíveis: ${JSON.stringify(visible)}`,
-    )
+  })()`
+  while (Date.now() < deadline) {
+    if (await cdp.eval(click)) return
+    await new Promise((resolve) => setTimeout(resolve, 150))
   }
+  const visible = await cdp.eval(
+    `Array.from(document.querySelectorAll('button')).filter(b => b.offsetParent !== null).map(b => ({ text: b.innerText.trim(), aria: b.getAttribute('aria-label'), disabled: b.disabled }))`,
+  )
+  throw new Error(
+    `Botão não encontrado/habilitado: "${label}". Visíveis: ${JSON.stringify(visible)}`,
+  )
 }
 
 async function setInputValueBySelector(cdp, selector, value) {
@@ -220,7 +225,10 @@ async function setInputValueBySelector(cdp, selector, value) {
 async function toggleCheckboxByLabelText(cdp, labelText) {
   const ok = await cdp.eval(`(() => {
     const labels = Array.from(document.querySelectorAll('label'));
-    const target = labels.find(l => l.innerText.includes(${JSON.stringify(labelText)}) && l.offsetParent !== null);
+    const target = labels.find(l =>
+      l.innerText.replaceAll(String.fromCharCode(160), ' ').includes(${JSON.stringify(labelText)}) &&
+      l.offsetParent !== null
+    );
     if (!target) return false;
     const input = target.querySelector('input[type="checkbox"]');
     if (!input) return false;
@@ -359,7 +367,7 @@ async function main() {
       lotItems.push({
         category: 'RAM',
         title: `Modulo DDR5 Preenchimento ${String(i).padStart(2, '0')}`,
-        condition: 'new',
+        condition: 'new_sealed',
         allocated_cost_cents: 25000,
       })
     }
@@ -385,7 +393,7 @@ async function main() {
     }
 
     const seededItemsRes = await pgClient.query(
-      `select id, sku, title from public.inventory_items where company_id = $1`,
+      `select id, sku, title, version from public.inventory_items where company_id = $1`,
       [companyId],
     )
     const itemByTitle = new Map(seededItemsRes.rows.map((row) => [row.title, row]))
@@ -398,6 +406,22 @@ async function main() {
     }
     if (seededItemsRes.rows.length !== 28) {
       throw new Error(`Esperava 28 unidades semeadas, obteve ${seededItemsRes.rows.length}`)
+    }
+    for (const item of seededItemsRes.rows) {
+      const { error } = await authClient.rpc('record_inventory_item_technical_event', {
+        p_company_id: companyId,
+        p_idempotency_key: `neg01-e2e-inspection-${item.id}`,
+        p_item_id: item.id,
+        p_expected_version: item.version,
+        p_record_kind: 'inspection',
+        p_business_date: companyToday,
+        p_summary: 'Inspeção aprovada para o teste de reservas',
+        p_target_status: 'available',
+        p_details: { inspection_result: 'approved' },
+      })
+      if (error) {
+        throw new Error(`Falha ao preparar unidade disponível: ${error.message}`)
+      }
     }
 
     // Sobe Vite apontando para o Supabase efêmero real
@@ -457,9 +481,9 @@ async function main() {
     })
 
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${APP_PORT}/` })
-    await waitForSelector(cdp, '#auth-email')
-    await setInputValueBySelector(cdp, '#auth-email', email)
-    await setInputValueBySelector(cdp, '#auth-password', password)
+    await waitForSelector(cdp, '#login-email')
+    await setInputValueBySelector(cdp, '#login-email', email)
+    await setInputValueBySelector(cdp, '#login-senha', password)
     await clickButtonByText(cdp, 'Entrar')
     await waitForText(cdp, companyName)
     const nav320 = await assertViewportLayout(cdp, 'Início (320px)', true)
@@ -512,7 +536,8 @@ async function main() {
     // Confirma efeitos no Postgres real (CA-05)
     const ca05ResRow = (
       await pgClient.query(
-        `select id, status, agreed_amount_cents, total_received_cents, net_received_cents, expires_on::text
+        `select id, status, agreed_amount_cents, total_received_cents,
+                total_received_cents - total_refunded_cents as net_received_cents, expires_on::text
          from public.reservations
          where company_id = $1 and customer_name = 'Cliente CA05 Sintetico'`,
         [companyId],
@@ -532,11 +557,16 @@ async function main() {
 
     const ca05InstRows = (
       await pgClient.query(
-        `select expected_amount_cents, status from public.reservation_installments where reservation_id = $1`,
+        `select expected_amount_cents, received_amount_cents
+         from public.reservation_installments where reservation_id = $1`,
         [ca05ResId],
       )
     ).rows
-    if (ca05InstRows.length !== 1 || Number(ca05InstRows[0].expected_amount_cents) !== 100000) {
+    if (
+      ca05InstRows.length !== 1 ||
+      Number(ca05InstRows[0].expected_amount_cents) !== 100000 ||
+      Number(ca05InstRows[0].received_amount_cents) !== 0
+    ) {
       throw new Error(`CA-05: parcela prevista incorreta: ${JSON.stringify(ca05InstRows)}`)
     }
 
@@ -634,7 +664,8 @@ async function main() {
 
     const ca05AfterClose = (
       await pgClient.query(
-        `select r.status, r.closed_action, r.total_received_cents, r.total_refunded_cents, r.net_received_cents,
+        `select r.status, r.closed_action, r.total_received_cents, r.total_refunded_cents,
+                r.total_received_cents - r.total_refunded_cents as net_received_cents,
                 i.operational_status as item_status
          from public.reservations r
          join public.reservation_items ri on ri.reservation_id = r.id
@@ -782,6 +813,17 @@ async function main() {
     // =========================================================================
     // FLUXO 4 · Vencimento inclusivo + vencida com retenção explicitamente revisada
     // =========================================================================
+    // Usa fusos em lados opostos da linha de data para atravessar o vencimento
+    // sem alterar diretamente a validade imutável da reserva.
+    const changeCompanyTimezone = async (timezone) => {
+      const { rows } = await pgClient.query(
+        `update public.companies set timezone = $1 where id = $2
+         returning (now() at time zone timezone)::date::text as today`,
+        [timezone, companyId],
+      )
+      return rows[0].today
+    }
+    const inclusiveDate = await changeCompanyTimezone('Etc/GMT+12')
     await clickButtonByText(cdp, 'Reservas', 'nav[aria-label="Navegação inferior"]')
     await waitForText(cdp, 'Nova reserva')
     await clickButtonByText(cdp, 'Nova reserva')
@@ -794,12 +836,12 @@ async function main() {
     await waitForText(cdp, '1 unidade selecionada')
 
     await setInputValueBySelector(cdp, '#reservation-price', '900,00')
-    await setInputValueBySelector(cdp, '#reservation-expires', companyToday) // Vencimento inclusivo = HOJE!
+    await setInputValueBySelector(cdp, '#reservation-expires', inclusiveDate)
     await setInputValueBySelector(cdp, '#reservation-customer', 'Cliente Vencimento E2E')
     await toggleCheckboxByLabelText(cdp, 'Já recebi um sinal')
     await waitForSelector(cdp, '#signal-amount')
     await setInputValueBySelector(cdp, '#signal-amount', '300,00')
-    await setInputValueBySelector(cdp, '#signal-date', companyToday)
+    await setInputValueBySelector(cdp, '#signal-date', inclusiveDate)
 
     await clickButtonByText(cdp, 'Revisar reserva')
     await waitForText(cdp, 'Confirmar reserva')
@@ -816,7 +858,7 @@ async function main() {
       throw new Error('Fluxo 4: reserva com expires_on = hoje NÃO pode ser vencida no dia inclusivo.')
     }
 
-    // Avança vencimento para ontem no Postgres (simulando virada de dia) e clica "Atualizar"
+    // Avança a data de negócio com o fuso da empresa e reconsulta a reserva.
     const expResId = (
       await pgClient.query(
         `select id from public.reservations where company_id = $1 and customer_name = 'Cliente Vencimento E2E'`,
@@ -825,10 +867,10 @@ async function main() {
     ).rows[0]?.id
     if (!expResId) throw new Error('Fluxo 4: reserva de vencimento não encontrada no Postgres.')
 
-    await pgClient.query(
-      `update public.reservations set expires_on = (expires_on - interval '1 day')::date where id = $1`,
-      [expResId],
-    )
+    const afterExpiryDate = await changeCompanyTimezone('Pacific/Kiritimati')
+    if (afterExpiryDate <= inclusiveDate) {
+      throw new Error('Fluxo 4: o fuso do teste não mudou a data de negócio.')
+    }
     await clickButtonByText(cdp, 'Atualizar')
     await waitForText(cdp, 'Vencida — pendente de tratamento')
     await waitForText(cdp, 'Encerrar reserva vencida')
@@ -874,6 +916,7 @@ async function main() {
         `Fluxo 4 (vencimento/retenção) inconsistente no Postgres: ${JSON.stringify(expDb)}`,
       )
     }
+    await changeCompanyTimezone('America/Sao_Paulo')
 
     // =========================================================================
     // VIEWPORT 1280x800 · FLUXO 5: Seleção direta a partir do Estoque (além da pág. 1)
@@ -917,11 +960,51 @@ async function main() {
     await setInputValueBySelector(cdp, '#reservation-customer', 'Cliente Item Indisponivel')
     await clickButtonByText(cdp, 'Revisar reserva')
     await waitForText(cdp, 'Confirmar reserva')
-    await clickButtonByText(cdp, 'Confirmar reserva')
 
-    // Rejeição definitiva do servidor + releitura retira a unidade indisponível
-    await waitForText(cdp, 'Nada foi gravado')
-    await waitForText(cdp, 'não está mais disponível')
+    // O PostgREST sinaliza a rejeição de domínio P0422 com HTTP 500.
+    // Verifica o código antes de desconsiderar apenas o log correspondente.
+    const reservationRpcUrl = `${supabaseUrl}/rest/v1/rpc/create_reservation`
+    let unavailableResponse = null
+    const errorOffset = cdp.errors.length
+    const offUnavailable = cdp.on('Fetch.requestPaused', async (params) => {
+      try {
+        if (params.request.method === 'POST' && params.request.url === reservationRpcUrl) {
+          const response = await cdp.send('Fetch.getResponseBody', { requestId: params.requestId })
+          const body = response.base64Encoded
+            ? Buffer.from(response.body, 'base64').toString('utf8')
+            : response.body
+          unavailableResponse = { status: params.responseStatusCode, code: JSON.parse(body).code }
+        }
+      } catch {
+        unavailableResponse = null
+      } finally {
+        await cdp.send('Fetch.continueResponse', { requestId: params.requestId }).catch(() => {})
+      }
+    })
+    await cdp.send('Fetch.enable', {
+      patterns: [{ urlPattern: reservationRpcUrl, requestStage: 'Response' }],
+    })
+    try {
+      await clickButtonByText(cdp, 'Confirmar reserva')
+      await waitForText(cdp, 'Nada foi gravado')
+      await waitForText(cdp, 'não está mais disponível')
+    } finally {
+      await cdp.send('Fetch.disable')
+      offUnavailable()
+    }
+    if (unavailableResponse?.code !== 'P0422') {
+      throw new Error('Fluxo 5: o servidor não respondeu com a rejeição esperada de unidade indisponível.')
+    }
+    if (unavailableResponse.status === 500) {
+      const resourceLog = cdp.errors.findIndex(
+        (error, index) =>
+          index >= errorOffset &&
+          error.startsWith('Log error: Failed to load resource:') &&
+          error.includes('status of 500') &&
+          error.endsWith(`(${reservationRpcUrl})`),
+      )
+      if (resourceLog !== -1) cdp.errors.splice(resourceLog, 1)
+    }
 
     const unavailableResCount = Number(
       (
@@ -939,7 +1022,7 @@ async function main() {
 
     // Sai da sessão e confirma que sessionStorage não guarda marcadores de reserva
     await clickButtonByText(cdp, 'Sair', 'aside[aria-label="Navegação lateral do aplicativo"]')
-    await waitForSelector(cdp, '#auth-email')
+    await waitForSelector(cdp, '#login-email')
     const leftoverMarkers = await cdp.eval(
       `Object.keys(window.sessionStorage).filter(k => k.startsWith('hm.neg01.pending-command.v1:'))`,
     )
