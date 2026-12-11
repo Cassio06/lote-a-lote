@@ -104,6 +104,18 @@ A validação por Cássio no Galaxy S25 Ultra e no notebook ainda está pendente
 
 A recuperação na interface foi verificada após recarga na sessão da mesma aba. A validação em aparelhos físicos e a autorização de integração ainda estão pendentes.
 
+## EST-02 · Revisão técnica inicial · 11/12/2026
+
+**Parecer. Mudanças exigidas.** Base `f479e905c0c35a5cd95a8db68c1e94436ff5b5e2`. SHA revisado `1c8ce163c26a29a2d642c48d314745edd3f08260`, confirmado em `origin/feat/est-02`. [CI da entrega](https://github.com/Cassio06/hardware-manager/actions/runs/48757293601)
+
+1. **P1 · A revisão de preço perde a versão que o usuário conferiu.** Em Chromium e Supabase real, revisei a alteração de R$ 100 para R$ 150. Outra sessão gravou R$ 130. Cliquei em **Recarregar** no detalhe. A revisão continuou mostrando R$ 100 como preço anterior, mas a confirmação usou a versão recém-carregada e gravou R$ 150 sobre R$ 130. Vincule versão, preço anterior e valor proposto ao mesmo snapshot da revisão. Se a versão mudar, exija nova revisão explícita antes de gravar. Preserve o reenvio da confirmação original com o mesmo payload e a mesma chave quando a resposta for incerta. [Revisão e envio](../src/components/inventory/InventoryItemDetailView.tsx#L185) · [Recarga do detalhe](../src/components/inventory/InventoryItemDetailView.tsx#L410)
+2. **P1 · Limpar filtros na consulta padrão deixa o estoque em carregamento.** Abri Estoque sem filtros e cliquei em **Limpar filtros**. Duas tentativas deixaram a tela em “Carregando estoque...” sem disparar nova requisição. O estado de carregamento muda, mas o objeto de consulta permanece o mesmo. Limpar deve manter o resultado padrão visível ou iniciar uma consulta que termine. Cubra a primeira abertura, limpeza repetida, limpeza após filtro aplicado e recuperação a partir de erro. [Ação de limpeza](../src/components/inventory/InventorySection.tsx#L367)
+3. **P1 · Data de saída futura produz idade disponível.** Em uma fixture legada sintética, unidade vendida com entrada cinco dias atrás e evento de saída previsto 30 dias à frente retornou `age_state = known` e 35 dias. Exiba idade indisponível quando a saída usada para o cálculo superar a data de negócio, inclusive em filtros e totais. Preserve o cálculo válido de saída efetiva passada. CA-14. [Cálculo da idade](../supabase/migrations/20261211000700_est02_inventory_query_and_price_change.sql#L279)
+
+**Verificações independentes.** Passaram 61/61 testes locais, `npm run typecheck`, 24/24 integrações em Supabase efêmero e `git diff --check`. A conferência em Chromium a 320 px reproduziu limpeza de filtros e concorrência com revisão aberta. No mesmo ambiente, a consulta retornou corretamente duas unidades físicas e uma disponível. A instância de revisão foi encerrada. Notebook e Galaxy S25 Ultra físicos seguem pendentes.
+
+**Retorno.** Corrigir os três achados em um incremento da mesma branch. Inclua regressões dos cenários reproduzidos e mantenha evidências de isolamento, paginação e preservação de preço, custo e histórico. EST-03 aguarda o aceite técnico da EST-02 e a decisão D-05 pertinente.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
