@@ -34,6 +34,14 @@ A autorização abre a branch de trabalho e a preparação do prompt. O aceite d
 | D-19 | Lucro realizado por competência e resultado após despesas gerais como métricas distintas. Fechamento de mês após conciliação expressa, com data e cobertura; meses parciais fora do recorde de fechados, com visão parcial própria. Ranking exibe amostra. Sugestão inicial de 3 unidades elegíveis como filtro configurável de rankings de médias e percentuais. | Aprova os conceitos e o critério de mês fechado? Qual limiar recomenda como padrão para médias e percentuais? |
 | D-20 | PR para `main`, com SHA final revisado pelo Codex, verificações pertinentes aprovadas e autorização de Cássio antes de integrar. Preservar a autoria e o histórico dos incrementos. Aplicar regras no GitHub conforme capacidade da conta e autorização. | Aprova essa política e a opção de merge que preserva os commits? |
 
+## Decisão de trabalho para FIN-01 · 11/12/2026
+
+Com a autorização de Cássio para avançar durante sua ausência, o Codex adotou as seguintes regras para a branch de FIN-01. Cássio poderá revisá-las no resumo do trabalho.
+
+- Frete de compra, quando declarado e diretamente vinculado ao lote antes da alocação inicial, compõe a base distribuível. Preserve o valor contratado dos produtos e mostre o frete em campo próprio. Frete já incluído no valor contratado não é somado de novo. Em aquisições com custo já confirmado, despesas posteriores exigem ajuste auditável antes de afetar a base.
+- Pagamentos parciais reduzem a obrigação e afetam o caixa na data efetiva de cada pagamento. Parcelas previstas informam o saldo a pagar. Despesa geral fica vinculada à empresa. Gasto direto já incluído no custo da peça pode ter pagamento vinculado sem novo aumento no custo.
+- Regras de divisão de gastos compartilhados, despesas de venda e reparos pós-venda serão especificadas nas tarefas que as utilizam.
+
 ## Podem ser fechadas antes da tarefa afetada
 
 | ID | Proposta | Decisão solicitada e momento |
