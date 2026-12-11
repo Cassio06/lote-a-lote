@@ -289,11 +289,14 @@ async function main() {
         ],
       },
     )
-    if (baseAcqErr || !baseAcq?.acquisition_id) {
-      throw new Error(`Falha ao semear aquisição base: ${baseAcqErr?.message ?? 'vazio'}`)
+    const baseAcqRow = Array.isArray(baseAcq) ? baseAcq[0] : baseAcq
+    const baseAcqId = baseAcqRow?.response_payload?.acquisition_id ?? baseAcqRow?.acquisition_id
+    if (baseAcqErr || !baseAcqId) {
+      throw new Error(
+        `Falha ao semear aquisição base: ${baseAcqErr?.message ?? JSON.stringify(baseAcq)}`,
+      )
     }
 
-    const baseAcqId = baseAcq.acquisition_id
     const itemRes = await pgClient.query(
       `select id, sku from public.inventory_items where company_id = $1 and origin_acquisition_id = $2 limit 1`,
       [companyId, baseAcqId],
