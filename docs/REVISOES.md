@@ -59,6 +59,16 @@ O Galaxy S25 Ultra e o notebook permanecem no aceite físico do MVP. A revisão 
 
 **Retorno.** Corrigir somente os cenários apontados no protótipo e no guia, usando as regras aprovadas. Verificar os três casos e os caminhos válidos equivalentes, preservar os cinco avanços da rodada e publicar o novo SHA na mesma branch.
 
+### Aceite técnico da UX-01
+
+**Parecer. Aprovada tecnicamente para validação de Cássio.** SHA `79e8ed55d6256ff75cf3fbfbd4ccfae08b09e086`, entregue pelo Antigravity e confirmado em `origin/docs/ux-01`. O diff corretivo, sobre a base `6e9dd10b55df467bc708cd7c409748768d946f82`, está restrito ao protótipo e ao guia.
+
+- **Importação.** A linha histórica do PC com campos ausentes ficou fora das entradas novas. O vínculo explícito à aquisição aberta `AQ-2026-04` foi aceito e contado em separado. O vínculo de conflito à venda `VN-2026-10` permaneceu separado na confirmação, na falha parcial, na retentativa e na reversão. A venda histórica válida e a unidade de estoque inicial com custo ausente continuaram elegíveis. A prévia ficou restrita à origem escolhida, o avanço sem origem ficou bloqueado e o reenvio idêntico na sessão não duplicou linhas.
+- **Trocas e caixa.** A confirmação da volta liquidada sem data ficou bloqueada. Como pendente, a volta não gerou movimento de caixa. Com data efetiva, os testes verificaram sinais opostos para pagamento e recebimento. O rateio múltiplo continuou marcado como D-07 pendente.
+- **Navegação e evidências.** Passaram 14 cenários independentes no Chromium via arquivo local e novamente na cópia HTML portátil. Foram verificados nove destinos principais a 320 px, mudança do recorte e chegada ao detalhe com filtros, primeiro clique e foco após edição em 320 e 1280 px, e Tab, Shift+Tab e Escape no modal. A execução não detectou estouro horizontal, exceções JavaScript ou requisições externas. `node --check`, `git diff --check` e o [CI do SHA revisado](https://github.com/Cassio06/hardware-manager/actions/runs/48733038627) passaram.
+
+A validação por Cássio no Galaxy S25 Ultra e no notebook ainda está pendente. O aceite das jornadas e a definição de D-04 antecedem EST-01.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |

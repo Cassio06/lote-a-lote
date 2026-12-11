@@ -2,6 +2,10 @@
 
 ## Em planejamento
 
+### Protótipo das jornadas · 11/12/2026
+
+- A UX-01 recebeu aceite técnico no SHA `79e8ed5` após a verificação de navegação, filtros, importação seletiva, vínculos e caixa no protótipo. A validação das jornadas por Cássio e a decisão sobre alocação de custo dos lotes antecedem a implementação de compras e estoque.
+
 ### Ferramentas de agentes · 11/12/2026
 
 - Configuradas seis skills oficiais com revisões fixadas e cinco skills do projeto para Codex e Antigravity. O [guia de uso](.agents/README.md) documenta os gatilhos e a restauração local, incluindo Playwright CLI e Chromium.
