@@ -24,7 +24,7 @@ export const THEME_OPTIONS: readonly ThemeOption[] = [
   {
     value: 'dark',
     label: 'Escuro',
-    description: 'Superfícies grafite com acentos em azul cobalto',
+    description: 'Superfícies grafite com acentos em índigo',
   },
 ] as const
 

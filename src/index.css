@@ -109,6 +109,46 @@
   }
 }
 
+/* Campos: o contorno identifica o controle, então precisa de 3:1 contra as superfícies.
+   Derivado de tokens existentes, sem elevar --hm-border-strong, que também separa conteúdo. */
+:is(
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="file"],
+      [type="color"],
+      [type="hidden"],
+      [type="button"],
+      [type="submit"],
+      [type="reset"],
+      [type="image"]
+    ),
+    select,
+    textarea
+  ) {
+  border-color: color-mix(in srgb, var(--hm-text-muted) 80%, var(--hm-surface));
+}
+
+:is(
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="file"],
+      [type="color"],
+      [type="hidden"],
+      [type="button"],
+      [type="submit"],
+      [type="reset"],
+      [type="image"]
+    ),
+    select,
+    textarea
+  ):focus {
+  border-color: var(--hm-action);
+}
+
 .hm-skip-link {
   position: absolute;
   left: 1rem;
