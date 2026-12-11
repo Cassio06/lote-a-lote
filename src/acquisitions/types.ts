@@ -12,6 +12,10 @@ import type {
   MoneyCents,
 } from '../domain/contracts'
 
+export type IdempotentCommandType =
+  | 'create_acquisition_with_items'
+  | 'complete_acquisition_cost_allocation'
+
 export type ServiceErrorCode =
   | 'session_expired'
   | 'forbidden'
@@ -22,6 +26,10 @@ export type ServiceErrorCode =
   | 'not_found'
   | 'network'
   | 'unknown'
+
+export function isUncertainOutcomeCode(code: ServiceErrorCode): boolean {
+  return code === 'network' || code === 'unknown'
+}
 
 export type ServiceResult<T> =
   | { readonly ok: true; readonly data: T }
@@ -126,8 +134,33 @@ export interface CompleteAllocationResult {
   }[]
 }
 
+export interface AcquisitionsPage {
+  readonly items: readonly AcquisitionSummary[]
+  readonly totalCount: number
+  readonly limit: number
+  readonly offset: number
+  readonly hasMore: boolean
+}
+
+export type ReconciledCommandResult =
+  | { readonly found: false }
+  | {
+      readonly found: true
+      readonly commandType: 'create_acquisition_with_items'
+      readonly result: CreateAcquisitionResult
+    }
+  | {
+      readonly found: true
+      readonly commandType: 'complete_acquisition_cost_allocation'
+      readonly result: CompleteAllocationResult
+    }
+
 export interface AcquisitionsService {
   listAcquisitions(companyId: string): Promise<ServiceResult<readonly AcquisitionSummary[]>>
+  listAcquisitionsPage?(
+    companyId: string,
+    options: { readonly limit: number; readonly offset: number },
+  ): Promise<ServiceResult<AcquisitionsPage>>
   getAcquisitionDetail(
     companyId: string,
     acquisitionId: string,
@@ -136,4 +169,9 @@ export interface AcquisitionsService {
   completeInitialCostAllocation(
     input: CompleteAllocationInput,
   ): Promise<ServiceResult<CompleteAllocationResult>>
+  checkIdempotentCommandResult?(
+    companyId: string,
+    commandType: IdempotentCommandType,
+    idempotencyKey: string,
+  ): Promise<ServiceResult<ReconciledCommandResult>>
 }

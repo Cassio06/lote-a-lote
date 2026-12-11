@@ -1,9 +1,15 @@
 import { useMemo, useState } from 'react'
-import type {
-  AcquisitionsService,
-  CreateAcquisitionInput,
-  CreateAcquisitionItemInput,
-  CreateAcquisitionResult,
+import {
+  clearAllPendingCommandMarkers,
+  clearPendingCommandMarker,
+  savePendingCommandMarker,
+} from '../../acquisitions/pendingCommandStorage'
+import {
+  isUncertainOutcomeCode,
+  type AcquisitionsService,
+  type CreateAcquisitionInput,
+  type CreateAcquisitionItemInput,
+  type CreateAcquisitionResult,
 } from '../../acquisitions/types'
 import {
   ACQUISITION_TYPE_LABELS,
@@ -34,6 +40,7 @@ import {
   ClockIcon,
   CopyIcon,
   PlusIcon,
+  RefreshIcon,
   TrashIcon,
 } from '../Icons'
 
@@ -51,12 +58,19 @@ interface DraftUnit {
   readonly weightInput: string
 }
 
+interface LockedUncertainSubmission {
+  readonly payload: CreateAcquisitionInput
+  readonly errorMessage: string
+}
+
 interface AcquisitionCreateWizardProps {
+  readonly userId: string
   readonly companyId: string
   readonly service: AcquisitionsService
   readonly onCancel: () => void
-  readonly onCreated: (result: CreateAcquisitionResult) => void
+  readonly onCreated: (result: CreateAcquisitionResult, customBanner?: string) => void
   readonly onSessionExpired: () => void
+  readonly onPendingMarkerChanged?: () => void
 }
 
 type WizardStep = 1 | 2 | 3
@@ -82,11 +96,13 @@ function createEmptyUnit(overrides: Partial<Omit<DraftUnit, 'localId'>> = {}): D
 }
 
 export function AcquisitionCreateWizard({
+  userId,
   companyId,
   service,
   onCancel,
   onCreated,
   onSessionExpired,
+  onPendingMarkerChanged,
 }: AcquisitionCreateWizardProps) {
   const [step, setStep] = useState<WizardStep>(1)
   const [acquisitionType, setAcquisitionType] = useState<AcquisitionType>('lot')
@@ -101,7 +117,10 @@ export function AcquisitionCreateWizard({
   const [units, setUnits] = useState<readonly DraftUnit[]>(() => [createEmptyUnit()])
   const [stepError, setStepError] = useState<string | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [reconciliationNotice, setReconciliationNotice] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [checkingServer, setCheckingServer] = useState(false)
+  const [lockedSubmission, setLockedSubmission] = useState<LockedUncertainSubmission | null>(null)
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
     generateIdempotencyKey('est01-acq'),
   )
@@ -110,9 +129,15 @@ export function AcquisitionCreateWizard({
     ? 'unknown_cost'
     : allocationMode
 
+  const isEditingLocked = lockedSubmission !== null || submitting || checkingServer
+
   function rotateIdempotencyKey() {
+    if (lockedSubmission !== null) {
+      return
+    }
     setIdempotencyKey(generateIdempotencyKey('est01-acq'))
     setSubmitError(null)
+    setReconciliationNotice(null)
   }
 
   const parsedContractedAmount = useMemo(() => {
@@ -128,7 +153,11 @@ export function AcquisitionCreateWizard({
       !parsedContractedAmount.ok ||
       parsedContractedAmount.value === null
     ) {
-      return { valid: false as const, costs: [] as readonly (MoneyCents | null)[], errors: [] as (string | null)[] }
+      return {
+        valid: false as const,
+        costs: [] as readonly (MoneyCents | null)[],
+        errors: [] as (string | null)[],
+      }
     }
 
     const weights: number[] = []
@@ -201,6 +230,7 @@ export function AcquisitionCreateWizard({
   }, [effectiveAllocationMode, parsedContractedAmount, units])
 
   function handleTypeChange(nextType: AcquisitionType) {
+    if (isEditingLocked) return
     rotateIdempotencyKey()
     setAcquisitionType(nextType)
     setStepError(null)
@@ -210,6 +240,7 @@ export function AcquisitionCreateWizard({
   }
 
   function handleUpdateUnit(localId: string, patch: Partial<Omit<DraftUnit, 'localId'>>) {
+    if (isEditingLocked) return
     rotateIdempotencyKey()
     setStepError(null)
     setUnits((prev) =>
@@ -218,7 +249,7 @@ export function AcquisitionCreateWizard({
   }
 
   function handleAddUnit() {
-    if (acquisitionType === 'single_item') {
+    if (isEditingLocked || acquisitionType === 'single_item') {
       return
     }
     rotateIdempotencyKey()
@@ -227,7 +258,7 @@ export function AcquisitionCreateWizard({
   }
 
   function handleDuplicateUnit(source: DraftUnit) {
-    if (acquisitionType === 'single_item') {
+    if (isEditingLocked || acquisitionType === 'single_item') {
       return
     }
     rotateIdempotencyKey()
@@ -251,7 +282,7 @@ export function AcquisitionCreateWizard({
   }
 
   function handleRemoveUnit(localId: string) {
-    if (units.length <= 1) {
+    if (isEditingLocked || units.length <= 1) {
       return
     }
     rotateIdempotencyKey()
@@ -404,28 +435,112 @@ export function AcquisitionCreateWizard({
     }
   }
 
-  async function handleConfirmSubmit() {
-    const payload = buildPayload()
-    if (!payload) {
-      return
-    }
-
+  async function submitPayload(payload: CreateAcquisitionInput) {
     setSubmitting(true)
     setSubmitError(null)
+    setReconciliationNotice(null)
+
+    savePendingCommandMarker(userId, companyId, {
+      commandType: 'create_acquisition_with_items',
+      idempotencyKey: payload.idempotencyKey,
+      startedAt: new Date().toISOString(),
+    })
+    onPendingMarkerChanged?.()
 
     const result = await service.createAcquisition(payload)
     setSubmitting(false)
 
     if (!result.ok) {
       if (result.code === 'session_expired') {
+        clearAllPendingCommandMarkers()
+        onPendingMarkerChanged?.()
         onSessionExpired()
         return
       }
+
+      if (isUncertainOutcomeCode(result.code)) {
+        // Resultado incerto: trava edição até reconciliar ou reenviar o mesmo conteúdo com a mesma chave.
+        setLockedSubmission({
+          payload,
+          errorMessage: result.message,
+        })
+        setSubmitError(result.message)
+        return
+      }
+
+      // Rejeição definitiva confirmada pelo servidor: libera marcador e mantém edição disponível.
+      clearPendingCommandMarker(userId, companyId)
+      onPendingMarkerChanged?.()
+      setLockedSubmission(null)
       setSubmitError(result.message)
       return
     }
 
+    clearPendingCommandMarker(userId, companyId)
+    onPendingMarkerChanged?.()
+    setLockedSubmission(null)
     onCreated(result.data)
+  }
+
+  async function handleConfirmSubmit() {
+    if (lockedSubmission) {
+      await submitPayload(lockedSubmission.payload)
+      return
+    }
+    const payload = buildPayload()
+    if (!payload) {
+      return
+    }
+    await submitPayload(payload)
+  }
+
+  async function handleVerifyOnServer() {
+    if (!lockedSubmission || !service.checkIdempotentCommandResult) {
+      return
+    }
+
+    setCheckingServer(true)
+    setSubmitError(null)
+    setReconciliationNotice(null)
+
+    const checkRes = await service.checkIdempotentCommandResult(
+      companyId,
+      'create_acquisition_with_items',
+      lockedSubmission.payload.idempotencyKey,
+    )
+
+    setCheckingServer(false)
+
+    if (!checkRes.ok) {
+      if (checkRes.code === 'session_expired') {
+        clearAllPendingCommandMarkers()
+        onPendingMarkerChanged?.()
+        onSessionExpired()
+        return
+      }
+      setSubmitError(checkRes.message)
+      return
+    }
+
+    if (checkRes.data.found && checkRes.data.commandType === 'create_acquisition_with_items') {
+      clearPendingCommandMarker(userId, companyId)
+      onPendingMarkerChanged?.()
+      setLockedSubmission(null)
+      onCreated(
+        checkRes.data.result,
+        'A confirmação anterior já havia sido gravada no banco (resposta recuperada com segurança, sem duplicação).',
+      )
+      return
+    }
+
+    // Confirmado no banco que a tentativa anterior NÃO foi gravada: libera edição com segurança.
+    clearPendingCommandMarker(userId, companyId)
+    onPendingMarkerChanged?.()
+    setLockedSubmission(null)
+    setSubmitError(null)
+    setReconciliationNotice(
+      'Confirmado no servidor: a tentativa anterior não chegou a ser gravada no banco. Você já pode editar os dados ou confirmar novamente.',
+    )
   }
 
   const reviewCosts: readonly (MoneyCents | null)[] = useMemo(() => {
@@ -726,7 +841,6 @@ export function AcquisitionCreateWizard({
             ) : null}
           </div>
 
-          {/* Seletor do modo de alocação */}
           {!isUnknownCost ? (
             <fieldset className="flex flex-col gap-2">
               <legend className="text-sm font-semibold text-[var(--hm-text)]">
@@ -795,7 +909,6 @@ export function AcquisitionCreateWizard({
             </div>
           )}
 
-          {/* Painel ao vivo de fechamento / aviso pendente */}
           {effectiveAllocationMode === 'pending' ? (
             <div className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-xs leading-relaxed sm:text-sm">
               <ClockIcon className="mt-0.5 h-4 w-4 shrink-0" />
@@ -854,7 +967,6 @@ export function AcquisitionCreateWizard({
             ))}
           </datalist>
 
-          {/* Lista de unidades */}
           <div className="flex flex-col gap-4">
             {units.map((unit, index) => {
               const unitNumber = index + 1
@@ -1172,15 +1284,37 @@ export function AcquisitionCreateWizard({
             </p>
           </div>
 
+          {reconciliationNotice ? (
+            <div
+              role="status"
+              className="hm-badge-action flex items-start gap-2.5 rounded-xl p-3.5 text-sm leading-relaxed"
+            >
+              <CheckCircleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{reconciliationNotice}</span>
+            </div>
+          ) : null}
+
           {submitError ? (
             <div
               role="alert"
-              className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-sm leading-relaxed"
+              className="hm-badge-attention flex flex-col gap-2 rounded-xl p-3.5 text-sm leading-relaxed"
             >
-              <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
-              <div className="min-w-0">
-                <p className="font-semibold">Não foi possível concluir a confirmação</p>
-                <p className="mt-0.5">{submitError}</p>
+              <div className="flex items-start gap-2.5">
+                <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="min-w-0">
+                  <p className="font-semibold">
+                    {lockedSubmission
+                      ? 'Resultado incerto após perda da resposta'
+                      : 'Não foi possível concluir a confirmação'}
+                  </p>
+                  <p className="mt-0.5">{submitError}</p>
+                  {lockedSubmission ? (
+                    <p className="mt-1 text-xs">
+                      A edição permanece bloqueada para impedir duplicação enquanto o resultado da
+                      confirmação original não for verificado no servidor.
+                    </p>
+                  ) : null}
+                </div>
               </div>
             </div>
           ) : null}
@@ -1277,30 +1411,50 @@ export function AcquisitionCreateWizard({
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--hm-border)] pt-4">
             <button
               type="button"
-              disabled={submitting}
+              disabled={isEditingLocked}
               onClick={() => {
+                if (isEditingLocked) return
                 setStepError(null)
                 setStep(2)
               }}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
             >
               Editar unidades
             </button>
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => void handleConfirmSubmit()}
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
-            >
-              <CheckCircleIcon className="h-4 w-4 shrink-0" />
-              <span>
-                {submitting
-                  ? 'Confirmando aquisição...'
-                  : submitError
-                    ? 'Tentar confirmar novamente'
-                    : 'Confirmar aquisição'}
-              </span>
-            </button>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {lockedSubmission && service.checkIdempotentCommandResult ? (
+                <button
+                  type="button"
+                  disabled={submitting || checkingServer}
+                  onClick={() => void handleVerifyOnServer()}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                >
+                  <RefreshIcon className="h-4 w-4 shrink-0" />
+                  <span>
+                    {checkingServer ? 'Verificando no servidor...' : 'Verificar se já foi gravada'}
+                  </span>
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                disabled={submitting || checkingServer}
+                onClick={() => void handleConfirmSubmit()}
+                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
+              >
+                <CheckCircleIcon className="h-4 w-4 shrink-0" />
+                <span>
+                  {submitting
+                    ? 'Confirmando aquisição...'
+                    : lockedSubmission
+                      ? 'Reenviar mesma confirmação'
+                      : submitError
+                        ? 'Tentar confirmar novamente'
+                        : 'Confirmar aquisição'}
+                </span>
+              </button>
+            </div>
           </div>
         </section>
       ) : null}

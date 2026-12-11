@@ -40,6 +40,10 @@ describe('EST-01 · Upgrade aditivo desde FND-03 preservando aquisições, unida
       resolve(migrationsDir, '20261211000400_est01_acquisitions_and_cost_allocation.sql'),
       'utf8',
     )
+    const est01HardeningSql = await readFile(
+      resolve(migrationsDir, '20261211000500_est01_review_hardening.sql'),
+      'utf8',
+    )
 
     const adminConn = new PgClient({ connectionString: databaseUrl })
     await adminConn.connect()
@@ -143,8 +147,9 @@ describe('EST-01 · Upgrade aditivo desde FND-03 preservando aquisições, unida
         )
         const pendingItemIds = pendingItemsRes.rows.map((r) => r.id)
 
-        // 3. Aplica a migration aditiva da EST-01
+        // 3. Aplica as migrations aditivas da EST-01 em ordem
         await upgradeConn.query(est01Sql)
+        await upgradeConn.query(est01HardeningSql)
 
         // 4. Confirma preservação integral dos registros FND-03
         const preserved = await upgradeConn.query<{
@@ -209,6 +214,35 @@ describe('EST-01 · Upgrade aditivo desde FND-03 preservando aquisições, unida
         expect(
           allocUpgradeRes.rows[0]?.response_payload.items.map((i) => i.allocated_cost_cents),
         ).toEqual([34, 33, 33])
+
+        // 7. Confirma reconciliação e consulta agregada pós-upgrade
+        const reconcileRes = await upgradeConn.query<{ found: boolean }>(
+          `
+            select found
+            from public.get_idempotent_command_result(
+              $1, 'complete_acquisition_cost_allocation', 'upg-complete-pending'
+            )
+          `,
+          [existingCompanyId],
+        )
+        expect(reconcileRes.rows[0]?.found).toBe(true)
+
+        const summaryRes = await upgradeConn.query<{
+          id: string
+          item_count: string
+          allocated_sum_cents: string | null
+        }>(
+          `
+            select id, item_count, allocated_sum_cents
+            from public.list_company_acquisitions_summary($1, 50, 0)
+            order by competence_date asc
+          `,
+          [existingCompanyId],
+        )
+        expect(summaryRes.rows).toHaveLength(2)
+        expect(Number(summaryRes.rows[0]?.item_count)).toBe(1)
+        expect(Number(summaryRes.rows[1]?.item_count)).toBe(3)
+        expect(Number(summaryRes.rows[1]?.allocated_sum_cents)).toBe(100)
       } finally {
         await upgradeConn.end()
       }

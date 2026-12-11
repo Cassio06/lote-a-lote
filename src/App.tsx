@@ -1,4 +1,9 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  clearAllPendingCommandMarkers,
+  clearPendingCommandMarker,
+  loadPendingCommandMarker,
+} from './acquisitions/pendingCommandStorage'
 import { createSupabaseAcquisitionsService } from './acquisitions/supabaseAcquisitionsService'
 import type { AcquisitionsService } from './acquisitions/types'
 import { getAppConfig } from './app/config'
@@ -85,8 +90,93 @@ export function App({
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio')
   const [acquisitionsViewKey, setAcquisitionsViewKey] = useState(0)
   const [acquisitionsInitialView, setAcquisitionsInitialView] = useState<'list' | 'create'>('list')
+  const [recoveredDetail, setRecoveredDetail] = useState<{
+    readonly acquisitionId: string
+    readonly banner: string
+  } | null>(null)
+
+  const authenticatedUserId = auth.state.status === 'authenticated' ? auth.state.user.id : null
+  const authenticatedCompanyId =
+    auth.state.status === 'authenticated' ? auth.state.company.companyId : null
+
+  // Limpa marcadores opacos sempre que não houver sessão autorizada ativa (logout/expiração/visitante).
+  useEffect(() => {
+    if (
+      auth.state.status === 'unauthenticated' ||
+      auth.state.status === 'unauthorized_no_company'
+    ) {
+      clearAllPendingCommandMarkers()
+    }
+  }, [auth.state.status])
+
+  // Reconcilia automaticamente confirmação de resultado incerto após recarga da página
+  // mantendo o estado restrito ao par (userId, companyId) autorizado.
+  useEffect(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId || !acquisitionsService?.checkIdempotentCommandResult) {
+      return
+    }
+
+    const marker = loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+
+    let active = true
+    async function reconcileOnLoad() {
+      const checkRes = await acquisitionsService!.checkIdempotentCommandResult!(
+        authenticatedCompanyId!,
+        marker!.commandType,
+        marker!.idempotencyKey,
+      )
+      if (!active) {
+        return
+      }
+
+      if (!checkRes.ok) {
+        if (checkRes.code === 'session_expired') {
+          clearAllPendingCommandMarkers()
+          void auth.signOut()
+          return
+        }
+        // Rede ainda indisponível: abre Aquisições para exibir o aviso de verificação pendente.
+        setRecoveredDetail(null)
+        setAcquisitionsInitialView('list')
+        setAcquisitionsViewKey((prev) => prev + 1)
+        setActiveSection('aquisicoes')
+        return
+      }
+
+      clearPendingCommandMarker(authenticatedUserId!, authenticatedCompanyId!)
+
+      if (checkRes.data.found) {
+        const banner =
+          checkRes.data.commandType === 'create_acquisition_with_items'
+            ? 'Confirmação anterior recuperada após recarga: a aquisição já havia sido gravada no banco (sem duplicação).'
+            : 'Alocação inicial anterior recuperada após recarga: já havia sido confirmada no banco.'
+        setRecoveredDetail({
+          acquisitionId: checkRes.data.result.acquisitionId,
+          banner,
+        })
+        setAcquisitionsInitialView('list')
+        setAcquisitionsViewKey((prev) => prev + 1)
+        setActiveSection('aquisicoes')
+        return
+      }
+
+      setRecoveredDetail(null)
+      setAcquisitionsInitialView('list')
+      setAcquisitionsViewKey((prev) => prev + 1)
+      setActiveSection('aquisicoes')
+    }
+
+    void reconcileOnLoad()
+    return () => {
+      active = false
+    }
+  }, [acquisitionsService, auth, authenticatedCompanyId, authenticatedUserId])
 
   const handleOpenNewAcquisition = useCallback(() => {
+    setRecoveredDetail(null)
     setAcquisitionsInitialView('create')
     setAcquisitionsViewKey((prev) => prev + 1)
     setActiveSection('aquisicoes')
@@ -94,15 +184,22 @@ export function App({
 
   const handleSelectNavSection = useCallback((sectionId: NavSectionId) => {
     if (sectionId === 'aquisicoes') {
+      setRecoveredDetail(null)
       setAcquisitionsInitialView('list')
       setAcquisitionsViewKey((prev) => prev + 1)
     }
     setActiveSection(sectionId)
   }, [])
 
-  const handleSessionExpired = useCallback(() => {
-    void auth.signOut()
+  const handleSignOut = useCallback(async () => {
+    clearAllPendingCommandMarkers()
+    setRecoveredDetail(null)
+    await auth.signOut()
   }, [auth])
+
+  const handleSessionExpired = useCallback(() => {
+    void handleSignOut()
+  }, [handleSignOut])
 
   if (auth.state.status !== 'authenticated') {
     return (
@@ -113,7 +210,7 @@ export function App({
         onSignIn={auth.signIn}
         onRequestPasswordReset={auth.requestPasswordReset}
         onUpdatePassword={auth.updatePassword}
-        onSignOut={auth.signOut}
+        onSignOut={handleSignOut}
         onRetryAccessCheck={auth.retryAccessCheck}
         onReturnToLogin={auth.returnToLogin}
       />
@@ -190,7 +287,7 @@ export function App({
             </p>
             <button
               type="button"
-              onClick={() => void auth.signOut()}
+              onClick={() => void handleSignOut()}
               className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
             >
               <LogOutIcon className="h-4 w-4 shrink-0" />
@@ -237,7 +334,7 @@ export function App({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void auth.signOut()}
+                  onClick={() => void handleSignOut()}
                   className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] lg:hidden cursor-pointer"
                 >
                   <LogOutIcon className="h-4 w-4 shrink-0" />
@@ -333,9 +430,11 @@ export function App({
             ) : activeSection === 'aquisicoes' ? (
               <AcquisitionsSection
                 key={acquisitionsViewKey}
+                userId={user.id}
                 companyId={company.companyId}
                 service={acquisitionsService}
                 initialView={acquisitionsInitialView}
+                initialDetail={recoveredDetail}
                 onSessionExpired={handleSessionExpired}
               />
             ) : (

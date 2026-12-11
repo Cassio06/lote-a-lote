@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
+  MAX_SAFE_CENTS,
   deriveAcquisitionAllocationStatus,
   type DerivedAllocationStatus,
 } from '../domain/acquisitions'
@@ -15,17 +16,30 @@ import {
 import type {
   AcquisitionDetail,
   AcquisitionSummary,
+  AcquisitionsPage,
   AcquisitionsService,
   CompleteAllocationInput,
   CompleteAllocationResult,
   CreateAcquisitionInput,
   CreateAcquisitionResult,
+  IdempotentCommandType,
+  ReconciledCommandResult,
   ServiceErrorCode,
   ServiceResult,
 } from './types'
 
+const SUMMARY_PAGE_SIZE = 500
+const DETAIL_PAGE_SIZE = 500
+
 interface RawAcquisitionRow extends Omit<AcquisitionRecord, 'contracted_amount_cents'> {
   readonly contracted_amount_cents: number | string | null
+}
+
+interface RawAcquisitionSummaryRow extends RawAcquisitionRow {
+  readonly item_count: number | string
+  readonly allocated_item_count: number | string
+  readonly allocated_sum_cents: number | string | null
+  readonly total_acquisitions: number | string
 }
 
 interface RawInventoryItemRow
@@ -34,16 +48,16 @@ interface RawInventoryItemRow
   readonly listed_price_cents: number | string | null
 }
 
-interface RawSummaryItemRow {
-  readonly id: string
-  readonly origin_acquisition_id: string | null
-  readonly allocated_cost_cents: number | string | null
-}
-
 interface RpcCommandRow {
   readonly replayed: boolean
   readonly execution_id: string
   readonly response_payload: Record<string, unknown>
+}
+
+interface RpcReconcileRow {
+  readonly found: boolean
+  readonly execution_id: string | null
+  readonly response_payload: Record<string, unknown> | null
 }
 
 interface SupabaseErrorLike {
@@ -54,10 +68,22 @@ interface SupabaseErrorLike {
 
 function normalizeAcquisitionRow(row: RawAcquisitionRow): AcquisitionRecord {
   return {
-    ...row,
+    id: row.id,
+    company_id: row.company_id,
+    acquisition_type: row.acquisition_type,
+    title: row.title,
+    status: row.status,
+    competence_date: row.competence_date,
+    currency_code: row.currency_code,
     contracted_amount_cents: parseOptionalMoneyCents(row.contracted_amount_cents),
     cost_allocation_method: row.cost_allocation_method ?? null,
     cost_allocated_at: row.cost_allocated_at ?? null,
+    notes: row.notes,
+    source_system: row.source_system,
+    recorded_by_source: row.recorded_by_source,
+    created_by: row.created_by,
+    recorded_at: row.recorded_at,
+    updated_at: row.updated_at,
   }
 }
 
@@ -66,6 +92,85 @@ function normalizeInventoryItemRow(row: RawInventoryItemRow): InventoryItemRecor
     ...row,
     allocated_cost_cents: parseOptionalMoneyCents(row.allocated_cost_cents),
     listed_price_cents: parseOptionalMoneyCents(row.listed_price_cents),
+  }
+}
+
+function deriveSummaryStatus(row: RawAcquisitionSummaryRow, acquisition: AcquisitionRecord): DerivedAllocationStatus {
+  if (acquisition.contracted_amount_cents === null) {
+    return 'unknown_cost'
+  }
+  if (acquisition.cost_allocated_at !== null && acquisition.cost_allocated_at !== undefined) {
+    return 'allocated'
+  }
+  const itemCount = Number(row.item_count)
+  const allocatedCount = Number(row.allocated_item_count)
+  if (itemCount > 0 && allocatedCount === itemCount) {
+    return 'allocated'
+  }
+  return 'pending'
+}
+
+function parseCreateResponsePayload(
+  replayed: boolean,
+  executionId: string,
+  payload: Record<string, unknown>,
+): CreateAcquisitionResult {
+  const rawItems = Array.isArray(payload.items) ? payload.items : []
+  return {
+    replayed,
+    executionId,
+    acquisitionId: String(payload.acquisition_id),
+    contractedAmountCents: parseOptionalMoneyCents(
+      payload.contracted_amount_cents as number | string | null | undefined,
+    ),
+    costAllocationMethod: (payload.cost_allocation_method as CostAllocationMethod | null) ?? null,
+    costAllocatedAt: (payload.cost_allocated_at as string | null) ?? null,
+    allocationStatus: payload.allocation_status as DerivedAllocationStatus,
+    itemCount: Number(payload.item_count ?? rawItems.length),
+    allocatedTotalCents: parseOptionalMoneyCents(
+      payload.allocated_total_cents as number | string | null | undefined,
+    ),
+    items: rawItems.map((entry) => {
+      const record = entry as Record<string, unknown>
+      return {
+        id: String(record.id),
+        sku: String(record.sku),
+        category: String(record.category),
+        title: String(record.title),
+        allocated_cost_cents: parseOptionalMoneyCents(
+          record.allocated_cost_cents as number | string | null | undefined,
+        ),
+        event_id: String(record.event_id),
+      }
+    }),
+  }
+}
+
+function parseCompleteAllocationPayload(
+  replayed: boolean,
+  executionId: string,
+  payload: Record<string, unknown>,
+): CompleteAllocationResult {
+  const rawItems = Array.isArray(payload.items) ? payload.items : []
+  return {
+    replayed,
+    executionId,
+    acquisitionId: String(payload.acquisition_id),
+    contractedAmountCents: parseMoneyCents(payload.contracted_amount_cents as number | string),
+    costAllocationMethod: payload.cost_allocation_method as CostAllocationMethod,
+    costAllocatedAt: String(payload.cost_allocated_at),
+    itemCount: Number(payload.item_count ?? rawItems.length),
+    allocatedTotalCents: parseMoneyCents(payload.allocated_total_cents as number | string),
+    items: rawItems.map((entry) => {
+      const record = entry as Record<string, unknown>
+      return {
+        id: String(record.id),
+        sku: String(record.sku),
+        title: String(record.title),
+        allocated_cost_cents: parseMoneyCents(record.allocated_cost_cents as number | string),
+        event_id: String(record.event_id),
+      }
+    }),
   }
 }
 
@@ -170,13 +275,16 @@ function mapSupabaseError(error: SupabaseErrorLike, fallbackMessage: string): {
   if (
     message.includes('failed to fetch') ||
     message.includes('networkerror') ||
-    message.includes('fetch failed')
+    message.includes('fetch failed') ||
+    message.includes('err_failed') ||
+    message.includes('load failed') ||
+    message.includes('aborted')
   ) {
     return {
       ok: false,
       code: 'network',
       message:
-        'Não foi possível confirmar a resposta do servidor. Seus dados foram mantidos — tente novamente com segurança (a operação é idempotente).',
+        'A resposta do servidor foi perdida, mas a confirmação pode já ter sido gravada no banco. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
     }
   }
 
@@ -187,89 +295,175 @@ function mapSupabaseError(error: SupabaseErrorLike, fallbackMessage: string): {
   }
 }
 
-function computeAllocatedSum(items: readonly { readonly allocated_cost_cents: MoneyCents | null }[]): MoneyCents | null {
+function computeAllocatedSum(
+  items: readonly { readonly allocated_cost_cents: MoneyCents | null }[],
+): MoneyCents | null {
   if (items.length === 0 || items.some((item) => item.allocated_cost_cents === null)) {
     return null
   }
-  let sum = 0
+  let sum = 0n
   for (const item of items) {
-    sum += item.allocated_cost_cents ?? 0
+    sum += BigInt(item.allocated_cost_cents ?? 0)
   }
-  return parseMoneyCents(sum)
+  if (sum > BigInt(MAX_SAFE_CENTS)) {
+    throw new RangeError('A soma dos custos alocados excedeu o limite inteiro seguro.')
+  }
+  return parseMoneyCents(Number(sum))
 }
 
 export function createSupabaseAcquisitionsService(client: SupabaseClient): AcquisitionsService {
-  return {
-    async listAcquisitions(companyId: string): Promise<ServiceResult<readonly AcquisitionSummary[]>> {
-      try {
-        const { data: acqRows, error: acqError } = await client
-          .from('acquisitions')
-          .select(
-            'id, company_id, acquisition_type, title, status, competence_date, currency_code, contracted_amount_cents, cost_allocation_method, cost_allocated_at, notes, source_system, recorded_by_source, created_by, recorded_at, updated_at',
-          )
-          .eq('company_id', companyId)
-          .order('competence_date', { ascending: false })
-          .order('recorded_at', { ascending: false })
-          .order('id', { ascending: false })
-          .returns<RawAcquisitionRow[]>()
-
-        if (acqError) {
-          return mapSupabaseError(
-            acqError,
-            'Não foi possível carregar as aquisições desta empresa.',
-          )
-        }
-
-        const acquisitions = (acqRows ?? []).map(normalizeAcquisitionRow)
-        if (acquisitions.length === 0) {
-          return { ok: true, data: [] }
-        }
-
-        const acquisitionIds = acquisitions.map((acq) => acq.id)
-        const { data: itemRows, error: itemError } = await client
-          .from('inventory_items')
-          .select('id, origin_acquisition_id, allocated_cost_cents')
-          .eq('company_id', companyId)
-          .in('origin_acquisition_id', acquisitionIds)
-          .returns<RawSummaryItemRow[]>()
-
-        if (itemError) {
-          return mapSupabaseError(
-            itemError,
-            'Não foi possível carregar as unidades vinculadas às aquisições.',
-          )
-        }
-
-        const itemsByAcq = new Map<string, { readonly allocated_cost_cents: MoneyCents | null }[]>()
-        for (const row of itemRows ?? []) {
-          if (!row.origin_acquisition_id) {
-            continue
-          }
-          const bucket = itemsByAcq.get(row.origin_acquisition_id) ?? []
-          bucket.push({
-            allocated_cost_cents: parseOptionalMoneyCents(row.allocated_cost_cents),
-          })
-          itemsByAcq.set(row.origin_acquisition_id, bucket)
-        }
-
-        const summaries: AcquisitionSummary[] = acquisitions.map((acquisition) => {
-          const linkedItems = itemsByAcq.get(acquisition.id) ?? []
-          const allocationStatus = deriveAcquisitionAllocationStatus(acquisition, linkedItems)
-          return {
-            acquisition,
-            itemCount: linkedItems.length,
-            allocatedSumCents: computeAllocatedSum(linkedItems),
-            allocationStatus,
-          }
+  async function fetchSummaryPage(
+    companyId: string,
+    limit: number,
+    offset: number,
+  ): Promise<ServiceResult<AcquisitionsPage>> {
+    try {
+      const { data, error } = await client
+        .rpc('list_company_acquisitions_summary', {
+          p_company_id: companyId,
+          p_limit: limit,
+          p_offset: offset,
         })
+        .returns<RawAcquisitionSummaryRow[]>()
 
-        return { ok: true, data: summaries }
-      } catch (err) {
+      if (error) {
         return mapSupabaseError(
-          { message: err instanceof Error ? err.message : String(err) },
+          error,
           'Não foi possível carregar as aquisições desta empresa.',
         )
       }
+
+      const rows = Array.isArray(data) ? data : []
+      const totalCount = rows.length > 0 ? Number(rows[0]!.total_acquisitions) : 0
+      const items: AcquisitionSummary[] = rows.map((row) => {
+        const acquisition = normalizeAcquisitionRow(row)
+        return {
+          acquisition,
+          itemCount: Number(row.item_count),
+          allocatedSumCents: parseOptionalMoneyCents(row.allocated_sum_cents),
+          allocationStatus: deriveSummaryStatus(row, acquisition),
+        }
+      })
+
+      return {
+        ok: true,
+        data: {
+          items,
+          totalCount,
+          limit,
+          offset,
+          hasMore: offset + items.length < totalCount,
+        },
+      }
+    } catch (err) {
+      return mapSupabaseError(
+        { message: err instanceof Error ? err.message : String(err) },
+        'Não foi possível carregar as aquisições desta empresa.',
+      )
+    }
+  }
+
+  async function fetchAllDetailItems(
+    companyId: string,
+    acquisitionId: string,
+  ): Promise<ServiceResult<readonly InventoryItemRecord[]>> {
+    const collected: InventoryItemRecord[] = []
+    let offset = 0
+
+    for (;;) {
+      const { data, error } = await client
+        .from('inventory_items')
+        .select(
+          'id, company_id, origin_acquisition_id, sku, category, title, brand, model, serial_number, condition, operational_status, entry_date, currency_code, allocated_cost_cents, listed_price_cents, notes, recorded_by_source, created_by, recorded_at, updated_at, version',
+        )
+        .eq('company_id', companyId)
+        .eq('origin_acquisition_id', acquisitionId)
+        .order('recorded_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(offset, offset + DETAIL_PAGE_SIZE - 1)
+        .returns<RawInventoryItemRow[]>()
+
+      if (error) {
+        return mapSupabaseError(
+          error,
+          'Não foi possível carregar as unidades vinculadas a esta aquisição.',
+        )
+      }
+
+      const batch = (data ?? []).map(normalizeInventoryItemRow)
+      collected.push(...batch)
+      if (batch.length < DETAIL_PAGE_SIZE) {
+        break
+      }
+      offset += DETAIL_PAGE_SIZE
+    }
+
+    return { ok: true, data: collected }
+  }
+
+  async function fetchAllDetailEvents(
+    companyId: string,
+    acquisitionId: string,
+  ): Promise<ServiceResult<readonly InventoryItemEventRecord[]>> {
+    const collected: InventoryItemEventRecord[] = []
+    let offset = 0
+
+    for (;;) {
+      const { data, error } = await client
+        .from('inventory_item_events')
+        .select(
+          'id, company_id, item_id, acquisition_id, event_type, previous_status, new_status, business_date, recorded_at, actor_user_id, actor_source, command_execution_id, summary, details',
+        )
+        .eq('company_id', companyId)
+        .eq('acquisition_id', acquisitionId)
+        .order('recorded_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(offset, offset + DETAIL_PAGE_SIZE - 1)
+        .returns<InventoryItemEventRecord[]>()
+
+      if (error) {
+        return mapSupabaseError(
+          error,
+          'Não foi possível carregar o histórico de eventos desta aquisição.',
+        )
+      }
+
+      const batch = data ?? []
+      collected.push(...batch)
+      if (batch.length < DETAIL_PAGE_SIZE) {
+        break
+      }
+      offset += DETAIL_PAGE_SIZE
+    }
+
+    return { ok: true, data: collected }
+  }
+
+  return {
+    listAcquisitionsPage(
+      companyId: string,
+      options: { readonly limit: number; readonly offset: number },
+    ): Promise<ServiceResult<AcquisitionsPage>> {
+      return fetchSummaryPage(companyId, options.limit, options.offset)
+    },
+
+    async listAcquisitions(companyId: string): Promise<ServiceResult<readonly AcquisitionSummary[]>> {
+      const collected: AcquisitionSummary[] = []
+      let offset = 0
+
+      for (;;) {
+        const pageRes = await fetchSummaryPage(companyId, SUMMARY_PAGE_SIZE, offset)
+        if (!pageRes.ok) {
+          return pageRes
+        }
+        collected.push(...pageRes.data.items)
+        if (!pageRes.data.hasMore || pageRes.data.items.length === 0) {
+          break
+        }
+        offset += pageRes.data.items.length
+      }
+
+      return { ok: true, data: collected }
     },
 
     async getAcquisitionDetail(
@@ -303,44 +497,20 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
         const acquisition = normalizeAcquisitionRow(rawAcq)
 
         const [itemsResponse, eventsResponse] = await Promise.all([
-          client
-            .from('inventory_items')
-            .select(
-              'id, company_id, origin_acquisition_id, sku, category, title, brand, model, serial_number, condition, operational_status, entry_date, currency_code, allocated_cost_cents, listed_price_cents, notes, recorded_by_source, created_by, recorded_at, updated_at, version',
-            )
-            .eq('company_id', companyId)
-            .eq('origin_acquisition_id', acquisitionId)
-            .order('recorded_at', { ascending: true })
-            .order('id', { ascending: true })
-            .returns<RawInventoryItemRow[]>(),
-          client
-            .from('inventory_item_events')
-            .select(
-              'id, company_id, item_id, acquisition_id, event_type, previous_status, new_status, business_date, recorded_at, actor_user_id, actor_source, command_execution_id, summary, details',
-            )
-            .eq('company_id', companyId)
-            .eq('acquisition_id', acquisitionId)
-            .order('recorded_at', { ascending: false })
-            .order('id', { ascending: false })
-            .returns<InventoryItemEventRecord[]>(),
+          fetchAllDetailItems(companyId, acquisitionId),
+          fetchAllDetailEvents(companyId, acquisitionId),
         ])
 
-        if (itemsResponse.error) {
-          return mapSupabaseError(
-            itemsResponse.error,
-            'Não foi possível carregar as unidades vinculadas a esta aquisição.',
-          )
+        if (!itemsResponse.ok) {
+          return itemsResponse
         }
 
-        if (eventsResponse.error) {
-          return mapSupabaseError(
-            eventsResponse.error,
-            'Não foi possível carregar o histórico de eventos desta aquisição.',
-          )
+        if (!eventsResponse.ok) {
+          return eventsResponse
         }
 
-        const rawItems = (itemsResponse.data ?? []).map(normalizeInventoryItemRow)
-        const events = eventsResponse.data ?? []
+        const rawItems = itemsResponse.data
+        const events = eventsResponse.data
 
         // Preserva a ordem original das unidades registradas (unit_position no evento 'acquired'),
         // mantendo fallback determinístico (recorded_at, id) para registros anteriores da FND-03.
@@ -419,7 +589,7 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
         if (error) {
           return mapSupabaseError(
             error,
-            'Não foi possível registrar a aquisição. Seus dados foram preservados para tentar novamente.',
+            'A resposta do servidor não pôde ser confirmada. Verifique o resultado ou reenvie a mesma confirmação antes de editar.',
           )
         }
 
@@ -428,48 +598,23 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
           return {
             ok: false,
             code: 'unknown',
-            message: 'Resposta incompleta ao registrar aquisição. Tente novamente com a mesma confirmação.',
+            message:
+              'Resposta incompleta ao registrar aquisição. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
           }
         }
 
-        const payload = row.response_payload
-        const rawItems = Array.isArray(payload.items) ? payload.items : []
-
         return {
           ok: true,
-          data: {
-            replayed: Boolean(row.replayed),
-            executionId: row.execution_id,
-            acquisitionId: String(payload.acquisition_id),
-            contractedAmountCents: parseOptionalMoneyCents(
-              payload.contracted_amount_cents as number | string | null | undefined,
-            ),
-            costAllocationMethod: (payload.cost_allocation_method as CostAllocationMethod | null) ?? null,
-            costAllocatedAt: (payload.cost_allocated_at as string | null) ?? null,
-            allocationStatus: payload.allocation_status as DerivedAllocationStatus,
-            itemCount: Number(payload.item_count ?? rawItems.length),
-            allocatedTotalCents: parseOptionalMoneyCents(
-              payload.allocated_total_cents as number | string | null | undefined,
-            ),
-            items: rawItems.map((entry) => {
-              const record = entry as Record<string, unknown>
-              return {
-                id: String(record.id),
-                sku: String(record.sku),
-                category: String(record.category),
-                title: String(record.title),
-                allocated_cost_cents: parseOptionalMoneyCents(
-                  record.allocated_cost_cents as number | string | null | undefined,
-                ),
-                event_id: String(record.event_id),
-              }
-            }),
-          },
+          data: parseCreateResponsePayload(
+            Boolean(row.replayed),
+            row.execution_id,
+            row.response_payload,
+          ),
         }
       } catch (err) {
         return mapSupabaseError(
           { message: err instanceof Error ? err.message : String(err) },
-          'Não foi possível registrar a aquisição. Seus dados foram preservados para tentar novamente.',
+          'A resposta do servidor foi perdida. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
         )
       }
     },
@@ -497,7 +642,7 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
         if (error) {
           return mapSupabaseError(
             error,
-            'Não foi possível concluir a alocação de custo. Seus valores foram preservados.',
+            'A resposta do servidor não pôde ser confirmada ao concluir a alocação. Verifique o resultado ou reenvie a mesma alocação antes de editar.',
           )
         }
 
@@ -506,44 +651,79 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
           return {
             ok: false,
             code: 'unknown',
-            message: 'Resposta incompleta ao concluir alocação de custo. Tente novamente.',
+            message:
+              'Resposta incompleta ao concluir alocação de custo. Verifique o resultado ou reenvie exatamente a mesma confirmação.',
           }
         }
 
-        const payload = row.response_payload
-        const rawItems = Array.isArray(payload.items) ? payload.items : []
+        return {
+          ok: true,
+          data: parseCompleteAllocationPayload(
+            Boolean(row.replayed),
+            row.execution_id,
+            row.response_payload,
+          ),
+        }
+      } catch (err) {
+        return mapSupabaseError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'A resposta do servidor foi perdida ao concluir a alocação. Verifique o resultado ou reenvie a mesma alocação.',
+        )
+      }
+    },
+
+    async checkIdempotentCommandResult(
+      companyId: string,
+      commandType: IdempotentCommandType,
+      idempotencyKey: string,
+    ): Promise<ServiceResult<ReconciledCommandResult>> {
+      try {
+        const { data, error } = await client
+          .rpc('get_idempotent_command_result', {
+            p_company_id: companyId,
+            p_command_type: commandType,
+            p_idempotency_key: idempotencyKey,
+          })
+          .returns<RpcReconcileRow[]>()
+
+        if (error) {
+          return mapSupabaseError(
+            error,
+            'Não foi possível verificar se a confirmação anterior foi gravada no banco.',
+          )
+        }
+
+        const row = Array.isArray(data)
+          ? data[0]
+          : (data as unknown as RpcReconcileRow | undefined)
+
+        if (!row || !row.found || !row.execution_id || !row.response_payload) {
+          return { ok: true, data: { found: false } }
+        }
+
+        if (commandType === 'create_acquisition_with_items') {
+          return {
+            ok: true,
+            data: {
+              found: true,
+              commandType,
+              result: parseCreateResponsePayload(true, row.execution_id, row.response_payload),
+            },
+          }
+        }
 
         return {
           ok: true,
           data: {
-            replayed: Boolean(row.replayed),
-            executionId: row.execution_id,
-            acquisitionId: String(payload.acquisition_id),
-            contractedAmountCents: parseMoneyCents(
-              payload.contracted_amount_cents as number | string,
-            ),
-            costAllocationMethod: payload.cost_allocation_method as CostAllocationMethod,
-            costAllocatedAt: String(payload.cost_allocated_at),
-            itemCount: Number(payload.item_count ?? rawItems.length),
-            allocatedTotalCents: parseMoneyCents(payload.allocated_total_cents as number | string),
-            items: rawItems.map((entry) => {
-              const record = entry as Record<string, unknown>
-              return {
-                id: String(record.id),
-                sku: String(record.sku),
-                title: String(record.title),
-                allocated_cost_cents: parseMoneyCents(
-                  record.allocated_cost_cents as number | string,
-                ),
-                event_id: String(record.event_id),
-              }
-            }),
+            found: true,
+            commandType,
+            result: parseCompleteAllocationPayload(true, row.execution_id, row.response_payload),
           },
         }
       } catch (err) {
         return mapSupabaseError(
           { message: err instanceof Error ? err.message : String(err) },
-          'Não foi possível concluir a alocação de custo. Seus valores foram preservados.',
+          'Não foi possível verificar se a confirmação anterior foi gravada no banco.',
         )
       }
     },

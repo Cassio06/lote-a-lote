@@ -131,7 +131,12 @@ jobs:
                 routine_schema = 'internal'
                 or (
                   routine_schema = 'public'
-                  and routine_name in ('create_acquisition_with_items', 'complete_acquisition_cost_allocation')
+                  and routine_name in (
+                    'create_acquisition_with_items',
+                    'complete_acquisition_cost_allocation',
+                    'get_idempotent_command_result',
+                    'list_company_acquisitions_summary'
+                  )
                 )
               )
               and grantee in ('PUBLIC', 'anon', 'authenticated')

@@ -116,32 +116,46 @@ export const ALLOCATION_METHOD_LABELS: Record<CostAllocationMethod, string> = {
   proportional: 'Alocação proporcional (maior resto)',
 }
 
-const BRL_FORMATTER = new Intl.NumberFormat('pt-BR', {
-  style: 'currency',
-  currency: 'BRL',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-})
-
 const ISO_DATE_ONLY_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/
 const PT_BR_MONEY_REGEX = /^(\d+|\d{1,3}(?:\.\d{3})+)(?:,(\d{1,2}))?$/
 const PLAIN_DOT_DECIMAL_REGEX = /^(\d+)\.(\d{1,2})$/
 
-export function formatBrlCents(cents: MoneyCents | null | undefined, emptyLabel = 'Não informado'): string {
+function formatBigIntDecimalParts(cents: MoneyCents): {
+  readonly negative: boolean
+  readonly groupedWhole: string
+  readonly frac: string
+} {
+  const big = BigInt(parseMoneyCents(cents, { allowNegative: true }))
+  const negative = big < 0n
+  const abs = negative ? -big : big
+  const whole = abs / 100n
+  const frac = (abs % 100n).toString().padStart(2, '0')
+  const groupedWhole = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+  return { negative, groupedWhole, frac }
+}
+
+/**
+ * Formata centavos inteiros em BRL usando aritmética exata em BigInt,
+ * evitando perda de precisão de ponto flutuante nos extremos da faixa segura
+ * (ex.: 9007199254740990 vs 9007199254740991 centavos).
+ */
+export function formatBrlCents(
+  cents: MoneyCents | null | undefined,
+  emptyLabel = 'Não informado',
+): string {
   if (cents === null || cents === undefined) {
     return emptyLabel
   }
-  return BRL_FORMATTER.format(cents / 100)
+  const { negative, groupedWhole, frac } = formatBigIntDecimalParts(cents)
+  return `${negative ? '-' : ''}R$\u00A0${groupedWhole},${frac}`
 }
 
 export function formatCentsForInput(cents: MoneyCents | null | undefined): string {
   if (cents === null || cents === undefined) {
     return ''
   }
-  const integerPart = Math.trunc(cents / 100)
-  const decimalPart = Math.abs(cents % 100)
-  const formattedInt = integerPart.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
-  return `${formattedInt},${decimalPart.toString().padStart(2, '0')}`
+  const { negative, groupedWhole, frac } = formatBigIntDecimalParts(cents)
+  return `${negative ? '-' : ''}${groupedWhole},${frac}`
 }
 
 export function formatIsoDatePtBr(isoDate: string | null | undefined): string {

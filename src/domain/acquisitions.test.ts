@@ -35,6 +35,24 @@ describe('EST-01 · Domínio de aquisições e alocação de custo em centavos (
       expect(formatCentsForInput(parseMoneyCents(350000))).toBe('3.500,00')
     })
 
+    it('formata valores adjacentes no extremo da faixa segura sem perda de centavos (P2)', () => {
+      const c89 = parseMoneyCents(9007199254740989)
+      const c90 = parseMoneyCents(9007199254740990)
+      const c91 = parseMoneyCents(9007199254740991)
+
+      expect(formatBrlCents(c89)).toBe('R$\u00A090.071.992.547.409,89')
+      expect(formatBrlCents(c90)).toBe('R$\u00A090.071.992.547.409,90')
+      expect(formatBrlCents(c91)).toBe('R$\u00A090.071.992.547.409,91')
+      expect(formatBrlCents(c90)).not.toBe(formatBrlCents(c91))
+
+      expect(formatCentsForInput(c91)).toBe('90.071.992.547.409,91')
+      expect(parseBrlInputToCents(formatCentsForInput(c91))).toEqual({ ok: true, value: c91 })
+
+      const maxSummary = summarizeManualAllocation(c91, [c90, parseMoneyCents(1)])
+      expect(maxSummary.matchesContracted).toBe(true)
+      expect(formatBrlCents(maxSummary.allocatedSumCents)).toBe('R$\u00A090.071.992.547.409,91')
+    })
+
     it('rejeita negativos, mais de duas casas decimais, texto inválido e overflow', () => {
       expect(parseBrlInputToCents('-10,00').ok).toBe(false)
       expect(parseBrlInputToCents('10,123').ok).toBe(false)

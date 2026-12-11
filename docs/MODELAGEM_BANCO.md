@@ -227,7 +227,7 @@ As decisões abaixo permanecem **abertas** e **não foram fixadas** nas migratio
 
 ## 8. Extensão operacional da EST-01 (aquisições, unidades físicas e alocação D-04)
 
-Implementada na migration estritamente aditiva `20261211000400_est01_acquisitions_and_cost_allocation.sql`, preservando integralmente as migrations da FND-02 e da FND-03 e mantendo fora de escopo `D-05` (custos diretos na base), `FIN-01`, `EST-02`, `EST-03` e `NEG`.
+Implementada nas migrations estritamente aditivas `20261211000400_est01_acquisitions_and_cost_allocation.sql` e `20261211000500_est01_review_hardening.sql`, preservando integralmente as migrations da FND-02 e da FND-03 e mantendo fora de escopo `D-05` (custos diretos na base), `FIN-01`, `EST-02`, `EST-03` e `NEG`.
 
 ### 8.1 Colunas, triggers e objetos internos aditivos
 
@@ -248,3 +248,5 @@ As tabelas `public.acquisitions`, `public.inventory_items` e `public.inventory_i
 |---|---|---|---|---|
 | `public.create_acquisition_with_items(...)` | Cadastrar aquisição (`pc`, `kit`, `lot`, `single_item`), unidades físicas, eventos `'acquired'` e alocação inicial (`manual`, `proportional`, `pending` ou `unknown_cost`) | **Revogado** (`REVOKE ALL`) | `EXECUTE` (valida `auth.uid()` + vínculo `active`) | Mesma transação com `internal.begin_idempotent_command` / `complete_idempotent_command`, validação de soma/pesos/faixa no servidor e rollback completo se qualquer unidade falhar. |
 | `public.complete_acquisition_cost_allocation(...)` | Concluir a **primeira** alocação pendente (`manual` ou `proportional`) de uma aquisição com `contracted_amount_cents IS NOT NULL` e todas as unidades ainda nulas | **Revogado** (`REVOKE ALL`) | `EXECUTE` (valida `auth.uid()` + vínculo `active`) | Lock determinístico da aquisição e das unidades (`ORDER BY id FOR UPDATE`), gravação atômica de custos + eventos imutáveis `'adjustment_note'` com `command_execution_id` e bloqueio (`42501`) contra segunda alocação. |
+| `public.get_idempotent_command_result(...)` | Reconciliar somente leitura o resultado já confirmado de um comando idempotente após perda de resposta ou recarga | **Revogado** (`REVOKE ALL`) | `EXECUTE` (`SECURITY DEFINER`; valida `auth.uid()`, vínculo `active` e `actor_user_id = auth.uid()`) | Restrita à própria empresa e ao próprio ator autenticado; permite confirmar se houve commit antes de liberar edição ou reenvio. |
+| `public.list_company_acquisitions_summary(...)` | Listar páginas de aquisições (`limit <= 500`, `offset >= 0`) com contagem e soma agregada completas de unidades no banco | **Revogado** (`REVOKE ALL`) | `EXECUTE` (`SECURITY INVOKER`; aplica RLS nativamente) | Evita truncamento em 1.000 linhas do PostgREST e evita URLs com lista de IDs, preservando isolamento por empresa. |

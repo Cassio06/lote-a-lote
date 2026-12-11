@@ -1,6 +1,10 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  clearAllPendingCommandMarkers,
+  loadPendingCommandMarker,
+} from '../../acquisitions/pendingCommandStorage'
 import type {
   AcquisitionDetail,
   AcquisitionSummary,
@@ -76,12 +80,17 @@ function createFakeAcquisitionsService(overrides: Partial<AcquisitionsService> =
       })),
     },
   }))
+  const checkIdempotentCommandResult = vi.fn(async () => ({
+    ok: true as const,
+    data: { found: false as const },
+  }))
 
   const service: AcquisitionsService = {
     listAcquisitions,
     getAcquisitionDetail,
     createAcquisition,
     completeInitialCostAllocation,
+    checkIdempotentCommandResult,
     ...overrides,
   }
 
@@ -92,11 +101,17 @@ function createFakeAcquisitionsService(overrides: Partial<AcquisitionsService> =
       getAcquisitionDetail,
       createAcquisition,
       completeInitialCostAllocation,
+      checkIdempotentCommandResult,
     },
   }
 }
 
-describe('EST-01 · Interface de Aquisições, revisão, erro recuperável e alocação pendente', () => {
+describe('EST-01 · Interface de Aquisições, reconciliação de resultado incerto e alocação pendente', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear()
+    clearAllPendingCommandMarkers()
+  })
+
   it('exibe estados carregando, erro com recuperação e lista vazia', async () => {
     const user = userEvent.setup()
     const deferred: {
@@ -117,6 +132,7 @@ describe('EST-01 · Interface de Aquisições, revisão, erro recuperável e alo
 
     render(
       <AcquisitionsSection
+        userId="user-1"
         companyId="comp-1"
         service={fake.service}
         onSessionExpired={vi.fn()}
@@ -139,7 +155,7 @@ describe('EST-01 · Interface de Aquisições, revisão, erro recuperável e alo
     ).toBeInTheDocument()
   })
 
-  it('mostra prévia 34/33/33, preserva dados e chave idempotente em erro recuperável e abre detalhe após retry', async () => {
+  it('bloqueia edição em resultado incerto, grava apenas marcador opaco, permite reconciliar e reenviar mesma chave', async () => {
     const user = userEvent.setup()
 
     const createdDetail: AcquisitionDetail = {
@@ -242,12 +258,12 @@ describe('EST-01 · Interface de Aquisições, revisão, erro recuperável e alo
       .mockResolvedValueOnce({
         ok: false as const,
         code: 'network' as const,
-        message: 'Resposta perdida na rede. Seus dados foram preservados.',
+        message: 'Resposta perdida na rede. Verifique antes de editar.',
       })
       .mockResolvedValueOnce({
         ok: true as const,
         data: {
-          replayed: false,
+          replayed: true,
           executionId: 'exec-100',
           acquisitionId: 'acq-100',
           contractedAmountCents: parseMoneyCents(100),
@@ -267,6 +283,7 @@ describe('EST-01 · Interface de Aquisições, revisão, erro recuperável e alo
 
     render(
       <AcquisitionsSection
+        userId="user-1"
         companyId="comp-1"
         service={fake.service}
         initialView="create"
@@ -281,11 +298,9 @@ describe('EST-01 · Interface de Aquisições, revisão, erro recuperável e alo
 
     // Passo 2 — 3 unidades idênticas com peso 1 cada
     await user.type(screen.getByLabelText('Identificação da unidade #1'), 'Pente DDR4 8GB')
-    const duplicateButtons1 = screen.getAllByRole('button', { name: 'Duplicar' })
-    await user.click(duplicateButtons1[0]!)
+    await user.click(screen.getAllByRole('button', { name: 'Duplicar' })[0]!)
     await user.click(screen.getAllByRole('button', { name: 'Duplicar' })[0]!)
 
-    // Prévia 34 / 33 / 33
     const unit1Card = screen.getByRole('article', { name: 'Unidade 1' })
     const unit2Card = screen.getByRole('article', { name: 'Unidade 2' })
     const unit3Card = screen.getByRole('article', { name: 'Unidade 3' })
@@ -295,29 +310,99 @@ describe('EST-01 · Interface de Aquisições, revisão, erro recuperável e alo
 
     // Passo 3 — Revisão
     await user.click(screen.getByRole('button', { name: 'Revisar antes de confirmar' }))
-    expect(screen.getByRole('heading', { level: 1, name: /Revisão e confirmação/i })).toBeInTheDocument()
-    expect(screen.getByText('Lote Teste Centavos')).toBeInTheDocument()
-
-    // 1ª tentativa falha (erro recuperável de rede)
     await user.click(screen.getByRole('button', { name: 'Confirmar aquisição' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/Resposta perdida na rede/i)
 
-    // Valores preservados e retentativa usa a MESMA chave de idempotência
-    expect(screen.getByText('Lote Teste Centavos')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Tentar confirmar novamente' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Resultado incerto após perda da resposta/i)
+
+    // Edição DEVE estar bloqueada enquanto resultado está incerto
+    expect(screen.getByRole('button', { name: 'Editar unidades' })).toBeDisabled()
+
+    // Marcador em sessionStorage deve ser opaco (sem título, unidades ou valores) e restrito ao par (userId, companyId)
+    const storedRaw = window.sessionStorage.getItem('hm:est01:pending-command:user-1:comp-1')
+    expect(storedRaw).toBeTruthy()
+    expect(storedRaw).not.toContain('Lote Teste Centavos')
+    expect(storedRaw).not.toContain('Pente DDR4')
+    expect(loadPendingCommandMarker('user-2', 'comp-1')).toBeNull()
+    expect(loadPendingCommandMarker('user-1', 'comp-2')).toBeNull()
+
+    // Reenvia exatamente a mesma confirmação com a MESMA chave de idempotência
+    await user.click(screen.getByRole('button', { name: 'Reenviar mesma confirmação' }))
 
     expect(createSpy).toHaveBeenCalledTimes(2)
     const firstKey = (createSpy.mock.calls[0]![0] as CreateAcquisitionInput).idempotencyKey
     const secondKey = (createSpy.mock.calls[1]![0] as CreateAcquisitionInput).idempotencyKey
     expect(secondKey).toBe(firstKey)
 
-    // Abre detalhe após sucesso
+    // Marcador limpo após sucesso e detalhe aberto
+    expect(loadPendingCommandMarker('user-1', 'comp-1')).toBeNull()
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Lote Teste Centavos' }),
     ).toBeInTheDocument()
-    expect(screen.getByText('RAM-0001')).toBeInTheDocument()
-    expect(screen.getByText('RAM-0002')).toBeInTheDocument()
-    expect(screen.getByText('RAM-0003')).toBeInTheDocument()
+  })
+
+  it('mantém edição liberada após rejeição definitiva do servidor e libera edição quando servidor confirma ausência de commit', async () => {
+    const user = userEvent.setup()
+
+    const createSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false as const,
+        code: 'duplicate_sku' as const,
+        message: 'Já existe uma unidade com este SKU na empresa.',
+      })
+      .mockResolvedValueOnce({
+        ok: false as const,
+        code: 'network' as const,
+        message: 'Conexão interrompida.',
+      })
+
+    const checkSpy = vi.fn().mockResolvedValueOnce({
+      ok: true as const,
+      data: { found: false as const },
+    })
+
+    const fake = createFakeAcquisitionsService({
+      createAcquisition: createSpy,
+      checkIdempotentCommandResult: checkSpy,
+    })
+
+    render(
+      <AcquisitionsSection
+        userId="user-1"
+        companyId="comp-1"
+        service={fake.service}
+        initialView="create"
+        onSessionExpired={vi.fn()}
+      />,
+    )
+
+    await user.type(screen.getByLabelText('Identificação da aquisição'), 'Compra Rejeição')
+    await user.type(screen.getByLabelText('Valor contratado (R$)'), '100,00')
+    await user.click(screen.getByRole('button', { name: 'Continuar para unidades' }))
+    await user.type(screen.getByLabelText('Identificação da unidade #1'), 'Placa Vídeo')
+    await user.click(screen.getByRole('button', { name: 'Revisar antes de confirmar' }))
+
+    // 1. Rejeição definitiva do servidor (SKU duplicado) -> marcador limpo e edição liberada!
+    await user.click(screen.getByRole('button', { name: 'Confirmar aquisição' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Já existe uma unidade com este SKU/i)
+    expect(screen.getByRole('button', { name: 'Editar unidades' })).toBeEnabled()
+    expect(loadPendingCommandMarker('user-1', 'comp-1')).toBeNull()
+
+    // Edita normalmente e tenta confirmar de novo -> cai em erro incerto de rede
+    await user.click(screen.getByRole('button', { name: 'Editar unidades' }))
+    await user.type(screen.getByLabelText('Identificação da unidade #1'), ' RTX')
+    await user.click(screen.getByRole('button', { name: 'Revisar antes de confirmar' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar aquisição' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Resultado incerto/i)
+    expect(screen.getByRole('button', { name: 'Editar unidades' })).toBeDisabled()
+
+    // Verifica no servidor -> servidor confirma que NÃO foi gravado -> edição desbloqueia!
+    await user.click(screen.getByRole('button', { name: 'Verificar se já foi gravada' }))
+    expect(checkSpy).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('status')).toHaveTextContent(/não chegou a ser gravada/i)
+    expect(screen.getByRole('button', { name: 'Editar unidades' })).toBeEnabled()
+    expect(loadPendingCommandMarker('user-1', 'comp-1')).toBeNull()
   })
 
   it('permite concluir a primeira alocação pendente no detalhe e exibe confirmação auditável', async () => {
@@ -464,6 +549,7 @@ describe('EST-01 · Interface de Aquisições, revisão, erro recuperável e alo
 
     render(
       <AcquisitionsSection
+        userId="user-1"
         companyId="comp-1"
         service={fake.service}
         onSessionExpired={vi.fn()}

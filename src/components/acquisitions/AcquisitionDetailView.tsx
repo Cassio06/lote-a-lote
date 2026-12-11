@@ -1,8 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type {
-  AcquisitionDetail,
-  AcquisitionsService,
-  CompleteAllocationEntryInput,
+import {
+  clearAllPendingCommandMarkers,
+  clearPendingCommandMarker,
+  savePendingCommandMarker,
+} from '../../acquisitions/pendingCommandStorage'
+import {
+  isUncertainOutcomeCode,
+  type AcquisitionDetail,
+  type AcquisitionsService,
+  type CompleteAllocationEntryInput,
+  type CompleteAllocationInput,
 } from '../../acquisitions/types'
 import {
   ACQUISITION_TYPE_LABELS,
@@ -35,6 +42,7 @@ import {
 import { AllocationStatusBadge } from './AllocationStatusBadge'
 
 interface AcquisitionDetailViewProps {
+  readonly userId: string
   readonly companyId: string
   readonly acquisitionId: string
   readonly service: AcquisitionsService
@@ -42,6 +50,7 @@ interface AcquisitionDetailViewProps {
   readonly onBack: () => void
   readonly onSessionExpired: () => void
   readonly onAllocationCompleted?: () => void
+  readonly onPendingMarkerChanged?: () => void
 }
 
 type DetailState =
@@ -49,7 +58,13 @@ type DetailState =
   | { readonly status: 'error'; readonly message: string }
   | { readonly status: 'loaded'; readonly detail: AcquisitionDetail }
 
+interface LockedUncertainAllocation {
+  readonly payload: CompleteAllocationInput
+  readonly errorMessage: string
+}
+
 export function AcquisitionDetailView({
+  userId,
   companyId,
   acquisitionId,
   service,
@@ -57,6 +72,7 @@ export function AcquisitionDetailView({
   onBack,
   onSessionExpired,
   onAllocationCompleted,
+  onPendingMarkerChanged,
 }: AcquisitionDetailViewProps) {
   const [state, setState] = useState<DetailState>({ status: 'loading' })
   const [reloadToken, setReloadToken] = useState(0)
@@ -68,10 +84,15 @@ export function AcquisitionDetailView({
   const [manualInputs, setManualInputs] = useState<Record<string, string>>({})
   const [weightInputs, setWeightInputs] = useState<Record<string, string>>({})
   const [allocError, setAllocError] = useState<string | null>(null)
+  const [allocNotice, setAllocNotice] = useState<string | null>(null)
   const [allocSubmitting, setAllocSubmitting] = useState(false)
+  const [allocChecking, setAllocChecking] = useState(false)
+  const [lockedAllocation, setLockedAllocation] = useState<LockedUncertainAllocation | null>(null)
   const [allocIdempotencyKey, setAllocIdempotencyKey] = useState<string>(() =>
     generateIdempotencyKey('est01-alloc'),
   )
+
+  const isAllocEditingLocked = lockedAllocation !== null || allocSubmitting || allocChecking
 
   const triggerReload = useCallback(() => {
     setState({ status: 'loading' })
@@ -88,6 +109,7 @@ export function AcquisitionDetailView({
       }
       if (!result.ok) {
         if (result.code === 'session_expired') {
+          clearAllPendingCommandMarkers()
           onSessionExpired()
           return
         }
@@ -130,7 +152,12 @@ export function AcquisitionDetailView({
 
   const proportionalPreview = useMemo(() => {
     if (!detail || contractedCents === null || allocMode !== 'proportional') {
-      return { valid: false as const, costs: [] as readonly (MoneyCents | null)[], weights: [] as number[], errors: [] as (string | null)[] }
+      return {
+        valid: false as const,
+        costs: [] as readonly (MoneyCents | null)[],
+        weights: [] as number[],
+        errors: [] as (string | null)[],
+      }
     }
     const weights: number[] = []
     const errors: (string | null)[] = []
@@ -196,11 +223,70 @@ export function AcquisitionDetailView({
   }, [allocMode, contractedCents, detail, manualInputs])
 
   function rotateAllocKey() {
+    if (lockedAllocation !== null) {
+      return
+    }
     setAllocIdempotencyKey(generateIdempotencyKey('est01-alloc'))
     setAllocError(null)
+    setAllocNotice(null)
+  }
+
+  async function submitAllocationPayload(payload: CompleteAllocationInput) {
+    setAllocSubmitting(true)
+    setAllocError(null)
+    setAllocNotice(null)
+
+    savePendingCommandMarker(userId, companyId, {
+      commandType: 'complete_acquisition_cost_allocation',
+      idempotencyKey: payload.idempotencyKey,
+      acquisitionId: payload.acquisitionId,
+      startedAt: new Date().toISOString(),
+    })
+    onPendingMarkerChanged?.()
+
+    const result = await service.completeInitialCostAllocation(payload)
+    setAllocSubmitting(false)
+
+    if (!result.ok) {
+      if (result.code === 'session_expired') {
+        clearAllPendingCommandMarkers()
+        onPendingMarkerChanged?.()
+        onSessionExpired()
+        return
+      }
+
+      if (isUncertainOutcomeCode(result.code)) {
+        setLockedAllocation({ payload, errorMessage: result.message })
+        setAllocError(result.message)
+        return
+      }
+
+      clearPendingCommandMarker(userId, companyId)
+      onPendingMarkerChanged?.()
+      setLockedAllocation(null)
+      setAllocError(result.message)
+      return
+    }
+
+    clearPendingCommandMarker(userId, companyId)
+    onPendingMarkerChanged?.()
+    setLockedAllocation(null)
+    setEditorOpen(false)
+    setBanner(
+      result.data.replayed
+        ? 'Alocação inicial já estava confirmada para esta chave (resposta reaproveitada sem duplicação).'
+        : `Primeira alocação confirmada (${ALLOCATION_METHOD_LABELS[result.data.costAllocationMethod]}): ${formatBrlCents(result.data.allocatedTotalCents)} distribuídos em ${result.data.itemCount} ${result.data.itemCount === 1 ? 'unidade' : 'unidades'}.`,
+    )
+    onAllocationCompleted?.()
+    triggerReload()
   }
 
   async function handleConfirmAllocation() {
+    if (lockedAllocation) {
+      await submitAllocationPayload(lockedAllocation.payload)
+      return
+    }
+
     if (!detail || contractedCents === null) {
       return
     }
@@ -240,36 +326,66 @@ export function AcquisitionDetailView({
       }
     }
 
-    setAllocSubmitting(true)
-    setAllocError(null)
-
-    const result = await service.completeInitialCostAllocation({
+    await submitAllocationPayload({
       companyId,
       idempotencyKey: allocIdempotencyKey,
       acquisitionId: detail.acquisition.id,
       allocationMode: allocMode,
       allocations,
     })
+  }
 
-    setAllocSubmitting(false)
-
-    if (!result.ok) {
-      if (result.code === 'session_expired') {
-        onSessionExpired()
-        return
-      }
-      setAllocError(result.message)
+  async function handleVerifyAllocationOnServer() {
+    if (!lockedAllocation || !service.checkIdempotentCommandResult) {
       return
     }
 
-    setEditorOpen(false)
-    setBanner(
-      result.data.replayed
-        ? 'Alocação inicial já estava confirmada para esta chave (resposta reaproveitada sem duplicação).'
-        : `Primeira alocação confirmada (${ALLOCATION_METHOD_LABELS[result.data.costAllocationMethod]}): ${formatBrlCents(result.data.allocatedTotalCents)} distribuídos em ${result.data.itemCount} ${result.data.itemCount === 1 ? 'unidade' : 'unidades'}.`,
+    setAllocChecking(true)
+    setAllocError(null)
+    setAllocNotice(null)
+
+    const checkRes = await service.checkIdempotentCommandResult(
+      companyId,
+      'complete_acquisition_cost_allocation',
+      lockedAllocation.payload.idempotencyKey,
     )
-    onAllocationCompleted?.()
-    triggerReload()
+
+    setAllocChecking(false)
+
+    if (!checkRes.ok) {
+      if (checkRes.code === 'session_expired') {
+        clearAllPendingCommandMarkers()
+        onPendingMarkerChanged?.()
+        onSessionExpired()
+        return
+      }
+      setAllocError(checkRes.message)
+      return
+    }
+
+    if (
+      checkRes.data.found &&
+      checkRes.data.commandType === 'complete_acquisition_cost_allocation'
+    ) {
+      clearPendingCommandMarker(userId, companyId)
+      onPendingMarkerChanged?.()
+      setLockedAllocation(null)
+      setEditorOpen(false)
+      setBanner(
+        `Alocação inicial recuperada com segurança: já havia sido confirmada no banco (${formatBrlCents(checkRes.data.result.allocatedTotalCents)}).`,
+      )
+      onAllocationCompleted?.()
+      triggerReload()
+      return
+    }
+
+    clearPendingCommandMarker(userId, companyId)
+    onPendingMarkerChanged?.()
+    setLockedAllocation(null)
+    setAllocError(null)
+    setAllocNotice(
+      'Confirmado no servidor: a alocação anterior não chegou a ser gravada. Você já pode ajustar os valores ou confirmar novamente.',
+    )
   }
 
   const itemTitleById = useMemo(() => {
@@ -365,7 +481,6 @@ export function AcquisitionDetailView({
 
       {detail ? (
         <>
-          {/* Cabeçalho e resumo do lote */}
           <section
             aria-labelledby="titulo-detalhe-aquisicao"
             className="hm-surface flex flex-col gap-5 rounded-2xl p-4 sm:p-6"
@@ -441,7 +556,6 @@ export function AcquisitionDetailView({
               </div>
             ) : null}
 
-            {/* Estado de alocação e D-04 */}
             {detail.allocationStatus === 'pending' ? (
               <div className="hm-badge-attention flex flex-col gap-3 rounded-xl p-4">
                 <div className="flex items-start gap-2.5 text-sm leading-relaxed">
@@ -494,7 +608,6 @@ export function AcquisitionDetailView({
             )}
           </section>
 
-          {/* Painel para concluir a primeira alocação pendente */}
           {canAllocate && editorOpen && contractedCents !== null ? (
             <section
               aria-labelledby="titulo-concluir-alocacao"
@@ -517,17 +630,34 @@ export function AcquisitionDetailView({
                 </div>
               </div>
 
+              {allocNotice ? (
+                <div
+                  role="status"
+                  className="hm-badge-action flex items-start gap-2.5 rounded-xl p-3.5 text-sm"
+                >
+                  <CheckCircleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{allocNotice}</span>
+                </div>
+              ) : null}
+
               {allocError ? (
                 <div
                   role="alert"
                   className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-sm"
                 >
                   <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{allocError}</span>
+                  <div>
+                    <p className="font-semibold">
+                      {lockedAllocation
+                        ? 'Resultado incerto após perda da resposta'
+                        : 'Não foi possível concluir a alocação'}
+                    </p>
+                    <p className="mt-0.5">{allocError}</p>
+                  </div>
                 </div>
               ) : null}
 
-              <fieldset className="flex flex-col gap-2">
+              <fieldset className="flex flex-col gap-2" disabled={isAllocEditingLocked}>
                 <legend className="text-sm font-semibold text-[var(--hm-text)]">
                   Método de alocação
                 </legend>
@@ -560,6 +690,7 @@ export function AcquisitionDetailView({
                         name="complete-alloc-mode"
                         value={opt.value}
                         checked={allocMode === opt.value}
+                        disabled={isAllocEditingLocked}
                         onChange={() => {
                           rotateAllocKey()
                           setAllocMode(opt.value)
@@ -642,6 +773,7 @@ export function AcquisitionDetailView({
                               id={`alloc-weight-${item.id}`}
                               type="text"
                               inputMode="decimal"
+                              disabled={isAllocEditingLocked}
                               value={weightInputs[item.id] ?? ''}
                               onChange={(event) => {
                                 rotateAllocKey()
@@ -650,7 +782,7 @@ export function AcquisitionDetailView({
                                   [item.id]: event.target.value,
                                 }))
                               }}
-                              className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                              className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] disabled:opacity-60"
                             />
                             {previewCost !== null ? (
                               <span className="text-xs font-semibold text-[var(--hm-gain)]">
@@ -670,6 +802,7 @@ export function AcquisitionDetailView({
                               id={`alloc-manual-${item.id}`}
                               type="text"
                               inputMode="decimal"
+                              disabled={isAllocEditingLocked}
                               value={manualInputs[item.id] ?? ''}
                               onChange={(event) => {
                                 rotateAllocKey()
@@ -679,7 +812,7 @@ export function AcquisitionDetailView({
                                 }))
                               }}
                               placeholder="Ex.: 500,00 ou 0,00"
-                              className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                              className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] disabled:opacity-60"
                             />
                           </>
                         )}
@@ -697,18 +830,34 @@ export function AcquisitionDetailView({
               <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--hm-border)] pt-3">
                 <button
                   type="button"
-                  disabled={allocSubmitting}
+                  disabled={isAllocEditingLocked}
                   onClick={() => {
+                    if (isAllocEditingLocked) return
                     setEditorOpen(false)
                     setAllocError(null)
                   }}
-                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                 >
                   Cancelar
                 </button>
+
+                {lockedAllocation && service.checkIdempotentCommandResult ? (
+                  <button
+                    type="button"
+                    disabled={allocSubmitting || allocChecking}
+                    onClick={() => void handleVerifyAllocationOnServer()}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                  >
+                    <RefreshIcon className="h-4 w-4 shrink-0" />
+                    <span>
+                      {allocChecking ? 'Verificando...' : 'Verificar se já foi confirmada'}
+                    </span>
+                  </button>
+                ) : null}
+
                 <button
                   type="button"
-                  disabled={allocSubmitting}
+                  disabled={allocSubmitting || allocChecking}
                   onClick={() => void handleConfirmAllocation()}
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
                 >
@@ -716,16 +865,17 @@ export function AcquisitionDetailView({
                   <span>
                     {allocSubmitting
                       ? 'Confirmando alocação...'
-                      : allocError
-                        ? 'Tentar confirmar alocação novamente'
-                        : 'Confirmar primeira alocação'}
+                      : lockedAllocation
+                        ? 'Reenviar mesma alocação'
+                        : allocError
+                          ? 'Tentar confirmar alocação novamente'
+                          : 'Confirmar primeira alocação'}
                   </span>
                 </button>
               </div>
             </section>
           ) : null}
 
-          {/* Unidades físicas vinculadas */}
           <section
             aria-labelledby="titulo-unidades-vinculadas"
             className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
@@ -794,7 +944,6 @@ export function AcquisitionDetailView({
             )}
           </section>
 
-          {/* Histórico de eventos */}
           <section
             aria-labelledby="titulo-historico-eventos"
             className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"

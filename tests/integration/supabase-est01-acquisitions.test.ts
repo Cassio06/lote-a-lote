@@ -734,7 +734,12 @@ describe('EST-01 · Aquisições, unidades físicas, alocação D-04, idempotên
             routine_schema = 'internal'
             or (
               routine_schema = 'public'
-              and routine_name in ('create_acquisition_with_items', 'complete_acquisition_cost_allocation')
+              and routine_name in (
+                'create_acquisition_with_items',
+                'complete_acquisition_cost_allocation',
+                'get_idempotent_command_result',
+                'list_company_acquisitions_summary'
+              )
             )
           )
           and grantee in ('PUBLIC', 'anon', 'authenticated')
@@ -752,9 +757,310 @@ describe('EST-01 · Aquisições, unidades físicas, alocação D-04, idempotên
         routine_name: 'create_acquisition_with_items',
         grantee: 'authenticated',
       },
+      {
+        routine_schema: 'public',
+        routine_name: 'get_idempotent_command_result',
+        grantee: 'authenticated',
+      },
+      {
+        routine_schema: 'public',
+        routine_name: 'list_company_acquisitions_summary',
+        grantee: 'authenticated',
+      },
     ])
+
+    // Isolamento em get_idempotent_command_result e list_company_acquisitions_summary
+    const reconcileCross = await serviceA.checkIdempotentCommandResult!(
+      companyBId,
+      'create_acquisition_with_items',
+      `beta-pending-${runSuffix}`,
+    )
+    expect(reconcileCross.ok).toBe(false)
+    if (!reconcileCross.ok) {
+      expect(reconcileCross.code).toBe('forbidden')
+    }
+
+    const reconcileOwn = await serviceB.checkIdempotentCommandResult!(
+      companyBId,
+      'create_acquisition_with_items',
+      `beta-pending-${runSuffix}`,
+    )
+    expect(reconcileOwn.ok).toBe(true)
+    if (reconcileOwn.ok) {
+      expect(reconcileOwn.data.found).toBe(true)
+      if (reconcileOwn.data.found) {
+        expect(reconcileOwn.data.result.acquisitionId).toBe(pendingAcqBId)
+      }
+    }
+
+    const reconcileMissing = await serviceB.checkIdempotentCommandResult!(
+      companyBId,
+      'create_acquisition_with_items',
+      `never-committed-${runSuffix}`,
+    )
+    expect(reconcileMissing).toEqual({ ok: true, data: { found: false } })
+
+    const anonReconcile = await anonClient.rpc('get_idempotent_command_result', {
+      p_company_id: companyBId,
+      p_command_type: 'create_acquisition_with_items',
+      p_idempotency_key: `beta-pending-${runSuffix}`,
+    })
+    expect(anonReconcile.error).not.toBeNull()
+
+    const unlinkedSummary = await unlinkedClient.rpc('list_company_acquisitions_summary', {
+      p_company_id: companyAId,
+      p_limit: 50,
+      p_offset: 0,
+    })
+    expect(unlinkedSummary.error).toBeNull()
+    expect(unlinkedSummary.data).toEqual([])
+
+    const revokedSummary = await revokedClient.rpc('list_company_acquisitions_summary', {
+      p_company_id: companyAId,
+      p_limit: 50,
+      p_offset: 0,
+    })
+    expect(revokedSummary.error).toBeNull()
+    expect(revokedSummary.data).toEqual([])
 
     // Evita aviso de variável não lida
     expect(ownerBUserId).toBeTruthy()
+  })
+
+  it('preserva dígitos de SKU após 9.999 com SKU pré-existente e concorrência (regressão P1)', async () => {
+    const skuRunSuffix = `${runSuffix}-sku`
+    const skuOwnerEmail = `est01-sku-${skuRunSuffix}@exemplo.invalid`
+    const provisionedSku = await provisionOwner({
+      supabaseUrl,
+      serviceRoleKey,
+      email: skuOwnerEmail,
+      password,
+      companyName: `Empresa SKU 10k ${skuRunSuffix}`,
+    })
+
+    const skuClient = createPublicClient(supabaseUrl, publishableKey)
+    expect((await skuClient.auth.signInWithPassword({ email: skuOwnerEmail, password })).error).toBeNull()
+    const skuService = createSupabaseAcquisitionsService(skuClient)
+
+    // Cria unidade inicial antes da transição (GPU-0001) e unidade com SKU pré-existente GPU-10000
+    const initial = await skuService.createAcquisition({
+      companyId: provisionedSku.company.id,
+      idempotencyKey: `sku-init-${skuRunSuffix}`,
+      acquisitionType: 'lot',
+      title: 'Lote Inicial SKU',
+      competenceDate: '2026-12-10',
+      contractedAmountCents: parseMoneyCents(200),
+      allocationMode: 'manual',
+      items: [
+        { title: 'GPU Base', category: 'GPU', condition: 'used', allocated_cost_cents: parseMoneyCents(100) },
+        {
+          title: 'GPU Pré-Existente 10000',
+          category: 'GPU',
+          sku: 'GPU-10000',
+          condition: 'used',
+          allocated_cost_cents: parseMoneyCents(100),
+        },
+      ],
+    })
+    expect(initial.ok).toBe(true)
+    if (!initial.ok) return
+    expect(initial.data.items[0]!.sku).toBe('GPU-0001')
+    expect(initial.data.items[1]!.sku).toBe('GPU-10000')
+
+    // Avança contador interno para 9.999 e testa transição + salto de SKU pré-existente + concorrência
+    await pgAdmin.query(
+      `
+        insert into internal.company_sku_counters (company_id, last_number)
+        values ($1, 9999)
+        on conflict (company_id) do update set last_number = 9999
+      `,
+      [provisionedSku.company.id],
+    )
+
+    const [conc1, conc2] = await Promise.all([
+      skuService.createAcquisition({
+        companyId: provisionedSku.company.id,
+        idempotencyKey: `sku-10k-a-${skuRunSuffix}`,
+        acquisitionType: 'single_item',
+        title: 'GPU Transição A',
+        competenceDate: '2026-12-10',
+        contractedAmountCents: parseMoneyCents(100),
+        allocationMode: 'manual',
+        items: [{ title: 'GPU 10k A', category: 'GPU', condition: 'used', allocated_cost_cents: parseMoneyCents(100) }],
+      }),
+      skuService.createAcquisition({
+        companyId: provisionedSku.company.id,
+        idempotencyKey: `sku-10k-b-${skuRunSuffix}`,
+        acquisitionType: 'single_item',
+        title: 'GPU Transição B',
+        competenceDate: '2026-12-10',
+        contractedAmountCents: parseMoneyCents(100),
+        allocationMode: 'manual',
+        items: [{ title: 'GPU 10k B', category: 'GPU', condition: 'used', allocated_cost_cents: parseMoneyCents(100) }],
+      }),
+    ])
+
+    expect(conc1.ok).toBe(true)
+    expect(conc2.ok).toBe(true)
+    if (!conc1.ok || !conc2.ok) return
+
+    const generatedSkus = [conc1.data.items[0]!.sku, conc2.data.items[0]!.sku].sort()
+    // Pulou GPU-10000 (já existente) e gerou 5 dígitos completos (GPU-10001 e GPU-10002), sem truncar para GPU-1000!
+    expect(generatedSkus).toEqual(['GPU-10001', 'GPU-10002'])
+
+    // Confirma que GPU-0001 e GPU-10000 pré-existentes continuam intactos
+    const allSkus = await pgAdmin.query<{ sku: string }>(
+      `select sku from public.inventory_items where company_id = $1 order by sku asc`,
+      [provisionedSku.company.id],
+    )
+    expect(allSkus.rows.map((r) => r.sku)).toEqual([
+      'GPU-0001',
+      'GPU-10000',
+      'GPU-10001',
+      'GPU-10002',
+    ])
+  })
+
+  it('retorna contagens e totais completos acima de 1.000 unidades (legado e lotes válidos) e acima de 1.000 aquisições sem truncamento (regressão P1)', async () => {
+    const scaleSuffix = `${runSuffix}-scale`
+    const scaleEmail = `est01-scale-${scaleSuffix}@exemplo.invalid`
+    const provisionedScale = await provisionOwner({
+      supabaseUrl,
+      serviceRoleKey,
+      email: scaleEmail,
+      password,
+      companyName: `Empresa Escala >1000 ${scaleSuffix}`,
+    })
+    const scaleCompanyId = provisionedScale.company.id
+    const scaleUserId = provisionedScale.userId
+
+    const scaleClient = createPublicClient(supabaseUrl, publishableKey)
+    expect((await scaleClient.auth.signInWithPassword({ email: scaleEmail, password })).error).toBeNull()
+    const scaleService = createSupabaseAcquisitionsService(scaleClient)
+
+    // 1. Fixture legada com 1.001 unidades de 1 centavo em uma mesma aquisição
+    const legacyAcqRes = await pgAdmin.query<{ id: string }>(
+      `
+        insert into public.acquisitions (
+          company_id, acquisition_type, title, competence_date, contracted_amount_cents,
+          cost_allocation_method, cost_allocated_at, source_system, recorded_by_source, created_by
+        )
+        values (
+          $1, 'lot', 'Lote Legado 1001 Unidades', '2026-12-01', 1001,
+          'manual', now(), 'migration', 'migration', null
+        )
+        returning id
+      `,
+      [scaleCompanyId],
+    )
+    const legacy1001Id = legacyAcqRes.rows[0]!.id
+
+    await pgAdmin.query(
+      `
+        insert into public.inventory_items (
+          company_id, origin_acquisition_id, sku, category, title,
+          allocated_cost_cents, recorded_by_source, created_by
+        )
+        select
+          $1,
+          $2,
+          'LEG-' || lpad(gs::text, 4, '0'),
+          'Peca',
+          'Unidade Legada ' || gs,
+          1,
+          'migration',
+          null
+        from generate_series(1, 1001) as gs
+      `,
+      [scaleCompanyId, legacy1001Id],
+    )
+
+    // 2. Mais de 1.000 unidades distribuídas em 6 lotes válidos (6 x 200 = 1.200 unidades)
+    const validLotIds: string[] = []
+    for (let lotIdx = 1; lotIdx <= 6; lotIdx += 1) {
+      const lotItems = Array.from({ length: 200 }, (_, i) => ({
+        title: `Peca Lote ${lotIdx} #${i + 1}`,
+        category: 'RAM',
+        condition: 'used' as const,
+        allocated_cost_cents: parseMoneyCents(10),
+      }))
+      const createdLot = await scaleService.createAcquisition({
+        companyId: scaleCompanyId,
+        idempotencyKey: `scale-lot-${lotIdx}-${scaleSuffix}`,
+        acquisitionType: 'lot',
+        title: `Lote Válido 200u #${lotIdx}`,
+        competenceDate: '2026-12-05',
+        contractedAmountCents: parseMoneyCents(2000),
+        allocationMode: 'manual',
+        items: lotItems,
+      })
+      expect(createdLot.ok).toBe(true)
+      if (createdLot.ok) {
+        validLotIds.push(createdLot.data.acquisitionId)
+      }
+    }
+
+    // 3. Mais de 1.000 aquisições na empresa (+998 aquisições sintéticas -> total 1.005 aquisições)
+    await pgAdmin.query(
+      `
+        insert into public.acquisitions (
+          company_id, acquisition_type, title, competence_date, contracted_amount_cents,
+          recorded_by_source, created_by
+        )
+        select
+          $1,
+          'single_item',
+          'Aquisicao Paginacao #' || gs,
+          '2026-11-01',
+          500,
+          'user',
+          $2
+        from generate_series(1, 998) as gs
+      `,
+      [scaleCompanyId, scaleUserId],
+    )
+
+    // Confere página paginada da lista (totalCount = 1005, hasMore = true)
+    const firstPage = await scaleService.listAcquisitionsPage!(scaleCompanyId, {
+      limit: 50,
+      offset: 0,
+    })
+    expect(firstPage.ok).toBe(true)
+    if (!firstPage.ok) return
+    expect(firstPage.data.totalCount).toBe(1005)
+    expect(firstPage.data.items).toHaveLength(50)
+    expect(firstPage.data.hasMore).toBe(true)
+
+    // Confere leitura completa paginada de todas as 1.005 aquisições
+    const allAcqs = await scaleService.listAcquisitions(scaleCompanyId)
+    expect(allAcqs.ok).toBe(true)
+    if (!allAcqs.ok) return
+    expect(allAcqs.data).toHaveLength(1005)
+
+    // Confere totais da fixture legada (1.001 unidades e 1.001 centavos) na LISTA e no DETALHE
+    const legacySummary = allAcqs.data.find((s) => s.acquisition.id === legacy1001Id)
+    expect(legacySummary).toBeDefined()
+    expect(legacySummary?.itemCount).toBe(1001)
+    expect(legacySummary?.allocatedSumCents).toBe(1001)
+    expect(legacySummary?.allocationStatus).toBe('allocated')
+
+    const legacyDetail = await scaleService.getAcquisitionDetail(scaleCompanyId, legacy1001Id)
+    expect(legacyDetail.ok).toBe(true)
+    if (!legacyDetail.ok) return
+    expect(legacyDetail.data.items).toHaveLength(1001)
+    expect(legacyDetail.data.allocatedSumCents).toBe(1001)
+
+    // Confere que TODOS os 6 lotes válidos (1.200 unidades no total) têm 200 unidades e 2.000 centavos exatos na lista
+    for (const lotId of validLotIds) {
+      const found = allAcqs.data.find((s) => s.acquisition.id === lotId)
+      expect(found?.itemCount).toBe(200)
+      expect(found?.allocatedSumCents).toBe(2000)
+    }
+
+    // Isolamento: Owner A (outra empresa) continua vendo 0 registros da Empresa Escala
+    const crossList = await createSupabaseAcquisitionsService(ownerAClient).listAcquisitions(
+      scaleCompanyId,
+    )
+    expect(crossList).toEqual({ ok: true, data: [] })
   })
 })
