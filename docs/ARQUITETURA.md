@@ -1,6 +1,6 @@
 # Avaliação técnica e arquitetura proposta
 
-**Situação — proposta para aprovação.** Base de requisitos no [documento mestre v0.3.0](../DOCUMENTO_MESTRE.md). As decisões estão em [DECISOES.md](DECISOES.md).
+**Situação — proposta para aprovação.** Base de requisitos no [documento mestre v0.3.1](../DOCUMENTO_MESTRE.md). As decisões estão em [DECISOES.md](DECISOES.md).
 
 ## Viabilidade
 

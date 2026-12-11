@@ -2,7 +2,7 @@
 
 Gestão da revenda de hardware, da compra de um PC, kit ou lote à saída de cada peça e à apuração do resultado da operação.
 
-**Status — Fase 0.** Documento mestre v0.3.0 e planejamento inicial versionados. Arquitetura, regras de negócio e política de integração aguardam validação de Cássio. A implementação começa após o aceite do plano.
+**Status — Fase 0.** Documento mestre v0.3.1 e planejamento inicial versionados. Cássio confirmou o formato de acesso, a apuração mensal de vendas e parte das regras de troca. A implementação começa após o aceite das decisões de fundação.
 
 ## Escopo do MVP
 

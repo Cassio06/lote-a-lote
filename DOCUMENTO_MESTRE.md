@@ -1,13 +1,13 @@
 # Hardware Manager — Documento mestre do projeto
 
-**Versão:** 0.3.0 · proposta atualizada para validação  
+**Versão:** 0.3.1 · decisões iniciais registradas
 **Data:** 11/12/2026  
 **Produto:** gestão de uma empresa de revenda de hardware  
 **Product Owner:** Cássio Filipe Meireles de Carvalho Braga  
 **Liderança técnica e revisão:** Codex  
 **Implementação e correções:** Antigravity  
 
-> Este documento é a referência de requisitos do projeto. A versão 0.3 é uma proposta, não uma aprovação de arquitetura ou de políticas financeiras. O Product Owner valida as decisões listadas na seção 16 antes de serem implementadas. Alterações aprovadas devem ser versionadas e registradas. Em caso de conflito, não inventar uma regra: consultar o Product Owner.
+> Este documento é a referência de requisitos do projeto. As decisões aprovadas estão descritas nas seções correspondentes e no [registro de decisões](docs/DECISOES.md). Cássio valida as propostas da seção 16 antes da implementação. Mudanças aprovadas recebem nova versão e registro.
 
 ---
 
@@ -155,6 +155,7 @@ Registrar uma ou mais unidades, valores brutos por item, desconto, taxas, frete 
 - Cancelamento antes da conclusão: liberar os itens e tratar sinais.
 - Devolução/estorno após conclusão: criar eventos de reversão auditáveis, com tratamento de caixa, estoque, receita, custo e garantia.
 - Venda a prazo, retirada e pagamentos múltiplos devem funcionar sem forçar a conclusão financeira imediata.
+- O gasto da compra pertence ao mês da aquisição. O lucro de cada venda entra no mês da venda, usando o custo atribuído às unidades vendidas. Vendas de peças de um mesmo PC em meses diferentes contribuem para seus respectivos meses e para o lucro acumulado da aquisição. O caixa segue as datas dos pagamentos efetivos.
 
 ### 3.6 Troca e bonificação — RF-06
 
@@ -166,7 +167,9 @@ Registrar em uma única negociação:
 - Data, contraparte, condição, anotações e evidências.
 - Valores atribuídos às partes, confirmados pelo proprietário.
 
-Proposta gerencial para validação: reconhecer a entrega como saída com valor acordado; entrada dos ativos recebidos pelo mesmo valor acordado da contraprestação não monetária. Se o negócio paga uma volta, a soma dos valores das entradas deve ser igual à soma dos valores de saída mais a volta paga; se recebe volta, soma de entradas mais volta recebida igual à soma dos valores de saída, antes de despesas separadas.
+Quando a troca for de uma unidade por outra, o lucro da cadeia entra no mês da revenda da unidade recebida. A volta recebida contribui para a recuperação de capital na data do recebimento e entra uma vez no cálculo do lucro da revenda. O relatório mostra separadamente o lucro no mês e a data de recuperação do investimento. Se houver várias unidades recebidas, a divisão do custo e da volta e a apropriação em vendas de meses diferentes dependem da aprovação de D-07.
+
+Para conferir os valores acordados, a proposta é somar os ativos recebidos ao dinheiro a receber e reconciliar esse total com os ativos entregues mais o dinheiro a pagar, antes de despesas separadas. Os valores acordados identificam as contrapartidas da negociação e ficam disponíveis para a conferência.
 
 A negociação deve ocorrer atomicamente: retirar entregues, incorporar recebidos, registrar dinheiro e vínculos de origem juntos ou nada. Registrar separadamente a parte monetária, sem lançar o valor integral da troca no caixa. Itens recebidos ficam em estoque; seus custos atribuídos permitem apuração de vendas seguintes.
 
@@ -400,7 +403,9 @@ Tempo de recuperação: primeira data em que fluxos acumulados cobrem o custo in
 
 ### 4.4 Exemplo de teste: troca encadeada
 
-Exemplo ilustrativo inspirado na operação real, com custo hipotético e valores acordados para demonstrar a matemática (não constitui lançamento real):
+O exemplo a seguir preserva a simulação original do resultado total e do caixa. Os valores intermediários de lucro ilustram a proposta anterior de reconhecimento na troca. O teste do lucro intermediário para várias unidades será atualizado após o aceite da apropriação em D-07.
+
+Exemplo com valores hipotéticos:
 
 - GPU A + fonte A: custo atribuído combinado de R$ 1.500.
 - Troca por GPU B avaliada em R$ 1.600 + fonte B avaliada em R$ 200 + R$ 550 de volta recebida.
@@ -614,7 +619,7 @@ O projeto deve registrar apenas dados de clientes necessários ao negócio, limi
 | CA-06 | Concluir reserva e receber R$ 1.000 | Receita bruta 1.500, caixa total 1.500, um único item vendido |
 | CA-07 | Cancelar reserva e devolver sinal | Caixa líquido zero; item disponível; histórico preservado |
 | CA-08 | Venda custo R$ 600, manutenção R$ 50, preço R$ 900, taxa R$ 30 | Lucro R$ 220; receita líquida R$ 870; cálculo consistente |
-| CA-09 | Troca e revenda do exemplo da seção 4 | Caixa R$ 2.250 antes da última venda; lucro R$ 950; fonte continua em estoque |
+| CA-09 | Troca e revenda do exemplo da seção 4 | Caixa de R$ 2.250 antes da última venda, fonte ainda em estoque e lucro total de R$ 975 ao fechar a cadeia. O lucro intermediário segue a regra de D-07 após sua aprovação |
 | CA-10 | Tentar concluir troca com erro ao inserir item recebido | Nenhuma parte persiste indevidamente; estoque original preservado |
 | CA-11 | Duas vendas simultâneas para a mesma GPU | Uma única conclusão; segunda retorna conflito sem caixa duplicado |
 | CA-12 | Repetir requisição de pagamento por falha de rede | Apenas um pagamento persistido |
@@ -655,6 +660,8 @@ O projeto deve registrar apenas dados de clientes necessários ao negócio, limi
 | CA-47 | Inicialização do projeto no GitHub | Repositório privado correto, documentos e estrutura aprovados, commit inicial descritivo, link e confirmação do estado |
 | CA-48 | Tarefa com dois incrementos e revisão corretiva | Commits coerentes e descritivos que identificam mudanças, motivo, tarefa e testes; branch e revisão corretas |
 | CA-49 | Revisar tentativa de integrar alterações com testes críticos falhando | Não promover checkpoint para main/versão estável; registrar falha e prompt de correção |
+| CA-50 | Vender peças de um mesmo PC com lucros de R$ 500 e R$ 1.000 em meses diferentes | Cada mês mostra seu lucro, a aquisição acumula R$ 1.500 e cada peça vendida usa seu custo atribuído uma vez |
+| CA-51 | Trocar uma placa com custo de R$ 1.000 por outra mais R$ 300 recebidos. Revender a placa recebida por R$ 900 à vista em outro mês | A volta recupera R$ 300 quando recebida. A revenda recupera os R$ 700 restantes e registra R$ 200 de lucro no mês da venda, sem despesas adicionais |
 
 ### Estratégia
 
@@ -889,12 +896,12 @@ Possíveis incrementos: simulador de proposta de compra com margem-alvo, histór
 | ID | Decisão | Proposta inicial |
 |---|---|---|
 | D-01 | Nome e identidade visual | Hardware Manager (provisório), visual limpo profissional |
-| D-02 | Plataforma inicial | PWA desktop-first, cloud compartilhada e responsiva |
+| D-02 | Plataforma inicial — formato aprovado | Acesso online pelo navegador, com o mesmo login e dados sincronizados no Galaxy S25 Ultra, no PC atual e no notebook |
 | D-03 | Stack | React + TypeScript + Vite + Tailwind + Supabase/Postgres, após revisão de viabilidade |
 | D-04 | Custos de lote | Alocação manual ou proporcional, centavos exatos; custo incompleto sinalizado |
 | D-05 | Despesas diretas | Incorporar manutenção direta ao custo da unidade e separar despesas de venda/gerais |
-| D-06 | Reconhecimento de venda | Conclusão na entrega/saída confirmada, com pagamentos separados |
-| D-07 | Trocas | Valores acordados, contrapartida não monetária e caixa separado; inicialmente mesma origem se necessário |
+| D-06 | Reconhecimento de venda — parcialmente aprovado | Lucro no mês da venda, com datas dos pagamentos separadas. Validar entrega/saída confirmada como marco de conclusão |
+| D-07 | Trocas — parcialmente aprovada | Várias unidades em uma mesma negociação. Lucro no mês da revenda na troca de uma unidade por outra, com a recuperação de capital exibida separadamente. Aprovar rateio e atribuição de origem nas trocas múltiplas |
 | D-08 | Alertas | 16/31/46 dias, limites por categoria, aviso interno MVP e push em etapa posterior |
 | D-09 | Privacidade e autenticação | Somente proprietário inicialmente, isolamento por empresa, repositório privado |
 | D-10 | Gestão de caixas | P1; sugestão 50/50 configurável, sem transferências automáticas |
@@ -936,5 +943,6 @@ A primeira implementação não deve começar enquanto as decisões que afetam o
 | 0.1.0 | 11/12/2026 | Proposta elaborada para Cássio; pendente de aprovação | Visão, escopo, requisitos, regras, arquitetura conceitual, testes, roadmap, governança |
 | 0.2.0 | 11/12/2026 | Requisito de importação solicitado pelo Product Owner; implementação e decisões específicas pendentes | RF-10, análise de layout real, importação XLSX/CSV seletiva, migração reconciliada, histórico patrimonial opcional, modelo conceitual, segurança e critérios CA-24 a CA-35 |
 | 0.3.0 | 11/12/2026 | Requisitos de inteligência comercial, qualidade de interface e organização GitHub solicitados pelo Product Owner | RF-11; dashboards, rankings, aquisição, UX, governança Git, criação de repositório pelo Codex, checkpoints e critérios CA-36 a CA-49 |
+| 0.3.1 | 11/12/2026 | Decisões de acesso, vendas e trocas confirmadas por Cássio | Dispositivos de aceite, lucro por mês de venda, recuperação de capital, troca com várias unidades e cenários CA-50/51 |
 
-**Próximo marco:** revisão do documento pelo Codex e validação das decisões pelo Product Owner.
+**Próximo marco:** validar as decisões pendentes de fundação com Cássio.

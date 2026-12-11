@@ -6,7 +6,7 @@
 
 - Aprovado o acesso pelo navegador com um login e dados sincronizados no Galaxy S25 Ultra, no PC atual e no notebook, com internet para confirmar operações.
 - Confirmadas trocas com várias peças entregues e recebidas em uma negociação. O gasto da compra pertence ao mês da compra. Na troca de uma peça por outra, o lucro final pertence ao mês de revenda. A apuração de vendas em meses diferentes e a atribuição por lote aguardam validação.
-- Confirmada a apuração mensal por conjunto de peças vendidas de um mesmo PC, com o resultado acumulado na aquisição. Registrada a proposta de acompanhar nas trocas tanto o lucro da revenda quanto a data de recuperação do investimento.
+- Documento mestre v0.3.1 registra a apuração mensal por peças vendidas, o lucro da troca de uma unidade por outra no mês da revenda e a recuperação do investimento em métrica separada. Acrescentados CA-50 e CA-51.
 
 ### Marco documental inicial · 11/12/2026
 
