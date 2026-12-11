@@ -228,6 +228,10 @@ Checkpoint `2a98bed` publicado em `feat/visual-base`, com CI `48876885799` verde
 
 O Codex conferiu `9a95f6d8523bb73bda6a67577ed014cf9c9fc254` em `origin/feat/visual-base` e o CI [48878132733](https://github.com/Cassio06/hardware-manager/actions/runs/48878132733). Reexecutei o build e confirmei pelo CSS de produção no Chromium que campos inválidos mantêm a borda âmbar após foco por Tab e um indicador de foco sólido de 3 px nos dois temas. Claude confirmou o mesmo estado na tela Financeiro com serviço sintético e período invertido. O incremento visual está aprovado para integração em `feat/neg-03` com autoria preservada e CI do SHA combinado. Validação física e integração estável pendentes.
 
+## Revisão do leitor local MIG-01
+
+O Codex conferiu o contrato `fc222de` e encontrou leitura de todos os arquivos antes do limite de tamanho. O checkpoint `58f7b7f` em `origin/feat/mig-01-preparacao` inclui `parseBrowserMigrationBatch`, que aplica limites por metadados antes de abrir cada arquivo, lê sequencialmente e isola falha de leitura. Reexecutei 12 testes focados e a checagem de tipos. A interface deve usar essa entrada e preservar a prévia das planilhas válidas mesmo quando um arquivo do lote falhar. Falta o teste pelo App integrado com arquivos sintéticos.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
