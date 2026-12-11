@@ -18,7 +18,7 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em preparação | NEG-03 · Trocas | Antigravity prepara contrato e testes iniciais sobre bd43660 no checkout neg-03. Codex valida o checkpoint. Cássio decide o rateio em trocas múltiplas (D-07). |
+| Em preparação | NEG-03 · Trocas | Antigravity prepara contrato e testes sobre bd43660 no checkout neg-03. D-07 confirma proporcional como padrão com ajuste manual na conferência. Codex valida o checkpoint. |
 | Fila · pausada | MIG-01 · Preparação de planilhas | A implementação parcial está preservada. Antigravity e Claude retomam após coordenação de dependências e disponibilidade. |
 | Aceite de Cássio | NEG-02 · Venda e conversão de reserva | Aceite técnico em `bd43660`. Validação física e integração estável pendentes. |
 | Aceite de Cássio | NEG-01 · Reservas, sinais e devoluções | Aceite técnico em `31a8b3d`. Validação física e integração estável pendentes. |

@@ -168,7 +168,7 @@ Registrar em uma única negociação:
 - Data, contraparte, condição, anotações e evidências.
 - Valores atribuídos às partes, confirmados pelo proprietário.
 
-Quando a troca for de uma unidade por outra, o lucro da cadeia entra no mês da revenda da unidade recebida. A volta recebida contribui para a recuperação de capital na data do recebimento e entra uma vez no cálculo do lucro da revenda. O relatório mostra separadamente o lucro no mês e a data de recuperação do investimento. Se houver várias unidades recebidas, a divisão do custo e da volta e a apropriação em vendas de meses diferentes dependem da aprovação de D-07.
+O lucro da cadeia entra no mês da revenda de cada unidade recebida. Com várias unidades, o sistema sugere distribuir custo e volta proporcionalmente aos valores atribuídos às peças recebidas. O proprietário pode ajustar a divisão na conferência. A distribuição deve fechar em centavos. A volta recebida contribui para a recuperação de capital na data do recebimento e entra uma vez no cálculo do lucro das revendas. O relatório mostra separadamente o lucro por mês, o acumulado da cadeia e a recuperação do investimento.
 
 Para conferir os valores acordados, a proposta é somar os ativos recebidos ao dinheiro a receber e reconciliar esse total com os ativos entregues mais o dinheiro a pagar, antes de despesas separadas. Os valores acordados identificam as contrapartidas da negociação e ficam disponíveis para a conferência.
 
@@ -404,19 +404,12 @@ Tempo de recuperação: primeira data em que fluxos acumulados cobrem o custo in
 
 ### 4.4 Exemplo de teste: troca encadeada
 
-O exemplo a seguir preserva a simulação original do resultado total e do caixa. Os valores intermediários de lucro ilustram a proposta anterior de reconhecimento na troca. O teste do lucro intermediário para várias unidades será atualizado após o aceite da apropriação em D-07.
+Exemplo com valores hipotéticos, sem despesas adicionais e com a volta já recebida.
 
-Exemplo com valores hipotéticos:
-
-- GPU A + fonte A: custo atribuído combinado de R$ 1.500.
-- Troca por GPU B avaliada em R$ 1.600 + fonte B avaliada em R$ 200 + R$ 550 de volta recebida.
-- Valor de saída reconhecido: R$ 2.350; lucro gerencial da troca R$ 850 antes de despesas.
-- Entrada no estoque: GPU B custo R$ 1.600 e fonte B custo R$ 200. Entrada monetária: só R$ 550.
-- Venda posterior da GPU B por R$ 1.700: lucro gerencial adicional R$ 100; caixa entra R$ 1.700.
-- Fonte B continua em estoque: custo R$ 200; valor estimado de liquidação R$ 200–250.
-- Lucro gerencial acumulado reconhecido: R$ 950. Caixa recuperado bruto: R$ 2.250, sem registrar R$ 2.350 como recebimento monetário.
-- Quando a fonte B for vendida por R$ 225, acrescenta R$ 25 de lucro e R$ 225 de caixa.
-- Resultado total fechado: R$ 975 = R$ 550 + R$ 1.700 + R$ 225 − R$ 1.500, sem despesas adicionais.
+- GPU A e fonte A têm custo combinado de R$ 1.500. A troca recebe GPU B avaliada em R$ 1.600, fonte B avaliada em R$ 200 e R$ 550 de volta.
+- A divisão proporcional atribui R$ 1.333,33 de custo e R$ 488,89 da volta à GPU B. A fonte B fica com R$ 166,67 de custo e R$ 61,11 da volta. Na troca, entram R$ 550 no caixa.
+- Ao vender a GPU B por R$ 1.700 em um mês, o lucro realizado é R$ 855,56. O caixa acumulado da cadeia chega a R$ 2.250 se a venda for recebida à vista. A fonte B permanece em estoque.
+- Se a fonte B for vendida por R$ 225 no mês seguinte, o lucro desse mês é R$ 119,44. O resultado total da troca fechada é R$ 975.
 
 Se um item estiver reservado com sinal de R$ 500 e saldo de R$ 1.000, registrar entrada de R$ 500, item reservado e saldo da negociação, não venda de R$ 1.500 nem lucro antes da conclusão. Na conclusão da venda, reconhecer R$ 1.500 de receita bruta uma única vez e vincular o sinal já recebido.
 
@@ -620,7 +613,7 @@ O projeto deve registrar apenas dados de clientes necessários ao negócio, limi
 | CA-06 | Concluir reserva e receber R$ 1.000 | Receita bruta 1.500, caixa total 1.500, um único item vendido |
 | CA-07 | Cancelar reserva e devolver sinal | Caixa líquido zero; item disponível; histórico preservado |
 | CA-08 | Venda custo R$ 600, manutenção R$ 50, preço R$ 900, taxa R$ 30 | Lucro R$ 220; receita líquida R$ 870; cálculo consistente |
-| CA-09 | Troca e revenda do exemplo da seção 4 | Caixa de R$ 2.250 antes da última venda, fonte ainda em estoque e lucro total de R$ 975 ao fechar a cadeia. O lucro intermediário segue a regra de D-07 após sua aprovação |
+| CA-09 | Troca e revenda do exemplo da seção 4.4 | Uma entrada de R$ 550 pela volta. Com rateio proporcional, lucro de R$ 855,56 no mês da venda da GPU e de R$ 119,44 no mês da venda da fonte, total de R$ 975. Caixa de R$ 2.250 antes da última venda, com a fonte ainda em estoque. No ajuste manual, custo e volta mantêm os totais exatos. |
 | CA-10 | Tentar concluir troca com erro ao inserir item recebido | Nenhuma parte persiste indevidamente; estoque original preservado |
 | CA-11 | Duas vendas simultâneas para a mesma GPU | Uma única conclusão; segunda retorna conflito sem caixa duplicado |
 | CA-12 | Repetir requisição de pagamento por falha de rede | Apenas um pagamento persistido |
@@ -904,7 +897,7 @@ Possíveis incrementos: simulador de proposta de compra com margem-alvo, histór
 | D-04 | Custos de lote — aprovado | Alocação manual ou proporcional com ajuste exato em centavos. O cadastro aceita alocação pendente e o lucro da peça fica indisponível até a atribuição do custo. |
 | D-05 | Despesas diretas — parcialmente aprovado | Gastos diretos com testes e reparos pré-venda entram uma única vez no custo da unidade. Fretes, gastos compartilhados e a classificação das despesas de venda, gerais e pós-venda permanecem pendentes |
 | D-06 | Reconhecimento de venda — parcialmente aprovado | Lucro no mês da venda, com datas dos pagamentos separadas. Validar entrega/saída confirmada como marco de conclusão |
-| D-07 | Trocas — parcialmente aprovada | Várias unidades em uma mesma negociação. Lucro no mês da revenda na troca de uma unidade por outra, com a recuperação de capital exibida separadamente. Aprovar rateio e atribuição de origem nas trocas múltiplas |
+| D-07 | Trocas — parcialmente aprovada | Várias unidades em uma negociação, rateio proporcional padrão com ajuste manual na conferência e lucro no mês da revenda de cada peça. Recuperação de capital exibida separadamente. Restam correção pós-confirmação, regras de volta pendente ou maior que o custo, despesas e atribuição a lotes distintos. |
 | D-08 | Alertas | 16/31/46 dias, limites por categoria, aviso interno MVP e push em etapa posterior |
 | D-09 | Privacidade e autenticação | Somente proprietário inicialmente, isolamento por empresa, repositório privado |
 | D-10 | Gestão de caixas | P1; sugestão 50/50 configurável, sem transferências automáticas |
