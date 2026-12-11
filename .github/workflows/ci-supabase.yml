@@ -86,40 +86,53 @@ jobs:
           echo "::add-mask::${DB_URL}"
 
           psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
-            select tablename, rowsecurity
+            select schemaname, tablename, rowsecurity
             from pg_tables
-            where schemaname = 'public'
-              and tablename in ('companies', 'company_memberships')
-            order by tablename;
+            where (schemaname = 'public'
+                and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events'))
+               or (schemaname = 'internal' and tablename = 'command_executions')
+            order by schemaname, tablename;
           "
 
           psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
-            select c.relname as tabela, c.relrowsecurity as rls, c.relforcerowsecurity as force_rls
+            select n.nspname as schema, c.relname as tabela, c.relrowsecurity as rls, c.relforcerowsecurity as force_rls
             from pg_class c
             join pg_namespace n on n.oid = c.relnamespace
-            where n.nspname = 'public'
-              and c.relname in ('companies', 'company_memberships')
-            order by c.relname;
+            where (n.nspname = 'public'
+                and c.relname in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events'))
+               or (n.nspname = 'internal' and c.relname = 'command_executions')
+            order by n.nspname, c.relname;
           "
 
           psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
-            select tablename, policyname, roles, cmd
+            select schemaname, tablename, policyname, roles, cmd
             from pg_policies
             where schemaname = 'public'
-              and tablename in ('companies', 'company_memberships')
+              and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events')
             order by tablename, policyname;
           "
 
           psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
-            select table_name, grantee, privilege_type
+            select table_schema, table_name, grantee, privilege_type
             from information_schema.role_table_grants
-            where table_schema = 'public'
-              and table_name in ('companies', 'company_memberships')
+            where (
+                (table_schema = 'public'
+                  and table_name in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events'))
+                or (table_schema = 'internal' and table_name = 'command_executions')
+              )
               and grantee in ('PUBLIC', 'anon', 'authenticated')
-            order by table_name, grantee, privilege_type;
+            order by table_schema, table_name, grantee, privilege_type;
           "
 
-      - name: Executar testes reais de Auth, RLS, grants e recuperação (Mailpit)
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
+            select routine_schema, routine_name, grantee, privilege_type
+            from information_schema.role_routine_grants
+            where routine_schema = 'internal'
+              and grantee in ('PUBLIC', 'anon', 'authenticated')
+            order by routine_name, grantee;
+          "
+
+      - name: Executar testes reais de Auth, RLS, modelagem FND-03, concorrência e upgrade
         shell: bash
         run: |
           set -euo pipefail
@@ -136,6 +149,7 @@ jobs:
           }
 
           API_URL="$(get_var API_URL)"
+          DB_URL="$(get_var DB_URL)"
           PUBLISHABLE_KEY="$(get_var PUBLISHABLE_KEY)"
           ANON_KEY="$(get_var ANON_KEY)"
           SERVICE_ROLE_KEY="$(get_var SERVICE_ROLE_KEY)"
@@ -147,20 +161,21 @@ jobs:
           ADMIN_KEY="${SERVICE_ROLE_KEY:-$SECRET_KEY}"
           SMTP_UI_URL="${MAILPIT_URL:-${INBUCKET_URL:-http://127.0.0.1:54324}}"
 
-          for secret in "$PUBLIC_KEY" "$ADMIN_KEY" "$ANON_KEY" "$SERVICE_ROLE_KEY" "$SECRET_KEY"; do
+          for secret in "$DB_URL" "$PUBLIC_KEY" "$ADMIN_KEY" "$ANON_KEY" "$SERVICE_ROLE_KEY" "$SECRET_KEY"; do
             if [ -n "$secret" ]; then
               echo "::add-mask::${secret}"
             fi
           done
 
-          if [ -z "$API_URL" ] || [ -z "$PUBLIC_KEY" ] || [ -z "$ADMIN_KEY" ]; then
-            echo "Erro: configuração incompleta do Supabase efêmero (API_URL, chave pública ou chave administrativa ausentes)."
+          if [ -z "$API_URL" ] || [ -z "$DB_URL" ] || [ -z "$PUBLIC_KEY" ] || [ -z "$ADMIN_KEY" ]; then
+            echo "Erro: configuração incompleta do Supabase efêmero (API_URL, DB_URL, chave pública ou chave administrativa ausentes)."
             exit 1
           fi
 
           echo "Endpoint local resolvido: API_URL=${API_URL}, LOCAL_SMTP_URL=${SMTP_UI_URL}"
 
           SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
           SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
