@@ -47,6 +47,18 @@ O Galaxy S25 Ultra e o notebook permanecem no aceite físico do MVP. A revisão 
 
 **Retorno.** Corrigir os cinco achados em um incremento coeso na mesma branch, apenas no protótipo e no respectivo guia. Publicar o novo SHA com testes dos casos reproduzidos e critérios de aceite UX-01 pertinentes. A validação de Cássio e a definição D-04 antecedem EST-01.
 
+### Reavaliação da UX-01 após correções
+
+**Parecer. Mudanças exigidas nos casos abaixo.** Revisão do SHA `2690f2729f4f2a04abda37ec9079f3a39e2fb386`, publicado em `origin/docs/ux-01`, sobre a base `00d370477cd2d0b14df3410e23d71f83a949c070`.
+
+- **P1 · Classificação e elegibilidade de linhas históricas.** Com apenas dezembro selecionado, marque `IMP-03`, o PC 2080 SUPER em andamento com quantidade e custo ausentes. O resultado conta dois registros efetivados, incluindo o PC sem correção ou vínculo. Preserve esse caso em revisão ou ofereça vínculo explícito à aquisição aberta. Exija resolução explícita de valor ausente e divergência para venda histórica conforme RF-10.4 e CA-26. Preserve o caso distinto de estoque inicial com custo desconhecido (CA-31). [Validação da seleção](ux-01/app.js#L1047)
+- **P1 · Contagem do vínculo a existente.** Selecione só novembro, desmarque `IMP-01` e vincule o conflito `IMP-06` ao existente. O resultado mostra um registro efetivado na mesma contagem das novas entradas, sem informar o vínculo separado ou o registro de destino. Na confirmação e no resultado, identifique o alvo de exemplo e conte vínculos separadamente de novas vendas. Preserve essa distinção também na retentativa e na reversão simuladas. CA-27/28. [Resolução e confirmação](ux-01/app.js#L4653)
+- **P1 · Volta liquidada com data vazia.** Apague a data efetiva da volta de R$ 550, revise e confirme. O detalhe informa entrada efetiva de R$ 550 com data “Não informada”. Exija data efetiva ao confirmar uma volta liquidada ou preserve o valor como pendente, sem registro efetivo no caixa. D-22. [Revisão e confirmação](ux-01/app.js#L3328) · [Descrição do caixa](ux-01/app.js#L1000)
+
+**Verificações independentes.** Chromium local via arquivo. Passaram bloqueio sem origem, prévia restrita à origem e reimportação idêntica, volta a receber pendente e liquidação de volta paga e recebida com data informada, mudança de recorte e passagem dos filtros ao detalhe, primeiro clique após edição de aquisição em 320 e 1280 px e ciclo Tab/Shift+Tab/Escape com retorno de foco. Nove rotas a 320 px sem estouro horizontal, exceções JavaScript ou requisições externas na execução. `node --check` e `git diff --check` passaram. Os três cenários acima foram reproduzidos.
+
+**Retorno.** Corrigir somente os cenários apontados no protótipo e no guia, usando as regras aprovadas. Verificar os três casos e os caminhos válidos equivalentes, preservar os cinco avanços da rodada e publicar o novo SHA na mesma branch.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
