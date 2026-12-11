@@ -911,7 +911,7 @@ Possíveis incrementos: simulador de proposta de compra com margem-alvo, histór
 | D-18 | Despesas legadas e registros incompletos | Conferir despesas por período, confirmar custo zero, operação em andamento e liquidações; não presumir pagamento ou lançamento de caixa |
 | D-19 | Inteligência comercial (requisito confirmado) | Lucro mensal, recordes, rankings de venda/giro/lucro/ROI e melhores/piores aquisições no MVP; confirmar definições de despesas gerais, mês fechado e amostra mínima |
 | D-20 | Controle GitHub (requisito/ação autorizada) | Codex cria repositório privado, documentação, branches e checkpoints constantes; hardware-manager é nome provisório; validar conta/destino, política de integração e versões |
-| D-21 | Identidade visual e experiência | Interface intuitiva, design system, dashboard e wireframes desktop/mobile; validar direção visual com proprietário |
+| D-21 | Identidade visual e experiência — direção aprovada | Adotar incrementalmente o protótipo aprovado por Cássio, com grafite e índigo, tema claro equivalente, navegação lateral recolhível no desktop e navegação compacta no Android. Comparar o visual no App com dados de teste e validar nos dispositivos de uso. |
 
 ---
 

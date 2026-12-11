@@ -18,7 +18,8 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em preparação | NEG-03 · Trocas | Antigravity prepara contrato e testes sobre bd43660 no checkout neg-03. D-07 confirma proporcional como padrão com ajuste manual na conferência. Codex valida o checkpoint. |
+| Em execução · contrato | NEG-03 · Trocas | AGY corrige `d4adbac` para preservar datas reais de caixa e impedir atribuição de origem comum a unidades sem lote conhecido. Codex revalida antes da integração. |
+| Em preparação · visual | D-21 · Aplicar a identidade aprovada | Claude prepara tokens CSS de grafite/índigo e tema claro em branch de trabalho sobre `bd43660`. Trocas tem checkout próprio. |
 | Fila · pausada | MIG-01 · Preparação de planilhas | A implementação parcial está preservada. Antigravity e Claude retomam após coordenação de dependências e disponibilidade. |
 | Aceite de Cássio | NEG-02 · Venda e conversão de reserva | Aceite técnico em `bd43660`. Validação física e integração estável pendentes. |
 | Aceite de Cássio | NEG-01 · Reservas, sinais e devoluções | Aceite técnico em `31a8b3d`. Validação física e integração estável pendentes. |

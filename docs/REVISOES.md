@@ -203,6 +203,13 @@ A migration 001500 bloqueia datas futuras no fuso da empresa e saída anterior �
 
 Validação física por Cássio e integração à `main` seguem pendentes. NEG-03 depende das decisões D-07 e D-22.
 
+## Revisão do contrato inicial NEG-03 · 11/12/2026
+
+Checkpoint `d4adbac`, publicado em `feat/neg-03`, com CI `48856597173` verde. O Codex reexecutou 11 testes focados e a checagem de tipos. Antes de liberar a integração, o AGY corrige dois pontos de integridade.
+
+1. `src/domain/exchanges.ts:1295` usa a data de entrega quando o caixa da revenda tem valor e a data efetiva está ausente. Preservar a origem e as datas dos recebimentos, inclusive parciais, e manter o resumo monetário separado da cronologia.
+2. `src/domain/exchanges.ts:680` agrupa duas origens nulas como se as peças viessem do mesmo lote. Para várias unidades entregues no recorte aprovado, exigir uma aquisição conhecida em comum. Preservar a linhagem da unidade entregue numa troca individual.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
