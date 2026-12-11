@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   formatBrlCents,
   formatCentsForInput,
   formatIsoDatePtBr,
   formatTimestampPtBr,
   generateIdempotencyKey,
-  getTodayIsoDate,
   parseBrlInputToCents,
 } from '../../domain/acquisitions'
-import { parseMoneyCents, type MoneyCents } from '../../domain/contracts'
+import { parseMoneyCents } from '../../domain/contracts'
 import {
   OBLIGATION_ORIGIN_LABELS,
   OBLIGATION_STATUS_LABELS,
@@ -17,390 +16,226 @@ import {
   RECONCILIATION_STATUS_LABELS,
   type PaymentMethod,
 } from '../../domain/finance'
-import {
-  clearAllPendingFinanceCommandMarkers,
-  clearPendingFinanceCommandMarker,
-  savePendingFinanceCommandMarker,
-} from '../../finance/pendingFinanceCommandStorage'
-import {
-  isUncertainFinanceOutcome,
-  type FinanceService,
-  type FinancialObligationDetail,
-  type RecordSettlementInput,
-} from '../../finance/types'
-import {
-  AlertTriangleIcon,
-  ArrowLeftIcon,
-  CheckCircleIcon,
-  RefreshIcon,
-} from '../Icons'
+import type { FinanceService, FinancialObligationDetail } from '../../finance/types'
+import { ArrowLeftIcon, RefreshIcon } from '../Icons'
+import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from './financeStyles'
+import type {
+  PendingFinanceController,
+  PendingFinanceSnapshot,
+  SettlementAttempt,
+} from './pendingFinanceController'
 
 interface ObligationDetailViewProps {
-  readonly userId: string
   readonly companyId: string
   readonly obligationId: string
   readonly service: FinanceService
-  readonly initialBanner?: string | null
+  readonly controller: PendingFinanceController
+  readonly snapshot: PendingFinanceSnapshot
   readonly onBack: () => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
   readonly onOpenInventoryItem?: (itemId: string) => void
-  readonly onSettlementRecorded?: () => void
-  readonly onSessionExpired: () => void
-  readonly onPendingMarkerChanged?: () => void
 }
 
-type DetailState =
-  | { readonly status: 'loading' }
-  | { readonly status: 'error'; readonly message: string }
-  | { readonly status: 'loaded'; readonly detail: FinancialObligationDetail; readonly reloading: boolean }
-
-interface ReviewSnapshot {
-  readonly expectedVersion: number
-  readonly balanceBeforeCents: MoneyCents
-  readonly amountCents: MoneyCents
-  readonly balanceAfterCents: MoneyCents
-  readonly settlementDate: string
-  readonly paymentMethod: PaymentMethod | null
-  readonly notes: string | null
-  readonly idempotencyKey: string
+interface DetailLoad {
+  readonly requestKey: string
+  readonly detail: FinancialObligationDetail | null
+  readonly error: string | null
 }
 
-interface LockedUncertainSettlement {
-  readonly payload: RecordSettlementInput
-  readonly errorMessage: string
-}
+type FieldError = { readonly field: 'amount' | 'date'; readonly message: string }
 
 export function ObligationDetailView({
-  userId,
   companyId,
   obligationId,
   service,
-  initialBanner = null,
+  controller,
+  snapshot,
   onBack,
   onOpenAcquisition,
   onOpenInventoryItem,
-  onSettlementRecorded,
-  onSessionExpired,
-  onPendingMarkerChanged,
 }: ObligationDetailViewProps) {
-  const [state, setState] = useState<DetailState>({ status: 'loading' })
   const [reloadToken, setReloadToken] = useState(0)
-  const [banner, setBanner] = useState<string | null>(initialBanner)
+  const [load, setLoad] = useState<DetailLoad | null>(null)
+  const requestKey = `${reloadToken}:${snapshot.revision}`
 
-  // Formulário e revisão explícita de pagamento
   const [amountInput, setAmountInput] = useState('')
-  const [settlementDate, setSettlementDate] = useState(() => getTodayIsoDate())
+  const [dateInput, setDateInput] = useState<string | null>(null)
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | ''>('pix')
   const [notesInput, setNotesInput] = useState('')
-  const [formError, setFormError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
-  const [reviewSnapshot, setReviewSnapshot] = useState<ReviewSnapshot | null>(null)
-  const [lockedSubmission, setLockedSubmission] = useState<LockedUncertainSettlement | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-  const [checking, setChecking] = useState(false)
-  const [abandoning, setAbandoning] = useState(false)
+  const [fieldError, setFieldError] = useState<FieldError | null>(null)
+  const [review, setReview] = useState<SettlementAttempt | null>(null)
+  const [seenConfirmed, setSeenConfirmed] = useState(snapshot.confirmed)
 
-  const isBusy = submitting || checking || abandoning
+  // Uma gravação confirmada encerra o rascunho; recusas e cancelamentos o preservam.
+  if (seenConfirmed !== snapshot.confirmed) {
+    setSeenConfirmed(snapshot.confirmed)
+    setAmountInput('')
+    setDateInput(null)
+    setNotesInput('')
+    setReview(null)
+  }
 
-  const triggerReload = useCallback(() => {
-    setState((prev) =>
-      prev.status === 'loaded' ? { ...prev, reloading: true } : { status: 'loading' },
-    )
-    setReloadToken((prev) => prev + 1)
-  }, [])
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const reviewHeadingRef = useRef<HTMLHeadingElement>(null)
+  const amountRef = useRef<HTMLInputElement>(null)
+  const dateRef = useRef<HTMLInputElement>(null)
+  const restoreAmountFocus = useRef(false)
+  const focusedHeading = useRef(false)
 
   useEffect(() => {
     let active = true
-    async function loadDetail() {
+    async function run() {
       const res = await service.getObligationDetail(companyId, obligationId)
       if (!active) return
-      if (!res.ok) {
-        if (res.code === 'session_expired') {
-          clearAllPendingFinanceCommandMarkers()
-          onSessionExpired()
-          return
-        }
-        setState({ status: 'error', message: res.message })
+      if (!res.ok && res.code === 'session_expired') {
+        controller.expireSession()
         return
       }
-      setState({ status: 'loaded', detail: res.data, reloading: false })
+      setLoad((previous) => ({
+        requestKey,
+        detail: res.ok ? res.data : (previous?.detail ?? null),
+        error: res.ok ? null : res.message,
+      }))
     }
-    void loadDetail()
+    void run()
     return () => {
       active = false
     }
-  }, [companyId, obligationId, onSessionExpired, reloadToken, service])
+  }, [companyId, controller, obligationId, requestKey, service])
 
-  const detail = state.status === 'loaded' ? state.detail : null
+  const detail = load?.detail ?? null
   const obligation = detail?.obligation ?? null
+  const reloading = load === null || load.requestKey !== requestKey
+  const loadError = reloading ? null : load.error
+  const outdated = reloading || loadError !== null
+  const locked = snapshot.marker !== null
   const isReviewStale =
-    reviewSnapshot !== null &&
-    lockedSubmission === null &&
-    obligation !== null &&
-    obligation.version !== reviewSnapshot.expectedVersion
+    review !== null && obligation !== null && obligation.version !== review.payload.expectedVersion
 
-  function handlePrepareReview() {
-    if (!obligation || lockedSubmission) return
-    setFormError(null)
-    setNotice(null)
+  useEffect(() => {
+    if (detail && !focusedHeading.current) {
+      focusedHeading.current = true
+      headingRef.current?.focus()
+    }
+  }, [detail])
+
+  useEffect(() => {
+    if (review) {
+      reviewHeadingRef.current?.focus()
+    } else if (restoreAmountFocus.current) {
+      restoreAmountFocus.current = false
+      amountRef.current?.focus()
+    }
+  }, [review])
+
+  function rejectField(error: FieldError) {
+    setFieldError(error)
+    const target = error.field === 'amount' ? amountRef : dateRef
+    target.current?.focus()
+  }
+
+  function handlePrepareReview(event: FormEvent) {
+    event.preventDefault()
+    if (!detail || !obligation || locked || outdated) return
+    controller.dismissResolution()
+    setFieldError(null)
 
     const parsed = parseBrlInputToCents(amountInput)
     if (!parsed.ok || parsed.value === null || parsed.value <= 0) {
-      setFormError('Informe um valor positivo em reais para o pagamento (ex.: 400,00).')
+      rejectField({
+        field: 'amount',
+        message: 'Informe um valor positivo em reais para o pagamento (ex.: 400,00).',
+      })
       return
     }
     if (parsed.value > obligation.remainingAmountCents) {
-      setFormError(
-        `O valor informado (${formatBrlCents(parsed.value)}) excede o saldo em aberto (${formatBrlCents(obligation.remainingAmountCents)}).`,
-      )
+      rejectField({
+        field: 'amount',
+        message: `O valor informado (${formatBrlCents(parsed.value)}) excede o saldo em aberto (${formatBrlCents(obligation.remainingAmountCents)}).`,
+      })
       return
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(settlementDate)) {
-      setFormError('Informe a data efetiva do pagamento.')
+    const settlementDate = dateInput ?? detail.businessDate
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(settlementDate) || settlementDate < '1970-01-01') {
+      rejectField({ field: 'date', message: 'Informe a data efetiva do pagamento.' })
+      return
+    }
+    if (settlementDate > detail.businessDate) {
+      rejectField({
+        field: 'date',
+        message: `A data efetiva não pode ser posterior a ${formatIsoDatePtBr(detail.businessDate)}, data atual da empresa.`,
+      })
       return
     }
 
-    const balanceAfter = parseMoneyCents(obligation.remainingAmountCents - parsed.value)
-    setReviewSnapshot({
-      expectedVersion: obligation.version,
+    setReview({
+      payload: {
+        companyId,
+        idempotencyKey: generateIdempotencyKey('fin01-pay'),
+        obligationId: obligation.id,
+        amountCents: parsed.value,
+        settlementDate,
+        expectedVersion: obligation.version,
+        paymentMethod: paymentMethod || null,
+        notes: notesInput.trim() || null,
+      },
       balanceBeforeCents: obligation.remainingAmountCents,
-      amountCents: parsed.value,
-      balanceAfterCents: balanceAfter,
-      settlementDate,
-      paymentMethod: paymentMethod || null,
-      notes: notesInput.trim() || null,
-      idempotencyKey: generateIdempotencyKey('fin01-pay'),
+      balanceAfterCents: parseMoneyCents(obligation.remainingAmountCents - parsed.value),
     })
   }
 
-  async function submitSettlement(payload: RecordSettlementInput) {
-    setSubmitting(true)
-    setFormError(null)
-    setNotice(null)
-
-    savePendingFinanceCommandMarker(userId, companyId, {
-      commandType: 'record_financial_settlement',
-      idempotencyKey: payload.idempotencyKey,
-      obligationId: payload.obligationId,
-      startedAt: new Date().toISOString(),
-    })
-    onPendingMarkerChanged?.()
-
-    const res = await service.recordSettlement(payload)
-    setSubmitting(false)
-
-    if (!res.ok) {
-      if (res.code === 'session_expired') {
-        clearAllPendingFinanceCommandMarkers()
-        onPendingMarkerChanged?.()
-        onSessionExpired()
-        return
-      }
-      if (isUncertainFinanceOutcome(res.code)) {
-        setLockedSubmission({ payload, errorMessage: res.message })
-        setFormError(res.message)
-        return
-      }
-
-      clearPendingFinanceCommandMarker(userId, companyId)
-      onPendingMarkerChanged?.()
-      setLockedSubmission(null)
-      setFormError(res.message)
-      if (res.code === 'version_conflict') {
-        triggerReload()
-      }
-      return
-    }
-
-    clearPendingFinanceCommandMarker(userId, companyId)
-    onPendingMarkerChanged?.()
-    setLockedSubmission(null)
-    setReviewSnapshot(null)
-    setAmountInput('')
-    setNotesInput('')
-    setBanner(
-      res.data.replayed
-        ? `Pagamento de ${formatBrlCents(res.data.amountCents)} já estava confirmado para esta chave (sem duplicação no caixa).`
-        : `Pagamento de ${formatBrlCents(res.data.amountCents)} confirmado em ${formatIsoDatePtBr(res.data.settlementDate)} com saída vinculada no caixa. Saldo restante: ${formatBrlCents(res.data.remainingAmountCents)}.`,
-    )
-    onSettlementRecorded?.()
-    triggerReload()
+  function handleEdit() {
+    restoreAmountFocus.current = true
+    setReview(null)
   }
 
-  async function handleConfirmSettlement() {
-    if (lockedSubmission) {
-      await submitSettlement(lockedSubmission.payload)
-      return
-    }
-    if (!reviewSnapshot || !obligation || isReviewStale) {
-      return
-    }
-    await submitSettlement({
-      companyId,
-      idempotencyKey: reviewSnapshot.idempotencyKey,
-      obligationId: obligation.id,
-      amountCents: reviewSnapshot.amountCents,
-      settlementDate: reviewSnapshot.settlementDate,
-      expectedVersion: reviewSnapshot.expectedVersion,
-      paymentMethod: reviewSnapshot.paymentMethod,
-      notes: reviewSnapshot.notes,
-    })
+  function handleConfirm() {
+    if (!review || locked || outdated || isReviewStale) return
+    setReview(null)
+    void controller.submit(review)
   }
 
-  async function handleCheckOnServer() {
-    if (!lockedSubmission) return
-    setChecking(true)
-    setFormError(null)
-    setNotice(null)
-
-    const res = await service.checkCommandResult(
-      companyId,
-      'record_financial_settlement',
-      lockedSubmission.payload.idempotencyKey,
-    )
-    setChecking(false)
-
-    if (!res.ok) {
-      if (res.code === 'session_expired') {
-        clearAllPendingFinanceCommandMarkers()
-        onPendingMarkerChanged?.()
-        onSessionExpired()
-        return
-      }
-      setFormError(res.message)
-      return
-    }
-
-    if (res.data.status === 'completed' && res.data.commandType === 'record_financial_settlement') {
-      clearPendingFinanceCommandMarker(userId, companyId)
-      onPendingMarkerChanged?.()
-      setLockedSubmission(null)
-      setReviewSnapshot(null)
-      setAmountInput('')
-      setBanner(
-        `Pagamento anterior de ${formatBrlCents(res.data.result.amountCents)} recuperado com segurança (sem duplicar saída no caixa).`,
-      )
-      onSettlementRecorded?.()
-      triggerReload()
-      return
-    }
-
-    if (res.data.status === 'abandoned') {
-      clearPendingFinanceCommandMarker(userId, companyId)
-      onPendingMarkerChanged?.()
-      setLockedSubmission(null)
-      setReviewSnapshot(null)
-      setNotice(
-        'A tentativa anterior já estava cancelada definitivamente no servidor. Você pode revisar e enviar um novo pagamento.',
-      )
-      return
-    }
-
-    setFormError(
-      res.data.status === 'in_progress'
-        ? 'O pagamento anterior ainda está em processamento no servidor. Aguarde instantes e verifique novamente.'
-        : 'Nenhum recibo confirmado até o momento — a tentativa original pode estar em trânsito. Verifique novamente, reenvie exatamente o mesmo pagamento ou cancele definitivamente a tentativa anterior no servidor.',
-    )
-  }
-
-  async function handleAbandonOnServer() {
-    if (!lockedSubmission) return
-    setAbandoning(true)
-    setFormError(null)
-    setNotice(null)
-
-    const res = await service.abandonCommand(
-      companyId,
-      'record_financial_settlement',
-      lockedSubmission.payload.idempotencyKey,
-    )
-    setAbandoning(false)
-
-    if (!res.ok) {
-      if (res.code === 'session_expired') {
-        clearAllPendingFinanceCommandMarkers()
-        onPendingMarkerChanged?.()
-        onSessionExpired()
-        return
-      }
-      setFormError(res.message)
-      return
-    }
-
-    clearPendingFinanceCommandMarker(userId, companyId)
-    onPendingMarkerChanged?.()
-    setLockedSubmission(null)
-    setReviewSnapshot(null)
-
-    if (res.data.outcome === 'completed' && res.data.commandType === 'record_financial_settlement') {
-      setAmountInput('')
-      setBanner(
-        `Pagamento original de ${formatBrlCents(res.data.result.amountCents)} concluiu antes do cancelamento e foi recuperado sem duplicação.`,
-      )
-      onSettlementRecorded?.()
-      triggerReload()
-      return
-    }
-
-    setNotice(
-      'Tentativa anterior cancelada definitivamente no servidor (chegadas atrasadas serão bloqueadas). Edição liberada.',
-    )
-  }
+  const reviewMethod = review?.payload.paymentMethod
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+    <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
-        >
+        <button type="button" onClick={onBack} className={SECONDARY_BUTTON}>
           <ArrowLeftIcon className="h-4 w-4 shrink-0" />
           <span>Voltar ao financeiro</span>
         </button>
-
         <button
           type="button"
-          onClick={triggerReload}
-          disabled={state.status === 'loading' || (state.status === 'loaded' && state.reloading)}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+          onClick={() => setReloadToken((previous) => previous + 1)}
+          disabled={reloading}
+          className={SECONDARY_BUTTON}
         >
           <RefreshIcon className="h-4 w-4 shrink-0" />
-          <span>Recarregar</span>
+          <span>{reloading && detail ? 'Atualizando...' : 'Atualizar'}</span>
         </button>
       </div>
 
-      {banner ? (
-        <div
-          role="status"
-          className="hm-badge-gain flex items-start gap-2.5 rounded-xl p-3.5 text-sm leading-relaxed"
-        >
-          <CheckCircleIcon className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{banner}</span>
-        </div>
+      {!detail && !loadError ? (
+        <p role="status" className="hm-surface rounded-2xl p-6 text-sm text-[var(--hm-text-secondary)]">
+          Carregando a obrigação financeira...
+        </p>
       ) : null}
 
-      {state.status === 'loading' ? (
-        <section className="hm-surface rounded-2xl p-6 text-sm text-[var(--hm-text-secondary)]">
-          Carregando detalhes da obrigação financeira...
-        </section>
-      ) : null}
-
-      {state.status === 'error' ? (
-        <section role="alert" className="hm-surface flex flex-col gap-3 rounded-2xl p-6">
+      {loadError ? (
+        <section role="alert" className="hm-surface flex flex-col items-start gap-3 rounded-2xl p-5">
           <p className="text-sm font-semibold text-[var(--hm-text)]">
-            Não foi possível carregar a obrigação
+            {detail
+              ? 'Não foi possível atualizar. Os dados abaixo são da última consulta.'
+              : 'Não foi possível carregar a obrigação'}
           </p>
-          <p className="text-sm text-[var(--hm-text-secondary)]">{state.message}</p>
-          <div>
-            <button
-              type="button"
-              onClick={triggerReload}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2 text-sm font-semibold text-[var(--hm-action-text)] cursor-pointer"
-            >
-              Tentar novamente
-            </button>
-          </div>
+          <p className="text-sm text-[var(--hm-text-secondary)]">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => setReloadToken((previous) => previous + 1)}
+            className={PRIMARY_BUTTON}
+          >
+            Tentar novamente
+          </button>
         </section>
       ) : null}
 
@@ -430,18 +265,23 @@ export function ObligationDetailView({
                     </span>
                   ) : null}
                 </div>
-
                 <h1
                   id="titulo-detalhe-obrigacao"
-                  className="mt-2 break-words text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl"
+                  ref={headingRef}
+                  tabIndex={-1}
+                  className="mt-2 text-xl font-bold tracking-tight break-words text-[var(--hm-text)] sm:text-2xl"
                 >
                   {obligation.description}
                 </h1>
                 {obligation.counterpartyName ? (
                   <p className="mt-0.5 text-sm text-[var(--hm-text-secondary)]">
-                    Destinatário: <strong className="text-[var(--hm-text)]">{obligation.counterpartyName}</strong>
+                    Destinatário:{' '}
+                    <strong className="text-[var(--hm-text)]">{obligation.counterpartyName}</strong>
                   </p>
                 ) : null}
+                <p className="mt-0.5 text-xs text-[var(--hm-text-muted)]">
+                  Data da empresa: {formatIsoDatePtBr(detail.businessDate)} ({detail.timezone})
+                </p>
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -449,7 +289,7 @@ export function ObligationDetailView({
                   <button
                     type="button"
                     onClick={() => onOpenAcquisition(obligation.originAcquisitionId!)}
-                    className="inline-flex min-h-10 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                    className={`${SECONDARY_BUTTON} text-left break-words`}
                   >
                     Ver compra: {obligation.acquisitionTitle ?? 'origem'}
                   </button>
@@ -458,7 +298,7 @@ export function ObligationDetailView({
                   <button
                     type="button"
                     onClick={() => onOpenInventoryItem(obligation.originItemId!)}
-                    className="inline-flex min-h-10 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                    className={`${SECONDARY_BUTTON} text-left break-words`}
                   >
                     Ver peça: {obligation.itemSku ?? obligation.itemTitle ?? 'item'}
                   </button>
@@ -466,40 +306,43 @@ export function ObligationDetailView({
               </div>
             </div>
 
-            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="hm-surface-subtle rounded-xl p-3.5">
+            <dl className="grid grid-cols-1 gap-3 tabular-nums sm:grid-cols-2 lg:grid-cols-4">
+              <div className="hm-surface-subtle min-w-0 rounded-xl p-3.5">
                 <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">Valor devido</dt>
-                <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
+                <dd className="mt-1 text-base font-bold break-words text-[var(--hm-text)]">
                   {formatBrlCents(obligation.originalAmountCents)}
                 </dd>
               </div>
-              <div className="hm-surface-subtle rounded-xl p-3.5">
-                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">Total pago</dt>
-                <dd className="mt-1 text-base font-bold text-[var(--hm-gain)]">
+              <div className="hm-surface-subtle min-w-0 rounded-xl p-3.5">
+                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                  Pago (saiu do caixa)
+                </dt>
+                <dd className="mt-1 text-base font-bold break-words text-[var(--hm-text)]">
                   {formatBrlCents(obligation.paidAmountCents)}
                 </dd>
               </div>
-              <div className="hm-surface-subtle rounded-xl p-3.5">
-                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">Saldo em aberto</dt>
-                <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
+              <div className="hm-surface-subtle min-w-0 rounded-xl p-3.5">
+                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                  Saldo previsto em aberto
+                </dt>
+                <dd className="mt-1 text-base font-bold break-words text-[var(--hm-text)]">
                   {formatBrlCents(obligation.remainingAmountCents)}
                 </dd>
               </div>
-              <div className="hm-surface-subtle rounded-xl p-3.5">
-                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                  Competência / vencimento
-                </dt>
+              <div className="hm-surface-subtle min-w-0 rounded-xl p-3.5">
+                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">Vencimento</dt>
                 <dd className="mt-1 text-sm font-bold text-[var(--hm-text)]">
-                  {formatIsoDatePtBr(obligation.competenceDate)}
+                  {obligation.dueDate
+                    ? formatIsoDatePtBr(obligation.dueDate)
+                    : 'Sem vencimento informado'}
                 </dd>
                 <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-                  Venc.: {obligation.dueDate ? formatIsoDatePtBr(obligation.dueDate) : 'Sem vencimento informado'}
+                  Competência: {formatIsoDatePtBr(obligation.competenceDate)}
                 </dd>
               </div>
             </dl>
           </section>
 
-          {/* Registro de pagamento efetivo (total ou parcial) com revisão explícita */}
           {obligation.remainingAmountCents > 0 && obligation.status !== 'cancelled' ? (
             <section
               aria-labelledby="titulo-registrar-pagamento"
@@ -510,102 +353,166 @@ export function ObligationDetailView({
                   id="titulo-registrar-pagamento"
                   className="text-lg font-bold tracking-tight text-[var(--hm-text)]"
                 >
-                  Registrar pagamento efetivo (total ou parcial)
+                  Registrar pagamento (total ou parcial)
                 </h2>
                 <p className="mt-1 text-xs text-[var(--hm-text-secondary)] sm:text-sm">
-                  Grava a liquidação e a saída de caixa na mesma transação atômica, sem alterar valor
-                  contratado, frete nem custos de peças.
+                  Registra o pagamento e a saída de caixa juntos. Valor contratado, frete e custos
+                  das peças não mudam.
                 </p>
               </div>
 
-              {notice ? (
-                <div role="status" className="hm-badge-action rounded-xl p-3 text-sm">
-                  {notice}
-                </div>
-              ) : null}
+              {locked ? (
+                <p className="hm-surface-subtle rounded-xl p-4 text-sm text-[var(--hm-text-secondary)]">
+                  Há uma confirmação pendente nesta empresa. Resolva-a no painel acima para registrar
+                  outro pagamento.
+                </p>
+              ) : review ? (
+                <div className="hm-surface-subtle flex flex-col gap-4 rounded-xl p-4">
+                  <h3
+                    ref={reviewHeadingRef}
+                    tabIndex={-1}
+                    className="text-sm font-bold text-[var(--hm-text)]"
+                  >
+                    Revise antes de confirmar
+                  </h3>
 
-              {formError ? (
-                <div
-                  role="alert"
-                  className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-sm"
-                >
-                  <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{formError}</span>
-                </div>
-              ) : null}
+                  {isReviewStale ? (
+                    <p role="alert" className="hm-badge-attention rounded-xl p-3 text-sm">
+                      O saldo desta obrigação mudou em outra operação. Volte, confira e revise
+                      novamente.
+                    </p>
+                  ) : null}
 
-              {!reviewSnapshot && !lockedSubmission ? (
-                <div className="flex flex-col gap-4">
+                  <dl className="grid grid-cols-1 gap-3 tabular-nums sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="min-w-0">
+                      <dt className="text-xs text-[var(--hm-text-muted)]">Saída no caixa</dt>
+                      <dd className="text-lg font-bold break-words text-[var(--hm-text)]">
+                        {formatBrlCents(review.payload.amountCents)}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-[var(--hm-text-muted)]">Saldo atual</dt>
+                      <dd className="text-sm font-bold break-words text-[var(--hm-text)]">
+                        {formatBrlCents(review.balanceBeforeCents)}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-[var(--hm-text-muted)]">Saldo após (prévia)</dt>
+                      <dd className="text-sm font-bold break-words text-[var(--hm-text)]">
+                        {formatBrlCents(review.balanceAfterCents)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-[var(--hm-text-muted)]">Data efetiva</dt>
+                      <dd className="text-sm font-bold text-[var(--hm-text)]">
+                        {formatIsoDatePtBr(review.payload.settlementDate)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-[var(--hm-text-muted)]">Meio</dt>
+                      <dd className="text-sm font-bold text-[var(--hm-text)]">
+                        {reviewMethod ? PAYMENT_METHOD_LABELS[reviewMethod] : 'Não informado'}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-[var(--hm-text-muted)]">Observações</dt>
+                      <dd className="text-sm break-words text-[var(--hm-text)]">
+                        {review.payload.notes ?? 'Nenhuma'}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="flex flex-col-reverse gap-2 border-t border-[var(--hm-border)] pt-3 sm:flex-row sm:justify-end">
+                    <button type="button" onClick={handleEdit} className={SECONDARY_BUTTON}>
+                      Editar dados
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirm}
+                      disabled={outdated || isReviewStale}
+                      className={PRIMARY_BUTTON}
+                    >
+                      Confirmar pagamento
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form noValidate onSubmit={handlePrepareReview} className="flex flex-col gap-4">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    <div className="flex flex-col gap-1.5">
-                      <label
-                        htmlFor="settlement-amount"
-                        className="text-xs font-semibold text-[var(--hm-text)]"
-                      >
+                    <div className="flex min-w-0 flex-col gap-1.5">
+                      <label htmlFor="settlement-amount" className={FIELD_LABEL}>
                         Valor do pagamento (R$)
                       </label>
                       <div className="flex gap-2">
                         <input
                           id="settlement-amount"
+                          ref={amountRef}
                           type="text"
                           inputMode="decimal"
+                          autoComplete="off"
                           value={amountInput}
-                          onChange={(e) => {
-                            setAmountInput(e.target.value)
-                            setFormError(null)
+                          onChange={(event) => {
+                            setAmountInput(event.target.value)
+                            setFieldError(null)
                           }}
                           placeholder={`Máx. ${formatCentsForInput(obligation.remainingAmountCents)}`}
-                          className="min-h-11 min-w-0 flex-1 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                          aria-invalid={fieldError?.field === 'amount'}
+                          aria-describedby={
+                            fieldError?.field === 'amount' ? 'settlement-error' : undefined
+                          }
+                          className={`${FIELD} flex-1`}
                         />
                         <button
                           type="button"
                           onClick={() => {
                             setAmountInput(formatCentsForInput(obligation.remainingAmountCents))
-                            setFormError(null)
+                            setFieldError(null)
                           }}
-                          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                          className={`${SECONDARY_BUTTON} shrink-0`}
                         >
                           Saldo total
                         </button>
                       </div>
                     </div>
 
-                    <div className="flex flex-col gap-1.5">
-                      <label
-                        htmlFor="settlement-date"
-                        className="text-xs font-semibold text-[var(--hm-text)]"
-                      >
+                    <div className="flex min-w-0 flex-col gap-1.5">
+                      <label htmlFor="settlement-date" className={FIELD_LABEL}>
                         Data efetiva do pagamento
                       </label>
                       <input
                         id="settlement-date"
+                        ref={dateRef}
                         type="date"
-                        value={settlementDate}
-                        onChange={(e) => {
-                          setSettlementDate(e.target.value)
-                          setFormError(null)
+                        max={detail.businessDate}
+                        value={dateInput ?? detail.businessDate}
+                        onChange={(event) => {
+                          setDateInput(event.target.value)
+                          setFieldError(null)
                         }}
-                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                        aria-invalid={fieldError?.field === 'date'}
+                        aria-describedby={
+                          fieldError?.field === 'date' ? 'settlement-error' : undefined
+                        }
+                        className={FIELD}
                       />
                     </div>
 
-                    <div className="flex flex-col gap-1.5">
-                      <label
-                        htmlFor="settlement-method"
-                        className="text-xs font-semibold text-[var(--hm-text)]"
-                      >
+                    <div className="flex min-w-0 flex-col gap-1.5">
+                      <label htmlFor="settlement-method" className={FIELD_LABEL}>
                         Meio de pagamento (opcional)
                       </label>
                       <select
                         id="settlement-method"
                         value={paymentMethod}
-                        onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod | '')}
-                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                        onChange={(event) =>
+                          setPaymentMethod(event.target.value as PaymentMethod | '')
+                        }
+                        className={FIELD}
                       >
                         <option value="">Não informado</option>
-                        {PAYMENT_METHOD_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
+                        {PAYMENT_METHOD_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
                           </option>
                         ))}
                       </select>
@@ -613,10 +520,7 @@ export function ObligationDetailView({
                   </div>
 
                   <div className="flex flex-col gap-1.5">
-                    <label
-                      htmlFor="settlement-notes"
-                      className="text-xs font-semibold text-[var(--hm-text)]"
-                    >
+                    <label htmlFor="settlement-notes" className={FIELD_LABEL}>
                       Observações do pagamento (opcional)
                     </label>
                     <input
@@ -624,143 +528,38 @@ export function ObligationDetailView({
                       type="text"
                       maxLength={240}
                       value={notesInput}
-                      onChange={(e) => setNotesInput(e.target.value)}
-                      placeholder="Ex.: Comprovante Pix, parcela 1 de 2"
-                      className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                      onChange={(event) => setNotesInput(event.target.value)}
+                      placeholder="Ex.: parcela 1 de 2"
+                      className={FIELD}
                     />
                   </div>
 
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={handlePrepareReview}
-                      className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+                  {fieldError ? (
+                    <p
+                      id="settlement-error"
+                      role="alert"
+                      className="hm-badge-attention rounded-xl p-3 text-sm"
                     >
+                      {fieldError.message}
+                    </p>
+                  ) : null}
+
+                  <div className="flex justify-end">
+                    <button type="submit" disabled={outdated} className={PRIMARY_BUTTON}>
                       Revisar pagamento
                     </button>
                   </div>
-                </div>
-              ) : (
-                <div className="hm-surface-subtle flex flex-col gap-4 rounded-xl p-4">
-                  <p className="text-sm font-bold text-[var(--hm-text)]">
-                    Revisão do pagamento antes de confirmar
-                  </p>
-
-                  {isReviewStale ? (
-                    <div role="alert" className="hm-badge-attention rounded-xl p-3 text-xs sm:text-sm">
-                      O saldo desta obrigação mudou em outra operação (versão atual {obligation.version}).
-                      Volte e faça uma nova revisão antes de confirmar.
-                    </div>
-                  ) : null}
-
-                  <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                    <div>
-                      <dt className="text-xs text-[var(--hm-text-muted)]">Saldo atual</dt>
-                      <dd className="text-sm font-bold text-[var(--hm-text)]">
-                        {formatBrlCents(
-                          reviewSnapshot?.balanceBeforeCents ?? obligation.remainingAmountCents,
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-[var(--hm-text-muted)]">Saída no caixa</dt>
-                      <dd className="text-sm font-bold text-[var(--hm-text)]">
-                        {formatBrlCents(
-                          lockedSubmission?.payload.amountCents ?? reviewSnapshot!.amountCents,
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-[var(--hm-text-muted)]">Saldo após pagamento</dt>
-                      <dd className="text-sm font-bold text-[var(--hm-gain)]">
-                        {formatBrlCents(
-                          reviewSnapshot?.balanceAfterCents ??
-                            parseMoneyCents(
-                              Math.max(
-                                0,
-                                obligation.remainingAmountCents -
-                                  (lockedSubmission?.payload.amountCents ?? 0),
-                              ),
-                            ),
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-[var(--hm-text-muted)]">Data efetiva / meio</dt>
-                      <dd className="text-sm font-bold text-[var(--hm-text)]">
-                        {formatIsoDatePtBr(
-                          lockedSubmission?.payload.settlementDate ?? reviewSnapshot!.settlementDate,
-                        )}
-                      </dd>
-                      <dd className="text-xs text-[var(--hm-text-secondary)]">
-                        {(() => {
-                          const m =
-                            lockedSubmission?.payload.paymentMethod ?? reviewSnapshot?.paymentMethod
-                          return m ? PAYMENT_METHOD_LABELS[m] : 'Meio não informado'
-                        })()}
-                      </dd>
-                    </div>
-                  </dl>
-
-                  <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-[var(--hm-border)] pt-3">
-                    {!lockedSubmission ? (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => {
-                          setReviewSnapshot(null)
-                          setFormError(null)
-                        }}
-                        className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] cursor-pointer"
-                      >
-                        Editar dados
-                      </button>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleCheckOnServer()}
-                          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] sm:text-sm cursor-pointer"
-                        >
-                          <RefreshIcon className="h-4 w-4 shrink-0" />
-                          <span>{checking ? 'Verificando...' : 'Verificar no servidor'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleAbandonOnServer()}
-                          className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-attention-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-attention)] sm:text-sm cursor-pointer"
-                        >
-                          {abandoning
-                            ? 'Cancelando...'
-                            : 'Cancelar tentativa anterior e liberar edição'}
-                        </button>
-                      </>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={isBusy || isReviewStale}
-                      onClick={() => void handleConfirmSettlement()}
-                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-50 cursor-pointer"
-                    >
-                      <CheckCircleIcon className="h-4 w-4 shrink-0" />
-                      <span>
-                        {submitting
-                          ? 'Confirmando pagamento...'
-                          : lockedSubmission
-                            ? 'Reenviar mesmo pagamento'
-                            : 'Confirmar pagamento'}
-                      </span>
-                    </button>
-                  </div>
-                </div>
+                </form>
               )}
             </section>
-          ) : null}
+          ) : (
+            <p className="hm-surface rounded-2xl p-4 text-sm text-[var(--hm-text-secondary)] sm:p-6">
+              {obligation.status === 'cancelled'
+                ? 'Obrigação cancelada: não recebe pagamentos.'
+                : 'Obrigação quitada: não há saldo em aberto.'}
+            </p>
+          )}
 
-          {/* Histórico imutável de liquidações + saídas de caixa */}
           <section
             aria-labelledby="titulo-pagamentos-registrados"
             className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
@@ -770,40 +569,42 @@ export function ObligationDetailView({
                 id="titulo-pagamentos-registrados"
                 className="text-lg font-bold tracking-tight text-[var(--hm-text)]"
               >
-                Pagamentos efetivos registrados ({detail.settlements.length})
+                Pagamentos registrados ({detail.settlements.length})
               </h2>
               <p className="mt-1 text-xs text-[var(--hm-text-secondary)] sm:text-sm">
-                Cada pagamento possui vínculo único (1:1) com uma saída efetiva no caixa.
+                Cada pagamento tem uma única saída de caixa.
               </p>
             </div>
 
             {detail.settlements.length === 0 ? (
               <p className="hm-surface-subtle rounded-xl p-4 text-sm text-[var(--hm-text-secondary)]">
-                Nenhum pagamento efetivo registrado ainda para esta obrigação.
+                Nenhum pagamento registrado para esta obrigação.
               </p>
             ) : (
               <ol className="flex flex-col gap-2.5">
-                {detail.settlements.map((st) => (
+                {detail.settlements.map((settlement) => (
                   <li
-                    key={st.id}
-                    className="hm-surface-subtle flex flex-col gap-1.5 rounded-xl p-3.5 sm:flex-row sm:items-center sm:justify-between"
+                    key={settlement.id}
+                    className="hm-surface-subtle flex flex-col gap-1.5 rounded-xl p-3.5 tabular-nums sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-[var(--hm-text)]">
-                        {formatBrlCents(st.amountCents)} · Data efetiva{' '}
-                        {formatIsoDatePtBr(st.settlementDate)}
+                      <p className="text-sm font-bold break-words text-[var(--hm-text)]">
+                        {formatBrlCents(settlement.amountCents)} · Data efetiva{' '}
+                        {formatIsoDatePtBr(settlement.settlementDate)}
                       </p>
-                      <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-                        {st.paymentMethod ? PAYMENT_METHOD_LABELS[st.paymentMethod] : 'Meio não informado'}{' '}
-                        · {RECONCILIATION_STATUS_LABELS[st.reconciliationStatus]}
-                        {st.notes ? ` · ${st.notes}` : ''}
+                      <p className="mt-0.5 text-xs break-words text-[var(--hm-text-secondary)]">
+                        {settlement.paymentMethod
+                          ? PAYMENT_METHOD_LABELS[settlement.paymentMethod]
+                          : 'Meio não informado'}{' '}
+                        · {RECONCILIATION_STATUS_LABELS[settlement.reconciliationStatus]}
+                        {settlement.notes ? ` · ${settlement.notes}` : ''}
                       </p>
                       <p className="mt-0.5 font-mono text-[11px] break-all text-[var(--hm-text-muted)]">
-                        Saída de caixa: {st.cashEntryId}
+                        Saída de caixa: {settlement.cashEntryId}
                       </p>
                     </div>
                     <span className="shrink-0 text-xs text-[var(--hm-text-muted)]">
-                      Gravado em {formatTimestampPtBr(st.recordedAt)}
+                      Gravado em {formatTimestampPtBr(settlement.recordedAt)}
                     </span>
                   </li>
                 ))}
