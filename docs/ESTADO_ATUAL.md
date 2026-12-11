@@ -1,6 +1,6 @@
 # Estado atual do Hardware Manager
 
-Atualizado em 11/12/2026. FIN-01 aprovada tecnicamente. A especificação de reservas e sinais da NEG-01 é o próximo marco dependente. Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` ainda está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
+Atualizado em 11/12/2026. A próxima entrega em trabalho é NEG-01, reservas e sinais, sobre a FIN-01 aprovada. Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` ainda está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
 
 | Entrega | Estado e referência |
 | --- | --- |
@@ -8,6 +8,7 @@ Atualizado em 11/12/2026. FIN-01 aprovada tecnicamente. A especificação de res
 | UX-01 | Protótipo das jornadas aprovado tecnicamente em `79e8ed5`. Validação física continua pendente. |
 | EST-01 a EST-03 | Aquisições e alocação (`263371e`), consulta e preços (`7df583b`), inspeção, avarias e custo direto (`0fe6675`) aprovados tecnicamente. Parecer EST-03 publicado em `1641728`. |
 | FIN-01 | Aprovada tecnicamente em `origin/feat/fin-01` (`5bb28f5`), CI `48823240266`. Os dois achados do parecer foram corrigidos e reexecutados no App com Supabase real. Aceite físico pendente. |
+| NEG-01 | Especificação e contrato prontos. Antigravity publica o checkpoint dos tipos em `feat/neg-01`; Claude em Sonnet 5.5 High parte desse SHA para `feat/neg-01-frontend` após a revisão do contrato. [Prompts dos leads](tarefas/NEG-01-PROMPTS.md). |
 | MIG-01 | Implementação parcial local em `feat/mig-01`, em `C:/Users/cassi/orca/workspaces/hardware-manager/mig-01`. Base inicial `577442a`. Preservar o avanço e retomar após preparar o contrato do parser e confirmar a ordem de integração. |
 
 ## Pendências e responsáveis
