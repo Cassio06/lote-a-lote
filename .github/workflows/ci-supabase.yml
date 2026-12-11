@@ -1,0 +1,135 @@
+name: Verificação local e integração Supabase efêmero
+
+on:
+  push:
+    branches-ignore:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-and-integrate:
+    name: Build, testes unitários e integração Supabase real
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Instalar dependências a partir do lockfile
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint, typecheck, testes unitários e build
+        run: |
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Conferir ausência de chaves privilegiadas no bundle
+        run: |
+          if grep -rnE "SUPABASE_SERVICE_ROLE_KEY|PROVISION_PASSWORD|sb_secret_[A-Za-z0-9_-]{8,}|c2VydmljZV9yb2xl" dist/; then
+            echo "Erro: padrão de credencial ou chave privilegiada encontrado no bundle dist/."
+            exit 1
+          fi
+          echo "Bundle verificado: nenhuma credencial ou chave privilegiada encontrada."
+
+      - name: Iniciar Supabase efêmero local (Postgres, Auth, PostgREST e Mailpit)
+        run: |
+          npx supabase --version
+          npx supabase start --exclude realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+
+      - name: Evidenciar RLS, FORCE RLS, políticas e grants no PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          STATUS_ENV="$(npx supabase status -o env)"
+          DB_URL="$(printf '%s\n' "$STATUS_ENV" | grep -E '^DB_URL=' | head -n 1 | cut -d= -f2- | tr -d '"')"
+          echo "::add-mask::${DB_URL}"
+
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
+            select tablename, rowsecurity
+            from pg_tables
+            where schemaname = 'public'
+              and tablename in ('companies', 'company_memberships')
+            order by tablename;
+          "
+
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
+            select c.relname as tabela, c.relrowsecurity as rls, c.relforcerowsecurity as force_rls
+            from pg_class c
+            join pg_namespace n on n.oid = c.relnamespace
+            where n.nspname = 'public'
+              and c.relname in ('companies', 'company_memberships')
+            order by c.relname;
+          "
+
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
+            select tablename, policyname, roles, cmd
+            from pg_policies
+            where schemaname = 'public'
+              and tablename in ('companies', 'company_memberships')
+            order by tablename, policyname;
+          "
+
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
+            select table_name, grantee, privilege_type
+            from information_schema.role_table_grants
+            where table_schema = 'public'
+              and table_name in ('companies', 'company_memberships')
+              and grantee in ('PUBLIC', 'anon', 'authenticated')
+            order by table_name, grantee, privilege_type;
+          "
+
+      - name: Executar testes reais de Auth, RLS, grants e recuperação (Mailpit)
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          STATUS_ENV="$(npx supabase status -o env)"
+          get_var() {
+            printf '%s\n' "$STATUS_ENV" | grep -E "^$1=" | head -n 1 | cut -d= -f2- | tr -d '"'
+          }
+
+          API_URL="$(get_var API_URL)"
+          PUBLISHABLE_KEY="$(get_var PUBLISHABLE_KEY)"
+          ANON_KEY="$(get_var ANON_KEY)"
+          SERVICE_ROLE_KEY="$(get_var SERVICE_ROLE_KEY)"
+          SECRET_KEY="$(get_var SECRET_KEY)"
+          MAILPIT_URL="$(get_var MAILPIT_URL)"
+          INBUCKET_URL="$(get_var INBUCKET_URL)"
+
+          PUBLIC_KEY="${PUBLISHABLE_KEY:-$ANON_KEY}"
+          ADMIN_KEY="${SERVICE_ROLE_KEY:-$SECRET_KEY}"
+          SMTP_UI_URL="${MAILPIT_URL:-${INBUCKET_URL:-http://127.0.0.1:54324}}"
+
+          for secret in "$PUBLIC_KEY" "$ADMIN_KEY" "$ANON_KEY" "$SERVICE_ROLE_KEY" "$SECRET_KEY"; do
+            if [ -n "$secret" ]; then
+              echo "::add-mask::${secret}"
+            fi
+          done
+
+          SUPABASE_URL="$API_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          LOCAL_SMTP_URL="$SMTP_UI_URL" \
+          npm run test:integration
+
+      - name: Encerrar containers efêmeros do Supabase
+        if: always()
+        run: npx supabase stop --no-backup

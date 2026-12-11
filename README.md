@@ -51,19 +51,21 @@ A fundação web roda localmente com React, TypeScript (modo estrito), Vite e Ta
 
 ### Configuração opcional de ambiente
 
-A aplicação funciona diretamente sem arquivo `.env`. Caso queira ajustar rótulos públicos locais, copie [`.env.example`](.env.example) para `.env`:
+Sem configuração válida do Supabase, a interface permanece fechada em estado claro de indisponibilidade, mantendo apenas o controle de tema funcional. Para conectar a uma instância local descartável, copie [`.env.example`](.env.example) para `.env`:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Variável efetivamente lida pela interface (opcional e pública):
+Variáveis efetivamente lidas pela interface (todas públicas):
 
 | Variável | Padrão | Finalidade |
 |---|---|---|
 | `VITE_APP_NAME` | `Hardware Manager` | Nome exibido na barra lateral, cabeçalho e título principal |
+| `VITE_SUPABASE_URL` | *(sem padrão)* | URL pública da API do Supabase (ex.: `http://127.0.0.1:54321`) |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | *(sem padrão)* | Chave pública (`publishable` ou `anon`) do Supabase |
 
-> Nunca armazene segredos, credenciais ou dados reais em variáveis `VITE_*` ou em arquivos rastreados pelo Git.
+> Nunca armazene chaves administrativas (`service_role` / `sb_secret_`), credenciais de banco ou dados reais em variáveis `VITE_*` nem em arquivos rastreados pelo Git. O cliente também bloqueia chaves privilegiadas caso sejam informadas por engano.
 
 ### Instalar, executar, verificar e compilar
 
@@ -79,7 +81,7 @@ npm run dev
 
 Por padrão, o Vite abre a aplicação em `http://localhost:5173`.
 
-Comandos de verificação e compilação (todos executam sem credenciais e em modo não interativo):
+Comandos de verificação e compilação (executam localmente sem Docker, sem credenciais e em modo não interativo):
 
 ```powershell
 # Análise estática (ESLint)
@@ -88,7 +90,7 @@ npm run lint
 # Checagem estrita de tipos (TypeScript)
 npm run typecheck
 
-# Testes automatizados de comportamento da interface (Vitest + Testing Library)
+# Testes unitários e de comportamento da interface (Vitest + Testing Library)
 npm test
 
 # Compilação de produção (saída em dist/)
@@ -98,6 +100,15 @@ npm run build
 npm run preview
 ```
 
+### Autenticação privada, provisionamento e testes com Supabase real
+
+- **Cadastro público desabilitado:** tanto a interface quanto `supabase/config.jsonc` (`enable_signup = false`) bloqueiam criação de contas pelo navegador.
+- **Provisionamento controlado (administrativo):** novas empresas e vínculos de proprietário são criados fora do navegador com [scripts/provision-owner.mjs](scripts/provision-owner.mjs), usando apenas variáveis de servidor (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PROVISION_EMAIL`, `PROVISION_PASSWORD`, `PROVISION_COMPANY_NAME`). Nenhum dado real deve ser usado em testes.
+- **Isolamento no banco (RLS e grants mínimos):** a migration [20261211000100_fnd02_companies_and_memberships.sql](supabase/migrations/20261211000100_fnd02_companies_and_memberships.sql) ativa `ENABLE` e `FORCE ROW LEVEL SECURITY` em `public.companies` e `public.company_memberships`, revoga privilégios de `public`/`anon`/`authenticated` e concede apenas `SELECT` restrito à identidade autenticada (`auth.uid()`) com vínculo ativo.
+- **Recuperação de senha e limitação entre navegadores (PKCE):** o fluxo oficial utiliza PKCE (`flowType: 'pkce'`) com redirecionamento restrito a `/redefinir-senha` na origem atual e resposta neutra independente da existência da conta. Por segurança do PKCE, o link enviado por e-mail deve ser aberto **no mesmo navegador** em que a solicitação foi feita; abrir em outro navegador ou reutilizar um link já consumido/expirado é rejeitado com instrução para solicitar novo envio.
+- **Saída local por dispositivo:** clicar em `Sair` executa `signOut({ scope: 'local' })`, encerrando apenas a sessão do dispositivo atual e preservando a preferência visual de tema.
+- **Integração real em ambiente efêmero (GitHub Actions / Linux com Docker):** no Windows atual sem Docker/WSL, a suíte real (`npm run test:integration`) é executada automaticamente em runner Linux padrão pelo workflow [.github/workflows/ci-supabase.yml](.github/workflows/ci-supabase.yml) com a CLI `supabase` fixada em `devDependencies` (`3.6.0`), containers descartáveis (Postgres, GoTrue, PostgREST e Mailpit local para captura de e-mails), sem projeto remoto, sem deploy e sem imprimir credenciais nos logs.
+
 ### Preferências locais
 
-Nesta etapa (FND-01), a aplicação grava apenas a preferência de tema (`Sistema`, `Claro` ou `Escuro`) na chave `hm.themePreference` do `localStorage`. Se o armazenamento local do navegador estiver bloqueado ou indisponível, o controle de tema permanece utilizável durante a sessão e exibe um aviso de atenção.
+A aplicação grava no `localStorage` a preferência visual de tema (`Sistema`, `Claro` ou `Escuro`, chave `hm.themePreference`), preservada ao recarregar ou sair da conta. Se o armazenamento local estiver bloqueado ou indisponível, o tema continua utilizável durante a sessão e exibe um aviso de atenção. A sessão autenticada segue a persistência do SDK oficial do Supabase e é encerrada localmente ao sair.
