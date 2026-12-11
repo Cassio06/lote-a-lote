@@ -248,7 +248,7 @@ describe('NEG-03 · Trocas rastreáveis, rateio, volta, linhagem multi-salto, ki
     }
     revokedUserId = revokedCreated.data.user.id
     await pgAdmin.query(
-      `insert into public.company_memberships (company_id, user_id, role, status) values ($1, $2, 'operator', 'revoked')`,
+      `insert into public.company_memberships (company_id, user_id, role, status) values ($1, $2, 'owner', 'revoked')`,
       [companyAId, revokedUserId],
     )
 
