@@ -709,8 +709,22 @@ async function main() {
       throw new Error('Interceptação CDP não capturou o POST de confirm_sale.')
     }
 
-    // Recarrega a página real: marcador opaco deve redirecionar para Vendas e manter trava
+    // Recarrega a página real e aguarda Page.loadEventFired + "Prévia indisponível"
+    // (evita corrida com o botão "Verificar no servidor" ainda presente no DOM pré-reload)
+    const reloaded = new Promise((resolveReload, rejectReload) => {
+      const timer = setTimeout(() => {
+        offLoad()
+        rejectReload(new Error('Timeout aguardando Page.loadEventFired após Page.reload.'))
+      }, 15_000)
+      const offLoad = cdp.on('Page.loadEventFired', () => {
+        clearTimeout(timer)
+        offLoad()
+        resolveReload()
+      })
+    })
     await cdp.send('Page.reload', { ignoreCache: false })
+    await reloaded
+    await waitForText(cdp, 'Prévia indisponível')
     await waitForText(cdp, 'Verificar no servidor')
     await clickButtonByText(cdp, 'Verificar no servidor')
     await waitForText(cdp, 'A venda já estava gravada e foi recuperada sem duplicação')
