@@ -244,6 +244,12 @@ Checkpoint integrado `4fe471c9b721c686007c8c3f2803af8b5a1d58ee` em `origin/feat/
 
 No [CI 48892918655](https://github.com/Cassio06/hardware-manager/actions/runs/48892918655), passaram os 333 testes unitários e de App, build, integração em Supabase e cinco E2Es em Chromium. No E2E de planilhas, o App em 320/390/1280 px aceitou XLSX/CSV sintéticos e isolou o arquivo inválido. Durante a prévia, a auditoria registrou zero chamadas de rede e o estado operacional no Postgres permaneceu igual. A validação em aparelhos físicos, a efetivação e o ensaio com arquivos reais têm etapas próprias.
 
+## Revisão do contrato MIG-02
+
+O Codex conferiu `ff1f19e` em `origin/feat/mig-02`, comparou com a base `4fe471c` e reexecutou 32 testes de confirmação e leitura. O contrato separa prévia e confirmação, preserva proveniência e tipa a recuperação de resposta incerta.
+
+Correção antes de liberar o contrato para UI e backend. O hash de idempotência precisa vincular os dados originais e de auditoria que afetam validação e recibo, além de distinguir o conteúdo do pedido do contexto exibido durante a revisão. O recibo deve unir cada resultado à identidade da linha, inclusive se o pedido mudar de ordem. Planilhas diferentes selecionadas juntas também precisam passar pela detecção de similaridade. O Antigravity recebeu os três casos e os cenários de regressão.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
