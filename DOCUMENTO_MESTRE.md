@@ -1,6 +1,6 @@
 # Hardware Manager — Documento mestre do projeto
 
-**Versão:** 0.3.2 · governança da equipe atualizada
+**Versão:** 0.3.3 · contingência de implementação
 **Data:** 11/12/2026  
 **Produto:** gestão de uma empresa de revenda de hardware  
 **Product Owner:** Cássio Filipe Meireles de Carvalho Braga  
@@ -705,6 +705,7 @@ A capacidade de importação, granularidade de datas históricas e separação d
 Restrições:
 
 - Codex trabalha em planejamento, auditoria independente, documentação e governança Git. Pode registrar checkpoints de mudanças escritas pelos leads, após revisar e identificar seu estado, preservando a autoria.
+- Se o limite de uso do Antigravity bloquear a entrega, Cássio autoriza o Codex a assumir temporariamente a implementação e integração daquela tarefa na branch de trabalho, com autoria preservada, uma frente por vez e revisão independente dos trechos que o Codex escreveu.
 - Decisões de produto ou arquitetura relevantes seguem a aprovação de Cássio. Claude reporta necessidades de mudança em regra financeira, contrato ou banco ao Codex e ao Antigravity. Antigravity decide detalhes operacionais reversíveis dentro do escopo aprovado.
 - Não exigir acesso automático entre plataformas. O Product Owner compartilha o mesmo repositório, a tarefa e o commit/PR e leva o feedback de uma IA à outra, a menos que uma integração autorizada seja configurada.
 - Nenhuma IA pode aprovar por conta própria sua própria implementação, ocultar falhas ou declarar verificação que não executou.
@@ -947,5 +948,6 @@ A primeira implementação não deve começar enquanto as decisões que afetam o
 | 0.3.0 | 11/12/2026 | Requisitos de inteligência comercial, qualidade de interface e organização GitHub solicitados pelo Product Owner | RF-11; dashboards, rankings, aquisição, UX, governança Git, criação de repositório pelo Codex, checkpoints e critérios CA-36 a CA-49 |
 | 0.3.1 | 11/12/2026 | Decisões de acesso, vendas e trocas confirmadas por Cássio | Dispositivos de aceite, lucro por mês de venda, recuperação de capital, troca com várias unidades e cenários CA-50/51 |
 | 0.3.2 | 11/12/2026 | Equipe redefinida por Cássio | Codex como CTO, Antigravity em backend e integração e Claude Code em frontend. Contratos e escopo de arquivos para trabalho paralelo |
+| 0.3.3 | 11/12/2026 | Contingência autorizada por Cássio | Codex pode implementar e integrar o escopo do Antigravity quando a cota deste bloquear a entrega, com revisão independente |
 
 **Próximo marco:** validar as decisões pendentes de fundação com Cássio.

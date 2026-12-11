@@ -2,6 +2,8 @@
 
 Cássio aprova decisões de negócio e mudanças arquiteturais relevantes. O Codex especifica e revisa o resultado integrado em uma frente por vez. Antigravity lidera backend e integração operacional. Claude Code lidera frontend e testes de interface.
 
+Se a cota bloquear o Antigravity, Codex assume temporariamente o escopo já aprovado. Registre a transferência com branch, SHA, mudanças locais, testes e pendências no estado do projeto. O trecho implementado pelo Codex recebe revisão de outro agente que não participou daquele trecho antes do aceite técnico.
+
 ## Ciclo de uma tarefa
 
 1. O Codex identifica tarefa, requisitos, decisões aprovadas, base Git, escopo, cenário de teste e critérios de aceitação. Registra o prompt de implementação após a aprovação pertinente.
