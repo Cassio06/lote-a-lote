@@ -3,12 +3,10 @@
 
   const DATA = window.UX01_DATA;
 
-  // Formatadores locais determinísticos (pt-BR / BRL)
   const brlFormatter = new Intl.NumberFormat('pt-BR', {
     style: 'currency',
     currency: 'BRL',
   });
-
   const numFormatter = new Intl.NumberFormat('pt-BR');
 
   function formatBRL(cents) {
@@ -16,6 +14,20 @@
       return 'Indisponível';
     }
     return brlFormatter.format(cents / 100);
+  }
+
+  function formatPct(num) {
+    if (num === null || num === undefined || !Number.isFinite(num)) {
+      return 'Indisponível';
+    }
+    return `${num.toFixed(1).replace('.', ',')}%`;
+  }
+
+  function formatDateBr(isoDate) {
+    if (!isoDate) return 'Não informada';
+    if (isoDate.includes('/')) return isoDate;
+    const parts = String(isoDate).split('-');
+    return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : isoDate;
   }
 
   function escapeHtml(value) {
@@ -57,12 +69,24 @@
     return `<svg ${attrs}>${paths[name] || paths.dashboard}</svg>`;
   }
 
-  // Clone inicial dos dados sintéticos (para permitir simulações locais sem tocar em nada real)
+  const PERIOD_META = {
+    'dez-2026': { label: 'Dez/2026 (mês parcial · até 11/12)', months: ['2026-12'], isPartial: true },
+    'nov-2026': { label: 'Nov/2026 (mês fechado)', months: ['2026-11'], isPartial: false },
+    trimestre: { label: 'Últimos 3 meses (Out–Dez/2026)', months: ['2026-10', '2026-11', '2026-12'], isPartial: true },
+    personalizado: { label: 'Intervalo personalizado (Jul–Dez/2026)', months: ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'], isPartial: true },
+  };
+
+  const SOURCE_LABELS = {
+    app: 'Operações do aplicativo',
+    legado: 'Histórico legado (planilhas)',
+    consolidado: 'Consolidado conciliado',
+  };
+
   const state = {
     route: 'dashboard',
     routeParam: null,
     themePreference: 'system',
-    uiState: 'normal', // normal | empty | loading | error
+    uiState: 'normal',
 
     acquisitions: JSON.parse(JSON.stringify(DATA.acquisitions)),
     inventory: JSON.parse(JSON.stringify(DATA.inventory)),
@@ -74,13 +98,14 @@
     importBatches: JSON.parse(JSON.stringify(DATA.importSample.batchHistory)),
 
     // Dashboard state
-    dashTab: 'geral', // geral | rankings | aquisicoes | patrimonio
+    dashTab: 'geral',
     dashPeriod: 'dez-2026',
-    dashSource: 'app', // app | legado | consolidado
+    dashSource: 'app',
     dashCategory: 'Todas',
-    rankingMetric: 'volume', // volume | giro | lucro_total | lucro_unitario | margem | roi | sell_through | menor
+    rankingMetric: 'volume',
     rankingMinSample: true,
     showPersonalAssets: false,
+    drilldownScope: null, // { period, periodLabel, source, sourceLabel, category }
 
     // Aquisições filters & wizard
     acqFilterCost: 'todos',
@@ -90,13 +115,13 @@
       title: 'PC Gamer RTX 4060 — Exemplo de cadastro',
       date: '2026-12-11',
       seller: 'Vendedor Exemplo E',
-      costMode: 'conhecido', // conhecido | desconhecido | pendente
+      costMode: 'conhecido',
       contractedReais: '3200,00',
       entryExpenseReais: '100,00',
-      paymentMode: 'parcial', // vista | parcial | prazo
+      paymentMode: 'parcial',
       paidNowReais: '2000,00',
       cashDate: '2026-12-11',
-      allocationMode: 'proporcional', // manual | proporcional | pendente
+      allocationMode: 'proporcional',
       components: [
         { name: 'GPU RTX 4060 8GB', category: 'GPU', condition: 'Seminovo', status: 'Disponível', weight: 1600, manualCents: 170000, defect: '' },
         { name: 'Processador Ryzen 5 5600', category: 'CPU', condition: 'Usado', status: 'Disponível', weight: 650, manualCents: 70000, defect: '' },
@@ -113,10 +138,10 @@
     invCategory: 'Todas',
 
     // Vendas & Reservas
-    salesTab: 'vendas', // vendas | reservas
+    salesTab: 'vendas',
     saleWizard: {
       step: 1,
-      mode: 'venda', // venda | reserva
+      mode: 'venda',
       fromReservationId: null,
       itemId: 'IT-003',
       customer: 'Comprador Exemplo 6',
@@ -150,8 +175,9 @@
       ],
       bootDirection: 'recebida', // recebida | paga | nenhuma
       bootReais: '550,00',
-      bootStatus: 'recebida_hoje', // recebida_hoje | pendente
+      bootStatus: 'liquidada', // liquidada | pendente
       bootDate: '2026-12-11',
+      bootDueDate: '2026-12-20',
       expensesReais: '0,00',
     },
 
@@ -159,23 +185,18 @@
     importStep: 1,
     importMode: 'vendas', // vendas | estoque | patrimonio
     importSelectedFiles: ['f1', 'f2'],
-    importFilter: 'todas', // todas | prontas | alertas | conflitos
+    importFilter: 'todas',
     importConfirmedReport: null,
-    importSimulatedFailure: false,
+    importPendingRetryIds: [],
   };
 
   let lastFocusedBeforeModal = null;
 
-  // Helpers de conversão BRL digitado -> centavos inteiros
   function parseReaisToCents(raw) {
     if (raw === null || raw === undefined) return null;
     const cleaned = String(raw).trim().replace(/[R$\s]/g, '');
     if (!cleaned) return null;
-    // Aceita "1.500,50" ou "1500.50" ou "1500,50"
-    let normalized = cleaned;
-    if (cleaned.includes(',')) {
-      normalized = cleaned.replace(/\./g, '').replace(',', '.');
-    }
+    const normalized = cleaned.includes(',') ? cleaned.replace(/\./g, '').replace(',', '.') : cleaned;
     const parsed = Number(normalized);
     if (!Number.isFinite(parsed) || parsed < 0) return null;
     return Math.round(parsed * 100);
@@ -186,7 +207,6 @@
     return (cents / 100).toFixed(2).replace('.', ',');
   }
 
-  // Alocação proporcional por maior resto (centavos exatos) — ilustrativa (D-04 pendente)
   function allocateLargestRemainder(totalCents, weights) {
     const sum = weights.reduce((acc, w) => acc + Math.max(0, Number(w) || 0), 0);
     if (sum <= 0 || totalCents <= 0) return weights.map(() => 0);
@@ -195,7 +215,7 @@
       const floor = Math.floor(raw);
       return { idx, floor, remainder: raw - floor };
     });
-    let remaining = totalCents - exact.reduce((acc, item) => acc + item.floor, 0);
+    const remaining = totalCents - exact.reduce((acc, item) => acc + item.floor, 0);
     const sorted = [...exact].sort((a, b) => (b.remainder - a.remainder) || (a.idx - b.idx));
     for (let i = 0; i < remaining; i++) {
       sorted[i].floor += 1;
@@ -221,7 +241,7 @@
     try {
       window.localStorage.setItem('hm-ux01-theme', pref);
     } catch {
-      // Armazenamento pode estar bloqueado; mantém preferência na sessão atual.
+      // Mantém preferência na sessão atual quando o armazenamento estiver indisponível.
     }
     document.querySelectorAll('[data-theme-select]').forEach((el) => {
       if (el.value !== pref) el.value = pref;
@@ -247,7 +267,7 @@
     }
   }
 
-  // Toast acessível (limita a 2 avisos simultâneos para não empilhar sobre a tela)
+  // Toast acessível (não intercepta cliques e limita a 2 avisos)
   function showToast(message) {
     const region = document.getElementById('toast-region');
     if (!region) return;
@@ -263,10 +283,39 @@
     }, 4500);
   }
 
-  // Modal acessível
+  // =========================================================================
+  // MODAL COM FOCUS TRAP REAL (Tab / Shift+Tab / Escape / inert no fundo)
+  // =========================================================================
+  function getModalFocusableElements() {
+    const dialog = document.getElementById('modal-dialog');
+    if (!dialog) return [];
+    const selector =
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return [...dialog.querySelectorAll(selector)].filter((el) => {
+      const style = window.getComputedStyle(el);
+      return style.display !== 'none' && style.visibility !== 'hidden' && el.offsetParent !== null;
+    });
+  }
+
+  function setBackgroundInert(isInert) {
+    const shell = document.querySelector('.hm-shell');
+    const bnav = document.getElementById('bottom-nav');
+    [shell, bnav].forEach((el) => {
+      if (!el) return;
+      el.inert = isInert;
+      if (isInert) {
+        el.setAttribute('aria-hidden', 'true');
+      } else {
+        el.removeAttribute('aria-hidden');
+      }
+    });
+  }
+
   function openModal({ title, subtitle = '', bodyHtml, footerHtml = '' }) {
-    lastFocusedBeforeModal = document.activeElement;
     const backdrop = document.getElementById('modal-backdrop');
+    if (backdrop.hidden) {
+      lastFocusedBeforeModal = document.activeElement;
+    }
     const dialog = document.getElementById('modal-dialog');
     document.getElementById('modal-title').textContent = title;
     const subEl = document.getElementById('modal-subtitle');
@@ -275,15 +324,34 @@
     document.getElementById('modal-body').innerHTML = bodyHtml;
     document.getElementById('modal-footer').innerHTML = footerHtml;
     backdrop.hidden = false;
-    dialog.focus();
+    setBackgroundInert(true);
+
+    const focusables = getModalFocusableElements();
+    if (focusables.length > 0) {
+      focusables[0].focus();
+    } else {
+      dialog.focus();
+    }
   }
 
-  function closeModal() {
+  function closeModal(restoreFocus = true) {
     const backdrop = document.getElementById('modal-backdrop');
     if (backdrop.hidden) return;
     backdrop.hidden = true;
-    if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function') {
-      lastFocusedBeforeModal.focus();
+    setBackgroundInert(false);
+
+    if (restoreFocus && lastFocusedBeforeModal && document.contains(lastFocusedBeforeModal)) {
+      const style = window.getComputedStyle(lastFocusedBeforeModal);
+      if (style.display !== 'none' && style.visibility !== 'hidden') {
+        lastFocusedBeforeModal.focus();
+        lastFocusedBeforeModal = null;
+        return;
+      }
+    }
+    lastFocusedBeforeModal = null;
+    if (restoreFocus) {
+      const main = document.getElementById('conteudo-principal');
+      if (main) main.focus();
     }
   }
 
@@ -450,28 +518,24 @@
     renderApp();
   }
 
+  function focusStepHeading() {
+    const heading = document.querySelector('[data-step-heading]');
+    if (heading && typeof heading.focus === 'function') {
+      heading.focus();
+    }
+  }
+
   function isNavSectionActive(navId) {
-    if (navId === 'aquisicoes') {
-      return ['aquisicoes', 'aquisicao-nova', 'aquisicao-detalhe'].includes(state.route);
-    }
-    if (navId === 'estoque') {
-      return ['estoque', 'item-detalhe'].includes(state.route);
-    }
-    if (navId === 'vendas') {
-      return ['vendas', 'venda-nova'].includes(state.route);
-    }
-    if (navId === 'trocas') {
-      return ['trocas', 'troca-nova'].includes(state.route);
-    }
+    if (navId === 'aquisicoes') return ['aquisicoes', 'aquisicao-nova', 'aquisicao-detalhe'].includes(state.route);
+    if (navId === 'estoque') return ['estoque', 'item-detalhe'].includes(state.route);
+    if (navId === 'vendas') return ['vendas', 'venda-nova'].includes(state.route);
+    if (navId === 'trocas') return ['trocas', 'troca-nova'].includes(state.route);
     return state.route === navId;
   }
 
   function renderNavigation() {
     const groups = [
-      {
-        label: 'Visão geral',
-        items: [{ id: 'dashboard', label: 'Dashboard', icon: 'dashboard' }],
-      },
+      { label: 'Visão geral', items: [{ id: 'dashboard', label: 'Dashboard', icon: 'dashboard' }] },
       {
         label: 'Operações',
         items: [
@@ -500,12 +564,7 @@
               .map((item) => {
                 const active = isNavSectionActive(item.id);
                 return `
-                  <button
-                    type="button"
-                    class="hm-nav-btn"
-                    data-nav="${item.id}"
-                    ${active ? 'aria-current="page"' : ''}
-                  >
+                  <button type="button" class="hm-nav-btn" data-nav="${item.id}" ${active ? 'aria-current="page"' : ''}>
                     ${iconSvg(item.icon, 18)}
                     <span>${escapeHtml(item.label)}</span>
                   </button>
@@ -519,9 +578,7 @@
       .join('');
 
     const bottomNav = document.getElementById('bottom-nav');
-    const mobileActiveMore = ['aquisicoes', 'aquisicao-nova', 'aquisicao-detalhe', 'trocas', 'troca-nova', 'importar'].includes(
-      state.route
-    );
+    const mobileActiveMore = ['aquisicoes', 'aquisicao-nova', 'aquisicao-detalhe', 'trocas', 'troca-nova', 'importar'].includes(state.route);
     bottomNav.innerHTML = `
       <div class="hm-bottom-nav-grid">
         <button type="button" class="hm-bnav-btn" data-nav="dashboard" ${isNavSectionActive('dashboard') ? 'aria-current="page"' : ''}>
@@ -547,7 +604,6 @@
       </div>
     `;
 
-    // Atualiza título e subtítulo do cabeçalho
     const metaByRoute = {
       dashboard: ['Dashboard e inteligência comercial', 'Indicadores ilustrativos · lucro, caixa, rankings e aquisições'],
       aquisicoes: ['Aquisições e lotes', 'Compras de PC, kit, lote e avulso com alocação de custos'],
@@ -567,15 +623,10 @@
 
     const demoPill = document.getElementById('demo-pill');
     if (demoPill) {
-      if (state.uiState === 'normal') {
-        demoPill.textContent = 'Protótipo · Exemplos';
-      } else if (state.uiState === 'empty') {
-        demoPill.textContent = 'Simulação: Vazio';
-      } else if (state.uiState === 'loading') {
-        demoPill.textContent = 'Simulação: Carregando';
-      } else {
-        demoPill.textContent = 'Simulação: Erro';
-      }
+      if (state.uiState === 'normal') demoPill.textContent = 'Protótipo · Exemplos';
+      else if (state.uiState === 'empty') demoPill.textContent = 'Simulação: Vazio';
+      else if (state.uiState === 'loading') demoPill.textContent = 'Simulação: Carregando';
+      else demoPill.textContent = 'Simulação: Erro';
     }
 
     document.querySelectorAll('[data-ui-state-select]').forEach((el) => {
@@ -583,7 +634,6 @@
     });
   }
 
-  // Estados simulados críticos: Vazio / Carregando / Erro com recuperação explícita
   function renderSimulatedState(screenTitle, primaryActionLabel, primaryActionRoute) {
     if (state.uiState === 'loading') {
       return `
@@ -668,13 +718,349 @@
   }
 
   // =========================================================================
+  // HELPERS DE RECORTE DO DASHBOARD (P1-3: coerência entre período/origem/categoria)
+  // =========================================================================
+  function calcMedian(sortedNums) {
+    if (!sortedNums.length) return null;
+    const mid = Math.floor(sortedNums.length / 2);
+    return sortedNums.length % 2 === 1 ? sortedNums[mid] : (sortedNums[mid - 1] + sortedNums[mid]) / 2;
+  }
+
+  function computeDashboardSlice(periodKey, sourceKey, categoryKey) {
+    const periodInfo = PERIOD_META[periodKey] || PERIOD_META['dez-2026'];
+    const allowedMonths = new Set(periodInfo.months);
+    const matchOrigin = (op) => sourceKey === 'consolidado' || op.origin === sourceKey;
+    const matchCategory = (op) => categoryKey === 'Todas' || op.category === categoryKey;
+
+    const allInSourceAndCat = DATA.dashboard.sampleOperations.filter((op) => matchOrigin(op) && matchCategory(op));
+    const sliceOps = allInSourceAndCat.filter((op) => allowedMonths.has(op.month));
+    const eligibleOps = sliceOps.filter((op) => op.costCents !== null);
+    const excludedCostOps = sliceOps.filter((op) => op.costCents === null);
+
+    const eligibleUnits = eligibleOps.reduce((s, o) => s + o.units, 0);
+    const excludedCostUnits = excludedCostOps.reduce((s, o) => s + o.units, 0);
+    const revenueNetCents = eligibleOps.length > 0 ? eligibleOps.reduce((s, o) => s + o.revenueNetCents, 0) : null;
+    const totalCostCents = eligibleOps.length > 0 ? eligibleOps.reduce((s, o) => s + o.costCents, 0) : null;
+    const profitCents = revenueNetCents !== null && totalCostCents !== null ? revenueNetCents - totalCostCents : null;
+    const marginPct = revenueNetCents && revenueNetCents > 0 && profitCents !== null ? (profitCents / revenueNetCents) * 100 : null;
+    const roiPct = totalCostCents && totalCostCents > 0 && profitCents !== null ? (profitCents / totalCostCents) * 100 : null;
+
+    // Despesas gerais somente para escopo global de categorias
+    let generalExpensesCents = null;
+    let afterGeneralExpensesCents = null;
+    if (categoryKey === 'Todas' && eligibleOps.length > 0) {
+      const coveredMonths = [...new Set(eligibleOps.map((o) => o.month))];
+      generalExpensesCents = coveredMonths.reduce((s, m) => s + (DATA.dashboard.generalExpensesByMonth[m] || 0), 0);
+      afterGeneralExpensesCents = profitCents - generalExpensesCents;
+    }
+
+    // Giro: somente operações com datas exatas (app); legado fica excluído explicitamente
+    const turnoverDaysAll = [];
+    let legacyExcludedFromTurnover = 0;
+    sliceOps.forEach((op) => {
+      if (Array.isArray(op.turnoverDays) && op.turnoverDays.length > 0) {
+        turnoverDaysAll.push(...op.turnoverDays);
+      } else {
+        legacyExcludedFromTurnover += op.units;
+      }
+    });
+    turnoverDaysAll.sort((a, b) => a - b);
+    const medianDays = calcMedian(turnoverDaysAll);
+    const avgDays =
+      turnoverDaysAll.length > 0
+        ? turnoverDaysAll.reduce((a, b) => a + b, 0) / turnoverDaysAll.length
+        : null;
+
+    const turnoverText =
+      turnoverDaysAll.length > 0
+        ? `Mediana ${String(medianDays).replace('.', ',')} d · Média ${avgDays.toFixed(1).replace('.', ',')} d`
+        : 'Indisponível';
+    const turnoverSample =
+      turnoverDaysAll.length > 0
+        ? `Amostra: ${turnoverDaysAll.length} item(ns) com datas exatas${legacyExcludedFromTurnover > 0 ? ` · ${legacyExcludedFromTurnover} legado(s) excluído(s)` : ''}`
+        : sourceKey === 'legado'
+          ? 'Registros legados sem data exata de entrada/saída não entram no giro (RF-10/11).'
+          : 'Sem itens com entrada e saída exatas neste recorte.';
+
+    // Melhor mês histórico FECHADO dentro da origem + categoria selecionadas
+    const closedByMonth = new Map();
+    DATA.dashboard.monthsCatalog.forEach((m) => {
+      if (m.state !== 'fechado') return;
+      const monthOps = allInSourceAndCat.filter((o) => o.month === m.key && o.costCents !== null);
+      if (monthOps.length > 0) {
+        const p = monthOps.reduce((s, o) => s + (o.revenueNetCents - o.costCents), 0);
+        closedByMonth.set(m.key, { label: m.label, profitCents: p, origin: m.originHint });
+      }
+    });
+    let bestClosed = null;
+    let bestTiedMonths = [];
+    closedByMonth.forEach((entry) => {
+      if (!bestClosed || entry.profitCents > bestClosed.profitCents) {
+        bestClosed = entry;
+        bestTiedMonths = [entry.label];
+      } else if (entry.profitCents === bestClosed.profitCents) {
+        bestTiedMonths.push(entry.label);
+      }
+    });
+
+    // Série mensal coerente com origem + categoria
+    const monthlySeries = DATA.dashboard.monthsCatalog
+      .filter((m) => {
+        if (sourceKey === 'app') return m.originHint === 'app';
+        if (sourceKey === 'legado') return m.originHint === 'legado';
+        return true;
+      })
+      .map((m) => {
+        if (m.state === 'lacuna') {
+          return { month: m.label, key: m.key, stateLabel: 'Sem registros (lacuna ≠ zero)', profitCents: null, inSelectedPeriod: allowedMonths.has(m.key), isBest: false, isPartial: false };
+        }
+        const mOps = allInSourceAndCat.filter((o) => o.month === m.key && o.costCents !== null);
+        const p = mOps.length > 0 ? mOps.reduce((s, o) => s + (o.revenueNetCents - o.costCents), 0) : null;
+        const isBest = Boolean(bestClosed && m.state === 'fechado' && p !== null && p === bestClosed.profitCents);
+        const stateLabel =
+          p === null
+            ? 'Sem vendas elegíveis na categoria'
+            : `${m.originHint === 'app' ? 'App' : 'Legado'} · ${m.state === 'parcial' ? 'Parcial (11/12)' : isBest ? 'Fechado · Melhor mês' : 'Fechado'}`;
+        return {
+          month: m.label,
+          key: m.key,
+          stateLabel,
+          profitCents: p,
+          inSelectedPeriod: allowedMonths.has(m.key),
+          isBest,
+          isPartial: m.state === 'parcial',
+        };
+      });
+
+    // Estoque físico coerente com a categoria (indisponível no legado)
+    const matchingStock = state.inventory.filter((it) => it.physicalInStock && (categoryKey === 'Todas' || it.category === categoryKey));
+    const stockKnownCostItems = matchingStock.filter((it) => it.costCents !== null);
+    const stockPendingCostCount = matchingStock.length - stockKnownCostItems.length;
+    const stockCostCents = sourceKey === 'legado' ? null : stockKnownCostItems.reduce((s, it) => s + it.costCents, 0);
+    const stockAnnouncedCents = sourceKey === 'legado' ? null : matchingStock.reduce((s, it) => s + (it.announcedPriceCents || 0), 0);
+    const stockEstimatedCents = sourceKey === 'legado' ? null : matchingStock.reduce((s, it) => s + (it.estimatedLiquidationCents || 0), 0);
+
+    // Rankings coerentes com período + origem + categoria
+    const groupMap = new Map();
+    sliceOps.forEach((op) => {
+      const existing = groupMap.get(op.category) || {
+        category: op.category,
+        group: op.group,
+        unitsSold: 0,
+        eligibleCostUnits: 0,
+        excludedCostUnits: 0,
+        tradesExcluded: 0,
+        revenueNetCents: 0,
+        costCents: 0,
+        days: [],
+      };
+      existing.unitsSold += op.units;
+      existing.tradesExcluded += op.tradesExcluded || 0;
+      if (op.costCents !== null) {
+        existing.eligibleCostUnits += op.units;
+        existing.revenueNetCents += op.revenueNetCents;
+        existing.costCents += op.costCents;
+      } else {
+        existing.excludedCostUnits += op.units;
+      }
+      if (Array.isArray(op.turnoverDays)) {
+        existing.days.push(...op.turnoverDays);
+      }
+      groupMap.set(op.category, existing);
+    });
+
+    const rankings = [...groupMap.values()].map((g) => {
+      g.days.sort((a, b) => a - b);
+      const hasProfit = g.eligibleCostUnits > 0;
+      const totalProfitCents = hasProfit ? g.revenueNetCents - g.costCents : null;
+      const unitProfitCents = hasProfit ? Math.round(totalProfitCents / g.eligibleCostUnits) : null;
+      const gMargin = hasProfit && g.revenueNetCents > 0 ? (totalProfitCents / g.revenueNetCents) * 100 : null;
+      const gRoi = hasProfit && g.costCents > 0 ? (totalProfitCents / g.costCents) * 100 : null;
+      const cohort = DATA.dashboard.sellThroughCohorts[g.category] || { pct: null, note: 'Coorte indisponível' };
+      const sellThroughPct = sourceKey === 'legado' ? null : cohort.pct;
+      const sellThroughNote = sourceKey === 'legado' ? 'Indisponível no histórico legado sem estoque inicial da coorte' : cohort.note;
+
+      return {
+        group: g.group,
+        category: g.category,
+        unitsSold: g.unitsSold,
+        eligibleCostUnits: g.eligibleCostUnits,
+        excludedCostUnits: g.excludedCostUnits,
+        tradesExcluded: g.tradesExcluded,
+        medianDays: calcMedian(g.days),
+        avgDays: g.days.length ? g.days.reduce((a, b) => a + b, 0) / g.days.length : null,
+        totalProfitCents,
+        unitProfitCents,
+        marginPct: gMargin,
+        roiPct: gRoi,
+        sellThroughPct,
+        sellThroughNote,
+        sampleOk: g.unitsSold >= 3,
+      };
+    });
+
+    const comparableEmpty = eligibleOps.length === 0;
+    let emptyReason = '';
+    if (comparableEmpty) {
+      if (sourceKey === 'legado' && (periodKey === 'nov-2026' || periodKey === 'dez-2026')) {
+        emptyReason = `Sem registros do Histórico legado em ${periodInfo.label}: o corte operacional foi em ${DATA.meta.dataCorteMigracao} (a partir de Nov/2026 os registros pertencem às Operações do aplicativo).`;
+      } else if (categoryKey !== 'Todas') {
+        emptyReason = `Nenhuma venda concluída com custo completo para ${categoryKey} em ${periodInfo.label} (${SOURCE_LABELS[sourceKey]}).`;
+      } else {
+        emptyReason = `Sem operações comparáveis em ${periodInfo.label} para ${SOURCE_LABELS[sourceKey]}.`;
+      }
+    }
+
+    const periodStatusBadge =
+      comparableEmpty
+        ? { label: 'Sem comparáveis', tone: 'attention' }
+        : periodInfo.isPartial
+          ? { label: 'Inclui mês parcial', tone: 'attention' }
+          : { label: 'Fechado', tone: 'gain' };
+
+    const coverageText =
+      `Recorte: ${periodInfo.label} · ${SOURCE_LABELS[sourceKey]} · Categoria: ${categoryKey} · ` +
+      `${eligibleUnits} un. elegíveis${excludedCostUnits > 0 ? ` · ${excludedCostUnits} excluída(s) por custo/D-07 pendente` : ''}` +
+      `${sourceKey === 'consolidado' ? ` · Corte ${DATA.meta.dataCorteMigracao} sem sobreposição` : ''}`;
+
+    return {
+      periodInfo,
+      sourceLabel: SOURCE_LABELS[sourceKey],
+      categoryKey,
+      comparableEmpty,
+      emptyReason,
+      periodStatusBadge,
+      coverageText,
+      eligibleUnits,
+      excludedCostUnits,
+      profitCents,
+      revenueNetCents,
+      totalCostCents,
+      marginPct,
+      roiPct,
+      generalExpensesCents,
+      afterGeneralExpensesCents,
+      turnoverText,
+      turnoverSample,
+      bestClosed,
+      bestTiedMonths,
+      monthlySeries,
+      rankings,
+      stockCostCents,
+      stockAnnouncedCents,
+      stockEstimatedCents,
+      stockPendingCostCount,
+      matchingStock,
+      cashRealCents: sourceKey === 'legado' ? null : DATA.dashboard.companyCashPosition.cashRealCents,
+      receivablesCents: sourceKey === 'legado' ? null : DATA.dashboard.companyCashPosition.receivablesCents,
+      payablesCents: sourceKey === 'legado' ? null : DATA.dashboard.companyCashPosition.payablesCents,
+      depositsCents: sourceKey === 'legado' ? null : DATA.dashboard.companyCashPosition.depositsCents,
+    };
+  }
+
+  // =========================================================================
+  // HELPERS DE VOLTA EM TROCAS (P1-2: pendente, paga, recebida)
+  // =========================================================================
+  function describeTradeBoot(trade) {
+    const dir = trade.bootDirection || 'nenhuma';
+    const cents = dir === 'nenhuma' ? 0 : trade.bootCents || 0;
+    const status = dir === 'nenhuma' || cents === 0 ? 'nenhuma' : trade.bootStatus || 'liquidada';
+
+    if (status === 'nenhuma' || cents === 0) {
+      return {
+        cashLabel: 'R$ 0,00',
+        cashToneClass: '',
+        cashHint: 'Troca sem volta em dinheiro.',
+        pendingLabel: 'R$ 0,00',
+        pendingHint: 'Sem saldo monetário pendente.',
+        summaryLine: 'Sem volta em dinheiro (R$ 0,00).',
+        reconciliationRecvAdd: 0,
+        reconciliationDelivAdd: 0,
+      };
+    }
+
+    if (status === 'pendente') {
+      const isRecv = dir === 'recebida';
+      const due = trade.bootDueDate ? formatDateBr(trade.bootDueDate) : 'a definir';
+      return {
+        cashLabel: 'R$ 0,00',
+        cashToneClass: 'hm-kpi-value-attention',
+        cashHint: 'Volta pendente: nenhuma movimentação de caixa até a liquidação efetiva (D-07/D-22).',
+        pendingLabel: `${isRecv ? 'A receber' : 'A pagar'}: ${formatBRL(cents)}`,
+        pendingHint: isRecv
+          ? `Previsão: ${due} · Não abate recuperação de caixa enquanto não recebida.`
+          : `Previsão: ${due} · Obrigação em aberto até o pagamento efetivo.`,
+        summaryLine: `Volta ${isRecv ? 'a receber' : 'a pagar'} (pendente): ${formatBRL(cents)} · Sem efeito no caixa ainda (previsão ${due}).`,
+        reconciliationRecvAdd: isRecv ? cents : 0,
+        reconciliationDelivAdd: isRecv ? 0 : cents,
+      };
+    }
+
+    // Liquidada
+    const cashDate = trade.bootCashDate ? formatDateBr(trade.bootCashDate) : formatDateBr(trade.date);
+    if (dir === 'recebida') {
+      return {
+        cashLabel: `+${formatBRL(cents)}`,
+        cashToneClass: 'hm-kpi-value-gain',
+        cashHint: `Entrada efetiva no caixa em ${cashDate}. O valor integral da troca não entra no caixa.`,
+        pendingLabel: 'R$ 0,00 (liquidada)',
+        pendingHint: `Recebida integralmente em ${cashDate}.`,
+        summaryLine: `Volta recebida (liquidada): +${formatBRL(cents)} no caixa em ${cashDate}.`,
+        reconciliationRecvAdd: cents,
+        reconciliationDelivAdd: 0,
+      };
+    }
+    return {
+      cashLabel: `-${formatBRL(cents)}`,
+      cashToneClass: 'hm-kpi-value-loss',
+      cashHint: `Saída efetiva de caixa em ${cashDate} (volta paga).`,
+      pendingLabel: 'R$ 0,00 (liquidada)',
+      pendingHint: `Paga integralmente em ${cashDate}.`,
+      summaryLine: `Volta paga (liquidada): -${formatBRL(cents)} no caixa em ${cashDate}.`,
+      reconciliationRecvAdd: 0,
+      reconciliationDelivAdd: cents,
+    };
+  }
+
+  // =========================================================================
+  // HELPERS DE IMPORTAÇÃO (P1-1: origem ativa, reimportação idêntica, conflitos)
+  // =========================================================================
+  function getCompatibleImportFiles(mode = state.importMode) {
+    return DATA.importSample.files.filter((f) => f.mode === mode);
+  }
+
+  function getActiveImportFiles(mode = state.importMode) {
+    const selectedSet = new Set(state.importSelectedFiles);
+    return getCompatibleImportFiles(mode).filter((f) => selectedSet.has(f.id));
+  }
+
+  function getActiveImportRows(mode = state.importMode) {
+    const activeIds = new Set(getActiveImportFiles(mode).map((f) => f.id));
+    return state.importRows.filter((r) => r.mode === mode && activeIds.has(r.fileId));
+  }
+
+  function getActivePatrimonySnapshots() {
+    const activeIds = new Set(getActiveImportFiles('patrimonio').map((f) => f.id));
+    return state.patrimonySnapshots.filter((p) => activeIds.has(p.fileId));
+  }
+
+  function isRowSelectableForImport(row) {
+    if (row.committedBatchId) return false;
+    if (row.issueType === 'duplicate_exact') return false;
+    if (row.isSimilarConflict && row.conflictAction === 'pendente') return false;
+    if (row.unitCostCents === 0 && !row.zeroCostConfirmed) return false;
+    if (row.classification === 'Ignorado' || row.classification === 'Ignorado (conflito)') return false;
+    return true;
+  }
+
+  // =========================================================================
   // JORNADA 5 · DASHBOARD E INTELIGÊNCIA COMERCIAL
   // =========================================================================
   function renderDashboard() {
     const simulated = renderSimulatedState('Dashboard e inteligência comercial', 'Registrar primeira aquisição', 'aquisicao-nova');
     if (simulated) return simulated;
 
-    const src = DATA.dashboard.sources[state.dashSource] || DATA.dashboard.sources.app;
+    const slice = computeDashboardSlice(state.dashPeriod, state.dashSource, state.dashCategory);
 
     const tabsHtml = `
       <div class="hm-tabs" role="tablist" aria-label="Visões do dashboard">
@@ -691,18 +1077,17 @@
           <div class="hm-field">
             <label class="hm-label" for="dash-period">Período</label>
             <select id="dash-period" class="hm-select" data-dash-filter="period">
-              <option value="dez-2026" ${state.dashPeriod === 'dez-2026' ? 'selected' : ''}>Dez/2026 (mês parcial · até 11/12)</option>
-              <option value="nov-2026" ${state.dashPeriod === 'nov-2026' ? 'selected' : ''}>Nov/2026 (mês fechado)</option>
-              <option value="trimestre" ${state.dashPeriod === 'trimestre' ? 'selected' : ''}>Últimos 3 meses (Out–Dez/2026)</option>
-              <option value="personalizado" ${state.dashPeriod === 'personalizado' ? 'selected' : ''}>Intervalo personalizado (Jul–Dez/2026)</option>
+              ${Object.entries(PERIOD_META)
+                .map(([k, v]) => `<option value="${k}" ${state.dashPeriod === k ? 'selected' : ''}>${escapeHtml(v.label)}</option>`)
+                .join('')}
             </select>
           </div>
           <div class="hm-field">
             <label class="hm-label" for="dash-source">Origem dos dados</label>
             <select id="dash-source" class="hm-select" data-dash-filter="source">
-              <option value="app" ${state.dashSource === 'app' ? 'selected' : ''}>Operações do aplicativo</option>
-              <option value="legado" ${state.dashSource === 'legado' ? 'selected' : ''}>Histórico legado (planilhas)</option>
-              <option value="consolidado" ${state.dashSource === 'consolidado' ? 'selected' : ''}>Consolidado conciliado</option>
+              ${Object.entries(SOURCE_LABELS)
+                .map(([k, v]) => `<option value="${k}" ${state.dashSource === k ? 'selected' : ''}>${escapeHtml(v)}</option>`)
+                .join('')}
             </select>
           </div>
           <div class="hm-field">
@@ -715,8 +1100,8 @@
           </div>
         </div>
         <div class="hm-actions-row" style="margin-top:0.7rem">
-          ${badgeHtml(src.label, 'action', '●')}
-          <span class="hm-hint">${escapeHtml(src.coverage)}</span>
+          ${badgeHtml(slice.sourceLabel, 'action', '●')}
+          <span class="hm-hint">${escapeHtml(slice.coverageText)}</span>
         </div>
       </section>
     `;
@@ -724,122 +1109,143 @@
     let tabBody = '';
 
     if (state.dashTab === 'geral') {
-      const effectiveProfitCents =
-        state.dashPeriod === 'nov-2026' && state.dashSource !== 'legado' ? 268000 : src.monthProfitCents;
-      const effectiveStatus =
-        state.dashPeriod === 'nov-2026'
-          ? state.dashSource === 'legado'
-            ? 'Sem planilha legada em Nov/2026 (corte 01/11)'
-            : 'Mês fechado · Nov/2026'
-          : src.monthProfitStatus;
-
-      // Alertas de estoque parado derivados do estado atual
-      const agedItems = state.inventory.filter((it) => it.physicalInStock && it.ageDays >= 16);
-      const maxProfit = Math.max(...DATA.dashboard.monthlySeries.map((m) => m.profitCents || 0), 1);
+      const agedItems = slice.matchingStock.filter((it) => it.ageDays >= 16);
+      const maxProfit = Math.max(...slice.monthlySeries.map((m) => Math.max(0, m.profitCents || 0)), 1);
 
       tabBody = `
+        ${
+          slice.comparableEmpty
+            ? `
+          <div class="hm-callout hm-callout-attention" role="status">
+            <div class="hm-callout-title">Sem dados comparáveis neste recorte</div>
+            <p>${escapeHtml(slice.emptyReason)} Os indicadores permanecem como “Indisponível” em vez de reutilizar números de outro período ou inventar zero.</p>
+          </div>
+        `
+            : ''
+        }
+
         <section aria-label="Indicadores decisórios">
           <div class="hm-kpi-grid">
-            <button type="button" class="hm-kpi-card hm-kpi-card-clickable" data-nav="vendas">
+            <button type="button" class="hm-kpi-card hm-kpi-card-clickable" data-dash-drill="vendas">
               <div class="hm-kpi-head">
                 <span class="hm-kpi-label">Lucro gerencial realizado</span>
-                ${badgeHtml(state.dashPeriod === 'nov-2026' ? 'Fechado' : 'Parcial', state.dashPeriod === 'nov-2026' ? 'gain' : 'attention', state.dashPeriod === 'nov-2026' ? '✓' : '!')}
+                ${badgeHtml(slice.periodStatusBadge.label, slice.periodStatusBadge.tone, statusSymbol(slice.periodStatusBadge.tone))}
               </div>
-              <span class="hm-kpi-value ${effectiveProfitCents !== null ? 'hm-kpi-value-gain' : ''}">${formatBRL(effectiveProfitCents)}</span>
-              <span class="hm-kpi-foot">${escapeHtml(effectiveStatus)} · Competência (não é caixa)</span>
-              <span class="hm-kpi-foot">Após despesas gerais (D-19): ${formatBRL(src.afterGeneralExpensesCents)}</span>
+              <span class="hm-kpi-value ${slice.profitCents !== null ? (slice.profitCents < 0 ? 'hm-kpi-value-loss' : 'hm-kpi-value-gain') : ''}">${formatBRL(slice.profitCents)}</span>
+              <span class="hm-kpi-foot">${escapeHtml(slice.periodInfo.label)} · Competência (não é caixa)</span>
+              <span class="hm-kpi-foot">${
+                state.dashCategory === 'Todas'
+                  ? `Após despesas gerais (D-19): ${formatBRL(slice.afterGeneralExpensesCents)}`
+                  : 'Despesas gerais ficam no consolidado geral (D-19).'
+              }</span>
             </button>
 
             <button type="button" class="hm-kpi-card hm-kpi-card-clickable" data-dash-tab-jump="aquisicoes">
               <div class="hm-kpi-head">
                 <span class="hm-kpi-label">Melhor mês histórico</span>
-                ${badgeHtml('Fechados', 'gain', '✓')}
+                ${badgeHtml(slice.bestClosed ? 'Fechados' : 'Indisponível', slice.bestClosed ? 'gain' : 'attention', slice.bestClosed ? '✓' : '!')}
               </div>
-              <span class="hm-kpi-value">${formatBRL(src.bestMonthProfitCents)}</span>
-              <span class="hm-kpi-foot">${escapeHtml(src.bestMonthLabel)}</span>
-              <span class="hm-kpi-foot">${escapeHtml(src.bestMonthNote)}</span>
+              <span class="hm-kpi-value">${slice.bestClosed ? formatBRL(slice.bestClosed.profitCents) : 'Indisponível'}</span>
+              <span class="hm-kpi-foot">${
+                slice.bestClosed
+                  ? `${escapeHtml(slice.bestTiedMonths.join(' / '))} · ${escapeHtml(slice.sourceLabel)} · ${escapeHtml(state.dashCategory)}`
+                  : 'Nenhum mês fechado comparável para este recorte.'
+              }</span>
+              <span class="hm-kpi-foot">Apenas meses fechados entram no recorde (empates listados).</span>
             </button>
 
             <button type="button" class="hm-kpi-card hm-kpi-card-clickable" data-dash-tab-jump="rankings">
               <div class="hm-kpi-head">
                 <span class="hm-kpi-label">Faturamento, margem e ROI</span>
-                ${badgeHtml('Ilustrativo', 'neutral', '○')}
+                ${badgeHtml(slice.comparableEmpty ? 'Indisponível' : 'Ilustrativo', slice.comparableEmpty ? 'attention' : 'neutral', slice.comparableEmpty ? '!' : '○')}
               </div>
-              <span class="hm-kpi-value">${formatBRL(src.revenueNetCents)}</span>
-              <span class="hm-kpi-foot">Margem ponderada: ${escapeHtml(src.marginPct)}</span>
-              <span class="hm-kpi-foot">ROI sobre custo: ${escapeHtml(src.roiPct)}</span>
+              <span class="hm-kpi-value">${formatBRL(slice.revenueNetCents)}</span>
+              <span class="hm-kpi-foot">Margem ponderada: ${formatPct(slice.marginPct)}</span>
+              <span class="hm-kpi-foot">ROI sobre custo: ${formatPct(slice.roiPct)}</span>
             </button>
 
-            <button type="button" class="hm-kpi-card hm-kpi-card-clickable" data-nav="estoque">
+            <button type="button" class="hm-kpi-card hm-kpi-card-clickable" data-dash-drill="estoque">
               <div class="hm-kpi-head">
                 <span class="hm-kpi-label">Giro de saída</span>
-                ${badgeHtml(src.turnoverText === 'Indisponível' ? 'Sem datas' : 'Amostra real', src.turnoverText === 'Indisponível' ? 'attention' : 'action', src.turnoverText === 'Indisponível' ? '!' : '●')}
+                ${badgeHtml(slice.turnoverText === 'Indisponível' ? 'Sem datas' : 'Amostra real', slice.turnoverText === 'Indisponível' ? 'attention' : 'action', slice.turnoverText === 'Indisponível' ? '!' : '●')}
               </div>
-              <span class="hm-kpi-value">${escapeHtml(src.turnoverText)}</span>
-              <span class="hm-kpi-foot">${escapeHtml(src.turnoverSample)}</span>
+              <span class="hm-kpi-value">${escapeHtml(slice.turnoverText)}</span>
+              <span class="hm-kpi-foot">${escapeHtml(slice.turnoverSample)}</span>
             </button>
           </div>
         </section>
 
-        <!-- Separação explícita: Lucro vs Caixa, Recebíveis, Sinais e Capital em estoque -->
         <section class="hm-panel" aria-labelledby="sec-caixa-separado">
           <div class="hm-section-head">
             <div>
               <h2 id="sec-caixa-separado" class="hm-section-title">Caixa, recebíveis, sinais e capital em estoque (separados do lucro)</h2>
-              <p class="hm-section-meta">Competência das vendas não se mistura com entradas efetivas de caixa nem com sinais devolvíveis.</p>
+              <p class="hm-section-meta">${
+                state.dashCategory === 'Todas'
+                  ? 'Competência das vendas não se mistura com entradas efetivas de caixa nem com sinais devolvíveis.'
+                  : `Estoque filtrado para ${escapeHtml(state.dashCategory)}. Caixa, recebíveis e sinais permanecem no escopo geral da empresa.`
+              }</p>
             </div>
-            <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-nav="vendas">Abrir vendas e reservas</button>
+            <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-dash-drill="vendas">Abrir vendas com este recorte</button>
           </div>
 
           <div class="hm-kpi-grid">
             <div class="hm-panel-subtle">
-              <p class="hm-kpi-label">Caixa real (datas efetivas)</p>
-              <p class="hm-kpi-value hm-num">${formatBRL(src.cashRealCents)}</p>
-              <p class="hm-hint">${src.cashRealCents === null ? 'Planilhas legadas não comprovam caixa (RF-10).' : 'Inclui recebimentos e voltas efetivamente pagos.'}</p>
+              <p class="hm-kpi-label">Caixa real (escopo geral)</p>
+              <p class="hm-kpi-value hm-num">${formatBRL(slice.cashRealCents)}</p>
+              <p class="hm-hint">${slice.cashRealCents === null ? 'Planilhas legadas não comprovam caixa (RF-10).' : 'Inclui recebimentos e voltas efetivamente liquidados.'}</p>
             </div>
             <div class="hm-panel-subtle">
-              <p class="hm-kpi-label">Recebíveis e sinais</p>
-              <p class="hm-kpi-value hm-num">${formatBRL(src.receivablesCents)}</p>
-              <p class="hm-hint">Sinais de reservas ativas (não é lucro): ${formatBRL(src.depositsCents)} · Obrigações a pagar: ${formatBRL(src.payablesCents)}</p>
+              <p class="hm-kpi-label">Recebíveis e sinais (escopo geral)</p>
+              <p class="hm-kpi-value hm-num">${formatBRL(slice.receivablesCents)}</p>
+              <p class="hm-hint">Sinais de reservas ativas (não é lucro): ${formatBRL(slice.depositsCents)} · Obrigações a pagar: ${formatBRL(slice.payablesCents)}</p>
             </div>
             <div class="hm-panel-subtle">
-              <p class="hm-kpi-label">Estoque a custo atribuído</p>
-              <p class="hm-kpi-value hm-num">${formatBRL(src.stockCostCents)}</p>
-              <p class="hm-hint">${src.stockPendingCostCount} itens com custo pendente/desconhecido ficam sinalizados fora da soma.</p>
+              <p class="hm-kpi-label">Estoque a custo (${escapeHtml(state.dashCategory)})</p>
+              <p class="hm-kpi-value hm-num">${formatBRL(slice.stockCostCents)}</p>
+              <p class="hm-hint">${
+                state.dashSource === 'legado'
+                  ? 'Histórico legado não equivale ao estoque físico ativo.'
+                  : `${slice.stockPendingCostCount} item(ns) com custo pendente/desconhecido ficam fora da soma.`
+              }</p>
             </div>
             <div class="hm-panel-subtle">
-              <p class="hm-kpi-label">Anunciado vs liquidação (referência)</p>
-              <p class="hm-kpi-value hm-num">${formatBRL(src.stockEstimatedCents)}</p>
-              <p class="hm-hint">Preço anunciado: ${formatBRL(src.stockAnnouncedCents)} · Não é receita nem patrimônio duplicado.</p>
+              <p class="hm-kpi-label">Anunciado vs liquidação (${escapeHtml(state.dashCategory)})</p>
+              <p class="hm-kpi-value hm-num">${formatBRL(slice.stockEstimatedCents)}</p>
+              <p class="hm-hint">Preço anunciado: ${formatBRL(slice.stockAnnouncedCents)} · Não é receita nem patrimônio duplicado.</p>
             </div>
           </div>
         </section>
 
-        <!-- Série mensal + Alertas de estoque parado -->
         <div class="hm-two-col">
           <section class="hm-panel" aria-labelledby="sec-evolucao-mensal">
             <div class="hm-section-head">
               <div>
-                <h2 id="sec-evolucao-mensal" class="hm-section-title">Histórico mensal de lucro (ilustrativo)</h2>
-                <p class="hm-section-meta">Distingue legado, app, mês fechado, mês parcial e lacuna sem registro.</p>
+                <h2 id="sec-evolucao-mensal" class="hm-section-title">Histórico mensal (${escapeHtml(slice.sourceLabel)} · ${escapeHtml(state.dashCategory)})</h2>
+                <p class="hm-section-meta">Meses no período selecionado aparecem destacados; lacunas ficam distintas de zero.</p>
               </div>
             </div>
             <div class="hm-bar-chart" role="list" aria-label="Lucro realizado por mês">
-              ${DATA.dashboard.monthlySeries
-                .filter((m) => state.dashSource === 'consolidado' || m.origin === state.dashSource)
+              ${slice.monthlySeries
                 .map((m) => {
-                  const pct = m.profitCents ? Math.max(8, Math.round((m.profitCents / maxProfit) * 100)) : 0;
-                  const fillClass = m.isBest ? 'hm-bar-fill-gain' : m.isPartial ? 'hm-bar-fill-attention' : '';
+                  const pct = m.profitCents && m.profitCents > 0 ? Math.max(8, Math.round((m.profitCents / maxProfit) * 100)) : 0;
+                  const fillClass =
+                    m.profitCents !== null && m.profitCents < 0
+                      ? 'hm-bar-fill-loss'
+                      : m.isBest
+                        ? 'hm-bar-fill-gain'
+                        : m.isPartial
+                          ? 'hm-bar-fill-attention'
+                          : '';
                   return `
-                    <div class="hm-bar-row" role="listitem">
+                    <div class="hm-bar-row" role="listitem" style="${m.inSelectedPeriod ? '' : 'opacity:0.65'}">
                       <strong>${escapeHtml(m.month)}</strong>
                       <div class="hm-min-w-0">
                         <div class="hm-bar-track" aria-hidden="true">
                           <div class="hm-bar-fill ${fillClass}" style="width:${pct}%"></div>
                         </div>
-                        <span class="hm-hint">${escapeHtml(m.state)}</span>
+                        <span class="hm-hint">${escapeHtml(m.stateLabel)}${m.inSelectedPeriod ? ' · no período' : ''}</span>
                       </div>
-                      <span class="hm-num" style="font-weight:700">${formatBRL(m.profitCents)}</span>
+                      <span class="hm-num" style="font-weight:700;color:${m.profitCents !== null && m.profitCents < 0 ? 'var(--hm-loss)' : 'var(--hm-text)'}">${formatBRL(m.profitCents)}</span>
                     </div>
                   `;
                 })
@@ -850,33 +1256,39 @@
           <section class="hm-panel" aria-labelledby="sec-alertas-estoque">
             <div class="hm-section-head">
               <div>
-                <h2 id="sec-alertas-estoque" class="hm-section-title">Atenção no estoque (faixas D-08)</h2>
+                <h2 id="sec-alertas-estoque" class="hm-section-title">Atenção no estoque (${escapeHtml(state.dashCategory)} · D-08)</h2>
                 <p class="hm-section-meta">16–30 d Atenção · 31–45 d Parado · 46+ d Crítico</p>
               </div>
-              <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-nav="estoque">Ver estoque</button>
+              <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-dash-drill="estoque">Ver estoque filtrado</button>
             </div>
-            <div class="hm-mobile-cards" style="display:flex">
-              ${agedItems
-                .slice(0, 4)
-                .map((item) => {
-                  const tone = item.ageDays >= 46 ? 'loss' : item.ageDays >= 31 ? 'attention' : 'action';
-                  return `
-                    <div class="hm-panel-subtle">
-                      <div class="hm-record-head">
-                        <strong class="hm-record-title">${escapeHtml(item.model)}</strong>
-                        ${badgeHtml(`${item.ageDays} dias · ${item.ageTier.split(' ')[0]}`, tone, statusSymbol(tone))}
+            ${
+              agedItems.length === 0
+                ? `<p class="hm-hint">Nenhum item físico acima de 15 dias na categoria ${escapeHtml(state.dashCategory)}.</p>`
+                : `
+              <div class="hm-mobile-cards" style="display:flex">
+                ${agedItems
+                  .slice(0, 4)
+                  .map((item) => {
+                    const tone = item.ageDays >= 46 ? 'loss' : item.ageDays >= 31 ? 'attention' : 'action';
+                    return `
+                      <div class="hm-panel-subtle">
+                        <div class="hm-record-head">
+                          <strong class="hm-record-title">${escapeHtml(item.model)}</strong>
+                          ${badgeHtml(`${item.ageDays} dias · ${item.ageTier.split(' ')[0]}`, tone, statusSymbol(tone))}
+                        </div>
+                        <p class="hm-hint" style="margin-top:0.25rem">
+                          Situação: ${escapeHtml(item.status)} · Custo: ${formatBRL(item.costCents)} · Estimativa: ${formatBRL(item.estimatedLiquidationCents)}
+                        </p>
+                        <div class="hm-actions-row" style="margin-top:0.45rem">
+                          <button type="button" class="hm-link-btn" data-open-item="${escapeHtml(item.id)}">Abrir detalhe do item</button>
+                        </div>
                       </div>
-                      <p class="hm-hint" style="margin-top:0.25rem">
-                        Situação: ${escapeHtml(item.status)} · Custo: ${formatBRL(item.costCents)} · Estimativa: ${formatBRL(item.estimatedLiquidationCents)}
-                      </p>
-                      <div class="hm-actions-row" style="margin-top:0.45rem">
-                        <button type="button" class="hm-link-btn" data-open-item="${escapeHtml(item.id)}">Abrir detalhe do item</button>
-                      </div>
-                    </div>
-                  `;
-                })
-                .join('')}
-            </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            `
+            }
           </section>
         </div>
 
@@ -907,37 +1319,34 @@
         menor: 'Menor desempenho / atenção',
       };
 
-      let list = [...DATA.dashboard.rankings];
-      if (state.dashCategory !== 'Todas') {
-        list = list.filter((r) => r.category === state.dashCategory);
-      }
+      let list = [...slice.rankings];
       if (state.rankingMinSample) {
         list = list.filter((r) => r.unitsSold >= 3);
       }
 
       const sorters = {
         volume: (a, b) => b.unitsSold - a.unitsSold,
-        giro: (a, b) => a.medianDays - b.medianDays,
-        lucro_total: (a, b) => b.totalProfitCents - a.totalProfitCents,
-        lucro_unitario: (a, b) => b.unitProfitCents - a.unitProfitCents,
-        margem: (a, b) => b.marginPct - a.marginPct,
-        roi: (a, b) => b.roiPct - a.roiPct,
-        sell_through: (a, b) => (b.sellThroughPct ?? -999) - (a.sellThroughPct ?? -999),
-        menor: (a, b) => a.totalProfitCents - b.totalProfitCents,
+        giro: (a, b) => (a.medianDays ?? 9999) - (b.medianDays ?? 9999),
+        lucro_total: (a, b) => (b.totalProfitCents ?? -9999999) - (a.totalProfitCents ?? -9999999),
+        lucro_unitario: (a, b) => (b.unitProfitCents ?? -9999999) - (a.unitProfitCents ?? -9999999),
+        margem: (a, b) => (b.marginPct ?? -9999) - (a.marginPct ?? -9999),
+        roi: (a, b) => (b.roiPct ?? -9999) - (a.roiPct ?? -9999),
+        sell_through: (a, b) => (b.sellThroughPct ?? -9999) - (a.sellThroughPct ?? -9999),
+        menor: (a, b) => (a.totalProfitCents ?? 9999999) - (b.totalProfitCents ?? 9999999),
       };
       list.sort(sorters[state.rankingMetric] || sorters.volume);
 
       tabBody = `
         <div class="hm-callout hm-callout-attention">
           <div class="hm-callout-title">Critérios de ranking e amostra mínima (Decisão D-19 pendente)</div>
-          <p>Os números abaixo são exemplos ilustrativos. Trocas e reservas ficam separadas de vendas comerciais. A sugestão inicial de 3 unidades elegíveis como amostra mínima depende da validação de Cássio em D-19.</p>
+          <p>Ranking reconciliado com o recorte atual (${escapeHtml(slice.periodInfo.label)} · ${escapeHtml(slice.sourceLabel)} · ${escapeHtml(state.dashCategory)}). Trocas e reservas ficam separadas de vendas comerciais; a sugestão de 3 unidades elegíveis aguarda aprovação em D-19.</p>
         </div>
 
         <section class="hm-panel" aria-labelledby="sec-rankings">
           <div class="hm-section-head">
             <div>
               <h2 id="sec-rankings" class="hm-section-title">Ranking: ${escapeHtml(metricLabels[state.rankingMetric])}</h2>
-              <p class="hm-section-meta">Registros elegíveis exibem tamanho da amostra; cliques abrem o estoque filtrado.</p>
+              <p class="hm-section-meta">Registros elegíveis exibem tamanho da amostra; cliques preservam o recorte no estoque.</p>
             </div>
           </div>
 
@@ -958,7 +1367,7 @@
 
           ${
             list.length === 0
-              ? `<div class="hm-panel-subtle"><p>Nenhum grupo atende ao filtro atual de categoria e amostra mínima. Desmarque o limiar ou limpe o filtro de categoria.</p></div>`
+              ? `<div class="hm-panel-subtle"><p>Nenhum grupo atende ao recorte atual (${escapeHtml(slice.periodInfo.label)} · ${escapeHtml(slice.sourceLabel)} · ${escapeHtml(state.dashCategory)}${state.rankingMinSample ? ' · mín. 3 un.' : ''}). Desmarque o limiar ou amplie o período.</p></div>`
               : `
             <div class="hm-desktop-table hm-table-wrap">
               <table class="hm-table">
@@ -982,19 +1391,19 @@
                       <td>
                         <strong>${escapeHtml(r.group)}</strong>
                         <div class="hm-hint">
-                          ${r.sampleOk ? '' : 'Amostra pequena · '}${r.tradesExcluded > 0 ? `${r.tradesExcluded} saída(s) em troca separada(s)` : 'Sem trocas misturadas'}
+                          ${r.sampleOk ? '' : 'Amostra pequena · '}${r.excludedCostUnits > 0 ? `${r.excludedCostUnits} sem custo/D-07 · ` : ''}${r.tradesExcluded > 0 ? `${r.tradesExcluded} saída(s) em troca separada(s)` : 'Sem trocas misturadas'}
                         </div>
                       </td>
                       <td class="hm-num">${r.unitsSold} un.</td>
-                      <td class="hm-num">${state.dashSource === 'legado' ? 'Indisponível' : `${r.medianDays}d / ${r.avgDays}d`}</td>
-                      <td class="hm-num" style="color:${r.totalProfitCents < 0 ? 'var(--hm-loss)' : 'var(--hm-gain)'};font-weight:700">${formatBRL(r.totalProfitCents)}</td>
+                      <td class="hm-num">${r.medianDays === null ? 'Indisponível' : `${String(r.medianDays).replace('.', ',')}d / ${r.avgDays.toFixed(1).replace('.', ',')}d`}</td>
+                      <td class="hm-num" style="color:${r.totalProfitCents !== null && r.totalProfitCents < 0 ? 'var(--hm-loss)' : 'var(--hm-gain)'};font-weight:700">${formatBRL(r.totalProfitCents)}</td>
                       <td class="hm-num">${formatBRL(r.unitProfitCents)}</td>
-                      <td class="hm-num">${r.marginPct.toFixed(1).replace('.', ',')}% · ${r.roiPct.toFixed(1).replace('.', ',')}%</td>
+                      <td class="hm-num">${formatPct(r.marginPct)} · ${formatPct(r.roiPct)}</td>
                       <td>
-                        <strong>${r.sellThroughPct === null ? 'Indisponível' : `${r.sellThroughPct.toFixed(1).replace('.', ',')}%`}</strong>
+                        <strong>${formatPct(r.sellThroughPct)}</strong>
                         <div class="hm-hint">${escapeHtml(r.sellThroughNote)}</div>
                       </td>
-                      <td><button type="button" class="hm-link-btn" data-filter-inventory-cat="${escapeHtml(r.targetFilter)}">Ver origem</button></td>
+                      <td><button type="button" class="hm-link-btn" data-filter-inventory-cat="${escapeHtml(r.category)}">Ver origem</button></td>
                     </tr>
                   `
                     )
@@ -1015,11 +1424,11 @@
                   <dl class="hm-dl-grid">
                     <div><dt>Lucro total</dt><dd class="hm-num">${formatBRL(r.totalProfitCents)}</dd></div>
                     <div><dt>Lucro unitário</dt><dd class="hm-num">${formatBRL(r.unitProfitCents)}</dd></div>
-                    <div><dt>Giro (med./méd.)</dt><dd class="hm-num">${state.dashSource === 'legado' ? 'Indisponível' : `${r.medianDays}d / ${r.avgDays}d`}</dd></div>
-                    <div><dt>Margem / ROI</dt><dd class="hm-num">${r.marginPct.toFixed(1).replace('.', ',')}% / ${r.roiPct.toFixed(1).replace('.', ',')}%</dd></div>
+                    <div><dt>Giro (med./méd.)</dt><dd class="hm-num">${r.medianDays === null ? 'Indisponível' : `${String(r.medianDays).replace('.', ',')}d / ${r.avgDays.toFixed(1).replace('.', ',')}d`}</dd></div>
+                    <div><dt>Margem / ROI</dt><dd class="hm-num">${formatPct(r.marginPct)} / ${formatPct(r.roiPct)}</dd></div>
                   </dl>
-                  <p class="hm-hint">Sell-through: ${r.sellThroughPct === null ? 'Indisponível' : `${r.sellThroughPct.toFixed(1).replace('.', ',')}%`} · ${escapeHtml(r.sellThroughNote)}</p>
-                  <div><button type="button" class="hm-link-btn" data-filter-inventory-cat="${escapeHtml(r.targetFilter)}">Abrir itens desta categoria</button></div>
+                  <p class="hm-hint">Sell-through: ${formatPct(r.sellThroughPct)} · ${escapeHtml(r.sellThroughNote)}</p>
+                  <div><button type="button" class="hm-link-btn" data-filter-inventory-cat="${escapeHtml(r.category)}">Abrir itens desta categoria</button></div>
                 </article>
               `
                 )
@@ -1034,11 +1443,10 @@
       const open = state.acquisitions.filter((a) => a.closingDays === null);
 
       const renderAcqRow = (a) => {
-        const pctPaid =
-          a.paidCents && a.paidCents > 0 ? `${((a.recoveredCashCents / a.paidCents) * 100).toFixed(1).replace('.', ',')}%` : 'Indisponível';
+        const pctPaid = a.paidCents && a.paidCents > 0 ? formatPct((a.recoveredCashCents / a.paidCents) * 100) : 'Indisponível';
         const pctContracted =
           a.contractedCostCents && a.contractedCostCents > 0
-            ? `${((a.recoveredCashCents / a.contractedCostCents) * 100).toFixed(1).replace('.', ',')}%`
+            ? formatPct((a.recoveredCashCents / a.contractedCostCents) * 100)
             : 'Indisponível';
         return `
           <tr>
@@ -1047,17 +1455,9 @@
               <div class="hm-hint">${escapeHtml(a.type)} · ${escapeHtml(a.dateBr)}</div>
             </td>
             <td>${badgeHtml(a.status, a.statusTone, statusSymbol(a.statusTone))}</td>
-            <td class="hm-num">
-              ${formatBRL(a.contractedCostCents)}
-              <div class="hm-hint">Pago: ${formatBRL(a.paidCents)}</div>
-            </td>
-            <td class="hm-num">
-              ${formatBRL(a.recoveredCashCents)}
-              <div class="hm-hint">Pago: ${pctPaid} · Contr.: ${pctContracted}</div>
-            </td>
-            <td class="hm-num" style="font-weight:700;color:${a.realizedProfitCents !== null && a.realizedProfitCents < 0 ? 'var(--hm-loss)' : 'var(--hm-text)'}">
-              ${formatBRL(a.realizedProfitCents)}
-            </td>
+            <td class="hm-num">${formatBRL(a.contractedCostCents)}<div class="hm-hint">Pago: ${formatBRL(a.paidCents)}</div></td>
+            <td class="hm-num">${formatBRL(a.recoveredCashCents)}<div class="hm-hint">Pago: ${pctPaid} · Contr.: ${pctContracted}</div></td>
+            <td class="hm-num" style="font-weight:700;color:${a.realizedProfitCents !== null && a.realizedProfitCents < 0 ? 'var(--hm-loss)' : 'var(--hm-text)'}">${formatBRL(a.realizedProfitCents)}</td>
             <td class="hm-num">${a.recoveryDays ? `${a.recoveryDays} d` : 'Não recuperado'}</td>
             <td><button type="button" class="hm-link-btn" data-open-acq="${escapeHtml(a.id)}">Detalhe</button></td>
           </tr>
@@ -1084,7 +1484,7 @@
       tabBody = `
         <div class="hm-callout hm-callout-attention">
           <div class="hm-callout-title">Lotes fechados vs abertos, recuperação de capital e projeções (D-22)</div>
-          <p>Melhores e piores aquisições definitivas consideram lotes encerrados com custo completo. A recuperação exibe tanto o percentual sobre o valor já pago quanto sobre o custo contratado, sem misturar sinais devolvíveis nem projeções.</p>
+          <p>Visão consolidada por lote de origem (escopo de aquisições completas; filtros globais de período/categoria não recortam parcialmente um lote). Melhores/piores definitivos usam lotes encerrados com custo completo.</p>
         </div>
 
         <section class="hm-panel" aria-labelledby="sec-lotes-fechados">
@@ -1146,7 +1546,7 @@
       tabBody = `
         <div class="hm-callout hm-callout-action">
           <div class="hm-callout-title">Evolução patrimonial (Escopo opcional · Decisões D-17 e D-23)</div>
-          <p>Fotografias históricas ficam separadas da receita operacional. Bens pessoais (PC próprio, notebook, celular) nunca entram como estoque de revenda nem lucro da empresa.</p>
+          <p>Fotografias históricas ficam separadas da receita operacional e não são segmentadas por categoria de peça. Bens pessoais (PC próprio, notebook, celular) nunca entram como estoque de revenda nem lucro da empresa.</p>
         </div>
 
         <section class="hm-panel" aria-labelledby="sec-patrimonio">
@@ -1259,10 +1659,7 @@
     const simulated = renderSimulatedState('Aquisições e lotes', 'Registrar primeira aquisição', 'aquisicao-nova');
     if (simulated) return simulated;
 
-    const filtered = state.acquisitions.filter((a) => {
-      if (state.acqFilterCost === 'todos') return true;
-      return a.costStatus === state.acqFilterCost;
-    });
+    const filtered = state.acquisitions.filter((a) => state.acqFilterCost === 'todos' || a.costStatus === state.acqFilterCost);
 
     return `
       <div class="hm-container">
@@ -1289,11 +1686,7 @@
               ['pendente_alocacao', 'Alocação pendente'],
               ['desconhecido', 'Custo desconhecido'],
             ]
-              .map(
-                ([val, label]) => `
-              <button type="button" class="hm-tab" data-acq-filter="${val}" aria-pressed="${state.acqFilterCost === val}">${escapeHtml(label)}</button>
-            `
-              )
+              .map(([val, label]) => `<button type="button" class="hm-tab" data-acq-filter="${val}" aria-pressed="${state.acqFilterCost === val}">${escapeHtml(label)}</button>`)
               .join('')}
           </div>
         </section>
@@ -1369,10 +1762,7 @@
     `;
   }
 
-  function renderAcquisitionWizard() {
-    const simulated = renderSimulatedState('Nova aquisição', 'Voltar à lista de aquisições', 'aquisicoes');
-    if (simulated) return simulated;
-
+  function computeAcqAllocationState() {
     const w = state.acqWizard;
     const contractedCents = w.costMode === 'desconhecido' ? null : parseReaisToCents(w.contractedReais);
     const expenseCents = w.costMode === 'desconhecido' ? 0 : parseReaisToCents(w.entryExpenseReais) || 0;
@@ -1386,18 +1776,23 @@
             ? 0
             : parseReaisToCents(w.paidNowReais) || 0;
 
-    // Calcula prévia de custos por componente
     let computedAlloc = w.components.map(() => null);
     if (w.costMode !== 'desconhecido' && w.allocationMode === 'proporcional' && distributableCents !== null) {
-      computedAlloc = allocateLargestRemainder(
-        distributableCents,
-        w.components.map((c) => c.weight)
-      );
+      computedAlloc = allocateLargestRemainder(distributableCents, w.components.map((c) => c.weight));
     } else if (w.costMode !== 'desconhecido' && w.allocationMode === 'manual') {
       computedAlloc = w.components.map((c) => c.manualCents);
     }
     const allocatedSum = computedAlloc.reduce((acc, v) => acc + (v || 0), 0);
     const allocDiff = distributableCents !== null ? distributableCents - allocatedSum : 0;
+    return { contractedCents, expenseCents, distributableCents, paidCents, computedAlloc, allocatedSum, allocDiff };
+  }
+
+  function renderAcquisitionWizard() {
+    const simulated = renderSimulatedState('Nova aquisição', 'Voltar à lista de aquisições', 'aquisicoes');
+    if (simulated) return simulated;
+
+    const w = state.acqWizard;
+    const { contractedCents, expenseCents, distributableCents, paidCents, computedAlloc, allocatedSum, allocDiff } = computeAcqAllocationState();
 
     const steps = [
       { n: 1, label: 'Dados da compra' },
@@ -1409,7 +1804,7 @@
     if (w.step === 1) {
       stepContent = `
         <section class="hm-panel">
-          <h2 class="hm-section-title" style="margin-bottom:0.85rem">1. Dados da aquisição e pagamento</h2>
+          <h2 class="hm-section-title" tabindex="-1" data-step-heading style="margin-bottom:0.85rem">1. Dados da aquisição e pagamento</h2>
           <div class="hm-form-grid">
             <div class="hm-field">
               <label class="hm-label" for="acq-type">Tipo de operação</label>
@@ -1507,8 +1902,8 @@
         <section class="hm-panel">
           <div class="hm-section-head">
             <div>
-              <h2 class="hm-section-title">2. Componentes recebidos e alocação de custo</h2>
-              <p class="hm-section-meta">Cada unidade física recebe SKU próprio. Custo distribuível: <strong class="hm-num">${formatBRL(distributableCents)}</strong></p>
+              <h2 class="hm-section-title" tabindex="-1" data-step-heading>2. Componentes recebidos e alocação de custo</h2>
+              <p class="hm-section-meta">Cada unidade física recebe SKU próprio. Custo distribuível: <strong class="hm-num" data-live="acq-distributable">${formatBRL(distributableCents)}</strong></p>
             </div>
             <div class="hm-actions-row">
               <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-acq-demo-100>Simular divisão 34/33/33 (CA-02)</button>
@@ -1552,11 +1947,7 @@
                 <div class="hm-panel-subtle">
                   <div class="hm-record-head" style="margin-bottom:0.5rem">
                     <strong>Unidade ${idx + 1}</strong>
-                    ${
-                      w.components.length > 1
-                        ? `<button type="button" class="hm-btn hm-btn-ghost hm-btn-sm" data-acq-remove-comp="${idx}">Remover</button>`
-                        : ''
-                    }
+                    ${w.components.length > 1 ? `<button type="button" class="hm-btn hm-btn-ghost hm-btn-sm" data-acq-remove-comp="${idx}">Remover</button>` : ''}
                   </div>
                   <div class="hm-form-grid">
                     <div class="hm-field">
@@ -1595,7 +1986,7 @@
                           ? `<input id="comp-cost-${idx}" type="text" class="hm-input" value="Indisponível (${w.costMode === 'desconhecido' ? 'custo desconhecido' : 'alocação pendente'})" disabled>`
                           : w.allocationMode === 'proporcional'
                             ? `<input id="comp-cost-${idx}" type="number" min="1" step="1" class="hm-input hm-num" value="${escapeHtml(c.weight)}" data-comp-idx="${idx}" data-comp-field="weight">
-                               <span class="hm-hint">Parcela calculada (ilustrativo): <strong class="hm-num">${formatBRL(costVal)}</strong></span>`
+                               <span class="hm-hint">Parcela calculada (ilustrativo): <strong class="hm-num" data-live="comp-alloc-${idx}">${formatBRL(costVal)}</strong></span>`
                             : `<input id="comp-cost-${idx}" type="text" inputmode="decimal" class="hm-input hm-num" value="${escapeHtml(centsToInput(c.manualCents))}" data-comp-idx="${idx}" data-comp-field="manualCents">`
                       }
                     </div>
@@ -1609,9 +2000,9 @@
           ${
             w.costMode !== 'desconhecido' && w.allocationMode !== 'pendente'
               ? `
-            <div class="hm-callout ${allocDiff === 0 ? 'hm-callout-gain' : 'hm-callout-loss'}">
-              <div class="hm-callout-title">Conferência de soma exata: ${formatBRL(allocatedSum)} de ${formatBRL(distributableCents)}</div>
-              <p>${allocDiff === 0 ? 'A soma das parcelas bate exatamente com o custo distribuível (centavos exatos).' : `Diferença de ${formatBRL(Math.abs(allocDiff))}. Ajuste os valores manuais ou use alocação proporcional antes de confirmar.`}</p>
+            <div class="hm-callout ${allocDiff === 0 ? 'hm-callout-gain' : 'hm-callout-loss'}" data-live="acq-alloc-callout">
+              <div class="hm-callout-title" data-live="acq-alloc-title">Conferência de soma exata: ${formatBRL(allocatedSum)} de ${formatBRL(distributableCents)}</div>
+              <p data-live="acq-alloc-desc">${allocDiff === 0 ? 'A soma das parcelas bate exatamente com o custo distribuível (centavos exatos).' : `Diferença de ${formatBRL(Math.abs(allocDiff))}. Ajuste os valores manuais ou use alocação proporcional antes de confirmar.`}</p>
             </div>
           `
               : ''
@@ -1630,12 +2021,12 @@
 
       stepContent = `
         <section class="hm-panel">
-          <h2 class="hm-section-title" style="margin-bottom:0.75rem">3. Revisão antes de confirmar a aquisição</h2>
+          <h2 class="hm-section-title" tabindex="-1" data-step-heading style="margin-bottom:0.75rem">3. Revisão antes de confirmar a aquisição</h2>
           <div class="hm-kpi-grid" style="margin-bottom:1rem">
             <div class="hm-panel-subtle">
               <p class="hm-kpi-label">Operação e competência</p>
               <p class="hm-record-title">${escapeHtml(w.title)}</p>
-              <p class="hm-hint">${escapeHtml(w.type)} · Data: ${escapeHtml(w.date)} · ${w.components.length} unidade(s)</p>
+              <p class="hm-hint">${escapeHtml(w.type)} · Data: ${escapeHtml(formatDateBr(w.date))} · ${w.components.length} unidade(s)</p>
             </div>
             <div class="hm-panel-subtle">
               <p class="hm-kpi-label">Custo distribuível</p>
@@ -1738,11 +2129,10 @@
 
     const acq = state.acquisitions.find((a) => a.id === state.routeParam) || state.acquisitions[0];
     const items = state.inventory.filter((it) => it.acquisitionId === acq.id);
-    const pctPaid =
-      acq.paidCents && acq.paidCents > 0 ? `${((acq.recoveredCashCents / acq.paidCents) * 100).toFixed(1).replace('.', ',')}%` : 'Indisponível';
+    const pctPaid = acq.paidCents && acq.paidCents > 0 ? formatPct((acq.recoveredCashCents / acq.paidCents) * 100) : 'Indisponível';
     const pctContracted =
       acq.contractedCostCents && acq.contractedCostCents > 0
-        ? `${((acq.recoveredCashCents / acq.contractedCostCents) * 100).toFixed(1).replace('.', ',')}%`
+        ? formatPct((acq.recoveredCashCents / acq.contractedCostCents) * 100)
         : 'Indisponível';
 
     return `
@@ -1819,7 +2209,7 @@
                       <td>${badgeHtml(it.status, it.statusTone, statusSymbol(it.statusTone))}</td>
                       <td class="hm-num">${formatBRL(it.costCents)}<div class="hm-hint">${escapeHtml(it.costNote)}</div></td>
                       <td class="hm-num">${it.soldPriceCents ? `Vendido: ${formatBRL(it.soldPriceCents)}` : formatBRL(it.announcedPriceCents)}</td>
-                      <td><button type="button" class="hm-link-btn" data-open-item="${escapeHtml(it.id)}">Detalhe do item</button></td>
+                      <td><button type="button" class="hm-link-btn" data-open-item="${escapeHtml(it.id)}">Detalhe</button></td>
                     </tr>
                   `
                     )
@@ -1870,20 +2260,11 @@
   }
 
   // =========================================================================
-  // JORNADA 1B · ESTOQUE (BUSCA, FILTROS, DETALHE E HISTÓRICO)
+  // JORNADA 1B · ESTOQUE (BUSCA SEM DESTRUIR FOCO, FILTROS, DETALHE)
   // =========================================================================
-  function renderInventory() {
-    const simulated = renderSimulatedState('Estoque', 'Cadastrar primeira aquisição', 'aquisicao-nova');
-    if (simulated) return simulated;
-
-    const physicalCount = state.inventory.filter((i) => i.physicalInStock).length;
-    const availableCount = state.inventory.filter((i) => i.availableForSale).length;
-    const reservedCount = state.inventory.filter((i) => i.status === 'Reservado').length;
-    const maintenanceCount = state.inventory.filter((i) => i.status === 'Em manutenção').length;
-    const pendingCostCount = state.inventory.filter((i) => i.costCents === null).length;
-
+  function getFilteredInventory() {
     const query = state.invSearch.trim().toLowerCase();
-    const filtered = state.inventory.filter((it) => {
+    return state.inventory.filter((it) => {
       if (query) {
         const hay = `${it.sku} ${it.title} ${it.brand} ${it.model} ${it.category} ${it.originSummary}`.toLowerCase();
         if (!hay.includes(query)) return false;
@@ -1900,6 +2281,117 @@
       }
       return true;
     });
+  }
+
+  function renderInventoryResultsInner(filtered) {
+    return `
+      <div class="hm-section-head">
+        <h2 id="estoque-lista-titulo" class="hm-section-title">Itens cadastrados (${filtered.length})</h2>
+        <span class="hm-section-meta">Status sempre com texto e símbolo · acesso direto à origem e ao histórico</span>
+      </div>
+
+      ${
+        filtered.length === 0
+          ? `
+        <div class="hm-panel-subtle">
+          <p>Nenhum item encontrado com os filtros informados.</p>
+          <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" style="margin-top:0.5rem" data-inv-clear>Limpar filtros</button>
+        </div>
+      `
+          : `
+        <div class="hm-desktop-table hm-table-wrap">
+          <table class="hm-table">
+            <thead>
+              <tr>
+                <th>SKU / Modelo</th>
+                <th>Situação</th>
+                <th>Idade</th>
+                <th class="hm-num">Custo atribuído</th>
+                <th class="hm-num">Preço anunciado</th>
+                <th>Origem</th>
+                <th>Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filtered
+                .map(
+                  (it) => `
+                <tr>
+                  <td>
+                    <strong>${escapeHtml(it.title)}</strong>
+                    <div class="hm-hint"><span translate="no">${escapeHtml(it.sku)}</span> · ${escapeHtml(it.category)} · ${escapeHtml(it.condition)}</div>
+                  </td>
+                  <td>${badgeHtml(it.status, it.statusTone, statusSymbol(it.statusTone))}</td>
+                  <td>
+                    <span class="hm-num">${it.ageDays} d</span>
+                    <div class="hm-hint">${escapeHtml(it.ageTier)}</div>
+                  </td>
+                  <td class="hm-num">
+                    ${formatBRL(it.costCents)}
+                    <div class="hm-hint">${it.costCents === null ? 'Pendente / desconhecido' : 'Atribuído'}</div>
+                  </td>
+                  <td class="hm-num">${formatBRL(it.announcedPriceCents)}</td>
+                  <td><button type="button" class="hm-link-btn" data-open-acq="${escapeHtml(it.acquisitionId)}">${escapeHtml(it.acquisitionId)}</button></td>
+                  <td><button type="button" class="hm-link-btn" data-open-item="${escapeHtml(it.id)}">Detalhe</button></td>
+                </tr>
+              `
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="hm-mobile-cards">
+          ${filtered
+            .map(
+              (it) => `
+            <article class="hm-record-card">
+              <div class="hm-record-head">
+                <div class="hm-min-w-0">
+                  <strong class="hm-record-title">${escapeHtml(it.title)}</strong>
+                  <p class="hm-record-sub"><span translate="no">${escapeHtml(it.sku)}</span> · ${escapeHtml(it.category)} · ${escapeHtml(it.condition)}</p>
+                </div>
+                ${badgeHtml(it.status, it.statusTone, statusSymbol(it.statusTone))}
+              </div>
+              <dl class="hm-dl-grid">
+                <div><dt>Custo atribuído</dt><dd class="hm-num">${formatBRL(it.costCents)}</dd></div>
+                <div><dt>Preço anunciado</dt><dd class="hm-num">${formatBRL(it.announcedPriceCents)}</dd></div>
+                <div><dt>Idade em estoque</dt><dd class="hm-num">${it.ageDays} d (${escapeHtml(it.ageTier.split(' ')[0])})</dd></div>
+                <div><dt>Origem</dt><dd>${escapeHtml(it.originSummary)}</dd></div>
+              </dl>
+              <div class="hm-actions-row">
+                <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-open-item="${escapeHtml(it.id)}">Detalhe e histórico</button>
+                <button type="button" class="hm-btn hm-btn-ghost hm-btn-sm" data-open-acq="${escapeHtml(it.acquisitionId)}">Abrir origem (${escapeHtml(it.acquisitionId)})</button>
+              </div>
+            </article>
+          `
+            )
+            .join('')}
+        </div>
+      `
+      }
+    `;
+  }
+
+  function renderInventory() {
+    const simulated = renderSimulatedState('Estoque', 'Cadastrar primeira aquisição', 'aquisicao-nova');
+    if (simulated) return simulated;
+
+    const physicalCount = state.inventory.filter((i) => i.physicalInStock).length;
+    const availableCount = state.inventory.filter((i) => i.availableForSale).length;
+    const reservedCount = state.inventory.filter((i) => i.status === 'Reservado').length;
+    const maintenanceCount = state.inventory.filter((i) => i.status === 'Em manutenção').length;
+    const pendingCostCount = state.inventory.filter((i) => i.costCents === null).length;
+    const filtered = getFilteredInventory();
+
+    const scopeBanner = state.drilldownScope
+      ? `
+      <div class="hm-callout hm-callout-action">
+        <div class="hm-callout-title">Recorte trazido do Dashboard: ${escapeHtml(state.drilldownScope.periodLabel)} · ${escapeHtml(state.drilldownScope.sourceLabel)} · Categoria ${escapeHtml(state.drilldownScope.category)}</div>
+        <p>O estoque ativo exibe as unidades correspondentes à categoria selecionada. <button type="button" class="hm-link-btn" data-clear-drilldown>Limpar recorte</button> · <button type="button" class="hm-link-btn" data-nav="dashboard">Voltar ao Dashboard</button></p>
+      </div>
+    `
+      : '';
 
     return `
       <div class="hm-container">
@@ -1912,6 +2404,8 @@
             <button type="button" class="hm-btn hm-btn-primary" data-nav="aquisicao-nova">Nova aquisição</button>
           </div>
         </div>
+
+        ${scopeBanner}
 
         <section class="hm-kpi-grid" aria-label="Contadores de estoque">
           <div class="hm-kpi-card">
@@ -1931,7 +2425,7 @@
           </div>
           <div class="hm-kpi-card">
             <span class="hm-kpi-label">Filtro atual</span>
-            <span class="hm-kpi-value">${numFormatter.format(filtered.length)} de ${numFormatter.format(state.inventory.length)}</span>
+            <span class="hm-kpi-value" data-live="inv-filter-count">${numFormatter.format(filtered.length)} de ${numFormatter.format(state.inventory.length)}</span>
             <span class="hm-kpi-foot">Unidades exibidas na lista abaixo</span>
           </div>
         </section>
@@ -1981,96 +2475,8 @@
           </div>
         </section>
 
-        <section class="hm-panel" aria-labelledby="estoque-lista-titulo">
-          <div class="hm-section-head">
-            <h2 id="estoque-lista-titulo" class="hm-section-title">Itens cadastrados (${filtered.length})</h2>
-            <span class="hm-section-meta">Status sempre com texto e símbolo · acesso direto à origem e ao histórico</span>
-          </div>
-
-          ${
-            filtered.length === 0
-              ? `
-            <div class="hm-panel-subtle">
-              <p>Nenhum item encontrado com os filtros informados.</p>
-              <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" style="margin-top:0.5rem" data-inv-clear>Limpar filtros</button>
-            </div>
-          `
-              : `
-            <div class="hm-desktop-table hm-table-wrap">
-              <table class="hm-table">
-                <thead>
-                  <tr>
-                    <th>SKU / Modelo</th>
-                    <th>Situação</th>
-                    <th>Idade</th>
-                    <th class="hm-num">Custo atribuído</th>
-                    <th class="hm-num">Preço anunciado</th>
-                    <th>Origem</th>
-                    <th>Ações</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${filtered
-                    .map(
-                      (it) => `
-                    <tr>
-                      <td>
-                        <strong>${escapeHtml(it.title)}</strong>
-                        <div class="hm-hint"><span translate="no">${escapeHtml(it.sku)}</span> · ${escapeHtml(it.category)} · ${escapeHtml(it.condition)}</div>
-                      </td>
-                      <td>${badgeHtml(it.status, it.statusTone, statusSymbol(it.statusTone))}</td>
-                      <td>
-                        <span class="hm-num">${it.ageDays} d</span>
-                        <div class="hm-hint">${escapeHtml(it.ageTier)}</div>
-                      </td>
-                      <td class="hm-num">
-                        ${formatBRL(it.costCents)}
-                        <div class="hm-hint">${it.costCents === null ? 'Pendente / desconhecido' : 'Atribuído'}</div>
-                      </td>
-                      <td class="hm-num">${formatBRL(it.announcedPriceCents)}</td>
-                      <td>
-                        <button type="button" class="hm-link-btn" data-open-acq="${escapeHtml(it.acquisitionId)}">${escapeHtml(it.acquisitionId)}</button>
-                      </td>
-                      <td>
-                        <button type="button" class="hm-link-btn" data-open-item="${escapeHtml(it.id)}">Detalhe</button>
-                      </td>
-                    </tr>
-                  `
-                    )
-                    .join('')}
-                </tbody>
-              </table>
-            </div>
-
-            <div class="hm-mobile-cards">
-              ${filtered
-                .map(
-                  (it) => `
-                <article class="hm-record-card">
-                  <div class="hm-record-head">
-                    <div class="hm-min-w-0">
-                      <strong class="hm-record-title">${escapeHtml(it.title)}</strong>
-                      <p class="hm-record-sub"><span translate="no">${escapeHtml(it.sku)}</span> · ${escapeHtml(it.category)} · ${escapeHtml(it.condition)}</p>
-                    </div>
-                    ${badgeHtml(it.status, it.statusTone, statusSymbol(it.statusTone))}
-                  </div>
-                  <dl class="hm-dl-grid">
-                    <div><dt>Custo atribuído</dt><dd class="hm-num">${formatBRL(it.costCents)}</dd></div>
-                    <div><dt>Preço anunciado</dt><dd class="hm-num">${formatBRL(it.announcedPriceCents)}</dd></div>
-                    <div><dt>Idade em estoque</dt><dd class="hm-num">${it.ageDays} d (${escapeHtml(it.ageTier.split(' ')[0])})</dd></div>
-                    <div><dt>Origem</dt><dd>${escapeHtml(it.originSummary)}</dd></div>
-                  </dl>
-                  <div class="hm-actions-row">
-                    <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-open-item="${escapeHtml(it.id)}">Detalhe e histórico</button>
-                    <button type="button" class="hm-btn hm-btn-ghost hm-btn-sm" data-open-acq="${escapeHtml(it.acquisitionId)}">Abrir origem (${escapeHtml(it.acquisitionId)})</button>
-                  </div>
-                </article>
-              `
-                )
-                .join('')}
-            </div>
-          `
-          }
+        <section class="hm-panel" id="inventory-results-area" aria-labelledby="estoque-lista-titulo">
+          ${renderInventoryResultsInner(filtered)}
         </section>
       </div>
     `;
@@ -2097,11 +2503,7 @@
           <div class="hm-actions-row">
             <button type="button" class="hm-btn hm-btn-subtle" data-nav="estoque">Voltar ao estoque</button>
             <button type="button" class="hm-btn hm-btn-subtle" data-open-acq="${escapeHtml(item.acquisitionId)}">Abrir lote de origem</button>
-            ${
-              item.availableForSale
-                ? `<button type="button" class="hm-btn hm-btn-primary" data-sell-item="${escapeHtml(item.id)}">Vender ou reservar</button>`
-                : ''
-            }
+            ${item.availableForSale ? `<button type="button" class="hm-btn hm-btn-primary" data-sell-item="${escapeHtml(item.id)}">Vender ou reservar</button>` : ''}
           </div>
         </div>
 
@@ -2205,6 +2607,29 @@
     const simulated = renderSimulatedState('Vendas e reservas', 'Registrar nova venda', 'venda-nova');
     if (simulated) return simulated;
 
+    const scope = state.drilldownScope;
+    const allowedMonths = scope ? new Set((PERIOD_META[scope.period] || PERIOD_META['dez-2026']).months) : null;
+    const filteredSales = state.sales.filter((s) => {
+      if (!scope) return true;
+      if (scope.source === 'legado') return false; // vendas detalhadas de exemplo são do aplicativo
+      if (allowedMonths && s.month && !allowedMonths.has(s.month)) return false;
+      if (scope.category !== 'Todas' && s.category && s.category !== scope.category) return false;
+      return true;
+    });
+
+    const scopeBanner = scope
+      ? `
+      <div class="hm-callout hm-callout-action">
+        <div class="hm-callout-title">Recorte trazido do Dashboard: ${escapeHtml(scope.periodLabel)} · ${escapeHtml(scope.sourceLabel)} · Categoria ${escapeHtml(scope.category)}</div>
+        <p>${
+          scope.source === 'legado'
+            ? 'Registros do Histórico legado ficam no módulo de importação/relatório mensal; não geram vendas detalhadas do aplicativo.'
+            : `Exibindo ${filteredSales.length} de ${state.sales.length} venda(s) de exemplo compatíveis com o recorte.`
+        } <button type="button" class="hm-link-btn" data-clear-drilldown>Mostrar todas</button> · <button type="button" class="hm-link-btn" data-nav="dashboard">Voltar ao Dashboard</button></p>
+      </div>
+    `
+      : '';
+
     return `
       <div class="hm-container">
         <div class="hm-page-head">
@@ -2218,6 +2643,8 @@
           </div>
         </div>
 
+        ${scopeBanner}
+
         <div class="hm-two-col">
           <div class="hm-callout hm-callout-gain">
             <div class="hm-callout-title">Venda concluída (Competência ≠ Caixa · D-06)</div>
@@ -2230,7 +2657,7 @@
         </div>
 
         <div class="hm-tabs" role="tablist" aria-label="Alternar entre vendas e reservas">
-          <button type="button" role="tab" class="hm-tab" data-sales-tab="vendas" aria-selected="${state.salesTab === 'vendas'}">Vendas (${state.sales.length})</button>
+          <button type="button" role="tab" class="hm-tab" data-sales-tab="vendas" aria-selected="${state.salesTab === 'vendas'}">Vendas (${filteredSales.length})</button>
           <button type="button" role="tab" class="hm-tab" data-sales-tab="reservas" aria-selected="${state.salesTab === 'reservas'}">Reservas e sinais (${state.reservations.length})</button>
         </div>
 
@@ -2243,66 +2670,72 @@
               <span class="hm-section-meta">Campos separados: competência, caixa efetivo e recebível em aberto</span>
             </div>
 
-            <div class="hm-desktop-table hm-table-wrap">
-              <table class="hm-table">
-                <thead>
-                  <tr>
-                    <th>Venda / Itens</th>
-                    <th>Situação</th>
-                    <th>Competência</th>
-                    <th class="hm-num">Receita líquida</th>
-                    <th class="hm-num">Pago (Caixa)</th>
-                    <th class="hm-num">Recebível</th>
-                    <th class="hm-num">Lucro</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${state.sales
-                    .map(
-                      (s) => `
+            ${
+              filteredSales.length === 0
+                ? `<div class="hm-panel-subtle"><p>Nenhuma venda detalhada do aplicativo corresponde ao recorte atual.</p><button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" style="margin-top:0.5rem" data-clear-drilldown>Mostrar todas as vendas</button></div>`
+                : `
+              <div class="hm-desktop-table hm-table-wrap">
+                <table class="hm-table">
+                  <thead>
                     <tr>
-                      <td>
-                        <strong>${escapeHtml(s.title)}</strong>
-                        <div class="hm-hint">${escapeHtml(s.id)} · ${escapeHtml(s.channel)} · ${escapeHtml(s.note)}</div>
-                      </td>
-                      <td>${badgeHtml(s.status, s.statusTone, statusSymbol(s.statusTone))}</td>
-                      <td class="hm-num">${escapeHtml(s.competenceDate)}<div class="hm-hint">Caixa: ${escapeHtml(s.paidDate)}</div></td>
-                      <td class="hm-num">${formatBRL(s.netRevenueCents)}<div class="hm-hint">Bruto ${formatBRL(s.grossCents)} · Taxa ${formatBRL(s.feesCents)}</div></td>
-                      <td class="hm-num">${formatBRL(s.paidNowCents + s.reusedDepositCents)}</td>
-                      <td class="hm-num">${formatBRL(s.receivableCents)}<div class="hm-hint">${escapeHtml(s.receivableDue)}</div></td>
-                      <td class="hm-num" style="font-weight:700">${formatBRL(s.profitCents)}</td>
+                      <th>Venda / Itens</th>
+                      <th>Situação</th>
+                      <th>Competência</th>
+                      <th class="hm-num">Receita líquida</th>
+                      <th class="hm-num">Pago (Caixa)</th>
+                      <th class="hm-num">Recebível</th>
+                      <th class="hm-num">Lucro</th>
                     </tr>
-                  `
-                    )
-                    .join('')}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    ${filteredSales
+                      .map(
+                        (s) => `
+                      <tr>
+                        <td>
+                          <strong>${escapeHtml(s.title)}</strong>
+                          <div class="hm-hint">${escapeHtml(s.id)} · ${escapeHtml(s.channel)} · ${escapeHtml(s.note)}</div>
+                        </td>
+                        <td>${badgeHtml(s.status, s.statusTone, statusSymbol(s.statusTone))}</td>
+                        <td class="hm-num">${escapeHtml(s.competenceDate)}<div class="hm-hint">Caixa: ${escapeHtml(s.paidDate)}</div></td>
+                        <td class="hm-num">${formatBRL(s.netRevenueCents)}<div class="hm-hint">Bruto ${formatBRL(s.grossCents)} · Taxa ${formatBRL(s.feesCents)}</div></td>
+                        <td class="hm-num">${formatBRL(s.paidNowCents + s.reusedDepositCents)}</td>
+                        <td class="hm-num">${formatBRL(s.receivableCents)}<div class="hm-hint">${escapeHtml(s.receivableDue)}</div></td>
+                        <td class="hm-num" style="font-weight:700">${formatBRL(s.profitCents)}</td>
+                      </tr>
+                    `
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>
 
-            <div class="hm-mobile-cards">
-              ${state.sales
-                .map(
-                  (s) => `
-                <article class="hm-record-card">
-                  <div class="hm-record-head">
-                    <div>
-                      <strong class="hm-record-title">${escapeHtml(s.title)}</strong>
-                      <p class="hm-record-sub">${escapeHtml(s.id)} · Competência: ${escapeHtml(s.competenceDate)}</p>
+              <div class="hm-mobile-cards">
+                ${filteredSales
+                  .map(
+                    (s) => `
+                  <article class="hm-record-card">
+                    <div class="hm-record-head">
+                      <div>
+                        <strong class="hm-record-title">${escapeHtml(s.title)}</strong>
+                        <p class="hm-record-sub">${escapeHtml(s.id)} · Competência: ${escapeHtml(s.competenceDate)}</p>
+                      </div>
+                      ${badgeHtml(s.status, s.statusTone, statusSymbol(s.statusTone))}
                     </div>
-                    ${badgeHtml(s.status, s.statusTone, statusSymbol(s.statusTone))}
-                  </div>
-                  <dl class="hm-dl-grid">
-                    <div><dt>Receita líquida</dt><dd class="hm-num">${formatBRL(s.netRevenueCents)}</dd></div>
-                    <div><dt>Pago no caixa</dt><dd class="hm-num">${formatBRL(s.paidNowCents + s.reusedDepositCents)} (${escapeHtml(s.paidDate)})</dd></div>
-                    <div><dt>Recebível em aberto</dt><dd class="hm-num">${formatBRL(s.receivableCents)}</dd></div>
-                    <div><dt>Lucro reconhecido</dt><dd class="hm-num">${formatBRL(s.profitCents)}</dd></div>
-                  </dl>
-                  <p class="hm-hint">${escapeHtml(s.note)}</p>
-                </article>
-              `
-                )
-                .join('')}
-            </div>
+                    <dl class="hm-dl-grid">
+                      <div><dt>Receita líquida</dt><dd class="hm-num">${formatBRL(s.netRevenueCents)}</dd></div>
+                      <div><dt>Pago no caixa</dt><dd class="hm-num">${formatBRL(s.paidNowCents + s.reusedDepositCents)} (${escapeHtml(s.paidDate)})</dd></div>
+                      <div><dt>Recebível em aberto</dt><dd class="hm-num">${formatBRL(s.receivableCents)}</dd></div>
+                      <div><dt>Lucro reconhecido</dt><dd class="hm-num">${formatBRL(s.profitCents)}</dd></div>
+                    </dl>
+                    <p class="hm-hint">${escapeHtml(s.note)}</p>
+                  </article>
+                `
+                  )
+                  .join('')}
+              </div>
+            `
+            }
           </section>
         `
             : `
@@ -2346,25 +2779,28 @@
     `;
   }
 
-  function renderSaleWizard() {
-    const simulated = renderSimulatedState('Nova venda ou reserva', 'Voltar para vendas', 'vendas');
-    if (simulated) return simulated;
-
+  function computeSaleWizardTotals() {
     const w = state.saleWizard;
     const isRes = w.mode === 'reserva';
-    const selectableItems = state.inventory.filter(
-      (i) => i.availableForSale || i.id === w.itemId
-    );
-    const selectedItem = state.inventory.find((i) => i.id === w.itemId) || selectableItems[0];
-
     const grossCents = parseReaisToCents(w.grossReais) || 0;
-    const discountCents = parseReaisToCents(w.discountReais) || 0;
-    const feesCents = parseReaisToCents(w.feesReais) || 0;
+    const discountCents = isRes ? 0 : parseReaisToCents(w.discountReais) || 0;
+    const feesCents = isRes ? 0 : parseReaisToCents(w.feesReais) || 0;
     const buyerNetCents = Math.max(0, grossCents - discountCents);
     const netRevenueCents = Math.max(0, buyerNetCents - feesCents);
     const paidNowCents = parseReaisToCents(w.paidNowReais) || 0;
     const reusedCents = isRes ? 0 : w.reusedDepositCents || 0;
     const receivableOrBalanceCents = Math.max(0, buyerNetCents - paidNowCents - reusedCents);
+    return { isRes, grossCents, discountCents, feesCents, buyerNetCents, netRevenueCents, paidNowCents, reusedCents, receivableOrBalanceCents };
+  }
+
+  function renderSaleWizard() {
+    const simulated = renderSimulatedState('Nova venda ou reserva', 'Voltar para vendas', 'vendas');
+    if (simulated) return simulated;
+
+    const w = state.saleWizard;
+    const { isRes, netRevenueCents, paidNowCents, reusedCents, receivableOrBalanceCents } = computeSaleWizardTotals();
+    const selectableItems = state.inventory.filter((i) => i.availableForSale || i.id === w.itemId);
+    const selectedItem = state.inventory.find((i) => i.id === w.itemId) || selectableItems[0];
 
     const steps = [
       { n: 1, label: 'Tipo e item' },
@@ -2376,7 +2812,7 @@
     if (w.step === 1) {
       stepHtml = `
         <section class="hm-panel">
-          <h2 class="hm-section-title" style="margin-bottom:0.75rem">1. Tipo de negociação e unidade</h2>
+          <h2 class="hm-section-title" tabindex="-1" data-step-heading style="margin-bottom:0.75rem">1. Tipo de negociação e unidade</h2>
           <div class="hm-actions-row" style="margin-bottom:0.9rem" role="group" aria-label="Tipo de operação">
             <button type="button" class="hm-tab" data-sale-mode="venda" aria-pressed="${!isRes}">Venda concluída (competência)</button>
             <button type="button" class="hm-tab" data-sale-mode="reserva" aria-pressed="${isRes}">Reserva com sinal (sem lucro ainda)</button>
@@ -2428,7 +2864,7 @@
     } else if (w.step === 2) {
       stepHtml = `
         <section class="hm-panel">
-          <h2 class="hm-section-title" style="margin-bottom:0.75rem">2. Valores, pagamento efetivo e recebível</h2>
+          <h2 class="hm-section-title" tabindex="-1" data-step-heading style="margin-bottom:0.75rem">2. Valores, pagamento efetivo e recebível</h2>
           <div class="hm-form-grid">
             <div class="hm-field">
               <label class="hm-label" for="sale-gross">${isRes ? 'Valor combinado da reserva (R$)' : 'Valor bruto da venda (R$)'}</label>
@@ -2475,7 +2911,7 @@
                 <input id="sale-receivable-due" type="date" class="hm-input" value="${escapeHtml(w.receivableDue)}" data-sale-field="receivableDue">
                 <span class="hm-hint">
                   ${isRes ? 'Saldo restante da reserva:' : 'Valor a receber calculado:'}
-                  <strong class="hm-num">${formatBRL(receivableOrBalanceCents)}</strong>
+                  <strong class="hm-num" data-live="sale-receivable">${formatBRL(receivableOrBalanceCents)}</strong>
                   ${reusedCents > 0 ? ` (já abatendo sinal de ${formatBRL(reusedCents)})` : ''}
                 </span>
               </div>
@@ -2493,7 +2929,7 @@
       const estimatedProfit = !isRes && itemCost !== null ? netRevenueCents - itemCost : null;
       stepHtml = `
         <section class="hm-panel">
-          <h2 class="hm-section-title" style="margin-bottom:0.75rem">3. Revisão antes de confirmar</h2>
+          <h2 class="hm-section-title" tabindex="-1" data-step-heading style="margin-bottom:0.75rem">3. Revisão antes de confirmar</h2>
           <p class="hm-page-desc" style="margin-bottom:0.85rem">
             Item: <strong>${escapeHtml(selectedItem ? selectedItem.title : 'Item selecionado')}</strong> ·
             Tipo: ${badgeHtml(isRes ? 'Reserva com sinal' : 'Venda concluída', isRes ? 'action' : 'gain', isRes ? '●' : '✓')}
@@ -2508,17 +2944,17 @@
             <div class="hm-panel-subtle">
               <p class="hm-kpi-label">2. Competência e lucro</p>
               <p class="hm-kpi-value hm-num">${isRes ? 'R$ 0,00 (não reconhece)' : formatBRL(netRevenueCents)}</p>
-              <p class="hm-hint">${isRes ? 'Reserva nunca entra como receita/lucro.' : `Lucro ilustrativo: ${formatBRL(estimatedProfit)} · Competência ${escapeHtml(w.competenceDate)}`}</p>
+              <p class="hm-hint">${isRes ? 'Reserva nunca entra como receita/lucro.' : `Lucro ilustrativo: ${formatBRL(estimatedProfit)} · Competência ${escapeHtml(formatDateBr(w.competenceDate))}`}</p>
             </div>
             <div class="hm-panel-subtle">
               <p class="hm-kpi-label">3. Caixa efetivo agora</p>
               <p class="hm-kpi-value hm-kpi-value-gain hm-num">${formatBRL(paidNowCents)}</p>
-              <p class="hm-hint">Data do caixa: ${escapeHtml(w.cashDate)} · ${escapeHtml(w.paymentMethod)}${reusedCents > 0 ? ` · Sinal prévio ${formatBRL(reusedCents)} não duplicado` : ''}</p>
+              <p class="hm-hint">Data do caixa: ${escapeHtml(formatDateBr(w.cashDate))} · ${escapeHtml(w.paymentMethod)}${reusedCents > 0 ? ` · Sinal prévio ${formatBRL(reusedCents)} não duplicado` : ''}</p>
             </div>
             <div class="hm-panel-subtle">
               <p class="hm-kpi-label">4. ${isRes ? 'Saldo da reserva' : 'Recebível em aberto'}</p>
               <p class="hm-kpi-value hm-num">${formatBRL(receivableOrBalanceCents)}</p>
-              <p class="hm-hint">${receivableOrBalanceCents === 0 ? 'Quitado integralmente.' : `Previsto para ${escapeHtml(w.receivableDue)}. Pagamento futuro não duplica receita.`}</p>
+              <p class="hm-hint">${receivableOrBalanceCents === 0 ? 'Quitado integralmente.' : `Previsto para ${escapeHtml(formatDateBr(w.receivableDue))}. Pagamento futuro não duplica receita.`}</p>
             </div>
           </div>
 
@@ -2562,7 +2998,7 @@
   }
 
   // =========================================================================
-  // JORNADA 3 · TROCAS (1:1 E MÚLTIPLA GPU+FONTE POR GPU+FONTE+R$550 · D-07)
+  // JORNADA 3 · TROCAS (P1-2: volta pendente, paga e recebida + D-07)
   // =========================================================================
   function renderTrades() {
     const simulated = renderSimulatedState('Trocas e rastreabilidade', 'Registrar nova troca', 'troca-nova');
@@ -2571,6 +3007,7 @@
     const activeTrade = state.trades.find((t) => t.id === state.selectedTradeId) || state.trades[0];
     const sumReceivedAgreed = activeTrade.received.reduce((acc, r) => acc + (r.agreedValueCents || 0), 0);
     const totalDeliveredCost = activeTrade.delivered.reduce((acc, d) => acc + (d.costCents || 0), 0);
+    const bootInfo = describeTradeBoot(activeTrade);
 
     return `
       <div class="hm-container">
@@ -2589,7 +3026,7 @@
             .map(
               (t) => `
             <button type="button" role="tab" class="hm-tab" data-select-trade="${escapeHtml(t.id)}" aria-selected="${activeTrade.id === t.id}">
-              ${escapeHtml(t.kind === '1:1' ? 'Exemplo 1:1 (confirmado)' : 'Exemplo múltiplo · GPU + Fonte + R$ 550 (D-07)')}
+              ${escapeHtml(t.id === 'TR-2026-01' ? 'Exemplo 1:1 (confirmado)' : t.id === 'TR-2026-02' ? 'Exemplo múltiplo · GPU + Fonte + R$ 550 (D-07)' : t.title)}
             </button>
           `
             )
@@ -2601,13 +3038,13 @@
             ? `
           <div class="hm-callout hm-callout-attention">
             <div class="hm-callout-title">Decisão D-07 pendente para trocas múltiplas — regra NÃO assumida neste protótipo</div>
-            <p>Quando mais de uma unidade entra na troca (GPU + fonte por GPU + fonte + R$ 550,00), o rateio do custo de origem, a divisão da volta e o reconhecimento do lucro em revendas de meses diferentes dependem da aprovação de Cássio em D-07. O protótipo exibe os valores acordados e o caixa da volta sem calcular nem assumir fórmula de lucro intermediário.</p>
+            <p>Quando mais de uma unidade entra na troca (GPU + fonte por GPU + fonte + R$ 550,00), o rateio do custo de origem, a divisão da volta e o reconhecimento do lucro em revendas de meses diferentes dependem da aprovação de Cássio em D-07. O protótipo exibe os valores acordados e o estado da volta sem calcular nem assumir fórmula de lucro intermediário.</p>
           </div>
         `
             : `
           <div class="hm-callout hm-callout-gain">
             <div class="hm-callout-title">Troca 1:1 confirmada em D-07 (CA-51)</div>
-            <p>A volta recebida abate a recuperação de capital na data efetiva. O lucro entra uma única vez no mês da revenda da unidade recebida.</p>
+            <p>A volta efetivamente recebida abate a recuperação de capital na data efetiva. O lucro entra uma única vez no mês da revenda da unidade recebida.</p>
           </div>
         `
         }
@@ -2655,25 +3092,26 @@
                   .join('')}
               </ul>
               <p class="hm-hint" style="margin-top:0.5rem">
-                Volta ${escapeHtml(activeTrade.bootDirection)}: <strong class="hm-num">${formatBRL(activeTrade.bootCents)}</strong> (Caixa em ${escapeHtml(activeTrade.bootCashDate)}) ·
-                Conferência de contrapartida acordada: <strong class="hm-num">${formatBRL(sumReceivedAgreed + activeTrade.bootCents)}</strong>
+                ${escapeHtml(bootInfo.summaryLine)} ·
+                Conferência recebidos + volta a receber: <strong class="hm-num">${formatBRL(sumReceivedAgreed + bootInfo.reconciliationRecvAdd)}</strong>
+                ${bootInfo.reconciliationDelivAdd > 0 ? ` (saída + volta a pagar: ${formatBRL(totalDeliveredCost + bootInfo.reconciliationDelivAdd)})` : ''}
               </p>
             </div>
           </div>
 
           <div class="hm-kpi-grid" style="margin-bottom:1rem">
             <div class="hm-panel-subtle">
-              <p class="hm-kpi-label">Efeito no Caixa (somente volta)</p>
-              <p class="hm-kpi-value hm-kpi-value-gain hm-num">+${formatBRL(activeTrade.bootCents)}</p>
-              <p class="hm-hint">${escapeHtml(activeTrade.cashImpactText)}</p>
+              <p class="hm-kpi-label">Efeito efetivo no Caixa</p>
+              <p class="hm-kpi-value ${bootInfo.cashToneClass} hm-num">${escapeHtml(bootInfo.cashLabel)}</p>
+              <p class="hm-hint">${escapeHtml(bootInfo.cashHint)}</p>
             </div>
             <div class="hm-panel-subtle">
-              <p class="hm-kpi-label">Rateio entre unidades recebidas</p>
-              <p class="hm-kpi-value ${activeTrade.kind === 'multipla' ? 'hm-kpi-value-attention' : ''}">${activeTrade.kind === 'multipla' ? 'Pendente (D-07)' : '100% na peça'}</p>
-              <p class="hm-hint">${activeTrade.kind === 'multipla' ? 'Não calculado nem presumido antes da decisão D-07.' : 'Origem integralmente herdada pela unidade recebida.'}</p>
+              <p class="hm-kpi-label">Saldo pendente da volta (D-07 / D-22)</p>
+              <p class="hm-kpi-value ${activeTrade.bootStatus === 'pendente' ? 'hm-kpi-value-attention' : ''} hm-num">${escapeHtml(bootInfo.pendingLabel)}</p>
+              <p class="hm-hint">${escapeHtml(bootInfo.pendingHint)}</p>
             </div>
             <div class="hm-panel-subtle">
-              <p class="hm-kpi-label">Reconhecimento de lucro</p>
+              <p class="hm-kpi-label">Rateio e reconhecimento de lucro</p>
               <p class="hm-kpi-value ${activeTrade.kind === 'multipla' ? 'hm-kpi-value-attention' : ''}">${activeTrade.kind === 'multipla' ? 'Pendente (D-07)' : 'No mês da revenda'}</p>
               <p class="hm-hint">${escapeHtml(activeTrade.profitRuleText)}</p>
             </div>
@@ -2715,7 +3153,14 @@
     const deliveredCostSum = w.delivered.reduce((acc, d) => acc + (d.costCents || 0), 0);
     const receivedAgreedSum = w.received.reduce((acc, r) => acc + (parseReaisToCents(r.agreedReais) || 0), 0);
     const bootCents = w.bootDirection === 'nenhuma' ? 0 : parseReaisToCents(w.bootReais) || 0;
-    const signedCashBoot = w.bootDirection === 'recebida' ? bootCents : w.bootDirection === 'paga' ? -bootCents : 0;
+    const previewBoot = describeTradeBoot({
+      bootDirection: w.bootDirection,
+      bootStatus: w.bootDirection === 'nenhuma' ? 'nenhuma' : w.bootStatus,
+      bootCents,
+      bootCashDate: w.bootStatus === 'liquidada' ? w.bootDate : null,
+      bootDueDate: w.bootStatus === 'pendente' ? w.bootDueDate : null,
+      date: w.date,
+    });
 
     const steps = [
       { n: 1, label: 'Peças entregues' },
@@ -2728,7 +3173,7 @@
       stepHtml = `
         <section class="hm-panel">
           <div class="hm-section-head">
-            <h2 class="hm-section-title">1. Peças entregues (saída do estoque)</h2>
+            <h2 class="hm-section-title" tabindex="-1" data-step-heading>1. Peças entregues (saída do estoque)</h2>
             <div class="hm-actions-row">
               <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-trade-preset="1:1">Carregar exemplo 1:1</button>
               <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-trade-preset="multipla">Carregar GPU + Fonte → GPU + Fonte + R$ 550</button>
@@ -2749,7 +3194,7 @@
           <div class="hm-mobile-cards" style="display:flex;margin-bottom:0.85rem">
             ${w.delivered
               .map(
-                (d, idx) => `
+                (d) => `
               <div class="hm-panel-subtle">
                 <div class="hm-record-head">
                   <strong>${escapeHtml(d.name)}</strong>
@@ -2777,7 +3222,7 @@
       stepHtml = `
         <section class="hm-panel">
           <div class="hm-section-head">
-            <h2 class="hm-section-title">2. Peças recebidas e volta em dinheiro</h2>
+            <h2 class="hm-section-title" tabindex="-1" data-step-heading>2. Peças recebidas e volta em dinheiro</h2>
             <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-trade-add-recv>Adicionar peça recebida</button>
           </div>
 
@@ -2812,8 +3257,8 @@
               <div class="hm-field">
                 <label class="hm-label" for="trade-boot-dir">Direção da volta</label>
                 <select id="trade-boot-dir" class="hm-select" data-trade-field="bootDirection">
-                  <option value="recebida" ${w.bootDirection === 'recebida' ? 'selected' : ''}>Volta recebida (entra no caixa)</option>
-                  <option value="paga" ${w.bootDirection === 'paga' ? 'selected' : ''}>Volta paga (sai do caixa)</option>
+                  <option value="recebida" ${w.bootDirection === 'recebida' ? 'selected' : ''}>Volta recebida (entra no caixa quando liquidada)</option>
+                  <option value="paga" ${w.bootDirection === 'paga' ? 'selected' : ''}>Volta paga (sai do caixa quando liquidada)</option>
                   <option value="nenhuma" ${w.bootDirection === 'nenhuma' ? 'selected' : ''}>Sem volta (R$ 0,00)</option>
                 </select>
               </div>
@@ -2824,10 +3269,27 @@
               <div class="hm-field">
                 <label class="hm-label" for="trade-boot-status">Situação da volta (D-07 / D-22)</label>
                 <select id="trade-boot-status" class="hm-select" data-trade-field="bootStatus" ${w.bootDirection === 'nenhuma' ? 'disabled' : ''}>
-                  <option value="recebida_hoje" ${w.bootStatus === 'recebida_hoje' ? 'selected' : ''}>Liquidada no caixa na data efetiva</option>
-                  <option value="pendente" ${w.bootStatus === 'pendente' ? 'selected' : ''}>Pendente (valor a receber/pagar · D-07 pendente)</option>
+                  <option value="liquidada" ${w.bootStatus === 'liquidada' ? 'selected' : ''}>Liquidada no caixa na data efetiva</option>
+                  <option value="pendente" ${w.bootStatus === 'pendente' ? 'selected' : ''}>Pendente (fica em a receber / a pagar)</option>
                 </select>
               </div>
+              ${
+                w.bootDirection !== 'nenhuma'
+                  ? w.bootStatus === 'pendente'
+                    ? `
+                  <div class="hm-field">
+                    <label class="hm-label" for="trade-boot-due">Previsão de liquidação da volta</label>
+                    <input id="trade-boot-due" type="date" class="hm-input" value="${escapeHtml(w.bootDueDate)}" data-trade-field="bootDueDate">
+                  </div>
+                `
+                    : `
+                  <div class="hm-field">
+                    <label class="hm-label" for="trade-boot-date">Data efetiva do caixa (volta)</label>
+                    <input id="trade-boot-date" type="date" class="hm-input" value="${escapeHtml(w.bootDate)}" data-trade-field="bootDate">
+                  </div>
+                `
+                  : ''
+              }
               <div class="hm-field">
                 <label class="hm-label" for="trade-exp">Despesas da troca (frete/taxa · D-05 · R$)</label>
                 <input id="trade-exp" type="text" inputmode="decimal" class="hm-input hm-num" value="${escapeHtml(w.expensesReais)}" data-trade-field="expensesReais">
@@ -2844,7 +3306,7 @@
     } else {
       stepHtml = `
         <section class="hm-panel">
-          <h2 class="hm-section-title" style="margin-bottom:0.75rem">3. Conferência atômica e revisão antes de confirmar</h2>
+          <h2 class="hm-section-title" tabindex="-1" data-step-heading style="margin-bottom:0.75rem">3. Conferência atômica e revisão antes de confirmar</h2>
 
           ${
             isMultipleReceived
@@ -2857,7 +3319,7 @@
               : `
             <div class="hm-callout hm-callout-gain" style="margin-bottom:0.9rem">
               <div class="hm-callout-title">Troca 1:1 — regra confirmada em D-07</div>
-              <p>A volta recebida abate a recuperação de capital na data efetiva; o lucro final entra uma única vez no mês da revenda da peça recebida.</p>
+              <p>A volta efetivamente liquidada afeta o caixa e a recuperação na data efetiva; o lucro final entra uma única vez no mês da revenda da peça recebida.</p>
             </div>
           `
           }
@@ -2870,18 +3332,18 @@
             </div>
             <div class="hm-panel-subtle">
               <p class="hm-kpi-label">Conferência de contrapartida</p>
-              <p class="hm-kpi-value hm-num">${formatBRL(receivedAgreedSum + (w.bootDirection === 'recebida' ? bootCents : 0))}</p>
-              <p class="hm-hint">Recebidos (${formatBRL(receivedAgreedSum)}) + volta a receber</p>
+              <p class="hm-kpi-value hm-num">${formatBRL(receivedAgreedSum + previewBoot.reconciliationRecvAdd)}</p>
+              <p class="hm-hint">Recebidos (${formatBRL(receivedAgreedSum)})${previewBoot.reconciliationRecvAdd > 0 ? ` + volta a receber (${formatBRL(bootCents)})` : previewBoot.reconciliationDelivAdd > 0 ? ` · volta a pagar (${formatBRL(bootCents)})` : ''}</p>
             </div>
             <div class="hm-panel-subtle">
-              <p class="hm-kpi-label">Movimento de Caixa (só a volta)</p>
-              <p class="hm-kpi-value hm-num">${w.bootStatus === 'pendente' ? 'R$ 0,00 (pendente)' : formatBRL(signedCashBoot)}</p>
-              <p class="hm-hint">Nunca lança o valor total da troca no caixa.</p>
+              <p class="hm-kpi-label">Efeito efetivo no Caixa</p>
+              <p class="hm-kpi-value ${previewBoot.cashToneClass} hm-num">${escapeHtml(previewBoot.cashLabel)}</p>
+              <p class="hm-hint">${escapeHtml(previewBoot.cashHint)}</p>
             </div>
             <div class="hm-panel-subtle">
-              <p class="hm-kpi-label">Rateio e lucro da troca</p>
-              <p class="hm-kpi-value ${isMultipleReceived ? 'hm-kpi-value-attention' : ''}">${isMultipleReceived ? 'Pendente (D-07)' : 'Na revenda'}</p>
-              <p class="hm-hint">Execução atômica: grava tudo ou nada (CA-10).</p>
+              <p class="hm-kpi-label">Saldo pendente da volta</p>
+              <p class="hm-kpi-value ${w.bootStatus === 'pendente' && w.bootDirection !== 'nenhuma' ? 'hm-kpi-value-attention' : ''} hm-num">${escapeHtml(previewBoot.pendingLabel)}</p>
+              <p class="hm-hint">${escapeHtml(previewBoot.pendingHint)}</p>
             </div>
           </div>
 
@@ -2925,11 +3387,23 @@
   }
 
   // =========================================================================
-  // JORNADA 4 · IMPORTAÇÃO ASSISTIDA XLSX/CSV (RF-10)
+  // JORNADA 4 · IMPORTAÇÃO ASSISTIDA XLSX/CSV (P1-1: origem estrita + reimportação)
   // =========================================================================
   function renderImportWizard() {
     const simulated = renderSimulatedState('Importar dados (XLSX/CSV)', 'Voltar ao dashboard', 'dashboard');
     if (simulated) return simulated;
+
+    const compatibleFiles = getCompatibleImportFiles();
+    const activeFiles = getActiveImportFiles();
+    const hasOrigin = activeFiles.length > 0;
+    const activeFileIds = new Set(activeFiles.map((f) => f.id));
+    const activeRows = getActiveImportRows();
+    const activePatrimony = getActivePatrimonySnapshots();
+
+    const selectedRows = activeRows.filter((r) => r.selected && isRowSelectableForImport(r));
+    const alreadyCommittedRows = activeRows.filter((r) => Boolean(r.committedBatchId) || r.issueType === 'duplicate_exact');
+    const selectedPatrimony = activePatrimony.filter((p) => p.include && !p.committedBatchId);
+    const alreadyCommittedPatrimony = activePatrimony.filter((p) => Boolean(p.committedBatchId));
 
     const steps = [
       { n: 1, label: 'Origem' },
@@ -2939,14 +3413,11 @@
       { n: 5, label: 'Resultado' },
     ];
 
-    const selectedRows = state.importRows.filter((r) => r.selected && r.issueType !== 'duplicate_exact');
-    const selectedPatrimony = state.patrimonySnapshots.filter((p) => p.include);
-
     let stepHtml = '';
     if (state.importStep === 1) {
       stepHtml = `
         <section class="hm-panel">
-          <h2 class="hm-section-title" style="margin-bottom:0.75rem">1. Seleção da origem e do tipo de importação</h2>
+          <h2 class="hm-section-title" tabindex="-1" data-step-heading style="margin-bottom:0.75rem">1. Seleção da origem e do tipo de importação</h2>
           <p class="hm-page-desc" style="margin-bottom:0.85rem">O arquivo original permanece intacto. Macros, fórmulas arbitrárias e conteúdo ativo nunca são executados (RF-10 / CA-34).</p>
 
           <fieldset class="hm-fieldset" style="margin-bottom:0.95rem">
@@ -2968,17 +3439,21 @@
           </fieldset>
 
           <div class="hm-panel-subtle" style="margin-bottom:0.9rem">
-            <p class="hm-label" style="margin-bottom:0.45rem">Arquivos sintéticos de demonstração (nenhuma planilha real é lida no protótipo)</p>
+            <p class="hm-label" style="margin-bottom:0.45rem">Arquivos sintéticos compatíveis com o modo selecionado (${activeFiles.length} selecionado(s))</p>
             <div class="hm-mobile-cards" style="display:flex">
-              ${DATA.importSample.files
+              ${compatibleFiles
                 .map((f) => {
-                  const checked = state.importSelectedFiles.includes(f.id);
+                  const checked = activeFileIds.has(f.id);
+                  const committedInFile =
+                    f.mode === 'patrimonio'
+                      ? state.patrimonySnapshots.filter((p) => p.fileId === f.id && p.committedBatchId).length
+                      : state.importRows.filter((r) => r.fileId === f.id && r.committedBatchId).length;
                   return `
                   <label class="hm-check-label hm-panel" style="padding:0.65rem 0.85rem;justify-content:flex-start;align-items:flex-start">
                     <input type="checkbox" data-imp-file="${f.id}" ${checked ? 'checked' : ''} style="margin-top:0.2rem">
                     <div>
                       <strong>${escapeHtml(f.name)}</strong>
-                      <div class="hm-hint">Aba detectada: ${escapeHtml(f.sheet)} · Cabeçalho linha ${f.headerRow} · TOTAL linha ${f.totalRow} (detecção semântica) · ${escapeHtml(f.detectedPeriod)}</div>
+                      <div class="hm-hint">Aba: ${escapeHtml(f.sheet)} · Cabeçalho linha ${f.headerRow}${f.totalRow ? ` · TOTAL linha ${f.totalRow}` : ''} · ${escapeHtml(f.detectedPeriod)} · ${f.rowsCount} registro(s)${committedInFile > 0 ? ` (${committedInFile} já efetivado(s) nesta sessão/histórico)` : ''}</div>
                     </div>
                   </label>
                 `;
@@ -2987,16 +3462,41 @@
             </div>
           </div>
 
+          ${
+            !hasOrigin
+              ? `
+            <div class="hm-callout hm-callout-loss" role="alert" style="margin-bottom:0.9rem">
+              <div class="hm-callout-title">Nenhuma origem selecionada</div>
+              <p>Selecione ao menos um arquivo compatível acima para liberar o mapeamento, a prévia e a confirmação seletiva (CA-25).</p>
+            </div>
+          `
+              : ''
+          }
+
           <div class="hm-actions-row" style="justify-content:space-between">
             <button type="button" class="hm-btn hm-btn-ghost hm-btn-sm" data-future-feature="Upload real de arquivos XLSX/CSV" data-future-stage="MIG-01" data-future-desc="A leitura local/privada de arquivos reais com validação de tamanho, tipo e sanitização será implementada em MIG-01.">Selecionar arquivo do computador (MIG-01)</button>
-            <button type="button" class="hm-btn hm-btn-primary" data-imp-step="2">Avançar para mapeamento</button>
+            <button type="button" class="hm-btn hm-btn-primary" data-imp-step="2" ${hasOrigin ? '' : 'disabled'}>Avançar para mapeamento</button>
+          </div>
+        </section>
+      `;
+    } else if (!hasOrigin && state.importStep < 5) {
+      stepHtml = `
+        <section class="hm-panel">
+          <div class="hm-callout hm-callout-loss" role="alert">
+            <div class="hm-callout-title">Nenhuma origem selecionada</div>
+            <p>Não há arquivos marcados para o modo atual. Volte à etapa 1 e selecione ao menos uma origem antes de prosseguir.</p>
+          </div>
+          <div class="hm-actions-row" style="margin-top:0.9rem">
+            <button type="button" class="hm-btn hm-btn-primary" data-imp-step="1">Voltar à seleção de origem</button>
           </div>
         </section>
       `;
     } else if (state.importStep === 2) {
+      const activeExpenses = DATA.importSample.variableExpensesDetected.filter((ex) => activeFileIds.has(ex.fileId));
       stepHtml = `
         <section class="hm-panel">
-          <h2 class="hm-section-title" style="margin-bottom:0.75rem">2. Mapeamento semântico e período sugerido</h2>
+          <h2 class="hm-section-title" tabindex="-1" data-step-heading style="margin-bottom:0.75rem">2. Mapeamento semântico e período sugerido</h2>
+          <p class="hm-hint" style="margin-bottom:0.75rem">Origens selecionadas: <strong>${escapeHtml(activeFiles.map((f) => f.name).join(', '))}</strong></p>
 
           ${
             state.importMode === 'patrimonio'
@@ -3010,13 +3510,13 @@
                 ? `
             <div class="hm-callout hm-callout-action" style="margin-bottom:0.85rem">
               <div class="hm-callout-title">Fluxo separado de estoque inicial (RF-10.4 / CA-31)</div>
-              <p>Cria unidades físicas reais com identidade individual. Datas de entrada e custos desconhecidos permanecem sinalizados como ausentes (nunca zero fictício).</p>
+              <p>Cria unidades físicas reais com identidade individual a partir de ${escapeHtml(activeFiles.map((f) => f.name).join(', '))}. Datas e custos desconhecidos permanecem sinalizados como ausentes.</p>
             </div>
           `
                 : `
             <div class="hm-callout hm-callout-attention" style="margin-bottom:0.85rem">
               <div class="hm-callout-title">Cenário histórico: mês conhecido, data exata e recebimento ausentes (CA-29)</div>
-              <p>O nome do arquivo sugere competência mensal (Nov/2026 e Dez/2026). Nenhuma data exata será inventada e nenhum lançamento de caixa será criado automaticamente.</p>
+              <p>Períodos sugeridos das origens selecionadas: ${escapeHtml(activeFiles.map((f) => f.detectedPeriod).join(' · '))}. Nenhuma data exata será inventada e nenhum lançamento de caixa será criado automaticamente.</p>
             </div>
 
             <div class="hm-table-wrap" style="margin-bottom:0.9rem">
@@ -3034,23 +3534,29 @@
                   <tr><td>D — Quantidade Vendida</td><td>Quantidade</td><td>Vazio ≠ 0 e ≠ 1; exige revisão manual</td></tr>
                   <tr><td>E / G — Totais por Item</td><td>Conferência independente</td><td>Recalcula C×D e D×F; divergência abre alerta</td></tr>
                   <tr><td>Nome do arquivo</td><td>Competência mensal</td><td>Granularidade mês; não entra em giro nem caixa</td></tr>
-                  <tr><td>TOTAL / RELATÓRIO FINAL</td><td>Reconciliação apenas</td><td>Excluídos da lista transacional (linhas 18 e 38)</td></tr>
+                  <tr><td>TOTAL / RELATÓRIO FINAL</td><td>Reconciliação apenas</td><td>Excluídos da lista transacional (linhas ${activeFiles.map((f) => f.totalRow).filter(Boolean).join(' e ')})</td></tr>
                 </tbody>
               </table>
             </div>
 
-            <div class="hm-panel-subtle" style="margin-bottom:0.9rem">
-              <strong class="hm-record-title">Custos variáveis detectados na planilha (conferência D-18)</strong>
-              ${DATA.importSample.variableExpensesDetected
-                .map(
-                  (ex) => `
-                <p class="hm-hint" style="margin-top:0.35rem;color:var(--hm-text-secondary)">
-                  ${escapeHtml(ex.name)}: ${escapeHtml(ex.percentInformed)} sobre ${formatBRL(ex.baseCents)} = <strong class="hm-num">${formatBRL(ex.valueCents)}</strong> — ${escapeHtml(ex.note)}
-                </p>
-              `
-                )
-                .join('')}
-            </div>
+            ${
+              activeExpenses.length > 0
+                ? `
+              <div class="hm-panel-subtle" style="margin-bottom:0.9rem">
+                <strong class="hm-record-title">Custos variáveis detectados nas origens selecionadas (conferência D-18)</strong>
+                ${activeExpenses
+                  .map(
+                    (ex) => `
+                  <p class="hm-hint" style="margin-top:0.35rem;color:var(--hm-text-secondary)">
+                    ${escapeHtml(ex.name)}: ${escapeHtml(ex.percentInformed)} sobre ${formatBRL(ex.baseCents)} = <strong class="hm-num">${formatBRL(ex.valueCents)}</strong> — ${escapeHtml(ex.note)}
+                  </p>
+                `
+                  )
+                  .join('')}
+              </div>
+            `
+                : ''
+            }
           `
           }
 
@@ -3064,32 +3570,38 @@
       if (state.importMode === 'patrimonio') {
         stepHtml = `
           <section class="hm-panel">
+            <h2 class="hm-section-title" tabindex="-1" data-step-heading style="margin-bottom:0.65rem">3. Prévia patrimonial (área de preparação)</h2>
             <div class="hm-callout hm-callout-action" style="margin-bottom:0.9rem">
-              <div class="hm-callout-title">Área de preparação: fotografias patrimoniais opcionais (D-17 / D-23)</div>
-              <p>Escolha quais fotografias reais importar. Projeções aparecem marcadas separadamente e bens pessoais nunca entram como estoque de revenda.</p>
+              <div class="hm-callout-title">Origens selecionadas: ${escapeHtml(activeFiles.map((f) => f.name).join(', '))}</div>
+              <p>Escolha quais fotografias reais importar. Projeções aparecem marcadas separadamente e bens pessoais nunca entram como estoque de revenda (D-17/D-23).</p>
             </div>
 
             <div class="hm-mobile-cards" style="display:flex;margin-bottom:0.9rem">
-              ${state.patrimonySnapshots
-                .map(
-                  (p) => `
-                <article class="hm-record-card">
-                  <div class="hm-record-head">
-                    <label class="hm-check-label" style="min-height:36px">
-                      <input type="checkbox" data-pat-toggle="${p.id}" ${p.include ? 'checked' : ''}>
-                      <strong>${escapeHtml(p.period)}</strong>
-                    </label>
-                    ${badgeHtml(p.nature, p.nature.startsWith('Real') ? 'gain' : 'attention', p.nature.startsWith('Real') ? '✓' : '!')}
-                  </div>
-                  <dl class="hm-dl-grid">
-                    <div><dt>Dinheiro + Estoque conciliado</dt><dd class="hm-num">${formatBRL(p.cashAndStockTotalCents)}</dd></div>
-                    <div><dt>Caixa / Estoque detalhados</dt><dd class="hm-num">${formatBRL(p.cashCents)} / ${formatBRL(p.stockCostCents)}</dd></div>
-                    <div><dt>Bens pessoais (fora da empresa)</dt><dd class="hm-num">${formatBRL(p.personalAssetsCents)}</dd></div>
-                  </dl>
-                  <p class="hm-hint">${escapeHtml(p.personalDetail)}</p>
-                </article>
-              `
-                )
+              ${activePatrimony
+                .map((p) => {
+                  const committed = Boolean(p.committedBatchId);
+                  return `
+                  <article class="hm-record-card">
+                    <div class="hm-record-head">
+                      <label class="hm-check-label" style="min-height:36px">
+                        <input type="checkbox" data-pat-toggle="${p.id}" ${p.include && !committed ? 'checked' : ''} ${committed ? 'disabled' : ''}>
+                        <strong>${escapeHtml(p.period)}</strong>
+                      </label>
+                      ${
+                        committed
+                          ? badgeHtml(`Já importada (${p.committedBatchId})`, 'loss', '×')
+                          : badgeHtml(p.nature, p.nature.startsWith('Real') ? 'gain' : 'attention', p.nature.startsWith('Real') ? '✓' : '!')
+                      }
+                    </div>
+                    <dl class="hm-dl-grid">
+                      <div><dt>Dinheiro + Estoque conciliado</dt><dd class="hm-num">${formatBRL(p.cashAndStockTotalCents)}</dd></div>
+                      <div><dt>Caixa / Estoque detalhados</dt><dd class="hm-num">${formatBRL(p.cashCents)} / ${formatBRL(p.stockCostCents)}</dd></div>
+                      <div><dt>Bens pessoais (fora da empresa)</dt><dd class="hm-num">${formatBRL(p.personalAssetsCents)}</dd></div>
+                    </dl>
+                    <p class="hm-hint">${escapeHtml(p.personalDetail)}</p>
+                  </article>
+                `;
+                })
                 .join('')}
             </div>
 
@@ -3100,50 +3612,54 @@
           </section>
         `;
       } else {
-        const filteredRows = state.importRows.filter((r) => {
+        const filteredRows = activeRows.filter((r) => {
+          const isDup = Boolean(r.committedBatchId) || r.issueType === 'duplicate_exact';
+          const isConflict = r.isSimilarConflict && r.conflictAction === 'pendente';
           if (state.importFilter === 'todas') return true;
-          if (state.importFilter === 'prontas') return r.issueType === 'ok';
-          if (state.importFilter === 'alertas') return ['zero_cost', 'missing_fields', 'divergence'].includes(r.issueType);
-          if (state.importFilter === 'conflitos') return ['duplicate_exact', 'conflict_similar'].includes(r.issueType);
+          if (state.importFilter === 'prontas') return !isDup && !isConflict && isRowSelectableForImport(r);
+          if (state.importFilter === 'alertas') return !isDup && ['zero_cost', 'missing_fields', 'divergence'].includes(r.issueType);
+          if (state.importFilter === 'conflitos') return isDup || r.isSimilarConflict;
           return true;
         });
 
         stepHtml = `
           <section class="hm-panel">
+            <h2 class="hm-section-title" tabindex="-1" data-step-heading style="margin-bottom:0.65rem">3. Prévia editável e seleção de linhas</h2>
             <div class="hm-callout hm-callout-action" style="margin-bottom:0.85rem">
-              <div class="hm-callout-title">Área temporária de preparação — produção intacta até o aceite</div>
-              <p>Revise, corrija campos inline e selecione apenas as linhas que deseja efetivar. Zero explícito (R$ 0,00) aparece distinto de ausência (vazio).</p>
+              <div class="hm-callout-title">Área temporária de preparação — origens: ${escapeHtml(activeFiles.map((f) => f.name).join(', '))}</div>
+              <p>Produção intacta até o aceite. Zero explícito (R$ 0,00) aparece distinto de ausência (vazio). Conflitos e linhas já efetivadas na sessão exigem tratamento explícito ou bloqueio idempotente (CA-27/28).</p>
             </div>
 
             <div class="hm-actions-row" style="margin-bottom:0.85rem" role="group" aria-label="Filtrar linhas da prévia">
               ${[
-                ['todas', `Todas (${state.importRows.length})`],
+                ['todas', `Todas (${activeRows.length})`],
                 ['prontas', 'Prontas'],
                 ['alertas', 'Zero, ausência e divergência'],
-                ['conflitos', 'Duplicidades e conflitos'],
+                ['conflitos', `Duplicidades e conflitos (${alreadyCommittedRows.length + activeRows.filter((r) => r.isSimilarConflict && !r.committedBatchId).length})`],
               ]
-                .map(
-                  ([k, label]) => `
-                <button type="button" class="hm-tab" data-imp-filter="${k}" aria-pressed="${state.importFilter === k}">${escapeHtml(label)}</button>
-              `
-                )
+                .map(([k, label]) => `<button type="button" class="hm-tab" data-imp-filter="${k}" aria-pressed="${state.importFilter === k}">${escapeHtml(label)}</button>`)
                 .join('')}
             </div>
 
             <div class="hm-mobile-cards" style="display:flex;margin-bottom:0.9rem">
               ${filteredRows
                 .map((r) => {
-                  const tone =
-                    r.issueType === 'ok'
-                      ? 'gain'
-                      : r.issueType === 'duplicate_exact' || r.issueType === 'conflict_similar'
-                        ? 'loss'
-                        : 'attention';
+                  const isCommittedDup = Boolean(r.committedBatchId);
+                  const isUnresolvedConflict = r.isSimilarConflict && r.conflictAction === 'pendente';
+                  const canSelect = isRowSelectableForImport(r);
+                  const badgeText = isCommittedDup
+                    ? `Duplicata bloqueada (${r.committedBatchId})`
+                    : isUnresolvedConflict
+                      ? 'Conflito · Decisão obrigatória'
+                      : r.issueLabel;
+                  const tone = isCommittedDup || isUnresolvedConflict ? 'loss' : canSelect ? 'gain' : 'attention';
                   const costLabel =
                     r.unitCostCents === null
                       ? 'Ausente (vazio ≠ zero)'
                       : r.unitCostCents === 0
-                        ? 'R$ 0,00 (zero explícito)'
+                        ? r.zeroCostConfirmed
+                          ? 'R$ 0,00 (zero confirmado)'
+                          : 'R$ 0,00 (zero explícito · confirmar)'
                         : formatBRL(r.unitCostCents);
                   const qtyLabel = r.quantity === null ? 'Ausente (vazio ≠ 0/1)' : `${r.quantity} un.`;
 
@@ -3154,35 +3670,40 @@
                         <input
                           type="checkbox"
                           data-imp-select-row="${r.id}"
-                          ${r.selected ? 'checked' : ''}
-                          ${r.issueType === 'duplicate_exact' ? 'disabled' : ''}
+                          ${r.selected && canSelect ? 'checked' : ''}
+                          ${canSelect ? '' : 'disabled'}
                         >
                         <strong class="hm-record-title">${escapeHtml(r.normalizedProduct)}</strong>
                       </label>
-                      ${badgeHtml(r.issueLabel, tone, statusSymbol(tone))}
+                      ${badgeHtml(badgeText, tone, statusSymbol(tone))}
                     </div>
 
-                    <p class="hm-record-sub">${escapeHtml(r.sourceRef)} · Competência: ${escapeHtml(r.competence)}</p>
+                    <p class="hm-record-sub"><span translate="no">${escapeHtml(r.id)}</span> · ${escapeHtml(r.sourceRef)} · Competência: ${escapeHtml(r.competence)}</p>
 
                     <dl class="hm-dl-grid">
                       <div><dt>Custo unitário</dt><dd class="hm-num">${escapeHtml(costLabel)}</dd></div>
                       <div><dt>Quantidade</dt><dd class="hm-num">${escapeHtml(qtyLabel)}</dd></div>
                       <div><dt>Preço unitário</dt><dd class="hm-num">${formatBRL(r.unitPriceCents)}</dd></div>
-                      <div><dt>Data exata / Caixa</dt><dd>Ausentes (não cria caixa)</dd></div>
+                      <div><dt>Data exata / Caixa</dt><dd>${r.exactDate ? `${escapeHtml(r.exactDate)} · sem caixa` : 'Ausentes (não cria caixa)'}</dd></div>
                     </dl>
 
-                    <p class="hm-hint" style="color:var(--hm-text-secondary)">${escapeHtml(r.issueDetail)}</p>
+                    <p class="hm-hint" style="color:var(--hm-text-secondary)">${
+                      isCommittedDup
+                        ? `Linha já efetivada no lote ${escapeHtml(r.committedBatchId)}. Reimportar o mesmo arquivo nesta sessão não duplica registros (CA-27).`
+                        : escapeHtml(r.issueDetail)
+                    }</p>
 
                     <div class="hm-actions-row">
                       <span class="hm-pill">Classificação: ${escapeHtml(r.classification)}</span>
                       ${
-                        r.issueType !== 'duplicate_exact'
+                        !isCommittedDup
                           ? `<button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-imp-edit-row="${r.id}">Corrigir / classificar</button>`
                           : ''
                       }
                       ${
-                        r.issueType === 'conflict_similar'
+                        !isCommittedDup && isUnresolvedConflict
                           ? `
+                        <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-imp-conflict="${r.id}" data-conflict-choice="vincular">Vincular existente</button>
                         <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-imp-conflict="${r.id}" data-conflict-choice="distinta">Importar como distinta</button>
                         <button type="button" class="hm-btn hm-btn-ghost hm-btn-sm" data-imp-conflict="${r.id}" data-conflict-choice="ignorar">Ignorar conflito</button>
                       `
@@ -3204,14 +3725,30 @@
       }
     } else if (state.importStep === 4) {
       const countToImport = state.importMode === 'patrimonio' ? selectedPatrimony.length : selectedRows.length;
-      const pendingCount =
-        state.importMode === 'patrimonio'
-          ? state.patrimonySnapshots.length - selectedPatrimony.length
-          : state.importRows.length - selectedRows.length;
+      const duplicatesBlocked = state.importMode === 'patrimonio' ? alreadyCommittedPatrimony.length : alreadyCommittedRows.length;
+      const totalActive = state.importMode === 'patrimonio' ? activePatrimony.length : activeRows.length;
+      const pendingCount = Math.max(0, totalActive - countToImport - duplicatesBlocked);
+      const canConfirmImport = hasOrigin && countToImport > 0;
 
       stepHtml = `
         <section class="hm-panel">
-          <h2 class="hm-section-title" style="margin-bottom:0.75rem">4. Confirmação seletiva antes de gravar</h2>
+          <h2 class="hm-section-title" tabindex="-1" data-step-heading style="margin-bottom:0.75rem">4. Confirmação seletiva antes de gravar</h2>
+          <p class="hm-hint" style="margin-bottom:0.85rem">Origens incluídas neste lote: <strong>${escapeHtml(activeFiles.map((f) => f.name).join(', '))}</strong></p>
+
+          ${
+            !canConfirmImport
+              ? `
+            <div class="hm-callout hm-callout-attention" role="status" style="margin-bottom:0.9rem">
+              <div class="hm-callout-title">${duplicatesBlocked > 0 && countToImport === 0 ? 'Nenhuma nova linha pendente de efetivação (reimportação idempotente)' : 'Nenhuma linha elegível selecionada'}</div>
+              <p>${
+                duplicatesBlocked > 0 && countToImport === 0
+                  ? `${duplicatesBlocked} linha(s) das origens selecionadas já foram efetivadas em lote anterior e permanecem bloqueadas contra duplicação (CA-27).`
+                  : 'Volte à prévia e marque ao menos uma linha válida (ou resolva conflitos/pendências) antes de confirmar.'
+              }</p>
+            </div>
+          `
+              : ''
+          }
 
           <div class="hm-kpi-grid" style="margin-bottom:1rem">
             <div class="hm-panel-subtle">
@@ -3220,9 +3757,9 @@
               <p class="hm-hint">Somente linhas marcadas por você serão efetivadas.</p>
             </div>
             <div class="hm-panel-subtle">
-              <p class="hm-kpi-label">Ignorados / pendentes / duplicados</p>
-              <p class="hm-kpi-value">${pendingCount}</p>
-              <p class="hm-hint">Permanecem fora da efetivação sem perda de rastreio.</p>
+              <p class="hm-kpi-label">Duplicadas bloqueadas / pendentes</p>
+              <p class="hm-kpi-value">${duplicatesBlocked} / ${pendingCount}</p>
+              <p class="hm-hint">Reenvio idempotente não gera cópias; pendentes seguem rastreáveis.</p>
             </div>
             <div class="hm-panel-subtle">
               <p class="hm-kpi-label">Impacto no Caixa atual</p>
@@ -3239,51 +3776,64 @@
           <div class="hm-actions-row" style="justify-content:space-between">
             <button type="button" class="hm-btn hm-btn-subtle" data-imp-step="3">Voltar à prévia</button>
             <div class="hm-actions-row">
-              <button type="button" class="hm-btn hm-btn-ghost" data-imp-confirm-fail>Simular falha parcial</button>
-              <button type="button" class="hm-btn hm-btn-primary" data-imp-confirm ${countToImport === 0 ? 'disabled' : ''}>Confirmar importação seletiva</button>
+              <button type="button" class="hm-btn hm-btn-ghost" data-imp-confirm-fail ${canConfirmImport ? '' : 'disabled'}>Simular falha parcial</button>
+              <button type="button" class="hm-btn hm-btn-primary" data-imp-confirm ${canConfirmImport ? '' : 'disabled'}>Confirmar importação seletiva</button>
             </div>
           </div>
         </section>
       `;
     } else {
-      const rep = state.importConfirmedReport || {
-        batchId: 'LOTE-IMP-005',
-        imported: selectedRows.length || 1,
-        pending: Math.max(0, state.importRows.length - (selectedRows.length || 1)),
-        failed: state.importSimulatedFailure ? 1 : 0,
-        undone: false,
-      };
+      const rep = state.importConfirmedReport;
 
       stepHtml = `
         <section class="hm-panel">
           <div class="hm-section-head">
-            <h2 class="hm-section-title">5. Resultado da importação e histórico de lotes</h2>
-            ${badgeHtml(rep.undone ? 'Revertido por compensação' : rep.failed > 0 ? 'Concluído com falha retentável' : 'Lote concluído', rep.undone ? 'neutral' : rep.failed > 0 ? 'attention' : 'gain', rep.failed > 0 ? '!' : '✓')}
+            <h2 class="hm-section-title" tabindex="-1" data-step-heading>5. Resultado da importação e histórico de lotes</h2>
+            ${
+              rep
+                ? badgeHtml(
+                    rep.undone ? 'Revertido por compensação' : rep.failed > 0 ? 'Concluído com falha retentável' : 'Lote concluído',
+                    rep.undone ? 'neutral' : rep.failed > 0 ? 'attention' : 'gain',
+                    rep.failed > 0 ? '!' : '✓'
+                  )
+                : badgeHtml('Sem lote recém-confirmado', 'neutral', '○')
+            }
           </div>
 
           ${
-            rep.failed > 0
+            !rep
               ? `
+            <div class="hm-callout hm-callout-action" style="margin-bottom:0.9rem">
+              <div class="hm-callout-title">Nenhum lote efetivado nesta etapa ainda</div>
+              <p>Selecione ao menos uma origem na Etapa 1, revise a prévia e confirme na Etapa 4 para gerar um novo lote auditável.</p>
+            </div>
+          `
+              : rep.failed > 0
+                ? `
             <div class="hm-callout hm-callout-loss" style="margin-bottom:0.9rem">
-              <div class="hm-callout-title">Falha parcial simulada — recuperação idempotente disponível (CA-33)</div>
-              <p>${rep.imported} linha(s) confirmada(s) e 1 linha falhou por interrupção simulada. Você pode repetir o lote sem duplicar as linhas já efetivadas.</p>
+              <div class="hm-callout-title">Falha parcial simulada no lote ${escapeHtml(rep.batchId)} — recuperação idempotente (CA-33)</div>
+              <p>Origem: ${escapeHtml(rep.filesLabel)}. ${rep.imported} linha(s) confirmada(s) e ${rep.failed} falhou por interrupção simulada. Repita o lote sem duplicar as linhas já efetivadas.</p>
               <div class="hm-actions-row" style="margin-top:0.35rem">
                 <button type="button" class="hm-btn hm-btn-primary hm-btn-sm" data-imp-retry>Repetir somente pendentes (idempotente)</button>
               </div>
             </div>
           `
-              : `
+                : `
             <div class="hm-callout hm-callout-gain" style="margin-bottom:0.9rem">
               <div class="hm-callout-title">Lote ${escapeHtml(rep.batchId)} registrado com proveniência completa</div>
-              <p>${rep.imported} registro(s) efetivado(s) em histórico legado separado · ${rep.pending} linha(s) mantida(s) fora · Caixa atual inalterado (R$ 0,00).</p>
+              <p>Origem: ${escapeHtml(rep.filesLabel)} · ${rep.imported} registro(s) efetivado(s) · ${rep.duplicates} duplicata(s) bloqueada(s) · ${rep.pending} linha(s) mantida(s) fora · Caixa atual inalterado (R$ 0,00). Reimportar a mesma origem nesta sessão bloqueará automaticamente as linhas já efetivadas.</p>
             </div>
           `
           }
 
           <div class="hm-actions-row" style="margin-bottom:1rem">
-            <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-nav="dashboard">Ver no Dashboard (Histórico legado)</button>
-            <button type="button" class="hm-btn hm-btn-danger hm-btn-sm" data-imp-undo ${rep.undone ? 'disabled' : ''}>Desfazer lote com segurança (compensação)</button>
-            <button type="button" class="hm-btn hm-btn-ghost hm-btn-sm" data-imp-step="1">Nova importação</button>
+            <button type="button" class="hm-btn hm-btn-subtle hm-btn-sm" data-nav="dashboard">Ver no Dashboard</button>
+            ${
+              rep
+                ? `<button type="button" class="hm-btn hm-btn-danger hm-btn-sm" data-imp-undo ${rep.undone ? 'disabled' : ''}>Desfazer lote com segurança (compensação)</button>`
+                : ''
+            }
+            <button type="button" class="hm-btn hm-btn-primary hm-btn-sm" data-imp-step="1">Nova importação (testar reenvio)</button>
           </div>
 
           <h3 class="hm-section-title" style="font-size:0.95rem;margin-bottom:0.5rem">Histórico de lotes importados</h3>
@@ -3293,7 +3843,7 @@
                 <tr>
                   <th>Lote</th>
                   <th>Data</th>
-                  <th>Arquivo</th>
+                  <th>Arquivo(s)</th>
                   <th class="hm-num">Importadas</th>
                   <th class="hm-num">Pendentes</th>
                   <th>Situação</th>
@@ -3334,9 +3884,10 @@
           ${steps
             .map((s) => {
               const cls = s.n === state.importStep ? 'hm-step-active' : s.n < state.importStep ? 'hm-step-done' : '';
+              const stepDisabled = !hasOrigin && s.n > 1 && s.n < 5;
               return `
                 <li>
-                  <button type="button" class="hm-step hm-step-btn ${cls}" data-imp-step="${s.n}" ${s.n === state.importStep ? 'aria-current="step"' : ''}>
+                  <button type="button" class="hm-step hm-step-btn ${cls}" data-imp-step="${s.n}" ${s.n === state.importStep ? 'aria-current="step"' : ''} ${stepDisabled ? 'disabled' : ''}>
                     <span class="hm-step-num">${s.n}</span>
                     <span>${escapeHtml(s.label)}</span>
                   </button>
@@ -3351,21 +3902,21 @@
     `;
   }
 
-  // Modal para editar uma linha na prévia da importação
+  // Modal de edição na prévia preservando identidade, decisão de conflito e confirmação de zero (CA-26/28)
   function openEditImportRowModal(rowId) {
     const row = state.importRows.find((r) => r.id === rowId);
     if (!row) return;
     openModal({
       title: `Corrigir linha ${row.id}`,
-      subtitle: row.sourceRef,
+      subtitle: `${row.sourceRef} · Identidade preservada (${row.id})`,
       bodyHtml: `
         <form id="imp-edit-form" data-imp-edit-id="${escapeHtml(row.id)}" class="hm-form-grid">
           <div class="hm-field" style="grid-column:1 / -1">
-            <label class="hm-label" for="imp-edit-prod">Descrição normalizada (original: “${escapeHtml(row.originalProduct)}”)</label>
+            <label class="hm-label" for="imp-edit-prod">Descrição normalizada (original preservado: “${escapeHtml(row.originalProduct)}”)</label>
             <input id="imp-edit-prod" name="product" type="text" class="hm-input" value="${escapeHtml(row.normalizedProduct)}">
           </div>
           <div class="hm-field">
-            <label class="hm-label" for="imp-edit-cost">Custo unitário (deixe vazio se ausente; 0,00 se zero explícito)</label>
+            <label class="hm-label" for="imp-edit-cost">Custo unitário (vazio = ausente; 0,00 = zero explícito)</label>
             <input id="imp-edit-cost" name="cost" type="text" inputmode="decimal" class="hm-input hm-num" value="${row.unitCostCents === null ? '' : escapeHtml(centsToInput(row.unitCostCents))}" placeholder="Vazio = ausente…">
           </div>
           <div class="hm-field">
@@ -3375,11 +3926,31 @@
           <div class="hm-field" style="grid-column:1 / -1">
             <label class="hm-label" for="imp-edit-class">Classificação da linha</label>
             <select id="imp-edit-class" name="classification" class="hm-select">
-              ${['Venda histórica', 'Estoque inicial', 'Operação em andamento', 'Pendência (confirmar custo R$ 0,00)', 'Ignorado']
+              ${['Venda histórica', 'Estoque inicial', 'Operação em andamento', 'Pendência (confirmar custo R$ 0,00)', 'Conflito por similaridade', 'Ignorado']
                 .map((opt) => `<option value="${opt}" ${row.classification === opt ? 'selected' : ''}>${opt}</option>`)
                 .join('')}
             </select>
           </div>
+          ${
+            row.isSimilarConflict
+              ? `
+            <div class="hm-field" style="grid-column:1 / -1">
+              <label class="hm-label" for="imp-edit-conflict">Decisão explícita de conflito por similaridade (obrigatória · CA-28)</label>
+              <select id="imp-edit-conflict" name="conflictAction" class="hm-select">
+                <option value="pendente" ${row.conflictAction === 'pendente' ? 'selected' : ''}>Pendente (permanece bloqueada até decisão)</option>
+                <option value="vincular" ${row.conflictAction === 'vincular' ? 'selected' : ''}>Vincular ao registro existente</option>
+                <option value="distinta" ${row.conflictAction === 'distinta' ? 'selected' : ''}>Importar como ocorrência distinta</option>
+                <option value="ignorar" ${row.conflictAction === 'ignorar' ? 'selected' : ''}>Ignorar linha</option>
+              </select>
+              <span class="hm-hint">Editar nome ou valores nunca remove automaticamente o estado de conflito.</span>
+            </div>
+          `
+              : ''
+          }
+          <label class="hm-check-label" style="grid-column:1 / -1">
+            <input type="checkbox" name="confirmZeroCost" ${row.zeroCostConfirmed ? 'checked' : ''}>
+            <span>Confirmo explicitamente custo R$ 0,00 quando aplicável (ex.: peça oriunda de lote anterior · D-18)</span>
+          </label>
         </form>
       `,
       footerHtml: `
@@ -3389,7 +3960,6 @@
     });
   }
 
-  // Modal de cancelamento de reserva exigindo decisão explícita sobre o sinal (D-06 / CA-07)
   function openCancelReservationModal(resId) {
     const res = state.reservations.find((r) => r.id === resId);
     if (!res) return;
@@ -3426,7 +3996,39 @@
     });
   }
 
-  // Render principal
+  // Atualizações in-place (sem destruir inputs ou botões durante edição · P1-4)
+  function refreshLiveFormOutputs() {
+    if (state.route === 'aquisicao-nova' && state.acqWizard.step === 2) {
+      const { distributableCents, computedAlloc, allocatedSum, allocDiff } = computeAcqAllocationState();
+      const distEl = document.querySelector('[data-live="acq-distributable"]');
+      if (distEl) distEl.textContent = formatBRL(distributableCents);
+      computedAlloc.forEach((v, idx) => {
+        const el = document.querySelector(`[data-live="comp-alloc-${idx}"]`);
+        if (el) el.textContent = formatBRL(v);
+      });
+      const callout = document.querySelector('[data-live="acq-alloc-callout"]');
+      const titleEl = document.querySelector('[data-live="acq-alloc-title"]');
+      const descEl = document.querySelector('[data-live="acq-alloc-desc"]');
+      if (callout) {
+        callout.classList.toggle('hm-callout-gain', allocDiff === 0);
+        callout.classList.toggle('hm-callout-loss', allocDiff !== 0);
+      }
+      if (titleEl) titleEl.textContent = `Conferência de soma exata: ${formatBRL(allocatedSum)} de ${formatBRL(distributableCents)}`;
+      if (descEl) {
+        descEl.textContent =
+          allocDiff === 0
+            ? 'A soma das parcelas bate exatamente com o custo distribuível (centavos exatos).'
+            : `Diferença de ${formatBRL(Math.abs(allocDiff))}. Ajuste os valores manuais ou use alocação proporcional antes de confirmar.`;
+      }
+    }
+
+    if (state.route === 'venda-nova' && state.saleWizard.step === 2) {
+      const { receivableOrBalanceCents } = computeSaleWizardTotals();
+      const recEl = document.querySelector('[data-live="sale-receivable"]');
+      if (recEl) recEl.textContent = formatBRL(receivableOrBalanceCents);
+    }
+  }
+
   function renderApp() {
     renderNavigation();
     const main = document.getElementById('conteudo-principal');
@@ -3477,12 +4079,12 @@
   document.addEventListener('click', (event) => {
     const target = event.target.closest('button, a');
     if (!target) {
-      if (event.target.id === 'modal-backdrop') closeModal();
+      if (event.target.id === 'modal-backdrop') closeModal(true);
       return;
     }
 
     if (target.id === 'modal-close-btn' || target.hasAttribute('data-close-modal')) {
-      closeModal();
+      closeModal(true);
       return;
     }
 
@@ -3502,7 +4104,6 @@
     }
 
     if (target.hasAttribute('data-open-decisions-from-modal')) {
-      closeModal();
       openDecisionsModal();
       return;
     }
@@ -3536,19 +4137,32 @@
       return;
     }
 
+    if (target.hasAttribute('data-clear-drilldown')) {
+      state.drilldownScope = null;
+      if (state.route === 'estoque') state.invCategory = 'Todas';
+      renderApp();
+      showToast('Recorte limpo.');
+      return;
+    }
+
     if (target.hasAttribute('data-nav')) {
-      navigate(target.getAttribute('data-nav'));
+      const dest = target.getAttribute('data-nav');
+      if (dest !== 'estoque' && dest !== 'vendas') {
+        state.drilldownScope = null;
+      }
+      navigate(dest);
       return;
     }
 
     if (target.hasAttribute('data-nav-close')) {
-      closeModal();
+      closeModal(false);
+      state.drilldownScope = null;
       navigate(target.getAttribute('data-nav-close'));
       return;
     }
 
     if (target.hasAttribute('data-nav-sale-mode')) {
-      closeModal();
+      closeModal(false);
       state.saleWizard.mode = target.getAttribute('data-nav-sale-mode');
       state.saleWizard.fromReservationId = null;
       state.saleWizard.reusedDepositCents = 0;
@@ -3558,29 +4172,54 @@
     }
 
     // Dashboard
-    if (target.hasAttribute('data-dash-tab')) {
-      state.dashTab = target.getAttribute('data-dash-tab');
+    if (target.hasAttribute('data-dash-tab') || target.hasAttribute('data-dash-tab-jump')) {
+      state.dashTab = target.getAttribute('data-dash-tab') || target.getAttribute('data-dash-tab-jump');
       renderApp();
       return;
     }
 
-    if (target.hasAttribute('data-dash-tab-jump')) {
-      state.dashTab = target.getAttribute('data-dash-tab-jump');
-      renderApp();
+    if (target.hasAttribute('data-dash-drill')) {
+      const dest = target.getAttribute('data-dash-drill');
+      const pInfo = PERIOD_META[state.dashPeriod] || PERIOD_META['dez-2026'];
+      state.drilldownScope = {
+        period: state.dashPeriod,
+        periodLabel: pInfo.label,
+        source: state.dashSource,
+        sourceLabel: SOURCE_LABELS[state.dashSource],
+        category: state.dashCategory,
+      };
+      if (dest === 'estoque') {
+        state.invCategory = state.dashCategory;
+        state.invStatus = 'Todos';
+        state.invSearch = '';
+      } else if (dest === 'vendas') {
+        state.salesTab = 'vendas';
+      }
+      navigate(dest);
       return;
     }
 
     if (target.hasAttribute('data-filter-inventory-cat')) {
-      state.invCategory = target.getAttribute('data-filter-inventory-cat');
+      const cat = target.getAttribute('data-filter-inventory-cat');
+      const pInfo = PERIOD_META[state.dashPeriod] || PERIOD_META['dez-2026'];
+      state.drilldownScope = {
+        period: state.dashPeriod,
+        periodLabel: pInfo.label,
+        source: state.dashSource,
+        sourceLabel: SOURCE_LABELS[state.dashSource],
+        category: cat,
+      };
+      state.invCategory = cat;
       state.invStatus = 'Todos';
       state.invSearch = '';
       navigate('estoque');
-      showToast(`Estoque filtrado pela categoria ${state.invCategory}.`);
+      showToast(`Estoque filtrado pela categoria ${cat} (recorte preservado).`);
       return;
     }
 
     if (target.hasAttribute('data-open-import-patrimonio')) {
       state.importMode = 'patrimonio';
+      if (!state.importSelectedFiles.includes('f3')) state.importSelectedFiles.push('f3');
       state.importStep = 3;
       navigate('importar');
       return;
@@ -3601,17 +4240,15 @@
     if (target.hasAttribute('data-acq-step')) {
       state.acqWizard.step = Number(target.getAttribute('data-acq-step'));
       renderApp();
+      focusStepHeading();
       return;
     }
 
     if (target.hasAttribute('data-acq-alloc-mode')) {
       const mode = target.getAttribute('data-acq-alloc-mode');
       state.acqWizard.allocationMode = mode;
-      if (mode === 'pendente') {
-        state.acqWizard.costMode = 'pendente';
-      } else if (state.acqWizard.costMode === 'pendente') {
-        state.acqWizard.costMode = 'conhecido';
-      }
+      if (mode === 'pendente') state.acqWizard.costMode = 'pendente';
+      else if (state.acqWizard.costMode === 'pendente') state.acqWizard.costMode = 'conhecido';
       renderApp();
       return;
     }
@@ -3646,8 +4283,7 @@
     }
 
     if (target.hasAttribute('data-acq-remove-comp')) {
-      const idx = Number(target.getAttribute('data-acq-remove-comp'));
-      state.acqWizard.components.splice(idx, 1);
+      state.acqWizard.components.splice(Number(target.getAttribute('data-acq-remove-comp')), 1);
       renderApp();
       return;
     }
@@ -3657,33 +4293,14 @@
       const newId = `AQ-2026-0${state.acquisitions.length + 1}`;
       const unknown = w.costMode === 'desconhecido';
       const pending = w.costMode === 'pendente' || w.allocationMode === 'pendente';
-      const contractedCents = unknown ? null : parseReaisToCents(w.contractedReais);
-      const expenseCents = unknown ? 0 : parseReaisToCents(w.entryExpenseReais) || 0;
-      const totalDist = contractedCents === null ? null : contractedCents + expenseCents;
-      const paidCents = unknown
-        ? null
-        : w.paymentMode === 'vista'
-          ? totalDist
-          : w.paymentMode === 'prazo'
-            ? 0
-            : parseReaisToCents(w.paidNowReais) || 0;
-
-      const allocValues =
-        unknown || pending
-          ? w.components.map(() => null)
-          : w.allocationMode === 'proporcional'
-            ? allocateLargestRemainder(
-                totalDist,
-                w.components.map((c) => c.weight)
-              )
-            : w.components.map((c) => c.manualCents);
+      const { contractedCents, expenseCents, distributableCents, paidCents, computedAlloc } = computeAcqAllocationState();
 
       state.acquisitions.unshift({
         id: newId,
         title: w.title || `Nova aquisição ${newId}`,
         type: w.type,
         date: w.date,
-        dateBr: w.date.split('-').reverse().join('/'),
+        dateBr: formatDateBr(w.date),
         seller: w.seller || 'Não informado',
         costStatus: unknown ? 'desconhecido' : pending ? 'pendente_alocacao' : 'alocado',
         contractedCostCents: contractedCents,
@@ -3697,12 +4314,12 @@
         recoveredCashCents: 0,
         realizedProfitCents: null,
         receivablesCents: 0,
-        remainingStockCostCents: unknown || pending ? null : totalDist,
+        remainingStockCostCents: unknown || pending ? null : distributableCents,
         projectedExtraCents: 0,
         recoveryDays: null,
         closingDays: null,
         notes: 'Registrado localmente na sessão de demonstração de UX-01.',
-        timeline: [{ date: w.date.split('-').reverse().join('/'), kind: 'Aquisição', text: `Entrada simulada com ${w.components.length} unidade(s).` }],
+        timeline: [{ date: formatDateBr(w.date), kind: 'Aquisição', text: `Entrada simulada com ${w.components.length} unidade(s).` }],
       });
 
       w.components.forEach((c, idx) => {
@@ -3721,7 +4338,7 @@
           ageTier: 'Saudável (0–15 d)',
           acquisitionId: newId,
           originSummary: `${newId} (Cadastro simulado)`,
-          costCents: allocValues[idx],
+          costCents: unknown || pending ? null : computedAlloc[idx],
           costNote: unknown ? 'Custo desconhecido' : pending ? 'Alocação pendente no lote' : 'Alocado na entrada',
           announcedPriceCents: null,
           minPriceCents: null,
@@ -3733,7 +4350,7 @@
           maintenanceCostCents: 0,
           defects: c.defect || 'Nenhuma avaria informada.',
           priceHistory: [],
-          movements: [{ date: w.date.split('-').reverse().join('/'), type: 'Entrada', detail: `Aquisição simulada ${newId}.` }],
+          movements: [{ date: formatDateBr(w.date), type: 'Entrada', detail: `Aquisição simulada ${newId}.` }],
         });
       });
 
@@ -3756,6 +4373,7 @@
       state.invAge = 'Todas';
       state.invOrigin = 'Todas';
       state.invCategory = 'Todas';
+      state.drilldownScope = null;
       renderApp();
       return;
     }
@@ -3788,6 +4406,7 @@
     if (target.hasAttribute('data-sale-step')) {
       state.saleWizard.step = Number(target.getAttribute('data-sale-step'));
       renderApp();
+      focusStepHeading();
       return;
     }
 
@@ -3818,12 +4437,7 @@
     if (target.hasAttribute('data-sale-confirm')) {
       const w = state.saleWizard;
       const item = state.inventory.find((i) => i.id === w.itemId);
-      const grossCents = parseReaisToCents(w.grossReais) || 0;
-      const discountCents = parseReaisToCents(w.discountReais) || 0;
-      const feesCents = parseReaisToCents(w.feesReais) || 0;
-      const buyerNet = Math.max(0, grossCents - discountCents);
-      const netRev = Math.max(0, buyerNet - feesCents);
-      const paidNow = parseReaisToCents(w.paidNowReais) || 0;
+      const { grossCents, discountCents, feesCents, netRevenueCents, paidNowCents, reusedCents, receivableOrBalanceCents } = computeSaleWizardTotals();
 
       if (w.mode === 'reserva') {
         const resId = `RES-0${state.reservations.length + 15}`;
@@ -3831,13 +4445,14 @@
           id: resId,
           itemId: item.id,
           itemTitle: `${item.model} (${item.sku})`,
+          category: item.category,
           customer: w.customer || 'Comprador não informado',
-          createdDate: w.cashDate.split('-').reverse().join('/'),
-          expiresDate: w.expiresDate.split('-').reverse().join('/'),
+          createdDate: formatDateBr(w.cashDate),
+          expiresDate: formatDateBr(w.expiresDate),
           agreedTotalCents: grossCents,
-          depositCents: paidNow,
-          depositDate: w.cashDate.split('-').reverse().join('/'),
-          balanceCents: Math.max(0, grossCents - paidNow),
+          depositCents: paidNowCents,
+          depositDate: formatDateBr(w.cashDate),
+          balanceCents: Math.max(0, grossCents - paidNowCents),
           paymentMethod: w.paymentMethod,
           status: 'Ativa com sinal',
           statusTone: 'action',
@@ -3854,28 +4469,29 @@
         showToast(`Reserva ${resId} criada. Item bloqueado e sinal registrado no caixa.`);
       } else {
         const saleId = `VN-2026-${state.sales.length + 12}`;
-        const reused = w.reusedDepositCents || 0;
-        const receivable = Math.max(0, buyerNet - paidNow - reused);
         state.sales.unshift({
           id: saleId,
           title: `Venda ${item ? item.model : 'Item'} (${saleId})`,
           items: [item ? item.title : 'Item'],
+          category: item ? item.category : 'GPU',
+          origin: 'app',
+          month: w.competenceDate.slice(0, 7),
           customer: w.customer || 'Comprador não informado',
           channel: w.channel,
-          competenceDate: w.competenceDate.split('-').reverse().join('/'),
+          competenceDate: formatDateBr(w.competenceDate),
           grossCents,
           discountCents,
           feesCents,
-          netRevenueCents: netRev,
-          paidNowCents: paidNow,
-          paidDate: w.cashDate.split('-').reverse().join('/'),
-          reusedDepositCents: reused,
-          receivableCents: receivable,
-          receivableDue: receivable > 0 ? w.receivableDue.split('-').reverse().join('/') : 'Quitada',
+          netRevenueCents,
+          paidNowCents,
+          paidDate: formatDateBr(w.cashDate),
+          reusedDepositCents: reusedCents,
+          receivableCents: receivableOrBalanceCents,
+          receivableDue: receivableOrBalanceCents > 0 ? formatDateBr(w.receivableDue) : 'Quitada',
           costCents: item ? item.costCents : null,
-          profitCents: item && item.costCents !== null ? netRev - item.costCents : null,
-          status: receivable > 0 ? 'Concluída · Com recebível' : 'Concluída e quitada',
-          statusTone: receivable > 0 ? 'action' : 'gain',
+          profitCents: item && item.costCents !== null ? netRevenueCents - item.costCents : null,
+          status: receivableOrBalanceCents > 0 ? 'Concluída · Com recebível' : 'Concluída e quitada',
+          statusTone: receivableOrBalanceCents > 0 ? 'action' : 'gain',
           note: 'Venda simulada na sessão UX-01 (competência e caixa separados).',
         });
         if (item) {
@@ -3908,6 +4524,7 @@
     if (target.hasAttribute('data-trade-step')) {
       state.tradeWizard.step = Number(target.getAttribute('data-trade-step'));
       renderApp();
+      focusStepHeading();
       return;
     }
 
@@ -3915,14 +4532,11 @@
       const p = target.getAttribute('data-trade-preset');
       if (p === '1:1') {
         state.tradeWizard.preset = '1:1';
-        state.tradeWizard.delivered = [
-          { sku: 'HM-GPU-0009', name: 'GPU RTX 3060 12GB', origin: 'AQ-2026-04', costCents: 100000 },
-        ];
-        state.tradeWizard.received = [
-          { name: 'GPU RX 6700 XT 12GB', condition: 'Seminovo', agreedReais: '1000,00' },
-        ];
+        state.tradeWizard.delivered = [{ sku: 'HM-GPU-0009', name: 'GPU RTX 3060 12GB', origin: 'AQ-2026-04', costCents: 100000 }];
+        state.tradeWizard.received = [{ name: 'GPU RX 6700 XT 12GB', condition: 'Seminovo', agreedReais: '1000,00' }];
         state.tradeWizard.bootDirection = 'recebida';
         state.tradeWizard.bootReais = '300,00';
+        state.tradeWizard.bootStatus = 'liquidada';
       } else {
         state.tradeWizard.preset = 'multipla';
         state.tradeWizard.delivered = [
@@ -3935,6 +4549,7 @@
         ];
         state.tradeWizard.bootDirection = 'recebida';
         state.tradeWizard.bootReais = '550,00';
+        state.tradeWizard.bootStatus = 'liquidada';
       }
       renderApp();
       showToast(`Cenário de troca ${p === '1:1' ? '1:1' : 'GPU + fonte por GPU + fonte + R$ 550'} carregado.`);
@@ -3961,16 +4576,23 @@
       const w = state.tradeWizard;
       const isMulti = w.received.length > 1;
       const bootCents = w.bootDirection === 'nenhuma' ? 0 : parseReaisToCents(w.bootReais) || 0;
+      const effBootStatus = w.bootDirection === 'nenhuma' || bootCents === 0 ? 'nenhuma' : w.bootStatus;
       const newId = `TR-2026-0${state.trades.length + 1}`;
-      state.trades.unshift({
+      const createdTrade = {
         id: newId,
         kind: isMulti ? 'multipla' : '1:1',
         title: `${isMulti ? 'Troca múltipla' : 'Troca 1:1'} simulada (${newId})`,
-        date: w.date.split('-').reverse().join('/'),
+        date: formatDateBr(w.date),
         counterparty: w.counterparty || 'Não informado',
         originBatchId: w.delivered[0]?.origin || 'AQ-2026-04',
-        status: isMulti ? 'Concluída · Rateio/lucro pendente (D-07)' : 'Concluída · Aguardando revenda',
-        statusTone: isMulti ? 'attention' : 'gain',
+        status: isMulti
+          ? effBootStatus === 'pendente'
+            ? 'Concluída · Volta pendente e D-07 pendente'
+            : 'Concluída · Rateio/lucro pendente (D-07)'
+          : effBootStatus === 'pendente'
+            ? 'Concluída · Volta pendente'
+            : 'Concluída · Aguardando revenda',
+        statusTone: isMulti || effBootStatus === 'pendente' ? 'attention' : 'gain',
         ruleStatus: isMulti ? 'Decisão D-07 pendente' : 'Regra 1:1 confirmada',
         delivered: JSON.parse(JSON.stringify(w.delivered)),
         received: w.received.map((r, i) => ({
@@ -3981,30 +4603,39 @@
           currentStatus: 'Disponível em estoque (simulado)',
         })),
         bootDirection: w.bootDirection,
+        bootStatus: effBootStatus,
         bootCents,
-        bootCashDate: w.date.split('-').reverse().join('/'),
-        bootReceived: w.bootStatus === 'recebida_hoje',
+        bootCashDate: effBootStatus === 'liquidada' ? formatDateBr(w.bootDate) : null,
+        bootDueDate: effBootStatus === 'pendente' ? formatDateBr(w.bootDueDate) : null,
         expensesCents: parseReaisToCents(w.expensesReais) || 0,
-        cashImpactText: `Somente a volta (${formatBRL(bootCents)}) afeta o caixa na data efetiva.`,
         profitRuleText: isMulti
           ? 'Pendente de decisão D-07: o protótipo não calcula nem assume rateio ou lucro intermediário.'
-          : 'Lucro final entra no mês da revenda da peça recebida, contando a volta uma única vez.',
-        resaleTrace: [
-          { step: '1. Origem', label: `Lote ${w.delivered[0]?.origin || 'AQ-2026-04'}`, detail: 'Vínculo de origem preservado na troca.' },
-          { step: '2. Troca', label: `${newId} (${w.date.split('-').reverse().join('/')})`, detail: `${w.delivered.length} entregue(s) → ${w.received.length} recebida(s) + volta ${formatBRL(bootCents)}.` },
-        ],
-      });
+          : 'Lucro final entra no mês da revenda da peça recebida, contando a volta efetiva uma única vez.',
+        resaleTrace: [],
+      };
+      const bootDesc = describeTradeBoot(createdTrade);
+      createdTrade.resaleTrace = [
+        { step: '1. Origem', label: `Lote ${createdTrade.originBatchId}`, detail: 'Vínculo de origem preservado na troca.' },
+        { step: '2. Troca', label: `${newId} (${createdTrade.date})`, detail: `${w.delivered.length} entregue(s) → ${w.received.length} recebida(s). ${bootDesc.summaryLine}` },
+      ];
+      state.trades.unshift(createdTrade);
       state.selectedTradeId = newId;
       state.tradeWizard.step = 1;
       navigate('trocas');
-      showToast(`Troca ${newId} simulada atomicamente nesta sessão.`);
+      showToast(`Troca ${newId} simulada (${bootDesc.cashLabel} no caixa).`);
       return;
     }
 
     // Importação
     if (target.hasAttribute('data-imp-step')) {
-      state.importStep = Number(target.getAttribute('data-imp-step'));
+      const nextStep = Number(target.getAttribute('data-imp-step'));
+      if (getActiveImportFiles().length === 0 && nextStep > 1 && nextStep < 5) {
+        showToast('Selecione ao menos um arquivo de origem antes de avançar.');
+        return;
+      }
+      state.importStep = nextStep;
       renderApp();
+      focusStepHeading();
       return;
     }
 
@@ -4024,14 +4655,22 @@
       const choice = target.getAttribute('data-conflict-choice');
       const row = state.importRows.find((r) => r.id === rowId);
       if (row) {
+        row.conflictAction = choice;
         if (choice === 'distinta') {
           row.issueType = 'ok';
-          row.issueLabel = 'Resolvida · Ocorrência distinta';
-          row.classification = 'Venda histórica (distinta)';
+          row.issueLabel = 'Conflito resolvido · Ocorrência distinta';
+          row.classification = 'Venda histórica (ocorrência distinta)';
           row.selected = true;
           showToast(`Conflito ${rowId} marcado para importar como ocorrência distinta.`);
+        } else if (choice === 'vincular') {
+          row.issueType = 'ok';
+          row.issueLabel = 'Conflito resolvido · Vinculada existente';
+          row.classification = 'Vínculo a registro existente';
+          row.selected = true;
+          showToast(`Conflito ${rowId} marcado para vincular ao registro existente.`);
         } else {
           row.classification = 'Ignorado (conflito)';
+          row.issueLabel = 'Conflito ignorado';
           row.selected = false;
           showToast(`Conflito ${rowId} ignorado.`);
         }
@@ -4041,54 +4680,142 @@
     }
 
     if (target.hasAttribute('data-imp-confirm') || target.hasAttribute('data-imp-confirm-fail')) {
+      const activeFiles = getActiveImportFiles();
+      if (activeFiles.length === 0) {
+        showToast('Selecione ao menos uma origem antes de confirmar.');
+        return;
+      }
       const isFail = target.hasAttribute('data-imp-confirm-fail');
-      const count =
-        state.importMode === 'patrimonio'
-          ? state.patrimonySnapshots.filter((p) => p.include).length
-          : state.importRows.filter((r) => r.selected && r.issueType !== 'duplicate_exact').length;
+      const filesLabel = activeFiles.map((f) => f.name).join(', ');
       const batchId = `LOTE-IMP-00${state.importBatches.length + 5}`;
-      state.importSimulatedFailure = isFail;
-      state.importConfirmedReport = {
-        batchId,
-        imported: isFail ? Math.max(0, count - 1) : count,
-        pending: Math.max(0, state.importRows.length - count),
-        failed: isFail ? 1 : 0,
-        undone: false,
-      };
+
+      if (state.importMode === 'patrimonio') {
+        const activePat = getActivePatrimonySnapshots();
+        const eligible = activePat.filter((p) => p.include && !p.committedBatchId);
+        if (eligible.length === 0) {
+          showToast('Nenhuma fotografia patrimonial nova selecionada.');
+          return;
+        }
+        const toCommit = isFail ? eligible.slice(0, eligible.length - 1) : eligible;
+        const failedItems = isFail ? eligible.slice(eligible.length - 1) : [];
+        toCommit.forEach((p) => {
+          p.committedBatchId = batchId;
+          p.include = false;
+        });
+        state.importPendingRetryIds = failedItems.map((p) => p.id);
+        const dupCount = activePat.filter((p) => p.committedBatchId && p.committedBatchId !== batchId).length;
+        state.importConfirmedReport = {
+          batchId,
+          mode: 'patrimonio',
+          filesLabel,
+          imported: toCommit.length,
+          duplicates: dupCount,
+          pending: Math.max(0, activePat.length - toCommit.length - dupCount),
+          failed: failedItems.length,
+          committedIds: toCommit.map((p) => p.id),
+          undone: false,
+        };
+      } else {
+        const activeRows = getActiveImportRows();
+        const eligible = activeRows.filter((r) => r.selected && isRowSelectableForImport(r));
+        if (eligible.length === 0) {
+          showToast('Nenhuma linha elegível selecionada para efetivar.');
+          return;
+        }
+        const toCommit = isFail ? eligible.slice(0, eligible.length - 1) : eligible;
+        const failedItems = isFail ? eligible.slice(eligible.length - 1) : [];
+        toCommit.forEach((r) => {
+          r.committedBatchId = batchId;
+          r.selected = false;
+        });
+        state.importPendingRetryIds = failedItems.map((r) => r.id);
+        const dupCount = activeRows.filter((r) => (r.committedBatchId && r.committedBatchId !== batchId) || r.issueType === 'duplicate_exact').length;
+        state.importConfirmedReport = {
+          batchId,
+          mode: state.importMode,
+          filesLabel,
+          imported: toCommit.length,
+          duplicates: dupCount,
+          pending: Math.max(0, activeRows.length - toCommit.length - dupCount),
+          failed: failedItems.length,
+          committedIds: toCommit.map((r) => r.id),
+          undone: false,
+        };
+      }
+
       state.importBatches.unshift({
         id: batchId,
         date: DATA.meta.dataReferencia,
-        file: state.importMode === 'patrimonio' ? 'Exemplo_Patrimonio_Evolutivo.xlsx' : 'Exemplo_Vendas_Nov_2026.xlsx',
+        file: filesLabel,
         imported: state.importConfirmedReport.imported,
-        pending: state.importConfirmedReport.pending + (isFail ? 1 : 0),
+        pending: state.importConfirmedReport.pending,
         status: isFail ? 'Falha parcial (retentável)' : 'Efetivado seletivamente',
       });
       state.importStep = 5;
       renderApp();
+      focusStepHeading();
       showToast(isFail ? 'Falha parcial simulada. Retentativa segura disponível.' : `Lote ${batchId} efetivado na simulação.`);
       return;
     }
 
     if (target.hasAttribute('data-imp-retry')) {
-      if (state.importConfirmedReport) {
-        state.importConfirmedReport.imported += state.importConfirmedReport.failed;
-        state.importConfirmedReport.failed = 0;
-        if (state.importBatches[0]) {
-          state.importBatches[0].imported = state.importConfirmedReport.imported;
-          state.importBatches[0].status = 'Concluído após retentativa idempotente';
+      const rep = state.importConfirmedReport;
+      if (rep && state.importPendingRetryIds.length > 0) {
+        if (rep.mode === 'patrimonio') {
+          state.patrimonySnapshots.forEach((p) => {
+            if (state.importPendingRetryIds.includes(p.id) && !p.committedBatchId) {
+              p.committedBatchId = rep.batchId;
+              p.include = false;
+              rep.committedIds.push(p.id);
+              rep.imported += 1;
+              rep.pending = Math.max(0, rep.pending - 1);
+            }
+          });
+        } else {
+          state.importRows.forEach((r) => {
+            if (state.importPendingRetryIds.includes(r.id) && !r.committedBatchId) {
+              r.committedBatchId = rep.batchId;
+              r.selected = false;
+              rep.committedIds.push(r.id);
+              rep.imported += 1;
+              rep.pending = Math.max(0, rep.pending - 1);
+            }
+          });
+        }
+        rep.failed = 0;
+        state.importPendingRetryIds = [];
+        const batchEntry = state.importBatches.find((b) => b.id === rep.batchId);
+        if (batchEntry) {
+          batchEntry.imported = rep.imported;
+          batchEntry.pending = rep.pending;
+          batchEntry.status = 'Concluído após retentativa idempotente';
         }
       }
-      state.importSimulatedFailure = false;
       renderApp();
       showToast('Retentativa concluída sem duplicar registros já confirmados.');
       return;
     }
 
     if (target.hasAttribute('data-imp-undo')) {
-      if (state.importConfirmedReport) {
-        state.importConfirmedReport.undone = true;
-        if (state.importBatches[0]) {
-          state.importBatches[0].status = 'Revertido por evento compensatório';
+      const rep = state.importConfirmedReport;
+      if (rep && !rep.undone) {
+        rep.undone = true;
+        if (rep.mode === 'patrimonio') {
+          state.patrimonySnapshots.forEach((p) => {
+            if (p.committedBatchId === rep.batchId) {
+              p.committedBatchId = null;
+            }
+          });
+        } else {
+          state.importRows.forEach((r) => {
+            if (r.committedBatchId === rep.batchId) {
+              r.committedBatchId = null;
+            }
+          });
+        }
+        const batchEntry = state.importBatches.find((b) => b.id === rep.batchId);
+        if (batchEntry) {
+          batchEntry.status = 'Revertido por evento compensatório';
         }
       }
       renderApp();
@@ -4096,7 +4823,59 @@
     }
   });
 
-  // Inputs, selects e checkboxes
+  // Atualização em tempo real de campos de texto/número/data SEM destruir o DOM (corrige P1-4!)
+  document.addEventListener('input', (event) => {
+    const el = event.target;
+
+    if (el.getAttribute('data-inv-filter') === 'search') {
+      state.invSearch = el.value;
+      const filtered = getFilteredInventory();
+      const countEl = document.querySelector('[data-live="inv-filter-count"]');
+      if (countEl) countEl.textContent = `${numFormatter.format(filtered.length)} de ${numFormatter.format(state.inventory.length)}`;
+      const resultsArea = document.getElementById('inventory-results-area');
+      if (resultsArea) resultsArea.innerHTML = renderInventoryResultsInner(filtered);
+      return;
+    }
+
+    if (el.hasAttribute('data-acq-field') && el.tagName === 'INPUT' && el.type !== 'radio' && el.type !== 'checkbox') {
+      state.acqWizard[el.getAttribute('data-acq-field')] = el.value;
+      refreshLiveFormOutputs();
+      return;
+    }
+
+    if (el.hasAttribute('data-comp-idx') && el.tagName === 'INPUT') {
+      const idx = Number(el.getAttribute('data-comp-idx'));
+      const field = el.getAttribute('data-comp-field');
+      const comp = state.acqWizard.components[idx];
+      if (!comp) return;
+      if (field === 'manualCents') comp.manualCents = parseReaisToCents(el.value) || 0;
+      else if (field === 'weight') comp.weight = Number(el.value) || 1;
+      else comp[field] = el.value;
+      refreshLiveFormOutputs();
+      return;
+    }
+
+    if (el.hasAttribute('data-sale-field') && el.tagName === 'INPUT') {
+      state.saleWizard[el.getAttribute('data-sale-field')] = el.value;
+      refreshLiveFormOutputs();
+      return;
+    }
+
+    if (el.hasAttribute('data-trade-field') && el.tagName === 'INPUT') {
+      state.tradeWizard[el.getAttribute('data-trade-field')] = el.value;
+      return;
+    }
+
+    if (el.hasAttribute('data-trecv-idx') && el.tagName === 'INPUT') {
+      const idx = Number(el.getAttribute('data-trecv-idx'));
+      const field = el.getAttribute('data-trecv-field');
+      if (state.tradeWizard.received[idx]) {
+        state.tradeWizard.received[idx][field] = el.value;
+      }
+    }
+  });
+
+  // Change: somente controles estruturais (select / radio / checkbox) re-renderizam (P1-4!)
   document.addEventListener('change', (event) => {
     const el = event.target;
 
@@ -4139,7 +4918,7 @@
       return;
     }
 
-    if (el.hasAttribute('data-inv-filter')) {
+    if (el.hasAttribute('data-inv-filter') && el.tagName === 'SELECT') {
       const f = el.getAttribute('data-inv-filter');
       if (f === 'status') state.invStatus = el.value;
       if (f === 'category') state.invCategory = el.value;
@@ -4149,6 +4928,7 @@
       return;
     }
 
+    // Campos de texto/número/data NÃO chamam renderApp() em change (preserva clique imediato em Avançar!)
     if (el.hasAttribute('data-acq-field')) {
       const field = el.getAttribute('data-acq-field');
       state.acqWizard[field] = el.value;
@@ -4157,7 +4937,11 @@
       } else if (field === 'costMode' && el.value === 'conhecido' && state.acqWizard.allocationMode === 'pendente') {
         state.acqWizard.allocationMode = 'proporcional';
       }
-      renderApp();
+      if (el.tagName === 'SELECT' || el.type === 'radio' || el.type === 'checkbox') {
+        renderApp();
+      } else {
+        refreshLiveFormOutputs();
+      }
       return;
     }
 
@@ -4166,14 +4950,14 @@
       const field = el.getAttribute('data-comp-field');
       const comp = state.acqWizard.components[idx];
       if (!comp) return;
-      if (field === 'manualCents') {
-        comp.manualCents = parseReaisToCents(el.value) || 0;
-      } else if (field === 'weight') {
-        comp.weight = Number(el.value) || 1;
+      if (field === 'manualCents') comp.manualCents = parseReaisToCents(el.value) || 0;
+      else if (field === 'weight') comp.weight = Number(el.value) || 1;
+      else comp[field] = el.value;
+      if (el.tagName === 'SELECT') {
+        // Nenhuma reestruturação necessária, mas mantém estado atualizado sem perder foco
       } else {
-        comp[field] = el.value;
+        refreshLiveFormOutputs();
       }
-      renderApp();
       return;
     }
 
@@ -4185,14 +4969,19 @@
         if (it && it.announcedPriceCents) {
           state.saleWizard.grossReais = centsToInput(it.announcedPriceCents);
         }
+        renderApp();
+      } else if (el.tagName !== 'SELECT') {
+        refreshLiveFormOutputs();
       }
-      renderApp();
       return;
     }
 
     if (el.hasAttribute('data-trade-field')) {
-      state.tradeWizard[el.getAttribute('data-trade-field')] = el.value;
-      renderApp();
+      const field = el.getAttribute('data-trade-field');
+      state.tradeWizard[field] = el.value;
+      if (field === 'bootDirection' || field === 'bootStatus') {
+        renderApp();
+      }
       return;
     }
 
@@ -4207,6 +4996,11 @@
 
     if (el.hasAttribute('data-imp-mode')) {
       state.importMode = el.value;
+      const compat = getCompatibleImportFiles(state.importMode);
+      const alreadyHasCompat = compat.some((f) => state.importSelectedFiles.includes(f.id));
+      if (!alreadyHasCompat) {
+        state.importSelectedFiles.push(...compat.map((f) => f.id));
+      }
       renderApp();
       return;
     }
@@ -4218,12 +5012,13 @@
       } else {
         state.importSelectedFiles = state.importSelectedFiles.filter((id) => id !== fid);
       }
+      renderApp();
       return;
     }
 
     if (el.hasAttribute('data-imp-select-row')) {
       const row = state.importRows.find((r) => r.id === el.getAttribute('data-imp-select-row'));
-      if (row) {
+      if (row && isRowSelectableForImport(row)) {
         row.selected = el.checked;
         renderApp();
       }
@@ -4232,28 +5027,14 @@
 
     if (el.hasAttribute('data-pat-toggle')) {
       const p = state.patrimonySnapshots.find((s) => s.id === el.getAttribute('data-pat-toggle'));
-      if (p) {
+      if (p && !p.committedBatchId) {
         p.include = el.checked;
         renderApp();
       }
     }
   });
 
-  // Busca em tempo real no estoque
-  document.addEventListener('input', (event) => {
-    const el = event.target;
-    if (el.getAttribute('data-inv-filter') === 'search') {
-      state.invSearch = el.value;
-      renderApp();
-      const reopened = document.getElementById('inv-search');
-      if (reopened) {
-        reopened.focus();
-        reopened.setSelectionRange(reopened.value.length, reopened.value.length);
-      }
-    }
-  });
-
-  // Formulários (busca rápida, preço anunciado, edição de linha de importação, cancelamento de reserva)
+  // Formulários
   document.addEventListener('submit', (event) => {
     const form = event.target;
     event.preventDefault();
@@ -4263,6 +5044,7 @@
       state.invSearch = input ? input.value : '';
       state.invStatus = 'Todos';
       state.invCategory = 'Todas';
+      state.drilldownScope = null;
       navigate('estoque');
       return;
     }
@@ -4290,20 +5072,51 @@
       const id = form.getAttribute('data-imp-edit-id');
       const row = state.importRows.find((r) => r.id === id);
       if (row) {
+        // Preserva row.id, row.fileId, row.sourceRef e row.originalProduct!
         row.normalizedProduct = form.elements.product.value.trim() || row.originalProduct;
         const costRaw = form.elements.cost.value.trim();
         row.unitCostCents = costRaw === '' ? null : parseReaisToCents(costRaw);
         const qtyRaw = form.elements.qty.value.trim();
         row.quantity = qtyRaw === '' ? null : Math.max(1, parseInt(qtyRaw, 10));
         row.classification = form.elements.classification.value;
-        if (row.unitCostCents !== null && row.quantity !== null) {
+        row.zeroCostConfirmed = Boolean(form.elements.confirmZeroCost && form.elements.confirmZeroCost.checked);
+
+        if (row.isSimilarConflict && form.elements.conflictAction) {
+          row.conflictAction = form.elements.conflictAction.value;
+        }
+
+        // Recalcula estado sem nunca apagar conflito pendente nem confirmar zero silenciosamente!
+        if (row.isSimilarConflict && row.conflictAction === 'pendente') {
+          row.issueType = 'conflict_similar';
+          row.issueLabel = 'Conflito · Decisão obrigatória';
+          row.selected = false;
+        } else if (row.isSimilarConflict && row.conflictAction === 'ignorar') {
+          row.issueType = 'conflict_similar';
+          row.issueLabel = 'Conflito ignorado';
+          row.classification = 'Ignorado (conflito)';
+          row.selected = false;
+        } else if (row.unitCostCents === 0 && !row.zeroCostConfirmed) {
+          row.issueType = 'zero_cost';
+          row.issueLabel = 'Custo R$ 0,00 (confirmar zero)';
+          row.selected = false;
+        } else if (row.unitCostCents === null || row.quantity === null) {
+          row.issueType = 'missing_fields';
+          row.issueLabel = 'Ausência (campos vazios)';
+          row.selected = false;
+        } else {
           row.issueType = 'ok';
-          row.issueLabel = 'Corrigida na prévia';
+          row.issueLabel =
+            row.isSimilarConflict && row.conflictAction === 'distinta'
+              ? 'Corrigida · Ocorrência distinta'
+              : row.isSimilarConflict && row.conflictAction === 'vincular'
+                ? 'Corrigida · Vinculada existente'
+                : 'Corrigida na prévia';
           row.selected = row.classification !== 'Ignorado';
         }
-        closeModal();
+
+        closeModal(true);
         renderApp();
-        showToast(`Linha ${row.id} atualizada na área de preparação.`);
+        showToast(`Linha ${row.id} atualizada preservando identidade e regras de validação.`);
       }
       return;
     }
@@ -4326,23 +5139,53 @@
           });
         }
         state.reservations = state.reservations.filter((r) => r.id !== id);
-        closeModal();
+        closeModal(true);
         renderApp();
         showToast(`Reserva ${res.id} cancelada (${action === 'devolver' ? 'saída de caixa registrada' : 'retenção fundamentada'}). Item liberado.`);
       }
     }
   });
 
-  // Teclado: Escape fecha modal
+  // Teclado global: Escape e ciclo Tab / Shift+Tab presos no modal aberto (P1-5)
   document.addEventListener('keydown', (event) => {
+    const backdrop = document.getElementById('modal-backdrop');
+    const modalOpen = backdrop && !backdrop.hidden;
+    if (!modalOpen) return;
+
     if (event.key === 'Escape') {
-      closeModal();
+      event.preventDefault();
+      closeModal(true);
+      return;
+    }
+
+    if (event.key === 'Tab') {
+      const dialog = document.getElementById('modal-dialog');
+      const focusables = getModalFocusableElements();
+      if (focusables.length === 0) {
+        event.preventDefault();
+        if (dialog) dialog.focus();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const current = document.activeElement;
+
+      if (event.shiftKey) {
+        if (current === first || !dialog.contains(current)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else {
+        if (current === last || !dialog.contains(current)) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
     }
   });
 
   window.addEventListener('hashchange', () => syncRouteFromHash(false));
 
-  // Inicialização
   initTheme();
   syncRouteFromHash(true);
 })();

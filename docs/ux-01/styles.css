@@ -1289,7 +1289,7 @@ input[type="radio"] {
 }
 
 .hm-toast {
-  pointer-events: auto;
+  pointer-events: none;
   padding: 0.75rem 0.95rem;
   border-radius: var(--hm-radius-md);
   border: 1px solid var(--hm-action-soft-border);
