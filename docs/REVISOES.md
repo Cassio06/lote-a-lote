@@ -147,6 +147,15 @@ A validação física no notebook e no Galaxy S25 Ultra e a integração à `mai
 
 O [CI original desse SHA](https://github.com/Cassio06/hardware-manager/actions/runs/48765433891) passou. A instância de revisão local foi encerrada. Publique a correção da suíte na mesma branch com evidência de execuções repetidas e CI do novo SHA.
 
+### Aceite técnico da EST-03
+
+**Parecer. Aprovada tecnicamente na branch de trabalho.** SHA `0fe667564fd27706453fbfbdeff7f9861d84862a`, confirmado em `origin/feat/est-03`. O diff após o parecer anterior altera apenas a suíte de integração.
+
+- A prova de concorrência exige um único evento e lançamento de custo, conflito de versão na tentativa perdedora e soma exata com o valor da tentativa confirmada. A expectativa usa o resultado da corrida.
+- No Supabase efêmero de revisão, passaram 5/5 testes da suíte técnica e 31/31 na integração completa. O [CI do SHA revisado](https://github.com/Cassio06/hardware-manager/actions/runs/48766555208) passou na primeira tentativa, incluindo 71 testes unitários e de componentes. `git diff --check` passou e o ambiente efêmero foi encerrado.
+
+Validação física no notebook e no Galaxy S25 Ultra e integração à `main` permanecem pendentes. FIN-01 depende dos complementos de D-05 aplicáveis à compra e às despesas.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |

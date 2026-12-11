@@ -2,6 +2,10 @@
 
 ## Em planejamento
 
+### Inspeção, avarias e manutenção · 11/12/2026
+
+- EST-03 recebeu aceite técnico na branch de trabalho. Inspeções, avarias, testes e reparos ficam no histórico da peça. Gastos diretos pré-venda entram uma única vez no custo total. A revisão confirmou validação de dados, precisão monetária e concorrência.
+
 ### Consulta de estoque e histórico de preços · 11/12/2026
 
 - EST-02 recebeu aceite técnico na branch de trabalho. A entrega inclui busca, filtros, totais de estoque físico e disponível, detalhe com origem navegável e alteração auditável de preço anunciado. A revisão confirmou a proteção contra sobrescrita concorrente e a distinção entre datas válidas e idade indisponível.
