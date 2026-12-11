@@ -175,6 +175,14 @@ Validação física no notebook e no Galaxy S25 Ultra e integração à `main` p
 
 Validação de Cássio no Galaxy S25 Ultra, PC e notebook e integração à `main` seguem pendentes. A próxima entrega dependente no backlog é NEG-01 e precisa especificar o tratamento de sinal em expiração.
 
+## Aceite técnico da NEG-01 · 11/12/2026
+
+**Aprovada tecnicamente na branch de trabalho** em `31a8b3df2cc448da567c342dbe747aa1ce9249b5`, com CI `48837978475` verde. A integração preserva os commits dos dois leads. O Codex retomou os testes em contingência sobre o checkpoint `e60ee17`; Claude Sonnet 5.5 High revisou esse diff sem bloqueios.
+
+Lint, tipos, build, 152 testes locais, sete testes de integração da NEG-01 e os fluxos de Reservas e Financeiro no App com Supabase e Chromium isolados passaram. A validação cobriu sinal, previsões, devolução, vencimento, retenção, seleção direto do estoque e recuperação após recarga. As integrações verificam os totais de estoque e o efeito líquido das devoluções.
+
+Observações de baixo impacto no script de navegador: os textos 27 e 28 podem corresponder a valores fora dos contadores, e a lista de movimentos após devolução verifica a quantidade sem comparar cada valor e direção. Reforçar essas asserções ao ampliar a suíte com NEG-02. Aceite físico e integração estável continuam pendentes.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |

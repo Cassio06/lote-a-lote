@@ -1,6 +1,6 @@
 # Estado atual do Hardware Manager
 
-Atualizado em 11/12/2026. A próxima entrega em trabalho é NEG-01, reservas e sinais, sobre a FIN-01 aprovada. Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` ainda está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
+Atualizado em 11/12/2026. A frente de trabalho é NEG-02, primeira venda completa, sobre a NEG-01 aprovada. Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
 
 | Entrega | Estado e referência |
 | --- | --- |
@@ -8,8 +8,22 @@ Atualizado em 11/12/2026. A próxima entrega em trabalho é NEG-01, reservas e s
 | UX-01 | Protótipo das jornadas aprovado tecnicamente em `79e8ed5`. Validação física continua pendente. |
 | EST-01 a EST-03 | Aquisições e alocação (`263371e`), consulta e preços (`7df583b`), inspeção, avarias e custo direto (`0fe6675`) aprovados tecnicamente. Parecer EST-03 publicado em `1641728`. |
 | FIN-01 | Aprovada tecnicamente em `origin/feat/fin-01` (`5bb28f5`), CI `48823240266`. Os dois achados do parecer foram corrigidos e reexecutados no App com Supabase real. Aceite físico pendente. |
-| NEG-01 | Especificação e contrato prontos. Antigravity publica o checkpoint dos tipos em `feat/neg-01`; Claude em Sonnet 5.5 High parte desse SHA para `feat/neg-01-frontend` após a revisão do contrato. [Prompts dos leads](tarefas/NEG-01-PROMPTS.md). |
+| NEG-01 | Aprovada tecnicamente em `origin/feat/neg-01` (`31a8b3d`), com CI `48837978475` verde e revisão independente do diff de contingência. Aceite físico pendente. |
+| NEG-02 | Antigravity retoma o papel de backend e integração. Primeiro checkpoint define os tipos da venda, a conversão de reserva e o recebimento. Após revisão do contrato, Claude implementa a interface. [Escopo](tarefas/NEG-02.md). |
 | MIG-01 | Implementação parcial local em `feat/mig-01`, em `C:/Users/cassi/orca/workspaces/hardware-manager/mig-01`. Base inicial `577442a`. Preservar o avanço e retomar após preparar o contrato do parser e confirmar a ordem de integração. |
+
+## Quadro de trabalho
+
+Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO_ENTREGAS.md). O objetivo do ciclo atual é chegar à primeira venda completa.
+
+| Coluna | Cartão | Responsável e próxima ação |
+| --- | --- | --- |
+| Fila | NEG-03 · Trocas | Segue venda e as decisões relacionadas às trocas com múltiplas unidades. |
+| Fila · pausada | MIG-01 · Preparação de planilhas | A implementação parcial está preservada. Antigravity e Claude retomam após coordenação de dependências e disponibilidade. |
+| Em execução | NEG-02 · Venda e conversão de reserva | Antigravity prepara o contrato para a implementação paralela com Claude. |
+| Aceite de Cássio | NEG-01 · Reservas, sinais e devoluções | Aceite técnico em `31a8b3d`. Validação física e integração estável pendentes. |
+| Aceite de Cássio | FIN-01 · Financeiro de compras | Tecnicamente aprovada em `5bb28f5`. Validação física pendente no PC, notebook e Galaxy S25 Ultra. |
+| Concluído | F0-01 · Repositório privado e documentação inicial | Concluído na `main`, SHA `273344c`. |
 
 ## Pendências e responsáveis
 

@@ -2,6 +2,10 @@
 
 ## Em planejamento
 
+### Reservas e sinais · 11/12/2026
+
+- NEG-01 recebeu aceite técnico em `31a8b3d`. Reservas retiram unidades do estoque disponível, sinais e devoluções aparecem no caixa, e a liberação exige tratar sinal pendente. A validação do App com Supabase confirmou a recuperação após perda da resposta.
+
 ### Contas a pagar e caixa efetivo · 11/12/2026
 
 - FIN-01 recebeu aceite técnico em `5bb28f5`. Compras distinguem frete incluído, adicional e ausente. Obrigações, despesas e pagamentos parciais geram movimentos só na data efetiva. A confirmação protege contra reenvio e a busca paginada permite liquidar custos diretos antigos. A validação independente incluiu o App conectado ao Supabase efêmero.

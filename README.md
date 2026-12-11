@@ -25,6 +25,7 @@ Garantias básicas e fotos privadas têm prioridade pendente de validação. A e
 | [Modelagem do banco (FND-03)](docs/MODELAGEM_BANCO.md) | Schema fundacional, integridade composta, RLS, idempotência, precisão monetária/legado e decisões em aberto |
 | [Decisões](docs/DECISOES.md) | Propostas para aprovação, responsáveis e momento da decisão |
 | [Backlog](docs/BACKLOG.md) | Tarefas, dependências, aceites e evidências esperadas |
+| [Quadro de trabalho](docs/ESTADO_ATUAL.md#quadro-de-trabalho) · [Gestão das entregas](docs/GESTAO_ENTREGAS.md) | Estado das frentes, fluxo Kanban e marcos de produto |
 | [Revisões](docs/REVISOES.md) | Pareceres, verificações e checkpoints |
 | [Guia de operação](docs/GUIA_OPERACAO.md) | Preparação da migração, conciliação, uso e recuperação |
 | [Contribuição](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) | Fluxo de trabalho, revisão e histórico por marco |

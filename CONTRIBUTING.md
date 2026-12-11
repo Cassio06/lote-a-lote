@@ -6,6 +6,8 @@ Se a cota bloquear o Antigravity, Codex assume temporariamente o escopo já apro
 
 ## Ciclo de uma tarefa
 
+Use o [quadro de trabalho](docs/ESTADO_ATUAL.md#quadro-de-trabalho) para status, responsável e bloqueios. O [fluxo de entregas](docs/GESTAO_ENTREGAS.md) define as condições de avanço e os marcos de produto.
+
 1. O Codex identifica tarefa, requisitos, decisões aprovadas, base Git, escopo, cenário de teste e critérios de aceitação. Registra o prompt de implementação após a aprovação pertinente.
 2. Cada lead trabalha na sua branch ou worktree a partir da base combinada. Dividir arquivos e fixar o contrato antes de editar em paralelo. Entregar SHA ou PR com testes, resultados, limitações e evidências de interface quando aplicável. Antigravity integra e testa os incrementos numa branch de trabalho.
 3. O Codex compara base e alvo, revisa código, dados, segurança, comportamento, acessibilidade e testes conforme o escopo. Reexecuta as verificações pertinentes em ambiente de desenvolvimento/testes e registra comando, resultado e lacunas.
