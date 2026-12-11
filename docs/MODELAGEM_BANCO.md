@@ -1,6 +1,7 @@
 # Modelagem fundacional do banco e contratos (FND-03)
 
-**Status:** proposta implementada na fundação (`feat/fnd-03`) para revisão técnica.  
+**Status:** proposta implementada na fundação (`feat/fnd-03`) para revisão técnica.
+
 **Referências:** [DOCUMENTO_MESTRE.md](../DOCUMENTO_MESTRE.md) (v0.3.1), [ARQUITETURA.md](ARQUITETURA.md), [DECISOES.md](DECISOES.md) e [FND-02](../supabase/migrations/20261211000100_fnd02_companies_and_memberships.sql).
 
 Este documento define o modelo relacional fundacional do Hardware Manager, as migrations aditivas da FND-03, a fronteira de autorização e integridade no PostgreSQL 17, o contrato interno de comandos idempotentes, as regras de precisão monetária e temporal (incluindo o contrato de histórico legado) e o mapeamento das decisões financeiras que permanecem abertas para aprovação de Cássio.
