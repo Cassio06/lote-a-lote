@@ -2,6 +2,10 @@
 
 ## Em planejamento
 
+### Vendas e recebíveis · 11/12/2026
+
+- NEG-02 recebeu aceite técnico na branch `feat/neg-02`, SHA `bd43660`. Inclui venda direta e por kit, conversão de reserva, recebimentos e encargos. A validação em Supabase real confirmou datas efetivas, saldo de parcelas e recuperação após perda de resposta sem caixa duplicado.
+
 ### Reservas e sinais · 11/12/2026
 
 - NEG-01 recebeu aceite técnico em `31a8b3d`. Reservas retiram unidades do estoque disponível, sinais e devoluções aparecem no caixa, e a liberação exige tratar sinal pendente. A validação do App com Supabase confirmou a recuperação após perda da resposta.

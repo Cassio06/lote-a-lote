@@ -193,6 +193,16 @@ Observações de baixo impacto no script de navegador: os textos 27 e 28 podem c
 O Codex verificou os SHAs remotos, rodou `git diff --check` e reexecutou 72 testes focados de App, domínio, serviço e componentes. Antigravity reportou 52 testes de integração e E2E real em Chromium. O CI remoto [48847800243](https://github.com/Cassio06/hardware-manager/actions/runs/48847800243) ainda executava a etapa Supabase na última checagem da revisão. Reavaliar o novo SHA com regressões reais, E2E e foco/teclado. O aceite físico por Cássio continua pendente.
 
 
+## Reavaliação da NEG-02 · 11/12/2026
+
+**Aprovada tecnicamente com observação** em `origin/feat/neg-02`, SHA `bd436606b648acb2ba25c33dc79ab6526779834e`. O Codex reexecutou 74 testes focados, verificou o diff e o [CI 48851340301](https://github.com/Cassio06/hardware-manager/actions/runs/48851340301) no SHA publicado. O CI passou em lint, tipos, 213 testes locais, build, RLS/grants, 54 integrações em Supabase real e E2E FIN-01, NEG-01 e NEG-02 no Chromium.
+
+A migration 001500 bloqueia datas futuras no fuso da empresa e saída anterior à entrada conhecida, mantém os vencimentos como previsões e limita o saldo das parcelas ao recebível da venda. O upgrade preserva os recibos sem vínculo. O cenário pós-F5 confirmou no PostgreSQL uma venda, uma linha, uma saída e uma entrada de caixa.
+
+**P2 · Validação do limite monetário no formulário.** Em `src/components/sales/saleDraft.ts:331`, a soma de previsões usa `number`. Se valores individuais válidos somarem acima do limite inteiro seguro, a mensagem de excesso chama `parseMoneyCents` com um valor que lança erro antes de mostrar a validação. Somar em `bigint` e devolver erro de campo com o valor formatado pelo formatador de agregados. O banco continua rejeitando a soma acima do saldo.
+
+Validação física por Cássio e integração à `main` seguem pendentes. NEG-03 depende das decisões D-07 e D-22.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
