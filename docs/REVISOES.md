@@ -116,6 +116,17 @@ A recuperação na interface foi verificada após recarga na sessão da mesma ab
 
 **Retorno.** Corrigir os três achados em um incremento da mesma branch. Inclua regressões dos cenários reproduzidos e mantenha evidências de isolamento, paginação e preservação de preço, custo e histórico. EST-03 aguarda o aceite técnico da EST-02 e a decisão D-05 pertinente.
 
+### Aceite técnico da EST-02
+
+**Parecer. Aprovada tecnicamente na branch de trabalho.** Base `3472d8f164a30fb04f6534a9074a9595ab5c00af`. SHA revisado `7df583b22bf1257df07560e7cf419e3912715228`, confirmado em `origin/feat/est-02`.
+
+- Em Chromium a 320 px, duas limpezas consecutivas na consulta padrão mantiveram a lista visível, sem carregar desnecessariamente. A regressão de componentes cobriu limpeza após consulta filtrada e recuperação de erro.
+- Outra sessão alterou o preço de R$ 100 para R$ 130 enquanto a revisão de R$ 150 estava aberta. Recarregar manteve a confirmação bloqueada. Uma nova revisão mostrou R$ 130 como valor anterior. Após perda simulada da resposta confirmada, recarregar e reenviar preservou payload e chave e deixou um único evento para essa mudança.
+- No Supabase real, uma saída futura permaneceu com idade nula e apareceu no filtro de idade indisponível. A consulta de controle retornou dois itens físicos e um disponível. A migration aditiva preservou o contrato da consulta e as regras anteriores.
+- `npm test` passou com 64 testes, `npm run typecheck` passou e a integração local passou com 25 testes em Supabase efêmero. O [CI desse SHA](https://github.com/Cassio06/hardware-manager/actions/runs/48759170024) passou na primeira tentativa. `git diff --check` passou e a instância de revisão foi encerrada.
+
+A validação física no notebook e no Galaxy S25 Ultra e a integração à `main` seguem pendentes. EST-03 depende da definição dos custos diretos de inspeção e manutenção em D-05.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |

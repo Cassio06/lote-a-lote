@@ -2,6 +2,10 @@
 
 ## Em planejamento
 
+### Consulta de estoque e histórico de preços · 11/12/2026
+
+- EST-02 recebeu aceite técnico na branch de trabalho. A entrega inclui busca, filtros, totais de estoque físico e disponível, detalhe com origem navegável e alteração auditável de preço anunciado. A revisão confirmou a proteção contra sobrescrita concorrente e a distinção entre datas válidas e idade indisponível.
+
 ### Aquisições e alocação de custos · 11/12/2026
 
 - EST-01 recebeu aceite técnico na branch de trabalho. O cadastro de aquisições registra unidades físicas e sua origem, permite alocação manual ou proporcional em centavos ou registro pendente, e recupera confirmações de resultado incerto. A validação nos aparelhos físicos e a integração à `main` estão pendentes.
