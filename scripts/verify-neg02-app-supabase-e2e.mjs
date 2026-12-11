@@ -493,7 +493,7 @@ async function main() {
     await waitForText(cdp, 'Vender unidade')
     await clickButtonByText(cdp, 'Vender unidade')
     await waitForText(cdp, 'Nova venda')
-    await waitForText(cdp, unitRetida.sku)
+    await waitForText(cdp, `Valor de venda de ${unitRetida.sku}`)
 
     await setInputByLabel(cdp, `Valor de venda de ${unitRetida.sku}`, '900,00')
     await setInputByLabel(cdp, 'Taxa de venda', '30,00')

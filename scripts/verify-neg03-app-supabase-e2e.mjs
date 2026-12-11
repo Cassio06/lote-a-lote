@@ -584,7 +584,7 @@ async function main() {
     await waitForText(cdp, 'Trocar unidade')
     await clickButtonByText(cdp, 'Trocar unidade')
     await waitForText(cdp, 'Nova troca')
-    await waitForText(cdp, unitCa51.sku)
+    await waitForText(cdp, `Valor atribuído a ${unitCa51.sku} (R$)`)
 
     await setInputByLabel(cdp, `Valor atribuído a ${unitCa51.sku} (R$)`, '1.100,00')
     await setInputByLabel(cdp, 'SKU da unidade recebida 1', 'GPU-CA51-REC')
