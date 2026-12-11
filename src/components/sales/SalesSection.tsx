@@ -16,7 +16,11 @@ type View =
   | { readonly kind: 'conversion'; readonly reservationId: string | null }
   | { readonly kind: 'detail'; readonly saleId: string }
 
-export function SalesSection({ service, ...props }: SalesSectionProps) {
+type SalesSectionShellProps = SalesSectionProps & {
+  readonly onViewedSaleChange?: (saleId: string | null) => void
+}
+
+export function SalesSection({ service, ...props }: SalesSectionShellProps) {
   if (!service) {
     return (
       <p role="alert" className="hm-surface mx-auto max-w-5xl rounded-2xl p-6 text-sm">
@@ -70,10 +74,12 @@ function SalesWorkspace({
   onOpenInventoryItem,
   onOpenAcquisition,
   onOpenReservation,
+  onOpenExchange,
   onOpenFinance,
   onSessionExpired,
   onPendingMarkerChanged,
-}: SalesSectionProps & { readonly service: SalesService }) {
+  onViewedSaleChange,
+}: SalesSectionShellProps & { readonly service: SalesService }) {
   // O marcador pendente é lido já na primeira renderização, antes de qualquer ação possível.
   const controller = useMemo(
     () => getPendingSaleController(service, userId, companyId),
@@ -131,6 +137,10 @@ function SalesWorkspace({
   }, [])
 
   const viewedId = view.kind === 'detail' ? view.saleId : null
+
+  useEffect(() => {
+    onViewedSaleChange?.(viewedId)
+  }, [onViewedSaleChange, viewedId])
 
   function openSale(saleId: string) {
     controller.dismissResolution()
@@ -221,6 +231,7 @@ function SalesWorkspace({
           onOpenInventoryItem={onOpenInventoryItem}
           onOpenAcquisition={onOpenAcquisition}
           onOpenReservation={onOpenReservation}
+          onOpenExchange={onOpenExchange}
           onOpenFinance={onOpenFinance}
         />
       ) : view.kind === 'direct' ? (

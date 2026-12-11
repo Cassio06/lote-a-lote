@@ -197,6 +197,16 @@ export function ExchangeDetailView({
   const sharedKit = lineage.cashEvents.filter((event) => event.attributionScope === 'shared_kit_sale')
   const summary = lineage.summary
   const sales = groupBySale(detail.downstreamResales)
+  const downstreamReceivableRemainingCents = sales.reduce(
+    (acc, group) => acc + BigInt(group[0]!.saleReceivableRemainingCents),
+    0n,
+  )
+  const hasOpenDownstreamReceivable = downstreamReceivableRemainingCents > 0n
+  const chainPhysicalNote = summary.isChainClosed
+    ? hasOpenDownstreamReceivable
+      ? `Sem peças em estoque · ${formatBrlCents(downstreamReceivableRemainingCents)} a receber nas revendas`
+      : 'Sem peças em estoque (cadeia física encerrada)'
+    : 'Com peça(s) em estoque'
   const boot = detail.bootSettlement
   const nodesByDepth = [...lineage.nodes].sort(
     (a, b) => a.chainDepth - b.chainDepth || a.sku.localeCompare(b.sku),
@@ -469,7 +479,7 @@ export function ExchangeDetailView({
         note="Cada movimento aparece uma vez, na sua data efetiva. Nenhuma data é imputada pela entrega."
       >
         <dl className={FACTS_GRID}>
-          <Fact label="Saltos da cadeia" value={String(summary.hopCount)} note={summary.isChainClosed ? 'Cadeia fechada' : 'Cadeia aberta'} />
+          <Fact label="Saltos da cadeia" value={String(summary.hopCount)} note={chainPhysicalNote} />
           <Fact
             label="Capital da cadeia"
             value={formatBrlCents(summary.totalCapitalBasisCents, 'Indisponível')}
@@ -480,6 +490,13 @@ export function ExchangeDetailView({
             value={formatBrlCents(summary.totalCashCollectedCents)}
             note={`Volta ${formatBrlCents(summary.totalBootCashReceivedCents)} + vendas ${formatBrlCents(summary.totalSaleCashCollectedCents)}`}
           />
+          {hasOpenDownstreamReceivable ? (
+            <Fact
+              label="A receber nas revendas"
+              value={formatBrlCents(downstreamReceivableRemainingCents)}
+              note="Revenda a prazo: só entra no caixa na data efetiva do recebimento"
+            />
+          ) : null}
           <Fact
             label="Em estoque (custo carregado)"
             value={formatBrlCents(summary.currentInStockCarriedCostTotalCents)}

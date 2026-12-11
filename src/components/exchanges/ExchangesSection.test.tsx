@@ -1039,6 +1039,49 @@ describe('NEG-03 · detalhe, cadeia e caixa em datas reais', () => {
     expect(screen.queryByText('Kit de origem mista')).toBeNull()
   })
 
+  it('revenda a prazo sem peças em estoque explicita encerramento físico e exibe saldo a receber sem presumir caixa nem congelar D-22', async () => {
+    const base = exchangeDetail()
+    const service = createService()
+    service.getExchangeDetail.mockResolvedValue({
+      ok: true,
+      data: {
+        ...base,
+        exchange: {
+          ...base.exchange,
+          resaleStatus: 'fully_resold',
+          resoldUnitCount: 1,
+          inStockUnitCount: 0,
+        },
+        downstreamResales: [
+          {
+            ...base.downstreamResales[0]!,
+            saleCashReceiptCount: 0,
+            saleCashCollectedCents: cents(0),
+            saleReceivableRemainingCents: cents(95000),
+          },
+        ],
+        lineage: {
+          ...base.lineage,
+          cashEvents: [base.lineage.cashEvents[0]!],
+          summary: {
+            ...base.lineage.summary,
+            isChainClosed: true,
+            totalSaleCashCollectedCents: 0n,
+            totalCashCollectedCents: base.lineage.summary.totalBootCashReceivedCents,
+            currentInStockCarriedCostTotalCents: 0n,
+            hasSharedKitSaleCashEvents: false,
+          },
+        },
+      },
+    })
+    renderSection(service, { initialExchangeId: 'exch-1' })
+    const chain = await screen.findByRole('region', { name: 'Cadeia e caixa em datas reais' })
+    expect(chain).toHaveTextContent('Sem peças em estoque · R$ 950,00 a receber nas revendas')
+    expect(chain).toHaveTextContent('A receber nas revendas')
+    expect(chain).toHaveTextContent('Revenda a prazo: só entra no caixa na data efetiva do recebimento')
+    expect(screen.getByText(/ainda não foi aprovado/i)).toBeInTheDocument()
+  })
+
   it('erro de leitura do detalhe oferece nova tentativa e o botão de voltar continua disponível', async () => {
     const user = userEvent.setup()
     const service = createService()

@@ -737,6 +737,7 @@ export interface SalesSectionProps {
   readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
   readonly onOpenReservation?: (reservationId: string) => void
+  readonly onOpenExchange?: (exchangeId: string) => void
   readonly onOpenFinance?: () => void
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void

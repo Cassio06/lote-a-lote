@@ -4,6 +4,7 @@ export type NavSectionId =
   | 'aquisicoes'
   | 'reservas'
   | 'vendas'
+  | 'trocas'
   | 'financeiro'
   | 'aparencia'
 
@@ -40,6 +41,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
     description: 'Vendas diretas, kits, conversão de reservas, recebíveis e encargos',
   },
   {
+    id: 'trocas',
+    label: 'Trocas',
+    description: 'Trocas rastreáveis, volta recebida, custo carregado e linhagem',
+  },
+  {
     id: 'financeiro',
     label: 'Financeiro',
     description: 'Obrigações a pagar, pagamentos, despesas gerais e caixa',
@@ -53,8 +59,9 @@ export const NAV_ITEMS: readonly NavItem[] = [
 
 /**
  * Seis destinos operacionais na barra inferior mobile (320/390 px, alvos >= 48 px em uma linha).
- * Aparência permanece acessível pelo atalho da tela Início e na navegação lateral em desktop.
+ * Trocas e Aparência permanecem acessíveis pela navegação lateral em desktop e pelos atalhos
+ * diretos no Início, Estoque, Vendas e Financeiro sem comprimir alvos de toque em 320 px.
  */
 export const MOBILE_NAV_ITEMS: readonly NavItem[] = NAV_ITEMS.filter(
-  (item) => item.id !== 'aparencia',
+  (item) => item.id !== 'aparencia' && item.id !== 'trocas',
 )

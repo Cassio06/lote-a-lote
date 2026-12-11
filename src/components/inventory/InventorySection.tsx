@@ -70,6 +70,9 @@ interface InventorySectionProps {
   readonly onOpenReservations?: () => void
   readonly onSellItem?: (itemId: string) => void
   readonly onOpenSales?: () => void
+  readonly onExchangeItem?: (itemId: string) => void
+  readonly onOpenExchange?: (exchangeId: string) => void
+  readonly onOpenExchanges?: () => void
   readonly detailBackLabel?: string
   readonly onDetailBackOverride?: () => void
   readonly autoReconciling?: boolean
@@ -130,6 +133,9 @@ export function InventorySection({
   onOpenReservations,
   onSellItem,
   onOpenSales,
+  onExchangeItem,
+  onOpenExchange,
+  onOpenExchanges,
   detailBackLabel,
   onDetailBackOverride,
   autoReconciling = false,
@@ -557,6 +563,9 @@ export function InventorySection({
         onOpenReservations={onOpenReservations}
         onSellItem={onSellItem}
         onOpenSales={onOpenSales}
+        onExchangeItem={onExchangeItem}
+        onOpenExchange={onOpenExchange}
+        onOpenExchanges={onOpenExchanges}
         onItemUpdated={() => setReloadToken((prev) => prev + 1)}
         onSessionExpired={onSessionExpired}
         onPendingMarkerChanged={syncPendingMarker}

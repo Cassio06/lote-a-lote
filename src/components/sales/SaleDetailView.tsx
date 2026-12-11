@@ -35,6 +35,7 @@ interface SaleDetailViewProps {
   readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
   readonly onOpenReservation?: (reservationId: string) => void
+  readonly onOpenExchange?: (exchangeId: string) => void
   readonly onOpenFinance?: () => void
 }
 
@@ -62,6 +63,7 @@ export function SaleDetailView({
   onOpenInventoryItem,
   onOpenAcquisition,
   onOpenReservation,
+  onOpenExchange,
   onOpenFinance,
 }: SaleDetailViewProps) {
   const [reloadToken, setReloadToken] = useState(0)
@@ -295,6 +297,7 @@ export function SaleDetailView({
                   line={line}
                   onOpenInventoryItem={onOpenInventoryItem}
                   onOpenAcquisition={onOpenAcquisition}
+                  onOpenExchange={onOpenExchange}
                 />
               ))}
             </ul>
@@ -549,10 +552,12 @@ function SaleLine({
   line,
   onOpenInventoryItem,
   onOpenAcquisition,
+  onOpenExchange,
 }: {
   readonly line: SaleLineItem
   readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
+  readonly onOpenExchange?: (exchangeId: string) => void
 }) {
   return (
     <li className={ITEM}>
@@ -621,6 +626,16 @@ function SaleLine({
             className={SECONDARY_BUTTON}
           >
             Ver compra
+          </button>
+        ) : null}
+        {line.originExchangeId && onOpenExchange ? (
+          <button
+            type="button"
+            onClick={() => onOpenExchange(line.originExchangeId!)}
+            aria-label={`Ver troca de origem de ${line.sku}`}
+            className={SECONDARY_BUTTON}
+          >
+            Ver troca de origem
           </button>
         ) : null}
       </div>

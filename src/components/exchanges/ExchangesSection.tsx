@@ -14,7 +14,11 @@ type View =
   | { readonly kind: 'create'; readonly itemIds: readonly string[] }
   | { readonly kind: 'detail'; readonly exchangeId: string }
 
-export function ExchangesSection({ service, ...props }: ExchangesSectionProps) {
+type ExchangesSectionShellProps = ExchangesSectionProps & {
+  readonly onViewedExchangeChange?: (exchangeId: string | null) => void
+}
+
+export function ExchangesSection({ service, ...props }: ExchangesSectionShellProps) {
   if (!service) {
     return (
       <p role="alert" className="hm-surface mx-auto max-w-5xl rounded-2xl p-6 text-sm">
@@ -62,7 +66,8 @@ function ExchangesWorkspace({
   onOpenFinance,
   onSessionExpired,
   onPendingMarkerChanged,
-}: ExchangesSectionProps & { readonly service: ExchangesService }) {
+  onViewedExchangeChange,
+}: ExchangesSectionShellProps & { readonly service: ExchangesService }) {
   // O marcador pendente é lido já na primeira renderização, antes de qualquer ação possível.
   const controller = useMemo(
     () => getPendingExchangeController(service, userId, companyId),
@@ -116,6 +121,10 @@ function ExchangesWorkspace({
   }, [])
 
   const viewedId = view.kind === 'detail' ? view.exchangeId : null
+
+  useEffect(() => {
+    onViewedExchangeChange?.(viewedId)
+  }, [onViewedExchangeChange, viewedId])
 
   function openExchange(exchangeId: string) {
     controller.dismissResolution()

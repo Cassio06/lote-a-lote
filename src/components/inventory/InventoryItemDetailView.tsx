@@ -71,6 +71,7 @@ import {
   LayersIcon,
   RefreshIcon,
   ShoppingBagIcon,
+  SwapIcon,
   TagIcon,
   WrenchIcon,
 } from '../Icons'
@@ -90,6 +91,9 @@ interface InventoryItemDetailViewProps {
   readonly onOpenReservations?: () => void
   readonly onSellItem?: (itemId: string) => void
   readonly onOpenSales?: () => void
+  readonly onExchangeItem?: (itemId: string) => void
+  readonly onOpenExchange?: (exchangeId: string) => void
+  readonly onOpenExchanges?: () => void
   readonly onItemUpdated?: () => void
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void
@@ -125,6 +129,9 @@ export function InventoryItemDetailView({
   onOpenReservations,
   onSellItem,
   onOpenSales,
+  onExchangeItem,
+  onOpenExchange,
+  onOpenExchanges,
   onItemUpdated,
   onSessionExpired,
   onPendingMarkerChanged,
@@ -801,6 +808,42 @@ export function InventoryItemDetailView({
                         >
                           <BookmarkIcon className="h-4 w-4 shrink-0" />
                           <span>Reservar unidade</span>
+                        </button>
+                      ) : null}
+
+                      {item.operational_status === 'available' &&
+                      item.allocated_cost_cents !== null &&
+                      onExchangeItem ? (
+                        <button
+                          type="button"
+                          disabled={hasExternalPendingLock}
+                          onClick={() => onExchangeItem(item.id)}
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                        >
+                          <SwapIcon className="h-4 w-4 shrink-0" />
+                          <span>Trocar unidade</span>
+                        </button>
+                      ) : null}
+
+                      {item.origin_exchange_id && onOpenExchange ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenExchange(item.origin_exchange_id!)}
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <SwapIcon className="h-4 w-4 shrink-0" />
+                          <span>Ver troca de origem</span>
+                        </button>
+                      ) : null}
+
+                      {item.operational_status === 'traded' && onOpenExchanges ? (
+                        <button
+                          type="button"
+                          onClick={onOpenExchanges}
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <SwapIcon className="h-4 w-4 shrink-0" />
+                          <span>Ver trocas</span>
                         </button>
                       ) : null}
 

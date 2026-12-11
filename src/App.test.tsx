@@ -13,6 +13,7 @@ import {
   loadPendingFinanceCommandMarker,
   savePendingFinanceCommandMarker,
 } from './finance/pendingFinanceCommandStorage'
+import type { FinanceService } from './finance/types'
 import {
   clearAllPendingReservationCommandMarkers,
   loadPendingReservationCommandMarker,
@@ -33,7 +34,18 @@ import {
   resetAllPendingSaleControllers,
 } from './components/sales/pendingSaleController'
 import { createService as createMockSalesService } from './components/sales/saleTestService'
-import { saleDetail, saleSummary } from './components/sales/saleTestFixtures'
+import { saleDetail, saleSummary, salesPage } from './components/sales/saleTestFixtures'
+import {
+  clearAllPendingExchangeCommandMarkers,
+  loadPendingExchangeCommandMarker,
+  savePendingExchangeCommandMarker,
+} from './exchanges/pendingExchangeCommandStorage'
+import {
+  getPendingExchangeController,
+  resetAllPendingExchangeControllers,
+} from './components/exchanges/pendingExchangeController'
+import { createService as createMockExchangesService } from './components/exchanges/exchangeTestService'
+import { exchangeDetail, exchangeSummary, exchangesPage } from './components/exchanges/exchangeTestFixtures'
 import { parseMoneyCents } from './domain/contracts'
 import {
   clearAllPendingPriceChangeMarkers,
@@ -1573,12 +1585,13 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
       />,
     )
 
-    // Navegação inferior tem os 6 destinos operacionais (incluindo Vendas) e lateral tem 7 (incluindo Aparência)
+    // Navegação inferior tem os 6 destinos operacionais e lateral tem 8 (incluindo Trocas e Aparência)
     const bottomNav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
     expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
     expect(within(bottomNav).getByRole('button', { name: 'Vendas' })).toBeInTheDocument()
     const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
-    expect(within(mainNav).getAllByRole('button')).toHaveLength(7)
+    expect(within(mainNav).getAllByRole('button')).toHaveLength(8)
+    expect(within(mainNav).getByRole('button', { name: 'Trocas' })).toBeInTheDocument()
 
     // 1. Estoque -> detalhe da unidade disponível -> Vender unidade -> consulta pontual por ID
     await user.click(screen.getByRole('button', { name: 'Consultar estoque' }))
@@ -1615,5 +1628,369 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(await screen.findByRole('button', { name: /Entrar/i })).toBeInTheDocument()
     expect(loadPendingSaleCommandMarker('u-1', 'comp-1')).toBeNull()
     expect(saleController.getSnapshot().marker).toBeNull()
+  })
+
+  it('NEG-03 · integra Trocas no shell (Estoque -> Trocar unidade por ID, Financeiro -> Ver troca -> voltar) e limpa marcadores/controllers ao sair', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+    clearAllPendingExchangeCommandMarkers()
+    resetAllPendingExchangeControllers()
+
+    const fakeAuth = createFakeAuthService({
+      initialUser: { id: 'u-ex-1', email: 'dono-troca@exemplo.invalid' },
+      companyAccess: {
+        status: 'authorized',
+        company: {
+          companyId: 'comp-ex-1',
+          companyName: 'Empresa Troca Shell',
+          timezone: 'America/Sao_Paulo',
+          role: 'owner',
+        },
+      },
+    })
+
+    const mockExchanges = createMockExchangesService()
+    mockExchanges.getExchangeDetail.mockResolvedValue({
+      ok: true,
+      data: exchangeDetail({
+        exchange: {
+          ...exchangeDetail().exchange,
+          id: 'exch-nav-1',
+          counterpartyName: 'Parceiro Troca Nav',
+        },
+      }),
+    })
+
+    const navItem = {
+      id: 'item-ex-nav-1',
+      company_id: 'comp-ex-1',
+      origin_acquisition_id: 'acq-ex-1',
+      sku: 'SKU-EX-NAV-1',
+      category: 'GPU',
+      title: 'RTX 4060 Troca Nav',
+      brand: 'NVIDIA',
+      model: '4060',
+      serial_number: null,
+      condition: 'used' as const,
+      operational_status: 'available' as const,
+      entry_date: '2026-12-01',
+      currency_code: 'BRL' as const,
+      allocated_cost_cents: parseMoneyCents(100000),
+      listed_price_cents: parseMoneyCents(130000),
+      notes: null,
+      recorded_by_source: 'user' as const,
+      created_by: 'u-ex-1',
+      recorded_at: '2026-12-01T10:00:00Z',
+      updated_at: '2026-12-01T10:00:00Z',
+      version: 2,
+    }
+    const navRow = {
+      item: navItem,
+      origin: null,
+      costState: 'declared' as const,
+      directCostCents: parseMoneyCents(0),
+      directCostEntryCount: 0,
+      totalCostCents: parseMoneyCents(100000),
+      isPhysical: true,
+      isAvailable: true,
+      ageState: 'known' as const,
+      ageDays: 10,
+    }
+
+    const fakeInventory: InventoryService = {
+      queryInventory: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          items: [navRow],
+          filtered: { total: 1, physical: 1, available: 1, costMissing: 0, priceMissing: 0, ageUnavailable: 0 },
+          company: { total: 1, physical: 1, available: 1, costMissing: 0, priceMissing: 0, ageUnavailable: 0 },
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+          limit: 25,
+          offset: 0,
+          page: 0,
+          pageCount: 1,
+        },
+      })),
+      listOriginOptions: vi.fn(async () => ({ ok: true as const, data: [] })),
+      getItemDetail: vi.fn(async () => ({
+        ok: true as const,
+        data: { row: navRow, origin: null, events: [], costEntries: [], businessDate: '2026-12-11', timezone: 'America/Sao_Paulo' },
+      })),
+      changeListedPrice: vi.fn(),
+      checkPriceChange: vi.fn(),
+      abandonPriceChange: vi.fn(),
+    }
+
+    const fakeFinance: FinanceService = {
+      queryOverview: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          companyId: 'comp-ex-1',
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+          hasOpeningBalance: false,
+          cashCompany: { entryCount: 1, totalInflowsCents: 30000n, totalOutflowsCents: 0n, netRegisteredMovementsCents: 30000n },
+          cashFiltered: {
+            entryCount: 1,
+            totalInflowsCents: 30000n,
+            totalOutflowsCents: 0n,
+            netRegisteredMovementsCents: 30000n,
+            byOrigin: {
+              acquisition_supplier: 0n,
+              acquisition_freight: 0n,
+              direct_item_cost: 0n,
+              general_expense: 0n,
+              exchange_boot_receipt: 30000n,
+            },
+          },
+          obligationsSummary: {
+            totalCount: 0, openCount: 0, partiallyPaidCount: 0, paidCount: 0,
+            totalExpectedRemainingCents: 0n, overdueCount: 0, overdueRemainingCents: 0n, noDueDateOpenCount: 0,
+          },
+          obligationsFilteredTotal: 0,
+          obligations: [],
+          cashEntries: [
+            {
+              id: 'ce-boot-nav-1',
+              companyId: 'comp-ex-1',
+              entryDirection: 'inflow' as const,
+              entryOrigin: 'exchange_boot_receipt' as const,
+              settlementId: null,
+              obligationId: null,
+              originAcquisitionId: null,
+              originItemId: null,
+              originCostEntryId: null,
+              originExchangeId: 'exch-nav-1',
+              exchangeBootSettlementId: 'boot-set-1',
+              effectiveDate: '2026-12-10',
+              currencyCode: 'BRL' as const,
+              amountCents: parseMoneyCents(30000),
+              description: 'Volta recebida em troca: GPU-A -> GPU-B',
+              paymentMethod: 'pix' as const,
+              reconciliationStatus: 'unreconciled' as const,
+              actorUserId: 'u-ex-1',
+              actorSource: 'user' as const,
+              recordedAt: '2026-12-10T15:00:00Z',
+              counterpartyName: 'Parceiro Troca Nav',
+              obligationCompetenceDate: null,
+              obligationDueDate: null,
+              acquisitionTitle: null,
+              itemSku: null,
+              itemTitle: null,
+              exchangeCounterpartyName: 'Parceiro Troca Nav',
+            },
+          ],
+          unlinkedDirectCostsTotal: 0,
+          unlinkedDirectCosts: [],
+          acquisitionCoverage: null,
+        },
+      })),
+      getObligationDetail: vi.fn(),
+      createObligation: vi.fn(),
+      recordSettlement: vi.fn(),
+      checkCommandResult: vi.fn(),
+      abandonCommand: vi.fn(),
+    }
+
+    render(
+      <App
+        authServiceOverride={fakeAuth.service}
+        acquisitionsServiceOverride={null}
+        inventoryServiceOverride={fakeInventory}
+        financeServiceOverride={fakeFinance}
+        reservationsServiceOverride={null}
+        salesServiceOverride={null}
+        exchangesServiceOverride={mockExchanges}
+        configurationIssueOverride={null}
+      />,
+    )
+
+    // 1. Estoque -> detalhe da unidade disponível -> Trocar unidade -> initialDeliveredItemIds via getEligibleItemsByIds
+    await user.click(await screen.findByRole('button', { name: 'Consultar estoque' }))
+    const detailBtns = await screen.findAllByRole('button', { name: /Ver detalhe de RTX 4060 Troca Nav/i })
+    await user.click(detailBtns[0]!)
+    await user.click(await screen.findByRole('button', { name: 'Trocar unidade' }))
+    expect(await screen.findByRole('heading', { level: 1, name: /Nova troca/i })).toBeInTheDocument()
+    expect(mockExchanges.getEligibleItemsByIds).toHaveBeenCalledWith('comp-ex-1', ['item-ex-nav-1'])
+
+    // 2. Financeiro -> entrada de caixa de volta -> Ver troca -> Voltar ao financeiro
+    const bottomNav = screen.getByRole('navigation', { name: 'Navegação inferior' })
+    await user.click(within(bottomNav).getByRole('button', { name: 'Financeiro' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: /Ver troca/i }))
+    expect(await screen.findByRole('heading', { level: 1, name: /Troca de/i })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Voltar ao financeiro' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
+
+    // 3. Semeia marcador opaco de troca e controller em memória -> sair limpa ambos
+    savePendingExchangeCommandMarker('u-ex-1', 'comp-ex-1', {
+      commandType: 'confirm_exchange',
+      idempotencyKey: 'neg03-signout-marker',
+      startedAt: '2026-12-11T18:00:00Z',
+    })
+    const exchangeController = getPendingExchangeController(mockExchanges, 'u-ex-1', 'comp-ex-1')
+    exchangeController.sync()
+    expect(exchangeController.getSnapshot().marker?.idempotencyKey).toBe('neg03-signout-marker')
+
+    const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
+    await user.click(signOutButtons[0]!)
+    expect(await screen.findByRole('button', { name: /Entrar/i })).toBeInTheDocument()
+    expect(loadPendingExchangeCommandMarker('u-ex-1', 'comp-ex-1')).toBeNull()
+    expect(exchangeController.getSnapshot().marker).toBeNull()
+  })
+
+  it('NEG-03 · preserva retorno ao detalhe específico quando a navegação parte da lista (Troca → Venda → Troca e Venda → Troca → Venda)', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+    clearAllPendingExchangeCommandMarkers()
+    resetAllPendingExchangeControllers()
+    clearAllPendingSaleCommandMarkers()
+    resetAllPendingSaleControllers()
+
+    const fakeAuth = createFakeAuthService({
+      initialUser: { id: 'u-sym-1', email: 'simetrico@exemplo.invalid' },
+      companyAccess: {
+        status: 'authorized',
+        company: {
+          companyId: 'comp-sym-1',
+          companyName: 'Empresa Retorno Simétrico',
+          timezone: 'America/Sao_Paulo',
+          role: 'owner',
+        },
+      },
+    })
+
+    const exchSummary1 = exchangeSummary({
+      id: 'exch-list-1',
+      companyId: 'comp-sym-1',
+      exchangeDate: '2026-12-03',
+      counterpartyName: 'Parceiro Lista Alfa',
+    })
+    const exchSummary2 = exchangeSummary({
+      id: 'exch-list-2',
+      companyId: 'comp-sym-1',
+      exchangeDate: '2026-12-07',
+      counterpartyName: 'Parceiro Lista Beta',
+    })
+
+    const exchDetail2 = exchangeDetail({
+      exchange: exchSummary2,
+      downstreamResales: [
+        {
+          ...exchangeDetail().downstreamResales[0]!,
+          saleId: 'sale-list-2',
+        },
+      ],
+    })
+
+    const mockExchanges = createMockExchangesService()
+    mockExchanges.listExchanges.mockResolvedValue({
+      ok: true as const,
+      data: exchangesPage({
+        companyId: 'comp-sym-1',
+        filteredTotalCount: 2,
+        items: [exchSummary1, exchSummary2],
+      }),
+    })
+    mockExchanges.getExchangeDetail.mockImplementation(async (_companyId, exchangeId) => ({
+      ok: true as const,
+      data:
+        exchangeId === 'exch-list-2'
+          ? exchDetail2
+          : exchangeDetail({ exchange: exchSummary1, downstreamResales: [] }),
+    }))
+
+    const saleSummary1 = saleSummary({
+      id: 'sale-list-1',
+      companyId: 'comp-sym-1',
+      customerName: 'Comprador Lista Alfa',
+    })
+    const saleSummary2 = saleSummary({
+      id: 'sale-list-2',
+      companyId: 'comp-sym-1',
+      customerName: 'Comprador Revenda Beta',
+    })
+
+    const baseSaleDetail = saleDetail({
+      sale: saleSummary2,
+    })
+    const saleDetail2 = {
+      ...baseSaleDetail,
+      lines: baseSaleDetail.lines.map((line) => ({
+        ...line,
+        originExchangeId: 'exch-list-2',
+        costOrigin: 'exchange_carried_cost' as const,
+      })),
+    }
+
+    const mockSales = createMockSalesService()
+    mockSales.listSales.mockResolvedValue({
+      ok: true as const,
+      data: salesPage({
+        companyId: 'comp-sym-1',
+        filteredTotalCount: 2,
+        items: [saleSummary1, saleSummary2],
+      }),
+    })
+    mockSales.getSaleDetail.mockImplementation(async (_companyId, saleId) => ({
+      ok: true as const,
+      data: saleId === 'sale-list-2' ? saleDetail2 : saleDetail({ sale: saleSummary1 }),
+    }))
+
+    render(
+      <App
+        authServiceOverride={fakeAuth.service}
+        acquisitionsServiceOverride={null}
+        inventoryServiceOverride={null}
+        financeServiceOverride={null}
+        reservationsServiceOverride={null}
+        salesServiceOverride={mockSales}
+        exchangesServiceOverride={mockExchanges}
+        configurationIssueOverride={null}
+      />,
+    )
+
+    // Caminho 1: Troca aberta internamente pela lista -> Abrir venda -> Voltar à troca -> retorna à troca específica (exch-list-2)
+    const mainNav = await screen.findByRole('navigation', { name: 'Navegação principal' })
+    await user.click(within(mainNav).getByRole('button', { name: 'Trocas' }))
+    const openBetaExchangeBtn = await screen.findByRole('button', {
+      name: /Abrir troca: 07\/12\/2026/i,
+    })
+    await user.click(openBetaExchangeBtn)
+    expect(await screen.findByRole('heading', { level: 1, name: /Troca de 07\/12\/2026/i })).toBeInTheDocument()
+
+    await user.click(await screen.findByRole('button', { name: /Abrir venda/i }))
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Venda para Comprador Revenda Beta/i }),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Voltar à troca' }))
+    expect(await screen.findByRole('heading', { level: 1, name: /Troca de 07\/12\/2026/i })).toBeInTheDocument()
+    expect(screen.getByText(/Parceiro Lista Beta/i)).toBeInTheDocument()
+    // E a partir da troca restaurada, "Voltar às trocas" retorna à lista normalmente
+    await user.click(screen.getByRole('button', { name: 'Voltar às trocas' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Trocas' })).toBeInTheDocument()
+
+    // Caminho 2 (simétrico): Venda aberta internamente pela lista -> Ver troca de origem -> Voltar à venda -> retorna à venda específica (sale-list-2)
+    await user.click(within(mainNav).getByRole('button', { name: 'Vendas' }))
+    const openBetaSaleBtns = await screen.findAllByRole('button', {
+      name: /Comprador Revenda Beta/i,
+    })
+    await user.click(openBetaSaleBtns[0]!)
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Venda para Comprador Revenda Beta/i }),
+    ).toBeInTheDocument()
+
+    await user.click(await screen.findByRole('button', { name: /Ver troca de origem/i }))
+    expect(await screen.findByRole('heading', { level: 1, name: /Troca de 07\/12\/2026/i })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Voltar à venda' }))
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Venda para Comprador Revenda Beta/i }),
+    ).toBeInTheDocument()
+    // E a partir da venda restaurada, "Voltar às vendas" retorna à lista normalmente
+    await user.click(screen.getByRole('button', { name: 'Voltar às vendas' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Vendas e recebíveis' })).toBeInTheDocument()
   })
 })

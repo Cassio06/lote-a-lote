@@ -39,7 +39,7 @@ jobs:
           npm test
           npm run build
 
-      - name: Conferir bundle real (ReservationsSection e SalesSection incluídas e sem credenciais)
+      - name: Conferir bundle real (ReservationsSection, SalesSection e ExchangesSection incluídas e sem credenciais)
         run: |
           if grep -rnE "SUPABASE_SERVICE_ROLE_KEY|PROVISION_PASSWORD|sb_secret_[A-Za-z0-9_-]{8,}|c2VydmljZV9yb2xl" dist/; then
             echo "Erro: padrão de credencial ou chave privilegiada encontrado no bundle dist/."
@@ -53,7 +53,11 @@ jobs:
             echo "Erro: seção real de vendas (NEG-02) não encontrada no bundle dist/assets/."
             exit 1
           fi
-          echo "Bundle verificado: ReservationsSection e SalesSection reais presentes e nenhuma credencial encontrada."
+          if ! grep -rq "Cadeia e caixa em datas reais" dist/assets/; then
+            echo "Erro: seção real de trocas (NEG-03) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          echo "Bundle verificado: ReservationsSection, SalesSection e ExchangesSection reais presentes e nenhuma credencial encontrada."
 
       - name: Iniciar Supabase efêmero local (Postgres, Auth, PostgREST e Mailpit)
         shell: bash
@@ -231,7 +235,7 @@ jobs:
           LOCAL_SMTP_URL="$SMTP_UI_URL" \
           npm run test:integration
 
-      - name: Verificar App real + Supabase efêmero no Chromium headless (FIN-01, NEG-01 e NEG-02 em 320/390/1280px)
+      - name: Verificar App real + Supabase efêmero no Chromium headless (FIN-01, NEG-01, NEG-02 e NEG-03 em 320/390/1280px)
         shell: bash
         run: |
           set -euo pipefail
@@ -283,6 +287,13 @@ jobs:
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
           node scripts/verify-neg02-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-neg03-app-supabase-e2e.mjs
 
       - name: Encerrar containers efêmeros do Supabase
         if: always()

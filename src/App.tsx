@@ -27,10 +27,13 @@ import {
   PlusIcon,
   ShoppingBagIcon,
   SlidersIcon,
+  SwapIcon,
   WalletIcon,
 } from './components/Icons'
 import { ThemeSelector } from './components/ThemeSelector'
 import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
+import { ExchangesSection } from './components/exchanges/ExchangesSection'
+import { resetAllPendingExchangeControllers } from './components/exchanges/pendingExchangeController'
 import { FinanceSection } from './components/finance/FinanceSection'
 import { resetAllPendingFinanceControllers } from './components/finance/pendingFinanceController'
 import { InventorySection } from './components/inventory/InventorySection'
@@ -72,6 +75,12 @@ import {
 } from './sales/pendingSaleCommandStorage'
 import { createSupabaseSalesService } from './sales/supabaseSalesService'
 import type { SalesService } from './sales/types'
+import {
+  clearAllPendingExchangeCommandMarkers,
+  loadPendingExchangeCommandMarker,
+} from './exchanges/pendingExchangeCommandStorage'
+import { createSupabaseExchangesService } from './exchanges/supabaseExchangesService'
+import type { ExchangesService } from './exchanges/types'
 import { createAppSupabaseClient } from './lib/supabaseClient'
 import { formatPreferenceLabel, formatResolvedThemeLabel } from './theme/theme'
 import { useTheme } from './theme/useTheme'
@@ -83,6 +92,7 @@ export interface AppProps {
   readonly financeServiceOverride?: FinanceService | null
   readonly reservationsServiceOverride?: ReservationsService | null
   readonly salesServiceOverride?: SalesService | null
+  readonly exchangesServiceOverride?: ExchangesService | null
   readonly configurationIssueOverride?: string | null
 }
 
@@ -102,6 +112,9 @@ function renderNavIcon(id: NavSectionId) {
   }
   if (id === 'vendas') {
     return <ShoppingBagIcon className={iconClass} />
+  }
+  if (id === 'trocas') {
+    return <SwapIcon className={iconClass} />
   }
   if (id === 'financeiro') {
     return <WalletIcon className={iconClass} />
@@ -192,6 +205,7 @@ export function App({
   financeServiceOverride,
   reservationsServiceOverride,
   salesServiceOverride,
+  exchangesServiceOverride,
   configurationIssueOverride,
 }: AppProps = {}) {
   const config = useMemo(() => getAppConfig(), [])
@@ -206,7 +220,8 @@ export function App({
       inventoryServiceOverride !== undefined &&
       financeServiceOverride !== undefined &&
       reservationsServiceOverride !== undefined &&
-      salesServiceOverride !== undefined
+      salesServiceOverride !== undefined &&
+      exchangesServiceOverride !== undefined
     ) {
       return null
     }
@@ -215,6 +230,7 @@ export function App({
     acquisitionsServiceOverride,
     authServiceOverride,
     config.supabase,
+    exchangesServiceOverride,
     financeServiceOverride,
     inventoryServiceOverride,
     reservationsServiceOverride,
@@ -281,6 +297,16 @@ export function App({
     return createSupabaseSalesService(sharedSupabaseClient, inventoryService)
   }, [inventoryService, salesServiceOverride, sharedSupabaseClient])
 
+  const exchangesService = useMemo(() => {
+    if (exchangesServiceOverride !== undefined) {
+      return exchangesServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseExchangesService(sharedSupabaseClient)
+  }, [exchangesServiceOverride, sharedSupabaseClient])
+
   const configurationIssue =
     configurationIssueOverride !== undefined
       ? configurationIssueOverride
@@ -300,11 +326,16 @@ export function App({
     | null
     | { readonly kind: 'financeiro' }
     | { readonly kind: 'reservas' }
-    | { readonly kind: 'vendas' }
+    | { readonly kind: 'vendas'; readonly saleId: string | null }
+    | { readonly kind: 'trocas'; readonly exchangeId: string | null }
     | { readonly kind: 'estoque'; readonly itemId: string | null }
   >(null)
   const [returnItemOrigin, setReturnItemOrigin] = useState<
-    null | 'financeiro' | 'reservas' | 'vendas'
+    | null
+    | { readonly kind: 'financeiro' }
+    | { readonly kind: 'reservas' }
+    | { readonly kind: 'vendas'; readonly saleId: string | null }
+    | { readonly kind: 'trocas'; readonly exchangeId: string | null }
   >(null)
   const [selectedObligationId, setSelectedObligationId] = useState<string | null>(null)
   const [reservationsInitialId, setReservationsInitialId] = useState<string | null>(null)
@@ -332,6 +363,20 @@ export function App({
     | null
     | { readonly kind: 'financeiro' }
     | { readonly kind: 'reservas'; readonly reservationId: string }
+    | { readonly kind: 'trocas'; readonly exchangeId: string | null }
+    | { readonly kind: 'estoque'; readonly itemId: string }
+  >(null)
+  const [exchangesInitialId, setExchangesInitialId] = useState<string | null>(null)
+  const [exchangesInitialDeliveredItemIds, setExchangesInitialDeliveredItemIds] = useState<
+    readonly string[] | undefined
+  >(undefined)
+  const [exchangesInitialView, setExchangesInitialView] = useState<'list' | 'create' | undefined>(
+    undefined,
+  )
+  const [exchangesReturnOrigin, setExchangesReturnOrigin] = useState<
+    | null
+    | { readonly kind: 'financeiro' }
+    | { readonly kind: 'vendas'; readonly saleId: string | null }
     | { readonly kind: 'estoque'; readonly itemId: string }
   >(null)
   const [autoReconciling, setAutoReconciling] = useState(false)
@@ -342,6 +387,9 @@ export function App({
   const handledReloadKeyRef = useRef<string | null>(null)
   const handledReservationReloadKeyRef = useRef<string | null>(null)
   const handledSaleReloadKeyRef = useRef<string | null>(null)
+  const handledExchangeReloadKeyRef = useRef<string | null>(null)
+  const activeSaleIdRef = useRef<string | null>(null)
+  const activeExchangeIdRef = useRef<string | null>(null)
 
   const [inventoryQuery, setInventoryQuery] = useState<InventoryQuery>(DEFAULT_INVENTORY_QUERY)
   const [selectedInventoryItemId, setSelectedInventoryItemId] = useState<string | null>(null)
@@ -369,6 +417,9 @@ export function App({
       handledTechnicalReloadKeyRef.current = null
       handledReservationReloadKeyRef.current = null
       handledSaleReloadKeyRef.current = null
+      handledExchangeReloadKeyRef.current = null
+      activeSaleIdRef.current = null
+      activeExchangeIdRef.current = null
       clearAllPendingCommandMarkers()
       clearAllPendingPriceChangeMarkers()
       clearAllPendingTechnicalEventMarkers()
@@ -378,6 +429,8 @@ export function App({
       resetAllPendingReservationControllers()
       clearAllPendingSaleCommandMarkers()
       resetAllPendingSaleControllers()
+      clearAllPendingExchangeCommandMarkers()
+      resetAllPendingExchangeControllers()
     }
   }, [auth.state.status])
 
@@ -769,6 +822,39 @@ export function App({
     }
   }, [authenticatedCompanyId, authenticatedUserId, salesService])
 
+  // Se houver marcador pendente de troca (NEG-03) após recarga, direciona uma vez para Trocas.
+  useEffect(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId || !exchangesService) {
+      return
+    }
+    if (
+      loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingTechnicalEventMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingReservationCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingSaleCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    ) {
+      return
+    }
+    const marker = loadPendingExchangeCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.commandType}:${marker.idempotencyKey}`
+    if (handledExchangeReloadKeyRef.current === attemptKey) {
+      return
+    }
+    handledExchangeReloadKeyRef.current = attemptKey
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      setActiveSection('trocas')
+    })
+    return () => {
+      active = false
+    }
+  }, [authenticatedCompanyId, authenticatedUserId, exchangesService])
+
   const handleOpenNewAcquisition = useCallback(() => {
     setRecoveredDetail(null)
     setReturnAcqOrigin(null)
@@ -799,11 +885,19 @@ export function App({
       setReservationsReturnOrigin(null)
     }
     if (sectionId === 'vendas') {
+      activeSaleIdRef.current = null
       setSalesInitialId(null)
       setSalesInitialItemIds(undefined)
       setSalesInitialReservationId(null)
       setSalesInitialView(undefined)
       setSalesReturnOrigin(null)
+    }
+    if (sectionId === 'trocas') {
+      activeExchangeIdRef.current = null
+      setExchangesInitialId(null)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setExchangesReturnOrigin(null)
     }
     if (sectionId === 'financeiro') {
       setSelectedObligationId(null)
@@ -847,15 +941,43 @@ export function App({
     setSalesInitialView(undefined)
   }, [])
 
+  const handleViewedSaleChange = useCallback((saleId: string | null) => {
+    activeSaleIdRef.current = saleId
+  }, [])
+
+  const handleViewedExchangeChange = useCallback((exchangeId: string | null) => {
+    activeExchangeIdRef.current = exchangeId
+  }, [])
+
   const handleOpenOriginAcquisitionFromSale = useCallback((acquisitionId: string) => {
+    const sourceSaleId = activeSaleIdRef.current ?? salesInitialId
     clearOneShotSaleComposerProps()
-    setReturnAcqOrigin({ kind: 'vendas' })
+    setReturnAcqOrigin({ kind: 'vendas', saleId: sourceSaleId })
     setRecoveredDetail({ acquisitionId, banner: null })
     setReloadReconcileFeedback(null)
     setAcquisitionsInitialView('list')
     setAcquisitionsViewKey((prev) => prev + 1)
     setActiveSection('aquisicoes')
-  }, [clearOneShotSaleComposerProps])
+  }, [clearOneShotSaleComposerProps, salesInitialId])
+
+  const clearOneShotExchangeComposerProps = useCallback(() => {
+    setExchangesInitialDeliveredItemIds(undefined)
+    setExchangesInitialView(undefined)
+  }, [])
+
+  const handleOpenOriginAcquisitionFromExchange = useCallback(
+    (acquisitionId: string) => {
+      const sourceExchangeId = activeExchangeIdRef.current ?? exchangesInitialId
+      clearOneShotExchangeComposerProps()
+      setReturnAcqOrigin({ kind: 'trocas', exchangeId: sourceExchangeId })
+      setRecoveredDetail({ acquisitionId, banner: null })
+      setReloadReconcileFeedback(null)
+      setAcquisitionsInitialView('list')
+      setAcquisitionsViewKey((prev) => prev + 1)
+      setActiveSection('aquisicoes')
+    },
+    [clearOneShotExchangeComposerProps, exchangesInitialId],
+  )
 
   const handleReturnFromOriginAcquisition = useCallback(() => {
     if (returnAcqOrigin?.kind === 'financeiro') {
@@ -871,9 +993,28 @@ export function App({
       return
     }
     if (returnAcqOrigin?.kind === 'vendas') {
+      const targetSaleId = returnAcqOrigin.saleId
       setReturnAcqOrigin(null)
       setRecoveredDetail(null)
+      activeSaleIdRef.current = targetSaleId
+      setSalesInitialId(targetSaleId)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin(null)
       setActiveSection('vendas')
+      return
+    }
+    if (returnAcqOrigin?.kind === 'trocas') {
+      const targetExchangeId = returnAcqOrigin.exchangeId
+      setReturnAcqOrigin(null)
+      setRecoveredDetail(null)
+      activeExchangeIdRef.current = targetExchangeId
+      setExchangesInitialId(targetExchangeId)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setExchangesReturnOrigin(null)
+      setActiveSection('trocas')
       return
     }
     const targetItemId = returnAcqOrigin?.kind === 'estoque' ? returnAcqOrigin.itemId : null
@@ -885,7 +1026,7 @@ export function App({
   }, [returnAcqOrigin])
 
   const handleOpenOriginInventoryItemFromFinance = useCallback((itemId: string) => {
-    setReturnItemOrigin('financeiro')
+    setReturnItemOrigin({ kind: 'financeiro' })
     setSelectedInventoryItemId(itemId)
     setSelectedInventoryItemBanner(null)
     setInventoryReconcileFeedback(null)
@@ -893,7 +1034,7 @@ export function App({
   }, [])
 
   const handleOpenOriginInventoryItemFromReservation = useCallback((itemId: string) => {
-    setReturnItemOrigin('reservas')
+    setReturnItemOrigin({ kind: 'reservas' })
     setSelectedInventoryItemId(itemId)
     setSelectedInventoryItemBanner(null)
     setInventoryReconcileFeedback(null)
@@ -902,20 +1043,55 @@ export function App({
 
   const handleOpenOriginInventoryItemFromSale = useCallback((itemId: string) => {
     clearOneShotSaleComposerProps()
-    setReturnItemOrigin('vendas')
+    setReturnItemOrigin({ kind: 'vendas', saleId: null })
     setSelectedInventoryItemId(itemId)
     setSelectedInventoryItemBanner(null)
     setInventoryReconcileFeedback(null)
     setActiveSection('estoque')
   }, [clearOneShotSaleComposerProps])
 
+  const handleOpenOriginInventoryItemFromExchange = useCallback(
+    (itemId: string) => {
+      const sourceExchangeId = activeExchangeIdRef.current ?? exchangesInitialId
+      clearOneShotExchangeComposerProps()
+      setReturnItemOrigin({ kind: 'trocas', exchangeId: sourceExchangeId })
+      setSelectedInventoryItemId(itemId)
+      setSelectedInventoryItemBanner(null)
+      setInventoryReconcileFeedback(null)
+      setActiveSection('estoque')
+    },
+    [clearOneShotExchangeComposerProps, exchangesInitialId],
+  )
+
   const handleReturnFromOriginInventoryItem = useCallback(() => {
-    const targetSection =
-      returnItemOrigin === 'reservas'
-        ? 'reservas'
-        : returnItemOrigin === 'vendas'
-          ? 'vendas'
-          : 'financeiro'
+    if (returnItemOrigin?.kind === 'vendas') {
+      const targetSaleId = returnItemOrigin.saleId
+      setReturnItemOrigin(null)
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      activeSaleIdRef.current = targetSaleId
+      setSalesInitialId(targetSaleId)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin(null)
+      setActiveSection('vendas')
+      return
+    }
+    if (returnItemOrigin?.kind === 'trocas') {
+      const targetExchangeId = returnItemOrigin.exchangeId
+      setReturnItemOrigin(null)
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      activeExchangeIdRef.current = targetExchangeId
+      setExchangesInitialId(targetExchangeId)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setExchangesReturnOrigin(null)
+      setActiveSection('trocas')
+      return
+    }
+    const targetSection = returnItemOrigin?.kind === 'reservas' ? 'reservas' : 'financeiro'
     setReturnItemOrigin(null)
     setSelectedInventoryItemId(null)
     setSelectedInventoryItemBanner(null)
@@ -1030,10 +1206,26 @@ export function App({
     setActiveSection('vendas')
   }, [])
 
+  const handleOpenSaleFromExchange = useCallback(
+    (saleId: string) => {
+      const sourceExchangeId = activeExchangeIdRef.current ?? exchangesInitialId
+      clearOneShotExchangeComposerProps()
+      activeSaleIdRef.current = saleId
+      setSalesInitialId(saleId)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin({ kind: 'trocas', exchangeId: sourceExchangeId })
+      setActiveSection('vendas')
+    },
+    [clearOneShotExchangeComposerProps, exchangesInitialId],
+  )
+
   const handleReturnFromSale = useCallback(() => {
     if (salesReturnOrigin?.kind === 'estoque') {
       const targetItemId = salesReturnOrigin.itemId
       setSalesReturnOrigin(null)
+      activeSaleIdRef.current = null
       setSalesInitialId(null)
       setSalesInitialItemIds(undefined)
       setSalesInitialReservationId(null)
@@ -1047,6 +1239,7 @@ export function App({
     if (salesReturnOrigin?.kind === 'reservas') {
       const targetResId = salesReturnOrigin.reservationId
       setSalesReturnOrigin(null)
+      activeSaleIdRef.current = null
       setSalesInitialId(null)
       setSalesInitialItemIds(undefined)
       setSalesInitialReservationId(null)
@@ -1057,13 +1250,129 @@ export function App({
       setActiveSection('reservas')
       return
     }
+    if (salesReturnOrigin?.kind === 'trocas') {
+      const targetExchangeId = salesReturnOrigin.exchangeId
+      setSalesReturnOrigin(null)
+      activeSaleIdRef.current = null
+      setSalesInitialId(null)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      activeExchangeIdRef.current = targetExchangeId
+      setExchangesInitialId(targetExchangeId)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setExchangesReturnOrigin(null)
+      setActiveSection('trocas')
+      return
+    }
     setSalesReturnOrigin(null)
+    activeSaleIdRef.current = null
     setSalesInitialId(null)
     setSalesInitialItemIds(undefined)
     setSalesInitialReservationId(null)
     setSalesInitialView(undefined)
     setActiveSection('financeiro')
   }, [salesReturnOrigin])
+
+  const handleExchangeItemFromInventory = useCallback((itemId: string) => {
+    activeExchangeIdRef.current = null
+    setExchangesInitialId(null)
+    setExchangesInitialDeliveredItemIds([itemId])
+    setExchangesInitialView('create')
+    setExchangesReturnOrigin({ kind: 'estoque', itemId })
+    setActiveSection('trocas')
+  }, [])
+
+  const handleOpenExchangeFromInventory = useCallback(
+    (exchangeId: string) => {
+      activeExchangeIdRef.current = exchangeId
+      setExchangesInitialId(exchangeId)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setExchangesReturnOrigin(
+        selectedInventoryItemId ? { kind: 'estoque', itemId: selectedInventoryItemId } : null,
+      )
+      setActiveSection('trocas')
+    },
+    [selectedInventoryItemId],
+  )
+
+  const handleOpenExchangesFromInventory = useCallback(() => {
+    activeExchangeIdRef.current = null
+    setExchangesInitialId(null)
+    setExchangesInitialDeliveredItemIds(undefined)
+    setExchangesInitialView('list')
+    setExchangesReturnOrigin(null)
+    setActiveSection('trocas')
+  }, [])
+
+  const handleOpenExchangeFromSale = useCallback(
+    (exchangeId: string) => {
+      const sourceSaleId = activeSaleIdRef.current ?? salesInitialId
+      clearOneShotSaleComposerProps()
+      activeExchangeIdRef.current = exchangeId
+      setExchangesInitialId(exchangeId)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setExchangesReturnOrigin({ kind: 'vendas', saleId: sourceSaleId })
+      setActiveSection('trocas')
+    },
+    [clearOneShotSaleComposerProps, salesInitialId],
+  )
+
+  const handleOpenExchangeFromFinance = useCallback((exchangeId: string) => {
+    activeExchangeIdRef.current = exchangeId
+    setExchangesInitialId(exchangeId)
+    setExchangesInitialDeliveredItemIds(undefined)
+    setExchangesInitialView(undefined)
+    setExchangesReturnOrigin({ kind: 'financeiro' })
+    setActiveSection('trocas')
+  }, [])
+
+  const handleReturnFromExchange = useCallback(() => {
+    if (exchangesReturnOrigin?.kind === 'estoque') {
+      const targetItemId = exchangesReturnOrigin.itemId
+      setExchangesReturnOrigin(null)
+      activeExchangeIdRef.current = null
+      setExchangesInitialId(null)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setReturnItemOrigin(null)
+      setSelectedInventoryItemId(targetItemId)
+      setSelectedInventoryItemBanner(null)
+      setActiveSection('estoque')
+      return
+    }
+    if (exchangesReturnOrigin?.kind === 'vendas') {
+      const targetSaleId = exchangesReturnOrigin.saleId
+      setExchangesReturnOrigin(null)
+      activeExchangeIdRef.current = null
+      setExchangesInitialId(null)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      activeSaleIdRef.current = targetSaleId
+      setSalesInitialId(targetSaleId)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin(null)
+      setActiveSection('vendas')
+      return
+    }
+    setExchangesReturnOrigin(null)
+    activeExchangeIdRef.current = null
+    setExchangesInitialId(null)
+    setExchangesInitialDeliveredItemIds(undefined)
+    setExchangesInitialView(undefined)
+    setActiveSection('financeiro')
+  }, [exchangesReturnOrigin])
+
+  const handleOpenFinanceFromExchange = useCallback(() => {
+    clearOneShotExchangeComposerProps()
+    setSelectedObligationId(null)
+    setActiveSection('financeiro')
+  }, [clearOneShotExchangeComposerProps])
 
   const handleOpenFinanceFromReservation = useCallback(() => {
     setSelectedObligationId(null)
@@ -1087,6 +1396,9 @@ export function App({
     handledTechnicalReloadKeyRef.current = null
     handledReservationReloadKeyRef.current = null
     handledSaleReloadKeyRef.current = null
+    handledExchangeReloadKeyRef.current = null
+    activeSaleIdRef.current = null
+    activeExchangeIdRef.current = null
     clearAllPendingCommandMarkers()
     clearAllPendingPriceChangeMarkers()
     clearAllPendingTechnicalEventMarkers()
@@ -1096,6 +1408,8 @@ export function App({
     resetAllPendingReservationControllers()
     clearAllPendingSaleCommandMarkers()
     resetAllPendingSaleControllers()
+    clearAllPendingExchangeCommandMarkers()
+    resetAllPendingExchangeControllers()
     setRecoveredDetail(null)
     setReturnAcqOrigin(null)
     setReturnItemOrigin(null)
@@ -1109,6 +1423,10 @@ export function App({
     setSalesInitialReservationId(null)
     setSalesInitialView(undefined)
     setSalesReturnOrigin(null)
+    setExchangesInitialId(null)
+    setExchangesInitialDeliveredItemIds(undefined)
+    setExchangesInitialView(undefined)
+    setExchangesReturnOrigin(null)
     setReloadReconcileFeedback(null)
     setAutoReconciling(false)
     setInventoryQuery(DEFAULT_INVENTORY_QUERY)
@@ -1335,6 +1653,14 @@ export function App({
                         </button>
                         <button
                           type="button"
+                          onClick={() => handleSelectNavSection('trocas')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <SwapIcon className="h-4 w-4 shrink-0" />
+                          <span>Abrir trocas</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleSelectNavSection('financeiro')}
                           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
@@ -1371,17 +1697,18 @@ export function App({
                     id="titulo-operacao-disponivel"
                     className="text-base font-semibold text-[var(--hm-text)]"
                   >
-                    Operações disponíveis nesta etapa (EST-01 a EST-03, FIN-01, NEG-01 e NEG-02)
+                    Operações disponíveis nesta etapa (EST-01 a EST-03, FIN-01 e NEG-01 a NEG-03)
                   </h2>
                   <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--hm-text-secondary)]">
                     Os módulos de <strong>Aquisições</strong>, <strong>Estoque</strong>,{' '}
-                    <strong>Reservas</strong>, <strong>Vendas</strong> e <strong>Financeiro</strong>{' '}
-                    operam sobre o banco autorizado com cadastro de lotes, alocação de custo em
-                    centavos, busca e filtros combinados, histórico auditável de preço anunciado,
-                    inspeções e custos diretos pré-venda, reservas com sinal e conversão integral em
-                    venda, vendas diretas e em kit com recebíveis, retenção na fonte e liquidação de
-                    encargos. Trocas (NEG-03), estornos (NEG-04) e módulos complementares chegam nas
-                    próximas etapas.
+                    <strong>Reservas</strong>, <strong>Vendas</strong>, <strong>Trocas</strong> e{' '}
+                    <strong>Financeiro</strong> operam sobre o banco autorizado com cadastro de
+                    lotes, alocação de custo em centavos, busca e filtros combinados, histórico
+                    auditável de preço anunciado, inspeções e custos diretos pré-venda, reservas com
+                    sinal e conversão integral em venda, vendas diretas e em kit com recebíveis,
+                    retenção na fonte e liquidação de encargos, e trocas rastreáveis 1:1 ou
+                    multi-unidade com volta, custo carregado líquido e linhagem multi-salto.
+                    Estornos (NEG-04) e módulos complementares chegam nas próximas etapas.
                   </p>
                 </section>
               </div>
@@ -1404,14 +1731,23 @@ export function App({
                 onOpenReservations={handleOpenReservationsFromInventory}
                 onSellItem={handleSellItemFromInventory}
                 onOpenSales={handleOpenSalesFromInventory}
+                onExchangeItem={handleExchangeItemFromInventory}
+                onOpenExchange={handleOpenExchangeFromInventory}
+                onOpenExchanges={handleOpenExchangesFromInventory}
                 detailBackLabel={
-                  returnItemOrigin === 'financeiro'
+                  returnItemOrigin?.kind === 'financeiro'
                     ? 'Voltar ao financeiro'
-                    : returnItemOrigin === 'reservas'
+                    : returnItemOrigin?.kind === 'reservas'
                       ? 'Voltar às reservas'
-                      : returnItemOrigin === 'vendas'
-                        ? 'Voltar às vendas'
-                        : undefined
+                      : returnItemOrigin?.kind === 'vendas'
+                        ? returnItemOrigin.saleId
+                          ? 'Voltar à venda'
+                          : 'Voltar às vendas'
+                        : returnItemOrigin?.kind === 'trocas'
+                          ? returnItemOrigin.exchangeId
+                            ? 'Voltar à troca'
+                            : 'Voltar às trocas'
+                          : undefined
                 }
                 onDetailBackOverride={
                   returnItemOrigin !== null ? handleReturnFromOriginInventoryItem : undefined
@@ -1435,8 +1771,14 @@ export function App({
                     : returnAcqOrigin?.kind === 'reservas'
                       ? 'Voltar às reservas'
                       : returnAcqOrigin?.kind === 'vendas'
-                        ? 'Voltar às vendas'
-                        : returnAcqOrigin?.kind === 'estoque' && returnAcqOrigin.itemId !== null
+                        ? returnAcqOrigin.saleId
+                          ? 'Voltar à venda'
+                          : 'Voltar às vendas'
+                        : returnAcqOrigin?.kind === 'trocas'
+                          ? returnAcqOrigin.exchangeId
+                            ? 'Voltar à troca'
+                            : 'Voltar às trocas'
+                          : returnAcqOrigin?.kind === 'estoque' && returnAcqOrigin.itemId !== null
                           ? 'Voltar ao item no estoque'
                           : undefined
                 }
@@ -1492,17 +1834,52 @@ export function App({
                     ? 'Voltar ao financeiro'
                     : salesReturnOrigin?.kind === 'reservas'
                       ? 'Voltar à reserva'
-                      : salesReturnOrigin?.kind === 'estoque'
-                        ? 'Voltar ao item no estoque'
-                        : undefined
+                      : salesReturnOrigin?.kind === 'trocas'
+                        ? salesReturnOrigin.exchangeId
+                          ? 'Voltar à troca'
+                          : 'Voltar às trocas'
+                        : salesReturnOrigin?.kind === 'estoque'
+                          ? 'Voltar ao item no estoque'
+                          : undefined
                 }
                 onDetailBackOverride={
                   salesReturnOrigin !== null ? handleReturnFromSale : undefined
                 }
+                onViewedSaleChange={handleViewedSaleChange}
                 onOpenInventoryItem={handleOpenOriginInventoryItemFromSale}
                 onOpenAcquisition={handleOpenOriginAcquisitionFromSale}
                 onOpenReservation={handleOpenOriginReservationFromSale}
+                onOpenExchange={handleOpenExchangeFromSale}
                 onOpenFinance={handleOpenFinanceFromSale}
+                onSessionExpired={handleSessionExpired}
+              />
+            ) : activeSection === 'trocas' ? (
+              <ExchangesSection
+                userId={user.id}
+                companyId={company.companyId}
+                service={exchangesService}
+                initialExchangeId={exchangesInitialId}
+                initialDeliveredItemIds={exchangesInitialDeliveredItemIds}
+                initialView={exchangesInitialView}
+                detailBackLabel={
+                  exchangesReturnOrigin?.kind === 'financeiro'
+                    ? 'Voltar ao financeiro'
+                    : exchangesReturnOrigin?.kind === 'vendas'
+                      ? exchangesReturnOrigin.saleId
+                        ? 'Voltar à venda'
+                        : 'Voltar às vendas'
+                      : exchangesReturnOrigin?.kind === 'estoque'
+                        ? 'Voltar ao item no estoque'
+                        : undefined
+                }
+                onDetailBackOverride={
+                  exchangesReturnOrigin !== null ? handleReturnFromExchange : undefined
+                }
+                onViewedExchangeChange={handleViewedExchangeChange}
+                onOpenInventoryItem={handleOpenOriginInventoryItemFromExchange}
+                onOpenAcquisition={handleOpenOriginAcquisitionFromExchange}
+                onOpenSale={handleOpenSaleFromExchange}
+                onOpenFinance={handleOpenFinanceFromExchange}
                 onSessionExpired={handleSessionExpired}
               />
             ) : activeSection === 'financeiro' ? (
@@ -1515,6 +1892,7 @@ export function App({
                 onOpenInventoryItem={handleOpenOriginInventoryItemFromFinance}
                 onOpenReservation={handleOpenReservationFromFinance}
                 onOpenSale={handleOpenSaleFromFinance}
+                onOpenExchange={handleOpenExchangeFromFinance}
                 onSessionExpired={handleSessionExpired}
               />
             ) : (
