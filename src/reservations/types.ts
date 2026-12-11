@@ -194,6 +194,9 @@ export interface ReservationSummary {
   readonly closedAction: ReservationCloseAction | null
   readonly closedReason: string | null
   readonly closedBy: string | null
+  readonly convertedSaleId?: string | null
+  readonly convertedAt?: string | null
+  readonly convertedBy?: string | null
   readonly createdBy: string | null
   readonly recordedAt: string
   readonly updatedAt: string
@@ -207,6 +210,7 @@ export interface ReservationTotalsSummary {
   readonly totalCount: number
   readonly openCount: number
   readonly expiredPendingCount: number
+  readonly convertedCount?: number
   readonly cancelledCount: number
   readonly expiredCount: number
   readonly openAgreedTotalCents: AggregateMoneyCents
@@ -414,7 +418,7 @@ export interface CloseReservationResult {
   readonly executionId: string
   readonly reservationId: string
   readonly action: ReservationCloseAction
-  readonly status: Exclude<ReservationStatus, 'open'>
+  readonly status: Exclude<ReservationStatus, 'open' | 'converted'>
   readonly releasedItemIds: readonly string[]
   readonly releasedItemCount: number
   readonly totalReceivedCents: AggregateMoneyCents

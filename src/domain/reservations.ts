@@ -17,9 +17,14 @@ import { parseMoneyCents, type AggregateMoneyCents, type MoneyCents } from './co
 export const RESERVATION_PAGE_SIZE = 25
 export const MAX_RESERVATION_PAGE_SIZE = 100
 
-export type ReservationStatus = 'open' | 'cancelled' | 'expired'
+export type ReservationStatus = 'open' | 'converted' | 'cancelled' | 'expired'
 
-export type ReservationDisplayState = 'open' | 'expired_pending' | 'cancelled' | 'expired'
+export type ReservationDisplayState =
+  | 'open'
+  | 'expired_pending'
+  | 'converted'
+  | 'cancelled'
+  | 'expired'
 
 export type ReservationStatusFilter = 'all' | ReservationDisplayState
 
@@ -37,6 +42,7 @@ export type ReservationInstallmentStatus =
 export type ReservationDepositHandlingStatus =
   | 'none'
   | 'pending_settlement'
+  | 'applied_to_sale'
   | 'fully_refunded'
   | 'retained'
   | 'refunded_and_retained'
@@ -45,6 +51,7 @@ export type ReservationCashOrigin = 'reservation_receipt' | 'reservation_refund'
 
 export const RESERVATION_STATUS_LABELS: Record<ReservationStatus, string> = {
   open: 'Aberta',
+  converted: 'Convertida em venda',
   cancelled: 'Cancelada',
   expired: 'Vencida e encerrada',
 }
@@ -52,6 +59,7 @@ export const RESERVATION_STATUS_LABELS: Record<ReservationStatus, string> = {
 export const RESERVATION_DISPLAY_STATE_LABELS: Record<ReservationDisplayState, string> = {
   open: 'Aberta',
   expired_pending: 'Vencida — pendente de tratamento',
+  converted: 'Convertida em venda',
   cancelled: 'Cancelada',
   expired: 'Vencida e encerrada',
 }
@@ -60,6 +68,7 @@ export const RESERVATION_STATUS_FILTER_LABELS: Record<ReservationStatusFilter, s
   all: 'Todas',
   open: 'Abertas no prazo',
   expired_pending: 'Vencidas pendentes',
+  converted: 'Convertidas em venda',
   cancelled: 'Canceladas',
   expired: 'Vencidas e encerradas',
 }
@@ -88,6 +97,7 @@ export const RESERVATION_DEPOSIT_HANDLING_LABELS: Record<
 > = {
   none: 'Sem sinal registrado',
   pending_settlement: 'Sinal pendente de tratamento',
+  applied_to_sale: 'Sinal aproveitado na venda convertida',
   fully_refunded: 'Sinal devolvido integralmente',
   retained: 'Sinal retido com confirmação',
   refunded_and_retained: 'Parcialmente devolvido e saldo retido',

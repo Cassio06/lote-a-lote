@@ -341,6 +341,9 @@ function parseReservationSummary(raw: Record<string, unknown>): ReservationSumma
     closedAction: (raw.closed_action as ReservationCloseAction | null) ?? null,
     closedReason: (raw.closed_reason as string | null) ?? null,
     closedBy: (raw.closed_by as string | null) ?? null,
+    convertedSaleId: (raw.converted_sale_id as string | null) ?? null,
+    convertedAt: (raw.converted_at as string | null) ?? null,
+    convertedBy: (raw.converted_by as string | null) ?? null,
     createdBy: (raw.created_by as string | null) ?? null,
     recordedAt: String(raw.recorded_at),
     updatedAt: String(raw.updated_at),
@@ -352,6 +355,7 @@ function parseReservationTotals(raw: Record<string, unknown>): ReservationTotals
     totalCount: Number(raw.total_count ?? 0),
     openCount: Number(raw.open_count ?? 0),
     expiredPendingCount: Number(raw.expired_pending_count ?? 0),
+    convertedCount: Number(raw.converted_count ?? 0),
     cancelledCount: Number(raw.cancelled_count ?? 0),
     expiredCount: Number(raw.expired_count ?? 0),
     openAgreedTotalCents: parseAggregateMoneyCents(
@@ -574,7 +578,7 @@ function parseCloseReservationResult(
     executionId,
     reservationId: String(payload.reservation_id),
     action: payload.action as ReservationCloseAction,
-    status: payload.status as Exclude<ReservationStatus, 'open'>,
+    status: payload.status as Exclude<ReservationStatus, 'open' | 'converted'>,
     releasedItemIds: rawReleasedIds.map((id) => String(id)),
     releasedItemCount: Number(payload.released_item_count ?? rawReleasedIds.length),
     totalReceivedCents: parseAggregateMoneyCents(

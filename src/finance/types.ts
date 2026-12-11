@@ -101,6 +101,9 @@ export interface CashEntrySummary {
   readonly originReservationId?: string | null
   readonly reservationPaymentId?: string | null
   readonly reservationRefundId?: string | null
+  readonly originSaleId?: string | null
+  readonly saleReceiptId?: string | null
+  readonly saleChargeSettlementId?: string | null
   readonly effectiveDate: string
   readonly currencyCode: CurrencyCode
   readonly amountCents: MoneyCents
@@ -117,6 +120,7 @@ export interface CashEntrySummary {
   readonly itemSku: string | null
   readonly itemTitle: string | null
   readonly reservationCustomerName?: string | null
+  readonly saleCustomerName?: string | null
 }
 
 export interface UnlinkedDirectCostItem {
@@ -158,6 +162,9 @@ export interface CashFilteredTotals extends CashSummaryTotals {
   readonly byOrigin: Record<FinancialObligationOrigin, AggregateMoneyCents> & {
     readonly reservation_receipt?: AggregateMoneyCents
     readonly reservation_refund?: AggregateMoneyCents
+    readonly sale_receipt?: AggregateMoneyCents
+    readonly sale_fee_settlement?: AggregateMoneyCents
+    readonly sale_freight_settlement?: AggregateMoneyCents
   }
 }
 

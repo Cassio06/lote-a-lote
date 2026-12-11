@@ -1,6 +1,7 @@
 import { MAX_SAFE_CENTS, formatBrlCents } from './acquisitions'
 import { parseMoneyCents, type MoneyCents } from './contracts'
 import { RESERVATION_CASH_ORIGIN_LABELS, type ReservationCashOrigin } from './reservations'
+import { SALE_CASH_ORIGIN_LABELS, type SaleCashOrigin } from './sales'
 
 export type FreightMode = 'not_declared' | 'additional' | 'included'
 
@@ -10,7 +11,7 @@ export type FinancialObligationOrigin =
   | 'direct_item_cost'
   | 'general_expense'
 
-export type CashEntryOrigin = FinancialObligationOrigin | ReservationCashOrigin
+export type CashEntryOrigin = FinancialObligationOrigin | ReservationCashOrigin | SaleCashOrigin
 
 export type FinancialObligationStatus = 'open' | 'partially_paid' | 'paid' | 'cancelled'
 
@@ -43,6 +44,7 @@ export const OBLIGATION_ORIGIN_LABELS: Record<FinancialObligationOrigin, string>
 export const CASH_ENTRY_ORIGIN_LABELS: Record<CashEntryOrigin, string> = {
   ...OBLIGATION_ORIGIN_LABELS,
   ...RESERVATION_CASH_ORIGIN_LABELS,
+  ...SALE_CASH_ORIGIN_LABELS,
 }
 
 export const OBLIGATION_STATUS_LABELS: Record<FinancialObligationStatus, string> = {
