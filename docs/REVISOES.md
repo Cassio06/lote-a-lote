@@ -16,7 +16,22 @@ O commit documental `273344c53398cf20b813fde04ddd7cb0dcf62fa1` foi confirmado em
 
 ## FND-01 · Preparação da tarefa · 11/12/2026
 
-Cássio autorizou o início da fundação e aceitou a direção visual. O Codex conferiu o estado do repositório privado e definiu o escopo de FND-01 em [decisões](DECISOES.md) e no [backlog](BACKLOG.md). O parecer de código aguarda entrega com branch, SHA e evidências do Antigravity.
+Cássio autorizou o início da fundação e aceitou a direção visual. O Codex conferiu o repositório privado, definiu o escopo e encaminhou a tarefa ao Antigravity pelo terminal.
+
+## FND-01 · Revisão técnica · 11/12/2026
+
+**Parecer — aprovado com observação não bloqueante.** Revisão independente do Codex na branch `feat/fnd-01`. Base `462d0ff740320ab5202f69dfecc8470000451ae3`. Código revisado em `0e838481f3e3b2989263a621cb5ce4fba1f6f87b`, com autoria do Antigravity.
+
+| Critério | Evidência |
+|---|---|
+| FND-01.1 · Ambiente reproduzível | Extração limpa do commit, `npm ci --no-fund` com sucesso e carregamento da aplicação pelo servidor local. |
+| FND-01.2 · Validação automatizada | `npm run lint`, `npm run typecheck`, `npm test` e `npm run build` concluídos. Nove testes passaram em dois arquivos. |
+| FND-01.3 · Interface responsiva | Conferência no navegador Orca em 320, 390 e 1280 px, com menus por largura, tema manual e persistência após recarregar. Foco visível verificado pelo teclado. O ajuste solicitado na revisão retirou identificadores internos, selos e o quadro de etapas futuras da tela inicial. |
+| FND-01.4 · Integridade do Git | Diff comparado com a base, `git diff --check` aprovado, autoria preservada e varredura de padrões usuais de segredos sem ocorrências. |
+
+**Observação P2.** Em `src/components/ThemeSelector.tsx:84`, o aviso de falha ao salvar diz que o tema voltará ao padrão do aparelho. Na reprodução com leitura disponível e `setItem` bloqueado, uma escolha anterior Escuro permaneceu salva. Após escolher Claro, a tela aplicou o novo tema durante a sessão e voltou para Escuro ao recarregar. Em uma futura revisão do componente, o Antigravity pode descrever a ocorrência como preferência atual temporária, sem afirmar qual tema será restaurado.
+
+O Galaxy S25 Ultra e o notebook permanecem no aceite físico do MVP. A revisão aqui usou emulação de celular e navegador no PC. O resultado técnico é da branch de trabalho e aguarda autorização de integração.
 
 ## Evidências de cada revisão futura
 

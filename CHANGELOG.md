@@ -5,7 +5,7 @@
 ### Início da fundação · 11/12/2026
 
 - Cássio aprovou a direção visual e autorizou o primeiro incremento de fundação em branch de trabalho.
-- Escopo inicial definido como ambiente local reproduzível, verificações e interface responsiva mínima.
+- O Antigravity implementou a base local em React, TypeScript, Vite e Tailwind, com navegação responsiva e controle de tema. O Codex verificou instalação limpa, lint, tipos, nove testes e build. FND-01 foi aprovada tecnicamente com uma observação não bloqueante na branch de trabalho.
 
 ### Esclarecimentos de uso e troca · 11/12/2026
 

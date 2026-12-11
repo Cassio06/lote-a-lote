@@ -1,6 +1,6 @@
 # Backlog inicial
 
-Planejamento baseado nas seções 9 e 10 do [documento mestre](../DOCUMENTO_MESTRE.md). F0-01 registrou a entrega documental. FND-01 está autorizada para iniciar em branch de trabalho. As demais tarefas seguem seus gates e [decisões](DECISOES.md). As coberturas abaixo descrevem evidências a produzir. Os pareceres ficam no [registro de revisão](REVISOES.md).
+Planejamento baseado nas seções 9 e 10 do [documento mestre](../DOCUMENTO_MESTRE.md). F0-01 registrou a entrega documental. FND-01 foi aprovada tecnicamente em branch de trabalho e aguarda integração. As demais tarefas seguem seus gates e [decisões](DECISOES.md). Os pareceres e evidências ficam no [registro de revisão](REVISOES.md).
 
 ## Fundação e operação
 
@@ -8,7 +8,7 @@ Planejamento baseado nas seções 9 e 10 do [documento mestre](../DOCUMENTO_MEST
 |---|---|---|---|
 | F0-01 · P0 | Repositório privado e documentação inicial | Acesso autenticado | CA-47. Conferir visibilidade, URL, branch, commit remoto e arquivos rastreados. |
 | F0-02 · P0 | Aceite da arquitetura, do núcleo financeiro e do fluxo Git | F0-01 | Liberação registrada para o escopo local de FND-01. Registrar as aprovações restantes antes de integrar na `main` ou implementar as regras que dependem delas. |
-| FND-01 · P0 | Ambiente local reproduzível, ferramentas, build, testes iniciais e interface responsiva mínima funcional | Liberação de FND-01 registrada em F0-02 | Instalar a partir do lockfile em ambiente limpo. Executar análise estática, checagem de tipos, testes e build. Conferir tema, uso por teclado e toque e ausência de credenciais. RNF-03/07/09/10. |
+| FND-01 · P0 | Ambiente local reproduzível, ferramentas, build, testes iniciais e interface responsiva mínima funcional | Liberação de FND-01 registrada em F0-02 | Aprovado com observação P2 no SHA `0e838481f3e3b2989263a621cb5ce4fba1f6f87b`. Instalação limpa, lint, tipos, nove testes, build e interface verificados. RNF-03/07/09/10. |
 | FND-02 · P0 | Auth privada, recuperação de sessão, organização e isolamento | FND-01 | CA-18. Exercitar APIs, dados e arquivos quando habilitados com proprietário A, usuário B e visitante. Verificar escopo de funções, grants e acesso direto. RNF-01/02. |
 | FND-03 · P0 | Modelagem, migrations fundacionais, contratos de comandos, eventos, linhagem e granularidade legada | FND-02 | Revisar chaves compostas, datas, precisão, dependências e invariantes. Testar migrations limpas, unicidade, rejeição de vínculos cruzados e retry com conteúdo divergente. RNF-04/05/11/13. |
 | UX-01 · P0 | Wireframes e fluxos de compra, estoque, venda, troca, importação e dashboard | FND-01, D-21 | Cássio valida as jornadas desktop/mobile. Conferir navegação, filtros, foco, confirmação, estados de ausência, erro e carregamento. RNF-07/15. |
