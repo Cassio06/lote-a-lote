@@ -39,13 +39,17 @@ jobs:
           npm test
           npm run build
 
-      - name: Conferir ausência de chaves privilegiadas no bundle
+      - name: Conferir bundle real (ReservationsSection incluída e sem credenciais)
         run: |
           if grep -rnE "SUPABASE_SERVICE_ROLE_KEY|PROVISION_PASSWORD|sb_secret_[A-Za-z0-9_-]{8,}|c2VydmljZV9yb2xl" dist/; then
             echo "Erro: padrão de credencial ou chave privilegiada encontrado no bundle dist/."
             exit 1
           fi
-          echo "Bundle verificado: nenhuma credencial ou chave privilegiada encontrada."
+          if ! grep -rq "Encerrar reserva vencida" dist/assets/; then
+            echo "Erro: seção real de reservas (NEG-01) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          echo "Bundle verificado: ReservationsSection real presente e nenhuma credencial encontrada."
 
       - name: Iniciar Supabase efêmero local (Postgres, Auth, PostgREST e Mailpit)
         shell: bash
@@ -209,7 +213,7 @@ jobs:
           LOCAL_SMTP_URL="$SMTP_UI_URL" \
           npm run test:integration
 
-      - name: Verificar App real + Supabase efêmero no Chromium headless (P1.1, P1.2 e viewport 320px)
+      - name: Verificar App real + Supabase efêmero no Chromium headless (FIN-01 e NEG-01 em 320/390/1280px)
         shell: bash
         run: |
           set -euo pipefail
@@ -247,6 +251,13 @@ jobs:
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
           node scripts/verify-fin01-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-neg01-app-supabase-e2e.mjs
 
       - name: Encerrar containers efêmeros do Supabase
         if: always()

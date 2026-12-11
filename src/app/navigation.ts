@@ -1,4 +1,10 @@
-export type NavSectionId = 'inicio' | 'estoque' | 'aquisicoes' | 'financeiro' | 'aparencia'
+export type NavSectionId =
+  | 'inicio'
+  | 'estoque'
+  | 'aquisicoes'
+  | 'reservas'
+  | 'financeiro'
+  | 'aparencia'
 
 export interface NavItem {
   readonly id: NavSectionId
@@ -21,6 +27,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
     id: 'aquisicoes',
     label: 'Aquisições',
     description: 'Compras, frete direto, unidades físicas e alocação de custo',
+  },
+  {
+    id: 'reservas',
+    label: 'Reservas',
+    description: 'Reservas de unidades, sinais, parcelas previstas e devoluções',
   },
   {
     id: 'financeiro',

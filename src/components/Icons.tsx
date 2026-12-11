@@ -435,3 +435,21 @@ export function WalletIcon(props: IconProps) {
     </svg>
   )
 }
+
+export function BookmarkIcon(props: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M6 4.5A2.5 2.5 0 0 1 8.5 2h7A2.5 2.5 0 0 1 18 4.5v17l-6-3.5-6 3.5v-17Z" />
+      <path d="M9.5 8.5h5" />
+    </svg>
+  )
+}

@@ -210,7 +210,7 @@ async function assertNoHorizontalOverflow(cdp, contextLabel, checkMobileNav = fa
   }
   if (checkMobileNav) {
     if (
-      metrics.navCount !== 5 ||
+      metrics.navCount !== 6 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||

@@ -13,6 +13,16 @@ import {
   loadPendingFinanceCommandMarker,
   savePendingFinanceCommandMarker,
 } from './finance/pendingFinanceCommandStorage'
+import {
+  clearAllPendingReservationCommandMarkers,
+  loadPendingReservationCommandMarker,
+  savePendingReservationCommandMarker,
+} from './reservations/pendingReservationCommandStorage'
+import {
+  getPendingReservationController,
+  resetAllPendingReservationControllers,
+} from './components/reservations/pendingReservationController'
+import type { ReservationsService } from './reservations/types'
 import { parseMoneyCents } from './domain/contracts'
 import {
   clearAllPendingPriceChangeMarkers,
@@ -726,16 +736,65 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i)).toHaveValue('4070')
   })
 
-  it('FIN-01 · exibe os cinco destinos mobile em uma fileira (grid-cols-5) e limpa marcadores financeiros ao sair', async () => {
+  it('FIN-01 / NEG-01 · exibe os seis destinos mobile em uma fileira (grid-cols-6) e limpa marcadores financeiros e de reservas ao sair', async () => {
     mockMatchMedia(false)
     const user = userEvent.setup()
     clearAllPendingFinanceCommandMarkers()
+    clearAllPendingReservationCommandMarkers()
+    resetAllPendingReservationControllers()
     savePendingFinanceCommandMarker('user-1', 'comp-1', {
       commandType: 'record_financial_settlement',
       idempotencyKey: 'fin01-logout-clear-test',
       obligationId: 'ob-1',
       startedAt: '2026-12-11T12:00:00.000Z',
     })
+    savePendingReservationCommandMarker('user-1', 'comp-1', {
+      commandType: 'create_reservation',
+      idempotencyKey: 'neg01-logout-clear-test',
+      reservationId: null,
+      startedAt: '2026-12-11T12:05:00.000Z',
+    })
+
+    const fakeReservations: ReservationsService = {
+      listReservations: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          companyId: 'comp-1',
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+          totals: {
+            totalCount: 0,
+            openCount: 0,
+            expiredPendingCount: 0,
+            cancelledCount: 0,
+            expiredCount: 0,
+            openAgreedTotalCents: 0n,
+            openNetReceivedTotalCents: 0n,
+            openRemainingTotalCents: 0n,
+            unlinkedLegacyReservedItemCount: 0,
+          },
+          filteredTotalCount: 0,
+          limit: 25,
+          offset: 0,
+          hasMore: false,
+          items: [],
+          legacyReservedItems: [],
+        },
+      })),
+      getReservationDetail: vi.fn(),
+      queryEligibleItems: vi.fn(),
+      getEligibleItemsByIds: vi.fn(),
+      createReservation: vi.fn(),
+      recordPayment: vi.fn(),
+      recordRefund: vi.fn(),
+      closeReservation: vi.fn(),
+      checkCommandResult: vi.fn(),
+      abandonCommand: vi.fn(),
+    }
+
+    // Garante que o controlador em memória também tenha o marcador ativo antes de sair.
+    const controller = getPendingReservationController(fakeReservations, 'user-1', 'comp-1')
+    expect(controller.getSnapshot().marker?.idempotencyKey).toBe('neg01-logout-clear-test')
 
     const fakeAuth = createFakeAuthService({
       initialUser: { id: 'user-1', email: 'owner@exemplo.invalid' },
@@ -747,14 +806,21 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
         acquisitionsServiceOverride={null}
         inventoryServiceOverride={null}
         financeServiceOverride={null}
+        reservationsServiceOverride={fakeReservations}
         configurationIssueOverride={null}
       />,
     )
 
-    const bottomNav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
+    // Com marcador NEG-01 pendente na sessão, abre Reservas exibindo o painel de recuperação sem envio automático.
+    expect(
+      await screen.findByRole('heading', { level: 2, name: /Confirmação pendente/i }),
+    ).toBeInTheDocument()
+
+    const bottomNav = screen.getByRole('navigation', { name: 'Navegação inferior' })
     const grid = bottomNav.firstElementChild
-    expect(grid).toHaveClass('grid-cols-5')
-    expect(within(bottomNav).getAllByRole('button')).toHaveLength(5)
+    expect(grid).toHaveClass('grid-cols-6')
+    expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
+    expect(within(bottomNav).getByRole('button', { name: 'Reservas' })).toBeInTheDocument()
     expect(within(bottomNav).getByRole('button', { name: 'Financeiro' })).toBeInTheDocument()
 
     const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
@@ -763,6 +829,8 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
       await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i }),
     ).toBeInTheDocument()
     expect(loadPendingFinanceCommandMarker('user-1', 'comp-1')).toBeNull()
+    expect(loadPendingReservationCommandMarker('user-1', 'comp-1')).toBeNull()
+    expect(controller.getSnapshot().marker).toBeNull()
   })
 
   it('FIN-01 · navega Financeiro → Compra de origem → Voltar ao financeiro', async () => {
@@ -902,6 +970,388 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(await screen.findByRole('heading', { level: 1, name: 'Lote Navegação' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /Voltar ao financeiro/i }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
+  })
+
+  it('NEG-01 · liga Estoque → Reservar unidade (por ID) e Financeiro → Ver reserva → Voltar ao financeiro', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+    clearAllPendingReservationCommandMarkers()
+    resetAllPendingReservationControllers()
+
+    const sampleItem = {
+      id: 'item-res-nav-1',
+      company_id: 'comp-1',
+      sku: 'HW-2026-0099',
+      category: 'GPU',
+      brand: 'NVIDIA',
+      model: 'RTX 4070',
+      title: 'RTX 4070 Reserva Nav',
+      serial_number: null,
+      condition: 'used' as const,
+      operational_status: 'available' as const,
+      currency_code: 'BRL' as const,
+      entry_date: '2026-12-01',
+      allocated_cost_cents: parseMoneyCents(110000),
+      listed_price_cents: parseMoneyCents(150000),
+      origin_acquisition_id: 'acq-res-1',
+      version: 3,
+      notes: null,
+      source_system: 'app' as const,
+      recorded_by_source: 'user' as const,
+      created_by: 'user-1',
+      recorded_at: '2026-12-01T10:00:00Z',
+      updated_at: '2026-12-01T10:00:00Z',
+    }
+    const sampleRow = {
+      item: sampleItem,
+      origin: {
+        acquisitionId: 'acq-res-1',
+        title: 'Compra RTX Reserva',
+        acquisitionType: 'single_item' as const,
+        competenceDate: '2026-12-01',
+        contractedAmountCents: parseMoneyCents(110000),
+      },
+      costState: 'declared' as const,
+      isPhysical: true,
+      isAvailable: true,
+      ageState: 'known' as const,
+      ageDays: 10,
+      directCostCents: parseMoneyCents(0),
+      directCostEntryCount: 0,
+      totalCostCents: parseMoneyCents(110000),
+    }
+
+    const fakeAuth = createFakeAuthService({
+      initialUser: { id: 'user-1', email: 'owner@exemplo.invalid' },
+    })
+
+    const fakeInventory: InventoryService = {
+      queryInventory: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          items: [sampleRow],
+          filtered: {
+            total: 1,
+            physical: 1,
+            available: 1,
+            costMissing: 0,
+            priceMissing: 0,
+            ageUnavailable: 0,
+          },
+          company: {
+            total: 1,
+            physical: 1,
+            available: 1,
+            costMissing: 0,
+            priceMissing: 0,
+            ageUnavailable: 0,
+          },
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+          limit: 25,
+          offset: 0,
+          page: 0,
+          pageCount: 1,
+        },
+      })),
+      listOriginOptions: vi.fn(async () => ({ ok: true as const, data: [] })),
+      getItemDetail: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          row: sampleRow,
+          origin: {
+            id: 'acq-res-1',
+            company_id: 'comp-1',
+            acquisition_type: 'single_item' as const,
+            title: 'Compra RTX Reserva',
+            status: 'open' as const,
+            competence_date: '2026-12-01',
+            currency_code: 'BRL' as const,
+            contracted_amount_cents: parseMoneyCents(110000),
+            cost_allocation_method: 'manual' as const,
+            cost_allocated_at: '2026-12-01T10:00:00Z',
+            notes: null,
+            source_system: 'app' as const,
+            recorded_by_source: 'user' as const,
+            created_by: 'user-1',
+            recorded_at: '2026-12-01T10:00:00Z',
+            updated_at: '2026-12-01T10:00:00Z',
+          },
+          events: [],
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+        },
+      })),
+      changeListedPrice: vi.fn(),
+      checkPriceChange: vi.fn(),
+      abandonPriceChange: vi.fn(),
+    }
+
+    const fakeFinance = {
+      queryOverview: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          companyId: 'comp-1',
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+          hasOpeningBalance: false,
+          acquisitionCoverage: null,
+          cashCompany: {
+            entryCount: 1,
+            totalInflowsCents: 50000n,
+            totalOutflowsCents: 0n,
+            netRegisteredMovementsCents: 50000n,
+          },
+          cashFiltered: {
+            entryCount: 1,
+            totalInflowsCents: 50000n,
+            totalOutflowsCents: 0n,
+            netRegisteredMovementsCents: 50000n,
+            byOrigin: {
+              acquisition_supplier: 0n,
+              acquisition_freight: 0n,
+              direct_item_cost: 0n,
+              general_expense: 0n,
+              reservation_receipt: 50000n,
+              reservation_refund: 0n,
+            },
+          },
+          obligationsSummary: {
+            totalCount: 0,
+            openCount: 0,
+            partiallyPaidCount: 0,
+            paidCount: 0,
+            totalExpectedRemainingCents: 0n,
+            overdueCount: 0,
+            overdueRemainingCents: 0n,
+            noDueDateOpenCount: 0,
+          },
+          obligationsFilteredTotal: 0,
+          obligations: [],
+          cashEntries: [
+            {
+              id: 'ce-res-1',
+              companyId: 'comp-1',
+              entryDirection: 'inflow' as const,
+              entryOrigin: 'reservation_receipt' as const,
+              obligationId: null,
+              settlementId: null,
+              originAcquisitionId: null,
+              originItemId: null,
+              originCostEntryId: null,
+              originReservationId: 'res-nav-1',
+              reservationPaymentId: 'rpay-1',
+              reservationRefundId: null,
+              effectiveDate: '2026-12-11',
+              currencyCode: 'BRL' as const,
+              amountCents: parseMoneyCents(50000),
+              paymentMethod: 'pix' as const,
+              description: 'Sinal de reserva · Cliente Nav',
+              reconciliationStatus: 'unreconciled' as const,
+              actorUserId: 'user-1',
+              actorSource: 'user' as const,
+              recordedAt: '2026-12-11T10:00:00Z',
+              counterpartyName: 'Cliente Nav',
+              obligationCompetenceDate: null,
+              obligationDueDate: null,
+              acquisitionTitle: null,
+              itemSku: null,
+              itemTitle: null,
+              reservationCustomerName: 'Cliente Nav',
+            },
+          ],
+          unlinkedDirectCosts: [],
+        },
+      })),
+      getObligationDetail: vi.fn(),
+      createObligation: vi.fn(),
+      recordSettlement: vi.fn(),
+      checkCommandResult: vi.fn(),
+      abandonCommand: vi.fn(),
+    }
+
+    const getEligibleItemsByIdsSpy = vi.fn(async () => ({
+      ok: true as const,
+      data: {
+        items: [sampleRow],
+        unavailableItemIds: [],
+        businessDate: '2026-12-11',
+        timezone: 'America/Sao_Paulo',
+      },
+    }))
+
+    const fakeReservations: ReservationsService = {
+      listReservations: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          companyId: 'comp-1',
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+          totals: {
+            totalCount: 1,
+            openCount: 1,
+            expiredPendingCount: 0,
+            cancelledCount: 0,
+            expiredCount: 0,
+            openAgreedTotalCents: 150000n,
+            openNetReceivedTotalCents: 50000n,
+            openRemainingTotalCents: 100000n,
+            unlinkedLegacyReservedItemCount: 0,
+          },
+          filteredTotalCount: 1,
+          limit: 25,
+          offset: 0,
+          hasMore: false,
+          items: [],
+          legacyReservedItems: [],
+        },
+      })),
+      getReservationDetail: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+          reservation: {
+            id: 'res-nav-1',
+            companyId: 'comp-1',
+            status: 'open' as const,
+            displayState: 'open' as const,
+            isExpiredPending: false,
+            version: 2,
+            customerName: 'Cliente Nav',
+            customerContact: null,
+            currencyCode: 'BRL' as const,
+            agreedAmountCents: parseMoneyCents(150000),
+            totalReceivedCents: 50000n,
+            totalRefundedCents: 0n,
+            netReceivedCents: parseMoneyCents(50000),
+            retainedAmountCents: parseMoneyCents(0),
+            remainingAgreedCents: parseMoneyCents(100000),
+            unsettledDepositCents: parseMoneyCents(50000),
+            depositHandlingStatus: 'pending_settlement' as const,
+            expiresOn: '2026-12-20',
+            itemCount: 1,
+            itemSkus: [sampleItem.sku],
+            installmentCount: 0,
+            overdueInstallmentCount: 0,
+            nextDueDate: null,
+            notes: null,
+            closedAt: null,
+            closedAction: null,
+            closedReason: null,
+            closedBy: null,
+            createdBy: 'user-1',
+            recordedAt: '2026-12-11T10:00:00Z',
+            updatedAt: '2026-12-11T10:00:00Z',
+          },
+          items: [
+            {
+              reservationItemId: 'ri-1',
+              itemId: sampleItem.id,
+              sku: sampleItem.sku,
+              title: sampleItem.title,
+              category: sampleItem.category,
+              condition: sampleItem.condition,
+              operationalStatus: 'reserved' as const,
+              allocatedCostCents: sampleItem.allocated_cost_cents,
+              directCostCents: parseMoneyCents(0),
+              totalCostCents: sampleItem.allocated_cost_cents,
+              listedPriceCents: sampleItem.listed_price_cents,
+              originAcquisitionId: 'acq-res-1',
+              originAcquisitionTitle: 'Compra RTX Reserva',
+              reservedAt: '2026-12-11T10:00:00Z',
+              releasedAt: null,
+            },
+          ],
+          installments: [],
+          payments: [
+            {
+              id: 'rpay-1',
+              reservationId: 'res-nav-1',
+              installmentId: null,
+              paymentKind: 'deposit' as const,
+              amountCents: parseMoneyCents(50000),
+              refundedAmountCents: parseMoneyCents(0),
+              refundableRemainingCents: parseMoneyCents(50000),
+              effectiveDate: '2026-12-11',
+              paymentMethod: 'pix' as const,
+              cashEntryId: 'ce-res-1',
+              reconciliationStatus: 'unreconciled' as const,
+              notes: null,
+              recordedAt: '2026-12-11T10:00:00Z',
+            },
+          ],
+          refunds: [],
+          depositResolution: {
+            handlingStatus: 'pending_settlement' as const,
+            totalReceivedCents: 50000n,
+            totalRefundedCents: 0n,
+            netReceivedCents: parseMoneyCents(50000),
+            retainedAmountCents: parseMoneyCents(0),
+            unsettledBalanceCents: parseMoneyCents(50000),
+            retentionConfirmedAt: null,
+            retentionConfirmedBy: null,
+            retentionReason: null,
+          },
+        },
+      })),
+      queryEligibleItems: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          items: [sampleRow],
+          totalCount: 1,
+          limit: 25,
+          offset: 0,
+          hasMore: false,
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+        },
+      })),
+      getEligibleItemsByIds: getEligibleItemsByIdsSpy,
+      createReservation: vi.fn(),
+      recordPayment: vi.fn(),
+      recordRefund: vi.fn(),
+      closeReservation: vi.fn(),
+      checkCommandResult: vi.fn(),
+      abandonCommand: vi.fn(),
+    }
+
+    render(
+      <App
+        authServiceOverride={fakeAuth.service}
+        acquisitionsServiceOverride={null}
+        inventoryServiceOverride={fakeInventory}
+        financeServiceOverride={fakeFinance}
+        reservationsServiceOverride={fakeReservations}
+        configurationIssueOverride={null}
+      />,
+    )
+
+    // 1. Estoque -> detalhe da unidade disponível -> Reservar unidade -> consulta pontual por ID
+    await user.click(await screen.findByRole('button', { name: 'Consultar estoque' }))
+    const detailBtns = await screen.findAllByRole('button', {
+      name: /Ver detalhe de RTX 4070 Reserva Nav/i,
+    })
+    await user.click(detailBtns[0]!)
+    await user.click(await screen.findByRole('button', { name: 'Reservar unidade' }))
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Nova reserva/i }),
+    ).toBeInTheDocument()
+    expect(getEligibleItemsByIdsSpy).toHaveBeenCalledWith('comp-1', ['item-res-nav-1'])
+
+    // 2. Financeiro -> entrada de caixa de reserva -> Ver reserva -> Voltar ao financeiro
+    const bottomNav = screen.getByRole('navigation', { name: 'Navegação inferior' })
+    await user.click(within(bottomNav).getByRole('button', { name: 'Financeiro' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
+
+    await user.click(await screen.findByRole('button', { name: /Ver reserva/i }))
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Reserva de Cliente Nav/i }),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Voltar ao financeiro' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
   })
 })
