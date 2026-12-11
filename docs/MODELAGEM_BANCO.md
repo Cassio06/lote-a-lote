@@ -251,3 +251,24 @@ As tabelas `public.acquisitions`, `public.inventory_items` e `public.inventory_i
 | `public.get_idempotent_command_result(...)` | Reconciliar somente leitura o estado de um comando idempotente (`completed`, `in_progress`, `abandoned`, `not_found`) via `pg_try_advisory_xact_lock` na mesma chave | **Revogado** (`REVOKE ALL`) | `EXECUTE` (`SECURITY DEFINER`; valida `auth.uid()`, vínculo `active` e `actor_user_id = auth.uid()`) | Restrita à própria empresa e ao próprio ator autenticado; ausência de recibo (`not_found` ou `in_progress`) mantém o resultado incerto e nunca libera edição sozinha. |
 | `public.abandon_idempotent_command(...)` | Encerrar definitivamente no servidor uma chave de comando incerta (`tombstone` `status = 'abandoned'`) com coordenação pela mesma chave (`pg_advisory_xact_lock`) | **Revogado** (`REVOKE ALL`) | `EXECUTE` (`SECURITY DEFINER`; valida `auth.uid()`, vínculo `active` e autoria) | Aguarda tentativa em curso; se já confirmou, devolve o recibo sem abandonar; se não gravou, registra `abandoned` imutável impedindo que chegadas atrasadas gravem depois (`SQLSTATE P0410`). |
 | `public.list_company_acquisitions_summary(...)` | Listar páginas de aquisições (`limit <= 500`, `offset >= 0`) com contagem e soma agregada completas de unidades no banco | **Revogado** (`REVOKE ALL`) | `EXECUTE` (`SECURITY INVOKER`; aplica RLS nativamente) | Evita truncamento em 1.000 linhas do PostgREST e evita URLs com lista de IDs, preservando isolamento por empresa. |
+
+---
+
+## 9. Extensão operacional da EST-02 (consulta de estoque e alteração auditável de preço anunciado)
+
+Implementada na migration estritamente aditiva `20261211000700_est02_inventory_query_and_price_change.sql`, preservando integralmente as migrations de FND-02, FND-03 e EST-01 (`20261211000100` a `20261211000600`) sem alterar tabelas, colunas, constraints ou triggers existentes.
+
+### 9.1 Índices aditivos (RNF-08)
+
+- `idx_inventory_items_company_condition` em `public.inventory_items (company_id, condition)`.
+- `idx_inventory_items_company_listed_price` parcial em `public.inventory_items (company_id, listed_price_cents) WHERE listed_price_cents IS NOT NULL`.
+
+### 9.2 RPCs públicos restritos e matriz de privilégios
+
+As tabelas `public.acquisitions`, `public.inventory_items` e `public.inventory_item_events` permanecem somente leitura (`SELECT`) para `authenticated` e inacessíveis para `anon`. A escrita do preço anunciado passa exclusivamente pela RPC autorizada:
+
+| Função (`public`) | Finalidade única | `PUBLIC` / `anon` | `authenticated` | Garantias transacionais e de isolamento |
+|---|---|---|---|---|
+| `public.query_company_inventory(...)` | Consultar estoque filtrado (busca literal por modelo, marca, categoria, título e SKU; origem, condição, situação, idade no fuso da empresa e faixa/zero/ausência de preço), paginado (`limit <= 100`, sem teto de 1.000 linhas do PostgREST), com ordenação estável e totais físico/disponível separados no escopo filtrado e da empresa | **Revogado** (`REVOKE ALL`) | `EXECUTE` (`SECURITY INVOKER`; exige `auth.uid()` e vínculo `active`, preservando RLS nas tabelas) | Somente leitura; calcula idade no fuso de negócio da empresa sem inventar datas; diferencia preço ausente de zero declarado e custo pendente/desconhecido. |
+| `public.change_inventory_item_listed_price(...)` | Atualizar `listed_price_cents` em centavos inteiros e registrar evento imutável `adjustment_note` (`details.action = 'listed_price_change'`) com valor anterior, valor novo, ator (`auth.uid()`) e data de negócio | **Revogado** (`REVOKE ALL`) | `EXECUTE` (`SECURITY DEFINER`; exige `auth.uid()` e vínculo `active`) | Mesma transação com `internal.begin_idempotent_command` / `complete_idempotent_command`, lock `FOR UPDATE` na unidade, controle otimista de concorrência (`p_expected_version`, `SQLSTATE P0411`), bloqueio de unidades em saída (`sold`, `traded`, `discarded`) e preservação integral de custo atribuído, status físico, caixa e resultado realizado. |
+| `public.get_idempotent_command_result(...)` e `public.abandon_idempotent_command(...)` | Estendem a lista de `command_type` aceitos para incluir `'change_inventory_item_listed_price'`, mantendo intactas assinaturas, retornos e contratos da EST-01 | **Revogado** (`REVOKE ALL`) | `EXECUTE` (`SECURITY DEFINER`; valida `auth.uid()`, vínculo `active` e autoria) | Coordenação pela mesma chave (`pg_try_advisory_xact_lock` / `pg_advisory_xact_lock`) e tombstone imutável `'abandoned'` (`SQLSTATE P0410`). |

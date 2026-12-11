@@ -8,6 +8,12 @@ import {
   savePendingCommandMarker,
 } from './acquisitions/pendingCommandStorage'
 import type { AcquisitionsService } from './acquisitions/types'
+import { parseMoneyCents } from './domain/contracts'
+import {
+  clearAllPendingPriceChangeMarkers,
+  savePendingPriceChangeMarker,
+} from './inventory/pendingPriceChangeStorage'
+import type { InventoryService } from './inventory/types'
 import type {
   ActionResult,
   AuthChangeEvent,
@@ -165,6 +171,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     window.localStorage.clear()
     window.sessionStorage.clear()
     clearAllPendingCommandMarkers()
+    clearAllPendingPriceChangeMarkers()
     window.history.replaceState(null, '', '/')
     document.documentElement.removeAttribute('data-theme')
     document.documentElement.classList.remove('dark')
@@ -516,5 +523,199 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     // Nova consulta ocorre somente por ação manual explícita do usuário
     await user.click(screen.getByRole('button', { name: 'Verificar confirmação pendente' }))
     expect(checkSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('reconcilia alteração de preço pendente no máximo uma vez na recarga sob erro de rede e preserva filtros na navegação item → aquisição → volta', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+
+    savePendingPriceChangeMarker('user-1', 'comp-1', {
+      commandType: 'change_inventory_item_listed_price',
+      idempotencyKey: 'est02-price-reload-network-fail',
+      itemId: 'item-1',
+      startedAt: '2026-12-11T09:00:00Z',
+    })
+
+    const fakeAuth = createFakeAuthService({
+      initialUser: { id: 'user-1', email: 'owner@exemplo.invalid' },
+    })
+
+    const checkPriceSpy = vi.fn(async () => ({
+      ok: false as const,
+      code: 'network' as const,
+      message: 'Sem rede para reconciliar alteração de preço.',
+    }))
+
+    const sampleRow = {
+      item: {
+        id: 'item-1',
+        company_id: 'comp-1',
+        origin_acquisition_id: 'acq-1',
+        sku: 'GPU-0001',
+        category: 'GPU',
+        title: 'RTX 4070 Super',
+        brand: 'NVIDIA',
+        model: '4070 Super',
+        serial_number: null,
+        condition: 'like_new' as const,
+        operational_status: 'available' as const,
+        entry_date: '2026-12-01',
+        currency_code: 'BRL' as const,
+        allocated_cost_cents: parseMoneyCents(250000),
+        listed_price_cents: parseMoneyCents(310000),
+        notes: null,
+        recorded_by_source: 'user' as const,
+        created_by: 'user-1',
+        recorded_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-01T10:00:00Z',
+        version: 1,
+      },
+      origin: {
+        acquisitionId: 'acq-1',
+        title: 'Compra RTX Origem',
+        acquisitionType: 'single_item' as const,
+        competenceDate: '2026-12-01',
+        contractedAmountCents: parseMoneyCents(250000),
+      },
+      costState: 'declared' as const,
+      isPhysical: true,
+      isAvailable: true,
+      ageState: 'known' as const,
+      ageDays: 10,
+    }
+
+    const fakeInventory: InventoryService = {
+      queryInventory: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          items: [sampleRow],
+          filtered: {
+            total: 1,
+            physical: 1,
+            available: 1,
+            costMissing: 0,
+            priceMissing: 0,
+            ageUnavailable: 0,
+          },
+          company: {
+            total: 1,
+            physical: 1,
+            available: 1,
+            costMissing: 0,
+            priceMissing: 0,
+            ageUnavailable: 0,
+          },
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+          limit: 25,
+          offset: 0,
+          page: 0,
+          pageCount: 1,
+        },
+      })),
+      listOriginOptions: vi.fn(async () => ({ ok: true as const, data: [] })),
+      getItemDetail: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          row: sampleRow,
+          origin: {
+            id: 'acq-1',
+            company_id: 'comp-1',
+            acquisition_type: 'single_item' as const,
+            title: 'Compra RTX Origem',
+            status: 'open' as const,
+            competence_date: '2026-12-01',
+            currency_code: 'BRL' as const,
+            contracted_amount_cents: parseMoneyCents(250000),
+            cost_allocation_method: 'manual' as const,
+            cost_allocated_at: '2026-12-01T10:00:00Z',
+            notes: null,
+            source_system: 'app' as const,
+            recorded_by_source: 'user' as const,
+            created_by: 'user-1',
+            recorded_at: '2026-12-01T10:00:00Z',
+            updated_at: '2026-12-01T10:00:00Z',
+          },
+          events: [],
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+        },
+      })),
+      changeListedPrice: vi.fn(),
+      checkPriceChange: checkPriceSpy,
+      abandonPriceChange: vi.fn(async () => ({
+        ok: true as const,
+        data: { outcome: 'abandoned' as const },
+      })),
+    }
+
+    const fakeAcquisitions: AcquisitionsService = {
+      listAcquisitions: vi.fn(async () => ({ ok: true as const, data: [] })),
+      getAcquisitionDetail: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          acquisition: {
+            id: 'acq-1',
+            company_id: 'comp-1',
+            acquisition_type: 'single_item' as const,
+            title: 'Compra RTX Origem',
+            status: 'open' as const,
+            competence_date: '2026-12-01',
+            currency_code: 'BRL' as const,
+            contracted_amount_cents: parseMoneyCents(250000),
+            cost_allocation_method: 'manual' as const,
+            cost_allocated_at: '2026-12-01T10:00:00Z',
+            notes: null,
+            source_system: 'app' as const,
+            recorded_by_source: 'user' as const,
+            created_by: 'user-1',
+            recorded_at: '2026-12-01T10:00:00Z',
+            updated_at: '2026-12-01T10:00:00Z',
+          },
+          items: [sampleRow.item],
+          events: [],
+          allocatedSumCents: parseMoneyCents(250000),
+          allocationStatus: 'allocated' as const,
+        },
+      })),
+      createAcquisition: vi.fn(),
+      completeInitialCostAllocation: vi.fn(),
+    }
+
+    render(
+      <StrictMode>
+        <App
+          authServiceOverride={fakeAuth.service}
+          acquisitionsServiceOverride={fakeAcquisitions}
+          inventoryServiceOverride={fakeInventory}
+          configurationIssueOverride={null}
+        />
+      </StrictMode>,
+    )
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 2,
+        name: /Alteração de preço anterior com resultado incerto/i,
+      }),
+    ).toBeInTheDocument()
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    expect(checkPriceSpy).toHaveBeenCalledTimes(1)
+
+    // Aplica filtro de busca, abre detalhe do item, navega até aquisição de origem e volta preservando o filtro
+    await user.type(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), '4070')
+    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    const detailBtns = await screen.findAllByRole('button', { name: /Ver detalhe de RTX 4070 Super/i })
+    await user.click(detailBtns[0]!)
+    await user.click(await screen.findByRole('button', { name: /Abrir aquisição de origem/i }))
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Compra RTX Origem' }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Voltar ao item no estoque/i }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'RTX 4070 Super' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Voltar ao estoque/i }))
+    expect(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i)).toHaveValue('4070')
   })
 })

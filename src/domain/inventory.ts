@@ -1,0 +1,354 @@
+import type { InventoryItemEventRecord, ItemOperationalStatus, MoneyCents } from './contracts'
+import {
+  MAX_SAFE_CENTS,
+  OPERATIONAL_STATUS_LABELS,
+  formatBrlCents,
+  parseBrlInputToCents,
+} from './acquisitions'
+import { parseMoneyCents } from './contracts'
+import type {
+  AgeState,
+  CostState,
+  InventoryQuery,
+  InventorySort,
+  InventoryStatusFilter,
+} from '../inventory/types'
+
+/** Situações em que a unidade continua fisicamente em posse da empresa (RF-02). */
+export const PHYSICAL_STATUSES: readonly ItemOperationalStatus[] = [
+  'pending_inspection',
+  'available',
+  'reserved',
+  'in_maintenance',
+  'returned_for_inspection',
+] as const
+
+/** Situações de saída definitiva: ficam fora do estoque físico e do disponível. */
+export const EXITED_STATUSES: readonly ItemOperationalStatus[] = [
+  'sold',
+  'traded',
+  'discarded',
+] as const
+
+export const MAX_AGE_DAYS = 36500
+
+export function isPhysicalStatus(status: ItemOperationalStatus): boolean {
+  return PHYSICAL_STATUSES.includes(status)
+}
+
+export function isAvailableStatus(status: ItemOperationalStatus): boolean {
+  return status === 'available'
+}
+
+export function isExitedStatus(status: ItemOperationalStatus): boolean {
+  return EXITED_STATUSES.includes(status)
+}
+
+export const INVENTORY_STATUS_FILTER_OPTIONS: readonly {
+  readonly value: InventoryStatusFilter
+  readonly label: string
+}[] = [
+  { value: 'all', label: 'Todas as situações' },
+  { value: 'physical', label: 'Estoque físico (em posse)' },
+  { value: 'available', label: OPERATIONAL_STATUS_LABELS.available },
+  { value: 'pending_inspection', label: OPERATIONAL_STATUS_LABELS.pending_inspection },
+  { value: 'reserved', label: OPERATIONAL_STATUS_LABELS.reserved },
+  { value: 'in_maintenance', label: OPERATIONAL_STATUS_LABELS.in_maintenance },
+  { value: 'returned_for_inspection', label: OPERATIONAL_STATUS_LABELS.returned_for_inspection },
+  { value: 'sold', label: OPERATIONAL_STATUS_LABELS.sold },
+  { value: 'traded', label: OPERATIONAL_STATUS_LABELS.traded },
+  { value: 'discarded', label: OPERATIONAL_STATUS_LABELS.discarded },
+] as const
+
+export const INVENTORY_SORT_OPTIONS: readonly {
+  readonly value: InventorySort
+  readonly label: string
+}[] = [
+  { value: 'entry_desc', label: 'Entrada mais recente' },
+  { value: 'entry_asc', label: 'Entrada mais antiga' },
+  { value: 'sku_asc', label: 'SKU (A a Z)' },
+  { value: 'sku_desc', label: 'SKU (Z a A)' },
+  { value: 'title_asc', label: 'Título (A a Z)' },
+  { value: 'price_asc', label: 'Preço anunciado (menor primeiro)' },
+  { value: 'price_desc', label: 'Preço anunciado (maior primeiro)' },
+] as const
+
+export const DEFAULT_INVENTORY_QUERY: InventoryQuery = {
+  search: '',
+  origin: 'all',
+  condition: 'all',
+  status: 'all',
+  ageMode: 'any',
+  ageMinDays: null,
+  ageMaxDays: null,
+  priceMode: 'any',
+  priceMinCents: null,
+  priceMaxCents: null,
+  sort: 'entry_desc',
+  page: 0,
+}
+
+/** Conta os filtros ativos (ordenação e página não são filtros). */
+export function countActiveInventoryFilters(query: InventoryQuery): number {
+  let count = 0
+  if (query.search.trim() !== '') count += 1
+  if (query.origin !== 'all') count += 1
+  if (query.condition !== 'all') count += 1
+  if (query.status !== 'all') count += 1
+  if (query.ageMode !== 'any') count += 1
+  if (query.priceMode !== 'any') count += 1
+  return count
+}
+
+export const COST_STATE_LABELS: Record<CostState, string> = {
+  declared: 'Custo atribuído',
+  pending: 'Custo pendente de alocação',
+  unknown: 'Custo desconhecido',
+}
+
+export interface CostDescription {
+  readonly value: string
+  readonly note: string
+  readonly tone: 'normal' | 'attention'
+}
+
+/** Mantém identificáveis custo atribuído, zero declarado, pendente e desconhecido. */
+export function describeCost(state: CostState, cents: MoneyCents | null): CostDescription {
+  if (state === 'declared' && cents !== null) {
+    return {
+      value: formatBrlCents(cents),
+      note: cents === 0 ? 'Zero declarado' : COST_STATE_LABELS.declared,
+      tone: 'normal',
+    }
+  }
+  if (state === 'pending') {
+    return { value: 'Pendente', note: COST_STATE_LABELS.pending, tone: 'attention' }
+  }
+  return { value: 'Desconhecido', note: COST_STATE_LABELS.unknown, tone: 'attention' }
+}
+
+export interface PriceDescription {
+  readonly value: string
+  readonly note: string
+  readonly tone: 'normal' | 'attention'
+}
+
+/** Preço ausente nunca vira zero; zero declarado é sinalizado como tal. */
+export function describeListedPrice(cents: MoneyCents | null): PriceDescription {
+  if (cents === null) {
+    return { value: 'Sem preço', note: 'Preço anunciado ausente', tone: 'attention' }
+  }
+  return {
+    value: formatBrlCents(cents),
+    note: cents === 0 ? 'Zero declarado' : 'Preço anunciado',
+    tone: 'normal',
+  }
+}
+
+export const AGE_UNAVAILABLE_REASONS: Record<Exclude<AgeState, 'known'>, string> = {
+  no_entry_date: 'sem data de entrada',
+  future_entry_date: 'data de entrada no futuro',
+  exit_not_recorded: 'saída sem data registrada',
+  invalid_exit_date: 'saída anterior à entrada',
+}
+
+export interface AgeDescription {
+  readonly available: boolean
+  readonly value: string
+  readonly note: string
+}
+
+/** Idade em dias no fuso de negócio; sem data válida mostra "Indisponível" e o motivo. */
+export function describeAge(ageDays: number | null, state: AgeState): AgeDescription {
+  if (state === 'known' && ageDays !== null) {
+    return {
+      available: true,
+      value: `${ageDays} ${ageDays === 1 ? 'dia' : 'dias'}`,
+      note: 'Da data de entrada até hoje ou até a saída registrada',
+    }
+  }
+  const reason = state === 'known' ? 'sem data válida' : AGE_UNAVAILABLE_REASONS[state]
+  return { available: false, value: 'Indisponível', note: reason }
+}
+
+export type ParseAgeBoundResult =
+  | { readonly ok: true; readonly value: number | null }
+  | { readonly ok: false; readonly error: string }
+
+/** Idade em dias inteiros (0 a 36500); vazio significa sem limite. */
+export function parseAgeBoundInput(raw: string): ParseAgeBoundResult {
+  const trimmed = raw.trim()
+  if (trimmed === '') {
+    return { ok: true, value: null }
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, error: 'Informe a idade em dias inteiros (ex.: 30).' }
+  }
+  const value = Number(trimmed)
+  if (!Number.isSafeInteger(value) || value > MAX_AGE_DAYS) {
+    return { ok: false, error: `A idade deve ser no máximo ${MAX_AGE_DAYS} dias.` }
+  }
+  return { ok: true, value }
+}
+
+export type ValidateListedPriceResult =
+  | {
+      readonly ok: true
+      readonly newCents: MoneyCents
+      readonly previousCents: MoneyCents | null
+      readonly deltaCents: number | null
+    }
+  | { readonly ok: false; readonly error: string }
+
+/**
+ * Valida a entrada textual do novo preço anunciado em reais e devolve centavos exatos.
+ * Campo vazio é rejeitado (não existe "remover preço" nesta etapa) e zero explícito é aceito.
+ */
+export function validateListedPriceInput(
+  raw: string,
+  currentCents: MoneyCents | null,
+): ValidateListedPriceResult {
+  const parsed = parseBrlInputToCents(raw)
+  if (!parsed.ok) {
+    return { ok: false, error: parsed.error }
+  }
+  if (parsed.value === null) {
+    return {
+      ok: false,
+      error: 'Informe o novo preço anunciado em reais (use 0,00 para zero declarado).',
+    }
+  }
+  if (parsed.value > MAX_SAFE_CENTS) {
+    return { ok: false, error: 'Valor fora da faixa numérica permitida.' }
+  }
+  if (currentCents !== null && parsed.value === currentCents) {
+    return { ok: false, error: 'O novo preço é igual ao preço anunciado atual.' }
+  }
+  return {
+    ok: true,
+    newCents: parsed.value,
+    previousCents: currentCents,
+    deltaCents: currentCents === null ? null : parsed.value - currentCents,
+  }
+}
+
+export function formatPriceDelta(deltaCents: number | null): string {
+  if (deltaCents === null) {
+    return 'Sem preço anterior para comparar'
+  }
+  if (deltaCents === 0) {
+    return 'Sem diferença'
+  }
+  const sign = deltaCents > 0 ? '+' : '-'
+  return `${sign}${formatBrlCents(parseMoneyCents(Math.abs(deltaCents)))}`
+}
+
+export interface PriceHistoryEntry {
+  readonly eventId: string
+  readonly previousCents: MoneyCents | null
+  readonly newCents: MoneyCents
+  readonly recordedAt: string
+  readonly businessDate: string
+  readonly actorUserId: string | null
+  readonly actorSource: InventoryItemEventRecord['actor_source']
+}
+
+function readExactCents(value: unknown): MoneyCents | null | undefined {
+  if (value === null) {
+    return null
+  }
+  if (typeof value === 'number' || typeof value === 'string') {
+    try {
+      return parseMoneyCents(value)
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+export function isListedPriceChangeEvent(event: InventoryItemEventRecord): boolean {
+  return event.event_type === 'adjustment_note' && event.details?.action === 'listed_price_change'
+}
+
+function compareEventsAscending(a: InventoryItemEventRecord, b: InventoryItemEventRecord): number {
+  const byTime = a.recorded_at.localeCompare(b.recorded_at)
+  return byTime !== 0 ? byTime : a.id.localeCompare(b.id)
+}
+
+/** Histórico de preço anunciado, do mais recente para o mais antigo, lido dos eventos auditados. */
+export function extractPriceHistory(
+  events: readonly InventoryItemEventRecord[],
+): readonly PriceHistoryEntry[] {
+  const entries: PriceHistoryEntry[] = []
+  for (const event of [...events].sort(compareEventsAscending)) {
+    if (!isListedPriceChangeEvent(event)) {
+      continue
+    }
+    const previous = readExactCents(event.details.previous_listed_price_cents)
+    const next = readExactCents(event.details.new_listed_price_cents)
+    if (previous === undefined || next === undefined || next === null) {
+      continue
+    }
+    entries.push({
+      eventId: event.id,
+      previousCents: previous,
+      newCents: next,
+      recordedAt: event.recorded_at,
+      businessDate: event.business_date,
+      actorUserId: event.actor_user_id,
+      actorSource: event.actor_source,
+    })
+  }
+  return entries.reverse()
+}
+
+export interface InventoryCycle {
+  readonly number: number
+  readonly isCurrent: boolean
+  readonly startedAt: string | null
+  readonly events: readonly InventoryItemEventRecord[]
+}
+
+/**
+ * Agrupa os eventos em ciclos. Cada evento `returned` abre um novo ciclo e preserva os anteriores
+ * (RF-02). Sem devoluções registradas há um único ciclo, o atual. Eventos em ordem decrescente.
+ */
+export function splitEventsIntoCycles(
+  events: readonly InventoryItemEventRecord[],
+): readonly InventoryCycle[] {
+  const ascending = [...events].sort(compareEventsAscending)
+  const groups: InventoryItemEventRecord[][] = [[]]
+  for (const event of ascending) {
+    if (event.event_type === 'returned' && groups[groups.length - 1]!.length > 0) {
+      groups.push([])
+    }
+    groups[groups.length - 1]!.push(event)
+  }
+  return groups.map((group, index) => ({
+    number: index + 1,
+    isCurrent: index === groups.length - 1,
+    startedAt: group[0]?.recorded_at ?? null,
+    events: [...group].reverse(),
+  }))
+}
+
+export function describeActor(
+  actorUserId: string | null,
+  actorSource: InventoryItemEventRecord['actor_source'],
+  currentUserId: string,
+): string {
+  if (actorSource === 'system') {
+    return 'Sistema'
+  }
+  if (actorSource === 'migration') {
+    return 'Migração'
+  }
+  if (actorUserId === null) {
+    return 'Autor não registrado'
+  }
+  if (actorUserId === currentUserId) {
+    return 'Você'
+  }
+  return `Usuário …${actorUserId.slice(-6)}`
+}

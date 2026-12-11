@@ -1,0 +1,1280 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  ITEM_CONDITION_LABELS,
+  ITEM_CONDITION_OPTIONS,
+  formatBrlCents,
+  formatCentsForInput,
+  formatIsoDatePtBr,
+  parseBrlInputToCents,
+} from '../../domain/acquisitions'
+import {
+  DEFAULT_INVENTORY_QUERY,
+  INVENTORY_SORT_OPTIONS,
+  INVENTORY_STATUS_FILTER_OPTIONS,
+  countActiveInventoryFilters,
+  describeAge,
+  describeCost,
+  describeListedPrice,
+  parseAgeBoundInput,
+} from '../../domain/inventory'
+import type { ItemCondition } from '../../domain/contracts'
+import {
+  clearAllPendingPriceChangeMarkers,
+  clearPendingPriceChangeMarker,
+  loadPendingPriceChangeMarker,
+  type PendingPriceChangeMarker,
+} from '../../inventory/pendingPriceChangeStorage'
+import type {
+  InventoryAgeMode,
+  InventoryOriginOption,
+  InventoryPage,
+  InventoryPriceMode,
+  InventoryQuery,
+  InventoryService,
+  InventorySort,
+  InventoryStatusFilter,
+} from '../../inventory/types'
+import {
+  AlertTriangleIcon,
+  CheckCircleIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  RefreshIcon,
+  SearchIcon,
+} from '../Icons'
+import { InventoryItemDetailView } from './InventoryItemDetailView'
+import { InventoryStatusBadge } from './InventoryStatusBadge'
+
+interface InventorySectionProps {
+  readonly userId: string
+  readonly companyId: string
+  readonly service: InventoryService | null
+  readonly query: InventoryQuery
+  readonly onQueryChange: (next: InventoryQuery) => void
+  readonly selectedItemId: string | null
+  readonly selectedItemBanner?: string | null
+  readonly onSelectItem: (itemId: string | null, banner?: string | null) => void
+  readonly onOpenAcquisition: (acquisitionId: string) => void
+  readonly autoReconciling?: boolean
+  readonly initialReconcileFeedback?: {
+    readonly kind: 'status' | 'error'
+    readonly message: string
+  } | null
+  readonly onSessionExpired: () => void
+  readonly onPendingMarkerChanged?: () => void
+}
+
+type ListState =
+  | { readonly status: 'loading' }
+  | { readonly status: 'error'; readonly message: string }
+  | { readonly status: 'loaded'; readonly page: InventoryPage }
+
+interface FilterDraft {
+  readonly search: string
+  readonly origin: string
+  readonly condition: ItemCondition | 'all'
+  readonly status: InventoryStatusFilter
+  readonly ageMode: InventoryAgeMode
+  readonly ageMinInput: string
+  readonly ageMaxInput: string
+  readonly priceMode: InventoryPriceMode
+  readonly priceMinInput: string
+  readonly priceMaxInput: string
+  readonly sort: InventorySort
+}
+
+function queryToDraft(query: InventoryQuery): FilterDraft {
+  return {
+    search: query.search,
+    origin: query.origin,
+    condition: query.condition,
+    status: query.status,
+    ageMode: query.ageMode,
+    ageMinInput: query.ageMinDays !== null ? String(query.ageMinDays) : '',
+    ageMaxInput: query.ageMaxDays !== null ? String(query.ageMaxDays) : '',
+    priceMode: query.priceMode,
+    priceMinInput: formatCentsForInput(query.priceMinCents),
+    priceMaxInput: formatCentsForInput(query.priceMaxCents),
+    sort: query.sort,
+  }
+}
+
+export function InventorySection({
+  userId,
+  companyId,
+  service,
+  query,
+  onQueryChange,
+  selectedItemId,
+  selectedItemBanner = null,
+  onSelectItem,
+  onOpenAcquisition,
+  autoReconciling = false,
+  initialReconcileFeedback = null,
+  onSessionExpired,
+  onPendingMarkerChanged,
+}: InventorySectionProps) {
+  const [draft, setDraft] = useState<FilterDraft>(() => queryToDraft(query))
+  const [filterError, setFilterError] = useState<string | null>(null)
+  const [originOptions, setOriginOptions] = useState<readonly InventoryOriginOption[]>([])
+  const [listState, setListState] = useState<ListState>(() =>
+    service
+      ? { status: 'loading' }
+      : { status: 'error', message: 'Serviço de estoque não está disponível neste ambiente.' },
+  )
+  const [reloadToken, setReloadToken] = useState(0)
+  const [pendingMarker, setPendingMarker] = useState<PendingPriceChangeMarker | null>(() =>
+    loadPendingPriceChangeMarker(userId, companyId),
+  )
+  const [reconciling, setReconciling] = useState(false)
+  const [abandoning, setAbandoning] = useState(false)
+  const [reconcileMessage, setReconcileMessage] = useState<string | null>(() =>
+    initialReconcileFeedback?.kind === 'status' ? initialReconcileFeedback.message : null,
+  )
+  const [reconcileError, setReconcileError] = useState<string | null>(() =>
+    initialReconcileFeedback?.kind === 'error' ? initialReconcileFeedback.message : null,
+  )
+
+  const syncPendingMarker = useCallback(() => {
+    setPendingMarker(loadPendingPriceChangeMarker(userId, companyId))
+    onPendingMarkerChanged?.()
+  }, [companyId, onPendingMarkerChanged, userId])
+
+  const triggerReload = useCallback(() => {
+    if (!service) {
+      setListState({
+        status: 'error',
+        message: 'Serviço de estoque não está disponível neste ambiente.',
+      })
+      return
+    }
+    setListState({ status: 'loading' })
+    setReloadToken((prev) => prev + 1)
+  }, [service])
+
+  useEffect(() => {
+    if (!service || selectedItemId !== null) {
+      return
+    }
+    let active = true
+    async function loadOrigins() {
+      const res = await service!.listOriginOptions(companyId)
+      if (!active) return
+      if (!res.ok) {
+        if (res.code === 'session_expired') {
+          clearAllPendingPriceChangeMarkers()
+          onSessionExpired()
+        }
+        return
+      }
+      setOriginOptions(res.data)
+    }
+    void loadOrigins()
+    return () => {
+      active = false
+    }
+  }, [companyId, onSessionExpired, reloadToken, selectedItemId, service])
+
+  useEffect(() => {
+    if (!service || selectedItemId !== null) {
+      return
+    }
+    let active = true
+    async function runQuery() {
+      const res = await service!.queryInventory(companyId, query)
+      if (!active) return
+      if (!res.ok) {
+        if (res.code === 'session_expired') {
+          clearAllPendingPriceChangeMarkers()
+          onSessionExpired()
+          return
+        }
+        setListState({ status: 'error', message: res.message })
+        return
+      }
+      setListState({ status: 'loaded', page: res.data })
+    }
+    void runQuery()
+    return () => {
+      active = false
+    }
+  }, [companyId, onSessionExpired, query, reloadToken, selectedItemId, service])
+
+  async function handleVerifyPendingMarker() {
+    if (!pendingMarker || !service) {
+      return
+    }
+    setReconciling(true)
+    setReconcileError(null)
+    setReconcileMessage(null)
+
+    const res = await service.checkPriceChange(companyId, pendingMarker.idempotencyKey)
+    setReconciling(false)
+
+    if (!res.ok) {
+      if (res.code === 'session_expired') {
+        clearAllPendingPriceChangeMarkers()
+        syncPendingMarker()
+        onSessionExpired()
+        return
+      }
+      setReconcileError(res.message)
+      return
+    }
+
+    if (res.data.status === 'completed') {
+      clearPendingPriceChangeMarker(userId, companyId)
+      syncPendingMarker()
+      onSelectItem(
+        res.data.result.itemId,
+        `Alteração de preço anterior recuperada com segurança: já estava confirmada no banco (${formatBrlCents(res.data.result.listedPriceCents)}).`,
+      )
+      return
+    }
+
+    if (res.data.status === 'abandoned') {
+      clearPendingPriceChangeMarker(userId, companyId)
+      syncPendingMarker()
+      setReconcileMessage(
+        'A tentativa anterior já estava cancelada definitivamente no servidor. Você pode editar preços normalmente.',
+      )
+      triggerReload()
+      return
+    }
+
+    if (res.data.status === 'in_progress') {
+      setReconcileError(
+        'A alteração anterior ainda está em processamento no servidor. Aguarde instantes e clique novamente em "Verificar alteração pendente".',
+      )
+      return
+    }
+
+    setReconcileError(
+      'Nenhum recibo confirmado até o momento — a tentativa anterior pode estar atrasada. Verifique novamente ou cancele definitivamente no servidor para liberar novas edições.',
+    )
+  }
+
+  async function handleAbandonPendingMarker() {
+    if (!pendingMarker || !service) {
+      return
+    }
+    setAbandoning(true)
+    setReconcileError(null)
+    setReconcileMessage(null)
+
+    const res = await service.abandonPriceChange(companyId, pendingMarker.idempotencyKey)
+    setAbandoning(false)
+
+    if (!res.ok) {
+      if (res.code === 'session_expired') {
+        clearAllPendingPriceChangeMarkers()
+        syncPendingMarker()
+        onSessionExpired()
+        return
+      }
+      setReconcileError(res.message)
+      return
+    }
+
+    clearPendingPriceChangeMarker(userId, companyId)
+    syncPendingMarker()
+
+    if (res.data.outcome === 'completed') {
+      onSelectItem(
+        res.data.result.itemId,
+        `A alteração anterior concluiu no servidor antes do cancelamento — recuperada sem duplicação (${formatBrlCents(res.data.result.listedPriceCents)}).`,
+      )
+      return
+    }
+
+    setReconcileMessage(
+      'Tentativa anterior cancelada definitivamente no servidor (chegadas atrasadas serão bloqueadas).',
+    )
+    triggerReload()
+  }
+
+  function handleApplyFilters(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setFilterError(null)
+
+    let ageMinDays: number | null = null
+    let ageMaxDays: number | null = null
+    if (draft.ageMode === 'range') {
+      const minRes = parseAgeBoundInput(draft.ageMinInput)
+      if (!minRes.ok) {
+        setFilterError(`Idade mínima: ${minRes.error}`)
+        return
+      }
+      const maxRes = parseAgeBoundInput(draft.ageMaxInput)
+      if (!maxRes.ok) {
+        setFilterError(`Idade máxima: ${maxRes.error}`)
+        return
+      }
+      if (minRes.value === null && maxRes.value === null) {
+        setFilterError('Informe ao menos a idade mínima ou máxima em dias para filtrar por faixa.')
+        return
+      }
+      if (minRes.value !== null && maxRes.value !== null && minRes.value > maxRes.value) {
+        setFilterError('A idade mínima não pode ser maior que a idade máxima.')
+        return
+      }
+      ageMinDays = minRes.value
+      ageMaxDays = maxRes.value
+    }
+
+    let priceMinCents = null
+    let priceMaxCents = null
+    if (draft.priceMode === 'range') {
+      const minRes = parseBrlInputToCents(draft.priceMinInput)
+      if (!minRes.ok) {
+        setFilterError(`Preço mínimo: ${minRes.error}`)
+        return
+      }
+      const maxRes = parseBrlInputToCents(draft.priceMaxInput)
+      if (!maxRes.ok) {
+        setFilterError(`Preço máximo: ${maxRes.error}`)
+        return
+      }
+      if (minRes.value === null && maxRes.value === null) {
+        setFilterError('Informe ao menos o preço mínimo ou máximo em reais para filtrar por faixa.')
+        return
+      }
+      if (minRes.value !== null && maxRes.value !== null && minRes.value > maxRes.value) {
+        setFilterError('O preço mínimo não pode ser maior que o preço máximo.')
+        return
+      }
+      priceMinCents = minRes.value
+      priceMaxCents = maxRes.value
+    }
+
+    setListState({ status: 'loading' })
+    onQueryChange({
+      search: draft.search.trim(),
+      origin: draft.origin,
+      condition: draft.condition,
+      status: draft.status,
+      ageMode: draft.ageMode,
+      ageMinDays,
+      ageMaxDays,
+      priceMode: draft.priceMode,
+      priceMinCents,
+      priceMaxCents,
+      sort: draft.sort,
+      page: 0,
+    })
+  }
+
+  function handleClearFilters() {
+    setFilterError(null)
+    setDraft(queryToDraft(DEFAULT_INVENTORY_QUERY))
+    setListState({ status: 'loading' })
+    onQueryChange(DEFAULT_INVENTORY_QUERY)
+  }
+
+  function handleSortChange(nextSort: InventorySort) {
+    setDraft((prev) => ({ ...prev, sort: nextSort }))
+    setListState({ status: 'loading' })
+    onQueryChange({
+      ...query,
+      sort: nextSort,
+      page: 0,
+    })
+  }
+
+  function handlePageChange(nextPage: number) {
+    setListState({ status: 'loading' })
+    onQueryChange({
+      ...query,
+      page: Math.max(0, nextPage),
+    })
+  }
+
+  if (selectedItemId !== null) {
+    if (!service) {
+      return (
+        <section role="alert" className="hm-surface mx-auto max-w-3xl rounded-2xl p-6">
+          <h1 className="text-lg font-bold text-[var(--hm-text)]">Serviço indisponível</h1>
+          <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
+            Não é possível consultar o detalhe da unidade sem conexão ao banco autorizado.
+          </p>
+        </section>
+      )
+    }
+
+    return (
+      <InventoryItemDetailView
+        userId={userId}
+        companyId={companyId}
+        itemId={selectedItemId}
+        service={service}
+        initialBanner={selectedItemBanner}
+        onBack={() => {
+          syncPendingMarker()
+          onSelectItem(null, null)
+          setReloadToken((prev) => prev + 1)
+        }}
+        onOpenAcquisition={onOpenAcquisition}
+        onItemUpdated={() => setReloadToken((prev) => prev + 1)}
+        onSessionExpired={onSessionExpired}
+        onPendingMarkerChanged={syncPendingMarker}
+      />
+    )
+  }
+
+  const activeFiltersCount = countActiveInventoryFilters(query)
+  const isFiltered = activeFiltersCount > 0
+  const pageData = listState.status === 'loaded' ? listState.page : null
+
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
+      <section className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold tracking-tight text-[var(--hm-text)]">Estoque</h1>
+            <p className="mt-1 text-sm leading-relaxed text-[var(--hm-text-secondary)]">
+              Consulte unidades físicas reais por modelo, marca, categoria ou SKU, acompanhe estoque
+              físico e disponível separadamente e audite alterações de preço anunciado.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={triggerReload}
+            disabled={listState.status === 'loading'}
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+          >
+            <RefreshIcon className="h-4 w-4 shrink-0" />
+            <span>Atualizar</span>
+          </button>
+        </div>
+
+        {/* Totais com escopo explícito (filtrado vs empresa) e sinalização de campos ausentes */}
+        {pageData ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="hm-badge-action inline-flex items-center rounded-full px-2.5 py-1 font-semibold">
+                {isFiltered
+                  ? `Escopo dos totais: conjunto filtrado (${activeFiltersCount} ${activeFiltersCount === 1 ? 'filtro ativo' : 'filtros ativos'})`
+                  : 'Escopo dos totais: estoque completo da empresa'}
+              </span>
+              <span className="text-[var(--hm-text-muted)] tabular-nums">
+                Idade calculada em {formatIsoDatePtBr(pageData.businessDate)} ({pageData.timezone})
+              </span>
+            </div>
+
+            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="hm-surface-subtle rounded-xl p-3.5">
+                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                  Estoque físico ({isFiltered ? 'filtrado' : 'empresa'})
+                </dt>
+                <dd className="mt-1 text-2xl font-bold text-[var(--hm-text)] tabular-nums">
+                  {pageData.filtered.physical}
+                </dd>
+                <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)] tabular-nums">
+                  {isFiltered
+                    ? `Total da empresa: ${pageData.company.physical} físicos`
+                    : 'Em posse (inclui reservado, manutenção e avaliação)'}
+                </p>
+              </div>
+
+              <div className="hm-surface-subtle rounded-xl p-3.5">
+                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                  Disponível ({isFiltered ? 'filtrado' : 'empresa'})
+                </dt>
+                <dd className="mt-1 text-2xl font-bold text-[var(--hm-gain)] tabular-nums">
+                  {pageData.filtered.available}
+                </dd>
+                <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)] tabular-nums">
+                  {isFiltered
+                    ? `Total da empresa: ${pageData.company.available} disponíveis`
+                    : 'Pronto para venda (exclui reservado e manutenção)'}
+                </p>
+              </div>
+
+              <div className="hm-surface-subtle rounded-xl p-3.5">
+                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                  Registros no escopo
+                </dt>
+                <dd className="mt-1 text-2xl font-bold text-[var(--hm-text)] tabular-nums">
+                  {pageData.filtered.total}
+                </dd>
+                <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)] tabular-nums">
+                  {isFiltered
+                    ? `De ${pageData.company.total} ${pageData.company.total === 1 ? 'unidade' : 'unidades'} na empresa`
+                    : 'Vendidos, trocados e descartados ficam fora dos totais físico/disponível'}
+                </p>
+              </div>
+
+              <div className="hm-surface-subtle rounded-xl p-3.5">
+                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                  Campos ausentes ({isFiltered ? 'filtrado' : 'empresa'})
+                </dt>
+                <dd className="mt-1 flex flex-col gap-0.5 text-xs font-semibold text-[var(--hm-text)] tabular-nums">
+                  <span
+                    className={
+                      pageData.filtered.costMissing > 0
+                        ? 'text-[var(--hm-attention)]'
+                        : 'text-[var(--hm-text-secondary)]'
+                    }
+                  >
+                    Sem custo atribuído: {pageData.filtered.costMissing}
+                  </span>
+                  <span
+                    className={
+                      pageData.filtered.priceMissing > 0
+                        ? 'text-[var(--hm-attention)]'
+                        : 'text-[var(--hm-text-secondary)]'
+                    }
+                  >
+                    Sem preço anunciado: {pageData.filtered.priceMissing}
+                  </span>
+                  <span
+                    className={
+                      pageData.filtered.ageUnavailable > 0
+                        ? 'text-[var(--hm-attention)]'
+                        : 'text-[var(--hm-text-secondary)]'
+                    }
+                  >
+                    Idade indisponível: {pageData.filtered.ageUnavailable}
+                  </span>
+                </dd>
+              </div>
+            </dl>
+          </div>
+        ) : null}
+      </section>
+
+      {pendingMarker ? (
+        <section
+          role="alert"
+          aria-labelledby="titulo-reconciliacao-preco-lista"
+          className="hm-badge-attention flex flex-col gap-3 rounded-2xl p-4 sm:p-5"
+        >
+          <div className="flex items-start gap-2.5 text-sm leading-relaxed">
+            <AlertTriangleIcon className="mt-0.5 h-5 w-5 shrink-0" />
+            <div>
+              <h2 id="titulo-reconciliacao-preco-lista" className="font-bold">
+                Alteração de preço anterior com resultado incerto
+              </h2>
+              <p className="mt-1 text-xs sm:text-sm">
+                Uma confirmação anterior de alteração de preço perdeu a resposta do servidor nesta
+                sessão. Verifique o recibo ou cancele definitivamente a chave no servidor antes de
+                novas alterações.
+              </p>
+              {autoReconciling ? (
+                <p role="status" className="mt-1.5 text-xs font-semibold">
+                  Verificando automaticamente a alteração pendente no servidor...
+                </p>
+              ) : null}
+              {reconcileError ? (
+                <p className="mt-1.5 text-xs font-semibold">{reconcileError}</p>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={reconciling || abandoning || autoReconciling}
+              onClick={() => void handleVerifyPendingMarker()}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshIcon className="h-4 w-4 shrink-0" />
+              <span>
+                {reconciling || autoReconciling
+                  ? 'Verificando no servidor...'
+                  : 'Verificar alteração pendente'}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={reconciling || abandoning || autoReconciling}
+              onClick={() => void handleAbandonPendingMarker()}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+            >
+              <span>
+                {abandoning
+                  ? 'Cancelando no servidor...'
+                  : 'Cancelar tentativa anterior no servidor'}
+              </span>
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {reconcileMessage ? (
+        <div
+          role="status"
+          className="hm-badge-action flex items-start gap-2.5 rounded-xl p-3.5 text-sm"
+        >
+          <CheckCircleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{reconcileMessage}</span>
+        </div>
+      ) : null}
+
+      {/* Busca e filtros */}
+      <section
+        aria-labelledby="titulo-filtros-estoque"
+        className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="titulo-filtros-estoque" className="text-base font-bold text-[var(--hm-text)]">
+            Busca e filtros
+          </h2>
+          {isFiltered ? (
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="inline-flex min-h-11 items-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+            >
+              Limpar filtros ({activeFiltersCount})
+            </button>
+          ) : null}
+        </div>
+
+        <form onSubmit={handleApplyFilters} className="flex flex-col gap-4" noValidate>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+            <div className="md:col-span-8">
+              <label
+                htmlFor="estoque-busca"
+                className="block text-xs font-semibold text-[var(--hm-text-secondary)]"
+              >
+                Buscar por modelo, marca, categoria ou SKU
+              </label>
+              <div className="relative mt-1">
+                <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--hm-text-muted)]" />
+                <input
+                  id="estoque-busca"
+                  type="search"
+                  value={draft.search}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, search: e.target.value }))}
+                  placeholder="Ex.: RTX 4070, ASUS, GPU ou SKU-0001"
+                  className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] py-2 pr-3.5 pl-9 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+                />
+              </div>
+            </div>
+
+            <div className="md:col-span-4">
+              <label
+                htmlFor="estoque-ordenacao"
+                className="block text-xs font-semibold text-[var(--hm-text-secondary)]"
+              >
+                Ordenação
+              </label>
+              <select
+                id="estoque-ordenacao"
+                value={draft.sort}
+                onChange={(e) => handleSortChange(e.target.value as InventorySort)}
+                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+              >
+                {INVENTORY_SORT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label
+                htmlFor="estoque-filtro-origem"
+                className="block text-xs font-semibold text-[var(--hm-text-secondary)]"
+              >
+                Origem (aquisição)
+              </label>
+              <select
+                id="estoque-filtro-origem"
+                value={draft.origin}
+                onChange={(e) => setDraft((prev) => ({ ...prev, origin: e.target.value }))}
+                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+              >
+                <option value="all">Todas as origens</option>
+                <option value="none">Sem aquisição vinculada</option>
+                {originOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.title} ({formatIsoDatePtBr(opt.competenceDate)})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="estoque-filtro-condicao"
+                className="block text-xs font-semibold text-[var(--hm-text-secondary)]"
+              >
+                Condição
+              </label>
+              <select
+                id="estoque-filtro-condicao"
+                value={draft.condition}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    condition: e.target.value as ItemCondition | 'all',
+                  }))
+                }
+                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+              >
+                <option value="all">Todas as condições</option>
+                {ITEM_CONDITION_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="estoque-filtro-situacao"
+                className="block text-xs font-semibold text-[var(--hm-text-secondary)]"
+              >
+                Situação
+              </label>
+              <select
+                id="estoque-filtro-situacao"
+                value={draft.status}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    status: e.target.value as InventoryStatusFilter,
+                  }))
+                }
+                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+              >
+                {INVENTORY_STATUS_FILTER_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            {/* Filtro de idade */}
+            <div className="hm-surface-subtle flex flex-col gap-2.5 rounded-xl p-3">
+              <div>
+                <label
+                  htmlFor="estoque-filtro-idade-modo"
+                  className="block text-xs font-semibold text-[var(--hm-text-secondary)]"
+                >
+                  Idade em estoque
+                </label>
+                <select
+                  id="estoque-filtro-idade-modo"
+                  value={draft.ageMode}
+                  onChange={(e) => {
+                    const nextMode = e.target.value as InventoryAgeMode
+                    setDraft((prev) => ({
+                      ...prev,
+                      ageMode: nextMode,
+                      ageMinInput: nextMode === 'range' ? prev.ageMinInput : '',
+                      ageMaxInput: nextMode === 'range' ? prev.ageMaxInput : '',
+                    }))
+                  }}
+                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+                >
+                  <option value="any">Qualquer idade</option>
+                  <option value="range">Faixa em dias</option>
+                  <option value="unavailable">Somente idade indisponível</option>
+                </select>
+              </div>
+
+              {draft.ageMode === 'range' ? (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="estoque-idade-min"
+                      className="block text-xs font-medium text-[var(--hm-text-secondary)]"
+                    >
+                      Mínimo (dias)
+                    </label>
+                    <input
+                      id="estoque-idade-min"
+                      type="text"
+                      inputMode="numeric"
+                      value={draft.ageMinInput}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, ageMinInput: e.target.value }))
+                      }
+                      placeholder="Ex.: 0"
+                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="estoque-idade-max"
+                      className="block text-xs font-medium text-[var(--hm-text-secondary)]"
+                    >
+                      Máximo (dias)
+                    </label>
+                    <input
+                      id="estoque-idade-max"
+                      type="text"
+                      inputMode="numeric"
+                      value={draft.ageMaxInput}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, ageMaxInput: e.target.value }))
+                      }
+                      placeholder="Ex.: 30"
+                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
+                    />
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Filtro de faixa de preço anunciado */}
+            <div className="hm-surface-subtle flex flex-col gap-2.5 rounded-xl p-3">
+              <div>
+                <label
+                  htmlFor="estoque-filtro-preco-modo"
+                  className="block text-xs font-semibold text-[var(--hm-text-secondary)]"
+                >
+                  Preço anunciado
+                </label>
+                <select
+                  id="estoque-filtro-preco-modo"
+                  value={draft.priceMode}
+                  onChange={(e) => {
+                    const nextMode = e.target.value as InventoryPriceMode
+                    setDraft((prev) => ({
+                      ...prev,
+                      priceMode: nextMode,
+                      priceMinInput: nextMode === 'range' ? prev.priceMinInput : '',
+                      priceMaxInput: nextMode === 'range' ? prev.priceMaxInput : '',
+                    }))
+                  }}
+                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+                >
+                  <option value="any">Qualquer preço</option>
+                  <option value="range">Faixa de preço (R$)</option>
+                  <option value="missing">Somente sem preço anunciado</option>
+                  <option value="zero">Somente zero declarado (R$ 0,00)</option>
+                </select>
+              </div>
+
+              {draft.priceMode === 'range' ? (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label
+                      htmlFor="estoque-preco-min"
+                      className="block text-xs font-medium text-[var(--hm-text-secondary)]"
+                    >
+                      Mínimo (R$)
+                    </label>
+                    <input
+                      id="estoque-preco-min"
+                      type="text"
+                      inputMode="decimal"
+                      value={draft.priceMinInput}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, priceMinInput: e.target.value }))
+                      }
+                      placeholder="Ex.: 0,00"
+                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="estoque-preco-max"
+                      className="block text-xs font-medium text-[var(--hm-text-secondary)]"
+                    >
+                      Máximo (R$)
+                    </label>
+                    <input
+                      id="estoque-preco-max"
+                      type="text"
+                      inputMode="decimal"
+                      value={draft.priceMaxInput}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, priceMaxInput: e.target.value }))
+                      }
+                      placeholder="Ex.: 2.500,00"
+                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
+                    />
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {filterError ? (
+            <div
+              role="alert"
+              className="hm-badge-attention flex items-start gap-2 rounded-xl p-3 text-xs sm:text-sm"
+            >
+              <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{filterError}</span>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="submit"
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+            >
+              <SearchIcon className="h-4 w-4 shrink-0" />
+              <span>Aplicar busca e filtros</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+            >
+              Limpar filtros
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {/* Estados da listagem */}
+      {listState.status === 'loading' ? (
+        <section
+          role="status"
+          aria-live="polite"
+          className="hm-surface flex flex-col gap-2 rounded-2xl p-6"
+        >
+          <p className="text-base font-semibold text-[var(--hm-text)]">Carregando estoque...</p>
+          <p className="text-sm text-[var(--hm-text-secondary)]">
+            Consultando unidades autorizadas e totais da empresa.
+          </p>
+        </section>
+      ) : null}
+
+      {listState.status === 'error' ? (
+        <section role="alert" className="hm-surface flex flex-col gap-4 rounded-2xl p-6">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangleIcon className="mt-0.5 h-5 w-5 shrink-0 text-[var(--hm-attention)]" />
+            <div>
+              <h2 className="text-base font-bold text-[var(--hm-text)]">
+                Erro ao consultar o estoque
+              </h2>
+              <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">{listState.message}</p>
+            </div>
+          </div>
+          <div>
+            <button
+              type="button"
+              onClick={triggerReload}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+            >
+              Tentar novamente
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {pageData && pageData.items.length === 0 ? (
+        <section
+          aria-labelledby="titulo-estoque-vazio"
+          className="hm-surface flex flex-col items-start gap-3 rounded-2xl p-6"
+        >
+          <h2 id="titulo-estoque-vazio" className="text-lg font-bold text-[var(--hm-text)]">
+            {pageData.company.total === 0
+              ? 'Nenhuma unidade cadastrada no estoque'
+              : 'Nenhuma unidade encontrada com os filtros atuais'}
+          </h2>
+          <p className="max-w-xl text-sm leading-relaxed text-[var(--hm-text-secondary)]">
+            {pageData.company.total === 0
+              ? 'Cadastre uma aquisição para gerar unidades físicas individuais com SKU único, origem e acompanhamento de preço.'
+              : `A empresa possui ${pageData.company.total} ${pageData.company.total === 1 ? 'unidade' : 'unidades'} no total, mas nenhuma corresponde à combinação de busca e filtros selecionada.`}
+          </p>
+          {isFiltered ? (
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+            >
+              Limpar filtros
+            </button>
+          ) : null}
+        </section>
+      ) : null}
+
+      {pageData && pageData.items.length > 0 ? (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs font-medium text-[var(--hm-text-secondary)] tabular-nums">
+            <span>
+              Exibindo{' '}
+              <strong className="text-[var(--hm-text)]">
+                {pageData.offset + 1}–{pageData.offset + pageData.items.length}
+              </strong>{' '}
+              de <strong className="text-[var(--hm-text)]">{pageData.filtered.total}</strong>{' '}
+              {pageData.filtered.total === 1 ? 'unidade' : 'unidades'}
+              {isFiltered ? ` (de ${pageData.company.total} na empresa)` : ''}
+            </span>
+            <span>
+              Página <strong className="text-[var(--hm-text)]">{pageData.page + 1}</strong> de{' '}
+              <strong className="text-[var(--hm-text)]">{Math.max(1, pageData.pageCount)}</strong>
+            </span>
+          </div>
+
+          {/* Tabela desktop/notebook (>= md) */}
+          <div className="hm-surface hidden overflow-x-auto rounded-2xl md:block">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] text-xs font-semibold text-[var(--hm-text-secondary)]">
+                  <th scope="col" className="px-4 py-3">
+                    SKU / Unidade
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    Situação e condição
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    Origem
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    Entrada / Idade
+                  </th>
+                  <th scope="col" className="px-4 py-3 text-right">
+                    Custo atribuído
+                  </th>
+                  <th scope="col" className="px-4 py-3 text-right">
+                    Preço anunciado
+                  </th>
+                  <th scope="col" className="px-4 py-3 text-right">
+                    Ação
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--hm-border)]">
+                {pageData.items.map((row) => {
+                  const { item } = row
+                  const costDesc = describeCost(row.costState, item.allocated_cost_cents)
+                  const priceDesc = describeListedPrice(item.listed_price_cents)
+                  const ageDesc = describeAge(row.ageDays, row.ageState)
+
+                  return (
+                    <tr key={item.id} className="hover:bg-[var(--hm-surface-subtle)]/50">
+                      <td className="px-4 py-3.5 align-top">
+                        <span className="hm-badge-action inline-flex items-center rounded-full px-2 py-0.5 font-mono text-xs font-semibold">
+                          {item.sku}
+                        </span>
+                        <p className="mt-1 font-bold text-[var(--hm-text)]">{item.title}</p>
+                        <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                          {item.category}
+                          {item.brand ? ` · ${item.brand}` : ''}
+                          {item.model ? ` · ${item.model}` : ''}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5 align-top">
+                        <InventoryStatusBadge status={item.operational_status} />
+                        <p className="mt-1 text-xs text-[var(--hm-text-secondary)]">
+                          {ITEM_CONDITION_LABELS[item.condition]}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5 align-top">
+                        {row.origin ? (
+                          <>
+                            <p className="font-medium text-[var(--hm-text)]">{row.origin.title}</p>
+                            <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)] tabular-nums">
+                              {formatIsoDatePtBr(row.origin.competenceDate)}
+                            </p>
+                          </>
+                        ) : (
+                          <span className="text-xs text-[var(--hm-text-muted)]">
+                            Sem aquisição vinculada
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 align-top tabular-nums">
+                        <p
+                          className={[
+                            'font-semibold',
+                            ageDesc.available
+                              ? 'text-[var(--hm-text)]'
+                              : 'text-[var(--hm-attention)]',
+                          ].join(' ')}
+                        >
+                          {ageDesc.value}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                          {ageDesc.available ? formatIsoDatePtBr(item.entry_date) : ageDesc.note}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5 text-right align-top tabular-nums">
+                        <p
+                          className={[
+                            'font-semibold',
+                            costDesc.tone === 'attention'
+                              ? 'text-[var(--hm-attention)]'
+                              : 'text-[var(--hm-text)]',
+                          ].join(' ')}
+                        >
+                          {costDesc.value}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                          {costDesc.note}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5 text-right align-top tabular-nums">
+                        <p
+                          className={[
+                            'font-semibold',
+                            priceDesc.tone === 'attention'
+                              ? 'text-[var(--hm-attention)]'
+                              : 'text-[var(--hm-text)]',
+                          ].join(' ')}
+                        >
+                          {priceDesc.value}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                          {priceDesc.note}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5 text-right align-top">
+                        <button
+                          type="button"
+                          onClick={() => onSelectItem(item.id, null)}
+                          aria-label={`Ver detalhe de ${item.title} (${item.sku})`}
+                          className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          Ver detalhe
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Cartões mobile (< md) sem rolagem horizontal */}
+          <ul className="flex flex-col gap-3 md:hidden" aria-label="Lista de unidades em estoque">
+            {pageData.items.map((row) => {
+              const { item } = row
+              const costDesc = describeCost(row.costState, item.allocated_cost_cents)
+              const priceDesc = describeListedPrice(item.listed_price_cents)
+              const ageDesc = describeAge(row.ageDays, row.ageState)
+
+              return (
+                <li
+                  key={item.id}
+                  className="hm-surface flex flex-col gap-3 rounded-2xl p-4"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="hm-badge-action inline-flex items-center rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold">
+                      {item.sku}
+                    </span>
+                    <InventoryStatusBadge status={item.operational_status} />
+                  </div>
+
+                  <div className="min-w-0">
+                    <h3 className="break-words text-base font-bold text-[var(--hm-text)]">
+                      {item.title}
+                    </h3>
+                    <p className="mt-0.5 break-words text-xs text-[var(--hm-text-secondary)]">
+                      {item.category}
+                      {item.brand ? ` · ${item.brand}` : ''}
+                      {item.model ? ` · ${item.model}` : ''} ·{' '}
+                      {ITEM_CONDITION_LABELS[item.condition]}
+                    </p>
+                  </div>
+
+                  <dl className="grid grid-cols-2 gap-2.5 text-xs tabular-nums">
+                    <div className="hm-surface-subtle rounded-lg p-2.5">
+                      <dt className="text-[var(--hm-text-muted)]">Preço anunciado</dt>
+                      <dd
+                        className={[
+                          'mt-0.5 font-bold',
+                          priceDesc.tone === 'attention'
+                            ? 'text-[var(--hm-attention)]'
+                            : 'text-[var(--hm-text)]',
+                        ].join(' ')}
+                      >
+                        {priceDesc.value}
+                      </dd>
+                      <p className="text-[11px] text-[var(--hm-text-secondary)]">{priceDesc.note}</p>
+                    </div>
+                    <div className="hm-surface-subtle rounded-lg p-2.5">
+                      <dt className="text-[var(--hm-text-muted)]">Custo atribuído</dt>
+                      <dd
+                        className={[
+                          'mt-0.5 font-bold',
+                          costDesc.tone === 'attention'
+                            ? 'text-[var(--hm-attention)]'
+                            : 'text-[var(--hm-text)]',
+                        ].join(' ')}
+                      >
+                        {costDesc.value}
+                      </dd>
+                      <p className="text-[11px] text-[var(--hm-text-secondary)]">{costDesc.note}</p>
+                    </div>
+                    <div className="hm-surface-subtle rounded-lg p-2.5">
+                      <dt className="text-[var(--hm-text-muted)]">Idade em estoque</dt>
+                      <dd
+                        className={[
+                          'mt-0.5 font-bold',
+                          ageDesc.available
+                            ? 'text-[var(--hm-text)]'
+                            : 'text-[var(--hm-attention)]',
+                        ].join(' ')}
+                      >
+                        {ageDesc.value}
+                      </dd>
+                      <p className="text-[11px] text-[var(--hm-text-secondary)]">
+                        {ageDesc.available ? formatIsoDatePtBr(item.entry_date) : ageDesc.note}
+                      </p>
+                    </div>
+                    <div className="hm-surface-subtle rounded-lg p-2.5">
+                      <dt className="text-[var(--hm-text-muted)]">Origem</dt>
+                      <dd className="mt-0.5 break-words font-semibold text-[var(--hm-text)]">
+                        {row.origin ? row.origin.title : 'Sem aquisição'}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <button
+                    type="button"
+                    onClick={() => onSelectItem(item.id, null)}
+                    aria-label={`Ver detalhe de ${item.title} (${item.sku})`}
+                    className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                  >
+                    Ver detalhe
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+
+          {/* Paginação */}
+          {pageData.pageCount > 1 ? (
+            <nav
+              aria-label="Paginação do estoque"
+              className="flex flex-wrap items-center justify-between gap-2 pt-1"
+            >
+              <button
+                type="button"
+                disabled={pageData.page <= 0}
+                onClick={() => handlePageChange(pageData.page - 1)}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+              >
+                <ChevronLeftIcon className="h-4 w-4 shrink-0" />
+                <span>Anterior</span>
+              </button>
+
+              <span className="text-xs font-semibold text-[var(--hm-text-secondary)] tabular-nums">
+                Página {pageData.page + 1} de {pageData.pageCount}
+              </span>
+
+              <button
+                type="button"
+                disabled={pageData.page + 1 >= pageData.pageCount}
+                onClick={() => handlePageChange(pageData.page + 1)}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+              >
+                <span>Próxima</span>
+                <ChevronRightIcon className="h-4 w-4 shrink-0" />
+              </button>
+            </nav>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  )
+}

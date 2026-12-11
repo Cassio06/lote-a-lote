@@ -22,11 +22,26 @@ import {
   HomeIcon,
   LayersIcon,
   LogOutIcon,
+  PackageIcon,
   PlusIcon,
   SlidersIcon,
 } from './components/Icons'
 import { ThemeSelector } from './components/ThemeSelector'
 import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
+import { InventorySection } from './components/inventory/InventorySection'
+import { DEFAULT_INVENTORY_QUERY } from './domain/inventory'
+import {
+  clearAllPendingPriceChangeMarkers,
+  clearPendingPriceChangeMarker,
+  loadPendingPriceChangeMarker,
+} from './inventory/pendingPriceChangeStorage'
+import { createSupabaseInventoryService } from './inventory/supabaseInventoryService'
+import type {
+  InventoryQuery,
+  InventoryResult,
+  InventoryService,
+  PriceChangeReconciliation,
+} from './inventory/types'
 import { createAppSupabaseClient } from './lib/supabaseClient'
 import { formatPreferenceLabel, formatResolvedThemeLabel } from './theme/theme'
 import { useTheme } from './theme/useTheme'
@@ -34,6 +49,7 @@ import { useTheme } from './theme/useTheme'
 export interface AppProps {
   readonly authServiceOverride?: AuthService | null
   readonly acquisitionsServiceOverride?: AcquisitionsService | null
+  readonly inventoryServiceOverride?: InventoryService | null
   readonly configurationIssueOverride?: string | null
 }
 
@@ -41,6 +57,9 @@ function renderNavIcon(id: NavSectionId) {
   const iconClass = 'h-5 w-5 shrink-0'
   if (id === 'inicio') {
     return <HomeIcon className={iconClass} />
+  }
+  if (id === 'estoque') {
+    return <PackageIcon className={iconClass} />
   }
   if (id === 'aquisicoes') {
     return <LayersIcon className={iconClass} />
@@ -74,9 +93,35 @@ function executeReloadReconcileOnce(
   return promise
 }
 
+const reloadPriceReconcileCache = new WeakMap<
+  InventoryService,
+  Map<string, Promise<InventoryResult<PriceChangeReconciliation>>>
+>()
+
+function executeReloadPriceReconcileOnce(
+  service: InventoryService,
+  cacheKey: string,
+  companyId: string,
+  idempotencyKey: string,
+): Promise<InventoryResult<PriceChangeReconciliation>> {
+  let serviceMap = reloadPriceReconcileCache.get(service)
+  if (!serviceMap) {
+    serviceMap = new Map()
+    reloadPriceReconcileCache.set(service, serviceMap)
+  }
+  const existing = serviceMap.get(cacheKey)
+  if (existing) {
+    return existing
+  }
+  const promise = service.checkPriceChange(companyId, idempotencyKey)
+  serviceMap.set(cacheKey, promise)
+  return promise
+}
+
 export function App({
   authServiceOverride,
   acquisitionsServiceOverride,
+  inventoryServiceOverride,
   configurationIssueOverride,
 }: AppProps = {}) {
   const config = useMemo(() => getAppConfig(), [])
@@ -85,11 +130,15 @@ export function App({
     if (!config.supabase) {
       return null
     }
-    if (authServiceOverride !== undefined && acquisitionsServiceOverride !== undefined) {
+    if (
+      authServiceOverride !== undefined &&
+      acquisitionsServiceOverride !== undefined &&
+      inventoryServiceOverride !== undefined
+    ) {
       return null
     }
     return createAppSupabaseClient(config.supabase)
-  }, [acquisitionsServiceOverride, authServiceOverride, config.supabase])
+  }, [acquisitionsServiceOverride, authServiceOverride, config.supabase, inventoryServiceOverride])
 
   const authService = useMemo(() => {
     if (authServiceOverride !== undefined) {
@@ -111,6 +160,16 @@ export function App({
     return createSupabaseAcquisitionsService(sharedSupabaseClient)
   }, [acquisitionsServiceOverride, sharedSupabaseClient])
 
+  const inventoryService = useMemo(() => {
+    if (inventoryServiceOverride !== undefined) {
+      return inventoryServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseInventoryService(sharedSupabaseClient)
+  }, [inventoryServiceOverride, sharedSupabaseClient])
+
   const configurationIssue =
     configurationIssueOverride !== undefined
       ? configurationIssueOverride
@@ -124,14 +183,25 @@ export function App({
   const [acquisitionsInitialView, setAcquisitionsInitialView] = useState<'list' | 'create'>('list')
   const [recoveredDetail, setRecoveredDetail] = useState<{
     readonly acquisitionId: string
-    readonly banner: string
+    readonly banner: string | null
   } | null>(null)
+  const [returnToInventoryItemId, setReturnToInventoryItemId] = useState<string | null>(null)
   const [autoReconciling, setAutoReconciling] = useState(false)
   const [reloadReconcileFeedback, setReloadReconcileFeedback] = useState<{
     readonly kind: 'status' | 'error'
     readonly message: string
   } | null>(null)
   const handledReloadKeyRef = useRef<string | null>(null)
+
+  const [inventoryQuery, setInventoryQuery] = useState<InventoryQuery>(DEFAULT_INVENTORY_QUERY)
+  const [selectedInventoryItemId, setSelectedInventoryItemId] = useState<string | null>(null)
+  const [selectedInventoryItemBanner, setSelectedInventoryItemBanner] = useState<string | null>(null)
+  const [inventoryAutoReconciling, setInventoryAutoReconciling] = useState(false)
+  const [inventoryReconcileFeedback, setInventoryReconcileFeedback] = useState<{
+    readonly kind: 'status' | 'error'
+    readonly message: string
+  } | null>(null)
+  const handledPriceReloadKeyRef = useRef<string | null>(null)
 
   const authenticatedUserId = auth.state.status === 'authenticated' ? auth.state.user.id : null
   const authenticatedCompanyId =
@@ -144,7 +214,9 @@ export function App({
       auth.state.status === 'unauthorized_no_company'
     ) {
       handledReloadKeyRef.current = null
+      handledPriceReloadKeyRef.current = null
       clearAllPendingCommandMarkers()
+      clearAllPendingPriceChangeMarkers()
     }
   }, [auth.state.status])
 
@@ -260,8 +332,112 @@ export function App({
     }
   }, [acquisitionsService, authSignOut, authenticatedCompanyId, authenticatedUserId])
 
+  // Reconcilia no máximo UMA VEZ por (usuário, empresa, chave) alteração de preço pendente após recarga.
+  useEffect(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId || !inventoryService) {
+      return
+    }
+    // Se houver pendência da EST-01 ativa ao mesmo tempo, não disputa o foco inicial.
+    if (loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId)) {
+      return
+    }
+
+    const marker = loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.idempotencyKey}`
+    if (handledPriceReloadKeyRef.current === attemptKey) {
+      return
+    }
+
+    let active = true
+    async function reconcilePriceOnceOnLoad() {
+      const promise = executeReloadPriceReconcileOnce(
+        inventoryService!,
+        attemptKey,
+        authenticatedCompanyId!,
+        marker!.idempotencyKey,
+      )
+
+      await Promise.resolve()
+      if (!active) {
+        return
+      }
+      setInventoryAutoReconciling(true)
+      setActiveSection('estoque')
+
+      const checkRes = await promise
+      if (!active) {
+        return
+      }
+
+      handledPriceReloadKeyRef.current = attemptKey
+      setInventoryAutoReconciling(false)
+
+      if (!checkRes.ok) {
+        if (checkRes.code === 'session_expired') {
+          clearAllPendingCommandMarkers()
+          clearAllPendingPriceChangeMarkers()
+          await authSignOut()
+          return
+        }
+        setSelectedInventoryItemId(null)
+        setSelectedInventoryItemBanner(null)
+        setInventoryReconcileFeedback({
+          kind: 'error',
+          message: checkRes.message,
+        })
+        setActiveSection('estoque')
+        return
+      }
+
+      if (checkRes.data.status === 'completed') {
+        clearPendingPriceChangeMarker(authenticatedUserId!, authenticatedCompanyId!)
+        setInventoryReconcileFeedback(null)
+        setSelectedInventoryItemId(checkRes.data.result.itemId)
+        setSelectedInventoryItemBanner(
+          'Alteração de preço anterior recuperada após recarga: já havia sido confirmada no banco (sem duplicação).',
+        )
+        setActiveSection('estoque')
+        return
+      }
+
+      if (checkRes.data.status === 'abandoned') {
+        clearPendingPriceChangeMarker(authenticatedUserId!, authenticatedCompanyId!)
+        setSelectedInventoryItemId(null)
+        setSelectedInventoryItemBanner(null)
+        setInventoryReconcileFeedback({
+          kind: 'status',
+          message:
+            'A tentativa anterior de alteração de preço já estava cancelada definitivamente no servidor.',
+        })
+        setActiveSection('estoque')
+        return
+      }
+
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      setInventoryReconcileFeedback({
+        kind: 'error',
+        message:
+          checkRes.data.status === 'in_progress'
+            ? 'A alteração de preço anterior ainda está em processamento no servidor. Aguarde instantes e clique em "Verificar alteração pendente".'
+            : 'Nenhum recibo confirmado até o momento — a tentativa anterior pode estar atrasada. Verifique novamente ou cancele definitivamente no servidor.',
+      })
+      setActiveSection('estoque')
+    }
+
+    void reconcilePriceOnceOnLoad()
+    return () => {
+      active = false
+    }
+  }, [authSignOut, authenticatedCompanyId, authenticatedUserId, inventoryService])
+
   const handleOpenNewAcquisition = useCallback(() => {
     setRecoveredDetail(null)
+    setReturnToInventoryItemId(null)
     setReloadReconcileFeedback(null)
     setAcquisitionsInitialView('create')
     setAcquisitionsViewKey((prev) => prev + 1)
@@ -271,19 +447,54 @@ export function App({
   const handleSelectNavSection = useCallback((sectionId: NavSectionId) => {
     if (sectionId === 'aquisicoes') {
       setRecoveredDetail(null)
+      setReturnToInventoryItemId(null)
       setReloadReconcileFeedback(null)
       setAcquisitionsInitialView('list')
       setAcquisitionsViewKey((prev) => prev + 1)
     }
+    if (sectionId === 'estoque') {
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      setInventoryReconcileFeedback(null)
+    }
     setActiveSection(sectionId)
   }, [])
 
+  const handleOpenOriginAcquisitionFromInventory = useCallback(
+    (acquisitionId: string) => {
+      setReturnToInventoryItemId(selectedInventoryItemId)
+      setRecoveredDetail({ acquisitionId, banner: null })
+      setReloadReconcileFeedback(null)
+      setAcquisitionsInitialView('list')
+      setAcquisitionsViewKey((prev) => prev + 1)
+      setActiveSection('aquisicoes')
+    },
+    [selectedInventoryItemId],
+  )
+
+  const handleReturnFromOriginAcquisition = useCallback(() => {
+    const targetItemId = returnToInventoryItemId
+    setReturnToInventoryItemId(null)
+    setRecoveredDetail(null)
+    setSelectedInventoryItemId(targetItemId)
+    setSelectedInventoryItemBanner(null)
+    setActiveSection('estoque')
+  }, [returnToInventoryItemId])
+
   const handleSignOut = useCallback(async () => {
     handledReloadKeyRef.current = null
+    handledPriceReloadKeyRef.current = null
     clearAllPendingCommandMarkers()
+    clearAllPendingPriceChangeMarkers()
     setRecoveredDetail(null)
+    setReturnToInventoryItemId(null)
     setReloadReconcileFeedback(null)
     setAutoReconciling(false)
+    setInventoryQuery(DEFAULT_INVENTORY_QUERY)
+    setSelectedInventoryItemId(null)
+    setSelectedInventoryItemBanner(null)
+    setInventoryReconcileFeedback(null)
+    setInventoryAutoReconciling(false)
     await authSignOut()
   }, [authSignOut])
 
@@ -456,8 +667,8 @@ export function App({
 
                       <p className="max-w-xl text-sm leading-relaxed text-[var(--hm-text-secondary)] sm:text-base">
                         Sessão autenticada para <strong>{user.email}</strong>. Cadastre aquisições
-                        de PC, kit, lote ou peça avulsa e acompanhe as unidades físicas e a alocação
-                        inicial de custo.
+                        de PC, kit, lote ou peça avulsa, consulte unidades no estoque real com
+                        filtros e acompanhe o histórico auditável de preços anunciados.
                       </p>
 
                       <div className="flex flex-wrap gap-2.5 pt-1">
@@ -468,6 +679,14 @@ export function App({
                         >
                           <PlusIcon className="h-4 w-4 shrink-0" />
                           <span>Registrar aquisição</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectNavSection('estoque')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <PackageIcon className="h-4 w-4 shrink-0" />
+                          <span>Consultar estoque</span>
                         </button>
                         <button
                           type="button"
@@ -507,16 +726,36 @@ export function App({
                     id="titulo-operacao-disponivel"
                     className="text-base font-semibold text-[var(--hm-text)]"
                   >
-                    Operações disponíveis nesta etapa (EST-01)
+                    Operações disponíveis nesta etapa (EST-01 e EST-02)
                   </h2>
                   <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-                    O módulo de <strong>Aquisições</strong> já persiste compras, unidades físicas
-                    individuais, histórico de eventos e alocação de custo em centavos no banco
-                    autorizado. Pagamentos (FIN-01), busca avançada de estoque (EST-02), manutenção
-                    (EST-03) e vendas/trocas (NEG) chegam nas próximas etapas.
+                    Os módulos de <strong>Aquisições</strong> e <strong>Estoque</strong> já operam
+                    sobre o banco autorizado com cadastro de lotes, alocação inicial de custo em
+                    centavos, busca e filtros combinados, totais físico/disponível separados, origem
+                    navegável e histórico auditável de preço anunciado. Inspeção/manutenção (EST-03),
+                    pagamentos (FIN-01), alertas (ALT-01) e vendas/trocas (NEG) chegam nas próximas
+                    etapas.
                   </p>
                 </section>
               </div>
+            ) : activeSection === 'estoque' ? (
+              <InventorySection
+                userId={user.id}
+                companyId={company.companyId}
+                service={inventoryService}
+                query={inventoryQuery}
+                onQueryChange={setInventoryQuery}
+                selectedItemId={selectedInventoryItemId}
+                selectedItemBanner={selectedInventoryItemBanner}
+                onSelectItem={(itemId, banner) => {
+                  setSelectedInventoryItemId(itemId)
+                  setSelectedInventoryItemBanner(banner ?? null)
+                }}
+                onOpenAcquisition={handleOpenOriginAcquisitionFromInventory}
+                autoReconciling={inventoryAutoReconciling}
+                initialReconcileFeedback={inventoryReconcileFeedback}
+                onSessionExpired={handleSessionExpired}
+              />
             ) : activeSection === 'aquisicoes' ? (
               <AcquisitionsSection
                 key={acquisitionsViewKey}
@@ -525,6 +764,12 @@ export function App({
                 service={acquisitionsService}
                 initialView={acquisitionsInitialView}
                 initialDetail={recoveredDetail}
+                detailBackLabel={
+                  returnToInventoryItemId !== null ? 'Voltar ao item no estoque' : undefined
+                }
+                onDetailBackOverride={
+                  returnToInventoryItemId !== null ? handleReturnFromOriginAcquisition : undefined
+                }
                 autoReconciling={autoReconciling}
                 initialReconcileFeedback={reloadReconcileFeedback}
                 onSessionExpired={handleSessionExpired}
@@ -587,7 +832,7 @@ export function App({
         aria-label="Navegação inferior"
         className="hm-safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-[var(--hm-border)] bg-[var(--hm-surface)]/95 backdrop-blur-xs lg:hidden"
       >
-        <div className="mx-auto grid max-w-md grid-cols-3 gap-1 px-2 pt-1.5">
+        <div className="mx-auto grid max-w-lg grid-cols-4 gap-1 px-1.5 pt-1.5">
           {NAV_ITEMS.map((item) => {
             const isCurrent = activeSection === item.id
             return (
@@ -597,14 +842,14 @@ export function App({
                 aria-current={isCurrent ? 'page' : undefined}
                 onClick={() => handleSelectNavSection(item.id)}
                 className={[
-                  'flex min-h-12 flex-col items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors cursor-pointer',
+                  'flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[11px] font-semibold transition-colors sm:px-2 sm:text-xs cursor-pointer',
                   isCurrent
                     ? 'bg-[var(--hm-action-soft)] text-[var(--hm-action-soft-text)]'
                     : 'text-[var(--hm-text-secondary)] hover:bg-[var(--hm-surface-subtle)] hover:text-[var(--hm-text)]',
                 ].join(' ')}
               >
                 {renderNavIcon(item.id)}
-                <span className="truncate">{item.label}</span>
+                <span className="max-w-full truncate">{item.label}</span>
               </button>
             )
           })}

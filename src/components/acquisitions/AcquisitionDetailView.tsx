@@ -47,6 +47,7 @@ interface AcquisitionDetailViewProps {
   readonly acquisitionId: string
   readonly service: AcquisitionsService
   readonly initialBanner?: string | null
+  readonly backLabel?: string
   readonly onBack: () => void
   readonly onSessionExpired: () => void
   readonly onAllocationCompleted?: () => void
@@ -69,6 +70,7 @@ export function AcquisitionDetailView({
   acquisitionId,
   service,
   initialBanner = null,
+  backLabel = 'Voltar às aquisições',
   onBack,
   onSessionExpired,
   onAllocationCompleted,
@@ -477,7 +479,7 @@ export function AcquisitionDetailView({
           className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
         >
           <ArrowLeftIcon className="h-4 w-4 shrink-0" />
-          <span>Voltar às aquisições</span>
+          <span>{backLabel}</span>
         </button>
 
         <button

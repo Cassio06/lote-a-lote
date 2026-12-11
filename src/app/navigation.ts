@@ -1,4 +1,4 @@
-export type NavSectionId = 'inicio' | 'aquisicoes' | 'aparencia'
+export type NavSectionId = 'inicio' | 'estoque' | 'aquisicoes' | 'aparencia'
 
 export interface NavItem {
   readonly id: NavSectionId
@@ -11,6 +11,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
     id: 'inicio',
     label: 'Início',
     description: 'Visão inicial do aplicativo',
+  },
+  {
+    id: 'estoque',
+    label: 'Estoque',
+    description: 'Busca, filtros, totais, detalhe e histórico de preço',
   },
   {
     id: 'aquisicoes',

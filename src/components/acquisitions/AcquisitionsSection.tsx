@@ -27,7 +27,9 @@ interface AcquisitionsSectionProps {
   readonly companyId: string
   readonly service: AcquisitionsService | null
   readonly initialView?: 'list' | 'create'
-  readonly initialDetail?: { readonly acquisitionId: string; readonly banner: string } | null
+  readonly initialDetail?: { readonly acquisitionId: string; readonly banner: string | null } | null
+  readonly detailBackLabel?: string
+  readonly onDetailBackOverride?: () => void
   readonly autoReconciling?: boolean
   readonly initialReconcileFeedback?: {
     readonly kind: 'status' | 'error'
@@ -59,6 +61,8 @@ export function AcquisitionsSection({
   service,
   initialView = 'list',
   initialDetail = null,
+  detailBackLabel,
+  onDetailBackOverride,
   autoReconciling = false,
   initialReconcileFeedback = null,
   onSessionExpired,
@@ -393,7 +397,8 @@ export function AcquisitionsSection({
         acquisitionId={view.acquisitionId}
         service={service}
         initialBanner={view.banner ?? null}
-        onBack={returnToList}
+        backLabel={onDetailBackOverride ? (detailBackLabel ?? 'Voltar ao item no estoque') : undefined}
+        onBack={onDetailBackOverride ?? returnToList}
         onSessionExpired={onSessionExpired}
         onPendingMarkerChanged={syncPendingMarker}
       />
