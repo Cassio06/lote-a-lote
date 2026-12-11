@@ -584,7 +584,7 @@ async function main() {
           fo.status,
           fo.original_amount_cents,
           fo.paid_amount_cents,
-          fo.remaining_amount_cents,
+          (fo.original_amount_cents - fo.paid_amount_cents) as remaining_amount_cents,
           (select count(*)::int from public.cash_entries ce where ce.obligation_id = fo.id and ce.amount_cents = 5000) as cash_count
         from public.financial_obligations fo
         where fo.company_id = $1 and fo.origin_cost_entry_id = $2
