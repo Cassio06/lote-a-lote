@@ -177,6 +177,13 @@ create unique index idx_financial_obligations_unique_cost_entry
   on public.financial_obligations (company_id, origin_cost_entry_id)
   where origin_cost_entry_id is not null and status <> 'cancelled';
 
+-- Um frete direto adicional de aquisição só pode ter no máximo uma obrigação ativa (sem lançamento duplicado).
+create unique index idx_financial_obligations_unique_acquisition_freight
+  on public.financial_obligations (company_id, origin_acquisition_id)
+  where obligation_origin = 'acquisition_freight'
+    and origin_acquisition_id is not null
+    and status <> 'cancelled';
+
 create or replace function internal.protect_financial_obligation_immutables()
 returns trigger
 language plpgsql
@@ -454,6 +461,7 @@ declare
   v_cash_entry_id uuid := null;
   v_paid_cents bigint := 0;
   v_status text := 'open';
+  v_effective_payment_method text := null;
   v_recorded_at timestamptz;
 begin
   if p_initial_payment_cents is not null then
@@ -474,15 +482,15 @@ begin
       when p_initial_payment_cents = p_original_amount_cents then 'paid'
       else 'partially_paid'
     end;
+    if p_payment_method is not null
+      and p_payment_method not in ('pix', 'cash', 'debit_card', 'credit_card', 'bank_transfer', 'boleto', 'other')
+    then
+      raise exception 'invalid payment_method: %', p_payment_method
+        using errcode = '22023';
+    end if;
+    v_effective_payment_method := p_payment_method;
   elsif p_initial_payment_date is not null then
     raise exception 'initial_payment_date requires initial_payment_cents'
-      using errcode = '22023';
-  end if;
-
-  if p_payment_method is not null
-    and p_payment_method not in ('pix', 'cash', 'debit_card', 'credit_card', 'bank_transfer', 'boleto', 'other')
-  then
-    raise exception 'invalid payment_method: %', p_payment_method
       using errcode = '22023';
   end if;
 
@@ -549,7 +557,7 @@ begin
       p_initial_payment_date,
       'BRL',
       p_initial_payment_cents,
-      p_payment_method,
+      v_effective_payment_method,
       p_notes,
       p_actor_user_id,
       'user',
@@ -589,7 +597,7 @@ begin
       'BRL',
       p_initial_payment_cents,
       p_description,
-      p_payment_method,
+      v_effective_payment_method,
       'unreconciled',
       p_actor_user_id,
       'user',
@@ -617,7 +625,7 @@ begin
     'cash_entry_id', v_cash_entry_id,
     'initial_payment_cents', p_initial_payment_cents,
     'initial_payment_date', p_initial_payment_date,
-    'payment_method', p_payment_method,
+    'payment_method', v_effective_payment_method,
     'version', 1,
     'recorded_at', v_recorded_at
   );
@@ -991,12 +999,28 @@ begin
             raise exception 'invalid payment_setup.freight.due_date'
               using errcode = '22023';
           end;
+          if v_frt_due is not null and v_frt_due < date '1970-01-01' then
+            raise exception 'payment_setup.freight.due_date must be >= 1970-01-01'
+              using errcode = '22023';
+          end if;
         end if;
         v_frt_method := nullif(pg_catalog.btrim(coalesce(v_freight_cfg ->> 'payment_method', '')), '');
+        if v_frt_method is not null
+          and v_frt_method not in ('pix', 'cash', 'debit_card', 'credit_card', 'bank_transfer', 'boleto', 'other')
+        then
+          raise exception 'invalid payment_setup.freight.payment_method: %', v_frt_method
+            using errcode = '22023';
+        end if;
         v_frt_counterparty := nullif(pg_catalog.btrim(coalesce(v_freight_cfg ->> 'counterparty_name', '')), '');
+        if v_frt_counterparty is not null and pg_catalog.char_length(v_frt_counterparty) > 160 then
+          raise exception 'payment_setup.freight.counterparty_name cannot exceed 160 characters'
+            using errcode = '22023';
+        end if;
         v_frt_notes := nullif(pg_catalog.btrim(coalesce(v_freight_cfg ->> 'notes', '')), '');
 
-        if v_frt_mode = 'paid_now' then
+        if v_frt_mode = 'open' then
+          v_frt_method := null;
+        elsif v_frt_mode = 'paid_now' then
           v_frt_pay_cents := v_frt_amount;
           begin
             v_frt_pay_date := nullif(pg_catalog.btrim(coalesce(v_freight_cfg ->> 'payment_date', '')), '')::date;
@@ -1004,6 +1028,10 @@ begin
             raise exception 'invalid payment_setup.freight.payment_date'
               using errcode = '22023';
           end;
+          if v_frt_pay_date is null or v_frt_pay_date < date '1970-01-01' or v_frt_pay_date > v_today then
+            raise exception 'initial_payment_date cannot be before 1970-01-01 or in the future'
+              using errcode = '22023';
+          end if;
         elsif v_frt_mode = 'partial_now' then
           v_frt_pay_cents := internal.parse_jsonb_safe_bigint(
             v_freight_cfg -> 'paid_amount_cents',
@@ -1017,6 +1045,10 @@ begin
             raise exception 'invalid payment_setup.freight.payment_date'
               using errcode = '22023';
           end;
+          if v_frt_pay_date is null or v_frt_pay_date < date '1970-01-01' or v_frt_pay_date > v_today then
+            raise exception 'initial_payment_date cannot be before 1970-01-01 or in the future'
+              using errcode = '22023';
+          end if;
         end if;
       end if;
     end if;
@@ -1063,12 +1095,28 @@ begin
             raise exception 'invalid payment_setup.supplier.due_date'
               using errcode = '22023';
           end;
+          if v_sup_due is not null and v_sup_due < date '1970-01-01' then
+            raise exception 'payment_setup.supplier.due_date must be >= 1970-01-01'
+              using errcode = '22023';
+          end if;
         end if;
         v_sup_method := nullif(pg_catalog.btrim(coalesce(v_supplier_cfg ->> 'payment_method', '')), '');
+        if v_sup_method is not null
+          and v_sup_method not in ('pix', 'cash', 'debit_card', 'credit_card', 'bank_transfer', 'boleto', 'other')
+        then
+          raise exception 'invalid payment_setup.supplier.payment_method: %', v_sup_method
+            using errcode = '22023';
+        end if;
         v_sup_counterparty := nullif(pg_catalog.btrim(coalesce(v_supplier_cfg ->> 'counterparty_name', '')), '');
+        if v_sup_counterparty is not null and pg_catalog.char_length(v_sup_counterparty) > 160 then
+          raise exception 'payment_setup.supplier.counterparty_name cannot exceed 160 characters'
+            using errcode = '22023';
+        end if;
         v_sup_notes := nullif(pg_catalog.btrim(coalesce(v_supplier_cfg ->> 'notes', '')), '');
 
-        if v_sup_mode = 'paid_now' then
+        if v_sup_mode = 'open' then
+          v_sup_method := null;
+        elsif v_sup_mode = 'paid_now' then
           v_sup_pay_cents := v_sup_amount;
           begin
             v_sup_pay_date := nullif(pg_catalog.btrim(coalesce(v_supplier_cfg ->> 'payment_date', '')), '')::date;
@@ -1076,6 +1124,10 @@ begin
             raise exception 'invalid payment_setup.supplier.payment_date'
               using errcode = '22023';
           end;
+          if v_sup_pay_date is null or v_sup_pay_date < date '1970-01-01' or v_sup_pay_date > v_today then
+            raise exception 'initial_payment_date cannot be before 1970-01-01 or in the future'
+              using errcode = '22023';
+          end if;
         elsif v_sup_mode = 'partial_now' then
           v_sup_pay_cents := internal.parse_jsonb_safe_bigint(
             v_supplier_cfg -> 'paid_amount_cents',
@@ -1089,32 +1141,38 @@ begin
             raise exception 'invalid payment_setup.supplier.payment_date'
               using errcode = '22023';
           end;
+          if v_sup_pay_date is null or v_sup_pay_date < date '1970-01-01' or v_sup_pay_date > v_today then
+            raise exception 'initial_payment_date cannot be before 1970-01-01 or in the future'
+              using errcode = '22023';
+          end if;
         end if;
       end if;
     end if;
 
-    v_normalized_payment_setup := pg_catalog.jsonb_build_object(
-      'supplier', case when v_sup_mode = 'none' then null else pg_catalog.jsonb_build_object(
-        'mode', v_sup_mode,
-        'amount_cents', v_sup_amount,
-        'due_date', v_sup_due,
-        'payment_date', v_sup_pay_date,
-        'paid_amount_cents', v_sup_pay_cents,
-        'payment_method', v_sup_method,
-        'counterparty_name', v_sup_counterparty,
-        'notes', v_sup_notes
-      ) end,
-      'freight', case when v_frt_mode = 'none' then null else pg_catalog.jsonb_build_object(
-        'mode', v_frt_mode,
-        'amount_cents', v_frt_amount,
-        'due_date', v_frt_due,
-        'payment_date', v_frt_pay_date,
-        'paid_amount_cents', v_frt_pay_cents,
-        'payment_method', v_frt_method,
-        'counterparty_name', v_frt_counterparty,
-        'notes', v_frt_notes
-      ) end
-    );
+    if v_sup_mode <> 'none' or v_frt_mode <> 'none' then
+      v_normalized_payment_setup := pg_catalog.jsonb_build_object(
+        'supplier', case when v_sup_mode = 'none' then null else pg_catalog.jsonb_build_object(
+          'mode', v_sup_mode,
+          'amount_cents', v_sup_amount,
+          'due_date', v_sup_due,
+          'payment_date', v_sup_pay_date,
+          'paid_amount_cents', v_sup_pay_cents,
+          'payment_method', v_sup_method,
+          'counterparty_name', v_sup_counterparty,
+          'notes', v_sup_notes
+        ) end,
+        'freight', case when v_frt_mode = 'none' then null else pg_catalog.jsonb_build_object(
+          'mode', v_frt_mode,
+          'amount_cents', v_frt_amount,
+          'due_date', v_frt_due,
+          'payment_date', v_frt_pay_date,
+          'paid_amount_cents', v_frt_pay_cents,
+          'payment_method', v_frt_method,
+          'counterparty_name', v_frt_counterparty,
+          'notes', v_frt_notes
+        ) end
+      );
+    end if;
   end if;
 
   -- Preserva hash canônico idêntico ao da EST-01 quando frete e payment_setup não são usados.
@@ -2128,6 +2186,8 @@ begin
   elsif p_initial_payment_date is not null then
     raise exception 'initial_payment_date requires initial_payment_cents'
       using errcode = '22023';
+  else
+    v_payment_method := null;
   end if;
 
   v_request_payload := pg_catalog.jsonb_build_object(
@@ -2210,6 +2270,17 @@ begin
       if v_acq.freight_mode <> 'additional' or coalesce(v_acq.direct_freight_cents, 0) <= 0 then
         raise exception 'acquisition_freight obligation requires positive additional direct_freight_cents'
           using errcode = '22023';
+      end if;
+      if exists (
+        select 1
+        from public.financial_obligations o
+        where o.company_id = p_company_id
+          and o.origin_acquisition_id = p_origin_acquisition_id
+          and o.obligation_origin = 'acquisition_freight'
+          and o.status <> 'cancelled'
+      ) then
+        raise exception 'acquisition % already has an active freight financial obligation', p_origin_acquisition_id
+          using errcode = '23505';
       end if;
       if (v_existing_freight + p_original_amount_cents::numeric) > v_acq.direct_freight_cents::numeric then
         raise exception 'freight obligations exceed acquisition direct_freight_cents'
@@ -2852,32 +2923,88 @@ begin
     'business_date', v_today,
     'timezone', v_timezone,
     'has_opening_balance', false,
+    'acquisition_coverage', case
+      when p_acquisition_id is null then null::jsonb
+      else (
+        select pg_catalog.jsonb_build_object(
+          'acquisition_id', a.id,
+          'contracted_amount_cents', a.contracted_amount_cents,
+          'direct_freight_cents', a.direct_freight_cents,
+          'freight_mode', a.freight_mode,
+          'distributable_base_cents', case
+            when a.contracted_amount_cents is null then null::bigint
+            when a.freight_mode = 'additional' and a.direct_freight_cents is not null
+              then a.contracted_amount_cents + a.direct_freight_cents
+            else a.contracted_amount_cents
+          end,
+          'active_obligation_count', coalesce(cov.active_count, 0),
+          'covered_total_cents', coalesce(cov.covered_total, 0::numeric)::text,
+          'covered_supplier_cents', coalesce(cov.covered_supplier, 0::numeric)::text,
+          'covered_freight_cents', coalesce(cov.covered_freight, 0::numeric)::text,
+          'has_active_freight_obligation', coalesce(cov.has_active_freight, false),
+          'uncovered_total_cents', case
+            when a.contracted_amount_cents is null then null::bigint
+            else greatest(
+              0::numeric,
+              (
+                case
+                  when a.freight_mode = 'additional' and a.direct_freight_cents is not null
+                    then a.contracted_amount_cents::numeric + a.direct_freight_cents::numeric
+                  else a.contracted_amount_cents::numeric
+                end
+              ) - coalesce(cov.covered_total, 0::numeric)
+            )::bigint
+          end
+        )
+        from public.acquisitions a
+        left join lateral (
+          select
+            pg_catalog.count(*)::integer as active_count,
+            coalesce(pg_catalog.sum(o.original_amount_cents), 0::numeric) as covered_total,
+            coalesce(
+              pg_catalog.sum(o.original_amount_cents) filter (where o.obligation_origin = 'acquisition_supplier'),
+              0::numeric
+            ) as covered_supplier,
+            coalesce(
+              pg_catalog.sum(o.original_amount_cents) filter (where o.obligation_origin = 'acquisition_freight'),
+              0::numeric
+            ) as covered_freight,
+            pg_catalog.bool_or(o.obligation_origin = 'acquisition_freight') as has_active_freight
+          from public.financial_obligations o
+          where o.company_id = a.company_id
+            and o.origin_acquisition_id = a.id
+            and o.status <> 'cancelled'
+        ) cov on true
+        where a.company_id = p_company_id
+          and a.id = p_acquisition_id
+      )
+    end,
     'cash_company', (
       select pg_catalog.jsonb_build_object(
         'entry_count', pg_catalog.count(*),
-        'total_inflows_cents', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'inflow'), 0)::bigint,
-        'total_outflows_cents', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'outflow'), 0)::bigint,
+        'total_inflows_cents', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'inflow'), 0::numeric)::text,
+        'total_outflows_cents', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'outflow'), 0::numeric)::text,
         'net_registered_movements_cents', (
-          coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'inflow'), 0)
-          - coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'outflow'), 0)
-        )::bigint
+          coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'inflow'), 0::numeric)
+          - coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'outflow'), 0::numeric)
+        )::text
       )
       from ce_base c
     ),
     'cash_filtered', (
       select pg_catalog.jsonb_build_object(
         'entry_count', pg_catalog.count(*),
-        'total_inflows_cents', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'inflow'), 0)::bigint,
-        'total_outflows_cents', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'outflow'), 0)::bigint,
+        'total_inflows_cents', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'inflow'), 0::numeric)::text,
+        'total_outflows_cents', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'outflow'), 0::numeric)::text,
         'net_registered_movements_cents', (
-          coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'inflow'), 0)
-          - coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'outflow'), 0)
-        )::bigint,
+          coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'inflow'), 0::numeric)
+          - coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_direction = 'outflow'), 0::numeric)
+        )::text,
         'by_origin', pg_catalog.jsonb_build_object(
-          'acquisition_supplier', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_origin = 'acquisition_supplier' and c.entry_direction = 'outflow'), 0)::bigint,
-          'acquisition_freight', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_origin = 'acquisition_freight' and c.entry_direction = 'outflow'), 0)::bigint,
-          'direct_item_cost', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_origin = 'direct_item_cost' and c.entry_direction = 'outflow'), 0)::bigint,
-          'general_expense', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_origin = 'general_expense' and c.entry_direction = 'outflow'), 0)::bigint
+          'acquisition_supplier', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_origin = 'acquisition_supplier' and c.entry_direction = 'outflow'), 0::numeric)::text,
+          'acquisition_freight', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_origin = 'acquisition_freight' and c.entry_direction = 'outflow'), 0::numeric)::text,
+          'direct_item_cost', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_origin = 'direct_item_cost' and c.entry_direction = 'outflow'), 0::numeric)::text,
+          'general_expense', coalesce(pg_catalog.sum(c.amount_cents) filter (where c.entry_origin = 'general_expense' and c.entry_direction = 'outflow'), 0::numeric)::text
         )
       )
       from ce_filtered c
@@ -2888,9 +3015,9 @@ begin
         'open_count', pg_catalog.count(*) filter (where b.status = 'open'),
         'partially_paid_count', pg_catalog.count(*) filter (where b.status = 'partially_paid'),
         'paid_count', pg_catalog.count(*) filter (where b.status = 'paid'),
-        'total_expected_remaining_cents', coalesce(pg_catalog.sum(b.remaining_amount_cents) filter (where b.status in ('open', 'partially_paid')), 0)::bigint,
+        'total_expected_remaining_cents', coalesce(pg_catalog.sum(b.remaining_amount_cents) filter (where b.status in ('open', 'partially_paid')), 0::numeric)::text,
         'overdue_count', pg_catalog.count(*) filter (where b.is_overdue),
-        'overdue_remaining_cents', coalesce(pg_catalog.sum(b.remaining_amount_cents) filter (where b.is_overdue), 0)::bigint,
+        'overdue_remaining_cents', coalesce(pg_catalog.sum(b.remaining_amount_cents) filter (where b.is_overdue), 0::numeric)::text,
         'no_due_date_open_count', pg_catalog.count(*) filter (where b.status in ('open', 'partially_paid') and b.due_date is null)
       )
       from ob_base b

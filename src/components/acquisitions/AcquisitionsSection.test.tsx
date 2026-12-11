@@ -12,6 +12,12 @@ import type {
   CompleteAllocationInput,
   CreateAcquisitionInput,
 } from '../../acquisitions/types'
+import {
+  clearAllPendingFinanceCommandMarkers,
+  loadPendingFinanceCommandMarker,
+  savePendingFinanceCommandMarker,
+} from '../../finance/pendingFinanceCommandStorage'
+import type { CreateObligationInput, FinanceService } from '../../finance/types'
 import { parseMoneyCents } from '../../domain/contracts'
 import { AcquisitionsSection } from './AcquisitionsSection'
 
@@ -116,6 +122,7 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
   beforeEach(() => {
     window.sessionStorage.clear()
     clearAllPendingCommandMarkers()
+    clearAllPendingFinanceCommandMarkers()
   })
 
   it('exibe estados carregando, erro com recuperação e lista vazia', async () => {
@@ -628,5 +635,222 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     expect(await screen.findByText(/Custo inicial confirmado/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Concluir primeira alocação de custo' })).not.toBeInTheDocument()
     expect(screen.getByText(/Alocação inicial de custo confirmada \(manual\)/i)).toBeInTheDocument()
+  })
+
+  it('FIN-01 · exige revisão explícita de valor/data ao abrir obrigação na aquisição, usa cobertura do servidor e reconcilia após erro incerto e F5', async () => {
+    const user = userEvent.setup()
+
+    const acqDetail: AcquisitionDetail = {
+      acquisition: {
+        id: 'acq-fin-1',
+        company_id: 'comp-1',
+        acquisition_type: 'lot',
+        title: 'Compra com Frete Adicional',
+        status: 'open',
+        competence_date: '2026-12-10',
+        currency_code: 'BRL',
+        contracted_amount_cents: parseMoneyCents(100000),
+        direct_freight_cents: parseMoneyCents(5000),
+        freight_mode: 'additional',
+        cost_allocation_method: 'manual',
+        cost_allocated_at: '2026-12-10T10:00:00Z',
+        notes: null,
+        source_system: 'app',
+        recorded_by_source: 'user',
+        created_by: 'user-1',
+        recorded_at: '2026-12-10T10:00:00Z',
+        updated_at: '2026-12-10T10:00:00Z',
+      },
+      items: [],
+      events: [],
+      allocatedSumCents: parseMoneyCents(105000),
+      allocationStatus: 'allocated',
+    }
+
+    const createObligationSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false as const,
+        code: 'network' as const,
+        message: 'Resposta perdida ao abrir obrigação.',
+      })
+    const checkCommandSpy = vi.fn().mockResolvedValueOnce({
+      ok: true as const,
+      data: { status: 'not_found' as const },
+    })
+    const abandonCommandSpy = vi.fn().mockResolvedValueOnce({
+      ok: true as const,
+      data: { outcome: 'abandoned' as const },
+    })
+
+    const fakeFinance: FinanceService = {
+      queryOverview: vi.fn(async () => ({
+        ok: true as const,
+        data: {
+          companyId: 'comp-1',
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+          hasOpeningBalance: false,
+          // Servidor reporta cobertura total (R$ 400 já coberto, R$ 650 descoberto), independente de paginação
+          acquisitionCoverage: {
+            acquisitionId: 'acq-fin-1',
+            contractedAmountCents: parseMoneyCents(100000),
+            directFreightCents: parseMoneyCents(5000),
+            freightMode: 'additional' as const,
+            distributableBaseCents: parseMoneyCents(105000),
+            activeObligationCount: 2,
+            coveredTotalCents: 40000n,
+            coveredSupplierCents: 40000n,
+            coveredFreightCents: 0n,
+            hasActiveFreightObligation: false,
+            uncoveredTotalCents: parseMoneyCents(65000),
+          },
+          cashCompany: {
+            entryCount: 0,
+            totalInflowsCents: 0n,
+            totalOutflowsCents: 0n,
+            netRegisteredMovementsCents: 0n,
+          },
+          cashFiltered: {
+            entryCount: 0,
+            totalInflowsCents: 0n,
+            totalOutflowsCents: 0n,
+            netRegisteredMovementsCents: 0n,
+            byOrigin: {
+              acquisition_supplier: 0n,
+              acquisition_freight: 0n,
+              direct_item_cost: 0n,
+              general_expense: 0n,
+            },
+          },
+          obligationsSummary: {
+            totalCount: 2,
+            openCount: 2,
+            partiallyPaidCount: 0,
+            paidCount: 0,
+            totalExpectedRemainingCents: 40000n,
+            overdueCount: 0,
+            overdueRemainingCents: 0n,
+            noDueDateOpenCount: 2,
+          },
+          obligationsFilteredTotal: 2,
+          obligations: [],
+          cashEntries: [],
+          unlinkedDirectCosts: [],
+        },
+      })),
+      getObligationDetail: vi.fn(),
+      createObligation: createObligationSpy,
+      recordSettlement: vi.fn(),
+      checkCommandResult: checkCommandSpy,
+      abandonCommand: abandonCommandSpy,
+    }
+
+    // Salva outro marcador financeiro (settlement) para validar limpeza escopada
+    savePendingFinanceCommandMarker('user-1', 'comp-1', {
+      commandType: 'record_financial_settlement',
+      idempotencyKey: 'fin01-other-settlement',
+      obligationId: 'ob-other',
+      startedAt: '2026-12-11T12:00:00.000Z',
+    })
+
+    const fake = createFakeAcquisitionsService({
+      getAcquisitionDetail: vi.fn().mockResolvedValue({ ok: true, data: acqDetail }),
+    })
+
+    const { unmount } = render(
+      <AcquisitionsSection
+        userId="user-1"
+        companyId="comp-1"
+        service={fake.service}
+        financeService={fakeFinance}
+        initialDetail={{ acquisitionId: 'acq-fin-1', banner: null }}
+        onSessionExpired={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText(/Coberto por obrigações ativas/i)).toHaveTextContent(
+      /R\$\s*400,00.*Saldo descoberto:\s*R\$\s*650,00/i,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Abrir obrigação financeira' }))
+    expect(screen.getByLabelText(/Valor devido/i)).toHaveValue('650,00')
+
+    await user.click(screen.getByLabelText(/Confirmar quitação integral imediata no caixa/i))
+    expect(screen.getByLabelText(/Data efetiva do pagamento/i)).toHaveValue('2026-12-11')
+
+    await user.click(screen.getByRole('button', { name: 'Revisar obrigação' }))
+    expect(screen.getByText(/Revisão antes de confirmar a obrigação/i)).toBeInTheDocument()
+    expect(screen.getByText(/Data efetiva:\s*11\/12\/2026/i)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Confirmar abertura de obrigação' }))
+    expect(createObligationSpy).toHaveBeenCalledTimes(1)
+    const sentInput = createObligationSpy.mock.calls[0]![0] as CreateObligationInput
+    expect(sentInput.originalAmountCents).toBe(65000)
+    expect(sentInput.initialPaymentCents).toBe(65000)
+    expect(sentInput.initialPaymentDate).toBe('2026-12-11')
+
+    // Perda de resposta grava somente marcador opaco e mantém trava
+    const marker = loadPendingFinanceCommandMarker('user-1', 'comp-1', {
+      commandType: 'create_financial_obligation',
+      acquisitionId: 'acq-fin-1',
+    })
+    expect(marker?.idempotencyKey).toBe(sentInput.idempotencyKey)
+
+    // Simula F5: desmonta e remonta componente sem payload em memória
+    unmount()
+    render(
+      <AcquisitionsSection
+        userId="user-1"
+        companyId="comp-1"
+        service={fake.service}
+        financeService={fakeFinance}
+        initialDetail={{ acquisitionId: 'acq-fin-1', banner: null }}
+        onSessionExpired={vi.fn()}
+      />,
+    )
+
+    expect(
+      await screen.findByText(/Prévia dos dados indisponível após recarga da página/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Reenviar mesma confirmação/i }),
+    ).not.toBeInTheDocument()
+
+    // not_found isolado mantém o bloqueio e o marcador
+    await user.click(screen.getByRole('button', { name: 'Verificar no servidor' }))
+    expect(checkCommandSpy).toHaveBeenCalledWith(
+      'comp-1',
+      'create_financial_obligation',
+      sentInput.idempotencyKey,
+    )
+    expect(
+      loadPendingFinanceCommandMarker('user-1', 'comp-1', {
+        commandType: 'create_financial_obligation',
+        acquisitionId: 'acq-fin-1',
+      }),
+    ).not.toBeNull()
+
+    // Abandono no servidor limpa apenas o marcador desta tentativa e preserva o de settlement
+    await user.click(
+      screen.getByRole('button', { name: /Cancelar tentativa anterior e liberar edição/i }),
+    )
+    expect(abandonCommandSpy).toHaveBeenCalledWith(
+      'comp-1',
+      'create_financial_obligation',
+      sentInput.idempotencyKey,
+    )
+    expect(
+      loadPendingFinanceCommandMarker('user-1', 'comp-1', {
+        commandType: 'create_financial_obligation',
+        acquisitionId: 'acq-fin-1',
+      }),
+    ).toBeNull()
+    expect(
+      loadPendingFinanceCommandMarker('user-1', 'comp-1', {
+        commandType: 'record_financial_settlement',
+        obligationId: 'ob-other',
+      }),
+    ).not.toBeNull()
   })
 })

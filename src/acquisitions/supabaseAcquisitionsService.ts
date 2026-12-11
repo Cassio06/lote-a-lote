@@ -310,7 +310,36 @@ function mapSupabaseError(error: SupabaseErrorLike, fallbackMessage: string): {
       return {
         ok: false,
         code: 'validation',
-        message: 'A soma da alocação manual não fecha exatamente com o valor contratado em centavos.',
+        message: 'A soma da alocação manual não fecha exatamente com a base distribuível em centavos.',
+      }
+    }
+    if (message.includes('distributable_base_cents exceeds')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'A soma do valor contratado com o frete adicional ultrapassa o limite numérico seguro.',
+      }
+    }
+    if (message.includes('included direct_freight_cents cannot exceed')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'O frete já incluído não pode ser maior que o valor contratado dos produtos.',
+      }
+    }
+    if (message.includes('total obligations') && message.includes('exceed acquisition distributable base')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message:
+          'A soma das obrigações financeiras iniciais excede a base distribuível da aquisição.',
+      }
+    }
+    if (message.includes('initial_payment_date cannot be before')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'A data efetiva do pagamento inicial não pode ser futura nem anterior a 01/01/1970.',
       }
     }
     if (message.includes('allocation weight') || message.includes('allocation_weight')) {

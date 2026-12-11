@@ -8,6 +8,11 @@ import {
   savePendingCommandMarker,
 } from './acquisitions/pendingCommandStorage'
 import type { AcquisitionsService } from './acquisitions/types'
+import {
+  clearAllPendingFinanceCommandMarkers,
+  loadPendingFinanceCommandMarker,
+  savePendingFinanceCommandMarker,
+} from './finance/pendingFinanceCommandStorage'
 import { parseMoneyCents } from './domain/contracts'
 import {
   clearAllPendingPriceChangeMarkers,
@@ -719,5 +724,44 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
 
     await user.click(screen.getByRole('button', { name: /Voltar ao estoque/i }))
     expect(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i)).toHaveValue('4070')
+  })
+
+  it('FIN-01 · exibe os cinco destinos mobile em uma fileira (grid-cols-5) e limpa marcadores financeiros ao sair', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+    clearAllPendingFinanceCommandMarkers()
+    savePendingFinanceCommandMarker('user-1', 'comp-1', {
+      commandType: 'record_financial_settlement',
+      idempotencyKey: 'fin01-logout-clear-test',
+      obligationId: 'ob-1',
+      startedAt: '2026-12-11T12:00:00.000Z',
+    })
+
+    const fakeAuth = createFakeAuthService({
+      initialUser: { id: 'user-1', email: 'owner@exemplo.invalid' },
+    })
+
+    render(
+      <App
+        authServiceOverride={fakeAuth.service}
+        acquisitionsServiceOverride={null}
+        inventoryServiceOverride={null}
+        financeServiceOverride={null}
+        configurationIssueOverride={null}
+      />,
+    )
+
+    const bottomNav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
+    const grid = bottomNav.firstElementChild
+    expect(grid).toHaveClass('grid-cols-5')
+    expect(within(bottomNav).getAllByRole('button')).toHaveLength(5)
+    expect(within(bottomNav).getByRole('button', { name: 'Financeiro' })).toBeInTheDocument()
+
+    const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
+    await user.click(signOutButtons[0]!)
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i }),
+    ).toBeInTheDocument()
+    expect(loadPendingFinanceCommandMarker('user-1', 'comp-1')).toBeNull()
   })
 })

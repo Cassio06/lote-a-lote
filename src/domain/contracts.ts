@@ -9,6 +9,12 @@ export type CurrencyCode = 'BRL'
 
 export type MoneyCents = number & { readonly __brand: 'MoneyCents' }
 
+/**
+ * Total monetário agregado em centavos exatos com precisão arbitrária (`bigint`),
+ * suportando somas que excedam `Number.MAX_SAFE_INTEGER` (9.007.199.254.740.991).
+ */
+export type AggregateMoneyCents = bigint
+
 export type RecordSource = 'app' | 'migration' | 'system'
 
 export type ActorSource = 'user' | 'system' | 'migration'
@@ -218,6 +224,50 @@ export function parseOptionalMoneyCents(
     return null
   }
   return parseMoneyCents(raw, options)
+}
+
+/**
+ * Converte totais agregados serializados pelo banco (string decimal inteira exata,
+ * bigint ou inteiro seguro) em `AggregateMoneyCents` (`bigint`) sem limite de
+ * `Number.MAX_SAFE_INTEGER` e sem perda de precisão por ponto flutuante.
+ */
+export function parseAggregateMoneyCents(
+  raw: bigint | number | string,
+  options: ParseMoneyCentsOptions = {},
+): AggregateMoneyCents {
+  const allowNegative = options.allowNegative ?? false
+  let parsed: bigint
+
+  if (typeof raw === 'bigint') {
+    parsed = raw
+  } else if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw)) {
+      throw new RangeError(
+        `Total monetário agregado numérico deve ser inteiro seguro (recebido: ${String(raw)}).`,
+      )
+    }
+    parsed = BigInt(Object.is(raw, -0) ? 0 : raw)
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!EXACT_INTEGER_REGEX.test(trimmed)) {
+      throw new RangeError(
+        `Total monetário agregado serializado deve conter apenas dígitos inteiros exatos (recebido: "${raw}").`,
+      )
+    }
+    parsed = BigInt(trimmed)
+  } else {
+    throw new TypeError(
+      'Total monetário agregado em centavos deve ser bigint, número inteiro seguro ou string inteira.',
+    )
+  }
+
+  if (!allowNegative && parsed < 0n) {
+    throw new RangeError(
+      `Total monetário agregado não pode ser negativo neste campo (recebido: ${parsed.toString()}).`,
+    )
+  }
+
+  return parsed
 }
 
 function isValidIsoCalendarDate(value: string): { year: number; month: number; day: number } | null {

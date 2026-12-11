@@ -41,8 +41,10 @@ const ORIGIN_OPTIONS_PAGE_SIZE = 500
 const PRICE_CHANGE_COMMAND_TYPE = 'change_inventory_item_listed_price'
 const TECHNICAL_EVENT_COMMAND_TYPE = 'record_inventory_item_technical_event'
 
-interface RawAcquisitionRow extends Omit<AcquisitionRecord, 'contracted_amount_cents'> {
+interface RawAcquisitionRow
+  extends Omit<AcquisitionRecord, 'contracted_amount_cents' | 'direct_freight_cents'> {
   readonly contracted_amount_cents: number | string | null
+  readonly direct_freight_cents?: number | string | null
 }
 
 interface RawOriginOptionRow {
@@ -130,6 +132,8 @@ function normalizeAcquisitionRow(row: RawAcquisitionRow): AcquisitionRecord {
     competence_date: row.competence_date,
     currency_code: row.currency_code,
     contracted_amount_cents: parseOptionalMoneyCents(row.contracted_amount_cents),
+    direct_freight_cents: parseOptionalMoneyCents(row.direct_freight_cents),
+    freight_mode: row.freight_mode ?? 'not_declared',
     cost_allocation_method: row.cost_allocation_method ?? null,
     cost_allocated_at: row.cost_allocated_at ?? null,
     notes: row.notes,

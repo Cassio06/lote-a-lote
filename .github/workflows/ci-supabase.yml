@@ -89,7 +89,7 @@ jobs:
             select schemaname, tablename, rowsecurity
             from pg_tables
             where (schemaname = 'public'
-                and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'item_cost_entries'))
+                and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries'))
                or (schemaname = 'internal' and tablename in ('command_executions', 'company_sku_counters'))
             order by schemaname, tablename;
           "
@@ -99,7 +99,7 @@ jobs:
             from pg_class c
             join pg_namespace n on n.oid = c.relnamespace
             where (n.nspname = 'public'
-                and c.relname in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'item_cost_entries'))
+                and c.relname in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries'))
                or (n.nspname = 'internal' and c.relname in ('command_executions', 'company_sku_counters'))
             order by n.nspname, c.relname;
           "
@@ -108,7 +108,7 @@ jobs:
             select schemaname, tablename, policyname, roles, cmd
             from pg_policies
             where schemaname = 'public'
-              and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'item_cost_entries')
+              and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries')
             order by tablename, policyname;
           "
 
@@ -117,7 +117,7 @@ jobs:
             from information_schema.role_table_grants
             where (
                 (table_schema = 'public'
-                  and table_name in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'item_cost_entries'))
+                  and table_name in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries'))
                 or (table_schema = 'internal' and table_name in ('command_executions', 'company_sku_counters'))
               )
               and grantee in ('PUBLIC', 'anon', 'authenticated')
@@ -139,7 +139,11 @@ jobs:
                     'list_company_acquisitions_summary',
                     'query_company_inventory',
                     'change_inventory_item_listed_price',
-                    'record_inventory_item_technical_event'
+                    'record_inventory_item_technical_event',
+                    'create_financial_obligation',
+                    'record_financial_settlement',
+                    'query_company_financial_overview',
+                    'get_financial_obligation_detail'
                   )
                 )
               )

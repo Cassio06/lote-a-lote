@@ -1,9 +1,10 @@
-import type { ActorSource, CurrencyCode, MoneyCents } from '../domain/contracts'
+import type { ActorSource, AggregateMoneyCents, CurrencyCode, MoneyCents } from '../domain/contracts'
 import type {
   CashEntryDirection,
   FinanceQuery,
   FinancialObligationOrigin,
   FinancialObligationStatus,
+  FreightMode,
   PaymentMethod,
   ReconciliationStatus,
 } from '../domain/finance'
@@ -127,13 +128,13 @@ export interface UnlinkedDirectCostItem {
 
 export interface CashSummaryTotals {
   readonly entryCount: number
-  readonly totalInflowsCents: MoneyCents
-  readonly totalOutflowsCents: MoneyCents
-  readonly netRegisteredMovementsCents: MoneyCents
+  readonly totalInflowsCents: AggregateMoneyCents
+  readonly totalOutflowsCents: AggregateMoneyCents
+  readonly netRegisteredMovementsCents: AggregateMoneyCents
 }
 
 export interface CashFilteredTotals extends CashSummaryTotals {
-  readonly byOrigin: Record<FinancialObligationOrigin, MoneyCents>
+  readonly byOrigin: Record<FinancialObligationOrigin, AggregateMoneyCents>
 }
 
 export interface ObligationsSummaryTotals {
@@ -141,10 +142,28 @@ export interface ObligationsSummaryTotals {
   readonly openCount: number
   readonly partiallyPaidCount: number
   readonly paidCount: number
-  readonly totalExpectedRemainingCents: MoneyCents
+  readonly totalExpectedRemainingCents: AggregateMoneyCents
   readonly overdueCount: number
-  readonly overdueRemainingCents: MoneyCents
+  readonly overdueRemainingCents: AggregateMoneyCents
   readonly noDueDateOpenCount: number
+}
+
+/**
+ * Cobertura total de obrigações vinculadas a uma aquisição específica,
+ * calculada diretamente no servidor independentemente de paginação ou filtros.
+ */
+export interface AcquisitionCoverageSummary {
+  readonly acquisitionId: string
+  readonly contractedAmountCents: MoneyCents | null
+  readonly directFreightCents: MoneyCents | null
+  readonly freightMode: FreightMode
+  readonly distributableBaseCents: MoneyCents | null
+  readonly activeObligationCount: number
+  readonly coveredTotalCents: AggregateMoneyCents
+  readonly coveredSupplierCents: AggregateMoneyCents
+  readonly coveredFreightCents: AggregateMoneyCents
+  readonly hasActiveFreightObligation: boolean
+  readonly uncoveredTotalCents: MoneyCents | null
 }
 
 export interface FinancialOverview {
@@ -152,6 +171,7 @@ export interface FinancialOverview {
   readonly businessDate: string
   readonly timezone: string
   readonly hasOpeningBalance: boolean
+  readonly acquisitionCoverage: AcquisitionCoverageSummary | null
   readonly cashCompany: CashSummaryTotals
   readonly cashFiltered: CashFilteredTotals
   readonly obligationsSummary: ObligationsSummaryTotals

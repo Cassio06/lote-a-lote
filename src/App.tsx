@@ -25,6 +25,7 @@ import {
   PackageIcon,
   PlusIcon,
   SlidersIcon,
+  WalletIcon,
 } from './components/Icons'
 import { ThemeSelector } from './components/ThemeSelector'
 import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
@@ -48,6 +49,9 @@ import type {
   PriceChangeReconciliation,
   TechnicalEventReconciliation,
 } from './inventory/types'
+import { clearAllPendingFinanceCommandMarkers } from './finance/pendingFinanceCommandStorage'
+import { createSupabaseFinanceService } from './finance/supabaseFinanceService'
+import type { FinanceService } from './finance/types'
 import { createAppSupabaseClient } from './lib/supabaseClient'
 import { formatPreferenceLabel, formatResolvedThemeLabel } from './theme/theme'
 import { useTheme } from './theme/useTheme'
@@ -56,6 +60,7 @@ export interface AppProps {
   readonly authServiceOverride?: AuthService | null
   readonly acquisitionsServiceOverride?: AcquisitionsService | null
   readonly inventoryServiceOverride?: InventoryService | null
+  readonly financeServiceOverride?: FinanceService | null
   readonly configurationIssueOverride?: string | null
 }
 
@@ -69,6 +74,9 @@ function renderNavIcon(id: NavSectionId) {
   }
   if (id === 'aquisicoes') {
     return <LayersIcon className={iconClass} />
+  }
+  if (id === 'financeiro') {
+    return <WalletIcon className={iconClass} />
   }
   return <SlidersIcon className={iconClass} />
 }
@@ -153,6 +161,7 @@ export function App({
   authServiceOverride,
   acquisitionsServiceOverride,
   inventoryServiceOverride,
+  financeServiceOverride,
   configurationIssueOverride,
 }: AppProps = {}) {
   const config = useMemo(() => getAppConfig(), [])
@@ -164,12 +173,19 @@ export function App({
     if (
       authServiceOverride !== undefined &&
       acquisitionsServiceOverride !== undefined &&
-      inventoryServiceOverride !== undefined
+      inventoryServiceOverride !== undefined &&
+      financeServiceOverride !== undefined
     ) {
       return null
     }
     return createAppSupabaseClient(config.supabase)
-  }, [acquisitionsServiceOverride, authServiceOverride, config.supabase, inventoryServiceOverride])
+  }, [
+    acquisitionsServiceOverride,
+    authServiceOverride,
+    config.supabase,
+    financeServiceOverride,
+    inventoryServiceOverride,
+  ])
 
   const authService = useMemo(() => {
     if (authServiceOverride !== undefined) {
@@ -200,6 +216,16 @@ export function App({
     }
     return createSupabaseInventoryService(sharedSupabaseClient)
   }, [inventoryServiceOverride, sharedSupabaseClient])
+
+  const financeService = useMemo(() => {
+    if (financeServiceOverride !== undefined) {
+      return financeServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseFinanceService(sharedSupabaseClient)
+  }, [financeServiceOverride, sharedSupabaseClient])
 
   const configurationIssue =
     configurationIssueOverride !== undefined
@@ -251,6 +277,7 @@ export function App({
       clearAllPendingCommandMarkers()
       clearAllPendingPriceChangeMarkers()
       clearAllPendingTechnicalEventMarkers()
+      clearAllPendingFinanceCommandMarkers()
     }
   }, [auth.state.status])
 
@@ -632,6 +659,7 @@ export function App({
     clearAllPendingCommandMarkers()
     clearAllPendingPriceChangeMarkers()
     clearAllPendingTechnicalEventMarkers()
+    clearAllPendingFinanceCommandMarkers()
     setRecoveredDetail(null)
     setReturnToInventoryItemId(null)
     setReloadReconcileFeedback(null)
@@ -909,6 +937,7 @@ export function App({
                 userId={user.id}
                 companyId={company.companyId}
                 service={acquisitionsService}
+                financeService={financeService}
                 initialView={acquisitionsInitialView}
                 initialDetail={recoveredDetail}
                 detailBackLabel={
@@ -974,12 +1003,12 @@ export function App({
         </div>
       </div>
 
-      {/* Navegação inferior: celular e telas menores que lg */}
+      {/* Navegação inferior: celular e telas menores que lg (5 destinos em uma fileira a 320 px) */}
       <nav
         aria-label="Navegação inferior"
         className="hm-safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-[var(--hm-border)] bg-[var(--hm-surface)]/95 backdrop-blur-xs lg:hidden"
       >
-        <div className="mx-auto grid max-w-lg grid-cols-4 gap-1 px-1.5 pt-1.5">
+        <div className="mx-auto grid max-w-lg grid-cols-5 gap-0.5 px-1 pt-1.5 sm:gap-1 sm:px-2">
           {NAV_ITEMS.map((item) => {
             const isCurrent = activeSection === item.id
             return (
@@ -989,7 +1018,7 @@ export function App({
                 aria-current={isCurrent ? 'page' : undefined}
                 onClick={() => handleSelectNavSection(item.id)}
                 className={[
-                  'flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1.5 text-[11px] font-semibold transition-colors sm:px-2 sm:text-xs cursor-pointer',
+                  'flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10px] leading-tight font-semibold transition-colors sm:gap-1 sm:px-2 sm:text-xs cursor-pointer',
                   isCurrent
                     ? 'bg-[var(--hm-action-soft)] text-[var(--hm-action-soft-text)]'
                     : 'text-[var(--hm-text-secondary)] hover:bg-[var(--hm-surface-subtle)] hover:text-[var(--hm-text)]',

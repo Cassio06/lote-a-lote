@@ -2,11 +2,23 @@ import type { FinanceCommandType } from './types'
 
 const STORAGE_KEY_PREFIX = 'hm.fin01.pending-command.v1'
 
+/**
+ * Marcador estritamente opaco de tentativa financeira pendente de reconciliação.
+ * Nunca armazena valores, meios de pagamento, observações ou payload financeiro.
+ */
 export interface PendingFinanceCommandMarker {
   readonly commandType: FinanceCommandType
   readonly idempotencyKey: string
   readonly obligationId?: string | null
+  readonly acquisitionId?: string | null
   readonly startedAt: string
+}
+
+export interface PendingFinanceCommandMarkerFilter {
+  readonly commandType?: FinanceCommandType
+  readonly idempotencyKey?: string
+  readonly obligationId?: string | null
+  readonly acquisitionId?: string | null
 }
 
 function getStorageKey(userId: string, companyId: string): string {
@@ -24,6 +36,104 @@ function getSessionStorageSafe(): Storage | null {
   }
 }
 
+function sanitizeMarker(raw: unknown): PendingFinanceCommandMarker | null {
+  if (!raw || typeof raw !== 'object') {
+    return null
+  }
+  const candidate = raw as Partial<PendingFinanceCommandMarker>
+  if (
+    (candidate.commandType === 'create_financial_obligation' ||
+      candidate.commandType === 'record_financial_settlement') &&
+    typeof candidate.idempotencyKey === 'string' &&
+    candidate.idempotencyKey.trim().length > 0 &&
+    typeof candidate.startedAt === 'string' &&
+    candidate.startedAt.trim().length > 0
+  ) {
+    return {
+      commandType: candidate.commandType,
+      idempotencyKey: candidate.idempotencyKey.trim(),
+      obligationId:
+        typeof candidate.obligationId === 'string' && candidate.obligationId.trim().length > 0
+          ? candidate.obligationId.trim()
+          : null,
+      acquisitionId:
+        typeof candidate.acquisitionId === 'string' && candidate.acquisitionId.trim().length > 0
+          ? candidate.acquisitionId.trim()
+          : null,
+      startedAt: candidate.startedAt,
+    }
+  }
+  return null
+}
+
+function readRawMarkers(storage: Storage, key: string): PendingFinanceCommandMarker[] {
+  try {
+    const raw = storage.getItem(key)
+    if (!raw) {
+      return []
+    }
+    const parsed: unknown = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      return parsed
+        .map((entry) => sanitizeMarker(entry))
+        .filter((entry): entry is PendingFinanceCommandMarker => entry !== null)
+    }
+    const single = sanitizeMarker(parsed)
+    return single ? [single] : []
+  } catch {
+    return []
+  }
+}
+
+function writeRawMarkers(
+  storage: Storage,
+  key: string,
+  markers: readonly PendingFinanceCommandMarker[],
+): void {
+  try {
+    if (markers.length === 0) {
+      storage.removeItem(key)
+      return
+    }
+    // Persiste exclusivamente campos opacos (sem valores ou dados financeiros).
+    const opaquePayload = markers.map((entry) => ({
+      commandType: entry.commandType,
+      idempotencyKey: entry.idempotencyKey,
+      obligationId: entry.obligationId ?? null,
+      acquisitionId: entry.acquisitionId ?? null,
+      startedAt: entry.startedAt,
+    }))
+    storage.setItem(key, JSON.stringify(opaquePayload))
+  } catch {
+    // Armazenamento indisponível ou bloqueado; segue em memória.
+  }
+}
+
+function matchesFilter(
+  marker: PendingFinanceCommandMarker,
+  filter?: PendingFinanceCommandMarkerFilter,
+): boolean {
+  if (!filter) {
+    return true
+  }
+  if (filter.commandType !== undefined && marker.commandType !== filter.commandType) {
+    return false
+  }
+  if (filter.idempotencyKey !== undefined && marker.idempotencyKey !== filter.idempotencyKey) {
+    return false
+  }
+  if (filter.obligationId !== undefined && (marker.obligationId ?? null) !== (filter.obligationId ?? null)) {
+    return false
+  }
+  if (
+    filter.acquisitionId !== undefined &&
+    (marker.acquisitionId ?? null) !== (filter.acquisitionId ?? null)
+  ) {
+    return false
+  }
+  return true
+}
+
 export function savePendingFinanceCommandMarker(
   userId: string,
   companyId: string,
@@ -33,54 +143,93 @@ export function savePendingFinanceCommandMarker(
   if (!storage) {
     return
   }
-  try {
-    storage.setItem(getStorageKey(userId, companyId), JSON.stringify(marker))
-  } catch {
-    // Armazenamento indisponível ou bloqueado; segue em memória.
+  const normalized = sanitizeMarker(marker)
+  if (!normalized) {
+    return
   }
+  const key = getStorageKey(userId, companyId)
+  const existing = readRawMarkers(storage, key)
+  const next = existing.filter(
+    (entry) =>
+      !(
+        entry.commandType === normalized.commandType &&
+        entry.idempotencyKey === normalized.idempotencyKey
+      ),
+  )
+  next.push(normalized)
+  writeRawMarkers(storage, key, next)
+}
+
+export function loadPendingFinanceCommandMarkers(
+  userId: string,
+  companyId: string,
+  filter?: PendingFinanceCommandMarkerFilter,
+): readonly PendingFinanceCommandMarker[] {
+  const storage = getSessionStorageSafe()
+  if (!storage) {
+    return []
+  }
+  const key = getStorageKey(userId, companyId)
+  const markers = readRawMarkers(storage, key)
+  return markers.filter((entry) => matchesFilter(entry, filter))
 }
 
 export function loadPendingFinanceCommandMarker(
   userId: string,
   companyId: string,
+  filter?: PendingFinanceCommandMarkerFilter,
 ): PendingFinanceCommandMarker | null {
-  const storage = getSessionStorageSafe()
-  if (!storage) {
+  const matching = loadPendingFinanceCommandMarkers(userId, companyId, filter)
+  if (matching.length === 0) {
     return null
   }
-  try {
-    const raw = storage.getItem(getStorageKey(userId, companyId))
-    if (!raw) {
-      return null
-    }
-    const parsed = JSON.parse(raw) as Partial<PendingFinanceCommandMarker>
-    if (
-      (parsed.commandType === 'create_financial_obligation' ||
-        parsed.commandType === 'record_financial_settlement') &&
-      typeof parsed.idempotencyKey === 'string' &&
-      parsed.idempotencyKey.trim().length > 0 &&
-      typeof parsed.startedAt === 'string'
-    ) {
-      return {
-        commandType: parsed.commandType,
-        idempotencyKey: parsed.idempotencyKey,
-        obligationId: typeof parsed.obligationId === 'string' ? parsed.obligationId : null,
-        startedAt: parsed.startedAt,
-      }
-    }
-    return null
-  } catch {
-    return null
-  }
+  return matching[matching.length - 1] ?? null
 }
 
-export function clearPendingFinanceCommandMarker(userId: string, companyId: string): void {
+/**
+ * Remove somente o marcador correspondente ao filtro informado (ou limpa o escopo
+ * `(userId, companyId)` quando chamado sem filtro por compatibilidade).
+ */
+export function clearPendingFinanceCommandMarker(
+  userId: string,
+  companyId: string,
+  filter?: PendingFinanceCommandMarkerFilter,
+): void {
   const storage = getSessionStorageSafe()
   if (!storage) {
     return
   }
+  const key = getStorageKey(userId, companyId)
+  if (!filter) {
+    try {
+      storage.removeItem(key)
+    } catch {
+      // Sem ação se storage estiver bloqueado.
+    }
+    return
+  }
+  const existing = readRawMarkers(storage, key)
+  const remaining = existing.filter((entry) => !matchesFilter(entry, filter))
+  writeRawMarkers(storage, key, remaining)
+}
+
+export function clearPendingFinanceCommandMarkersForUser(userId: string): void {
+  const storage = getSessionStorageSafe()
+  if (!storage) {
+    return
+  }
+  const prefix = `${STORAGE_KEY_PREFIX}:${userId}:`
   try {
-    storage.removeItem(getStorageKey(userId, companyId))
+    const keysToRemove: string[] = []
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i)
+      if (key && key.startsWith(prefix)) {
+        keysToRemove.push(key)
+      }
+    }
+    for (const key of keysToRemove) {
+      storage.removeItem(key)
+    }
   } catch {
     // Sem ação se storage estiver bloqueado.
   }

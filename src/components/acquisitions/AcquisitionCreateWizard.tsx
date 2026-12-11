@@ -2008,6 +2008,137 @@ export function AcquisitionCreateWizard({
             </div>
           </dl>
 
+          {!isUnknownCost &&
+          (supplierPaymentMode !== 'none' ||
+            (canSeparateFreightObligation && separateFreightObligation)) ? (
+            <section
+              aria-labelledby="titulo-revisao-financeira-aquisicao"
+              className="hm-surface-subtle flex flex-col gap-3 rounded-xl p-4"
+            >
+              <div>
+                <h2
+                  id="titulo-revisao-financeira-aquisicao"
+                  className="text-sm font-bold text-[var(--hm-text)]"
+                >
+                  Revisão financeira e saídas efetivas no caixa
+                </h2>
+                <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                  Confira exatamente o valor, a data efetiva e o saldo previsto de cada obrigação
+                  antes de gravar. Pagamentos afetam o caixa na data efetiva e preservam os custos
+                  das peças.
+                </p>
+              </div>
+
+              {(() => {
+                const supplierTotalCents =
+                  canSeparateFreightObligation && separateFreightObligation
+                    ? parsedContractedAmount.ok
+                      ? parsedContractedAmount.value
+                      : null
+                    : distributableBaseCents
+                const supplierParsedPartial =
+                  supplierPaymentMode === 'partial_now'
+                    ? parseBrlInputToCents(supplierPaidInput)
+                    : null
+                const supplierOutflowCents =
+                  supplierPaymentMode === 'paid_now'
+                    ? supplierTotalCents
+                    : supplierPaymentMode === 'partial_now' &&
+                        supplierParsedPartial?.ok &&
+                        supplierParsedPartial.value !== null
+                      ? supplierParsedPartial.value
+                      : null
+                const supplierRemainingCents =
+                  supplierTotalCents !== null
+                    ? BigInt(supplierTotalCents) - BigInt(supplierOutflowCents ?? 0)
+                    : null
+
+                const freightTotalCents =
+                  canSeparateFreightObligation &&
+                  separateFreightObligation &&
+                  parsedDirectFreight.ok
+                    ? parsedDirectFreight.value
+                    : null
+                const freightOutflowCents =
+                  freightTotalCents !== null && freightPaymentMode === 'paid_now'
+                    ? freightTotalCents
+                    : null
+                const freightRemainingCents =
+                  freightTotalCents !== null
+                    ? BigInt(freightTotalCents) - BigInt(freightOutflowCents ?? 0)
+                    : null
+
+                const totalImmediateOutflowCents =
+                  BigInt(supplierOutflowCents ?? 0) + BigInt(freightOutflowCents ?? 0)
+
+                return (
+                  <div className="flex flex-col gap-2.5">
+                    <ul className="flex flex-col gap-2">
+                      {supplierPaymentMode !== 'none' && supplierTotalCents !== null ? (
+                        <li className="rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] p-3 text-xs sm:text-sm">
+                          <p className="font-semibold text-[var(--hm-text)]">
+                            Fornecedor de compra
+                            {supplierCounterparty.trim() ? ` · ${supplierCounterparty.trim()}` : ''}
+                          </p>
+                          <p className="mt-1 text-[var(--hm-text-secondary)]">
+                            Obrigação: <strong className="text-[var(--hm-text)]">{formatBrlCents(supplierTotalCents)}</strong>
+                            {' · '}
+                            Saída no caixa:{' '}
+                            <strong className="text-[var(--hm-text)]">
+                              {supplierOutflowCents !== null
+                                ? `${formatBrlCents(supplierOutflowCents)} em ${formatIsoDatePtBr(supplierPaymentDate)}${supplierPaymentMethod ? ` (${PAYMENT_METHOD_LABELS[supplierPaymentMethod]})` : ''}`
+                                : 'Nenhuma saída imediata (R$ 0,00)'}
+                            </strong>
+                            {' · '}
+                            Saldo previsto em aberto:{' '}
+                            <strong className="text-[var(--hm-text)]">
+                              {formatBrlCents(supplierRemainingCents)}
+                            </strong>
+                            {supplierPaymentMode !== 'paid_now'
+                              ? ` · Venc.: ${supplierDueDate ? formatIsoDatePtBr(supplierDueDate) : 'Não informado'}`
+                              : ''}
+                          </p>
+                        </li>
+                      ) : null}
+
+                      {freightTotalCents !== null ? (
+                        <li className="rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] p-3 text-xs sm:text-sm">
+                          <p className="font-semibold text-[var(--hm-text)]">
+                            Frete de compra (terceiro)
+                            {freightCounterparty.trim() ? ` · ${freightCounterparty.trim()}` : ''}
+                          </p>
+                          <p className="mt-1 text-[var(--hm-text-secondary)]">
+                            Obrigação: <strong className="text-[var(--hm-text)]">{formatBrlCents(freightTotalCents)}</strong>
+                            {' · '}
+                            Saída no caixa:{' '}
+                            <strong className="text-[var(--hm-text)]">
+                              {freightOutflowCents !== null
+                                ? `${formatBrlCents(freightOutflowCents)} em ${formatIsoDatePtBr(freightPaymentDate)}${freightPaymentMethod ? ` (${PAYMENT_METHOD_LABELS[freightPaymentMethod]})` : ''}`
+                                : 'Nenhuma saída imediata (R$ 0,00)'}
+                            </strong>
+                            {' · '}
+                            Saldo previsto em aberto:{' '}
+                            <strong className="text-[var(--hm-text)]">
+                              {formatBrlCents(freightRemainingCents)}
+                            </strong>
+                            {freightPaymentMode === 'open'
+                              ? ` · Venc.: ${freightDueDate ? formatIsoDatePtBr(freightDueDate) : 'Não informado'}`
+                              : ''}
+                          </p>
+                        </li>
+                      ) : null}
+                    </ul>
+
+                    <p className="text-xs font-semibold text-[var(--hm-text)]">
+                      Total de saídas efetivas imediatas no caixa:{' '}
+                      <span>{formatBrlCents(totalImmediateOutflowCents)}</span>
+                    </p>
+                  </div>
+                )
+              })()}
+            </section>
+          ) : null}
+
           {effectiveAllocationMode === 'pending' ? (
             <div className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-xs leading-relaxed sm:text-sm">
               <ClockIcon className="mt-0.5 h-4 w-4 shrink-0" />

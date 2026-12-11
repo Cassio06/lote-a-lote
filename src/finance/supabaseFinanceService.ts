@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
+  parseAggregateMoneyCents,
   parseMoneyCents,
   parseOptionalMoneyCents,
   type ActorSource,
@@ -10,12 +11,14 @@ import type {
   FinanceQuery,
   FinancialObligationOrigin,
   FinancialObligationStatus,
+  FreightMode,
   PaymentMethod,
   ReconciliationStatus,
 } from '../domain/finance'
 import type { PreSaleCostOrigin } from '../domain/technicalEvents'
 import type {
   AbandonedFinanceCommand,
+  AcquisitionCoverageSummary,
   CashEntrySummary,
   CreateObligationInput,
   CreateObligationResult,
@@ -121,11 +124,26 @@ interface RawUnlinkedDirectCostRow {
   readonly recorded_at: string
 }
 
+interface RawAcquisitionCoveragePayload {
+  readonly acquisition_id: string
+  readonly contracted_amount_cents: number | string | null
+  readonly direct_freight_cents: number | string | null
+  readonly freight_mode: FreightMode
+  readonly distributable_base_cents: number | string | null
+  readonly active_obligation_count: number | string
+  readonly covered_total_cents: number | string
+  readonly covered_supplier_cents: number | string
+  readonly covered_freight_cents: number | string
+  readonly has_active_freight_obligation: boolean
+  readonly uncovered_total_cents: number | string | null
+}
+
 interface RawOverviewPayload {
   readonly company_id: string
   readonly business_date: string
   readonly timezone: string
   readonly has_opening_balance: boolean
+  readonly acquisition_coverage?: RawAcquisitionCoveragePayload | null
   readonly cash_company: {
     readonly entry_count: number | string
     readonly total_inflows_cents: number | string
@@ -254,6 +272,27 @@ function normalizeCashEntryRow(row: RawCashEntryRow): CashEntrySummary {
     acquisitionTitle: row.acquisition_title,
     itemSku: row.item_sku,
     itemTitle: row.item_title,
+  }
+}
+
+function normalizeAcquisitionCoverage(
+  raw: RawAcquisitionCoveragePayload | null | undefined,
+): AcquisitionCoverageSummary | null {
+  if (!raw) {
+    return null
+  }
+  return {
+    acquisitionId: String(raw.acquisition_id),
+    contractedAmountCents: parseOptionalMoneyCents(raw.contracted_amount_cents),
+    directFreightCents: parseOptionalMoneyCents(raw.direct_freight_cents),
+    freightMode: raw.freight_mode ?? 'not_declared',
+    distributableBaseCents: parseOptionalMoneyCents(raw.distributable_base_cents),
+    activeObligationCount: Number(raw.active_obligation_count ?? 0),
+    coveredTotalCents: parseAggregateMoneyCents(raw.covered_total_cents),
+    coveredSupplierCents: parseAggregateMoneyCents(raw.covered_supplier_cents),
+    coveredFreightCents: parseAggregateMoneyCents(raw.covered_freight_cents),
+    hasActiveFreightObligation: Boolean(raw.has_active_freight_obligation),
+    uncoveredTotalCents: parseOptionalMoneyCents(raw.uncovered_total_cents),
   }
 }
 
@@ -393,12 +432,23 @@ function mapSupabaseFinanceError(
     }
   }
 
-  if (code === '23505' || message.includes('already has an active financial obligation')) {
+  if (
+    code === '23505' ||
+    message.includes('already has an active financial obligation') ||
+    message.includes('already has an active freight financial obligation')
+  ) {
+    const isFreightDuplicate =
+      message.includes('freight') || message.includes('unique_acquisition_freight')
+    const isDirectCostDuplicate =
+      message.includes('direct cost') || message.includes('unique_cost_entry')
     return {
       ok: false,
       code: 'duplicate_link',
-      message:
-        'Este gasto direto pré-venda já possui uma obrigação financeira ativa vinculada (evitando dupla liquidação).',
+      message: isFreightDuplicate
+        ? 'O frete direto desta aquisição já possui uma obrigação financeira ativa vinculada (evitando lançamento duplicado).'
+        : isDirectCostDuplicate
+          ? 'Este gasto direto pré-venda já possui uma obrigação financeira ativa vinculada (evitando dupla liquidação).'
+          : 'Esta origem já possui uma obrigação financeira ativa vinculada (evitando lançamento duplicado).',
     }
   }
 
@@ -546,34 +596,35 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
             businessDate: String(payload.business_date),
             timezone: String(payload.timezone),
             hasOpeningBalance: Boolean(payload.has_opening_balance),
+            acquisitionCoverage: normalizeAcquisitionCoverage(payload.acquisition_coverage),
             cashCompany: {
               entryCount: Number(payload.cash_company.entry_count ?? 0),
-              totalInflowsCents: parseMoneyCents(payload.cash_company.total_inflows_cents),
-              totalOutflowsCents: parseMoneyCents(payload.cash_company.total_outflows_cents),
-              netRegisteredMovementsCents: parseMoneyCents(
+              totalInflowsCents: parseAggregateMoneyCents(payload.cash_company.total_inflows_cents),
+              totalOutflowsCents: parseAggregateMoneyCents(payload.cash_company.total_outflows_cents),
+              netRegisteredMovementsCents: parseAggregateMoneyCents(
                 payload.cash_company.net_registered_movements_cents,
                 { allowNegative: true },
               ),
             },
             cashFiltered: {
               entryCount: Number(payload.cash_filtered.entry_count ?? 0),
-              totalInflowsCents: parseMoneyCents(payload.cash_filtered.total_inflows_cents),
-              totalOutflowsCents: parseMoneyCents(payload.cash_filtered.total_outflows_cents),
-              netRegisteredMovementsCents: parseMoneyCents(
+              totalInflowsCents: parseAggregateMoneyCents(payload.cash_filtered.total_inflows_cents),
+              totalOutflowsCents: parseAggregateMoneyCents(payload.cash_filtered.total_outflows_cents),
+              netRegisteredMovementsCents: parseAggregateMoneyCents(
                 payload.cash_filtered.net_registered_movements_cents,
                 { allowNegative: true },
               ),
               byOrigin: {
-                acquisition_supplier: parseMoneyCents(
+                acquisition_supplier: parseAggregateMoneyCents(
                   payload.cash_filtered.by_origin.acquisition_supplier,
                 ),
-                acquisition_freight: parseMoneyCents(
+                acquisition_freight: parseAggregateMoneyCents(
                   payload.cash_filtered.by_origin.acquisition_freight,
                 ),
-                direct_item_cost: parseMoneyCents(
+                direct_item_cost: parseAggregateMoneyCents(
                   payload.cash_filtered.by_origin.direct_item_cost,
                 ),
-                general_expense: parseMoneyCents(
+                general_expense: parseAggregateMoneyCents(
                   payload.cash_filtered.by_origin.general_expense,
                 ),
               },
@@ -583,11 +634,11 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
               openCount: Number(payload.obligations_summary.open_count ?? 0),
               partiallyPaidCount: Number(payload.obligations_summary.partially_paid_count ?? 0),
               paidCount: Number(payload.obligations_summary.paid_count ?? 0),
-              totalExpectedRemainingCents: parseMoneyCents(
+              totalExpectedRemainingCents: parseAggregateMoneyCents(
                 payload.obligations_summary.total_expected_remaining_cents,
               ),
               overdueCount: Number(payload.obligations_summary.overdue_count ?? 0),
-              overdueRemainingCents: parseMoneyCents(
+              overdueRemainingCents: parseAggregateMoneyCents(
                 payload.obligations_summary.overdue_remaining_cents,
               ),
               noDueDateOpenCount: Number(payload.obligations_summary.no_due_date_open_count ?? 0),

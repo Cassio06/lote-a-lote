@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  parseAggregateMoneyCents,
   parseLegacyBusinessDate,
   parseMoneyCents,
   parseOptionalMoneyCents,
@@ -35,6 +36,26 @@ describe('FND-03 · Contratos de precisão monetária, datas legadas e proveniê
       expect(() => parseMoneyCents(Number.POSITIVE_INFINITY)).toThrow(RangeError)
       expect(() => parseMoneyCents(-1)).toThrow(RangeError)
       expect(() => parseMoneyCents('9007199254740992')).toThrow(RangeError)
+    })
+
+    it('preserva precisão arbitrária em AggregateMoneyCents (BigInt) acima de Number.MAX_SAFE_INTEGER e int8', () => {
+      expect(parseAggregateMoneyCents('9007199254740993')).toBe(9007199254740993n)
+      expect(parseAggregateMoneyCents('18014398509481982')).toBe(18014398509481982n)
+      expect(parseAggregateMoneyCents('99999999999999999999999999')).toBe(
+        99999999999999999999999999n,
+      )
+      expect(
+        parseAggregateMoneyCents('-18014398509481982', { allowNegative: true }),
+      ).toBe(-18014398509481982n)
+      expect(parseAggregateMoneyCents(0)).toBe(0n)
+      expect(parseAggregateMoneyCents(-0)).toBe(0n)
+      expect(parseAggregateMoneyCents(123456n)).toBe(123456n)
+
+      expect(() => parseAggregateMoneyCents(-1n)).toThrow(RangeError)
+      expect(() => parseAggregateMoneyCents('-1')).toThrow(RangeError)
+      expect(() => parseAggregateMoneyCents('12.34')).toThrow(RangeError)
+      expect(() => parseAggregateMoneyCents('')).toThrow(RangeError)
+      expect(() => parseAggregateMoneyCents(9007199254740992)).toThrow(RangeError)
     })
   })
 
