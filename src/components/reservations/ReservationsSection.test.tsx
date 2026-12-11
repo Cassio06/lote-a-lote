@@ -14,6 +14,7 @@ import type {
 } from '../../reservations/types'
 import {
   NETWORK,
+  byIds,
   cents,
   createService,
   deferred,
@@ -194,8 +195,7 @@ describe('NEG-01 · lista de reservas', () => {
             title: 'Fonte antiga',
             category: 'Fonte',
             originAcquisitionId: null,
-            // O backend ampliará o tipo para aceitar data ausente.
-            entryDate: null as unknown as string,
+            entryDate: null,
             itemVersion: 1,
           },
         ],
@@ -396,21 +396,17 @@ describe('NEG-01 · criação de reserva', () => {
     await user.click(await screen.findByRole('checkbox', { name: /SKU-0002/ }))
     await reviewNewReservation(user)
 
-    service.queryEligibleItems.mockResolvedValue({
+    service.getEligibleItemsByIds.mockImplementation(async (_company, ids) => ({
       ok: true,
-      data: {
-        businessDate: '2026-12-11',
-        timezone: 'America/Sao_Paulo',
-        items: [eligible('item-1', 'SKU-0001', 5)],
-        totalCount: 1,
-        limit: 25,
-        offset: 0,
-        hasMore: false,
-      },
-    })
+      data: byIds(ids, [eligible('item-1', 'SKU-0001', 5)]),
+    }))
     await user.click(screen.getByRole('button', { name: 'Confirmar reserva' }))
 
     expect(await screen.findByText(/fora da seleção/)).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Unidades indisponíveis' })).toHaveTextContent(
+      'SKU-0002',
+    )
+    expect(service.getEligibleItemsByIds).toHaveBeenLastCalledWith('comp-1', ['item-2', 'item-1'])
     expect(screen.getByText('1 unidade selecionada')).toBeInTheDocument()
     expect(screen.getByLabelText('Valor combinado (R$)')).toHaveValue('1.500,00')
     expect(storedKey()).toBeUndefined()
@@ -422,13 +418,108 @@ describe('NEG-01 · criação de reserva', () => {
     expect(second![0].idempotencyKey).not.toBe(first![0].idempotencyKey)
   })
 
-  it('pré-seleciona as unidades vindas do Estoque e avisa as indisponíveis', async () => {
+  it('seleciona direto do Estoque uma unidade fora das primeiras páginas, na ordem pedida', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    const distant = eligible('item-900', 'SKU-0900', 9)
+    service.getEligibleItemsByIds.mockImplementation(async (_company, ids) => ({
+      ok: true,
+      data: byIds(ids, [eligible(), distant]),
+    }))
+    renderSection(service, { initialItemIds: ['item-900', 'item-1'] })
+
+    expect(await screen.findByText('2 unidades selecionadas')).toBeInTheDocument()
+    expect(screen.getByText('Data da empresa: 11/12/2026 (America/Sao_Paulo)')).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /SKU-0900/ })).toBeNull()
+    expect(service.getEligibleItemsByIds).toHaveBeenCalledWith('comp-1', ['item-900', 'item-1'])
+    expect(service.queryEligibleItems).toHaveBeenCalledTimes(1)
+    expect(service.queryEligibleItems).toHaveBeenCalledWith('comp-1', {
+      search: undefined,
+      page: 0,
+      limit: 25,
+    })
+
+    await user.type(screen.getByLabelText('Valor combinado (R$)'), '1.500,00')
+    await user.type(screen.getByLabelText('Válida até (inclusive)'), '2026-12-20')
+    await user.click(screen.getByRole('button', { name: 'Revisar reserva' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar reserva' }))
+    expect(service.createReservation.mock.calls[0]![0].items).toEqual([
+      { itemId: 'item-900', expectedVersion: 9 },
+      { itemId: 'item-1', expectedVersion: 4 },
+    ])
+  })
+
+  it('no retorno parcial, mantém as encontradas e identifica as indisponíveis', async () => {
     const service = createService()
     renderSection(service, { initialItemIds: ['item-2', 'item-9'] })
 
-    expect(await screen.findByText(/fora da seleção/)).toBeInTheDocument()
+    const missing = await screen.findByRole('list', { name: 'Unidades indisponíveis' })
+    expect(missing).toHaveTextContent('item-9')
+    expect(missing).not.toHaveTextContent('item-2')
     expect(screen.getByRole('checkbox', { name: /SKU-0002/ })).toBeChecked()
     expect(screen.getByText('1 unidade selecionada')).toBeInTheDocument()
+  })
+
+  it('trata falha da consulta como erro, sem declarar unidades indisponíveis', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    service.getEligibleItemsByIds.mockResolvedValueOnce(NETWORK)
+    renderSection(service, { initialItemIds: ['item-2'] })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('A consulta falhou')
+    expect(screen.queryByRole('list', { name: 'Unidades indisponíveis' })).toBeNull()
+    expect(screen.getByText('Nenhuma unidade selecionada')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Conferir novamente' }))
+    expect(await screen.findByText('1 unidade selecionada')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('não deixa revisar enquanto confere as unidades e consulta em lotes de até 100', async () => {
+    const service = createService()
+    const ids = Array.from({ length: 101 }, (_, index) => `item-${index}`)
+    const rows = ids.map((id) => eligible(id, `SKU-${id}`, 1))
+    const first = deferred<void>()
+    service.getEligibleItemsByIds.mockImplementation(async (_company, batch) => {
+      await first.promise
+      return { ok: true, data: byIds(batch, rows) }
+    })
+    renderSection(service, { initialItemIds: ids })
+
+    expect(await screen.findByText('Conferindo as unidades escolhidas...')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Revisar reserva' })).toBeDisabled()
+
+    await act(async () => first.resolve())
+    expect(await screen.findByText('101 unidades selecionadas')).toBeInTheDocument()
+    expect(service.getEligibleItemsByIds.mock.calls.map((call) => call[1].length)).toEqual([100, 1])
+    expect(screen.getByRole('button', { name: 'Revisar reserva' })).toBeEnabled()
+  })
+
+  it('pagina as unidades em base zero, pelo limite devolvido pelo servidor', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    service.queryEligibleItems.mockImplementation(async (_company, query) => ({
+      ok: true,
+      data: {
+        businessDate: '2026-12-11',
+        timezone: 'America/Sao_Paulo',
+        items: [eligible(`item-p${query?.page}`, `SKU-P${query?.page}`)],
+        totalCount: 25,
+        limit: 10,
+        offset: (query?.page ?? 0) * 10,
+        hasMore: (query?.page ?? 0) < 2,
+      },
+    }))
+    renderSection(service, { initialView: 'create' })
+
+    expect(await screen.findByText(/Página 1 de 3/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Próxima' }))
+    expect(await screen.findByText(/Página 2 de 3/)).toBeInTheDocument()
+    expect(service.queryEligibleItems).toHaveBeenLastCalledWith('comp-1', {
+      search: undefined,
+      page: 1,
+      limit: 25,
+    })
   })
 })
 
@@ -578,7 +669,7 @@ describe('NEG-01 · detalhe, recebimento, devolução e encerramento', () => {
           displayState: 'expired_pending',
           isExpiredPending: true,
           expiresOn: '2026-12-10',
-          totalReceivedCents: zero,
+          totalReceivedCents: 0n,
           netReceivedCents: zero,
           unsettledDepositCents: zero,
           depositHandlingStatus: 'none',
@@ -588,6 +679,7 @@ describe('NEG-01 · detalhe, recebimento, devolução e encerramento', () => {
     renderSection(service, open)
 
     expect(await screen.findByText(/prazo passou/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Registrar recebimento' })).toBeNull()
     expect(screen.getByText(/não movimentou o caixa/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Encerrar reserva vencida' }))
     expect(screen.queryByRole('checkbox', { name: /retenção/ })).toBeNull()
@@ -600,6 +692,76 @@ describe('NEG-01 · detalhe, recebimento, devolução e encerramento', () => {
       retainedAmountCents: null,
       retentionReason: null,
     })
+  })
+
+  it('após conflito no encerramento, atualiza, mantém o preenchido e pede nova revisão', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    service.closeReservation.mockResolvedValueOnce({
+      ok: false,
+      code: 'version_conflict',
+      message: 'A reserva mudou desde a última leitura.',
+      currentVersion: 3,
+    })
+    renderSection(service, open)
+
+    await user.click(await screen.findByRole('button', { name: 'Cancelar reserva' }))
+    await user.type(screen.getByLabelText('Motivo do encerramento'), 'Desistência')
+    await user.click(screen.getByRole('checkbox', { name: /Confirmo a retenção/ }))
+    await user.type(screen.getByLabelText('Motivo da retenção'), 'Combinado')
+    await user.click(screen.getByRole('button', { name: 'Revisar encerramento' }))
+
+    // Outra operação devolveu parte do sinal e o prazo passou.
+    service.getReservationDetail.mockResolvedValue({
+      ok: true,
+      data: detail(
+        {},
+        {
+          version: 3,
+          displayState: 'expired_pending',
+          isExpiredPending: true,
+          totalRefundedCents: 20000n,
+          netReceivedCents: cents(30000),
+          unsettledDepositCents: cents(30000),
+        },
+      ),
+    })
+    await user.click(screen.getByRole('button', { name: 'Confirmar cancelamento' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nada foi gravado')
+    expect(await screen.findByText(/O sinal sem tratamento mudou/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Motivo do encerramento')).toHaveValue('Desistência')
+    const retain = screen.getByRole('checkbox', { name: /Confirmo a retenção de R\$\s300,00/ })
+    expect(retain).not.toBeChecked()
+    expect(screen.queryByRole('button', { name: /^Confirmar/ })).toBeNull()
+
+    await user.click(retain)
+    expect(screen.getByLabelText('Motivo da retenção')).toHaveValue('Combinado')
+    await user.click(screen.getByRole('button', { name: 'Revisar encerramento' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar encerramento' }))
+
+    const [first, second] = service.closeReservation.mock.calls
+    expect(second![0]).toMatchObject({
+      action: 'expire',
+      expectedVersion: 3,
+      retainedAmountCents: 30000,
+    })
+    expect(second![0].idempotencyKey).not.toBe(first![0].idempotencyKey)
+  })
+
+  it('exibe totais brutos acima da faixa de number sem arredondar', async () => {
+    const service = createService()
+    service.getReservationDetail.mockResolvedValue({
+      ok: true,
+      data: detail(
+        {},
+        { totalReceivedCents: 9007199254740993n, totalRefundedCents: 9007199254690993n },
+      ),
+    })
+    renderSection(service, open)
+
+    expect(await screen.findByText(money('R$ 90.071.992.547.409,93'))).toBeInTheDocument()
+    expect(screen.getByText(money('R$ 90.071.992.546.909,93'))).toBeInTheDocument()
   })
 
   it('preserva o rascunho e exige nova revisão após conflito de versão', async () => {

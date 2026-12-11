@@ -62,7 +62,7 @@ export function EligibleItemsPicker({
       }
       if (res.ok) {
         if (res.data.items.length === 0 && res.data.totalCount > 0 && pageIndex > 0) {
-          setPageIndex(Math.max(0, Math.ceil(res.data.totalCount / RESERVATION_PAGE_SIZE) - 1))
+          setPageIndex(Math.max(0, Math.ceil(res.data.totalCount / res.data.limit) - 1))
           return
         }
         onPageLoaded(res.data)
@@ -84,7 +84,7 @@ export function EligibleItemsPicker({
   const page = current?.page ?? null
   const loading = current === null || current.requestKey !== requestKey
   const error = loading ? null : current.error
-  const pageCount = page ? Math.max(1, Math.ceil(page.totalCount / RESERVATION_PAGE_SIZE)) : 1
+  const pageCount = page ? Math.max(1, Math.ceil(page.totalCount / page.limit)) : 1
 
   function applySearch(event: FormEvent) {
     event.preventDefault()

@@ -29,8 +29,8 @@ export function summary(patch: Partial<ReservationSummary> = {}): ReservationSum
     customerContact: null,
     currencyCode: 'BRL',
     agreedAmountCents: cents(150000),
-    totalReceivedCents: cents(50000),
-    totalRefundedCents: cents(0),
+    totalReceivedCents: 50000n,
+    totalRefundedCents: 0n,
     netReceivedCents: cents(50000),
     retainedAmountCents: cents(0),
     remainingAgreedCents: cents(100000),
@@ -203,6 +203,19 @@ export function eligible(
   }
 }
 
+/** Resposta da consulta por ID: o que não está em `available` volta como indisponível. */
+export function byIds(
+  ids: readonly string[],
+  available: readonly InventoryListItem[] = [eligible(), eligible('item-2', 'SKU-0002', 7)],
+) {
+  return {
+    businessDate: '2026-12-11',
+    timezone: 'America/Sao_Paulo',
+    items: ids.flatMap((id) => available.filter((row) => row.item.id === id)),
+    unavailableItemIds: ids.filter((id) => !available.some((row) => row.item.id === id)),
+  }
+}
+
 export const NETWORK = { ok: false as const, code: 'network' as const, message: 'Resposta perdida.' }
 
 export function deferred<T>() {
@@ -244,8 +257,8 @@ export function paymentResult(input: RecordReservationPaymentInput) {
     amountCents: input.amountCents,
     effectiveDate: input.effectiveDate,
     paymentMethod: input.paymentMethod ?? null,
-    totalReceivedCents: cents(80000),
-    totalRefundedCents: cents(0),
+    totalReceivedCents: 80000n,
+    totalRefundedCents: 0n,
     netReceivedCents: cents(80000),
     // Diferente da subtração local: o exibido após gravar é o do servidor.
     remainingAgreedCents: cents(69999),
@@ -268,7 +281,7 @@ export function refundResult(input: RecordReservationRefundInput) {
     paymentMethod: input.paymentMethod ?? null,
     paymentRefundedTotalCents: input.amountCents,
     paymentRefundableRemainingCents: cents(30000),
-    reservationTotalRefundedCents: input.amountCents,
+    reservationTotalRefundedCents: BigInt(input.amountCents),
     reservationNetReceivedCents: cents(30000),
     previousVersion: input.expectedVersion,
     version: input.expectedVersion + 1,
@@ -285,8 +298,8 @@ export function closeResult(input: CloseReservationInput) {
     status: input.action === 'cancel' ? ('cancelled' as const) : ('expired' as const),
     releasedItemIds: ['item-1'],
     releasedItemCount: 1,
-    totalReceivedCents: cents(50000),
-    totalRefundedCents: cents(0),
+    totalReceivedCents: 50000n,
+    totalRefundedCents: 0n,
     retainedAmountCents: input.retainedAmountCents ?? cents(0),
     depositHandlingStatus: 'retained' as const,
     retentionReason: input.retentionReason ?? null,
@@ -319,6 +332,9 @@ export function createService() {
         hasMore: false,
       },
     })),
+    getEligibleItemsByIds: vi.fn<ReservationsService['getEligibleItemsByIds']>(
+      async (_company, ids) => ({ ok: true, data: byIds(ids) }),
+    ),
     createReservation: vi.fn<ReservationsService['createReservation']>(async (input) => ({
       ok: true,
       data: createResult(input),

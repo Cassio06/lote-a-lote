@@ -224,7 +224,7 @@ export function ReservationDetailView({
             {reservation.isExpiredPending ? (
               <p className="hm-badge-attention rounded-xl p-3 text-sm">
                 O prazo passou e a reserva ainda não foi tratada. As unidades continuam reservadas até o
-                encerramento.
+                encerramento, e não é possível registrar novo recebimento.
               </p>
             ) : null}
 
@@ -281,7 +281,7 @@ export function ReservationDetailView({
 
             {isOpen ? (
               <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                {reservation.remainingAgreedCents > 0 ? (
+                {!reservation.isExpiredPending && reservation.remainingAgreedCents > 0 ? (
                   <button
                     type="button"
                     disabled={locked}
@@ -303,7 +303,7 @@ export function ReservationDetailView({
             ) : null}
           </section>
 
-          {isOpen && formProps && mode?.kind === 'payment' ? (
+          {isOpen && !reservation.isExpiredPending && formProps && mode?.kind === 'payment' ? (
             <ReservationPaymentForm key="payment" {...formProps} onClose={closeAction} />
           ) : null}
           {isOpen && formProps && refundPayment ? (

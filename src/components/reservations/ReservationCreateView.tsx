@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatBrlCents, formatIsoDatePtBr, generateIdempotencyKey } from '../../domain/acquisitions'
-import { parseMoneyCents } from '../../domain/contracts'
 import { computeReservationBalanceCents } from '../../domain/reservations'
 import type { InventoryListItem } from '../../inventory/types'
 import type { EligibleReservationItemsPage, ReservationsService } from '../../reservations/types'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ArrowLeftIcon, PlusIcon, TrashIcon } from '../Icons'
 import { EligibleItemsPicker } from './EligibleItemsPicker'
-import { lookupEligibleItems, type EligibleLookup } from './eligibleItems'
+import { lookupEligibleItems } from './eligibleItems'
 import type {
   PendingReservationController,
   PendingReservationSnapshot,
@@ -41,11 +40,25 @@ interface ReservationCreateViewProps {
   readonly onBack: () => void
 }
 
-function missingNotice(count: number, complete: boolean): string {
-  const subject = plural(count, 'unidade escolhida', 'unidades escolhidas')
-  return complete
-    ? `${subject} não está mais disponível e ficou fora da seleção.`
-    : `Não foi possível localizar ${subject} entre as disponíveis. Use a busca para selecionar.`
+/** Consulta pontual a fazer: o atalho do Estoque ou a releitura após um resultado definitivo. */
+interface LookupRequest {
+  readonly ids: readonly string[]
+  /** SKU conhecido no momento do pedido, para nomear o que ficou indisponível. */
+  readonly labels: ReadonlyMap<string, string>
+  /** `add` acrescenta à seleção; `refresh` só atualiza o que continua selecionado. */
+  readonly mode: 'add' | 'refresh'
+  readonly token: number
+}
+
+interface LookupOutcome {
+  readonly token: number
+  readonly error: string | null
+  readonly unavailable: readonly string[]
+}
+
+interface CompanyDay {
+  readonly businessDate: string
+  readonly timezone: string
 }
 
 export function ReservationCreateView({
@@ -57,31 +70,41 @@ export function ReservationCreateView({
   onBack,
 }: ReservationCreateViewProps) {
   const [selected, setSelected] = useState<ReadonlyMap<string, InventoryListItem>>(new Map())
-  const [selectionNotice, setSelectionNotice] = useState<string | null>(null)
-  const [businessDate, setBusinessDate] = useState<string | null>(null)
+  const [companyDay, setCompanyDay] = useState<CompanyDay | null>(null)
   const [draft, setDraft] = useState<TermsDraft>(EMPTY_TERMS)
   const [formError, setFormError] = useState<{ fieldId: string; message: string } | null>(null)
   const [review, setReview] = useState<CreateAttempt | null>(null)
   const [seenRevision, setSeenRevision] = useState(snapshot.revision)
-  const [requestedIds] = useState(initialItemIds)
+  const [lookup, setLookup] = useState<LookupRequest | null>(() =>
+    initialItemIds.length > 0
+      ? { ids: initialItemIds, labels: new Map(), mode: 'add', token: 0 }
+      : null,
+  )
+  const [outcome, setOutcome] = useState<LookupOutcome | null>(null)
   const installmentKey = useRef(0)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const reviewHeadingRef = useRef<HTMLHeadingElement>(null)
   const restoreFormFocus = useRef(false)
-  const selectedRef = useRef(selected)
-  const checkedRevision = useRef(snapshot.revision)
 
-  // Um resultado definitivo encerra a revisão: a próxima confirmação usa chave e versões novas.
+  // Um resultado definitivo encerra a revisão e relê as versões das unidades selecionadas.
   if (seenRevision !== snapshot.revision) {
     setSeenRevision(snapshot.revision)
     setReview(null)
+    if (selected.size > 0) {
+      setLookup({
+        ids: [...selected.keys()],
+        labels: new Map([...selected].map(([id, row]) => [id, row.item.sku])),
+        mode: 'refresh',
+        token: (lookup?.token ?? 0) + 1,
+      })
+    }
   }
 
   const locked = snapshot.marker !== null
-
-  useEffect(() => {
-    selectedRef.current = selected
-  }, [selected])
+  const businessDate = companyDay?.businessDate ?? null
+  const lookingUp = lookup !== null && outcome?.token !== lookup.token
+  const lookupError = lookingUp ? null : (outcome?.error ?? null)
+  const unavailable = lookingUp ? [] : (outcome?.unavailable ?? [])
 
   useEffect(() => {
     headingRef.current?.focus()
@@ -96,59 +119,55 @@ export function ReservationCreateView({
     }
   }, [review])
 
-  const applyLookup = useCallback(
-    (ids: readonly string[], lookup: EligibleLookup) => {
-      if (!lookup.ok) {
-        if (lookup.code === 'session_expired') {
+  useEffect(() => {
+    if (!lookup) return
+    let active = true
+    async function run({ ids, labels, mode, token }: LookupRequest) {
+      const res = await lookupEligibleItems(service, companyId, ids)
+      if (!active) return
+      if (!res.ok) {
+        if (res.code === 'session_expired') {
           controller.expireSession()
           return
         }
-        setSelectionNotice(`Não foi possível conferir as unidades escolhidas. ${lookup.message}`)
+        // Falha de consulta não diz nada sobre disponibilidade: a seleção fica como está.
+        setOutcome({ token, error: res.message, unavailable: [] })
         return
       }
-      setBusinessDate(lookup.businessDate)
+      const { businessDate: day, timezone, items, unavailableItemIds } = res.data
+      setCompanyDay({ businessDate: day, timezone })
       setSelected((previous) => {
-        const next = new Map(previous)
-        for (const id of ids) {
-          const row = lookup.found.get(id)
-          if (row) {
-            next.set(id, row)
-          } else {
-            next.delete(id)
+        // Preserva a ordem pedida; o que a pessoa marcou nesse meio tempo vem depois.
+        const next = new Map(mode === 'refresh' ? previous : [])
+        for (const row of items) {
+          if (mode === 'add' || next.has(row.item.id)) {
+            next.set(row.item.id, row)
           }
+        }
+        if (mode === 'add') {
+          for (const [id, row] of previous) {
+            if (!next.has(id)) next.set(id, row)
+          }
+        }
+        for (const id of unavailableItemIds) {
+          next.delete(id)
         }
         return next
       })
-      const missing = ids.length - lookup.found.size
-      setSelectionNotice(missing > 0 ? missingNotice(missing, lookup.complete) : null)
-    },
-    [controller],
-  )
-
-  // Traz as unidades indicadas pelo Estoque.
-  useEffect(() => {
-    if (requestedIds.length === 0) return
-    let active = true
-    void lookupEligibleItems(service, companyId, requestedIds).then((lookup) => {
-      if (active) applyLookup(requestedIds, lookup)
-    })
+      setOutcome({
+        token,
+        error: null,
+        unavailable: unavailableItemIds.map((id) => labels.get(id) ?? id),
+      })
+    }
+    void run(lookup)
     return () => {
       active = false
     }
-  }, [applyLookup, companyId, requestedIds, service])
-
-  // Após um resultado definitivo, relê as versões das unidades selecionadas.
-  useEffect(() => {
-    if (checkedRevision.current === snapshot.revision) return
-    checkedRevision.current = snapshot.revision
-    const ids = [...selectedRef.current.keys()]
-    if (ids.length > 0) {
-      void lookupEligibleItems(service, companyId, ids).then((lookup) => applyLookup(ids, lookup))
-    }
-  }, [applyLookup, companyId, service, snapshot.revision])
+  }, [companyId, controller, lookup, service])
 
   const handlePageLoaded = useCallback((page: EligibleReservationItemsPage) => {
-    setBusinessDate(page.businessDate)
+    setCompanyDay({ businessDate: page.businessDate, timezone: page.timezone })
     setSelected((previous) => {
       const next = new Map(previous)
       for (const row of page.items) {
@@ -175,7 +194,6 @@ export function ReservationCreateView({
 
   function toggleItem(row: InventoryListItem) {
     setFormError(null)
-    setSelectionNotice(null)
     setSelected((previous) => {
       const next = new Map(previous)
       if (!next.delete(row.item.id)) {
@@ -195,7 +213,7 @@ export function ReservationCreateView({
 
   function handlePrepareReview(event: FormEvent) {
     event.preventDefault()
-    if (locked || !businessDate) return
+    if (locked || lookingUp || !businessDate) return
     controller.dismissResolution()
     if (selected.size === 0) {
       setFormError({ fieldId: 'eligible-search', message: 'Selecione ao menos uma unidade.' })
@@ -238,8 +256,8 @@ export function ReservationCreateView({
   const previewBalance = review
     ? computeReservationBalanceCents(
         review.payload.agreedAmountCents,
-        signal?.amountCents ?? parseMoneyCents(0),
-        parseMoneyCents(0),
+        BigInt(signal?.amountCents ?? 0),
+        0n,
       ).remainingAgreedCents
     : null
 
@@ -257,6 +275,11 @@ export function ReservationCreateView({
         >
           Nova reserva
         </h1>
+        {companyDay ? (
+          <p className="text-xs text-[var(--hm-text-secondary)] sm:text-sm">
+            Data da empresa: {formatIsoDatePtBr(companyDay.businessDate)} ({companyDay.timezone})
+          </p>
+        ) : null}
       </div>
 
       {locked ? (
@@ -350,10 +373,51 @@ export function ReservationCreateView({
         </section>
       ) : (
         <>
-          {selectionNotice ? (
-            <p role="alert" className="hm-badge-attention rounded-xl p-3 text-sm">
-              {selectionNotice}
+          {lookingUp ? (
+            <p role="status" className="text-sm text-[var(--hm-text-secondary)]">
+              Conferindo as unidades escolhidas...
             </p>
+          ) : null}
+
+          {lookupError ? (
+            <div
+              role="alert"
+              className="hm-surface flex flex-col items-start gap-2 rounded-xl p-3.5 text-sm"
+            >
+              <p className="font-semibold text-[var(--hm-text)]">
+                Não foi possível conferir as unidades escolhidas.
+              </p>
+              <p className="text-[var(--hm-text-secondary)]">
+                {lookupError} A consulta falhou; isso não indica que elas estejam indisponíveis.
+              </p>
+              <button
+                type="button"
+                onClick={() => setLookup(lookup && { ...lookup, token: lookup.token + 1 })}
+                className={PRIMARY_BUTTON}
+              >
+                Conferir novamente
+              </button>
+            </div>
+          ) : null}
+
+          {unavailable.length > 0 ? (
+            <div role="alert" className="hm-badge-attention rounded-xl p-3 text-sm">
+              <p>
+                {plural(
+                  unavailable.length,
+                  'unidade não está mais disponível e ficou',
+                  'unidades não estão mais disponíveis e ficaram',
+                )}{' '}
+                fora da seleção:
+              </p>
+              <ul aria-label="Unidades indisponíveis" className="mt-1 list-disc pl-5">
+                {unavailable.map((label) => (
+                  <li key={label} className="break-all">
+                    {label}
+                  </li>
+                ))}
+              </ul>
+            </div>
           ) : null}
 
           <EligibleItemsPicker
@@ -555,7 +619,7 @@ export function ReservationCreateView({
               <FormError id="reservation-form-error" message={formError?.message ?? null} />
 
               <div className="flex justify-end">
-                <button type="submit" disabled={!businessDate} className={PRIMARY_BUTTON}>
+                <button type="submit" disabled={!businessDate || lookingUp} className={PRIMARY_BUTTON}>
                   Revisar reserva
                 </button>
               </div>

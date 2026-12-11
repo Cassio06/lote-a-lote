@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { formatBrlCents, generateIdempotencyKey } from '../../domain/acquisitions'
+import type { MoneyCents } from '../../domain/contracts'
 import {
   RESERVATION_CLOSE_ACTION_LABELS,
   type ReservationCloseAction,
@@ -24,7 +25,7 @@ export function ReservationCloseForm({
 }: ReservationActionProps) {
   const { reservation, depositResolution, items } = detail
   const [reason, setReason] = useState('')
-  const [retain, setRetain] = useState(false)
+  const [retainedFor, setRetainedFor] = useState<MoneyCents | null>(null)
   const [retentionReason, setRetentionReason] = useState('')
   const [error, setError] = useState<{ fieldId: string; message: string } | null>(null)
   const { review, setReview, headingRef, edit } = useReview<CloseAttempt>(
@@ -36,6 +37,9 @@ export function ReservationCloseForm({
   const action: ReservationCloseAction = reservation.isExpiredPending ? 'expire' : 'cancel'
   const unsettled = depositResolution.unsettledBalanceCents
   const hasUnsettled = unsettled > 0
+  // A confirmação vale para o valor mostrado: se o sinal mudar, precisa ser marcada de novo.
+  const retain = hasUnsettled && retainedFor === unsettled
+  const retentionOutdated = hasUnsettled && retainedFor !== null && retainedFor !== unsettled
   const unitCount = items.filter((item) => item.releasedAt === null).length
 
   function reject(fieldId: string, message: string) {
@@ -146,13 +150,18 @@ export function ReservationCloseForm({
                 Há {formatBrlCents(unsettled)} de sinal sem tratamento. Para devolver, feche esta área
                 e use "Registrar devolução" no recebimento. Para ficar com o valor, confirme abaixo.
               </p>
+              {retentionOutdated ? (
+                <p role="status" className="text-sm font-semibold">
+                  O sinal sem tratamento mudou. Confira o valor e confirme novamente.
+                </p>
+              ) : null}
               <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-semibold">
                 <input
                   id="close-retain"
                   type="checkbox"
                   checked={retain}
                   onChange={(event) => {
-                    setRetain(event.target.checked)
+                    setRetainedFor(event.target.checked ? unsettled : null)
                     setError(null)
                   }}
                   className="h-5 w-5 shrink-0 accent-[var(--hm-action)]"

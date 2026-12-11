@@ -240,9 +240,9 @@ export function ReservationListView({
             Em aberto na empresa
           </h2>
           <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-            {plural(totals.openCount, 'reserva aberta', 'reservas abertas')} ·{' '}
-            {plural(totals.expiredPendingCount, 'vencida pendente', 'vencidas pendentes')}. Totais do
-            servidor, sem efeito de busca ou filtro.
+            {plural(totals.openCount, 'reserva no prazo', 'reservas no prazo')} ·{' '}
+            {plural(totals.expiredPendingCount, 'vencida pendente', 'vencidas pendentes')}. Os valores
+            somam as duas situações, sem efeito de busca ou filtro.
           </p>
           <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Fact label="Valor combinado" value={formatBrlCents(totals.openAgreedTotalCents)} />
