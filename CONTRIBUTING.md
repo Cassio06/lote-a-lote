@@ -2,6 +2,8 @@
 
 Cássio aprova decisões de negócio e mudanças arquiteturais relevantes. O Codex especifica e revisa o resultado integrado em uma frente por vez. Antigravity lidera backend e integração operacional. Claude Code lidera frontend e testes de interface.
 
+Se a cota bloquear o Antigravity, Codex assume temporariamente o escopo já aprovado. Registre a transferência com branch, SHA, mudanças locais, testes e pendências no estado do projeto. O trecho implementado pelo Codex recebe revisão de outro agente que não participou daquele trecho antes do aceite técnico.
+
 ## Ciclo de uma tarefa
 
 1. O Codex identifica tarefa, requisitos, decisões aprovadas, base Git, escopo, cenário de teste e critérios de aceitação. Registra o prompt de implementação após a aprovação pertinente.
@@ -13,7 +15,7 @@ Cássio aprova decisões de negócio e mudanças arquiteturais relevantes. O Cod
 ## Checkpoints
 
 - Use `feat/<tarefa>`, `fix/<tarefa>` ou `docs/<tarefa>`. Use `checkpoint/<tarefa>` para trabalho incompleto que precise de um ponto de recuperação, com pendências explícitas.
-- Registre um commit por incremento coerente e revisável, antes de mudanças arriscadas quando houver um estado a preservar. Mantenha autores reais e reaproveite commits já feitos pelo Antigravity.
+- Registre um commit por incremento coerente e revisável, antes de mudanças arriscadas quando houver um estado a preservar. Mantenha autores reais e integre os commits existentes dos dois leads.
 - Escreva o título em português com prefixo como `feat`, `fix`, `docs`, `refactor`, `test` ou `chore`. Em mudança funcional ou checkpoint, detalhe o que mudou, o motivo, a tarefa, os testes reais e seus resultados. Inclua limitações, alterações de schema, arquitetura ou interface quando pertinentes.
 - Antes de registrar ou publicar, confira branch, status, diff, autoria, escopo e arquivos rastreados. Preserve mudanças do proprietário. Dê atenção especial a segredos e dados reais em changesets, fixtures, evidências e logs.
 - Registre branch, SHA, parecer e estado da publicação. Verifique a referência remota após o push. Se falhar, reporte o motivo e se o commit ficou local.

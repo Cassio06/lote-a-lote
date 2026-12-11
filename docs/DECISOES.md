@@ -42,6 +42,12 @@ Com a autorização de Cássio para avançar durante sua ausência, o Codex adot
 - Pagamentos parciais reduzem a obrigação e afetam o caixa na data efetiva de cada pagamento. Parcelas previstas informam o saldo a pagar. Despesa geral fica vinculada à empresa. Gasto direto já incluído no custo da peça pode ter pagamento vinculado sem novo aumento no custo.
 - Regras de divisão de gastos compartilhados, despesas de venda e reparos pós-venda serão especificadas nas tarefas que as utilizam.
 
+## Decisão de trabalho para NEG-01 · 11/12/2026
+
+- A validade inclui o dia informado, conforme o fuso da empresa. Passado o prazo, a reserva aparece vencida e mantém os itens reservados até a liberação explícita. Para encerrar, todo sinal efetivo precisa estar devolvido ou ter o saldo restante retido com confirmação e motivo.
+- Sinais e complementos efetivos entram no caixa na data de recebimento. Previsões ficam em campo próprio. Devoluções efetivas saem do caixa na data registrada e apontam para o recebimento. Uma retenção mantém e classifica o movimento existente. Esses eventos não reconhecem venda ou lucro de peça.
+- A conversão e o reaproveitamento de pagamentos existentes seguem para NEG-02. Essas regras de trabalho aplicam o RF-04 e os cenários CA-05/07 à primeira entrega de reservas.
+
 ## Podem ser fechadas antes da tarefa afetada
 
 | ID | Proposta | Decisão solicitada e momento |

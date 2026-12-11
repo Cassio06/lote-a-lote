@@ -156,6 +156,25 @@ O [CI original desse SHA](https://github.com/Cassio06/hardware-manager/actions/r
 
 Validação física no notebook e no Galaxy S25 Ultra e integração à `main` permanecem pendentes. FIN-01 depende dos complementos de D-05 aplicáveis à compra e às despesas.
 
+## FIN-01 · Revisão técnica inicial · 11/12/2026
+
+**Parecer. Correções exigidas.** SHA integrado `d23498c542c837dbbafcea3688f74fdd87722c33`, verificado em `origin/feat/fin-01`. Frontend de `935ce8d` integrado com autoria preservada.
+
+1. **P1 · Compra com pagamento inicial pode enviar sem recuperação após recarga.** O assistente chama `savePendingCommandMarker` antes de enviar a aquisição, mas o armazenamento anterior retorna sem confirmar gravação e suprime falhas de sessão. FIN-01 inclui a criação de uma obrigação e a saída de caixa no mesmo comando. Se a sessão do navegador não guardar o marcador e a resposta se perder, recarregar libera uma nova chave. A compra e o pagamento já realizados podem então ser duplicados. Exija confirmação do marcador opaco antes de enviar uma compra com liquidação inicial, alinhada ao comportamento de Financeiro. Cubra storage inacessível, ausência de chamada ao RPC e retomada com chave estável ao restabelecer o storage. [Envio da compra](https://github.com/Cassio06/hardware-manager/blob/d23498c542c837dbbafcea3688f74fdd87722c33/src/components/acquisitions/AcquisitionCreateWizard.tsx#L598) · [Armazenamento](https://github.com/Cassio06/hardware-manager/blob/d23498c542c837dbbafcea3688f74fdd87722c33/src/acquisitions/pendingCommandStorage.ts#L34)
+2. **P1 · A tela omite custos diretos antigos que ainda precisam ser pagos.** A consulta devolve apenas os 100 mais recentes sem total ou cursor. As ações de vínculo são construídas somente com esses itens na tela Financeiro. Com 101 custos elegíveis, faltam uma indicação de truncamento e um caminho para selecionar o custo mais antigo sem tratar os posteriores primeiro. Entregue acesso paginado ou busca com contagem ou continuação explícita. Exercite o 101º custo, confirmação e retorno coerente da lista após efetivar, preservando RLS e unicidade da origem. [Limite no banco](https://github.com/Cassio06/hardware-manager/blob/d23498c542c837dbbafcea3688f74fdd87722c33/supabase/migrations/20261211001100_fin01_payables_expenses_and_cash.sql#L2898) · [Ações disponíveis](https://github.com/Cassio06/hardware-manager/blob/d23498c542c837dbbafcea3688f74fdd87722c33/src/components/finance/FinanceOverviewView.tsx#L1008)
+
+**Evidências.** CI `48817531868` verde no SHA revisado. Reexecução independente de 49 testes em seis arquivos de domínio, serviço e UI e de sete testes de integração e upgrade da FIN-01 no Supabase isolado. Ambos passaram. O ambiente isolado foi encerrado, e `git diff --check` passou. O Chromium reportado pelo Antigravity usou serviços sintéticos no App. A reavaliação deve testar a jornada afetada com App e Supabase juntos. Validação física segue pendente.
+
+### Aceite técnico da FIN-01
+
+**Aprovada tecnicamente na branch de trabalho.** SHA `5bb28f5356c89a5dfc3f0787b2a734283bdb8ddf`, confirmado em `origin/feat/fin-01`. CI `48823240266` verde no SHA com build, verificações de permissões, integrações e E2E com Supabase.
+
+- A confirmação financeira no assistente de compra exige gravação e verificação do marcador opaco. No Chromium com App e Supabase efêmero local, impedir a gravação do marcador resultou em zero compras, obrigações e movimentos. Ao restabelecer o armazenamento, a mesma chave produziu uma compra e uma saída de R$ 1.050.
+- A migration aditiva torna os custos diretos acessíveis com busca e paginação no servidor, preservando RLS e vínculo único. No mesmo teste local, localizei e liquidei o 101º custo, o mais antigo. A lista voltou para a última página válida e a obrigação apareceu no Financeiro.
+- Reexecutei 31 testes de componentes/serviço em três arquivos, oito integrações reais e o E2E em Chromium a 320 e 1280 px, sem estouro horizontal. Mobile mostrou cinco destinos numa linha, com alvos de pelo menos 61 × 48 px. Os dois ambientes efêmeros de revisão foram encerrados.
+
+Validação de Cássio no Galaxy S25 Ultra, PC e notebook e integração à `main` seguem pendentes. A próxima entrega dependente no backlog é NEG-01 e precisa especificar o tratamento de sinal em expiração.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |

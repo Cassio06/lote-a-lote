@@ -2,6 +2,10 @@
 
 ## Em planejamento
 
+### Contas a pagar e caixa efetivo · 11/12/2026
+
+- FIN-01 recebeu aceite técnico em `5bb28f5`. Compras distinguem frete incluído, adicional e ausente. Obrigações, despesas e pagamentos parciais geram movimentos só na data efetiva. A confirmação protege contra reenvio e a busca paginada permite liquidar custos diretos antigos. A validação independente incluiu o App conectado ao Supabase efêmero.
+
 ### Equipe de desenvolvimento e ferramentas de frontend · 11/12/2026
 
 - Claude Code assume o frontend. Antigravity lidera backend e integração. Codex define contratos e revisa o resultado integrado. O [estado atual](docs/ESTADO_ATUAL.md) registra responsáveis, checkpoints e retomada.
