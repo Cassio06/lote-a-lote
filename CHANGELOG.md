@@ -4,8 +4,8 @@
 
 ### Esclarecimentos de uso e troca · 11/12/2026
 
-- Registrados Galaxy S25 Ultra, PC atual e notebook como dispositivos de validação.
-- Confirmado o vínculo entre a peça entregue e a recebida na troca. O gasto da compra pertence ao mês da compra. Na troca de uma peça por outra, o lucro final pertence ao mês em que a peça recebida for vendida. A composição do custo e o escopo das trocas com várias peças aguardam validação.
+- Aprovado o acesso pelo navegador com um login e dados sincronizados no Galaxy S25 Ultra, no PC atual e no notebook, com internet para confirmar operações.
+- Confirmadas trocas com várias peças entregues e recebidas em uma negociação. O gasto da compra pertence ao mês da compra. Na troca de uma peça por outra, o lucro final pertence ao mês de revenda. A apuração de vendas em meses diferentes e a atribuição por lote aguardam validação.
 
 ### Marco documental inicial · 11/12/2026
 
