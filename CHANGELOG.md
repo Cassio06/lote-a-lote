@@ -2,6 +2,11 @@
 
 ## Em planejamento
 
+### Esclarecimentos de uso e troca · 11/12/2026
+
+- Registrados Galaxy S25 Ultra, PC atual e notebook como dispositivos de validação.
+- Confirmado o vínculo entre a peça entregue e a recebida na troca, inclusive após a venda da peça recebida. A competência do lucro e a fórmula final aguardam validação.
+
 ### Marco documental inicial · 11/12/2026
 
 - Preservada a versão 0.3.0 do documento mestre fornecido pelo proprietário.

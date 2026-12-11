@@ -19,7 +19,7 @@ Planejamento para aprovação, baseado nas seções 9 e 10 do [documento mestre]
 | FIN-01 · P0 | Obrigações de compras, despesas, caixa real e pagamentos parciais idempotentes | EST-01, D-05 | CA-12/21. Repetir confirmação, liquidar compra em duas etapas, reconciliar custo contratado, saldo e caixa. |
 | NEG-01 · P0 | Reservas, sinais, cancelamento, expiração e liberação | EST-02, FIN-01, D-06 | CA-05/07. Verificar sinal, reembolso, histórico, caixa e exclusividade de reserva. Expiração com sinal exige decisão. |
 | NEG-02 · P0 | Venda simples e por kit, descontos, taxas, recebíveis e conversão de reserva | EST-03, NEG-01 | CA-06/08/11/15/20/22. Uma saída por unidade, um crédito do sinal, receita na entrega, caixa no pagamento, somas exatas e corrida decidida no banco. |
-| NEG-03 · P0 | Trocas encadeadas, linhagem, entrada/saída, volta e despesas | NEG-02, D-07/D-22 | CA-09/10. Validar a cadeia da seção 4.4, trocas a pagar e a receber, preservação da origem e atomicidade diante de falha parcial. |
+| NEG-03 · P0 | Trocas encadeadas, linhagem, entrada/saída, volta e despesas | NEG-02, D-07/D-22 | CA-09/10. Trocar uma placa por outra mais volta e vender a recebida em outro mês. Conferir o vínculo com a placa original, a soma das receitas monetárias quando liquidadas e o resultado final pela regra aprovada. Cobrir a cadeia da seção 4.4, as duas direções da volta e a atomicidade. |
 | NEG-04 · P0 | Estornos, devoluções, nova avaliação e descarte | NEG-02, NEG-03, D-14 | CA-16/36. Exercitar devolução parcial/integral, reversão auditável, caixa, custo, novo ciclo e perda. |
 
 ## Migração, inteligência comercial e entrega
@@ -37,7 +37,7 @@ Planejamento para aprovação, baseado nas seções 9 e 10 do [documento mestre]
 | BI-04 · P0 | Dashboard, evolução patrimonial, filtros, detalhe e exportação | BI-02/03, MIG-03, MIG-04 quando selecionado, ALT-01, D-23 | CA-42/43/46. Reconciliar cartões, gráficos, rankings, exportações e detalhe. Ações reais, patrimônio por base/escopo e testes dos filtros no PC/celular. |
 | ALT-01 · P0 | Alertas internos e capital parado | EST-02, NEG-04, D-08 | CA-13/14. Cruzar faixas 16/31/46, verificar frequência, deduplicação por ciclo, repetição de rotina e resolução na saída. |
 | GAR-01 · Conforme D-12 | Garantias cadastradas e vencimentos | NEG-04, ALT-01, D-12 | Validar termos/prazos manuais, vínculo ao item, eventos de suporte, alertas e tratamento da devolução. |
-| MVP-01 · P0 | Sincronização, sessão, fluxo completo e experiência em dispositivos | BI-04, MIG-05, GAR-01/EST-04 quando incluídos | CA-17/18/20/46. Testar PC/celular real, reconexão, sessão expirada, teclas/toque, confirmação, conflito e instalação nos navegadores aprovados. |
+| MVP-01 · P0 | Sincronização, sessão, fluxo completo e experiência em dispositivos | BI-04, MIG-05, GAR-01/EST-04 quando incluídos | CA-17/18/20/46. Testar no Galaxy S25 Ultra com Android, no PC atual e no notebook de Cássio. Verificar fluxo de compra, troca e venda, reconsulta entre aparelhos, reconexão, sessão expirada, teclado/toque, conflitos e instalação onde suportada. |
 | MVP-02 · P0 | Exportação consistente, backup/restauração, acesso e aceite | MVP-01, D-13 | CA-19, RNF-06/09. Restaurar banco e objetos de teste e conferir contagens, relações, saldo e escopo. Avaliar hosting e HTTPS com Cássio sem contratação ou deploy antecipados. |
 | EVO-01 · P1 | Múltiplas contas, transferências, notificações externas e demais evoluções aprovadas | Aceite MVP, D-10/D-15 | CA-23 para transferências. Notificações exigem prova de entrega por dispositivo. |
 
