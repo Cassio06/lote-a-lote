@@ -7,14 +7,14 @@ Atualizado em 11/12/2026. Etapa atual: encerrar FIN-01 e preservar a preparaçã
 | Fundação | FND-01, ambiente e navegação, parecer em `origin/feat/fnd-01` (`ce29df4`). FND-02, autenticação e isolamento por empresa, entrega `422759c`. FND-03, modelo fundamental e idempotência, base publicada em `origin/feat/fnd-03` (`9830d5e`). |
 | UX-01 | Protótipo das jornadas aprovado tecnicamente em `79e8ed5`. Validação física continua pendente. |
 | EST-01 a EST-03 | Aquisições e alocação (`263371e`), consulta e preços (`7df583b`), inspeção, avarias e custo direto (`0fe6675`) aprovados tecnicamente. Parecer EST-03 publicado em `1641728`. |
-| FIN-01 | Frontend do Claude (`935ce8d`, 17 testes reexecutados pelo Codex) integrado pelo Antigravity em `feat/fin-01`, no checkout `C:/Users/cassi/hardware-manager`. Checkpoint remoto observado `68d4f0d`, com CI falho e correção em andamento. Aceite integrado pendente. |
+| FIN-01 | Frontend do Claude (`935ce8d`) integrado pelo Antigravity em `feat/fin-01`, no checkout `C:/Users/cassi/hardware-manager`. SHA remoto `d23498c` e CI verde. Parecer do Codex exige corrigir a recuperação da compra com pagamento e o acesso a custos diretos além da primeira página. |
 | MIG-01 | Implementação parcial local em `feat/mig-01`, em `C:/Users/cassi/orca/workspaces/hardware-manager/mig-01`. Base inicial `577442a`. Preservar o avanço e retomar após preparar o contrato do parser e confirmar a ordem de integração. |
 
 ## Pendências e responsáveis
 
 | Frentes | Antigravity | Claude Code | Codex |
 | --- | --- | --- | --- |
-| FIN-01, próximo marco | Integrar o commit de UI, completar navegação e formulários de obrigação e testar migrations, pagamentos e caixa no App com Supabase. | Análise em Opus 5.5 High e primeiro incremento de UI em Sonnet 5.5 High concluídos. Disponível para ajustes de componente após integração. | Validou o escopo do frontend e 17 testes. Revisar o SHA integrado, com foco em consistência de caixa, ausência de duplicatas e recuperação de resultado incerto. |
+| FIN-01, próximo marco | Corrigir as duas lacunas do [parecer](REVISOES.md#fin-01--revisão-técnica-inicial--11122026) e exercitar a jornada integrada no App com Supabase. | Análise em Opus 5.5 High e primeiro incremento de UI em Sonnet 5.5 High concluídos. Disponível para ajustes de componente após integração. | Reexecutou 49 testes de domínio, serviço e UI e sete de integração real. Reavaliar as correções antes de aprovar. |
 | MIG-01 a MIG-05 | Parser, proveniência, revalidação, idempotência, importação/exportação e conciliação. | Assistente de arquivos, mapeamento, prévia editável, conflitos, histórico e reversão. | Revisar limites, precisão, deduplicação e corte, com ensaio privado só quando autorizado. |
 | NEG-01 a NEG-04 | Reserva, sinal, venda, recebíveis, trocas e estornos, com transações e testes. | Jornadas de negociação, revisão, detalhe e recuperação de falhas. | Registrar decisões aplicáveis antes de cada tarefa e verificar competência, unicidade e origem. |
 | BI-01 a BI-04 | Dados, contratos de métrica, consultas e exportação. | Dashboard, gráficos, rankings, filtros, relatórios e acessibilidade. | Validar fórmulas, recortes, amostras e reconciliação entre telas, fontes e exportação. |
