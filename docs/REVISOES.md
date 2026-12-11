@@ -224,6 +224,10 @@ Checkpoint `2a98bed` publicado em `feat/visual-base`, com CI `48876885799` verde
 
 **Correção exigida antes de integrar.** As regras globais em `src/index.css:114` se sobrepõem à borda semântica de campos inválidos usada no Financeiro. Em Chromium com o CSS de produção e as classes do campo real, a base mantém o contorno âmbar do campo inválido com e sem foco. Na alteração, o campo inválido fica neutro sem foco e índigo quando focado. Claude deve preservar o destaque de erro, refazer a verificação no caso real e manter a melhora de contraste para campos válidos.
 
+### Aceite técnico da base visual D-21
+
+O Codex conferiu `9a95f6d8523bb73bda6a67577ed014cf9c9fc254` em `origin/feat/visual-base` e o CI [48878132733](https://github.com/Cassio06/hardware-manager/actions/runs/48878132733). Reexecutei o build e confirmei pelo CSS de produção no Chromium que campos inválidos mantêm a borda âmbar após foco por Tab e um indicador de foco sólido de 3 px nos dois temas. Claude confirmou o mesmo estado na tela Financeiro com serviço sintético e período invertido. O incremento visual está aprovado para integração em `feat/neg-03` com autoria preservada e CI do SHA combinado. Validação física e integração estável pendentes.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
