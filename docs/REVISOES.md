@@ -58,6 +58,14 @@ O Windows reconheceu a virtualização ativa. Docker Engine 29.10.1 respondeu no
 
 **Observação local não bloqueante.** O SDK emitiu um aviso sobre múltiplas instâncias do GoTrue com a mesma chave de armazenamento na prévia Vite. Nenhuma falha de login foi observada na suíte local. Na próxima revisão da autenticação, o Antigravity deve conferir a criação do cliente em `src/App.tsx` sob `StrictMode`, garantir uma instância por configuração ativa e verificar novamente login, restauração de sessão e recuperação.
 
+## FND-03 · Revisão técnica · 11/12/2026
+
+**Aprovada tecnicamente.** Base `422759ce891ab07098e06318ebe72016f6c510dc`. SHA do Antigravity `9830d5eb49df3834e20de3d4e790764a8707313e`, confirmado em `origin/feat/fnd-03`.
+
+- O Codex revisou em conjunto as migrations, as regras por empresa e os testes de idempotência. Reexecutou somente os nove testes de contrato em `src/domain/contracts.test.ts`, todos aprovados.
+- O [CI no SHA revisado](https://github.com/Cassio06/hardware-manager/actions/runs/48724322561) aprovou lint, tipos, build, 28 testes automatizados e 10 testes com Supabase real. As evidências cobrem instalação limpa, atualização da FND-02 com preservação dos vínculos, acesso por empresa, valores exatos e concorrência sem duplicação.
+- A entrega estabelece o modelo de aquisição, unidades e histórico. A implementação do cadastro operacional começa após a validação do fluxo e da regra de alocação. Estornos e rateios em trocas seguem as decisões pendentes.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |

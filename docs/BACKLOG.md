@@ -1,6 +1,6 @@
 # Backlog inicial
 
-Planejamento baseado nas seções 9 e 10 do [documento mestre](../DOCUMENTO_MESTRE.md). F0-01 registrou a entrega documental. FND-01 foi aprovada tecnicamente em branch de trabalho e aguarda integração. As demais tarefas seguem seus gates e [decisões](DECISOES.md). Os pareceres e evidências ficam no [registro de revisão](REVISOES.md).
+Planejamento baseado nas seções 9 e 10 do [documento mestre](../DOCUMENTO_MESTRE.md). FND-01 a FND-03 estão aprovadas tecnicamente em branches de trabalho. O próximo bloco abrange o fluxo de aquisição e estoque, com UX-01 antes de EST-01 e confirmação de D-04 para a alocação de custos. A integração à `main` aguarda autorização. [Decisões](DECISOES.md) · [Pareceres e evidências](REVISOES.md).
 
 ## Fundação e operação
 
@@ -10,7 +10,7 @@ Planejamento baseado nas seções 9 e 10 do [documento mestre](../DOCUMENTO_MEST
 | F0-02 · P0 | Aceite da arquitetura, do núcleo financeiro e do fluxo Git | F0-01 | Liberação registrada para o escopo local de FND-01. Registrar as aprovações restantes antes de integrar na `main` ou implementar as regras que dependem delas. |
 | FND-01 · P0 | Ambiente local reproduzível, ferramentas, build, testes iniciais e interface responsiva mínima funcional | Liberação de FND-01 registrada em F0-02 | Aprovado com observação P2 no SHA `0e838481f3e3b2989263a621cb5ce4fba1f6f87b`. Instalação limpa, lint, tipos, nove testes, build e interface verificados. RNF-03/07/09/10. |
 | FND-02 · P0 | Auth privada, recuperação de sessão, organização e isolamento | FND-01 | Aprovado tecnicamente no SHA `422759ce891ab07098e06318ebe72016f6c510dc`. CA-18 verificado nas tabelas de empresa e vínculo. 19 testes locais e 4 integrações reais passaram. [Prompt](tarefas/FND-02.md) · [Execução de CI](https://github.com/Cassio06/hardware-manager/actions/runs/48718096592). |
-| FND-03 · P0 | Modelagem, migrations fundacionais, contratos de comandos, eventos, linhagem e granularidade legada | FND-02 | [Prompt para Antigravity](tarefas/FND-03.md) preparado. Revisar chaves compostas, datas, precisão, dependências e invariantes. Testar migrations limpas, unicidade, rejeição de vínculos cruzados e retry com conteúdo divergente. RNF-04/05/11/13. |
+| FND-03 · P0 | Modelagem, migrations fundacionais, contratos de comandos, eventos, linhagem e granularidade legada | FND-02 | Aprovada tecnicamente no SHA `9830d5eb49df3834e20de3d4e790764a8707313e`. CI confirmou migrations, preservação da base FND-02, isolamento, precisão e idempotência concorrente. [Prompt](tarefas/FND-03.md) · [CI](https://github.com/Cassio06/hardware-manager/actions/runs/48724322561). |
 | UX-01 · P0 | Wireframes e fluxos de compra, estoque, venda, troca, importação e dashboard | FND-01, D-21 | Cássio valida as jornadas desktop/mobile. Conferir navegação, filtros, foco, confirmação, estados de ausência, erro e carregamento. RNF-07/15. |
 | EST-01 · P0 | Cadastro de aquisições e unidades, alocação exata manual e proporcional | FND-03, UX-01, D-04 | CA-01/02/14. Lote de 7 peças, divisão 34/33/33, soma exata e tratamento de custo desconhecido. |
 | EST-02 · P0 | Estoque, busca, filtros, ciclo, histórico de preços e movimentos | EST-01 | CA-03/14. Estoque físico e disponível conferem por status, busca e filtros abrem origens e preço anunciado preserva resultado realizado. |

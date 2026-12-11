@@ -1,14 +1,14 @@
 # Contribuição e integração
 
-Cássio aprova decisões de negócio e arquitetura e autoriza integrações. O Antigravity implementa funcionalidades, correções, migrations e testes. O Codex especifica, faz a revisão independente, executa verificações seguras e mantém a documentação e os checkpoints do Git.
+Cássio aprova decisões de negócio e arquitetura e autoriza integrações. O Antigravity conduz a investigação preliminar, o diagnóstico, a implementação, a refatoração, os testes, a documentação técnica e os commits operacionais. O Codex define arquitetura e planejamento, valida requisitos, supervisiona o Git e faz a revisão independente.
 
 ## Ciclo de uma tarefa
 
-1. O Codex identifica tarefa, requisitos, decisões aprovadas, base Git, escopo, cenário de teste e critérios de aceitação. Registra o prompt de implementação após a aprovação pertinente.
-2. O Antigravity abre uma branch a partir da base combinada e registra incrementos coerentes. Entrega SHA ou PR com testes executados, resultados, limitações e evidências de interface quando aplicável.
-3. O Codex compara base e alvo, revisa código, dados, segurança, comportamento, acessibilidade e testes conforme o escopo. Reexecuta as verificações pertinentes em ambiente de desenvolvimento/testes e registra comando, resultado e lacunas.
-4. O parecer cita a tarefa e o SHA revisado. Achados P0/P1 exigem correção e nova revisão. Um novo SHA precisa de revisão do diff adicional e das verificações afetadas antes de integrar.
-5. Cássio valida o comportamento e autoriza a integração conforme a política aprovada. O Codex registra o marco no backlog, no changelog e nas revisões.
+1. O Codex agrupa incrementos relacionados em um prompt com base Git, requisitos, limites e critérios de aceitação. Cássio aprova decisões relevantes de produto ou arquitetura.
+2. O Antigravity decide os detalhes técnicos rotineiros e reversíveis dentro do escopo. Entrega um checkpoint coerente com SHA, resumo, testes executados, evidências e limitações.
+3. O Codex usa esse relatório como ponto de partida e concentra a revisão no diff, nas dependências relevantes e nas seções pertinentes do documento mestre. Prioriza segurança, integridade de dados e valores, arquitetura, regras de negócio e regressões. Reexecuta as verificações necessárias para os pontos críticos e amplia a cobertura conforme o risco.
+4. O parecer cita a tarefa e o SHA revisado. O Codex agrupa achados relevantes em uma devolutiva. Achados P0/P1 exigem correção e nova revisão do diff afetado antes da integração.
+5. Cássio autoriza a integração após o aceite pertinente. O Codex mantém no backlog e no registro de revisão um resumo conciso do estado e das pendências. O Antigravity atualiza a documentação técnica e os checkpoints da implementação.
 
 ## Checkpoints
 
