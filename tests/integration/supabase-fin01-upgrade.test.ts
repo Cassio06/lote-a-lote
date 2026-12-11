@@ -44,6 +44,10 @@ describe('FIN-01 · Upgrade aditivo desde EST-03 preservando dados legados e reg
       resolve(migrationsDir, '20261211001100_fin01_payables_expenses_and_cash.sql'),
       'utf8',
     )
+    const fin01HardeningSql = await readFile(
+      resolve(migrationsDir, '20261211001200_fin01_review_hardening.sql'),
+      'utf8',
+    )
 
     const adminConn = new PgClient({ connectionString: databaseUrl })
     await adminConn.connect()
@@ -245,6 +249,45 @@ describe('FIN-01 · Upgrade aditivo desde EST-03 preservando dados legados e reg
           [companyId],
         )
         expect(reconFin.rows[0]?.command_status).toBe('completed')
+
+        // 5. Aplica migration aditiva 001200 (P1.2 paginação/busca de custos diretos) sobre 001100
+        await upgradeConn.query(fin01HardeningSql)
+
+        // Cria um segundo custo direto pré-venda não vinculado e verifica paginação/busca pós-upgrade
+        const secondCost = await upgradeConn.query<{
+          response_payload: { cost_entry_id: string }
+        }>(
+          `
+            select response_payload
+            from public.record_inventory_item_technical_event(
+              $1, 'fin01-upg-tech-2', $2, 3, 'maintenance_complete', $3::date,
+              'Troca de ventoinha pós-upgrade', 'available', 'like_new', null, 3000, 'Cooler reposição', '{}'::jsonb
+            )
+          `,
+          [companyId, legacyItemId, today],
+        )
+        const secondCostId = secondCost.rows[0]!.response_payload.cost_entry_id
+
+        const unlinkedPage = await upgradeConn.query<{
+          payload: {
+            total_unlinked_count: number
+            filtered_total_count: number
+            items: { cost_entry_id: string }[]
+          }
+        }>(
+          `select public.query_unlinked_direct_costs($1, 'Cooler reposição', 25, 0) as payload`,
+          [companyId],
+        )
+        expect(unlinkedPage.rows[0]?.payload).toMatchObject({
+          total_unlinked_count: 1,
+          filtered_total_count: 1,
+          items: [{ cost_entry_id: secondCostId }],
+        })
+
+        const ovAfter0012 = await upgradeConn.query<{
+          payload: { unlinked_direct_costs_total: number }
+        }>(`select public.query_company_financial_overview($1) as payload`, [companyId])
+        expect(ovAfter0012.rows[0]?.payload.unlinked_direct_costs_total).toBe(1)
       } finally {
         await upgradeConn.end()
       }

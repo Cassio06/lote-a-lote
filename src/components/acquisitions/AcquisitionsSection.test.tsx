@@ -874,4 +874,103 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
       }),
     ).not.toBeNull()
   })
+
+  it('FIN-01 (P1.1) · impede envio de compra com pagamento inicial quando sessionStorage falha, preserva chave e mantém recuperação após recarga', async () => {
+    const user = userEvent.setup()
+    const createSpy = vi.fn().mockResolvedValueOnce({
+      ok: false as const,
+      code: 'network' as const,
+      message: 'Resposta perdida na rede após envio autorizado.',
+    })
+    const checkSpy = vi.fn().mockResolvedValueOnce({
+      ok: true as const,
+      data: { status: 'not_found' as const },
+    })
+    const fake = createFakeAcquisitionsService({
+      createAcquisition: createSpy,
+      checkIdempotentCommandResult: checkSpy,
+    })
+
+    const { unmount } = render(
+      <AcquisitionsSection
+        userId="user-1"
+        companyId="comp-1"
+        service={fake.service}
+        initialView="create"
+        onSessionExpired={vi.fn()}
+      />,
+    )
+
+    // Passo 1: compra com pagamento inicial à vista (efeito financeiro imediato no caixa)
+    await user.type(screen.getByLabelText('Identificação da aquisição'), 'Compra à Vista Blindada')
+    await user.type(screen.getByLabelText('Valor contratado (R$)'), '1000,00')
+    await user.selectOptions(screen.getByLabelText('Situação com o fornecedor'), 'paid_now')
+    await user.click(screen.getByRole('button', { name: 'Continuar para unidades' }))
+
+    // Passo 2: unidade + alocação proporcional (padrão aloca 100% da base distribuível na unidade única)
+    await user.type(screen.getByLabelText('Identificação da unidade #1'), 'GPU Teste P1.1')
+    await user.click(screen.getByRole('button', { name: 'Revisar antes de confirmar' }))
+
+    expect(
+      screen.getByRole('heading', { level: 2, name: /Revisão financeira e saídas efetivas no caixa/i }),
+    ).toBeInTheDocument()
+
+    // Storage inacessível impede envio (0 chamadas ao RPC), exibe erro recuperável e preserva a chave
+    let attemptedKey: string | null = null
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((_k, raw) => {
+      try {
+        const parsed = JSON.parse(String(raw)) as { idempotencyKey?: string }
+        attemptedKey = parsed.idempotencyKey ?? null
+      } catch {
+        // ignore
+      }
+      throw new Error('SecurityError: sessionStorage unavailable')
+    })
+    try {
+      await user.click(screen.getByRole('button', { name: 'Confirmar aquisição' }))
+      expect(createSpy).not.toHaveBeenCalled()
+      expect(attemptedKey).toMatch(/^est01-acq-/)
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        /Não foi possível salvar o marcador de segurança na sessão do navegador/i,
+      )
+      expect(loadPendingCommandMarker('user-1', 'comp-1')).toBeNull()
+    } finally {
+      setItemSpy.mockRestore()
+    }
+
+    // Ao restabelecer storage, reenvio usa exatamente a mesma chave e conteúdo preservados
+    const retryButton = screen.getByRole('button', { name: 'Tentar confirmar novamente' })
+    expect(retryButton).toBeEnabled()
+    await user.click(retryButton)
+
+    expect(createSpy).toHaveBeenCalledTimes(1)
+    const sent = createSpy.mock.calls[0]![0] as CreateAcquisitionInput
+    expect(sent.idempotencyKey).toBe(attemptedKey)
+    expect(sent.title).toBe('Compra à Vista Blindada')
+    expect(sent.paymentSetup?.supplier?.mode).toBe('paid_now')
+
+    // Marcador opaco gravado sem vazar payload financeiro e recuperação após F5 preservada
+    const storedRaw = window.sessionStorage.getItem('hm:est01:pending-command:user-1:comp-1')
+    expect(storedRaw).toBeTruthy()
+    expect(storedRaw).not.toContain('Compra à Vista Blindada')
+    expect(storedRaw).not.toContain('100000')
+    expect(loadPendingCommandMarker('user-1', 'comp-1')?.idempotencyKey).toBe(attemptedKey)
+
+    // Simula F5 (recarga): banner de reconciliação usa a mesma chave sem reenviar automaticamente
+    unmount()
+    render(
+      <AcquisitionsSection
+        userId="user-1"
+        companyId="comp-1"
+        service={fake.service}
+        onSessionExpired={vi.fn()}
+      />,
+    )
+    expect(
+      await screen.findByRole('heading', { name: /Confirmação anterior com resultado incerto/i }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Verificar confirmação pendente' }))
+    expect(checkSpy).toHaveBeenCalledWith('comp-1', 'create_acquisition_with_items', attemptedKey)
+    expect(createSpy).toHaveBeenCalledTimes(1)
+  })
 })

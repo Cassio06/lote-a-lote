@@ -155,4 +155,55 @@ describe('FIN-01 · Serviço Supabase financeiro (precisão BigInt, cobertura e 
       }
     }
   })
+
+  it('consulta custos diretos elegíveis paginados e filtrados no servidor (P1.2)', async () => {
+    const rpcSpy = vi.fn(async () => ({
+      error: null,
+      data: {
+        company_id: 'comp-1',
+        total_unlinked_count: 101,
+        filtered_total_count: 1,
+        limit: 25,
+        offset: 100,
+        has_more: false,
+        items: [
+          {
+            cost_entry_id: 'ce-101',
+            item_id: 'item-1',
+            item_sku: 'GPU-0101',
+            item_title: 'RTX 3070 Antiga',
+            cost_origin: 'repair',
+            amount_cents: 5000,
+            business_date: '2025-01-15',
+            description: 'Reparo antigo 101',
+            recorded_at: '2025-01-15T10:00:00Z',
+          },
+        ],
+      },
+    }))
+    const client = createMockSupabaseClient(rpcSpy)
+    const service = createSupabaseFinanceService(client)
+
+    const res = await service.queryUnlinkedDirectCosts!('comp-1', {
+      search: '  antigo 101 ',
+      limit: 25,
+      offset: 100,
+    })
+
+    expect(rpcSpy).toHaveBeenCalledWith('query_unlinked_direct_costs', {
+      p_company_id: 'comp-1',
+      p_search: 'antigo 101',
+      p_limit: 25,
+      p_offset: 100,
+    })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.data.totalUnlinkedCount).toBe(101)
+    expect(res.data.filteredTotalCount).toBe(1)
+    expect(res.data.hasMore).toBe(false)
+    expect(res.data.items).toHaveLength(1)
+    expect(res.data.items[0]!.costEntryId).toBe('ce-101')
+    expect(res.data.items[0]!.itemSku).toBe('GPU-0101')
+    expect(res.data.items[0]!.amountCents).toBe(5000)
+  })
 })

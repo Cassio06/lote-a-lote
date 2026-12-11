@@ -34,6 +34,8 @@ import type {
   RecordSettlementInput,
   RecordSettlementResult,
   UnlinkedDirectCostItem,
+  UnlinkedDirectCostsPage,
+  UnlinkedDirectCostsQuery,
 } from './types'
 
 interface SupabaseErrorLike {
@@ -170,7 +172,18 @@ interface RawOverviewPayload {
   readonly obligations_filtered_total: number | string
   readonly obligations: readonly RawObligationRow[]
   readonly cash_entries: readonly RawCashEntryRow[]
+  readonly unlinked_direct_costs_total?: number | string
   readonly unlinked_direct_costs: readonly RawUnlinkedDirectCostRow[]
+}
+
+interface RawUnlinkedDirectCostsPagePayload {
+  readonly company_id: string
+  readonly total_unlinked_count: number | string
+  readonly filtered_total_count: number | string
+  readonly limit: number | string
+  readonly offset: number | string
+  readonly has_more: boolean
+  readonly items: readonly RawUnlinkedDirectCostRow[]
 }
 
 interface RawObligationDetailPayload {
@@ -646,6 +659,9 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
             obligationsFilteredTotal: Number(payload.obligations_filtered_total ?? 0),
             obligations: (payload.obligations ?? []).map(normalizeObligationRow),
             cashEntries: (payload.cash_entries ?? []).map(normalizeCashEntryRow),
+            unlinkedDirectCostsTotal: Number(
+              payload.unlinked_direct_costs_total ?? (payload.unlinked_direct_costs ?? []).length,
+            ),
             unlinkedDirectCosts: (payload.unlinked_direct_costs ?? []).map(
               normalizeUnlinkedDirectCostRow,
             ),
@@ -655,6 +671,54 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         return mapSupabaseFinanceError(
           { message: err instanceof Error ? err.message : String(err) },
           'Não foi possível carregar o painel financeiro e o caixa desta empresa.',
+        )
+      }
+    },
+
+    async queryUnlinkedDirectCosts(
+      companyId: string,
+      query?: UnlinkedDirectCostsQuery,
+    ): Promise<FinanceResult<UnlinkedDirectCostsPage>> {
+      try {
+        const { data, error } = await client.rpc('query_unlinked_direct_costs', {
+          p_company_id: companyId,
+          p_search: query?.search?.trim() ? query.search.trim() : null,
+          p_limit: query?.limit ?? 25,
+          p_offset: query?.offset ?? 0,
+        })
+
+        if (error) {
+          return mapSupabaseFinanceError(
+            error,
+            'Não foi possível consultar os custos diretos elegíveis desta empresa.',
+          )
+        }
+
+        const payload = data as RawUnlinkedDirectCostsPagePayload | null
+        if (!payload) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message: 'Resposta vazia ao consultar os custos diretos elegíveis.',
+          }
+        }
+
+        return {
+          ok: true,
+          data: {
+            companyId: String(payload.company_id),
+            totalUnlinkedCount: Number(payload.total_unlinked_count ?? 0),
+            filteredTotalCount: Number(payload.filtered_total_count ?? 0),
+            limit: Number(payload.limit ?? (query?.limit ?? 25)),
+            offset: Number(payload.offset ?? (query?.offset ?? 0)),
+            hasMore: Boolean(payload.has_more),
+            items: (payload.items ?? []).map(normalizeUnlinkedDirectCostRow),
+          },
+        }
+      } catch (err) {
+        return mapSupabaseFinanceError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível consultar os custos diretos elegíveis desta empresa.',
         )
       }
     },

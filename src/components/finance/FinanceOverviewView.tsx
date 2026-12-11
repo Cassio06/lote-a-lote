@@ -23,6 +23,7 @@ import type {
   FinanceService,
   FinancialOverview,
   UnlinkedDirectCostItem,
+  UnlinkedDirectCostsPage,
 } from '../../finance/types'
 import { PlusIcon, RefreshIcon } from '../Icons'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from './financeStyles'
@@ -49,6 +50,15 @@ interface FinanceOverviewViewProps {
 type ComposerMode =
   | { readonly kind: 'general_expense' }
   | { readonly kind: 'direct_item_cost'; readonly cost: UnlinkedDirectCostItem }
+
+const UNLINKED_COSTS_PAGE_SIZE = 25
+
+interface UnlinkedCostsLoad {
+  readonly queryKey: string
+  readonly requestKey: string
+  readonly page: UnlinkedDirectCostsPage | null
+  readonly error: string | null
+}
 
 interface OverviewLoad {
   readonly queryKey: string
@@ -159,6 +169,11 @@ export function FinanceOverviewView({
   const [obError, setObError] = useState<string | null>(null)
   const [obReview, setObReview] = useState<ObligationAttempt | null>(null)
   const [seenConfirmed, setSeenConfirmed] = useState(snapshot.confirmed)
+  const [unlinkedSearchDraft, setUnlinkedSearchDraft] = useState('')
+  const [unlinkedSearchApplied, setUnlinkedSearchApplied] = useState('')
+  const [unlinkedPageIndex, setUnlinkedPageIndex] = useState(0)
+  const [unlinkedReloadToken, setUnlinkedReloadToken] = useState(0)
+  const [unlinkedLoad, setUnlinkedLoad] = useState<UnlinkedCostsLoad | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const composerHeadingRef = useRef<HTMLHeadingElement>(null)
   const reviewHeadingRef = useRef<HTMLHeadingElement>(null)
@@ -206,6 +221,105 @@ export function FinanceOverviewView({
   const data = current?.data ?? null
   const refreshing = current === null || current.requestKey !== requestKey
   const error = refreshing ? null : current.error
+
+  const hasUnlinkedRpc = typeof service.queryUnlinkedDirectCosts === 'function'
+  const unlinkedQueryKey = `${unlinkedSearchApplied}|${unlinkedPageIndex}`
+  const unlinkedRequestKey = `${unlinkedQueryKey}#${reloadToken}#${unlinkedReloadToken}#${revision}`
+
+  useEffect(() => {
+    if (!hasUnlinkedRpc) {
+      return
+    }
+    let active = true
+    const offset = unlinkedPageIndex * UNLINKED_COSTS_PAGE_SIZE
+    async function runUnlinked() {
+      const res = await service.queryUnlinkedDirectCosts!(companyId, {
+        search: unlinkedSearchApplied || undefined,
+        limit: UNLINKED_COSTS_PAGE_SIZE,
+        offset,
+      })
+      if (!active) return
+      if (!res.ok && res.code === 'session_expired') {
+        controller.expireSession()
+        return
+      }
+      if (
+        res.ok &&
+        res.data.items.length === 0 &&
+        res.data.filteredTotalCount > 0 &&
+        unlinkedPageIndex > 0
+      ) {
+        // Após liquidar o último item de uma página final (ex.: o 101º custo), retorna à última página válida.
+        const lastValidPage = Math.max(
+          0,
+          Math.ceil(res.data.filteredTotalCount / UNLINKED_COSTS_PAGE_SIZE) - 1,
+        )
+        setUnlinkedPageIndex(lastValidPage)
+        return
+      }
+      setUnlinkedLoad((previous) => ({
+        queryKey: unlinkedQueryKey,
+        requestKey: unlinkedRequestKey,
+        page: res.ok
+          ? res.data
+          : previous?.queryKey === unlinkedQueryKey
+            ? previous.page
+            : null,
+        error: res.ok ? null : res.message,
+      }))
+    }
+    void runUnlinked()
+    return () => {
+      active = false
+    }
+  }, [
+    companyId,
+    controller,
+    hasUnlinkedRpc,
+    service,
+    unlinkedPageIndex,
+    unlinkedQueryKey,
+    unlinkedRequestKey,
+    unlinkedSearchApplied,
+  ])
+
+  const currentUnlinked = unlinkedLoad?.queryKey === unlinkedQueryKey ? unlinkedLoad : null
+  const unlinkedPageData = hasUnlinkedRpc ? (currentUnlinked?.page ?? null) : null
+  const unlinkedLoading =
+    hasUnlinkedRpc && (currentUnlinked === null || currentUnlinked.requestKey !== unlinkedRequestKey)
+  const unlinkedError = hasUnlinkedRpc && !unlinkedLoading ? (currentUnlinked?.error ?? null) : null
+
+  const displayedUnlinkedItems = hasUnlinkedRpc
+    ? (unlinkedPageData?.items ?? (unlinkedSearchApplied === '' && unlinkedPageIndex === 0 ? (data?.unlinkedDirectCosts ?? []) : []))
+    : (data?.unlinkedDirectCosts ?? [])
+  const totalUnlinkedCount = hasUnlinkedRpc
+    ? (unlinkedPageData?.totalUnlinkedCount ??
+        data?.unlinkedDirectCostsTotal ??
+        data?.unlinkedDirectCosts.length ??
+        0)
+    : (data?.unlinkedDirectCostsTotal ?? data?.unlinkedDirectCosts.length ?? 0)
+  const filteredUnlinkedCount = hasUnlinkedRpc
+    ? (unlinkedPageData?.filteredTotalCount ?? totalUnlinkedCount)
+    : totalUnlinkedCount
+  const unlinkedPageCount = Math.max(1, Math.ceil(filteredUnlinkedCount / UNLINKED_COSTS_PAGE_SIZE))
+  const showUnlinkedPanel = totalUnlinkedCount > 0 || unlinkedSearchApplied.length > 0 || unlinkedError !== null
+
+  function handleUnlinkedSearchSubmit(event: FormEvent) {
+    event.preventDefault()
+    const trimmed = unlinkedSearchDraft.trim()
+    if (trimmed === unlinkedSearchApplied && unlinkedPageIndex === 0) {
+      setUnlinkedReloadToken((prev) => prev + 1)
+      return
+    }
+    setUnlinkedPageIndex(0)
+    setUnlinkedSearchApplied(trimmed)
+  }
+
+  function handleClearUnlinkedSearch() {
+    setUnlinkedSearchDraft('')
+    setUnlinkedPageIndex(0)
+    setUnlinkedSearchApplied('')
+  }
 
   useEffect(() => {
     if (data && pendingRestore.current) {
@@ -1005,50 +1119,160 @@ export function FinanceOverviewView({
             </Panel>
           </div>
 
-          {data.unlinkedDirectCosts.length > 0 ? (
+          {showUnlinkedPanel ? (
             <Panel
               id="titulo-custos-sem-obrigacao"
-              title="Custos de peças sem obrigação vinculada"
-              note="Já compõem o custo da peça, sem pagamento registrado aqui. Independe do recorte; lista limitada a 100."
+              title={`Custos de peças sem obrigação vinculada (${totalUnlinkedCount})`}
+              note="Já compõem o custo da peça, sem pagamento registrado aqui. Independe do recorte de período; use a busca ou a paginação para alcançar qualquer custo antigo."
             >
-              <ul className="flex flex-col gap-2.5">
-                {data.unlinkedDirectCosts.map((cost) => (
-                  <li
-                    key={cost.costEntryId}
-                    className="hm-surface-subtle flex flex-wrap items-center justify-between gap-2 rounded-xl p-3.5"
-                  >
-                    <div className="min-w-0 tabular-nums">
-                      <p className="text-sm font-bold break-words text-[var(--hm-text)]">
-                        {cost.itemSku} · {formatBrlCents(cost.amountCents)}
-                      </p>
-                      <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-                        {cost.description} · {formatIsoDatePtBr(cost.businessDate)}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
+              {hasUnlinkedRpc ? (
+                <form
+                  onSubmit={handleUnlinkedSearchSubmit}
+                  aria-label="Buscar custos diretos sem obrigação"
+                  className="flex flex-col gap-2 sm:flex-row sm:items-end"
+                >
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <label htmlFor="unlinked-costs-search" className={FIELD_LABEL}>
+                      Buscar por SKU, peça ou descrição
+                    </label>
+                    <input
+                      id="unlinked-costs-search"
+                      type="search"
+                      maxLength={120}
+                      value={unlinkedSearchDraft}
+                      onChange={(event) => setUnlinkedSearchDraft(event.target.value)}
+                      placeholder="Ex.: GPU-0001 ou pasta térmica"
+                      className={FIELD}
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="submit" disabled={unlinkedLoading} className={PRIMARY_BUTTON}>
+                      Buscar custos
+                    </button>
+                    {unlinkedSearchApplied ? (
                       <button
                         type="button"
-                        disabled={locked}
-                        onClick={() => openDirectCostComposer(cost)}
-                        aria-label={`Vincular ou pagar custo direto: ${cost.itemSku}`}
-                        className={PRIMARY_BUTTON}
+                        disabled={unlinkedLoading}
+                        onClick={handleClearUnlinkedSearch}
+                        className={SECONDARY_BUTTON}
                       >
-                        Vincular / pagar
+                        Limpar busca
                       </button>
-                      {onOpenInventoryItem ? (
+                    ) : null}
+                  </div>
+                </form>
+              ) : null}
+
+              {unlinkedError ? (
+                <div role="alert" className="hm-badge-attention flex flex-wrap items-center justify-between gap-2 rounded-xl p-3 text-sm">
+                  <span>{unlinkedError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setUnlinkedReloadToken((prev) => prev + 1)}
+                    className={SECONDARY_BUTTON}
+                  >
+                    Tentar novamente
+                  </button>
+                </div>
+              ) : null}
+
+              {hasUnlinkedRpc && (filteredUnlinkedCount > displayedUnlinkedItems.length || unlinkedSearchApplied) ? (
+                <p className="text-xs text-[var(--hm-text-secondary)]">
+                  {filteredUnlinkedCount === 0
+                    ? `Nenhum custo direto encontrado para "${unlinkedSearchApplied}" entre ${totalUnlinkedCount} elegíveis.`
+                    : `Mostrando ${unlinkedPageIndex * UNLINKED_COSTS_PAGE_SIZE + 1}–${unlinkedPageIndex * UNLINKED_COSTS_PAGE_SIZE + displayedUnlinkedItems.length} de ${filteredUnlinkedCount}${unlinkedSearchApplied ? ` encontrado(s) (total elegível: ${totalUnlinkedCount})` : ' custos diretos elegíveis'} · página ${unlinkedPageIndex + 1} de ${unlinkedPageCount}.`}
+                </p>
+              ) : null}
+
+              {unlinkedLoading && displayedUnlinkedItems.length === 0 ? (
+                <Notice>Carregando custos diretos elegíveis...</Notice>
+              ) : displayedUnlinkedItems.length === 0 ? (
+                <Notice>
+                  {unlinkedSearchApplied
+                    ? 'Nenhum custo direto sem obrigação corresponde à busca.'
+                    : 'Nenhum custo direto sem obrigação nesta página.'}
+                </Notice>
+              ) : (
+                <ul className="flex flex-col gap-2.5">
+                  {displayedUnlinkedItems.map((cost) => (
+                    <li
+                      key={cost.costEntryId}
+                      className="hm-surface-subtle flex flex-wrap items-center justify-between gap-2 rounded-xl p-3.5"
+                    >
+                      <div className="min-w-0 tabular-nums">
+                        <p className="text-sm font-bold break-words text-[var(--hm-text)]">
+                          {cost.itemSku} · {formatBrlCents(cost.amountCents)}
+                        </p>
+                        <p className="text-xs break-words text-[var(--hm-text-secondary)]">
+                          {cost.description} · {formatIsoDatePtBr(cost.businessDate)}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          onClick={() => onOpenInventoryItem(cost.itemId)}
-                          aria-label={`Ver peça sem obrigação: ${cost.itemSku}`}
-                          className={SECONDARY_BUTTON}
+                          disabled={locked}
+                          onClick={() => openDirectCostComposer(cost)}
+                          aria-label={`Vincular ou pagar custo direto: ${cost.itemSku}`}
+                          className={PRIMARY_BUTTON}
                         >
-                          Ver peça
+                          Vincular / pagar
                         </button>
-                      ) : null}
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                        {onOpenInventoryItem ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenInventoryItem(cost.itemId)}
+                            aria-label={`Ver peça sem obrigação: ${cost.itemSku}`}
+                            className={SECONDARY_BUTTON}
+                          >
+                            Ver peça
+                          </button>
+                        ) : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {hasUnlinkedRpc && unlinkedPageCount > 1 ? (
+                <nav
+                  aria-label="Paginação de custos diretos sem obrigação"
+                  className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--hm-border)] pt-3"
+                >
+                  <span className="text-xs font-medium text-[var(--hm-text-secondary)]">
+                    Página {unlinkedPageIndex + 1} de {unlinkedPageCount}
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={unlinkedLoading || unlinkedPageIndex === 0}
+                      onClick={() => setUnlinkedPageIndex((prev) => Math.max(0, prev - 1))}
+                      className={SECONDARY_BUTTON}
+                    >
+                      Anteriores
+                    </button>
+                    <button
+                      type="button"
+                      disabled={unlinkedLoading || unlinkedPageIndex >= unlinkedPageCount - 1}
+                      onClick={() =>
+                        setUnlinkedPageIndex((prev) => Math.min(unlinkedPageCount - 1, prev + 1))
+                      }
+                      className={SECONDARY_BUTTON}
+                    >
+                      Próximos
+                    </button>
+                    {unlinkedPageCount > 2 && unlinkedPageIndex < unlinkedPageCount - 1 ? (
+                      <button
+                        type="button"
+                        disabled={unlinkedLoading}
+                        onClick={() => setUnlinkedPageIndex(unlinkedPageCount - 1)}
+                        className={SECONDARY_BUTTON}
+                      >
+                        Mais antigos
+                      </button>
+                    ) : null}
+                  </div>
+                </nav>
+              ) : null}
             </Panel>
           ) : null}
         </>

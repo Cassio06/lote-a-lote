@@ -31,19 +31,40 @@ function getSessionStorage(): Storage | null {
   }
 }
 
+/**
+ * Persiste apenas os metadados opacos do comando em `sessionStorage` e retorna
+ * `true` somente quando a leitura de volta confirma que o marcador foi gravado.
+ * Retorna `false` quando o armazenamento estiver indisponível ou bloqueado.
+ */
 export function savePendingCommandMarker(
   userId: string,
   companyId: string,
   marker: PendingCommandMarker,
-): void {
+): boolean {
   const storage = getSessionStorage()
   if (!storage) {
-    return
+    return false
+  }
+  const normalizedKey = marker.idempotencyKey.trim()
+  if (!normalizedKey) {
+    return false
+  }
+  const opaquePayload: PendingCommandMarker = {
+    commandType: marker.commandType,
+    idempotencyKey: normalizedKey,
+    ...(marker.acquisitionId ? { acquisitionId: marker.acquisitionId } : {}),
+    startedAt: marker.startedAt,
   }
   try {
-    storage.setItem(getStorageKey(userId, companyId), JSON.stringify(marker))
+    storage.setItem(getStorageKey(userId, companyId), JSON.stringify(opaquePayload))
+    const verified = loadPendingCommandMarker(userId, companyId)
+    return (
+      verified !== null &&
+      verified.commandType === opaquePayload.commandType &&
+      verified.idempotencyKey === opaquePayload.idempotencyKey
+    )
   } catch {
-    // Falha silenciosa em navegadores restritivos; trava em memória continua protegendo.
+    return false
   }
 }
 

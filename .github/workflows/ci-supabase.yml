@@ -143,6 +143,7 @@ jobs:
                     'create_financial_obligation',
                     'record_financial_settlement',
                     'query_company_financial_overview',
+                    'query_unlinked_direct_costs',
                     'get_financial_obligation_detail'
                   )
                 )
@@ -200,6 +201,45 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
           LOCAL_SMTP_URL="$SMTP_UI_URL" \
           npm run test:integration
+
+      - name: Verificar App real + Supabase efêmero no Chromium headless (P1.1, P1.2 e viewport 320px)
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          STATUS_ENV="$(npx supabase status -o env)"
+          get_var() {
+            local line
+            line="$(printf '%s\n' "$STATUS_ENV" | grep -E "^$1=" | head -n 1 || true)"
+            if [ -z "$line" ]; then
+              printf ''
+              return 0
+            fi
+            printf '%s' "${line#*=}" | tr -d '"'
+          }
+
+          API_URL="$(get_var API_URL)"
+          DB_URL="$(get_var DB_URL)"
+          PUBLISHABLE_KEY="$(get_var PUBLISHABLE_KEY)"
+          ANON_KEY="$(get_var ANON_KEY)"
+          SERVICE_ROLE_KEY="$(get_var SERVICE_ROLE_KEY)"
+          SECRET_KEY="$(get_var SECRET_KEY)"
+
+          PUBLIC_KEY="${PUBLISHABLE_KEY:-$ANON_KEY}"
+          ADMIN_KEY="${SERVICE_ROLE_KEY:-$SECRET_KEY}"
+
+          for secret in "$DB_URL" "$PUBLIC_KEY" "$ADMIN_KEY" "$ANON_KEY" "$SERVICE_ROLE_KEY" "$SECRET_KEY"; do
+            if [ -n "$secret" ]; then
+              echo "::add-mask::${secret}"
+            fi
+          done
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-fin01-app-supabase-e2e.mjs
 
       - name: Encerrar containers efêmeros do Supabase
         if: always()

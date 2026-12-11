@@ -590,17 +590,34 @@ export function AcquisitionCreateWizard({
     }
   }
 
+  function hasFinancialPaymentSetup(setup: AcquisitionPaymentSetup | null | undefined): boolean {
+    if (!setup) {
+      return false
+    }
+    const supplierActive = setup.supplier !== null && setup.supplier !== undefined && setup.supplier.mode !== 'none'
+    const freightActive = setup.freight !== null && setup.freight !== undefined && setup.freight.mode !== 'none'
+    return supplierActive || freightActive
+  }
+
   async function submitPayload(payload: CreateAcquisitionInput) {
-    setSubmitting(true)
     setSubmitError(null)
     setReconciliationNotice(null)
 
-    savePendingCommandMarker(userId, companyId, {
+    const saved = savePendingCommandMarker(userId, companyId, {
       commandType: 'create_acquisition_with_items',
       idempotencyKey: payload.idempotencyKey,
       startedAt: new Date().toISOString(),
     })
+
+    if (!saved && hasFinancialPaymentSetup(payload.paymentSetup)) {
+      setSubmitError(
+        'Não foi possível salvar o marcador de segurança na sessão do navegador para recuperação após recarga. A compra com obrigação ou pagamento inicial não foi enviada ao servidor. Libere o armazenamento de sessão e tente confirmar novamente.',
+      )
+      return
+    }
+
     onPendingMarkerChanged?.()
+    setSubmitting(true)
 
     const result = await service.createAcquisition(payload)
     setSubmitting(false)

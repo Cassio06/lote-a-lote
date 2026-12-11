@@ -822,4 +822,144 @@ describe('FIN-01 · resultado incerto após recarga', () => {
       initialPaymentDate: '2026-12-11',
     })
   })
+
+  it('FIN-01 (P1.2) · pagina e busca 101 custos diretos elegíveis no servidor, liquida o 101º mais antigo e atualiza a lista sem página vazia', async () => {
+    const user = userEvent.setup()
+
+    // 101 custos sintéticos ordenados do mais recente (101) ao mais antigo (001)
+    const allCosts = Array.from({ length: 101 }, (_, idx) => {
+      const seq = 101 - idx
+      const padded = String(seq).padStart(3, '0')
+      return {
+        costEntryId: `ce-${padded}`,
+        itemId: `item-${padded}`,
+        itemSku: `GPU-${padded}`,
+        itemTitle: `Placa Sintética ${padded}`,
+        costOrigin: 'pre_sale_maintenance' as const,
+        amountCents: cents(5000),
+        businessDate: seq === 1 ? '2026-01-01' : '2026-12-10',
+        description: seq === 1 ? 'Reparo mais antigo 101' : `Manutenção #${padded}`,
+        recordedAt: '2026-12-10T10:00:00Z',
+      }
+    })
+    let remainingCosts = [...allCosts]
+
+    const queryUnlinkedDirectCosts = vi.fn<NonNullable<FinanceService['queryUnlinkedDirectCosts']>>(
+      async (_companyId, q) => {
+        const search = (q?.search ?? '').trim().toLowerCase()
+        const limit = q?.limit ?? 25
+        const offset = q?.offset ?? 0
+        const filtered = search
+          ? remainingCosts.filter(
+              (c) =>
+                c.itemSku.toLowerCase().includes(search) ||
+                c.itemTitle.toLowerCase().includes(search) ||
+                c.description.toLowerCase().includes(search),
+            )
+          : remainingCosts
+        const slice = filtered.slice(offset, offset + limit)
+        return {
+          ok: true as const,
+          data: {
+            companyId: 'comp-1',
+            totalUnlinkedCount: remainingCosts.length,
+            filteredTotalCount: filtered.length,
+            limit,
+            offset,
+            hasMore: offset + limit < filtered.length,
+            items: slice,
+          },
+        }
+      },
+    )
+
+    const service = {
+      ...createService(),
+      queryOverview: vi.fn<FinanceService['queryOverview']>(async () => ({
+        ok: true,
+        data: overview({
+          unlinkedDirectCostsTotal: remainingCosts.length,
+          unlinkedDirectCosts: remainingCosts.slice(0, 25),
+        }),
+      })),
+      queryUnlinkedDirectCosts,
+      createObligation: vi.fn<FinanceService['createObligation']>(async (input) => {
+        remainingCosts = remainingCosts.filter((c) => c.costEntryId !== input.originCostEntryId)
+        return {
+          ok: true,
+          data: {
+            replayed: false,
+            executionId: 'exec-101',
+            obligationId: 'ob-101',
+            obligationOrigin: input.obligationOrigin,
+            originAcquisitionId: null,
+            originItemId: 'item-001',
+            originCostEntryId: input.originCostEntryId ?? null,
+            description: input.description,
+            originalAmountCents: input.originalAmountCents,
+            paidAmountCents: input.initialPaymentCents ?? cents(0),
+            remainingAmountCents: cents(input.originalAmountCents - (input.initialPaymentCents ?? 0)),
+            status: 'paid',
+            settlementId: 'set-101',
+            cashEntryId: 'cash-101',
+            initialPaymentCents: input.initialPaymentCents ?? null,
+            initialPaymentDate: input.initialPaymentDate ?? null,
+            version: 1,
+            recordedAt: '2026-12-11T12:00:00Z',
+          },
+        }
+      }),
+    }
+
+    renderSection(service)
+
+    // Exibe contagem real (101) e apenas 25 por página (não baixa os 101 de uma vez)
+    expect(
+      await screen.findByRole('heading', {
+        name: /Custos de peças sem obrigação vinculada \(101\)/i,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Mostrando 1–25 de 101 custos diretos elegíveis · página 1 de 5/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Reparo mais antigo 101/i)).not.toBeInTheDocument()
+
+    // Navega para a página final (página 5) para alcançar diretamente o 101º custo (mais antigo)
+    await user.click(screen.getByRole('button', { name: 'Mais antigos' }))
+    expect(await screen.findByText(/Reparo mais antigo 101/i)).toBeInTheDocument()
+    expect(screen.getByText(/Mostrando 101–101 de 101 custos diretos elegíveis · página 5 de 5/i)).toBeInTheDocument()
+
+    // Vincula e liquida o 101º custo com revisão explícita
+    await user.click(screen.getByRole('button', { name: /Vincular ou pagar custo direto: GPU-001/i }))
+    await user.click(screen.getByRole('button', { name: 'Revisar vínculo de custo direto' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar vínculo de custo direto' }))
+
+    expect(service.createObligation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        obligationOrigin: 'direct_item_cost',
+        originCostEntryId: 'ce-001',
+        originalAmountCents: 5000,
+        initialPaymentCents: 5000,
+      }),
+    )
+
+    // Lista atualiza para 100 e recua automaticamente da página 5 (vazia) para a página 4 de 4
+    expect(
+      await screen.findByRole('heading', {
+        name: /Custos de peças sem obrigação vinculada \(100\)/i,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Mostrando 76–100 de 100 custos diretos elegíveis · página 4 de 4\./i),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Reparo mais antigo 101/i)).not.toBeInTheDocument()
+
+    // Busca no servidor encontra item específico em qualquer página
+    await user.type(screen.getByLabelText(/Buscar por SKU, peça ou descrição/i), 'GPU-002')
+    await user.click(screen.getByRole('button', { name: 'Buscar custos' }))
+    expect(await screen.findByText(/Manutenção #002/i)).toBeInTheDocument()
+    expect(queryUnlinkedDirectCosts).toHaveBeenCalledWith('comp-1', {
+      search: 'GPU-002',
+      limit: 25,
+      offset: 0,
+    })
+  })
 })

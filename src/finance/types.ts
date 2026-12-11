@@ -126,6 +126,22 @@ export interface UnlinkedDirectCostItem {
   readonly recordedAt: string
 }
 
+export interface UnlinkedDirectCostsQuery {
+  readonly search?: string
+  readonly limit?: number
+  readonly offset?: number
+}
+
+export interface UnlinkedDirectCostsPage {
+  readonly companyId: string
+  readonly totalUnlinkedCount: number
+  readonly filteredTotalCount: number
+  readonly limit: number
+  readonly offset: number
+  readonly hasMore: boolean
+  readonly items: readonly UnlinkedDirectCostItem[]
+}
+
 export interface CashSummaryTotals {
   readonly entryCount: number
   readonly totalInflowsCents: AggregateMoneyCents
@@ -178,6 +194,7 @@ export interface FinancialOverview {
   readonly obligationsFilteredTotal: number
   readonly obligations: readonly FinancialObligationSummary[]
   readonly cashEntries: readonly CashEntrySummary[]
+  readonly unlinkedDirectCostsTotal?: number
   readonly unlinkedDirectCosts: readonly UnlinkedDirectCostItem[]
 }
 
@@ -283,6 +300,10 @@ export interface FinanceService {
     companyId: string,
     query?: Partial<FinanceQuery> & { readonly acquisitionId?: string | null },
   ): Promise<FinanceResult<FinancialOverview>>
+  queryUnlinkedDirectCosts?(
+    companyId: string,
+    query?: UnlinkedDirectCostsQuery,
+  ): Promise<FinanceResult<UnlinkedDirectCostsPage>>
   getObligationDetail(
     companyId: string,
     obligationId: string,

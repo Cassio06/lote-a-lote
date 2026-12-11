@@ -969,4 +969,148 @@ describe('FIN-01 · Frete direto, obrigações, pagamentos parciais, caixa, prec
       expect(row.actor_user_id).toBe(ownerAUserId)
     }
   })
+
+  it('7. P1.2 · Paginação e busca de 101 custos diretos elegíveis no Supabase real, liquidação do 101º mais antigo e isolamento por empresa', async () => {
+    const finA = createSupabaseFinanceService(ownerAClient)
+    const finB = createSupabaseFinanceService(ownerBClient)
+    const finRevoked = createSupabaseFinanceService(revokedClient)
+    const finAnon = createSupabaseFinanceService(anonClient)
+
+    // Semeia 101 custos diretos positivos (EST-03) na Empresa A, com o mais antigo claramente identificável
+    const oldestDate = '2025-01-15'
+    const oldestDesc = `Custo Mais Antigo 101 ${runSuffix}`
+    const seededRes = await pgAdmin.query<{ id: string; description: string }>(
+      `
+        with inserted_events as (
+          insert into public.inventory_item_events (
+            company_id, item_id, acquisition_id, event_type, previous_status, new_status,
+            business_date, actor_user_id, actor_source, summary, details
+          )
+          select
+            $1::uuid,
+            $2::uuid,
+            $3::uuid,
+            'maintenance_completed',
+            'available',
+            'available',
+            case when gs = 1 then $4::date else ($5::date - ((102 - gs) || ' days')::interval)::date end,
+            $6::uuid,
+            'user',
+            case when gs = 1 then $7 else 'Manutenção sintética #' || lpad(gs::text, 3, '0') end,
+            jsonb_build_object('kind', 'maintenance_complete', 'seq', gs)
+          from generate_series(1, 101) as gs
+          returning id, business_date, summary
+        )
+        insert into public.item_cost_entries (
+          company_id, item_id, source_event_id, cost_origin, currency_code, amount_cents,
+          business_date, description, actor_user_id, actor_source
+        )
+        select
+          $1::uuid,
+          $2::uuid,
+          e.id,
+          'pre_sale_maintenance',
+          'BRL',
+          1500,
+          e.business_date,
+          e.summary,
+          $6::uuid,
+          'user'
+        from inserted_events e
+        returning id, description
+      `,
+      [companyAId, directCostItemId, acqWithFreightId, oldestDate, today, ownerAUserId, oldestDesc],
+    )
+    expect(seededRes.rows).toHaveLength(101)
+    const oldestCostEntryId = seededRes.rows.find((r) => r.description === oldestDesc)!.id
+
+    // Overview reporta contagem total real (>= 101) sem baixar os 101 custos
+    const ov = await finA.queryOverview(companyAId)
+    expect(ov.ok).toBe(true)
+    if (!ov.ok) throw new Error(ov.message)
+    expect(ov.data.unlinkedDirectCostsTotal).toBeGreaterThanOrEqual(101)
+    expect(ov.data.unlinkedDirectCosts.length).toBeLessThanOrEqual(25)
+
+    // Página 1 (limit=25, offset=0) não inclui o 101º mais antigo e indica hasMore=true
+    const page1 = await finA.queryUnlinkedDirectCosts!(companyAId, { limit: 25, offset: 0 })
+    expect(page1.ok).toBe(true)
+    if (!page1.ok) throw new Error(page1.message)
+    const initialTotal = page1.data.totalUnlinkedCount
+    expect(initialTotal).toBeGreaterThanOrEqual(101)
+    expect(page1.data.items).toHaveLength(25)
+    expect(page1.data.hasMore).toBe(true)
+    expect(page1.data.items.some((i) => i.costEntryId === oldestCostEntryId)).toBe(false)
+
+    // Página final alcança diretamente o 101º mais antigo sem liquidar os 100 mais recentes
+    const lastOffset = Math.floor((initialTotal - 1) / 25) * 25
+    const lastPage = await finA.queryUnlinkedDirectCosts!(companyAId, {
+      limit: 25,
+      offset: lastOffset,
+    })
+    expect(lastPage.ok).toBe(true)
+    if (!lastPage.ok) throw new Error(lastPage.message)
+    expect(lastPage.data.hasMore).toBe(false)
+    expect(lastPage.data.items.some((i) => i.costEntryId === oldestCostEntryId)).toBe(true)
+
+    // Busca no servidor também localiza diretamente o custo mais antigo
+    const searchRes = await finA.queryUnlinkedDirectCosts!(companyAId, {
+      search: oldestDesc,
+      limit: 25,
+      offset: 0,
+    })
+    expect(searchRes.ok).toBe(true)
+    if (!searchRes.ok) throw new Error(searchRes.message)
+    expect(searchRes.data.filteredTotalCount).toBe(1)
+    expect(searchRes.data.items[0]?.costEntryId).toBe(oldestCostEntryId)
+
+    // Vincula e liquida diretamente o 101º custo mais antigo
+    const settledOldest = await finA.createObligation({
+      companyId: companyAId,
+      idempotencyKey: `fin01-p12-oldest-settle-${runSuffix}`,
+      obligationOrigin: 'direct_item_cost',
+      description: oldestDesc,
+      competenceDate: oldestDate,
+      originalAmountCents: parseMoneyCents(1500),
+      originCostEntryId: oldestCostEntryId,
+      initialPaymentCents: parseMoneyCents(1500),
+      initialPaymentDate: today,
+      paymentMethod: 'pix',
+    })
+    expect(settledOldest.ok).toBe(true)
+    if (!settledOldest.ok) throw new Error(settledOldest.message)
+    expect(settledOldest.data.status).toBe('paid')
+    expect(settledOldest.data.cashEntryId).not.toBeNull()
+
+    // Unicidade preservada: segunda tentativa para o mesmo custo antigo é bloqueada (23505 -> duplicate_link)
+    const dupOldest = await finA.createObligation({
+      companyId: companyAId,
+      idempotencyKey: `fin01-p12-oldest-dup-${runSuffix}`,
+      obligationOrigin: 'direct_item_cost',
+      description: oldestDesc,
+      competenceDate: oldestDate,
+      originalAmountCents: parseMoneyCents(1500),
+      originCostEntryId: oldestCostEntryId,
+    })
+    expect(dupOldest.ok).toBe(false)
+    if (!dupOldest.ok) expect(dupOldest.code).toBe('duplicate_link')
+
+    // Lista atualiza: contagem cai em 1 e o custo liquidado não aparece mais na busca de elegíveis
+    const afterSearch = await finA.queryUnlinkedDirectCosts!(companyAId, {
+      search: oldestDesc,
+      limit: 25,
+      offset: 0,
+    })
+    expect(afterSearch.ok).toBe(true)
+    if (!afterSearch.ok) throw new Error(afterSearch.message)
+    expect(afterSearch.data.totalUnlinkedCount).toBe(initialTotal - 1)
+    expect(afterSearch.data.filteredTotalCount).toBe(0)
+    expect(afterSearch.data.items).toHaveLength(0)
+
+    // Segurança por empresa: Empresa B, vínculo revogado e visitante anônimo são bloqueados
+    for (const svc of [finB, finRevoked, finAnon]) {
+      const blocked = await svc.queryUnlinkedDirectCosts!(companyAId, { limit: 25, offset: 0 })
+      expect(blocked.ok).toBe(false)
+      if (!blocked.ok) expect(blocked.code).toBe('forbidden')
+    }
+  })
 })
