@@ -96,10 +96,10 @@ describe('NEG-01 · Upgrade aditivo desde FIN-01 preservando caixa, obrigações
           `
             select response_payload
             from public.create_acquisition_with_items(
-              $1::uuid, 'upg-neg01-acq', 'single_item', 'Compra Pré-NEG-01', $2::date,
-              100000, 'manual', null,
+              $1::uuid, 'upg-neg01-acq'::text, 'single_item'::text, 'Compra Pré-NEG-01'::text, $2::date,
+              100000::bigint, 'manual'::text, null::text,
               '[{"category":"GPU","title":"RTX Pré-NEG-01","condition":"used","allocated_cost_cents":100000}]'::jsonb,
-              null, 'not_declared',
+              null::bigint, 'not_declared'::text,
               jsonb_build_object(
                 'supplier', jsonb_build_object(
                   'mode', 'paid_now',
@@ -145,14 +145,14 @@ describe('NEG-01 · Upgrade aditivo desde FIN-01 preservando caixa, obrigações
             select response_payload
             from public.create_reservation(
               $1::uuid,
-              'upg-neg01-res-1',
+              'upg-neg01-res-1'::text,
               jsonb_build_array(jsonb_build_object('item_id', $2::uuid, 'expected_version', $3::int)),
-              150000,
+              150000::bigint,
               $4::date,
-              'Cliente Upgrade',
-              null,
-              null,
-              null,
+              'Cliente Upgrade'::text,
+              null::text,
+              null::text,
+              null::jsonb,
               jsonb_build_object('amount_cents', 40000, 'effective_date', $4, 'payment_method', 'pix')
             )
           `,

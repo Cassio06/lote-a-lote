@@ -1334,12 +1334,12 @@ begin
   );
 
   perform internal.complete_idempotent_command(
-    p_company_id,
     v_begin.execution_id,
+    p_company_id,
     'create_reservation',
     v_idempotency_key,
-    v_begin.request_hash,
     v_request_payload,
+    v_begin.request_hash,
     v_response,
     v_actor_user_id,
     'user'
@@ -1682,12 +1682,12 @@ begin
   );
 
   perform internal.complete_idempotent_command(
-    p_company_id,
     v_begin.execution_id,
+    p_company_id,
     'record_reservation_payment',
     v_idempotency_key,
-    v_begin.request_hash,
     v_request_payload,
+    v_begin.request_hash,
     v_response,
     v_actor_user_id,
     'user'
@@ -2029,12 +2029,12 @@ begin
   );
 
   perform internal.complete_idempotent_command(
-    p_company_id,
     v_begin.execution_id,
+    p_company_id,
     'record_reservation_refund',
     v_idempotency_key,
-    v_begin.request_hash,
     v_request_payload,
+    v_begin.request_hash,
     v_response,
     v_actor_user_id,
     'user'
@@ -2368,12 +2368,12 @@ begin
   );
 
   perform internal.complete_idempotent_command(
-    p_company_id,
     v_begin.execution_id,
+    p_company_id,
     'close_reservation',
     v_idempotency_key,
-    v_begin.request_hash,
     v_request_payload,
+    v_begin.request_hash,
     v_response,
     v_actor_user_id,
     'user'
