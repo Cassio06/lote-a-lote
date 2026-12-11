@@ -759,7 +759,7 @@ hardware-manager/
 
 ### 12.2 Checkpoints e convenções de commits (save points)
 
-O Git deve ser utilizado continuamente como histórico e recuperação do projeto, não apenas ao final de uma fase. Codex é responsável por orquestrar essa cadência; Antigravity escreve o código e pode fazer commits de seus incrementos; se a implementação existir sem commit, Codex pode registrar um checkpoint do diff existente, sem modificar código e sem atribuir a si autoria da implementação. Não duplicar commits, não misturar mudanças de outras tarefas ou ignorar alterações locais do proprietário.
+Use o Git continuamente para preservar o histórico e viabilizar recuperação. Codex supervisiona a cadência. Antigravity e Claude registram seus incrementos com autoria real. Antigravity integra os checkpoints. Quando necessário, Codex pode registrar o diff existente, preservando código e autoria. Separe mudanças por tarefa e preserve as alterações locais do proprietário.
 
 - Criar commits ao terminar unidade coerente e verificável: fundação, estrutura de dados, funcionalidade, melhoria de interface, teste, correção, documentação, migration ou incremento intermediário significativo. Antes de mudança de risco, preservar o estado estável anterior.
 - Não gerar commits vazios, arbitrários por cronômetro ou um commit gigantesco com dezenas de funcionalidades. Se houver trabalho incompleto que necessita de save point, usar branch de trabalho/checkpoint explicitamente identificada; indicar pendências/testes falhos, não marcar como estável nem integrar à main.
@@ -781,14 +781,14 @@ Pendências: [registrar somente se existirem].
 ```
 
 - Outros exemplos de títulos: docs(projeto): define arquitetura e regras; feat(dashboard): exibe lucro mensal e melhor mês; fix(trocas): impede duplicação de saldo no reenvio; test(financeiro): cobre sinal parcial e conversão de reserva.
-- Branches: main estável; feat/<tarefa>, fix/<tarefa>, docs/<tarefa> e, se necessário, checkpoint/<tarefa>. Antes de revisão, identificar commit base e commit alvo. PR deve conter objetivo, mudanças, critérios de aceitação, testes, screenshots quando UI, riscos, e vínculo com tarefa. Codex revisa e registra parecer; Antigravity corrige.
+- Mantenha a main estável. Use feat/<tarefa>, fix/<tarefa>, docs/<tarefa> e, se necessário, checkpoint/<tarefa>. Em paralelo, separe branches por responsabilidade. Antes da revisão, identifique o commit base e o alvo. PR inclui objetivo, mudanças, critérios, testes, capturas pertinentes, riscos e vínculo com a tarefa. Codex registra o parecer e atribui correções ao lead responsável.
 - Após aceite técnico e integração conforme autorização, atualizar changelog/backlog, registrar marco e usar tags de versão (ex.: v0.1.0) somente para entregas verificadas; padrão semântico de versões conforme necessidade. Nunca mascarar falha, reescrever histórico compartilhado, forçar push ou misturar credenciais/dados reais em commits.
 - Orientar recuperação por commits/tags anteriores e reversões controladas; não executar reset destrutivo. Manter histórico existente e mudanças não relacionadas intactos.
 - Se as duas IAs não compartilharem a mesma sessão/disco, ambas devem trabalhar sobre a mesma branch/base via repositório, e o usuário faz a ponte das instruções/revisões. Não alegar integração automática inexistente.
 
 ### 12.3 Documentação e acompanhamento
 
-Convenções: branches pequenas, commits descritivos e PR com checklist; ambos leem uma base idêntica e identificada por commit. O Codex deve atualizar o backlog, a revisão e o changelog nos marcos significativos, sem alterar requisitos silenciosamente.
+Use branches de escopo definido, commits descritivos e PR com checklist. Registre a base comum e o SHA do contrato. Atualize backlog, pareceres e changelog nos marcos significativos.
 
 ### Artefatos de acompanhamento (inicializar os pertinentes no primeiro commit; evoluir conforme aceite do plano)
 

@@ -20,7 +20,7 @@ Atualizado em 11/12/2026. Etapa atual: encerrar FIN-01 e preservar a preparaçã
 | BI-01 a BI-04 | Dados, contratos de métrica, consultas e exportação. | Dashboard, gráficos, rankings, filtros, relatórios e acessibilidade. | Validar fórmulas, recortes, amostras e reconciliação entre telas, fontes e exportação. |
 | ALT, GAR, EST-04 e MVP | Alertas, sincronização, sessão, backup e módulos opcionais conforme decisões do backlog. | Visibilidade de pendências, UX entre dispositivos e acabamento. | Revisar escopo e resultados. Cássio valida Galaxy S25 Ultra, PC e notebook e aprova o aceite final. |
 
-Os 30% Codex, 40% Antigravity e 30% Claude orientam responsabilidades. A ordem acompanha dependências e cota. Nesta rodada, a análise do frontend e a consolidação do backend podem correr em paralelo. O frontend funcional da FIN-01 parte de um checkpoint que contém a interface parcial e o contrato. Uma segunda frente de revisão do Codex não é necessária.
+Os 30% Codex, 40% Antigravity e 30% Claude orientam responsabilidades. A ordem acompanha dependências e cota. Nesta rodada, a análise do frontend e a consolidação do backend foram iniciadas em paralelo e em checkouts separados. O frontend funcional da FIN-01 parte de um checkpoint que contém a interface parcial e o contrato. Codex acompanha e revisa somente a FIN-01 neste marco.
 
 ## Decisões e retomada
 

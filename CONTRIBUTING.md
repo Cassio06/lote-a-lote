@@ -13,7 +13,7 @@ Cássio aprova decisões de negócio e mudanças arquiteturais relevantes. O Cod
 ## Checkpoints
 
 - Use `feat/<tarefa>`, `fix/<tarefa>` ou `docs/<tarefa>`. Use `checkpoint/<tarefa>` para trabalho incompleto que precise de um ponto de recuperação, com pendências explícitas.
-- Registre um commit por incremento coerente e revisável, antes de mudanças arriscadas quando houver um estado a preservar. Mantenha autores reais e reaproveite commits já feitos pelo Antigravity.
+- Registre um commit por incremento coerente e revisável, antes de mudanças arriscadas quando houver um estado a preservar. Mantenha autores reais e integre os commits existentes dos dois leads.
 - Escreva o título em português com prefixo como `feat`, `fix`, `docs`, `refactor`, `test` ou `chore`. Em mudança funcional ou checkpoint, detalhe o que mudou, o motivo, a tarefa, os testes reais e seus resultados. Inclua limitações, alterações de schema, arquitetura ou interface quando pertinentes.
 - Antes de registrar ou publicar, confira branch, status, diff, autoria, escopo e arquivos rastreados. Preserve mudanças do proprietário. Dê atenção especial a segredos e dados reais em changesets, fixtures, evidências e logs.
 - Registre branch, SHA, parecer e estado da publicação. Verifique a referência remota após o push. Se falhar, reporte o motivo e se o commit ficou local.
