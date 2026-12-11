@@ -1,8 +1,11 @@
 import { StrictMode } from 'react'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { strToU8, zipSync } from 'fflate'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
+import type { ParseBrowserMigrationBatch } from './components/migration/MigrationSection'
+import type { BatchParseResult, ParseLocalMigrationBatchOptions } from './migration'
 import {
   clearAllPendingCommandMarkers,
   savePendingCommandMarker,
@@ -1585,13 +1588,15 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
       />,
     )
 
-    // Navegação inferior tem os 6 destinos operacionais e lateral tem 8 (incluindo Trocas e Aparência)
+    // Navegação inferior tem os 6 destinos operacionais e lateral tem 9 (incluindo Trocas, Importação e Aparência)
     const bottomNav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
     expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
     expect(within(bottomNav).getByRole('button', { name: 'Vendas' })).toBeInTheDocument()
+    expect(within(bottomNav).queryByRole('button', { name: 'Importação' })).not.toBeInTheDocument()
     const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
-    expect(within(mainNav).getAllByRole('button')).toHaveLength(8)
+    expect(within(mainNav).getAllByRole('button')).toHaveLength(9)
     expect(within(mainNav).getByRole('button', { name: 'Trocas' })).toBeInTheDocument()
+    expect(within(mainNav).getByRole('button', { name: 'Importação' })).toBeInTheDocument()
 
     // 1. Estoque -> detalhe da unidade disponível -> Vender unidade -> consulta pontual por ID
     await user.click(screen.getByRole('button', { name: 'Consultar estoque' }))
@@ -1992,5 +1997,428 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     // E a partir da venda restaurada, "Voltar às vendas" retorna à lista normalmente
     await user.click(screen.getByRole('button', { name: 'Voltar às vendas' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Vendas e recebíveis' })).toBeInTheDocument()
+  })
+
+  it('MIG-01 · integra prévia local no App (atalho Início + barra 6 itens), processa XLSX/CSV sintéticos com arquivo rejeitado (CA-24/25/26/30/34) e não chama serviços operacionais', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+
+    const fakeAuth = createFakeAuthService({
+      initialUser: { id: 'u-mig-1', email: 'mig01@exemplo.invalid' },
+      companyAccess: {
+        status: 'authorized',
+        company: {
+          companyId: 'comp-mig-1',
+          companyName: 'Loja Migração Sintética',
+          timezone: 'America/Sao_Paulo',
+          role: 'owner',
+        },
+      },
+    })
+
+    const acquisitionsSpy: AcquisitionsService = {
+      listAcquisitions: vi.fn(),
+      getAcquisitionDetail: vi.fn(),
+      createAcquisition: vi.fn(),
+      completeInitialCostAllocation: vi.fn(),
+    }
+    const inventorySpy: InventoryService = {
+      queryInventory: vi.fn(),
+      listOriginOptions: vi.fn(),
+      getItemDetail: vi.fn(),
+      changeListedPrice: vi.fn(),
+      checkPriceChange: vi.fn(),
+      abandonPriceChange: vi.fn(),
+    }
+    const financeSpy: FinanceService = {
+      queryOverview: vi.fn(),
+      getObligationDetail: vi.fn(),
+      createObligation: vi.fn(),
+      recordSettlement: vi.fn(),
+      checkCommandResult: vi.fn(),
+      abandonCommand: vi.fn(),
+    }
+    const reservationsSpy: ReservationsService = {
+      listReservations: vi.fn(),
+      getReservationDetail: vi.fn(),
+      queryEligibleItems: vi.fn(),
+      getEligibleItemsByIds: vi.fn(),
+      createReservation: vi.fn(),
+      recordPayment: vi.fn(),
+      recordRefund: vi.fn(),
+      closeReservation: vi.fn(),
+      checkCommandResult: vi.fn(),
+      abandonCommand: vi.fn(),
+    }
+    const salesSpy = createMockSalesService()
+    const exchangesSpy = createMockExchangesService()
+
+    const escapeXml = (v: string) =>
+      v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+    const buildSheetXml = (
+      rows: readonly {
+        rowNumber: number
+        cells: readonly { ref: string; value?: string | number; formula?: string; cached?: number; styleIndex?: number }[]
+      }[],
+    ) => {
+      const rowsXml = rows
+        .map((row) => {
+          const cellsXml = row.cells
+            .map((cell) => {
+              const s = cell.styleIndex !== undefined ? ` s="${cell.styleIndex}"` : ''
+              if (cell.formula !== undefined) {
+                const v = cell.cached !== undefined ? `<v>${cell.cached}</v>` : ''
+                return `<c r="${cell.ref}"${s}><f>${escapeXml(cell.formula)}</f>${v}</c>`
+              }
+              if (typeof cell.value === 'number') {
+                return `<c r="${cell.ref}"${s}><v>${cell.value}</v></c>`
+              }
+              return `<c r="${cell.ref}"${s} t="inlineStr"><is><t>${escapeXml(String(cell.value ?? ''))}</t></is></c>`
+            })
+            .join('')
+          return `<row r="${row.rowNumber}">${cellsXml}</row>`
+        })
+        .join('')
+      return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rowsXml}</sheetData></worksheet>`
+    }
+
+    const xlsxBytes = zipSync({
+      '[Content_Types].xml': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>',
+      ),
+      '_rels/.rels': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+      ),
+      'xl/workbook.xml': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><workbookPr date1904="0"/><sheets><sheet name="Agosto 2026" sheetId="1" r:id="rId1"/><sheet name="Setembro 2026" sheetId="2" r:id="rId2"/></sheets></workbook>',
+      ),
+      'xl/_rels/workbook.xml.rels': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>',
+      ),
+      'xl/styles.xml': strToU8(
+        '<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="9"/><xf numFmtId="5"/><xf numFmtId="14"/></cellXfs></styleSheet>',
+      ),
+      'xl/printerSettings/printerSettings1.bin': new Uint8Array([0x01, 0x02, 0x03]),
+      'xl/worksheets/sheet1.xml': strToU8(
+        buildSheetXml([
+          { rowNumber: 1, cells: [{ ref: 'A1', value: 'RELATÓRIO MENSAL SINTÉTICO - AGOSTO 2026' }] },
+          {
+            rowNumber: 2,
+            cells: [
+              { ref: 'A2', value: 'Produto Vendido' },
+              { ref: 'B2', value: 'Custo Unitário' },
+              { ref: 'C2', value: 'Quantidade' },
+              { ref: 'D2', value: 'Custo Total' },
+              { ref: 'E2', value: 'Preço de Venda Unitário' },
+              { ref: 'F2', value: 'Total Venda' },
+            ],
+          },
+          {
+            rowNumber: 3,
+            cells: [
+              { ref: 'A3', value: 'RTX 4060 Sintética' },
+              { ref: 'B3', value: 1500 },
+              { ref: 'C3', value: 2 },
+              { ref: 'D3', value: 3000 },
+              { ref: 'E3', value: 1900 },
+              { ref: 'F3', value: 3800 },
+            ],
+          },
+          {
+            rowNumber: 4,
+            cells: [
+              { ref: 'A4', value: 'Total Cooler 240mm' },
+              { ref: 'B4', value: 250 },
+              { ref: 'C4', value: 1 },
+              { ref: 'D4', value: 250 },
+              { ref: 'E4', value: 380 },
+              { ref: 'F4', value: 380 },
+            ],
+          },
+          {
+            rowNumber: 5,
+            cells: [
+              { ref: 'A5', value: 'SSD Custo Zero' },
+              { ref: 'B5', value: 0 },
+              { ref: 'C5', value: 1 },
+              { ref: 'D5', value: 0 },
+              { ref: 'E5', value: 320 },
+              { ref: 'F5', value: 320 },
+            ],
+          },
+          {
+            rowNumber: 6,
+            cells: [
+              { ref: 'A6', value: 'Fonte Qtd Vazia' },
+              { ref: 'B6', value: 300 },
+              { ref: 'E6', value: 450 },
+            ],
+          },
+          {
+            rowNumber: 7,
+            cells: [
+              { ref: 'A7', value: '9800' },
+              { ref: 'B7', value: 1200 },
+              { ref: 'C7', value: 1 },
+              { ref: 'D7', value: 1200 },
+              { ref: 'E7', value: 1500 },
+              { ref: 'F7', value: 1500 },
+            ],
+          },
+          {
+            rowNumber: 18,
+            cells: [
+              { ref: 'A18', value: 'TOTAL' },
+              { ref: 'C18', formula: 'SUM(C3:C7)', cached: 5 },
+              { ref: 'D18', formula: 'SUM(D3:D7)', cached: 4450 },
+              { ref: 'F18', formula: 'SUM(F3:F7)', cached: 6000 },
+            ],
+          },
+          { rowNumber: 20, cells: [{ ref: 'A20', value: 'DESPESAS' }] },
+          {
+            rowNumber: 21,
+            cells: [
+              { ref: 'A21', value: 'Taxa anúncio 10%' },
+              { ref: 'B21', value: 0.1, styleIndex: 1 },
+              { ref: 'F21', value: 600 },
+            ],
+          },
+          {
+            rowNumber: 22,
+            cells: [
+              { ref: 'A22', value: 'Relatório Final' },
+              { ref: 'F22', value: 5400 },
+            ],
+          },
+        ]),
+      ),
+      'xl/worksheets/sheet2.xml': strToU8(
+        buildSheetXml([
+          {
+            rowNumber: 1,
+            cells: [
+              { ref: 'A1', value: 'Produto Vendido' },
+              { ref: 'B1', value: 'Custo Unitário' },
+              { ref: 'C1', value: 'Quantidade' },
+              { ref: 'E1', value: 'Preço de Venda Unitário' },
+            ],
+          },
+          {
+            rowNumber: 2,
+            cells: [
+              { ref: 'A2', value: 'Placa B650 Sintética' },
+              { ref: 'B2', value: 850 },
+              { ref: 'C2', value: 1 },
+              { ref: 'E2', value: 1100 },
+            ],
+          },
+          {
+            rowNumber: 38,
+            cells: [
+              { ref: 'A38', value: 'TOTAL' },
+              { ref: 'C38', value: 1 },
+              { ref: 'D38', value: 850 },
+              { ref: 'F38', value: 1100 },
+            ],
+          },
+        ]),
+      ),
+    })
+
+    const csvText =
+      '\uFEFFProduto Vendido;Custo Unitário;Quantidade;Preço de Venda Unitário\r\n"Gabinete ""Airflow"", Preto";R$ 220,50;2;R$ 340,00\r\n'
+
+    const xlsxFile = new File([xlsxBytes.slice().buffer], 'vendas-sinteticas-2026-08.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    const csvFile = new File([csvText], 'lote-sintetico-2026-08.csv', { type: 'text/csv' })
+    const macroFile = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'planilha-macro.xlsm', {
+      type: 'application/vnd.ms-excel.sheet.macroEnabled.12',
+    })
+
+    render(
+      <App
+        authServiceOverride={fakeAuth.service}
+        acquisitionsServiceOverride={acquisitionsSpy}
+        inventoryServiceOverride={inventorySpy}
+        financeServiceOverride={financeSpy}
+        reservationsServiceOverride={reservationsSpy}
+        salesServiceOverride={salesSpy}
+        exchangesServiceOverride={exchangesSpy}
+        configurationIssueOverride={null}
+      />,
+    )
+
+    // Barra inferior mantém exatamente 6 destinos operacionais; Importação fica no Início e na barra lateral
+    const bottomNav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
+    expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
+    expect(within(bottomNav).queryByRole('button', { name: 'Importação' })).not.toBeInTheDocument()
+    const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
+    expect(within(mainNav).getByRole('button', { name: 'Importação' })).toBeInTheDocument()
+
+    // Abre pelo atalho do Início (mesmo caminho disponível em 320/390px)
+    await user.click(screen.getByRole('button', { name: 'Importar planilhas' }))
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Preparar planilhas para importação' }),
+    ).toBeInTheDocument()
+
+    const fileInput = document.getElementById('migration-file-input') as HTMLInputElement
+    expect(fileInput).not.toBeNull()
+    fireEvent.change(fileInput, { target: { files: [xlsxFile, macroFile, csvFile] } })
+
+    // Arquivo com macro é rejeitado isoladamente sem derrubar XLSX e CSV válidos (CA-34)
+    expect(await screen.findByText(/Arquivo recusado: planilha-macro\.xlsm/i)).toBeInTheDocument()
+    expect(screen.getByText('vendas-sinteticas-2026-08.xlsx')).toBeInTheDocument()
+    expect(screen.getByText('lote-sintetico-2026-08.csv')).toBeInTheDocument()
+
+    // Avança para mapeamento e gera prévia em memória
+    await user.click(screen.getByRole('button', { name: /Avançar para o mapeamento/i }))
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Conferir o mapeamento e a competência' }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Revisar a prévia em memória' }),
+    ).toBeInTheDocument()
+
+    // CA-24/25/26/30 na aba Agosto 2026: linhas prontas marcadas, pendentes desmarcadas, produto "Total Cooler 240mm" preservado
+    expect(screen.getByText('RTX 4060 Sintética')).toBeInTheDocument()
+    expect(screen.getByText('Total Cooler 240mm')).toBeInTheDocument()
+    expect(screen.getByText('SSD Custo Zero')).toBeInTheDocument()
+    expect(screen.getByText('Fonte Qtd Vazia')).toBeInTheDocument()
+    expect(screen.getByText('9800')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Efetivar|Confirmar importação/i })).not.toBeInTheDocument()
+
+    const rtxCheckbox = screen.getByRole('checkbox', { name: /Linha 3 · RTX 4060 Sintética/i })
+    const zeroCostCheckbox = screen.getByRole('checkbox', { name: /Linha 5 · SSD Custo Zero/i })
+    expect(rtxCheckbox).toBeChecked()
+    expect(zeroCostCheckbox).not.toBeChecked()
+
+    // Desmarca uma linha pronta e inclui uma pendente apenas em memória
+    await user.click(rtxCheckbox)
+    expect(rtxCheckbox).not.toBeChecked()
+    await user.click(zeroCostCheckbox)
+    expect(zeroCostCheckbox).toBeChecked()
+
+    // Controles TOTAL (CA-24 linha 18) e Relatório Final separados + Despesa em conferência única (CA-30)
+    expect(screen.getByText(/Linha 18 · TOTAL \(TOTAL\)/i)).toBeInTheDocument()
+    expect(screen.getByText(/Linha 22 · Relatório Final \(relatório final\)/i)).toBeInTheDocument()
+    expect(screen.getByText('Taxa anúncio 10%')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Despesas e custos variáveis \(1\) em linha única de conferência/i),
+    ).toBeInTheDocument()
+
+    // Nenhuma chamada aos serviços operacionais durante toda a preparação
+    expect(acquisitionsSpy.createAcquisition).not.toHaveBeenCalled()
+    expect(acquisitionsSpy.listAcquisitions).not.toHaveBeenCalled()
+    expect(inventorySpy.queryInventory).not.toHaveBeenCalled()
+    expect(financeSpy.queryOverview).not.toHaveBeenCalled()
+    expect(reservationsSpy.listReservations).not.toHaveBeenCalled()
+    expect(salesSpy.listSales).not.toHaveBeenCalled()
+    expect(exchangesSpy.listExchanges).not.toHaveBeenCalled()
+  })
+
+  it('MIG-01 · passa AbortSignal e sessionContext, cancela leitura e limpa preparação no logout e na troca de empresa', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+
+    const fakeAuth = createFakeAuthService({
+      initialUser: { id: 'u-mig-scope', email: 'escopo@exemplo.invalid' },
+      companyAccess: {
+        status: 'authorized',
+        company: {
+          companyId: 'comp-a',
+          companyName: 'Empresa Alfa',
+          timezone: 'America/Sao_Paulo',
+          role: 'owner',
+        },
+      },
+    })
+
+    const capturedSignals: AbortSignal[] = []
+    const capturedContexts: (ParseLocalMigrationBatchOptions['sessionContext'] | undefined)[] = []
+    const pendingResolver: { fn: ((result: BatchParseResult) => void) | null } = { fn: null }
+
+    const controlledParser: ParseBrowserMigrationBatch = vi.fn(async (_files, options) => {
+      if (options?.signal) {
+        capturedSignals.push(options.signal)
+      }
+      capturedContexts.push(options?.sessionContext)
+      return new Promise<BatchParseResult>((resolve) => {
+        pendingResolver.fn = resolve
+      })
+    })
+
+    render(
+      <App
+        authServiceOverride={fakeAuth.service}
+        acquisitionsServiceOverride={null}
+        inventoryServiceOverride={null}
+        financeServiceOverride={null}
+        reservationsServiceOverride={null}
+        salesServiceOverride={null}
+        exchangesServiceOverride={null}
+        parseBrowserMigrationBatchOverride={controlledParser}
+        configurationIssueOverride={null}
+      />,
+    )
+
+    const mainNav = await screen.findByRole('navigation', { name: 'Navegação principal' })
+    await user.click(within(mainNav).getByRole('button', { name: 'Importação' }))
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Preparar planilhas para importação' }),
+    ).toBeInTheDocument()
+
+    const fileInput = document.getElementById('migration-file-input') as HTMLInputElement
+    const sampleCsv = new File(['Produto;Qtd\nSSD;1\n'], 'lote-escopo.csv', { type: 'text/csv' })
+    fireEvent.change(fileInput, { target: { files: [sampleCsv] } })
+
+    expect(await screen.findByText(/Lendo 1 arquivo\(s\) no navegador/i)).toBeInTheDocument()
+    expect(capturedSignals).toHaveLength(1)
+    expect(capturedSignals[0]?.aborted).toBe(false)
+    expect(capturedContexts[0]).toEqual({
+      existingFileCount: 0,
+      existingTotalBytes: 0,
+      existingTotalCells: 0,
+      existingHashesByFileId: {},
+      existingFileNamesByFileId: {},
+      nextOccurrenceByHash: {},
+    })
+
+    // Logout durante leitura em curso aborta o AbortSignal e desmonta a preparação
+    const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
+    await user.click(signOutButtons[0]!)
+    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i })).toBeInTheDocument()
+    expect(capturedSignals[0]?.aborted).toBe(true)
+
+    // Resposta tardia da leitura abortada não vaza para a nova sessão (outra empresa)
+    pendingResolver.fn?.({
+      outcomes: [],
+      batchErrors: [],
+      duplicateContentGroups: [],
+      usage: { filesCount: 0, totalBytes: 0, totalCells: 0 },
+    })
+
+    fakeAuth.setCompanyAccess({
+      status: 'authorized',
+      company: {
+        companyId: 'comp-b',
+        companyName: 'Empresa Beta',
+        timezone: 'America/Sao_Paulo',
+        role: 'owner',
+      },
+    })
+
+    await user.type(screen.getByLabelText('E-mail'), 'escopo@exemplo.invalid')
+    await user.type(screen.getByLabelText('Senha'), 'SenhaSegura123!')
+    await user.click(screen.getByRole('button', { name: 'Entrar' }))
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Empresa Beta' })).toBeInTheDocument()
+    const mainNavBeta = screen.getByRole('navigation', { name: 'Navegação principal' })
+    await user.click(within(mainNavBeta).getByRole('button', { name: 'Importação' }))
+    await waitFor(() => {
+      expect(screen.getByText(/Nenhum arquivo na sessão ainda/i)).toBeInTheDocument()
+    })
   })
 })

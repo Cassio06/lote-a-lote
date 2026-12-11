@@ -28,6 +28,7 @@ import {
   ShoppingBagIcon,
   SlidersIcon,
   SwapIcon,
+  UploadIcon,
   WalletIcon,
 } from './components/Icons'
 import { ThemeSelector } from './components/ThemeSelector'
@@ -37,6 +38,10 @@ import { resetAllPendingExchangeControllers } from './components/exchanges/pendi
 import { FinanceSection } from './components/finance/FinanceSection'
 import { resetAllPendingFinanceControllers } from './components/finance/pendingFinanceController'
 import { InventorySection } from './components/inventory/InventorySection'
+import {
+  MigrationSection,
+  type ParseBrowserMigrationBatch,
+} from './components/migration/MigrationSection'
 import { ReservationsSection } from './components/reservations/ReservationsSection'
 import { resetAllPendingReservationControllers } from './components/reservations/pendingReservationController'
 import { SalesSection } from './components/sales/SalesSection'
@@ -82,6 +87,7 @@ import {
 import { createSupabaseExchangesService } from './exchanges/supabaseExchangesService'
 import type { ExchangesService } from './exchanges/types'
 import { createAppSupabaseClient } from './lib/supabaseClient'
+import { parseBrowserMigrationBatch } from './migration'
 import { formatPreferenceLabel, formatResolvedThemeLabel } from './theme/theme'
 import { useTheme } from './theme/useTheme'
 
@@ -93,6 +99,7 @@ export interface AppProps {
   readonly reservationsServiceOverride?: ReservationsService | null
   readonly salesServiceOverride?: SalesService | null
   readonly exchangesServiceOverride?: ExchangesService | null
+  readonly parseBrowserMigrationBatchOverride?: ParseBrowserMigrationBatch | null
   readonly configurationIssueOverride?: string | null
 }
 
@@ -118,6 +125,9 @@ function renderNavIcon(id: NavSectionId) {
   }
   if (id === 'financeiro') {
     return <WalletIcon className={iconClass} />
+  }
+  if (id === 'importacao') {
+    return <UploadIcon className={iconClass} />
   }
   return <SlidersIcon className={iconClass} />
 }
@@ -206,6 +216,7 @@ export function App({
   reservationsServiceOverride,
   salesServiceOverride,
   exchangesServiceOverride,
+  parseBrowserMigrationBatchOverride,
   configurationIssueOverride,
 }: AppProps = {}) {
   const config = useMemo(() => getAppConfig(), [])
@@ -316,6 +327,7 @@ export function App({
   const auth = useAuth(authService, configurationIssue)
   const authSignOut = auth.signOut
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio')
+  const [migrationSessionNonce, setMigrationSessionNonce] = useState(0)
   const [acquisitionsViewKey, setAcquisitionsViewKey] = useState(0)
   const [acquisitionsInitialView, setAcquisitionsInitialView] = useState<'list' | 'create'>('list')
   const [recoveredDetail, setRecoveredDetail] = useState<{
@@ -1434,6 +1446,8 @@ export function App({
     setSelectedInventoryItemBanner(null)
     setInventoryReconcileFeedback(null)
     setInventoryAutoReconciling(false)
+    setMigrationSessionNonce((prev) => prev + 1)
+    setActiveSection('inicio')
     await authSignOut()
   }, [authSignOut])
 
@@ -1669,6 +1683,14 @@ export function App({
                         </button>
                         <button
                           type="button"
+                          onClick={() => handleSelectNavSection('importacao')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <UploadIcon className="h-4 w-4 shrink-0" />
+                          <span>Importar planilhas</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setActiveSection('aparencia')}
                           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
@@ -1697,7 +1719,7 @@ export function App({
                     id="titulo-operacao-disponivel"
                     className="text-base font-semibold text-[var(--hm-text)]"
                   >
-                    Operações disponíveis nesta etapa (EST-01 a EST-03, FIN-01 e NEG-01 a NEG-03)
+                    Operações disponíveis nesta etapa (EST-01 a EST-03, FIN-01, NEG-01 a NEG-03 e MIG-01)
                   </h2>
                   <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--hm-text-secondary)]">
                     Os módulos de <strong>Aquisições</strong>, <strong>Estoque</strong>,{' '}
@@ -1707,8 +1729,10 @@ export function App({
                     auditável de preço anunciado, inspeções e custos diretos pré-venda, reservas com
                     sinal e conversão integral em venda, vendas diretas e em kit com recebíveis,
                     retenção na fonte e liquidação de encargos, e trocas rastreáveis 1:1 ou
-                    multi-unidade com volta, custo carregado líquido e linhagem multi-salto.
-                    Estornos (NEG-04) e módulos complementares chegam nas próximas etapas.
+                    multi-unidade com volta, custo carregado líquido e linhagem multi-salto. O
+                    módulo de <strong>Importação</strong> (MIG-01) oferece prévia local em memória
+                    de planilhas XLSX e CSV sem gravação operacional. Estornos (NEG-04), efetivação
+                    de importação (MIG-02/03) e módulos complementares chegam nas próximas etapas.
                   </p>
                 </section>
               </div>
@@ -1894,6 +1918,17 @@ export function App({
                 onOpenSale={handleOpenSaleFromFinance}
                 onOpenExchange={handleOpenExchangeFromFinance}
                 onSessionExpired={handleSessionExpired}
+              />
+            ) : activeSection === 'importacao' ? (
+              <MigrationSection
+                key={`${user.id}:${company.companyId}:${migrationSessionNonce}`}
+                userId={user.id}
+                companyId={company.companyId}
+                parseBrowserMigrationBatch={
+                  parseBrowserMigrationBatchOverride === undefined
+                    ? parseBrowserMigrationBatch
+                    : (parseBrowserMigrationBatchOverride ?? undefined)
+                }
               />
             ) : (
               <div className="mx-auto flex max-w-3xl flex-col gap-5">
