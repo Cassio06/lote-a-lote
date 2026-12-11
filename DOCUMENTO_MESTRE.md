@@ -899,7 +899,7 @@ Possíveis incrementos: simulador de proposta de compra com margem-alvo, histór
 | D-02 | Plataforma inicial — formato aprovado | Acesso online pelo navegador, com o mesmo login e dados sincronizados no Galaxy S25 Ultra, no PC atual e no notebook |
 | D-03 | Stack | React + TypeScript + Vite + Tailwind + Supabase/Postgres, após revisão de viabilidade |
 | D-04 | Custos de lote — aprovado | Alocação manual ou proporcional com ajuste exato em centavos. O cadastro aceita alocação pendente e o lucro da peça fica indisponível até a atribuição do custo. |
-| D-05 | Despesas diretas | Incorporar manutenção direta ao custo da unidade e separar despesas de venda/gerais |
+| D-05 | Despesas diretas — parcialmente aprovado | Gastos diretos com testes e reparos pré-venda entram uma única vez no custo da unidade. Fretes, gastos compartilhados e a classificação das despesas de venda, gerais e pós-venda permanecem pendentes |
 | D-06 | Reconhecimento de venda — parcialmente aprovado | Lucro no mês da venda, com datas dos pagamentos separadas. Validar entrega/saída confirmada como marco de conclusão |
 | D-07 | Trocas — parcialmente aprovada | Várias unidades em uma mesma negociação. Lucro no mês da revenda na troca de uma unidade por outra, com a recuperação de capital exibida separadamente. Aprovar rateio e atribuição de origem nas trocas múltiplas |
 | D-08 | Alertas | 16/31/46 dias, limites por categoria, aviso interno MVP e push em etapa posterior |
