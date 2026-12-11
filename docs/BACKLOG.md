@@ -28,7 +28,7 @@ O [estado atual](ESTADO_ATUAL.md) atribui as pendências aos leads e registra a 
 
 | ID · prioridade | Entrega | Depende de | Aceite e verificação independente |
 |---|---|---|---|
-| MIG-01 · P0 | Suporte a seleção múltipla XLSX/CSV, layouts, mapeamento e preparação segura | FND-03, UX-01 | CA-24/25/26/30/34. Variar cabeçalho e posição do total, valores pt-BR, campos vazios, zero, fórmulas/cache, nome numérico e despesas. Antes do aceite, domínio efetivo sem alterações. |
+| MIG-01 · P0 | Suporte a seleção múltipla XLSX/CSV, layouts, mapeamento e preparação segura | FND-03, UX-01 | Aprovada tecnicamente em `4fe471c`, CI `48892918655`. CA-24/25/26/30/34 no escopo da prévia local, com conferência de origem, seleção, totais, valores ausentes e isolamento de arquivos inválidos. [Parecer](REVISOES.md#aceite-técnico-da-mig-01). |
 | MIG-02 · P0 | Prévia editável, conflito, efetivação idempotente, proveniência, erros e reversão segura | MIG-01, D-11/D-18 | CA-25 a 30 e CA-33. Reenviar arquivo idêntico, testar similaridade em versões modificadas, validar registro histórico mensal com seleção e precisão, falha/retentativa e fonte consultável. |
 | MIG-03 · P0 | Data de corte, conciliação de sobreposição e abertura de caixa, estoque e obrigações | MIG-02, FIN-01, NEG-04 | CA-29/31/43. Conferir unidades existentes, deduplicação e saldos. Desconhecidos permanecem sinalizados. |
 | MIG-04 · P0 opcional ao usar | Fotografias patrimoniais privadas | MIG-02, D-17/D-23 | CA-32. Períodos reais selecionáveis, vazios excluídos, projeções identificadas, composição reconciliada e bens pessoais fora da posição empresarial. |

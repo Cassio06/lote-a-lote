@@ -2,6 +2,10 @@
 
 ## Em planejamento
 
+### Prévia de planilhas · 11/12/2026
+
+- MIG-01 recebeu aceite técnico em `feat/mig-01-integracao`, SHA `4fe471c`. O App prepara arquivos XLSX e CSV no navegador, permite conferir o mapeamento e selecionar linhas e mantém a origem dos dados. O E2E verificou a prévia sem chamadas à rede ou alterações no PostgreSQL. A gravação do histórico segue na MIG-02.
+
 ### Trocas e base visual · 11/12/2026
 
 - NEG-03 recebeu aceite técnico em `feat/neg-03`, SHA `90f16bd`. A entrega inclui trocas encadeadas, rateio proporcional com ajuste manual, volta recebida na data efetiva e lucro por mês de revenda. O App integrado também inclui a base grafite/índigo e os ajustes de foco e contraste nos formulários. Cenários pendentes de decisão permanecem condicionados a D-07/D-22.

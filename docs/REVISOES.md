@@ -238,6 +238,12 @@ Checkpoint integrado `90f16bda6a98971c6066dd979cb11b6116f8c3d9` em `origin/feat/
 
 Parecer aprovado para o recorte autorizado de D-07/D-22. O rateio proporcional tem ajuste manual na revisão, a volta recebida entra uma vez na data efetiva e as revendas reconhecem lucro por competência. O App mostra caixa de kit misto como compartilhado e pode mostrar saldo a receber mesmo com a cadeia fisicamente encerrada. Complementos de D-07 e o indicador definitivo de recuperação de capital de D-22 continuam em aberto. Validação física e integração à `main` pendentes.
 
+## Aceite técnico da MIG-01
+
+Checkpoint integrado `4fe471c9b721c686007c8c3f2803af8b5a1d58ee` em `origin/feat/mig-01-integracao`. O Codex confirmou SHA remoto, `git diff --check` contra `90f16bd` e 71 testes focados de App, interface e leitor. Conferiu a chamada ao leitor com limites e cancelamento, o descarte de resultados após limpar a preparação, o isolamento por usuário e empresa, a seleção explícita de linhas pendentes e a montagem da tela na navegação.
+
+No [CI 48892918655](https://github.com/Cassio06/hardware-manager/actions/runs/48892918655), passaram os 333 testes unitários e de App, build, integração em Supabase e cinco E2Es em Chromium. No E2E de planilhas, o App em 320/390/1280 px aceitou XLSX/CSV sintéticos e isolou o arquivo inválido. Durante a prévia, a auditoria registrou zero chamadas de rede e o estado operacional no Postgres permaneceu igual. A validação em aparelhos físicos, a efetivação e o ensaio com arquivos reais têm etapas próprias.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |

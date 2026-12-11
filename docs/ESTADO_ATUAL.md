@@ -1,6 +1,6 @@
 # Estado atual do Hardware Manager
 
-Atualizado em 11/12/2026. A frente de trabalho é MIG-01, sobre a NEG-03 aprovada. O MVP tem 12 de 25 marcos obrigatórios com aceite técnico (48%). Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
+Atualizado em 11/12/2026. A frente de trabalho é MIG-02, sobre a MIG-01 aprovada. O MVP tem 13 de 25 marcos obrigatórios com aceite técnico (52%). Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
 
 | Entrega | Estado e referência |
 | --- | --- |
@@ -11,15 +11,16 @@ Atualizado em 11/12/2026. A frente de trabalho é MIG-01, sobre a NEG-03 aprovad
 | NEG-01 | Aprovada tecnicamente em `origin/feat/neg-01` (`31a8b3d`), com CI `48837978475` verde e revisão independente do diff de contingência. Aceite físico pendente. |
 | NEG-02 | Aprovada tecnicamente em `origin/feat/neg-02` (`bd43660`), com CI `48851340301` verde e 74 testes focados reexecutados. Aceite físico pendente. [Escopo](tarefas/NEG-02.md) · [Parecer](REVISOES.md#reavaliação-da-neg-02--11122026). |
 | NEG-03 | Aprovada tecnicamente em `origin/feat/neg-03` (`90f16bd`), CI `48889212605` verde. Trocas, linhagem e base visual integradas no App. Aceite físico pendente. [Parecer](REVISOES.md#aceite-técnico-da-neg-03). |
-| MIG-01 | Parser aprovado para a prévia em `origin/feat/mig-01-preparacao` (`58f7b7f`), CI `48888508020` verde. O rascunho original em `feat/mig-01` sobre `577442a` foi preservado. |
+| MIG-01 | Prévia de planilhas aprovada tecnicamente em `origin/feat/mig-01-integracao` (`4fe471c`), CI `48892918655` verde. O rascunho original em `feat/mig-01` sobre `577442a` foi preservado. [Parecer](REVISOES.md#aceite-técnico-da-mig-01). |
 
 ## Quadro de trabalho
 
-Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO_ENTREGAS.md). O objetivo do ciclo atual é validar a preparação local de planilhas no App.
+Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO_ENTREGAS.md). O objetivo do ciclo atual é validar o contrato de revisão e confirmação de histórico.
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em execução | MIG-01 · Preparação de planilhas | Claude conclui a prévia no checkout `mig-01-frontend`. Antigravity prepara o shell e o E2E em checkout separado sobre `90f16bd`. Codex revisa o resultado integrado. [Escopo](tarefas/MIG-01.md). |
+| Em execução | MIG-02 · Contrato de confirmação | Antigravity prepara o contrato em `feat/mig-02` sobre `4fe471c`. Codex revisa antes da implementação de confirmação e da interface. [Preparação](tarefas/MIG-02-PREPARACAO.md). |
+| Aceite de Cássio | MIG-01 · Preparação de planilhas | Aceite técnico em `4fe471c`. Validação física pendente. A efetivação do histórico e o ensaio privado seguem MIG-02/03/05. |
 | Aceite de Cássio | NEG-03 · Trocas e base visual | Aceite técnico em `90f16bd`. A base grafite/índigo `9a95f6d` foi incorporada via `91297e2` e revalidada no App. Validação física e integração estável pendentes. |
 | Aceite de Cássio | NEG-02 · Venda e conversão de reserva | Aceite técnico em `bd43660`. Validação física e integração estável pendentes. |
 | Aceite de Cássio | NEG-01 · Reservas, sinais e devoluções | Aceite técnico em `31a8b3d`. Validação física e integração estável pendentes. |
@@ -42,4 +43,4 @@ Os 30% Codex, 40% Antigravity e 30% Claude orientam responsabilidades. A ordem a
 
 - Preserve React, TypeScript, Vite, Tailwind, Supabase e PostgreSQL, a direção visual D-21 e o mês da venda para lucro. O caixa segue pagamentos efetivos. Confira as [decisões registradas](DECISOES.md) antes de tocar em trocas de várias unidades, estornos, migração ou métricas.
 - Com o Antigravity bloqueado pela cota, Codex pode assumir a tarefa de backend em andamento. Em troca de sessão ou conta autorizada, reconfirme o checkpoint remoto, a branch e o diff local antes de operar. Código escrito pelo Codex requer revisão por outro agente antes do aceite.
-- Retome a prévia pelo [escopo MIG-01](tarefas/MIG-01.md) e pelo [parecer do leitor](REVISOES.md#revisão-do-leitor-local-mig-01). Em cada marco, registre SHA, testes, aceite, pendências e o responsável seguinte.
+- Retome pelo [contrato em preparação de MIG-02](tarefas/MIG-02-PREPARACAO.md) e pelo [parecer integrado de MIG-01](REVISOES.md#aceite-técnico-da-mig-01). Em cada marco, registre SHA, testes, aceite, pendências e o responsável seguinte.
