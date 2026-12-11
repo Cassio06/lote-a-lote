@@ -391,6 +391,26 @@ function mapSupabaseInventoryError(
         message: 'A data de negócio não pode ser futura nem anterior a 01/01/1970.',
       }
     }
+    if (message.includes('accumulated unit cost exceeds safe integer range')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message:
+          'A soma do custo atribuído com os custos diretos pré-venda ultrapassa o limite numérico seguro suportado.',
+      }
+    }
+    if (
+      message.includes('defect_reported requires') ||
+      message.includes('defect_update requires') ||
+      message.includes('reclassified defect requires')
+    ) {
+      return {
+        ok: false,
+        code: 'validation',
+        message:
+          'Informe categoria, gravidade, descrição e ação obrigatórias válidas para o registro ou atualização da avaria.',
+      }
+    }
     if (message.includes('new listed price must differ')) {
       return {
         ok: false,

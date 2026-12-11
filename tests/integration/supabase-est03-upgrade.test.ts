@@ -42,6 +42,10 @@ describe('EST-03 · Upgrade aditivo desde EST-02 preservando registros e operaç
       resolve(migrationsDir, '20261211000900_est03_inspection_maintenance_and_direct_costs.sql'),
       'utf8',
     )
+    const est03HardeningSql = await readFile(
+      resolve(migrationsDir, '20261211001000_est03_review_hardening.sql'),
+      'utf8',
+    )
 
     const adminConn = new PgClient({ connectionString: databaseUrl })
     await adminConn.connect()
@@ -189,6 +193,112 @@ describe('EST-03 · Upgrade aditivo desde EST-02 preservando registros e operaç
         expect(reconEst01.rows[0]?.command_status).toBe('completed')
         expect(reconEst02.rows[0]?.command_status).toBe('completed')
         expect(reconEst03.rows[0]?.command_status).toBe('completed')
+
+        // 5. Aplica migration aditiva 001000 (endurecimento de revisão EST-03) sobre banco já em 000900
+        await upgradeConn.query(est03HardeningSql)
+
+        // Registros válidos anteriores seguem íntegros e legíveis
+        const queryAfter0010 = await upgradeConn.query<{
+          payload: {
+            items: {
+              allocated_cost_cents: number
+              direct_cost_cents: number
+              total_cost_cents: number
+              listed_price_cents: number
+            }[]
+          }
+        }>(`select public.query_company_inventory($1, p_item_id => $2) as payload`, [companyId, itemId])
+        expect(queryAfter0010.rows[0]?.payload.items[0]).toMatchObject({
+          allocated_cost_cents: 60000,
+          direct_cost_cents: 5000,
+          total_cost_cents: 65000,
+          listed_price_cents: 98000,
+        })
+
+        // P1.1 pós-upgrade: avaria sem categoria/gravidade é rejeitada (22023) sem alterar versão nem criar evento
+        await expect(
+          upgradeConn.query(
+            `
+              select *
+              from public.record_inventory_item_technical_event(
+                $1, 'est03-upg-defect-incomplete', $2, 4, 'defect_reported', $3::date,
+                'Avaria sem categoria', null, null, null, null, null,
+                '{"defect_description":"Descrição válida sem categoria"}'::jsonb
+              )
+            `,
+            [companyId, itemId, today],
+          ),
+        ).rejects.toMatchObject({ code: '22023' })
+
+        const versionStill4 = await upgradeConn.query<{ version: number }>(
+          `select version from public.inventory_items where id = $1`,
+          [itemId],
+        )
+        expect(versionStill4.rows[0]?.version).toBe(4)
+
+        // P1.2 pós-upgrade: ordem inversa (pendente -> custo direto 1c -> alocação no teto 9007199254740991) é rejeitada (22023) com rollback
+        const pendingLimit = await upgradeConn.query<{
+          response_payload: { acquisition_id: string; items: { id: string }[] }
+        }>(
+          `
+            select response_payload
+            from public.create_acquisition_with_items(
+              $1, 'est03-upg-pending-limit', 'single_item', 'Limite Ordem Inversa', $2::date,
+              9007199254740991, 'pending', $3::jsonb, null
+            )
+          `,
+          [
+            companyId,
+            today,
+            JSON.stringify([{ title: 'Peça no teto', category: 'GPU', condition: 'used' }]),
+          ],
+        )
+        const pendingAcqId = pendingLimit.rows[0]!.response_payload.acquisition_id
+        const pendingItemId = pendingLimit.rows[0]!.response_payload.items[0]!.id
+
+        await upgradeConn.query(
+          `
+            select *
+            from public.record_inventory_item_technical_event(
+              $1, 'est03-upg-pending-direct', $2, 1, 'inspection', $3::date,
+              'Teste 1 centavo antes de alocar', null, null, null, 1, 'Teste', '{}'::jsonb
+            )
+          `,
+          [companyId, pendingItemId, today],
+        )
+
+        await expect(
+          upgradeConn.query(
+            `
+              select *
+              from public.complete_acquisition_cost_allocation(
+                $1, 'est03-upg-pending-alloc-overflow', $2, 'manual', $3::jsonb
+              )
+            `,
+            [
+              companyId,
+              pendingAcqId,
+              JSON.stringify([{ item_id: pendingItemId, allocated_cost_cents: 9007199254740991 }]),
+            ],
+          ),
+        ).rejects.toMatchObject({ code: '22023' })
+
+        const pendingCheck = await upgradeConn.query<{
+          cost_allocated_at: string | null
+          allocated_cost_cents: string | null
+        }>(
+          `
+            select a.cost_allocated_at, i.allocated_cost_cents::text
+            from public.acquisitions a
+            join public.inventory_items i on i.origin_acquisition_id = a.id
+            where a.id = $1
+          `,
+          [pendingAcqId],
+        )
+        expect(pendingCheck.rows[0]).toEqual({
+          cost_allocated_at: null,
+          allocated_cost_cents: null,
+        })
       } finally {
         await upgradeConn.end()
       }

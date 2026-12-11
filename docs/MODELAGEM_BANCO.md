@@ -277,7 +277,7 @@ As tabelas `public.acquisitions`, `public.inventory_items` e `public.inventory_i
 
 ## 10. Extensão operacional da EST-03 (inspeção, avarias, testes, manutenção e custos diretos pré-venda D-05)
 
-Implementada na migration estritamente aditiva `20261211000900_est03_inspection_maintenance_and_direct_costs.sql`, preservando `allocated_cost_cents` como custo atribuído da compra e mantendo lançamentos de caixa (`FIN-01`), fretes, custos compartilhados, pós-venda, fotos privadas (`EST-04`) e negociações (`NEG`) fora de escopo.
+Implementada nas migrations estritamente aditivas `20261211000900_est03_inspection_maintenance_and_direct_costs.sql` e `20261211001000_est03_review_hardening.sql` (rejeição estrita de categoria, gravidade, descrição ou ação obrigatória ausente/nula em avarias antes de gravar evento ou incrementar versão, e validação do limite seguro acumulado de `9007199254740991` centavos tanto em `record_inventory_item_technical_event` quanto em `complete_acquisition_cost_allocation` e em triggers internos de defesa em profundidade), preservando `allocated_cost_cents` como custo atribuído da compra e mantendo lançamentos de caixa (`FIN-01`), fretes, custos compartilhados, pós-venda, fotos privadas (`EST-04`) e negociações (`NEG`) fora de escopo.
 
 ### 10.1 Tabela aditiva `public.item_cost_entries` (append-only)
 

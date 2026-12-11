@@ -261,6 +261,14 @@ function mapSupabaseError(error: SupabaseErrorLike, fallbackMessage: string): {
   }
 
   if (code === '22023' || code === '22000') {
+    if (message.includes('accumulated unit cost exceeds safe integer range')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message:
+          'A soma do custo atribuído com os custos diretos pré-venda já registrados em uma das unidades ultrapassa o limite numérico seguro suportado.',
+      }
+    }
     if (message.includes('manual allocation sum')) {
       return {
         ok: false,
