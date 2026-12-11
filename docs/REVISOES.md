@@ -69,6 +69,19 @@ O Galaxy S25 Ultra e o notebook permanecem no aceite físico do MVP. A revisão 
 
 A validação por Cássio no Galaxy S25 Ultra e no notebook ainda está pendente. O aceite das jornadas e a definição de D-04 antecedem EST-01.
 
+## EST-01 · Revisão técnica inicial · 11/12/2026
+
+**Parecer. Mudanças exigidas.** Base `edc7de41a2b207e9384524dc0288c8ac6e84bec4`. Entrega do Antigravity em `b0d62b37eafb40777868e7ded547faad2b16ea5c`, conferida em `origin/feat/est-01`. [CI da entrega](https://github.com/Cassio06/hardware-manager/actions/runs/48739500877)
+
+1. **P1 · Uma compra pode ser gravada duas vezes após perda da resposta.** No Chromium com Supabase efêmero, confirmei uma compra e interrompi a entrega da resposta após o sucesso da RPC. O banco tinha uma compra. A tela permitiu editar o nome de uma unidade e confirmar novamente. A edição gerou outra chave e o banco ficou com duas compras. Preserve a confirmação original enquanto o resultado estiver incerto. Permita recuperar o resultado ou reenviar o mesmo conteúdo com a mesma chave antes de tratar uma edição como nova compra. Cubra edição, saída e recarga do formulário dentro do fluxo suportado e mantenha a edição disponível quando o servidor confirmar que rejeitou a operação. [Chave e envio do formulário](../src/components/acquisitions/AcquisitionCreateWizard.tsx#L105)
+2. **P1 · Consultas podem exibir totais incompletos como completos.** O PostgREST local limita cada resposta a 1.000 linhas. As consultas de aquisições e unidades na lista não tratam esse limite. Na fixture legada com 1.001 unidades de 1 centavo, lista e detalhe mostraram 1.000 unidades e 1.000 centavos. Na lista, o mesmo limite se aplica às unidades de vários lotes e às próprias aquisições. Use leituras paginadas ou agregação autorizada com dados completos. Confira mais de 1.000 unidades distribuídas em lotes válidos, mais de 1.000 aquisições e o detalhe de registros legados dentro do escopo suportado. Preserve o isolamento e evite depender de uma URL com todos os IDs. [Consulta da lista](../src/acquisitions/supabaseAcquisitionsService.ts#L203) · [Limite API](../supabase/config.jsonc#L20)
+3. **P1 · Geração de SKU perde dígitos após 9.999.** No PostgreSQL efêmero, com o contador em 9.999, o próximo número gerou `GPU-1000` porque `lpad` limita o resultado a quatro caracteres. Quando os prefixos resultantes já existem, a geração pode ficar tentando colisões e impedir novas entradas. Preserve todo o número da sequência com no mínimo quatro dígitos e mantenha os SKUs existentes. Verifique a transição e o comportamento com SKU pré-existente e concorrência. [Gerador de SKU](../supabase/migrations/20261211000400_est01_acquisitions_and_cost_allocation.sql#L122)
+4. **P2 · A formatação pode mostrar centavos incorretos na faixa aceita.** A formatação exibiu `R$ 90.071.992.547.409,90` tanto para `9007199254740990` quanto para `9007199254740991` centavos. Formate os componentes inteiros ou alinhe a faixa de valores aceita ponta a ponta. Confira valores adjacentes e os totais do resumo. [Formatação BRL](../src/domain/acquisitions.ts#L130)
+
+**Verificações independentes.** `npm test` passou com 43/43. Após alinhar as variáveis de banco e Mailpit às portas isoladas, `npm run test:integration` passou com 16/16 no Supabase efêmero local. No mesmo ambiente, foram reproduzidos os pontos de duplicação, truncamento de consulta e SKU. A formatação foi conferida em Node.js. `git diff --check` passou. O banco de revisão foi encerrado. A validação física no Galaxy S25 Ultra e notebook segue pendente.
+
+**Retorno.** Corrigir os quatro pontos em uma rodada na mesma branch, com evidência específica dos cenários reproduzidos. EST-02 aguarda a revisão da EST-01.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
