@@ -57,12 +57,11 @@ A aplicação funciona diretamente sem arquivo `.env`. Caso queira ajustar rótu
 Copy-Item .env.example .env
 ```
 
-Variáveis efetivamente lidas pela interface (todas opcionais e públicas):
+Variável efetivamente lida pela interface (opcional e pública):
 
 | Variável | Padrão | Finalidade |
 |---|---|---|
 | `VITE_APP_NAME` | `Hardware Manager` | Nome exibido na barra lateral, cabeçalho e título principal |
-| `VITE_APP_ENV` | `local` | Rótulo do ambiente exibido no cabeçalho da fundação |
 
 > Nunca armazene segredos, credenciais ou dados reais em variáveis `VITE_*` ou em arquivos rastreados pelo Git.
 

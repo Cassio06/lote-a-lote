@@ -72,8 +72,9 @@ describe('App — fundação local e controle de tema', () => {
     render(<App />)
 
     expect(
-      screen.getByRole('heading', { level: 1, name: /Hardware Manager — fundação local pronta/i }),
+      screen.getByRole('heading', { level: 1, name: /^Hardware Manager$/i }),
     ).toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
 
     const themeGroup = screen.getByRole('group', { name: /Selecionar tema da interface/i })
     expect(within(themeGroup).getByRole('button', { name: 'Sistema' })).toHaveAttribute(
@@ -142,7 +143,7 @@ describe('App — fundação local e controle de tema', () => {
     render(<App />)
 
     expect(screen.getByRole('status')).toHaveTextContent(
-      /armazenamento local do navegador está indisponível/i,
+      /não foi possível salvar a preferência neste navegador/i,
     )
 
     const themeGroup = screen.getByRole('group', { name: /Selecionar tema da interface/i })
@@ -171,8 +172,6 @@ describe('App — fundação local e controle de tema', () => {
     await user.click(appearanceButton)
 
     expect(appearanceButton).toHaveAttribute('aria-current', 'page')
-    expect(
-      screen.getByRole('heading', { level: 1, name: /Aparência e preferências locais/i }),
-    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: /^Aparência$/i })).toBeInTheDocument()
   })
 })
