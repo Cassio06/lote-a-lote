@@ -161,6 +161,32 @@ O domínio só calcula valores consolidados (receita, custo conhecido e lucro ge
   - Mesmo com cobertura completa, `d23ApprovalPending: true` permanece registrado até aprovação formal de D-23.
 - **Fotografias MIG-04 condicionais (`historicalSnapshots`):** `status: 'not_adopted_mig04_pending'` por padrão; quando presentes, mantêm `separateFromOperationalPosition: true`, data/base/escopo próprios e excluem projeções (`isProjection: true`) e itens/fotografias pessoais.
 
+### 4.1 Fotografia única dos componentes (`20261212190000`)
+
+`public.query_bi04_position_components(p_company_id uuid, p_position_date date) returns jsonb` entrega, numa única instrução `SELECT` (um snapshot MVCC), os componentes que o leitor do Painel hoje lê em chamadas independentes. É a fonte prevista para eliminar leitura partida na posição empresarial. O leitor TypeScript ainda não a consome; essa troca é uma entrega separada.
+
+- **Natureza:** `STABLE`, `SECURITY DEFINER`, `search_path = pg_catalog`, somente leitura. Sem líquido, sem estimativa, sem histórico e sem escrita. `d23.approvalPending` é sempre `true` e `d23.netTotal` é sempre `null`.
+- **Acesso:** `internal.assert_opening_owner` (owner ativo; `42501` para outra empresa, membro revogado, anônimo ou usuário desconhecido). `execute` somente para `authenticated`; revogado de `public`, `anon` e `service_role`. Os leitores originais aceitam qualquer membro ativo; esta API é só do owner por desenho.
+- **Data:** `p_position_date` precisa ser a data de negócio atual da empresa, no fuso da empresa e com recaída em `America/Sao_Paulo` para fuso inválido. Data nula, passada ou futura é recusada com `22023` (`position_date_required` / `position_date_not_current`), sem devolver valores.
+- **Valores:** centavos decimais exatos como texto; contagens como inteiros. Custo desconhecido é `null`, nunca zero.
+
+| Bloco | Conteúdo | Mesma definição de |
+|---|---|---|
+| `contractVersion`, `singleSnapshot`, `companyId`, `positionDate`, `businessDate`, `currentTimezone`, `scope` | validação e escopo (`company_unfiltered_current_position`) | — |
+| `opening` | `openingId`, `referenceDate`, `contractVersion`, `cutoffSemantics`, `serverTimezone`, `reviewVersion`; `null` sem abertura | `company_openings` |
+| `cash.proof` | retorno literal de `query_opening_cash_position(company, positionDate)` (estado da prova, evidência atestada, razão ao vivo, razão pós-corte, líquido registrado) | `evaluateOpeningCashPositionProof` |
+| `physicalStock` | `scope: 'all_physical'` (cinco status físicos), `itemCount`, `knownCostItemCount`, `unknownCostItemCount`, `declaredZeroCostItemCount`, `knownCostSubtotalCents` (`null` se nenhum custo é conhecido; `'0'` só para estoque vazio ou zero declarado), `coverageStatus` (`empty`/`complete`/`partial`/`unavailable`), `countsByStatus` | `all_physical.cost` do ALT-01 (`internal.stock_aging_units`) |
+| `operationalReceivables` | `saleCount`, `remainingCents`, `openCount` | `totals.receivable_remaining_total_cents` (NEG-02/NEG-04) |
+| `saleCharges` | `remainingCents`, `pendingSaleCount` | `totals.charge_remaining_total_cents` (NEG-02/NEG-04) |
+| `payables` | `remainingCents`, `openCount`, `partiallyPaidCount`, `overdueCount`, `overdueRemainingCents`, `noDueDateOpenCount` | `obligations_summary` (FIN-01) |
+| `refundableReservationDeposits` | `netReceivedCents`, `openReservationCount`, `expiredPendingReservationCount` | `totals.open_net_received_total_cents` (NEG-01) |
+| `openingBalances` | `receivable` e `payable` (`amountState`, `amountCents`, `breakdownItemCount`; `null` sem abertura) e `notLinkedToSettlements` (`true` quando algum saldo é maior que zero) | `opening_balances` |
+| `d23` | `approvalPending: true`, `netTotal: null` | D-23 |
+
+Limites: a fotografia não calcula o líquido nem decide cobertura completa; isso segue no domínio puro, depois da aprovação de D-23. Não há recebíveis em atraso porque o cálculo por parcela dos leitores originais não foi replicado. Lançamentos de caixa com data futura entram em `cash.proof.registeredCompanyNetCents`, como na prova de abertura.
+
+Prova: `tests/integration/supabase-bi04-position-components.test.ts` (paridade contra `query_company_financial_overview`, `query_company_sales`, `query_company_reservations`, `query_stock_aging_report` e `query_opening_cash_position`; custo ausente × zero; fuso; acesso A/B e membro revogado; data histórica; atomicidade com gravação concorrente confirmada).
+
 ---
 
 ## 5. Fontes e decisões que ainda exigem atenção antes da integração
