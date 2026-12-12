@@ -711,5 +711,7 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
       await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i }),
     ).toBeInTheDocument()
     expect(fakeAuth.spies.signOutLocal).toHaveBeenCalledTimes(2)
+    // A saída por expiração no meio do uso explica o motivo na tela de entrada.
+    expect(screen.getByRole('status')).toHaveTextContent('Sua sessão expirou. Entre novamente para continuar.')
   })
 })

@@ -13,7 +13,8 @@ export interface UseAuthResult {
   readonly signIn: (email: string, password: string) => Promise<ActionResult>
   readonly requestPasswordReset: (email: string) => Promise<ActionResult>
   readonly updatePassword: (newPassword: string) => Promise<ActionResult>
-  readonly signOut: () => Promise<void>
+  /** `notice` explica a saída quando ela não foi um pedido da pessoa (ex.: sessão expirada). */
+  readonly signOut: (options?: { readonly notice?: string }) => Promise<void>
   readonly retryAccessCheck: () => Promise<void>
   readonly returnToLogin: () => void
 }
@@ -306,7 +307,7 @@ export function useAuth(
     [authService, evaluateCompanyAccess],
   )
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (options?: { readonly notice?: string }) => {
     if (!authService) {
       return
     }
@@ -317,7 +318,7 @@ export function useAuth(
     inRecoveryRef.current = false
     await authService.signOutLocal()
     sanitizeBrowserUrl('/')
-    setState({ status: 'unauthenticated', notice: null })
+    setState({ status: 'unauthenticated', notice: options?.notice ?? null })
     explicitSignOutRef.current = false
   }, [authService, invalidatePendingChecks])
 

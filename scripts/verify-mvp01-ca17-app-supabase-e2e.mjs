@@ -20,13 +20,21 @@
  *    sessão móvel segue com dado antigo enquanto offline; ao reconectar (`offline: false`),
  *    Chromium dispara `online` nativamente, a ficha reconsulta `query_company_inventory`, exibe
  *    o preço novo, preserva o rascunho marcando-o como desatualizado e mantém 0 gravações.
- * 5. Isolamento usuário/empresa: logout na sessão móvel e login na Empresa B sintética; confirma
+ * 5. Conflito real de concorrência: a sessão móvel prepara uma revisão de preço, o desktop grava outro
+ *    preço antes da confirmação e a confirmação móvel desatualizada é recusada pelo servidor
+ *    (`version_conflict`) sem sobrescrever o preço do desktop; a tela mostra o conflito e recarrega.
+ * 6. Isolamento usuário/empresa: logout na sessão móvel e login na Empresa B sintética; confirma
  *    que nenhum dado da Empresa A aparece e toda reconsulta em foco/online usa `p_company_id = B`.
+ * 7. Sessão expirada no meio do uso: a resposta de `query_company_inventory` é substituída (CDP Fetch) por
+ *    401 PGRST301 "JWT expired"; o app fecha o acesso, mostra o aviso de sessão expirada, remove os dados da
+ *    empresa da tela, não envia gravação e, ao entrar de novo, volta à lista da empresa.
  *
  * Limites declarados:
  * - Usa viewport móvel emulado no Chromium headless (390x844); não substitui aceite físico em
  *   aparelho real (ex.: Galaxy S25 Ultra).
  * - Cobre a recuperação reativa de leitura do Estoque (lista e ficha) sem push em tempo real.
+ * - A expiração é simulada na resposta HTTP (o token real continua válido no servidor); não prova o
+ *   ciclo de renovação do refresh token, que fica para o aceite em aparelho.
  *
  * Este script NUNCA inicia nem para contêineres Docker/Supabase: consome apenas `SUPABASE_URL`,
  * `SUPABASE_PUBLISHABLE_KEY` (ou `SUPABASE_ANON_KEY`), `SUPABASE_SERVICE_ROLE_KEY` e `DATABASE_URL`
@@ -796,6 +804,74 @@ async function main() {
       'Sessão móvel não pode repetir nem enviar gravação ao reconectar na ficha.',
     )
 
+    // === 5b. Cenário conflito: confirmação móvel desatualizada recusada pelo servidor, sem sobrescrever ===
+    await clickButton(mobile.cdp, 'Revisar novamente com os dados atuais', 'main')
+    await setFieldByLabel(mobile.cdp, 'Novo preço anunciado', '2510,00', { exact: false })
+    await clickButton(mobile.cdp, 'Revisar alteração', 'main')
+    await waitForText(mobile.cdp, 'Confirmar alteração de preço')
+    const conflictWritesBefore = mobile.cdp.countRpc('change_inventory_item_listed_price')
+
+    // Desktop grava R$ 2.520,00 enquanto a revisão móvel (preço anterior R$ 2.490,00) segue aberta e sem releitura.
+    const dbBeforeConflictEdit = (
+      await pgClient.query(
+        `select listed_price_cents::int as price, version from public.inventory_items where id = $1`,
+        [itemA1.id],
+      )
+    ).rows[0]
+    await updateItemPriceInDesktopUi(desktop.cdp, '2520,00', 'R$ 2.520,00')
+    const dbAfterConflictEdit = (
+      await pgClient.query(
+        `select listed_price_cents::int as price, version from public.inventory_items where id = $1`,
+        [itemA1.id],
+      )
+    ).rows[0]
+    assert(
+      dbAfterConflictEdit.price === 252_000 && dbAfterConflictEdit.version > dbBeforeConflictEdit.version,
+      `Banco deveria ter R$ 2.520,00 com versão incrementada: ${JSON.stringify({ dbBeforeConflictEdit, dbAfterConflictEdit })}`,
+    )
+
+    await clickButton(mobile.cdp, 'Confirmar alteração de preço', 'main')
+    await waitForText(mobile.cdp, 'Conflito de concorrência detectado')
+    await waitForText(mobile.cdp, 'Nenhuma sobrescrita foi aplicada.')
+    const conflictText = await bodyText(mobile.cdp)
+    assert(
+      conflictText.includes('Esta unidade foi atualizada em outra operação') &&
+        conflictText.includes(`Versão esperada: v${dbBeforeConflictEdit.version}`) &&
+        conflictText.includes(`Versão atual no banco: v${dbAfterConflictEdit.version}`),
+      `A tela móvel deveria explicar o conflito com as duas versões. Texto: ${conflictText.slice(0, 900)}`,
+    )
+    const conflictCalls = mobile.cdp.rpcCalls
+      .filter((call) => call.rpc === 'change_inventory_item_listed_price')
+      .slice(conflictWritesBefore)
+    assert(
+      conflictCalls.length === 1 &&
+        conflictCalls[0].body?.p_new_listed_price_cents === 251_000 &&
+        conflictCalls[0].body?.p_expected_version === dbBeforeConflictEdit.version,
+      `Esperada exatamente 1 tentativa de gravação com a versão revisada: ${JSON.stringify(conflictCalls.map((c) => c.body))}`,
+    )
+    const dbAfterConflictAttempt = (
+      await pgClient.query(
+        `select listed_price_cents::int as price, version from public.inventory_items where id = $1`,
+        [itemA1.id],
+      )
+    ).rows[0]
+    assert(
+      JSON.stringify(dbAfterConflictAttempt) === JSON.stringify(dbAfterConflictEdit),
+      `A gravação móvel desatualizada não pode alterar preço nem versão: ${JSON.stringify({ dbAfterConflictEdit, dbAfterConflictAttempt })}`,
+    )
+
+    // Recarregar a unidade mostra o preço do desktop e não repete a gravação.
+    await clickButton(mobile.cdp, 'Recarregar unidade', 'main')
+    await waitForCondition(
+      mobile.cdp,
+      `(() => { const t = (document.querySelector('main')?.innerText || '').replace(/\\u00a0/g, ' '); return t.includes('R$ 2.520,00') && !t.includes('Conflito de concorrência detectado'); })()`,
+      'ficha móvel recarregada com o preço R$ 2.520,00 do desktop após o conflito',
+    )
+    assert(
+      mobile.cdp.countRpc('change_inventory_item_listed_price') === conflictWritesBefore + 1,
+      'Recarregar após o conflito não pode enviar nova gravação.',
+    )
+
     // === 6. Cenário 4: Isolamento usuário/empresa após trocar para Empresa B ===
     await clickButton(mobile.cdp, 'Sair', 'body')
     await waitForText(mobile.cdp, 'Entrar no Hardware Manager')
@@ -838,14 +914,86 @@ async function main() {
       `Todas as consultas de estoque após login em B devem usar p_company_id=B: ${JSON.stringify(companyBRpcs.map((c) => c.body))}`,
     )
 
+    // === 7. Cenário 5: sessão expirada no meio do uso (resposta 401 PGRST301 simulada via CDP Fetch) ===
+    const writesBeforeExpiry = mobile.cdp.countRpc('change_inventory_item_listed_price')
+    const expiredAnswers = []
+    await mobile.cdp.send('Fetch.enable', {
+      patterns: [{ urlPattern: '*query_company_inventory*', requestStage: 'Request' }],
+    })
+    mobile.cdp.listeners.set('Fetch.requestPaused', [
+      (params) => {
+        if (params.request?.method !== 'POST') {
+          // Pré-voo CORS e demais métodos seguem normalmente.
+          void mobile.cdp.send('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {})
+          return
+        }
+        expiredAnswers.push(params.requestId)
+        void mobile.cdp
+          .send('Fetch.fulfillRequest', {
+            requestId: params.requestId,
+            responseCode: 401,
+            responseHeaders: [
+              { name: 'Content-Type', value: 'application/json' },
+              { name: 'Access-Control-Allow-Origin', value: '*' },
+            ],
+            body: Buffer.from(
+              JSON.stringify({ code: 'PGRST301', message: 'JWT expired', details: null, hint: null }),
+            ).toString('base64'),
+          })
+          .catch(() => {})
+      },
+    ])
+    await mobile.cdp.eval(`(() => { window.dispatchEvent(new Event('focus')); })()`)
+    await waitForText(mobile.cdp, 'Entrar no Hardware Manager')
+    await waitForText(mobile.cdp, 'Sua sessão expirou. Entre novamente para continuar.')
+    await mobile.cdp.send('Fetch.disable')
+    mobile.cdp.listeners.delete('Fetch.requestPaused')
+
+    const expiredText = await bodyText(mobile.cdp)
+    assert(expiredAnswers.length >= 1, 'A consulta de estoque deveria ter recebido a resposta de sessão expirada.')
+    assert(
+      !expiredText.includes(itemB1.title) && !expiredText.includes('R$ 1.800,00') && !expiredText.includes(B.name),
+      `Após a expiração nenhum dado da empresa pode continuar na tela: ${expiredText.slice(0, 600)}`,
+    )
+    assert(
+      mobile.cdp.countRpc('change_inventory_item_listed_price') === writesBeforeExpiry,
+      'A expiração não pode disparar nem repetir gravações.',
+    )
+
+    // Entrar de novo restaura a lista da empresa B, sem dado de A.
+    await login(mobile.cdp, B.email, password, B.name)
+    await clickButton(mobile.cdp, 'Estoque', MOBILE_NAV)
+    await waitForText(mobile.cdp, itemB1.title)
+    const reloginText = await bodyText(mobile.cdp)
+    assert(
+      !reloginText.includes('Sua sessão expirou') && !reloginText.includes(itemA1.title),
+      `Depois de entrar de novo a tela deve voltar limpa à empresa B: ${reloginText.slice(0, 600)}`,
+    )
+
     // Valida zero erros inesperados de console/runtime em ambas as sessões.
     assert(
       desktop.cdp.errors.length === 0,
       `Erros inesperados na sessão desktop: ${desktop.cdp.errors.join(' | ')}`,
     )
+    // O Chromium registra no console as respostas de erro PROVOCADAS de propósito: 1 conflito de versão (HTTP 500
+    // do RPC de preço) e as respostas 401 simuladas da consulta de estoque. Só elas são descontadas; qualquer outro
+    // erro continua reprovando, e a quantidade de cada uma precisa bater com o que o cenário provocou.
+    const conflictLogs = mobile.cdp.errors.filter(
+      (entry) => entry.includes('status of 500') && entry.includes('/rpc/change_inventory_item_listed_price'),
+    )
+    const expiryLogs = mobile.cdp.errors.filter(
+      (entry) => entry.includes('status of 401') && entry.includes('/rpc/query_company_inventory'),
+    )
     assert(
-      mobile.cdp.errors.length === 0,
-      `Erros inesperados na sessão móvel: ${mobile.cdp.errors.join(' | ')}`,
+      conflictLogs.length === conflictCalls.length && expiryLogs.length === expiredAnswers.length,
+      `Logs de erro provocados fora do esperado (conflito=${conflictLogs.length}/${conflictCalls.length}, expiração=${expiryLogs.length}/${expiredAnswers.length}).`,
+    )
+    const unexpectedMobileErrors = mobile.cdp.errors.filter(
+      (entry) => !conflictLogs.includes(entry) && !expiryLogs.includes(entry),
+    )
+    assert(
+      unexpectedMobileErrors.length === 0,
+      `Erros inesperados na sessão móvel: ${unexpectedMobileErrors.join(' | ')}`,
     )
 
     console.log(
@@ -866,13 +1014,17 @@ async function main() {
           mobileSameReturnBurstCoalescedToSingleRead: true,
           mobileHeldStaleResponseTrailingRereadSequential: true,
           mobileReviewDraftPreservedAndMarkedOutdated: true,
+          mobileStaleConfirmationRejectedByServer: { attempts: conflictCalls.length, priceKeptCents: dbAfterConflictAttempt.price },
+          mobileSessionExpiredHandled: { expiredAnswers: expiredAnswers.length, writesAfterExpiry: 0, reloginRestoredList: true },
           mobileWriteRpcCount: mobile.cdp.countRpc('change_inventory_item_listed_price'),
           desktopWriteRpcCount: desktop.cdp.countRpc('change_inventory_item_listed_price'),
           companyBScopedQueries: companyBRpcs.length,
-          consoleErrors: { desktop: desktop.cdp.errors.length, mobile: mobile.cdp.errors.length },
+          consoleErrors: { desktop: desktop.cdp.errors.length, mobile: unexpectedMobileErrors.length },
+          provokedErrorLogsDiscounted: { versionConflict: conflictLogs.length, expiredSession: expiryLogs.length },
           limits: [
             'Viewport móvel emulado no Chromium headless (390x844); não substitui aceite físico em dispositivo real.',
             'Recuperação reativa de leitura em foco/visibilidade/reconexão no Estoque, sem push Realtime nem polling.',
+            'Expiração simulada na resposta HTTP 401 PGRST301; o token real segue válido no servidor e a renovação por refresh token não é provada aqui.',
           ],
         },
         null,

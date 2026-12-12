@@ -155,6 +155,8 @@ export interface AppProps {
   readonly configurationIssueOverride?: string | null
 }
 
+const SESSION_EXPIRED_NOTICE = 'Sua sessão expirou. Entre novamente para continuar.'
+
 function renderNavIcon(id: NavSectionId) {
   const iconClass = 'h-5 w-5 shrink-0'
   if (id === 'inicio') {
@@ -695,7 +697,7 @@ export function App({
         if (checkRes.code === 'session_expired') {
           clearAllPendingCommandMarkers()
           clearAllPendingPeriodClosingSessionState()
-          await authSignOut()
+          await authSignOut({ notice: SESSION_EXPIRED_NOTICE })
           return
         }
         // Falha de rede persistente: mantém marcador e trava, sem disparar novas consultas automáticas.
@@ -810,7 +812,7 @@ export function App({
           clearAllPendingCommandMarkers()
           clearAllPendingPriceChangeMarkers()
           clearAllPendingPeriodClosingSessionState()
-          await authSignOut()
+          await authSignOut({ notice: SESSION_EXPIRED_NOTICE })
           return
         }
         setSelectedInventoryItemId(null)
@@ -921,7 +923,7 @@ export function App({
           clearAllPendingPriceChangeMarkers()
           clearAllPendingTechnicalEventMarkers()
           clearAllPendingPeriodClosingSessionState()
-          await authSignOut()
+          await authSignOut({ notice: SESSION_EXPIRED_NOTICE })
           return
         }
         setSelectedInventoryItemId(null)
@@ -1928,7 +1930,7 @@ export function App({
     }
   }, [authenticatedCompanyId, authenticatedUserId])
 
-  const handleSignOut = useCallback(async () => {
+  const resetAndSignOut = useCallback(async (notice: string | null) => {
     if (signingOutRef.current) return
     signingOutRef.current = true
     setSigningOut(true)
@@ -1994,7 +1996,7 @@ export function App({
     setOpenPerformanceOnMount(false)
     setAlertsView(null)
     try {
-      await authSignOut()
+      await authSignOut(notice === null ? undefined : { notice })
       setActiveSection('inicio')
     } finally {
       signingOutRef.current = false
@@ -2002,9 +2004,12 @@ export function App({
     }
   }, [authSignOut, stockAlertsService])
 
+  const handleSignOut = useCallback(() => resetAndSignOut(null), [resetAndSignOut])
+
+  // Sessão expirada no meio do uso: mesma limpeza da saída, mas a tela de entrada explica o motivo.
   const handleSessionExpired = useCallback(() => {
-    void handleSignOut()
-  }, [handleSignOut])
+    void resetAndSignOut(SESSION_EXPIRED_NOTICE)
+  }, [resetAndSignOut])
 
   // Verificação `app_open` dos alertas: uma vez por serviço, usuário e empresa, em segundo plano. Não bloqueia
   // a rota inicial; só alimenta o contador e a tela de Alertas.
