@@ -111,4 +111,4 @@ Sem cruzamento observado e com lacuna, data e prazo ficam `unavailable` com a ca
 2. Com leitura incompleta, datas, percentuais, saldos, lucro realizado, série mensal, contratado e projeção ficam `partial`; ROI e resultado projetado ficam `unavailable`.
 3. Saldo de principal menor que o contratado sem obrigação registrada fica `partial`.
 4. Sem cruzamento observado sob lacuna, data e prazo devolvem a causa da lacuna.
-5. Sinal convertido ou retido sem data de liberação fica fora da recuperação , qualifica o lote e mantém o financeiro pendente (`reservation_release_unproven`).
+5. Sinal convertido ou retido sem data de liberação fica fora da recuperação, qualifica o lote e mantém o financeiro pendente (`reservation_release_unproven`).
