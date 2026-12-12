@@ -437,6 +437,52 @@ async function waitSeries(cdp) {
   )
 }
 
+async function dashboardJson(cdp) {
+  await cdp.eval(`(() => {
+    const create = URL.createObjectURL;
+    URL.createObjectURL = function (blob) {
+      URL.createObjectURL = create;
+      blob.text().then((contents) => { window.__bi04DownloadContents = contents; });
+      return create.call(URL, blob);
+    };
+  })()`)
+  await clickButton(cdp, 'Exportar JSON', 'main')
+  await waitForCondition(cdp, 'typeof window.__bi04DownloadContents === "string"', 'exportação do Painel')
+  const json = JSON.parse(await cdp.eval('window.__bi04DownloadContents'))
+  await cdp.eval('delete window.__bi04DownloadContents')
+  return json
+}
+
+async function verifyTransition(cdp, key) {
+  await clickButton(cdp, 'Recorte e filtros', 'main')
+  await cdp.eval(`(() => {
+    const source = document.querySelector('form[aria-label="Recorte e filtros do Painel"] select')
+    source.value = 'reconciled'
+    source.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+  await clickButton(cdp, 'Aplicar recorte', 'main')
+  const selector = 'li[data-competence="' + key + '"]'
+  const tile = 'document.querySelector(' + JSON.stringify(selector) + ')?.innerText'
+  await waitForCondition(cdp, tile + ".includes('Mês de transição')", 'mês de transição no Painel')
+  for (const width of [320, 1280]) {
+    await setViewport(cdp, width, width === 320 ? 680 : 900, width === 320)
+    await assertNoClipping(cdp, selector, 'Mês de transição em ' + width)
+    const text = (await cdp.eval(tile)).replace(NBSP, ' ')
+    for (const value of ['Histórico', 'Operação', 'Resultado provisório', 'cobertura atestada', brl(20_000), brl(40_000), brl(60_000), brl(140_000), brl(80_000)]) {
+      if (!text.includes(value)) throw new Error('Transição sem ' + value + ' em ' + width)
+    }
+    const { metadata, rows } = await dashboardJson(cdp)
+    const get = (metric) => rows.find((r) => r.dimensionKey === key && r.metricKey === 'reconciled_' + metric)
+    if (metadata.source !== 'reconciled' || get('month_result')?.label !== 'Resultado provisório' ||
+        get('month_result')?.reasonCode !== 'general_expenses_coverage_unattested' ||
+        !get('month_realized_profit')?.label.includes('Mês de transição')) throw new Error('Cobertura divergente no JSON')
+    for (const [metric, cents] of Object.entries({ history_profit: 20_000, operation_profit: 40_000,
+      month_net_revenue: 140_000, month_cost: 80_000, month_realized_profit: 60_000, month_result: 60_000 })) {
+      if (get(metric)?.rawValue !== String(cents)) throw new Error('JSON diverge do Painel em ' + metric)
+    }
+  }
+}
+
 async function verifyPosition(cdp, expectedCents) {
   const selector = 'section[aria-labelledby="hm-dash-position"]'
   await waitForText(cdp, 'Posição empresarial')
@@ -488,18 +534,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
     button.textContent.trim() === 'Exportar JSON' && button.getAttribute('aria-disabled') === 'false')`,
   'recorte do Painel pronto para exportar')
 
-  await cdp.eval(`(() => {
-    const create = URL.createObjectURL;
-    URL.createObjectURL = function (blob) {
-      URL.createObjectURL = create;
-      blob.text().then((contents) => { window.__bi04DownloadContents = contents; });
-      return create.call(URL, blob);
-    };
-  })()`)
-  await clickButton(cdp, 'Exportar JSON', 'main')
-  await waitForCondition(cdp, 'typeof window.__bi04DownloadContents === "string"', 'exportação do Painel')
-  const json = JSON.parse(await cdp.eval('window.__bi04DownloadContents'))
-  await cdp.eval('delete window.__bi04DownloadContents')
+  const json = await dashboardJson(cdp)
   const { metadata, rows } = json
   if (metadata.companyId !== companyId || metadata.source !== 'operational' ||
       metadata.filters.category !== 'GPU' ||
@@ -986,7 +1021,8 @@ async function main() {
     // === 3. Semeadura da Empresa B (fuso Pacific/Kiritimati; dados próprios) ===
     const authB = await signedClient(supabaseUrl, publishableKey, B.email, password)
     const [b0, b1, b2, b3] = [0, 1, 2, 3].map((n) => b.m(n))
-    await seedOpening(authB, B.id, isoDay(b.m(5), 1), runId)
+    await seedLegacySale(authB, B.id, runId, { tag: 'b-transition', ym: b1, product: 'Histórico de transição', costCents: 30_000, revenueCents: 50_000, rowNumber: 3 })
+    await seedOpening(authB, B.id, isoDay(b1, 5), runId)
     const acqB = await createAcquisition(authB, B.id, runId, {
       key: 'b', title: 'Compra Exclusiva da Empresa B', date: isoDay(b3, 5), contracted: 50_000,
       items: [{ category: 'SSD', title: 'Peça Exclusiva Empresa B', condition: 'used', allocated_cost_cents: 50_000, listed_price_cents: 90_000 }],
@@ -1146,10 +1182,10 @@ async function main() {
     if (!legM4.cells['Lucro por competência'].includes(brl(15_000))) throw new Error(`Legado com custo zero confirmado deveria apurar ${brl(15_000)}: ${JSON.stringify(legM4)}`)
     const legCalls = lastCall(cdp, 'query_bi01_legacy_dataset')
     if (!legCalls || legCalls.p_company_id !== A.id) throw new Error('A fonte legada não consultou a RPC legada da empresa A.')
-    // Visão conciliada permanece indisponível.
+    // A Inteligência direciona a consulta consolidada ao Painel.
     await selectSource(cdp, 'reconciled')
     await applyQuery(cdp)
-    await waitForText(cdp, 'Consolidado conciliado indisponível')
+    await waitForText(cdp, 'Consolidado conciliado no Painel')
     if (await cdp.eval(`Boolean(document.querySelector('table tr[data-month-key]'))`)) throw new Error('A visão conciliada não pode mostrar série somada.')
     await selectSource(cdp, 'operational')
     await applyQuery(cdp)
@@ -1273,6 +1309,7 @@ async function main() {
     await login(cdp, B.email, password, B.name)
     // Caixa inicial 500.000 + recebimento 90.000. Peça vendida, sem obrigações registradas.
     await verifyPosition(cdp, 590_000)
+    await verifyTransition(cdp, monthKey(b1))
     await clickButton(cdp, 'Inteligência', sidebar)
     await waitForText(cdp, 'Série mensal')
     await waitSeries(cdp)

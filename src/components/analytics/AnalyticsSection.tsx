@@ -585,8 +585,7 @@ function PendingPolicies() {
         O fechamento mensal explícito (v1) e o resultado após despesas gerais operacional já estão
         disponíveis como indicador separado, sem alterar o lucro por competência nem o recorde.
         Nos rankings de médias e percentuais, o mínimo padrão é de 3 unidades e pode ser ajustado.
-        Seguem pendentes a visão consolidada conciliada (MIG-03, D-11 e D-18), a dedução automática
-        de despesas no legado e a política definitiva de recuperação de capital (BI-03, D-22).
+        O Painel consolida o histórico e a operação. As despesas do histórico reduzem o resultado do mês.
       </Notice>
     </section>
   )

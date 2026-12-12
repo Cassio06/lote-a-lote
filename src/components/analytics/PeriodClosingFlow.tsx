@@ -474,8 +474,7 @@ export function PeriodClosingFlow({
 
           {review.source === 'legacy' ? (
             <Notice tone="action" role="note">
-              No histórico legado não há dedução automática de despesas gerais até resolver MIG-03 e
-              D-11/D-18. O fechamento registra apenas a competência e a cobertura histórica.
+              O fechamento registra a competência e a cobertura histórica. O Painel deduz as despesas gerais no resultado consolidado.
             </Notice>
           ) : null}
 

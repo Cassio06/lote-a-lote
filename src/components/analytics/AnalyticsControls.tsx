@@ -80,7 +80,7 @@ function draftToQuery(draft: Draft): MonthlyAnalyticsQuery {
 const SOURCE_DETAILS: readonly { readonly value: AnalyticsDataSource; readonly hint: string }[] = [
   { value: 'operational', hint: 'Vendas, ajustes e caixa registrados no aplicativo.' },
   { value: 'legacy', hint: 'Planilhas históricas confirmadas. Só competência, sem caixa.' },
-  { value: 'reconciled', hint: 'Indisponível até a MIG-03: não soma as duas fontes.' },
+  { value: 'reconciled', hint: 'Consolidado mensal disponível no Painel.' },
 ]
 
 const PRESET_LABELS: Record<WindowPreset, string> = {

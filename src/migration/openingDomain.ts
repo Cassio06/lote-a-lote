@@ -229,7 +229,7 @@ function safeLegacyDate(date: LegacyBusinessDate): LegacyBusinessDate | null {
 // ---------------------------------------------------------------------------
 
 /**
- * Com corte inclusivo (proposta provisória de `MIG03-CUTOFF-INCLUSIVITY`), um registro
+ * Com corte inclusivo, um registro
  * `month_only` no mês da data de referência é atravessado quando a data não é o último
  * dia do mês. O contrato nunca atribui um lado do corte a esse registro.
  * Registro `unknown` não tem posição verificável e é tratado como antes do corte, mas
@@ -746,8 +746,7 @@ function evaluateOverlapDecisions(
         code: 'overlap_values_diverge',
         severity: 'warning',
         message:
-          'Os valores divergem. O vínculo é registrado e o par fica fora do consolidado até a decisão de precedência.',
-        pendingDecisionId: 'MIG03-OVERLAP-VALUE-PRECEDENCE',
+          'Os valores divergem. O vínculo é registrado e o par fica fora da prévia por divergência de valores.',
       })
     } else {
       stateByKey.set(decision.pairKey, 'linked')
@@ -1896,7 +1895,7 @@ export function evaluateOpeningReview(
         blocksConfirmation: false,
         subjectId: evaluation.pair.pairKey,
         decisionId: null,
-        message: 'Sobreposição sem decisão. O legado fica fora do consolidado e visível na própria fonte.',
+        message: 'Sem vínculo confirmado. O Painel confere os dois lados do corte.',
       })
     } else if (evaluation.state === 'pending_value_decision') {
       pendingItems.push({
@@ -1905,8 +1904,8 @@ export function evaluateOpeningReview(
         status: 'blocked_by_decision',
         blocksConfirmation: false,
         subjectId: evaluation.pair.pairKey,
-        decisionId: 'MIG03-OVERLAP-VALUE-PRECEDENCE',
-        message: 'Valores divergem entre as fontes. Fora do consolidado até a decisão de precedência.',
+        decisionId: null,
+        message: 'O Painel bloqueia os meses com vínculos de valores divergentes.',
       })
     }
   }
@@ -1924,7 +1923,7 @@ export function evaluateOpeningReview(
       blocksConfirmation: false,
       subjectId: 'overlap',
       decisionId: null,
-      message: `Consulta de sobreposição incompleta (legado ${lookups.coverage.legacy}, operacional ${lookups.coverage.operational}, ${incompleteReviews.length} linha(s) legada(s) sem cobertura completa). Ausência de par não prova que não há sobreposição. Essas linhas ficam fora do consolidado.`,
+      message: `Consulta de sobreposição incompleta (legado ${lookups.coverage.legacy}, operacional ${lookups.coverage.operational}, ${incompleteReviews.length} linha(s) legada(s) sem cobertura completa). Ausência de par não prova que não há sobreposição. Essas linhas ficam fora da prévia da abertura.`,
     })
   }
 
@@ -1969,9 +1968,8 @@ export function evaluateOpeningReview(
       severity: 'warning',
       message:
         month.status === 'pending_reconciliation'
-          ? 'Mês atravessado pelo corte. O lado de cada registro não é deduzido e o mês fica fora do consolidado.'
-          : 'Conciliação explícita registrada. O mês continua fora do consolidado até a decisão do método.',
-      pendingDecisionId: 'MIG03-STRADDLING-METHOD',
+          ? 'Mês de transição. O Painel verifica os dois lados do corte.'
+          : 'Conciliação explícita registrada. O Painel confere os fatos atuais.',
     })
     pendingItems.push({
       pendingId: `straddling:${label}`,
@@ -1979,11 +1977,11 @@ export function evaluateOpeningReview(
       status: month.status === 'explicitly_reconciled' ? 'resolved' : 'open',
       blocksConfirmation: false,
       subjectId: label,
-      decisionId: 'MIG03-STRADDLING-METHOD',
+      decisionId: null,
       message:
         month.status === 'explicitly_reconciled'
           ? 'Mês atravessado com conciliação explícita registrada.'
-          : 'Mês atravessado pendente de conciliação explícita.',
+          : 'Mês de transição sem atestação na abertura. O Painel verifica os dois lados do corte.',
     })
   }
   for (const recordId of historyDigest.afterCutoff.recordIds) {

@@ -474,22 +474,22 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
     })
   }, 60_000)
 
-  it('conciliado: pré-corte bloqueado, mês atravessado excluído e pós-corte só com ausência comprovada', async () => {
+  it('consolidado vivo bloqueia apenas competências com fato do lado errado', async () => {
     const month = (data: Bi04DashboardReport, competence: CompetenceMonthKey) =>
       data.reconciled.months.find((candidate) => candidate.competenceKey === competence)!
 
     const clean = await dashboard({ source: 'reconciled' })
     expect(clean.reconciled.hasConfirmedOpening).toBe(true)
-    expect(clean.reconciled.snapshotFreshness).toBe('stale_or_unverified')
-    expect(month(clean, before).includedInTotals).toBe(false)
+    expect(clean.reconciled.snapshotFreshness).toBe('live')
+    expect(month(clean, before).realizedProfit).toEqual({ status: 'available', value: 30_000n })
     expect(month(clean, straddling)).toMatchObject({ includedInTotals: false, isStraddlingCompetence: true })
     expect(month(clean, after)).toMatchObject({ includedInTotals: true })
-    expect(month(clean, after).realizedProfit).toMatchObject({ status: 'partial', knownValue: 90_000n })
+    expect(month(clean, after).realizedProfit).toMatchObject({ status: 'available', value: 90_000n })
 
     await seedLegacy('Legado lançado depois do corte', `${after}-12`, 70_000, 40_000)
     const contaminated = await dashboard({ source: 'reconciled' })
     expect(month(contaminated, after).includedInTotals).toBe(false)
-    expect(month(contaminated, after).blockingReasons).toContain('mig03_legacy_records_after_cutoff')
+    expect(month(contaminated, after).blockingReasons).toContain('live_conflict')
 
     const narrowed = await dashboard({ source: 'reconciled', filters: { category: 'GPU' } })
     expect(narrowed.reconciled.months.filter((candidate) => candidate.includedInTotals)).toEqual([])
@@ -696,7 +696,7 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
     expect(refused.ok).toBe(false)
   }, 60_000)
 
-  it('carrega a conferência pré-corte via PostgREST sem alterar o consolidado de vendas', async () => {
+  it('carrega a conferência pré-corte via PostgREST e detecta despesa operacional retroativa', async () => {
     const baseline = await dashboard({ source: 'reconciled' })
     must(await createSupabaseFinanceService(clientA).createObligation({
       companyId: companyA,
@@ -725,8 +725,9 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
         straddlingMonth: { competenceKey: straddling, withinRequestedWindow: true },
       },
     })
-    expect(data.reconciled.months).toEqual(baseline.reconciled.months)
-    expect(data.reconciled.periodTotals).toEqual(baseline.reconciled.periodTotals)
+    expect(data.reconciled.months[0]?.conflicts.length).toBe(1)
+    expect(data.reconciled.months[0]?.includedInTotals).toBe(false)
+    expect(data.reconciled.months.slice(1)).toEqual(baseline.reconciled.months.slice(1))
     expect((await dashboard()).reconciled.precutoffExpenses).toBeUndefined()
     expect((await dashboard({ source: 'reconciled', filters: { category: 'GPU' } })).reconciled.precutoffExpenses).toBeUndefined()
   }, 60_000)

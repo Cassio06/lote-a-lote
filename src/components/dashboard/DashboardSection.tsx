@@ -395,16 +395,18 @@ function Workspace({
             <StraddlingNotice straddling={report.reconciled.straddlingCompetence} />
           ) : null}
           {report.source === 'reconciled' ? <ReconciledPanel reconciled={report.reconciled} onNavigate={onNavigate} /> : null}
-          <div className="grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-12">
-            <div className="min-w-0 lg:col-span-7">
-              <ResultHero result={report.result} onFocusMonth={focusMonth} onNavigate={onNavigate} />
+          {report.source === 'reconciled' ? <TodayPanel report={report} onNavigate={onNavigate} /> : (
+            <div className="grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-12">
+              <div className="min-w-0 lg:col-span-7">
+                <ResultHero result={report.result} onFocusMonth={focusMonth} onNavigate={onNavigate} />
+              </div>
+              <div className="min-w-0 lg:col-span-5">
+                <TodayPanel report={report} onNavigate={onNavigate} />
+              </div>
             </div>
-            <div className="min-w-0 lg:col-span-5">
-              <TodayPanel report={report} onNavigate={onNavigate} />
-            </div>
-          </div>
+          )}
           <SituationPanel report={report} />
-          <SeriesPanel result={report.result} onFocusMonth={focusMonth} />
+          {report.source !== 'reconciled' && <SeriesPanel result={report.result} onFocusMonth={focusMonth} />}
           <div className="grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-2">
             <CashPanel finance={report.finance} onNavigate={onNavigate} />
             <StockPanel stock={report.stockAndAlerts} onNavigate={onNavigate} />

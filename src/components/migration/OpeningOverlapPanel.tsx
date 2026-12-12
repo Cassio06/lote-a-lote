@@ -107,7 +107,7 @@ export function OpeningOverlapPanel({ draft, summary, errors, stale, hasReview, 
 
       {incomplete > 0 ? (
         <p role="status" className="hm-badge-attention rounded-xl p-3 text-xs leading-relaxed">
-          {incomplete} venda(s) legada(s) têm busca parcial ou não feita. Elas ficam fora do consolidado e não aceitam “ocorrências
+          {incomplete} venda(s) legada(s) têm busca parcial ou não feita. Elas ficam fora da prévia de abertura e não aceitam “ocorrências
           distintas”: mantenha sem conciliação ou vincule conferindo os pares exibidos.
         </p>
       ) : null}
@@ -193,7 +193,7 @@ export function OpeningOverlapPanel({ draft, summary, errors, stale, hasReview, 
                     ) : null}
                     {pair.valuesDiverge && decision?.decision === 'link_same_fact' ? (
                       <p className="text-[11px] leading-snug text-[var(--hm-attention)]">
-                        Vinculado com valores diferentes: o par fica fora do consolidado até a decisão de qual fonte vale.
+                        Vinculado com valores diferentes: o mês fica bloqueado no consolidado.
                       </p>
                     ) : null}
                     <div className="flex min-w-0 flex-col gap-1">
@@ -234,7 +234,7 @@ interface OpeningStraddlingPanelProps {
 
 /**
  * Mês legado atravessado pelo corte (CA-29). A decisão só registra a atestação do usuário:
- * não divide valores, não deduz de que lado do corte cada venda ficou e mantém o mês fora do consolidado.
+ * não divide valores, não deduz de que lado do corte cada venda ficou e preserva a conferência original.
  */
 export function OpeningStraddlingPanel({ draft, months, errors, stale, hasReview, onDecision }: OpeningStraddlingPanelProps) {
   const uid = useId()
@@ -264,7 +264,7 @@ export function OpeningStraddlingPanel({ draft, months, errors, stale, hasReview
           <li key={key}>
             <Fieldset legend={`Mês ${String(month.competenceMonth).padStart(2, '0')}/${month.competenceYear} · ${month.legacyRecordCount} registro(s)`}>
               <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">
-                Só o mês é conhecido. O sistema não deduz o lado do corte de cada registro e mantém este mês fora do consolidado.
+                Registros sem dia pertencem ao histórico. O Painel soma a operação posterior ao corte se não houver conflitos.
               </p>
               {month.legacyRecordIdsTruncated ? (
                 <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">
@@ -275,7 +275,7 @@ export function OpeningStraddlingPanel({ draft, months, errors, stale, hasReview
                 <Badge tone={month.status === 'explicitly_reconciled' ? 'gain' : 'attention'}>
                   {month.status === 'explicitly_reconciled' ? 'Conciliação registrada' : 'Pendente'}
                 </Badge>
-                <Badge tone="neutral">Fora do consolidado</Badge>
+                <Badge tone="neutral">Mês de transição</Badge>
               </div>
               <RadioOption
                 name={`${base}-kind`}

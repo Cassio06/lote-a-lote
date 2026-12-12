@@ -734,7 +734,7 @@ function mapSupabaseMigrationError(
       code: 'pending_decision_scope',
       message:
         rawMessage.replace(/^pending_decision_scope:\s*/i, '') ||
-        'A operação solicitada depende de decisão pendente (D-11/D-18) e permanece bloqueada.',
+        'A operação solicitada não está disponível nesta etapa da importação.',
       ...(pendingDecisionId ? { pendingDecisionId } : {}),
       ...(scopeGuardReason ? { scopeGuardReason } : {}),
       ...(fieldErrors ? { fieldErrors } : {}),

@@ -792,7 +792,7 @@ export const MIGRATION_REVERSAL_PENDING_STATE: MigrationBatchReversalState = {
   cascadeDeleteForbidden: true,
   dependencyCheckRequired: true,
   reason:
-    'Política de reversão auditável e verificação de dependências aguardam fechamento de D-11/D-18; exclusão em cascata permanece proibida.',
+    'A reversão de lotes confirmados não está disponível. A exclusão em cascata permanece proibida.',
 } as const
 
 export interface ConfirmMigrationBatchResult {

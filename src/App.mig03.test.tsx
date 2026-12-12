@@ -417,12 +417,12 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
       'item-comp1-aaaa',
     )
 
-    // 3. Mês atravessado (12/2026 com data de referência 2026-12-10): sem inferência de dia e fora do consolidado.
+    // 3. Mês atravessado (12/2026 com data de referência 2026-12-10): sem inferência de dia, identificado como transição.
     const straddlingGroup = within(screen.getByRole('group', { name: /Mês 12\/2026 · 1 registro\(s\)/ }))
     expect(
-      straddlingGroup.getByText(/Só o mês é conhecido\. O sistema não deduz o lado do corte/i),
+      straddlingGroup.getByText(/Registros sem dia pertencem ao histórico/i),
     ).toBeInTheDocument()
-    expect(straddlingGroup.getByText('Fora do consolidado')).toBeInTheDocument()
+    expect(straddlingGroup.getByText('Mês de transição')).toBeInTheDocument()
     expect(straddlingGroup.getByText('Pendente')).toBeInTheDocument()
 
     await user.click(straddlingGroup.getByRole('radio', { name: 'Registrar conciliação explícita' }))
@@ -447,7 +447,7 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
 
     const straddlingAfter = within(screen.getByRole('group', { name: /Mês 12\/2026 · 1 registro\(s\)/ }))
     expect(straddlingAfter.getByText('Conciliação registrada')).toBeInTheDocument()
-    expect(straddlingAfter.getByText('Fora do consolidado')).toBeInTheDocument()
+    expect(straddlingAfter.getByText('Mês de transição')).toBeInTheDocument()
 
     const consolidated = screen.getByRole('region', { name: 'Prévia consolidada (cada fato uma vez)' })
     expect(consolidated).toHaveTextContent('mês atravessado 1')

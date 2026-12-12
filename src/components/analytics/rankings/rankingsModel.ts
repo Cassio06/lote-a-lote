@@ -111,7 +111,7 @@ export const SHORT_BI02_REASON_LABELS: Record<Bi02UnavailableReason, string> = {
   non_positive_revenue_denominator: 'Receita não positiva',
   month_not_closed: 'Mês não fechado',
   no_comparable_closed_months: 'Sem meses comparáveis',
-  reconciled_pending_mig03: 'Aguarda MIG-03',
+  reconciled_pending_mig03: 'Consulte o consolidado no Painel',
   daily_granularity_unavailable: 'Sem granularidade diária',
   no_net_units: 'Sem unidades líquidas',
   no_eligible_turnover_observations: 'Sem observações de giro',

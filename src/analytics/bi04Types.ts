@@ -1,3 +1,4 @@
+import type { LiveMonths, MonthPart } from './bi04ReconciledMonths'
 import type { NavSectionId } from '../app/navigation'
 import type {
   MonetaryCoverageAggregate,
@@ -51,13 +52,11 @@ import type {
   AnalyticsResult,
   CashAttributionGapSummary,
   CompetenceMonthKey,
-  LegacyMonthlyAnalyticsReport,
   MetricUnavailableReason,
   MetricValue,
   MonthlyAnalyticsResponse,
   MonthlyCashPoint,
   MonthlyProfitRecordSummary,
-  OperationalMonthlyAnalyticsReport,
   OperationalResultAfterGeneralExpenses,
   OperationalSliceAttributionGaps,
   PeriodClosingEvidenceSummary,
@@ -236,65 +235,6 @@ export type Bi04SourceInput<T> =
 // Entradas da consolidação comprovada (MIG-03) e fotografias condicionais (MIG-04)
 // =============================================================================
 
-/**
- * Evidência mensal de sobreposição derivada das tabelas persistidas da MIG-03
- * (`company_openings`, `opening_overlap_decisions`, `opening_straddling_months`)
- * cruzadas com os registros de `legacy_sales_records` e `sales` da competência.
- *
- * Só é aceita quando `snapshotFreshness === 'verified_unchanged'` e cobertura completa.
- */
-export interface Bi04ReconciledMonthProofInput {
-  readonly competenceKey: CompetenceMonthKey
-  /** Registros legados pré-corte sem candidatos (verificados sob cobertura completa). */
-  readonly legacyVerifiedNoCandidateCount: number
-  readonly legacyVerifiedNoCandidateRevenueCents: AggregateMoneyCents
-  readonly legacyVerifiedNoCandidateKnownCostCents: AggregateMoneyCents
-  /** Lucro conhecido apenas das linhas com custo conhecido (nunca infla lucro com linha sem custo). */
-  readonly legacyVerifiedNoCandidateKnownProfitCents: AggregateMoneyCents
-  readonly legacyVerifiedNoCandidateUnknownCostCount: number
-  /** Registros legados com todos os pares decididos como `distinct_occurrences`. */
-  readonly distinctLegacyCount: number
-  readonly distinctLegacyRevenueCents: AggregateMoneyCents
-  readonly distinctLegacyKnownCostCents: AggregateMoneyCents
-  readonly distinctLegacyKnownProfitCents: AggregateMoneyCents
-  readonly distinctLegacyUnknownCostCount: number
-  /** Pares `linked` (sem divergência): venda operacional já está na BI-01, legado deduplicado. */
-  readonly linkedDedupedLegacyCount: number
-  /** Pendências que impedem inclusão das linhas legadas afetadas no consolidado. */
-  readonly pendingValueDecisionCount: number
-  readonly unreconciledLegacyCount: number
-  readonly notReviewedLegacyCount: number
-  /** Anomalia: registros legados com competência posterior à data de corte. */
-  readonly afterCutoffLegacyCount: number
-}
-
-/**
- * Presença de registros legados numa competência, lida ao vivo. Só prova ausência quando a leitura
- * da competência é completa.
- */
-export interface Bi04LegacyPresenceProof {
-  readonly competenceKey: CompetenceMonthKey
-  readonly readCompleteness: 'complete' | 'partial'
-  readonly legacyRecordCount: number
-}
-
-export interface Bi04ReconciledEvidenceInput {
-  readonly operationalReport?: OperationalMonthlyAnalyticsReport | null
-  readonly legacyReport?: LegacyMonthlyAnalyticsReport | null
-  /**
-   * Prova de que não houve inserção/alteração em `legacy_sales_records` nem em vendas pré-corte
-   * após `company_openings.confirmed_at`. A MIG-03 hoje não persiste fingerprint vivo para isso.
-   */
-  readonly snapshotFreshness: 'verified_unchanged' | 'stale_or_unverified'
-  /** Evidência mensal explícita por competência (necessária porque `historyDigest` é global). */
-  readonly byMonth?: readonly Bi04ReconciledMonthProofInput[]
-  /**
-   * Prova por competência usada nos meses posteriores ao corte. Sem ela (ou sem a evidência mensal
-   * completa em `byMonth`), o mês pós-corte fica bloqueado: desconhecido não é zero.
-   */
-  readonly legacyPresenceByMonth?: readonly Bi04LegacyPresenceProof[]
-}
-
 export type Bi04EquitySnapshotScope =
   | 'business_only'
   | 'mixed_business_and_personal'
@@ -378,7 +318,7 @@ export interface Bi04DashboardInputs {
    */
   readonly openingCashPositionProof?: Bi04SourceInput<OpeningCashSingleSnapshotRead>
   readonly positionSnapshot?: Bi04PositionComponentsSnapshot
-  readonly reconciledEvidence?: Bi04ReconciledEvidenceInput
+  readonly liveMonths?: LiveMonths
   /**
    * Leitura em snapshot único da prova mensal gravada na abertura
    * (`public.query_opening_monthly_history_evidence`). Só alimenta o diagnóstico de integridade do
@@ -722,36 +662,23 @@ export interface Bi04StraddlingCompetenceHighlight {
   readonly userConfirmed: boolean
   readonly legacyRecordCount: number
   readonly reconciliationNote: string | null
-  /** Invariante MIG-03: o lado do corte nunca é deduzido. */
-  readonly sideOfCutoffDeduced: false
-  /** Invariante MIG-03: o mês atravessado nunca entra no consolidado enquanto `MIG03-STRADDLING-METHOD` estiver aberta. */
-  readonly includedInConsolidatedView: false
 }
 
 export type Bi04ReconciledMonthZone = 'before_cutoff' | 'straddling_cutoff' | 'after_cutoff'
 
 export type Bi04ReconciledMonthStatus =
   | 'operational_post_cutoff'
-  | 'proven_intersection_calculable'
-  | 'excluded_straddling_month'
+  | 'history'
+  | 'transition'
   | 'blocked_by_overlap_or_coverage'
   | 'blocked_no_confirmed_opening'
 
 export type Bi04ConsolidationGapCode =
   | 'no_confirmed_mig03_opening'
-  | 'mig03_snapshot_not_live_revalidated'
-  | 'mig03_history_digest_not_monthly'
-  | 'mig03_revenue_basis_excludes_neg04_adjustments'
-  | 'mig03_lookup_coverage_incomplete'
-  | 'mig03_straddling_month_excluded'
-  | 'mig03_unresolved_or_divergent_overlap'
-  | 'mig03_legacy_records_after_cutoff'
-  | 'mig03_after_cutoff_absence_unproven'
+  | 'live_read_unavailable'
+  | 'live_conflict'
   | 'mig03_opening_state_unavailable'
-  | 'mig03_legacy_expenses_unreconciled'
   | 'unsupported_operational_filters_for_legacy'
-  | 'decision_mig03_cutoff_real_open'
-  | 'decision_mig03_policies_open'
 
 export interface Bi04ConsolidationGap {
   readonly code: Bi04ConsolidationGapCode
@@ -768,12 +695,14 @@ export interface Bi04ReconciledMonthEvaluation {
   readonly includedInTotals: boolean
   readonly isStraddlingCompetence: boolean
   readonly deduplicatedLinkedCount: number
-  readonly distinctLegacyCount: number
-  readonly legacyVerifiedNoCandidateCount: number
-  readonly excludedUnreconciledCount: number
-  readonly excludedPendingValueCount: number
-  readonly excludedNotReviewedCount: number
-  readonly excludedAfterCutoffLegacyCount: number
+  readonly history: MonthPart | null
+  readonly operation: MonthPart | null
+  readonly conflicts: readonly string[]
+  readonly events: readonly string[]
+  readonly missing: number
+  readonly result: MetricValue<bigint>
+  readonly provisional: boolean
+  readonly eligible: boolean
   readonly netRevenue: MetricValue<AggregateMoneyCents>
   readonly recognizedCost: MetricValue<AggregateMoneyCents>
   readonly realizedProfit: MetricValue<AggregateMoneyCents>
@@ -785,7 +714,8 @@ export interface Bi04ReconciledSection {
   readonly persistedProof: Bi04Mig03PersistedProofSummary | null
   /** Competência atravessada pelo corte, destacada sempre que existir. */
   readonly straddlingCompetence: Bi04StraddlingCompetenceHighlight | null
-  readonly snapshotFreshness: 'verified_unchanged' | 'stale_or_unverified' | 'not_applicable'
+  readonly bestMonths: readonly CompetenceMonthKey[]
+  readonly snapshotFreshness: 'live' | 'stale_or_unverified' | 'not_applicable'
   readonly intersectionStatus:
     | 'proven_complete'
     | 'proven_partial'
@@ -803,7 +733,6 @@ export interface Bi04ReconciledSection {
     readonly cashSeries: 'operational_only_legacy_has_no_cash'
     readonly turnover: 'operational_only_legacy_lacks_exact_dates'
     readonly sellThrough: 'operational_only_legacy_lacks_cohort'
-    readonly resultAfterGeneralExpenses: 'unavailable_pending_d11_d18'
   }
   readonly blockingGaps: readonly Bi04ConsolidationGap[]
   /**

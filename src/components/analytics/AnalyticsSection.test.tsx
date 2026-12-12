@@ -336,9 +336,9 @@ describe('BI-01 · tela de Inteligência', () => {
       await user.click(screen.getByRole('radio', { name: /Consolidado conciliado/ }))
       await user.click(screen.getByRole('button', { name: 'Aplicar consulta' }))
 
-      const panel = await screen.findByRole('region', { name: 'Consolidado conciliado indisponível' })
+      const panel = await screen.findByRole('region', { name: 'Consolidado conciliado no Painel' })
       expect(within(panel).getByText('Nenhum total foi calculado.')).toBeInTheDocument()
-      expect(within(panel).getByText(/D-11 e D-18/)).toBeInTheDocument()
+      expect(within(panel).getByText(/No Painel, escolha Consolidado conciliado/)).toBeInTheDocument()
       expect(screen.queryByRole('heading', { name: 'Série mensal' })).not.toBeInTheDocument()
       expect(screen.queryByRole('table', { name: /Meses da janela/ })).not.toBeInTheDocument()
       expect(within(panel).getByText('Possíveis sobreposições entre as fontes')).toBeInTheDocument()
@@ -573,7 +573,7 @@ describe('BI-01 · tela de Inteligência', () => {
         ),
       ).toBeInTheDocument()
       expect(
-        screen.getByText(/visão consolidada conciliada \(MIG-03, D-11 e D-18\)/i),
+        screen.getByText(/O Painel consolida o histórico e a operação/i),
       ).toBeInTheDocument()
     })
   })

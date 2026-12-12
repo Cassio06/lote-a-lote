@@ -168,22 +168,6 @@ export const OPENING_PENDING_DECISIONS: readonly OpeningPendingDecisionDescripto
       'Aceita qualquer data válida e não futura como entrada sintética. Nenhum valor real é codificado nem presumido.',
   },
   {
-    id: 'MIG03-CUTOFF-INCLUSIVITY',
-    origin: 'PRODUCT',
-    question:
-      'A fotografia reflete o fim do dia da data de referência (inclusiva) ou o início dele (exclusiva)?',
-    contractBehavior:
-      'Proposta provisória: fim do dia, inclusiva. Só afeta a detecção de mês atravessado e a data limite de entrada de unidades.',
-  },
-  {
-    id: 'MIG03-STRADDLING-METHOD',
-    origin: 'PRODUCT',
-    question:
-      'Como conciliar um mês legado atravessado pelo corte? Quais evidências bastam e o mês entra no consolidado depois disso?',
-    contractBehavior:
-      'Registra apenas a atestação explícita do usuário. Não deduz dia, não rateia valores e mantém o mês fora do consolidado até a decisão.',
-  },
-  {
     id: 'MIG03-RESERVED-UNITS',
     origin: 'PRODUCT',
     question:
@@ -212,14 +196,6 @@ export const OPENING_PENDING_DECISIONS: readonly OpeningPendingDecisionDescripto
       'Contas a receber e a pagar entram como total agregado ou por documento/contraparte, com vencimento?',
     contractBehavior:
       'Total agregado obrigatório. Detalhamento opcional, com soma exata igual ao total e vencimento nunca deduzido.',
-  },
-  {
-    id: 'MIG03-OVERLAP-VALUE-PRECEDENCE',
-    origin: 'D-11_D-18',
-    question:
-      'Quando venda detalhada e candidata legada vinculadas divergem em valor, qual fonte prevalece no consolidado?',
-    contractBehavior:
-      'Nenhuma prevalece. O par vinculado com divergência fica `pending_value_decision` e fora do consolidado. As duas fontes continuam consultáveis.',
   },
   {
     id: 'MIG03-OVERLAP-CARDINALITY',
@@ -725,7 +701,7 @@ export interface OpeningStraddlingMonth {
   /** Contagem exata de registros legados do mês. `legacyRecordIds` pode ser um recorte. */
   readonly legacyRecordCount: number
   readonly legacyRecordIdsTruncated: boolean
-  /** Sempre `false` enquanto `MIG03-STRADDLING-METHOD` estiver aberta. */
+  /** A prévia da abertura exclui a transição. O Painel faz a leitura viva. */
   readonly includedInConsolidatedView: false
 }
 

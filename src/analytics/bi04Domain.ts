@@ -1,3 +1,4 @@
+import { evaluateLiveMonth, PROVISIONAL_REASON, CHECK_CONFLICTS, type LiveMonths } from './bi04ReconciledMonths'
 import { escapeCsvField, sanitizeCsvCell } from '../app/csv'
 import { formatBrlCents } from '../domain/acquisitions'
 import type { AggregateMoneyCents, CurrencyCode } from '../domain/contracts'
@@ -77,7 +78,6 @@ import {
   type Bi04ConditionalMig04SnapshotView,
   type Bi04ConditionalMig04Snapshots,
   type Bi04ConsolidationGap,
-  type Bi04ConsolidationGapCode,
   type Bi04CsvExportOptions,
   type Bi04CsvExportResult,
   type Bi04DashboardInputs,
@@ -104,9 +104,6 @@ import {
   type Bi04PositionMetric,
   type Bi04PositionUnavailableReason,
   type Bi04QuickAction,
-  type Bi04ReconciledEvidenceInput,
-  type Bi04ReconciledMonthEvaluation,
-  type Bi04ReconciledMonthProofInput,
   type Bi04ReconciledSection,
   type Bi04ResultSection,
   type Bi04SourceInput,
@@ -1728,9 +1725,9 @@ export function evaluateBi04ReconciledIntersection(params: {
   readonly persistedOpening: PersistedOpeningState | null
   /** O estado da abertura não pôde ser lido: nada se conclui sobre haver ou não abertura. */
   readonly openingStateUnavailable?: boolean
-  readonly reconciledEvidence?: Bi04ReconciledEvidenceInput
+  readonly liveMonths?: LiveMonths
 }): Bi04ReconciledSection {
-  const { companyId, temporal, filters, persistedOpening, reconciledEvidence } = params
+  const { companyId, temporal, filters, persistedOpening, liveMonths } = params
   const months = enumerateCompetenceMonths(
     temporal.competencePeriod.startMonth,
     temporal.competencePeriod.endMonth,
@@ -1752,7 +1749,6 @@ export function evaluateBi04ReconciledIntersection(params: {
     cashSeries: 'operational_only_legacy_has_no_cash' as const,
     turnover: 'operational_only_legacy_lacks_exact_dates' as const,
     sellThrough: 'operational_only_legacy_lacks_cohort' as const,
-    resultAfterGeneralExpenses: 'unavailable_pending_d11_d18' as const,
   }
 
   const blockingGaps: Bi04ConsolidationGap[] = []
@@ -1762,6 +1758,12 @@ export function evaluateBi04ReconciledIntersection(params: {
     }
   }
 
+  const unsupported = operationalNarrowFilters.length > 0
+  if (unsupported) pushGap({
+    code: 'unsupported_operational_filters_for_legacy',
+    category: 'coverage_incomplete', blocksCalculation: true, decisionIds: [],
+    message: 'O consolidado não se aplica a este recorte. Remova os filtros de categoria, marca, condição, canal ou lote.',
+  })
   if (!persistedOpening) {
     const openingGap: Bi04ConsolidationGap = params.openingStateUnavailable
       ? {
@@ -1770,15 +1772,15 @@ export function evaluateBi04ReconciledIntersection(params: {
           blocksCalculation: true,
           decisionIds: [],
           message:
-            'Não foi possível ler o estado da abertura (MIG-03); nada se conclui sobre haver abertura confirmada.',
+            'Não foi possível consultar a abertura. Atualize o Painel para tentar novamente.',
         }
       : {
           code: 'no_confirmed_mig03_opening',
           category: 'mig03_persistence',
           blocksCalculation: true,
-          decisionIds: ['D-11', 'D-18', 'MIG03-CUTOFF-REAL'],
+          decisionIds: ['MIG03-CUTOFF-REAL'],
           message:
-            'Não há abertura confirmada em public.company_openings (MIG-03). Operacional e legado seguem apenas separados.',
+            'Confirme a abertura em Importação para combinar o histórico e a operação.',
         }
     pushGap(openingGap)
     return {
@@ -1787,23 +1789,11 @@ export function evaluateBi04ReconciledIntersection(params: {
       straddlingCompetence: null,
       snapshotFreshness: 'not_applicable',
       intersectionStatus: 'blocked',
-      months: months.map((m) => ({
-        competenceKey: m.competenceKey,
-        zone: 'before_cutoff',
-        status: 'blocked_no_confirmed_opening',
-        includedInTotals: false,
-        isStraddlingCompetence: false,
-        deduplicatedLinkedCount: 0,
-        distinctLegacyCount: 0,
-        legacyVerifiedNoCandidateCount: 0,
-        excludedUnreconciledCount: 0,
-        excludedPendingValueCount: 0,
-        excludedNotReviewedCount: 0,
-        excludedAfterCutoffLegacyCount: 0,
-        netRevenue: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-        recognizedCost: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-        realizedProfit: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-        blockingReasons: [openingGap.code],
+      bestMonths: [],
+      months: months.map(({ competenceKey }) => ({
+        ...evaluateLiveMonth(competenceKey, '2100-12', undefined, false),
+        zone: 'before_cutoff', isStraddlingCompetence: false,
+        status: 'blocked_no_confirmed_opening', blockingReasons: [openingGap.code],
       })),
       calculableMonthCount: 0,
       excludedMonthCount: months.length,
@@ -1854,8 +1844,6 @@ export function evaluateBi04ReconciledIntersection(params: {
         userConfirmed: persistedStraddling.userConfirmed,
         legacyRecordCount: persistedStraddling.legacyRecordCount,
         reconciliationNote: persistedStraddling.reconciliationNote,
-        sideOfCutoffDeduced: false,
-        includedInConsolidatedView: false,
       }
     : cutoffIsMidMonth
       ? {
@@ -1867,490 +1855,53 @@ export function evaluateBi04ReconciledIntersection(params: {
           userConfirmed: false,
           legacyRecordCount: persistedOpening.historyDigest.straddling.recordCount,
           reconciliationNote: null,
-          sideOfCutoffDeduced: false,
-          includedInConsolidatedView: false,
         }
       : null
 
-  // Lacunas estruturais e de decisão sempre verdadeiras na base atual da MIG-03
-  pushGap({
-    code: 'decision_mig03_cutoff_real_open',
-    category: 'decision_pending',
-    blocksCalculation: false,
-    decisionIds: ['D-11', 'D-18', 'MIG03-CUTOFF-REAL'],
-    message:
-      'Data de corte real e saldos reais permanecem abertos em MIG03-CUTOFF-REAL (dados sintéticos apenas).',
-  })
-  pushGap({
-    code: 'decision_mig03_policies_open',
-    category: 'decision_pending',
-    blocksCalculation: false,
-    decisionIds: [
-      'MIG03-CUTOFF-INCLUSIVITY',
-      'MIG03-STRADDLING-METHOD',
-      'MIG03-OVERLAP-VALUE-PRECEDENCE',
-      'MIG03-OVERLAP-CARDINALITY',
-      'MIG03-REOPENING',
-    ],
-    message:
-      'Padrões iniciais da MIG-03 (mig-03-initial-defaults.v1) aguardam confirmação de Cássio; não resolvem D-11/D-18.',
-  })
-  pushGap({
-    code: 'mig03_legacy_expenses_unreconciled',
-    category: 'mig03_persistence',
-    blocksCalculation: false,
-    decisionIds: ['D-11', 'D-18'],
-    message:
-      'MIG-03 não reconcilia legacy_period_expenses com despesas gerais operacionais; resultado após despesas segue indisponível no consolidado.',
+  if (liveMonths) assertSameCompany(companyId, liveMonths.companyId, 'Consolidado')
+  const opening = liveMonths?.opening
+  const verified = !unsupported && liveMonths && opening &&
+    opening.openingId === persistedOpening.openingId && opening.referenceDate === persistedOpening.referenceDate &&
+    opening.reviewVersion === persistedOpening.reviewVersion && opening.serverTimezone === persistedOpening.serverTimezone &&
+    opening.cutoffSemantics === persistedOpening.cutoffSemantics && liveMonths.months.length === months.length &&
+    months.every(({ competenceKey }, index) => {
+      const entry = liveMonths.months[index]
+      return entry?.month === competenceKey && !(entry.history && competenceKey > cutoffMonth) &&
+        !(entry.operation && (competenceKey < cutoffMonth || (competenceKey === cutoffMonth && !cutoffIsMidMonth)))
+    })
+  if (!unsupported && !verified) pushGap({
+    code: 'live_read_unavailable',
+    category: 'coverage_incomplete', blocksCalculation: true, decisionIds: [],
+    message: 'Não foi possível conferir o histórico e a operação na mesma leitura. Atualize o Painel.',
   })
 
-  if (
-    persistedOpening.historyDigest.operationalSalesWithAdjustmentsCount &&
-    persistedOpening.historyDigest.operationalSalesWithAdjustmentsCount > 0
-  ) {
-    pushGap({
-      code: 'mig03_revenue_basis_excludes_neg04_adjustments',
-      category: 'mig03_persistence',
-      blocksCalculation: false,
-      decisionIds: ['D-14', 'D-11', 'D-18'],
-      message:
-        'A sobreposição persistida na MIG-03 compara receita cobrada na entrega sem descontar ajustes pós-venda NEG-04; falta definir sua precedência no consolidado.',
-    })
+  const evaluated = months.map(({ competenceKey }, i) =>
+    evaluateLiveMonth(competenceKey, cutoffMonth, verified ? liveMonths.months[i] : undefined, unsupported))
+  const included = evaluated.filter((m) => m.includedInTotals)
+  const excluded = months.length - included.length
+  const bestMonths: CompetenceMonthKey[] = []
+  let best: bigint | null = null
+  for (const m of evaluated) {
+    if (!m.eligible || m.realizedProfit.status !== 'available') continue
+    const profit = m.realizedProfit.value
+    if (best === null || profit > best) {
+      best = profit
+      bestMonths.length = 0
+    }
+    if (profit === best) bestMonths.push(m.competenceKey)
   }
-
-  const lookupComplete =
-    persistedOpening.lookupCoverage.legacy === 'complete' &&
-    persistedOpening.lookupCoverage.operational === 'complete' &&
-    persistedOpening.historyDigest.legacyNotReviewedCount === 0
-
-  if (!lookupComplete) {
-    pushGap({
-      code: 'mig03_lookup_coverage_incomplete',
-      category: 'coverage_incomplete',
-      blocksCalculation: true,
-      decisionIds: ['D-11', 'D-18'],
-      message:
-        'Cobertura de busca de sobreposição da abertura não é completa (partial_bounded, not_reviewed ou registros legados fora da revisão); ausência de par não comprova ausência de duplicidade.',
-    })
+  const periodTotals = !included.length ? null : {
+    netRevenue: aggregateMetricValues(evaluated.map((m) => m.netRevenue)),
+    recognizedCost: aggregateMetricValues(evaluated.map((m) => m.recognizedCost)),
+    realizedProfit: aggregateMetricValues(evaluated.map((m) => m.realizedProfit)),
   }
-
-  const snapshotFreshness = reconciledEvidence?.snapshotFreshness ?? 'stale_or_unverified'
-  if (snapshotFreshness !== 'verified_unchanged') {
-    pushGap({
-      code: 'mig03_snapshot_not_live_revalidated',
-      category: 'mig03_persistence',
-      blocksCalculation: true,
-      decisionIds: ['MIG03-REOPENING'],
-      message:
-        'Para incluir o pré-corte nos totais, a consulta precisa validar a prova mensal junto com os valores das fontes e dos vínculos.',
-    })
-  }
-
-  const opReport = reconciledEvidence?.operationalReport ?? null
-  if (opReport) {
-    assertSameCompany(companyId, opReport.companyId, 'BI-01 operacional (consolidado)')
-  }
-  const opByMonth = new Map<CompetenceMonthKey, OperationalMonthlyCompetencePoint>(
-    (opReport?.competenceSeries ?? []).map((p) => [p.competenceKey, p]),
-  )
-  const proofByMonth = new Map<CompetenceMonthKey, Bi04ReconciledMonthProofInput>(
-    (reconciledEvidence?.byMonth ?? []).map((p) => [p.competenceKey, p]),
-  )
-  const presenceByMonth = new Map(
-    (reconciledEvidence?.legacyPresenceByMonth ?? []).map((p) => [p.competenceKey, p]),
-  )
-
-  if (operationalNarrowFilters.length > 0) {
-    pushGap({
-      code: 'unsupported_operational_filters_for_legacy',
-      category: 'coverage_incomplete',
-      blocksCalculation: true,
-      decisionIds: ['D-11', 'D-18'],
-      message:
-        'Filtros operacionais ativos (categoria, marca, condição, canal ou aquisição) não são suportados por registros legados; meses pré-corte com legado ficam bloqueados.',
-    })
-  }
-
-  const evaluatedMonths: Bi04ReconciledMonthEvaluation[] = []
-
-  for (const m of months) {
-    const key = m.competenceKey
-    const cmp = compareCompetenceMonthKeys(key, cutoffMonth)
-    const opPoint = opByMonth.get(key) ?? null
-    const monthProof = proofByMonth.get(key) ?? null
-
-    // Zona 2: competência atravessada pelo corte (sempre destacada e excluída)
-    if (straddlingCompetence && key === straddlingCompetence.competenceKey) {
-      pushGap({
-        code: 'mig03_straddling_month_excluded',
-        category: 'mig03_persistence',
-        blocksCalculation: true,
-        decisionIds: ['MIG03-STRADDLING-METHOD', 'MIG03-CUTOFF-INCLUSIVITY'],
-        message: `Competência ${key} atravessada pela data de corte ${persistedOpening.referenceDate}: lado do corte nunca deduzido e mês mantido fora do consolidado.`,
-      })
-      evaluatedMonths.push({
-        competenceKey: key,
-        zone: 'straddling_cutoff',
-        status: 'excluded_straddling_month',
-        includedInTotals: false,
-        isStraddlingCompetence: true,
-        deduplicatedLinkedCount: 0,
-        distinctLegacyCount: 0,
-        legacyVerifiedNoCandidateCount: 0,
-        excludedUnreconciledCount: 0,
-        excludedPendingValueCount: 0,
-        excludedNotReviewedCount: 0,
-        excludedAfterCutoffLegacyCount: 0,
-        netRevenue: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-        recognizedCost: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-        realizedProfit: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-        blockingReasons: ['mig03_straddling_month_excluded'],
-      })
-      continue
-    }
-
-    // Zona 3: estritamente posterior ao mês de corte (universo operacional BI-01)
-    if (cmp > 0) {
-      const presence = presenceByMonth.get(key) ?? null
-      const afterCutoffLegacyCount = Math.max(
-        presence?.legacyRecordCount ?? 0,
-        monthProof?.afterCutoffLegacyCount ?? 0,
-      )
-      // Desconhecido não é zero: o mês só entra com a ausência de legado comprovada nele.
-      const absenceProven = presence ? presence.readCompleteness === 'complete' : monthProof !== null
-      let blockedBy: Bi04ConsolidationGapCode | null = null
-      if (afterCutoffLegacyCount > 0) {
-        blockedBy = 'mig03_legacy_records_after_cutoff'
-        pushGap({
-          code: blockedBy,
-          category: 'coverage_incomplete',
-          blocksCalculation: true,
-          decisionIds: ['D-11', 'D-18'],
-          message: `Há ${afterCutoffLegacyCount} registro(s) legado(s) em ${key}, após o corte ${persistedOpening.referenceDate}; mês bloqueado para evitar duplicação.`,
-        })
-      } else if (!absenceProven) {
-        blockedBy = 'mig03_after_cutoff_absence_unproven'
-        pushGap({
-          code: blockedBy,
-          category: 'reader_missing',
-          blocksCalculation: true,
-          decisionIds: ['D-11', 'D-18'],
-          message: `Sem leitura completa que comprove a ausência de registros legados nas competências posteriores ao corte ${persistedOpening.referenceDate}.`,
-        })
-      } else if (operationalNarrowFilters.length > 0) {
-        blockedBy = 'unsupported_operational_filters_for_legacy'
-      }
-      if (blockedBy !== null) {
-        evaluatedMonths.push({
-          competenceKey: key,
-          zone: 'after_cutoff',
-          status: 'blocked_by_overlap_or_coverage',
-          includedInTotals: false,
-          isStraddlingCompetence: false,
-          deduplicatedLinkedCount: 0,
-          distinctLegacyCount: 0,
-          legacyVerifiedNoCandidateCount: 0,
-          excludedUnreconciledCount: 0,
-          excludedPendingValueCount: 0,
-          excludedNotReviewedCount: 0,
-          excludedAfterCutoffLegacyCount: afterCutoffLegacyCount,
-          netRevenue: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-          recognizedCost: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-          realizedProfit: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-          blockingReasons: [blockedBy],
-        })
-        continue
-      }
-
-      if (!opPoint) {
-        evaluatedMonths.push({
-          competenceKey: key,
-          zone: 'after_cutoff',
-          status: 'blocked_by_overlap_or_coverage',
-          includedInTotals: false,
-          isStraddlingCompetence: false,
-          deduplicatedLinkedCount: 0,
-          distinctLegacyCount: 0,
-          legacyVerifiedNoCandidateCount: 0,
-          excludedUnreconciledCount: 0,
-          excludedPendingValueCount: 0,
-          excludedNotReviewedCount: 0,
-          excludedAfterCutoffLegacyCount: 0,
-          netRevenue: { status: 'unavailable', value: null, reason: 'no_data' },
-          recognizedCost: { status: 'unavailable', value: null, reason: 'no_data' },
-          realizedProfit: { status: 'unavailable', value: null, reason: 'no_data' },
-          blockingReasons: [],
-        })
-        continue
-      }
-
-      evaluatedMonths.push({
-        competenceKey: key,
-        zone: 'after_cutoff',
-        status: 'operational_post_cutoff',
-        includedInTotals: true,
-        isStraddlingCompetence: false,
-        deduplicatedLinkedCount: 0,
-        distinctLegacyCount: 0,
-        legacyVerifiedNoCandidateCount: 0,
-        excludedUnreconciledCount: 0,
-        excludedPendingValueCount: 0,
-        excludedNotReviewedCount: 0,
-        excludedAfterCutoffLegacyCount: 0,
-        netRevenue: opPoint.netRevenue,
-        recognizedCost: opPoint.recognizedCost,
-        realizedProfit: opPoint.realizedProfit,
-        blockingReasons: [],
-      })
-      continue
-    }
-
-    // Zona 1: estritamente anterior ao mês de corte (ou mês de corte fechado exatamente no último dia)
-    const monthReasons: Bi04ConsolidationGapCode[] = []
-    if (operationalNarrowFilters.length > 0) {
-      monthReasons.push('unsupported_operational_filters_for_legacy')
-    }
-    if (!lookupComplete) {
-      monthReasons.push('mig03_lookup_coverage_incomplete')
-    }
-    if (snapshotFreshness !== 'verified_unchanged') {
-      monthReasons.push('mig03_snapshot_not_live_revalidated')
-    }
-    if (!monthProof) {
-      pushGap({
-        code: 'mig03_history_digest_not_monthly',
-        category: 'reader_missing',
-        blocksCalculation: true,
-        decisionIds: ['D-11', 'D-18'],
-        message:
-          'A apuração mensal ainda precisa ligar os valores da BI-01 aos vínculos confirmados na abertura.',
-      })
-      monthReasons.push('mig03_history_digest_not_monthly')
-    } else {
-      if (monthProof.pendingValueDecisionCount > 0 || monthProof.unreconciledLegacyCount > 0) {
-        pushGap({
-          code: 'mig03_unresolved_or_divergent_overlap',
-          category: 'coverage_incomplete',
-          blocksCalculation: true,
-          decisionIds: ['MIG03-OVERLAP-VALUE-PRECEDENCE'],
-          message: `Competência ${key} possui sobreposição pendente (${monthProof.unreconciledLegacyCount}) ou divergente (${monthProof.pendingValueDecisionCount}); mantida fora do consolidado.`,
-        })
-        monthReasons.push('mig03_unresolved_or_divergent_overlap')
-      }
-      if (monthProof.notReviewedLegacyCount > 0) {
-        pushGap({
-          code: 'mig03_lookup_coverage_incomplete',
-          category: 'coverage_incomplete',
-          blocksCalculation: true,
-          decisionIds: ['D-11', 'D-18'],
-          message: `Competência ${key} tem ${monthProof.notReviewedLegacyCount} registro(s) legado(s) sem revisão de sobreposição.`,
-        })
-        monthReasons.push('mig03_lookup_coverage_incomplete')
-      }
-    }
-
-    if (monthReasons.length > 0 || !monthProof) {
-      evaluatedMonths.push({
-        competenceKey: key,
-        zone: 'before_cutoff',
-        status: 'blocked_by_overlap_or_coverage',
-        includedInTotals: false,
-        isStraddlingCompetence: false,
-        deduplicatedLinkedCount: monthProof?.linkedDedupedLegacyCount ?? 0,
-        distinctLegacyCount: monthProof?.distinctLegacyCount ?? 0,
-        legacyVerifiedNoCandidateCount: monthProof?.legacyVerifiedNoCandidateCount ?? 0,
-        excludedUnreconciledCount: monthProof?.unreconciledLegacyCount ?? 0,
-        excludedPendingValueCount: monthProof?.pendingValueDecisionCount ?? 0,
-        excludedNotReviewedCount: monthProof?.notReviewedLegacyCount ?? 0,
-        excludedAfterCutoffLegacyCount: monthProof?.afterCutoffLegacyCount ?? 0,
-        netRevenue: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-        recognizedCost: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-        realizedProfit: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-        blockingReasons: monthReasons,
-      })
-      continue
-    }
-
-    // Interseção comprovada: soma operacional BI-01 (linked contado 1x) + legado sem candidato verificado + legado distinct
-    if (
-      monthProof.legacyVerifiedNoCandidateUnknownCostCount === 0 &&
-      monthProof.legacyVerifiedNoCandidateKnownProfitCents !==
-        monthProof.legacyVerifiedNoCandidateRevenueCents -
-          monthProof.legacyVerifiedNoCandidateKnownCostCents
-    ) {
-      throw new Bi04ValidationError(
-        'inconsistent_reconciled_proof',
-        `Prova reconciliada inconsistente em ${key}: lucro legado sem candidato diverge de receita - custo.`,
-      )
-    }
-    if (
-      monthProof.distinctLegacyUnknownCostCount === 0 &&
-      monthProof.distinctLegacyKnownProfitCents !==
-        monthProof.distinctLegacyRevenueCents - monthProof.distinctLegacyKnownCostCents
-    ) {
-      throw new Bi04ValidationError(
-        'inconsistent_reconciled_proof',
-        `Prova reconciliada inconsistente em ${key}: lucro legado distinto diverge de receita - custo.`,
-      )
-    }
-
-    const legacyAddedCount = monthProof.legacyVerifiedNoCandidateCount + monthProof.distinctLegacyCount
-    const legacyUnknownCostCount =
-      monthProof.legacyVerifiedNoCandidateUnknownCostCount + monthProof.distinctLegacyUnknownCostCount
-    const legacyKnownCostCount = legacyAddedCount - legacyUnknownCostCount
-    const legacyRevenue =
-      monthProof.legacyVerifiedNoCandidateRevenueCents + monthProof.distinctLegacyRevenueCents
-    const legacyKnownCost =
-      monthProof.legacyVerifiedNoCandidateKnownCostCents + monthProof.distinctLegacyKnownCostCents
-    const legacyKnownProfit =
-      monthProof.legacyVerifiedNoCandidateKnownProfitCents +
-      monthProof.distinctLegacyKnownProfitCents
-
-    const opRev = opPoint
-      ? opPoint.netRevenue.status === 'available'
-        ? opPoint.netRevenue.value
-        : opPoint.netRevenue.status === 'partial'
-          ? opPoint.netRevenue.knownValue
-          : 0n
-      : 0n
-    const opCost = opPoint
-      ? opPoint.recognizedCost.status === 'available'
-        ? opPoint.recognizedCost.value
-        : opPoint.recognizedCost.status === 'partial'
-          ? opPoint.recognizedCost.knownValue
-          : 0n
-      : 0n
-    const opProfit = opPoint
-      ? opPoint.realizedProfit.status === 'available'
-        ? opPoint.realizedProfit.value
-        : opPoint.realizedProfit.status === 'partial'
-          ? opPoint.realizedProfit.knownValue
-          : 0n
-      : 0n
-
-    const opHasActivity = Boolean(opPoint && opPoint.coverageStatus !== 'no_data')
-    const hasAnyActivity = opHasActivity || legacyAddedCount > 0
-    const opCostComplete =
-      !opPoint ||
-      opPoint.coverageStatus === 'no_data' ||
-      opPoint.recognizedCost.status === 'available'
-    const opProfitComplete =
-      !opPoint ||
-      opPoint.coverageStatus === 'no_data' ||
-      opPoint.realizedProfit.status === 'available'
-
-    const totalRevenue = opRev + legacyRevenue
-    const totalKnownCost = opCost + legacyKnownCost
-    const totalKnownProfit = opProfit + legacyKnownProfit
-    const totalUnknownCostCount =
-      (opPoint ? opPoint.unknownCostUnitCount + opPoint.incompleteCostAdjustmentCount : 0) +
-      legacyUnknownCostCount
-    const totalKnownRecords = (opPoint ? opPoint.knownCostUnitCount : 0) + legacyKnownCostCount
-
-    let netRevenue: MetricValue<AggregateMoneyCents>
-    let recognizedCost: MetricValue<AggregateMoneyCents>
-    let realizedProfit: MetricValue<AggregateMoneyCents>
-
-    if (!hasAnyActivity) {
-      netRevenue = { status: 'unavailable', value: null, reason: 'no_data' }
-      recognizedCost = { status: 'unavailable', value: null, reason: 'no_data' }
-      realizedProfit = { status: 'unavailable', value: null, reason: 'no_data' }
-    } else if (opCostComplete && opProfitComplete && legacyUnknownCostCount === 0) {
-      netRevenue = { status: 'available', value: totalRevenue }
-      recognizedCost = { status: 'available', value: totalKnownCost }
-      realizedProfit = { status: 'available', value: totalKnownProfit }
-    } else {
-      const partialReason: MetricUnavailableReason =
-        totalUnknownCostCount > 0
-          ? 'incomplete_cost_coverage'
-          : opPoint?.realizedProfit.status === 'partial'
-            ? opPoint.realizedProfit.reason
-            : 'partial_period_coverage'
-      netRevenue =
-        !opPoint || opPoint.coverageStatus === 'no_data' || opPoint.netRevenue.status === 'available'
-          ? { status: 'available', value: totalRevenue }
-          : {
-              status: 'partial',
-              knownValue: totalRevenue,
-              knownRecordCount: totalKnownRecords,
-              unavailableRecordCount: Math.max(1, totalUnknownCostCount),
-              reason: partialReason,
-            }
-      recognizedCost = {
-        status: 'partial',
-        knownValue: totalKnownCost,
-        knownRecordCount: totalKnownRecords,
-        unavailableRecordCount: Math.max(1, totalUnknownCostCount),
-        reason: partialReason,
-      }
-      realizedProfit = {
-        status: 'partial',
-        knownValue: totalKnownProfit,
-        knownRecordCount: totalKnownRecords,
-        unavailableRecordCount: Math.max(1, totalUnknownCostCount),
-        reason: partialReason,
-      }
-    }
-
-    evaluatedMonths.push({
-      competenceKey: key,
-      zone: 'before_cutoff',
-      status: 'proven_intersection_calculable',
-      includedInTotals: true,
-      isStraddlingCompetence: false,
-      deduplicatedLinkedCount: monthProof.linkedDedupedLegacyCount,
-      distinctLegacyCount: monthProof.distinctLegacyCount,
-      legacyVerifiedNoCandidateCount: monthProof.legacyVerifiedNoCandidateCount,
-      excludedUnreconciledCount: 0,
-      excludedPendingValueCount: 0,
-      excludedNotReviewedCount: 0,
-      excludedAfterCutoffLegacyCount: 0,
-      netRevenue,
-      recognizedCost,
-      realizedProfit,
-      blockingReasons: [],
-    })
-  }
-
-  const calculableMonths = evaluatedMonths.filter((m) => m.includedInTotals)
-  const excludedMonths = evaluatedMonths.filter((m) => !m.includedInTotals)
-  const hasPreCutoffCalculable = calculableMonths.some(
-    (m) => m.status === 'proven_intersection_calculable',
-  )
-
-  let intersectionStatus: Bi04ReconciledSection['intersectionStatus']
-  if (calculableMonths.length === 0) {
-    intersectionStatus = 'blocked'
-  } else if (!hasPreCutoffCalculable && calculableMonths.every((m) => m.status === 'operational_post_cutoff')) {
-    intersectionStatus = 'post_cutoff_operational_only'
-  } else if (excludedMonths.length === 0) {
-    intersectionStatus = 'proven_complete'
-  } else {
-    intersectionStatus = 'proven_partial'
-  }
-
-  const periodTotals =
-    calculableMonths.length === 0
-      ? null
-      : {
-          netRevenue: aggregateMetricValues(evaluatedMonths.map((m) => m.netRevenue)),
-          recognizedCost: aggregateMetricValues(evaluatedMonths.map((m) => m.recognizedCost)),
-          realizedProfit: aggregateMetricValues(evaluatedMonths.map((m) => m.realizedProfit)),
-        }
-
   return {
-    hasConfirmedOpening: true,
-    persistedProof,
-    straddlingCompetence,
-    snapshotFreshness,
-    intersectionStatus,
-    months: evaluatedMonths,
-    calculableMonthCount: calculableMonths.length,
-    excludedMonthCount: excludedMonths.length,
-    periodTotals,
-    nonApplicableCapabilities,
-    blockingGaps,
-    drillDown,
+    hasConfirmedOpening: true, persistedProof, straddlingCompetence, bestMonths,
+    snapshotFreshness: verified ? 'live' : 'stale_or_unverified',
+    intersectionStatus: !periodTotals ? 'blocked' : excluded || periodTotals.realizedProfit.status !== 'available'
+      ? 'proven_partial' : included.every((m) => m.zone === 'after_cutoff') ? 'post_cutoff_operational_only' : 'proven_complete',
+    months: evaluated, calculableMonthCount: included.length, excludedMonthCount: excluded,
+    periodTotals, nonApplicableCapabilities, blockingGaps, drillDown,
   }
 }
 
@@ -2712,7 +2263,7 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
     filters,
     persistedOpening,
     openingStateUnavailable: openingUnavailableReason !== null,
-    reconciledEvidence: inputs.reconciledEvidence,
+    liveMonths: inputs.liveMonths,
   })
   // Diagnóstico de integridade da base mensal: só anexa informação; totais, meses e lacunas ficam como estão.
   const reconciled = {
@@ -2753,12 +2304,6 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
   })
 
   const pendingDecisions: readonly Bi04PendingDecisionNote[] = [
-    {
-      decisionId: 'D-11 / D-18 / MIG-03',
-      scope: 'Consolidação operacional + legado',
-      summary:
-        'Data de corte real, valores reais, precedência em divergência, método do mês atravessado, reabertura/compensação e reconciliação de despesas legadas.',
-    },
     {
       decisionId: 'D-22',
       scope: 'Recuperação de capital e contraprestação em itens',
@@ -3050,7 +2595,7 @@ export function buildBi04ExportDocument(
       isTied: null,
       originRef: `bi01:${report.source}:${competenceScope}`,
     })
-  } else {
+  } else if (report.source !== 'reconciled') {
     const reason = report.result.unavailableReason
     rows.push({
       section: 'summary',
@@ -3535,19 +3080,15 @@ export function buildBi04ExportDocument(
         section: 'reconciled_status',
         metricKey: 'reconciled_month_realized_profit',
         label: month.isStraddlingCompetence
-          ? `Competência atravessada pelo corte (${month.competenceKey})`
+          ? `Mês de transição (${month.competenceKey})`
           : `Consolidado por competência (${month.competenceKey})`,
         dimensionKey: month.competenceKey,
         source: 'reconciled',
         temporalScope: month.competenceKey,
         valueKind: 'money_cents',
         ...metricValueToExportFields(month.realizedProfit, month.status, false),
-        sampleEligible: month.includedInTotals ? month.legacyVerifiedNoCandidateCount + month.distinctLegacyCount : null,
-        sampleExcluded:
-          month.excludedUnreconciledCount +
-          month.excludedPendingValueCount +
-          month.excludedNotReviewedCount +
-          month.excludedAfterCutoffLegacyCount,
+        sampleEligible: month.includedInTotals ? (month.history?.count ?? 0) + (month.operation?.count ?? 0) : null,
+        sampleExcluded: report.reconciled.snapshotFreshness === 'live' ? month.conflicts.length : null,
         rank: null,
         isTied: null,
         originRef: `mig03:reconciled:${month.competenceKey}`,
@@ -4167,6 +3708,38 @@ function addReconciledRows(report: Bi04DashboardReport, add: AddBi04Row): void {
     row('reconciled_blocking_gap', 'Lacuna do consolidado', 'text', textExportFields(gap.code, gap.message, status), gap.code)
   }
   if (reconciled.monthlySalesValues) addMonthlySalesValuesRows(reconciled.monthlySalesValues, add)
+  if (reconciled.snapshotFreshness !== 'live') return
+  for (const month of reconciled.months) {
+    const key = month.competenceKey
+    const money = (metric: string, label: string, value: bigint | null) =>
+      row(metric, label, 'money_cents', value === null ? unavailableExportFields('no_data') : centsExportFields(value, null), key)
+    for (const [side, title, part] of [['history', 'Histórico', month.history], ['operation', 'Operação', month.operation]] as const) {
+      if (!part && !month.isStraddlingCompetence) continue
+      const prefix = 'reconciled_' + side
+      row(prefix + '_count', title + ' · fatos', 'count', countExportFields(part?.count ?? 0, null), key)
+      row(prefix + '_expenses_count', title + ' · despesas', 'count', countExportFields(part?.expenseCount ?? 0, null), key)
+      money(prefix + '_revenue', title + ' · receita', part?.revenue ?? null)
+      money(prefix + '_expenses', title + ' · despesas gerais', part?.expenses ?? null)
+      for (const [field, name] of [['cost', 'custo'], ['profit', 'lucro']] as const) {
+        const value = part?.[field]
+        if (part?.missing && value != null) {
+          row(prefix + '_' + field, title + ' · ' + name, 'money_cents',
+            partialExportFields(value.toString(), formatBrlCents(value), 'incomplete_cost_coverage'), key)
+        } else money(prefix + '_' + field, title + ' · ' + name, value ?? null)
+      }
+    }
+    row('reconciled_missing_costs', 'Fatos sem custo', 'count', countExportFields(month.missing, null), key)
+    row('reconciled_links', 'Vendas contadas uma vez', 'count', countExportFields(month.deduplicatedLinkedCount, null), key)
+    row('reconciled_conflicts', 'Conflitos', 'count', countExportFields(month.conflicts.length, null), key)
+    for (const [i, conflict] of month.conflicts.entries()) row('reconciled_conflict_' + i, 'Conferir', 'text', textExportFields(conflict, conflict + ' ' + CHECK_CONFLICTS, 'blocked'), key)
+    for (const [i, event] of month.events.entries()) row('reconciled_event_' + i, 'Venda vinculada', 'text', textExportFields(event, event, month.status), key)
+    if (reconciled.bestMonths.includes(key)) row('reconciled_best_month', 'Melhor mês fechado', 'text', textExportFields(key, key, 'closed'), key)
+    row('reconciled_month_net_revenue', 'Receita consolidada', 'money_cents', metricValueToExportFields(month.netRevenue, month.status, false), key)
+    row('reconciled_month_cost', 'Custo consolidado', 'money_cents', metricValueToExportFields(month.recognizedCost, month.status, false), key)
+    const result = metricValueToExportFields(month.result, month.status, false)
+    row('reconciled_month_result', month.provisional ? 'Resultado provisório' : 'Resultado após despesas gerais', 'money_cents',
+      month.provisional ? { ...result, reasonCode: 'general_expenses_coverage_unattested', reasonLabel: PROVISIONAL_REASON } : result, key)
+  }
 }
 
 /** Exporta a apuração tal como exibida, mantendo cada mês fora dos totais do período. */

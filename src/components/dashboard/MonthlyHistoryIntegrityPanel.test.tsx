@@ -119,7 +119,7 @@ describe('Painel · Consolidado conciliado · integridade da base mensal', () =>
     const section = within(card).getByRole('region', { name: 'Base mensal da abertura' })
     expect(plain(section)).toContain('Não foi possível verificar a base mensal agora.')
     expect(plain(section)).toContain('Motivo: sem permissão para consultar esta fonte.')
-    expect(plain(card)).toContain('Lacunas do consolidado')
+    expect(plain(card)).toContain('Não foi possível conferir o histórico e a operação na mesma leitura')
   })
 
   it('resposta de outra empresa degrada como escopo divergente', async () => {

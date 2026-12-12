@@ -260,7 +260,7 @@ describe('BI-01 · conferência, fechamento mensal e resultado após despesas ge
       const dezPanel = await openMonthEvidence(user, 'dez/2025', 'dezembro de 2025')
       expect(within(dezPanel).queryByText('Resultado após despesas gerais')).not.toBeInTheDocument()
       expect(within(dezPanel).getByText('Despesas históricas registradas').closest('div')!).toHaveTextContent(
-        'Sem dedução automática de despesas no legado até resolver MIG-03 e D-11/D-18',
+        'Despesas do histórico entram no resultado do consolidado no Painel',
       )
 
       await user.click(within(dezPanel).getByRole('button', { name: 'Conferir e fechar mês' }))
@@ -269,7 +269,7 @@ describe('BI-01 · conferência, fechamento mensal e resultado após despesas ge
         screen.queryByRole('checkbox', { name: /Atesto a cobertura das despesas gerais/ }),
       ).not.toBeInTheDocument()
       expect(
-        screen.getByText(/No histórico legado não há dedução automática de despesas gerais/),
+        screen.getByText(/O Painel deduz as despesas gerais/),
       ).toBeInTheDocument()
 
       await user.click(screen.getByRole('button', { name: 'Confirmar fechamento' }))

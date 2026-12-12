@@ -615,11 +615,11 @@ function snapshotFromPersisted(companyId: string, state: PersistedOpeningState, 
         status: 'open',
         blocksConfirmation: false,
         subjectId: decision.pairKey,
-        decisionId: decision.state === 'pending_value_decision' ? ('MIG03-OVERLAP-VALUE-PRECEDENCE' as const) : null,
+        decisionId: null,
         message:
           decision.state === 'pending_value_decision'
-            ? 'Valores divergentes ficam fora do consolidado até decisão sobre qual fonte vale.'
-            : 'Par sem conciliação. Fica fora do consolidado e consultável nas duas fontes.',
+            ? 'O Painel bloqueia os meses com vínculos de valores divergentes.'
+            : 'Sem vínculo confirmado. O Painel confere os dois lados do corte.',
       })),
     ...state.straddlingMonths
       .filter((month) => month.status === 'pending_reconciliation')
@@ -632,7 +632,7 @@ function snapshotFromPersisted(companyId: string, state: PersistedOpeningState, 
           blocksConfirmation: false,
           subjectId: label,
           decisionId: null,
-          message: 'Mês atravessado pelo corte sem atestação. Fica fora do consolidado.',
+          message: 'Mês de transição sem atestação na abertura. O Painel verifica os dois lados do corte.',
         }
       }),
   ]

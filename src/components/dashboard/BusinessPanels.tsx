@@ -1,3 +1,4 @@
+import { CHECK_CONFLICTS, PROVISIONAL_REASON, type MonthPart } from '../../analytics/bi04ReconciledMonths'
 import type {
   Bi04BusinessPositionGap,
   Bi04BusinessPositionSection,
@@ -96,23 +97,40 @@ const INTERSECTION_LABELS: Record<Bi04ReconciledSection['intersectionStatus'], s
 
 const MONTH_STATUS_LABELS: Record<Bi04ReconciledMonthStatus, string> = {
   operational_post_cutoff: 'Operacional, depois do corte',
-  proven_intersection_calculable: 'Conciliado com prova',
-  excluded_straddling_month: 'Atravessado pelo corte, fora do total',
+  history: 'Histórico',
+  transition: 'Mês de transição',
   blocked_by_overlap_or_coverage: 'Bloqueado por sobreposição ou cobertura',
   blocked_no_confirmed_opening: 'Sem abertura confirmada',
 }
 
-const STRADDLING_LABELS: Record<Bi04StraddlingCompetenceHighlight['status'], string> = {
-  pending_reconciliation: 'aguarda conciliação',
-  explicitly_reconciled: 'conferido fora do consolidado',
-  detected_by_mid_month_cutoff: 'corte no meio do mês',
+function Part({ title, data }: { title: string; data: MonthPart | null }) {
+  return (
+    <div className="min-w-0 space-y-1 rounded-xl border border-[var(--hm-border)] p-3 text-sm">
+      <h4 className="font-semibold">{title}</h4>
+      {!data ? <p className={MUTED}>Sem registros</p> : (
+        <>
+          <p className={MUTED}>{data.count} fatos · {data.expenseCount} despesas</p>
+          {([['Receita', data.revenue], ['Custo', data.cost], ['Lucro', data.profit], ['Despesas gerais', data.expenses]] as const)
+            .map(([name, value]) => (
+              <p className="flex flex-wrap justify-between gap-x-2" key={name}>
+                <span>{name}</span>
+                <span className="break-all tabular-nums">
+                  {value === null ? 'Sem dados' : formatBrlCents(value)}
+                  {data.missing && value !== null && (name === 'Lucro' || name === 'Custo') ? ' parcial' : ''}
+                </span>
+              </p>
+            ))}
+        </>
+      )}
+    </div>
+  )
 }
 
 export function StraddlingNotice({ straddling }: { readonly straddling: Bi04StraddlingCompetenceHighlight }) {
   return (
     <Notice tone="attention" role="note">
-      {monthLabel(straddling.competenceKey)} é atravessado pelo corte de {formatDay(straddling.referenceDate)} ({STRADDLING_LABELS[straddling.status]}) e não
-      entra em total consolidado.
+      {monthLabel(straddling.competenceKey)} é o mês de transição. O consolidado combina o histórico até
+      {' '}{formatDay(straddling.referenceDate)} e a operação posterior ao corte.
     </Notice>
   )
 }
@@ -128,7 +146,8 @@ export function ReconciledPanel({
   const totals = reconciled.periodTotals
   return (
     <Card id="hm-dash-reconciled" title="Consolidado conciliado" description={INTERSECTION_LABELS[reconciled.intersectionStatus]}>
-      {reconciled.straddlingCompetence ? <StraddlingNotice straddling={reconciled.straddlingCompetence} /> : null}
+      {reconciled.blockingGaps.map((gap) => <Notice key={gap.code} tone="attention" role="note">{gap.message}</Notice>)}
+      {reconciled.persistedProof ? <p className={MUTED}>Histórico até {formatDay(reconciled.persistedProof.referenceDate)} inclusive. Depois do corte, apenas lançamentos do aplicativo.</p> : null}
       {totals ? (
         <>
           <p className={MUTED}>
@@ -139,36 +158,62 @@ export function ReconciledPanel({
             <Fact label="Receita conciliada" figure={metricFigure(totals.netRevenue)} />
             <Fact label="Custo conciliado" figure={metricFigure(totals.recognizedCost)} />
           </dl>
-          <p className={MUTED}>O consolidado não inclui caixa, giro nem resultado após despesas gerais.</p>
+          <p className={MUTED}>Caixa, giro e venda da coorte usam apenas dados operacionais.</p>
         </>
       ) : (
         <EmptyNote>Nenhum valor consolidado pode ser calculado com as provas atuais.</EmptyNote>
       )}
-      {reconciled.months.length > 0 ? (
-        <ul aria-label="Situação de cada competência no consolidado" className="flex flex-col gap-1.5">
-          {reconciled.months.map((month) => (
-            <li key={month.competenceKey} className={`${TILE} !flex-row flex-wrap items-baseline justify-between gap-x-3`}>
-              <span className="text-sm font-bold text-[var(--hm-text)]">{monthLabel(month.competenceKey)}</span>
-              <span className={MUTED}>{MONTH_STATUS_LABELS[month.status]}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {reconciled.monthlyHistoryIntegrity ? <MonthlyHistoryIntegrityPanel integrity={reconciled.monthlyHistoryIntegrity} /> : null}
-      {reconciled.monthlySalesValues ? <MonthlySalesValuesPanel values={reconciled.monthlySalesValues} /> : null}
-      {reconciled.precutoffExpenses ? <PrecutoffExpensesPanel review={reconciled.precutoffExpenses} /> : null}
-      {reconciled.blockingGaps.length > 0 ? (
-        <details>
-          <summary className={SUMMARY}>Lacunas do consolidado ({reconciled.blockingGaps.length})</summary>
-          <ul className="flex list-disc flex-col gap-1 pl-5">
-            {reconciled.blockingGaps.map((gap) => (
-              <li key={gap.code} className={MUTED}>
-                {gap.message}
+      {reconciled.snapshotFreshness === 'live' ? (
+        <>
+          <p className={MUTED}>Melhor mês por lucro entre meses operacionais fechados após a transição — {reconciled.bestMonths.map((key) => monthLabel(key)).join(', ') || 'Sem mês elegível'}</p>
+          <ul aria-label="Situação de cada competência no consolidado" className="flex flex-col gap-4">
+            {reconciled.months.map((month) => (
+              <li key={month.competenceKey} data-competence={month.competenceKey} className={`${TILE} gap-3 [overflow-wrap:anywhere]`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-[var(--hm-text)]">{monthLabel(month.competenceKey)}</h3>
+                  {month.isStraddlingCompetence ? <span className={`${BADGE} hm-badge-action`}>Mês de transição</span> : null}
+                  {month.status !== 'transition' && <span className={MUTED}>{MONTH_STATUS_LABELS[month.status]}</span>}
+                </div>
+                <div className={month.isStraddlingCompetence ? 'grid gap-2 sm:grid-cols-2' : ''}>
+                  {month.zone !== 'after_cutoff' && <Part title="Histórico" data={month.history} />}
+                  {month.zone !== 'before_cutoff' && <Part title="Operação" data={month.operation} />}
+                </div>
+                {month.deduplicatedLinkedCount > 0 && <p className={MUTED}>Vendas vinculadas contadas uma vez — {month.deduplicatedLinkedCount}</p>}
+                {month.events.map((message, i) => <p key={i} className={MUTED}>{message}</p>)}
+                {month.missing > 0 && <Notice tone="attention" role="note">Lucro parcial. Fatos sem custo conhecido — {month.missing}.</Notice>}
+                {month.conflicts.length ? (
+                  <Notice tone="attention" role="note">
+                    <strong>{plural(month.conflicts.length, 'conflito', 'conflitos')} em {monthLabel(month.competenceKey)}. Total bloqueado.</strong>
+                    {month.conflicts.map((message) => <p key={message}>{message}</p>)}
+                    <p>{CHECK_CONFLICTS}</p>
+                  </Notice>
+                ) : (
+                  <>
+                    <dl className="grid min-w-0 grid-cols-1 gap-2 min-[420px]:grid-cols-2 lg:grid-cols-4">
+                      <Fact label="Receita do mês" figure={metricFigure(month.netRevenue)} />
+                      <Fact label="Custo do mês" figure={metricFigure(month.recognizedCost)} />
+                      <Fact label="Lucro do mês" figure={metricFigure(month.realizedProfit)} />
+                      <Fact label={month.provisional ? 'Resultado provisório' : 'Resultado após despesas gerais'} figure={metricFigure(month.result)} />
+                    </dl>
+                    {month.provisional && <p className={MUTED}>{PROVISIONAL_REASON}</p>}
+                  </>
+                )}
               </li>
             ))}
           </ul>
-        </details>
-      ) : null}
+        </>
+      ) : (
+        <ul aria-label="Situação de cada competência no consolidado" className={MUTED}>
+          {reconciled.months.map((month) => (
+            <li key={month.competenceKey}><span>{monthLabel(month.competenceKey)}</span> · {MONTH_STATUS_LABELS[month.status]}</li>
+          ))}
+        </ul>
+      )}
+      {reconciled.hasConfirmedOpening
+        ? <h3 className="font-semibold">Auditoria da abertura, separada do cálculo mensal</h3> : null}
+      {reconciled.monthlyHistoryIntegrity ? <MonthlyHistoryIntegrityPanel integrity={reconciled.monthlyHistoryIntegrity} /> : null}
+      {reconciled.monthlySalesValues ? <MonthlySalesValuesPanel values={reconciled.monthlySalesValues} /> : null}
+      {reconciled.precutoffExpenses ? <PrecutoffExpensesPanel review={reconciled.precutoffExpenses} /> : null}
       <DrillLink link={reconciled.drillDown} onNavigate={onNavigate} />
     </Card>
   )

@@ -83,7 +83,7 @@ export interface Bi02Filters {
 }
 
 export interface Bi02RankingQuery {
-  /** `'reconciled'` permanece indisponível até a MIG-03 (como na BI-01). */
+  /** `'reconciled'` é exibido no Painel. */
   readonly source: ConcreteAnalyticsDataSource | 'reconciled'
   /** Dia inicial inclusivo (`YYYY-MM-DD`, fuso da empresa). */
   readonly startDate: string
@@ -173,7 +173,7 @@ export const BI02_UNAVAILABLE_REASON_LABELS: Record<Bi02UnavailableReason, strin
   non_positive_revenue_denominator: 'Receita líquida não positiva (margem indisponível)',
   month_not_closed: 'Mês ainda sem fechamento explícito',
   no_comparable_closed_months: 'Sem meses fechados comparáveis',
-  reconciled_pending_mig03: 'Visão conciliada indisponível até a MIG-03',
+  reconciled_pending_mig03: 'Consolidado mensal disponível no Painel',
   daily_granularity_unavailable: 'Exige datas exatas; registro apenas mensal',
   no_net_units: 'Nenhuma unidade líquida vendida no recorte (todas devolvidas ou nenhuma venda)',
   no_eligible_turnover_observations:

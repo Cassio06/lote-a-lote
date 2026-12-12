@@ -272,7 +272,7 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
             options={DISPOSITION_OPTIONS}
             serverErrors={errorsForField(serverErrors, 'disposition')}
             stale={stale}
-            hint="Vincular a uma operação em andamento aguarda D-11/D-18 e não é oferecido."
+            hint="Vincular a uma operação em andamento não está disponível."
           />
 
           {result?.conflict ? (

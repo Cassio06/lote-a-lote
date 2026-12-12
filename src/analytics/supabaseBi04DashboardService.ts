@@ -1,3 +1,4 @@
+import { parseLiveMonths, type LiveMonths } from './bi04ReconciledMonths'
 /**
  * Leitor do BI-04 (Painel): compõe os leitores já aceitos das áreas, sem SQL próprio, sem
  * gravação e sem avaliar alertas. Cada fonte é consultada uma vez, só quando o recorte pedido
@@ -54,22 +55,19 @@ import type {
   Bi04DashboardReport,
   Bi04DashboardService,
   Bi04LateCashEntryProbe,
-  Bi04LegacyPresenceProof,
   Bi04NormalizedFilters,
   Bi04PositionComponentsSnapshot,
-  Bi04ReconciledEvidenceInput,
   Bi04SourceInput,
   Bi04SourceUnavailableReason,
   Bi04TemporalAxes,
 } from './bi04Types'
-import { enumerateCompetenceMonths, resolveBusinessDateInTimezone } from './domain'
+import { resolveBusinessDateInTimezone } from './domain'
 import { createSupabaseAnalyticsService, mapSupabaseAnalyticsError } from './supabaseAnalyticsService'
 import { createSupabaseBi02AnalyticsService } from './supabaseBi02AnalyticsService'
 import { createSupabaseBi03AnalyticsService } from './supabaseBi03AnalyticsService'
 import type {
   AnalyticsDataSource,
   AnalyticsResult,
-  LegacyMonthlyAnalyticsReport,
   MonthlyAnalyticsResponse,
 } from './types'
 
@@ -117,24 +115,6 @@ function onDay<T>(
 
 function mapLoaded<T, U>(input: Bi04SourceInput<T>, map: (data: T) => U): Bi04SourceInput<U> {
   return input.status === 'loaded' ? { status: 'loaded', data: map(input.data) } : input
-}
-
-/**
- * O leitor legado da BI-01 devolve, sem paginação, todos os registros do intervalo de
- * competência; por isso um mês sem registro é ausência lida, e não apenas presumida.
- */
-function legacyPresence(
-  report: LegacyMonthlyAnalyticsReport,
-  temporal: Bi04TemporalAxes,
-): readonly Bi04LegacyPresenceProof[] {
-  const { startMonth, endMonth } = temporal.competencePeriod
-  return enumerateCompetenceMonths(startMonth, endMonth).map(({ competenceKey }) => ({
-    competenceKey,
-    readCompleteness: 'complete',
-    legacyRecordCount:
-      report.competenceSeries.find((point) => point.competenceKey === competenceKey)?.originRefs
-        .legacySaleRecordIds.length ?? 0,
-  }))
 }
 
 function hasRecordFilters(filters: Bi04NormalizedFilters): boolean {
@@ -520,6 +500,17 @@ export function createSupabaseBi04DashboardService(
     return { ok: true, data: parsed }
   }
 
+  async function readConsolidated(companyId: string, start: string, end: string): Promise<SourceResult<LiveMonths>> {
+    const { data, error } = await client.rpc('query_bi04_reconciled_months', {
+      p_company_id: companyId, p_from_month: start + '-01', p_to_month: end + '-01',
+    })
+    if (error) return mapSupabaseAnalyticsError(error)
+    const parsed = parseLiveMonths(data)
+    return parsed
+      ? { ok: true, data: parsed }
+      : { ok: false, code: 'unknown', message: 'Resposta mensal do consolidado inválida.' }
+  }
+
   async function readPrecutoffExpenses(
     companyId: string,
     range: Bi04ExpenseMonthRange,
@@ -687,8 +678,9 @@ export function createSupabaseBi04DashboardService(
             ? readMonthly('legacy')
             : Promise.resolve(skipped<MonthlyAnalyticsResponse>('unsupported_filter_for_source'))
 
-      const legacyProofRequest =
-        reconciledScope && hasOpening ? readMonthly('legacy') : Promise.resolve(undefined)
+      const liveRequest = reconciledScope && hasOpening
+        ? read(() => readConsolidated(companyId, startMonth, endMonth), (data) => data.companyId)
+        : Promise.resolve(undefined)
 
       // Só na visão conciliada, sem filtros de registro e com abertura confirmada: nos demais modos
       // não há consulta nova. A associação à empresa, abertura e corte é conferida no domínio.
@@ -859,7 +851,7 @@ export function createSupabaseBi04DashboardService(
 
       const [
         bi01,
-        legacyProof,
+        live,
         bi02,
         bi03,
         financeInput,
@@ -876,7 +868,7 @@ export function createSupabaseBi04DashboardService(
         positionSnapshot,
       ] = await Promise.all([
         bi01Request,
-        legacyProofRequest,
+        liveRequest,
         bi02Request,
         bi03Request,
         financeRequest,
@@ -919,24 +911,6 @@ export function createSupabaseBi04DashboardService(
           .at(0) ?? today
       const positionDate = query.positionDate?.trim() || businessDate
 
-      let reconciledEvidence: Bi04ReconciledEvidenceInput | undefined
-      if (reconciledScope) {
-        const operationalReport =
-          bi01.status === 'loaded' && bi01.data.available && bi01.data.source === 'operational'
-            ? bi01.data
-            : null
-        const legacyReport =
-          legacyProof?.status === 'loaded' && legacyProof.data.available && legacyProof.data.source === 'legacy'
-            ? legacyProof.data
-            : null
-        reconciledEvidence = {
-          operationalReport,
-          // Não há revalidação viva do legado pré-corte: a fotografia nunca é dada como verificada.
-          snapshotFreshness: 'stale_or_unverified',
-          ...(legacyReport ? { legacyPresenceByMonth: legacyPresence(legacyReport, temporal) } : {}),
-        }
-      }
-
       try {
         return {
           ok: true,
@@ -978,7 +952,7 @@ export function createSupabaseBi04DashboardService(
             ...(monthlyHistoryInput ? { monthlyHistoryEvidence: monthlyHistoryInput } : {}),
             ...(monthlySalesValuesInput ? { monthlySalesValues: monthlySalesValuesInput } : {}),
             ...(precutoffExpenses ? { precutoffExpenses } : {}),
-            reconciledEvidence,
+            liveMonths: live?.status === 'loaded' ? live.data : undefined,
           }),
         }
       } catch (error) {

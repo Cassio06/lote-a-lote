@@ -3299,7 +3299,7 @@ export function buildLegacyMonthlyAnalytics(
 }
 
 // =============================================================================
-// Visão conciliada indisponível até evidência da MIG-03 (CA-43)
+// Diagnóstico entre fontes da BI-01. O consolidado mensal é calculado pela BI-04 (CA-43).
 // =============================================================================
 
 function normalizeProductText(text: string): string {
@@ -3449,9 +3449,8 @@ export function buildReconciledAnalyticsUnavailable(params: {
     status: 'unavailable_pending_mig03',
     reasonCode: 'mig03_cutover_and_overlap_evidence_required',
     requiredMigrationMilestone: 'MIG-03',
-    pendingDecisionIds: ['D-11', 'D-18'],
     message:
-      'A visão consolidada conciliada permanece indisponível até a entrega da data de corte e da resolução verificada de sobreposição pela MIG-03. Consulte "Operações do aplicativo" e "Histórico legado" separadamente.',
+      'No Painel, escolha Consolidado conciliado para ver o histórico e a operação por mês após confirmar a abertura.',
     series: null,
     recordSummary: null,
     cashSeries: null,

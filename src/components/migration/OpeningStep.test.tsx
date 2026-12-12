@@ -403,7 +403,7 @@ describe('MIG-03 · sobreposição e mês atravessado', () => {
     const user = setup()
     await reviewed(user, service)
 
-    expect(screen.getByText(/ficam fora do consolidado e não aceitam “ocorrências distintas”/)).toBeInTheDocument()
+    expect(screen.getByText(/ficam fora da prévia de abertura e não aceitam “ocorrências distintas”/)).toBeInTheDocument()
     const group = within(screen.getByRole('group', { name: /Venda legada leg-0001/ }))
     await user.click(group.getByRole('checkbox', { name: /Conferi os 1 par/ }))
     expect(group.getByRole('radio', { name: /São ocorrências distintas/ })).toBeDisabled()
@@ -434,7 +434,7 @@ describe('MIG-03 · sobreposição e mês atravessado', () => {
     expect(within(screen.getByRole('group', { name: /Venda legada leg-0001/ })).getByRole('checkbox', { name: /Conferi os 2 par/ })).not.toBeChecked()
   })
 
-  it('registra mês atravessado só com atestação e justificativa e mantém o mês fora do consolidado', async () => {
+  it('registra mês atravessado só com atestação e justificativa e identifica a transição', async () => {
     service = createFakeOpeningService({
       context: {
         ...OPENING_SERVER_CONTEXT,
@@ -445,7 +445,7 @@ describe('MIG-03 · sobreposição e mês atravessado', () => {
     await reviewed(user, service)
 
     const month = within(screen.getByRole('group', { name: /Mês 12\/2026/ }))
-    expect(month.getByText('Fora do consolidado')).toBeInTheDocument()
+    expect(month.getByText('Mês de transição')).toBeInTheDocument()
     expect(month.getByText('Pendente')).toBeInTheDocument()
     await user.click(month.getByRole('radio', { name: 'Registrar conciliação explícita' }))
     expect(month.getByText('Informe a justificativa e marque a atestação.')).toBeInTheDocument()
@@ -908,6 +908,8 @@ describe('BI-04 · entrada direta por initialStep no MigrationSection', () => {
     const file = stockCsvFile()
     await user.upload(screen.getByLabelText('Selecionar arquivos XLSX ou CSV'), file)
     await screen.findByText(file.name)
+    // O nome já aparece durante a leitura. Só troque de etapa depois da preparação.
+    await waitFor(() => expect(screen.getByRole('button', { name: /Avançar para o mapeamento/ })).toBeEnabled())
 
     rerender(<MigrationSection {...props} />)
 
