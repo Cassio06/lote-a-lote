@@ -14,6 +14,7 @@ export {
   STOCK_AGING_AGE_UNAVAILABLE_REASONS,
   STOCK_ALERT_RESOLUTION_REASON_LABELS,
   STOCK_ALERT_STATUS_LABELS,
+  STOCK_ALERT_SUSPENSION_REASON_LABELS,
   StockAlertValidationError,
 } from './types'
 
@@ -26,7 +27,9 @@ export type {
   CategoryAgingPolicy,
   CategoryAgingPolicyRecord,
   CategoryAgingReportRow,
+  CategoryPolicyChangeResult,
   CycleAgeEvaluation,
+  DeleteCategoryAgingPolicyInput,
   EvaluateStockAgingAlertsInput,
   EvaluateStockAlertsOnOpenInput,
   EvaluateStockAlertsOnOpenResult,
@@ -43,6 +46,8 @@ export type {
   StockAlertActionTrigger,
   StockAlertDeduplicationKey,
   StockAlertEvaluationResult,
+  StockAlertListCounts,
+  StockAlertListItem,
   StockAlertListPage,
   StockAlertListQuery,
   StockAlertPolicySnapshot,
@@ -51,6 +56,7 @@ export type {
   StockAlertResult,
   StockAlertServiceErrorCode,
   StockAlertStatus,
+  StockAlertSuspensionReason,
   StockAlertTransitionErrorCode,
   StockAlertTransitionResult,
   StockAlertValidationErrorCode,
@@ -74,6 +80,7 @@ export {
   isAlertableAgingBand,
   mapExitStatusToResolutionReason,
   markStockAlertRead,
+  monetaryCoverageFromTotals,
   normalizeCategoryKey,
   resolveAlertEligibility,
   resolveCategoryAgingPolicy,
@@ -82,3 +89,13 @@ export {
   validateAgingThresholds,
   validateCategoryAgingPolicy,
 } from './domain'
+
+export {
+  createSupabaseStockAlertsService,
+  mapSupabaseStockAlertError,
+  normalizeCategoryPolicyRecord,
+  normalizeEvaluationPayload,
+  normalizeStockAgingReportPayload,
+  normalizeStockAlertListItem,
+  normalizeStockAlertListPage,
+} from './supabaseStockAlertsService'

@@ -489,11 +489,19 @@ function classifyUnitListedPrice(candidate: StockAgingAlertCandidate): {
   }
 }
 
-/** Agrega valores monetários em `bigint` exato mantendo cobertura explícita e diferenciando `null` de `0`. */
-export function aggregateMonetaryCoverage(
-  values: readonly (MoneyCents | null)[],
-): MonetaryCoverageAggregate {
-  const itemCount = values.length
+/**
+ * Monta a cobertura monetária a partir de contagens e do subtotal exato dos itens conhecidos.
+ * Reaproveitada pela agregação em memória e pela leitura do relatório no banco, para que os dois
+ * caminhos produzam exatamente o mesmo contrato.
+ */
+export function monetaryCoverageFromTotals(input: {
+  readonly itemCount: number
+  readonly knownItemCount: number
+  readonly declaredZeroItemCount: number
+  /** Soma exata dos itens conhecidos; `null` quando nenhum item possui valor conhecido. */
+  readonly knownSubtotalCents: AggregateMoneyCents | null
+}): MonetaryCoverageAggregate {
+  const { itemCount, knownItemCount, declaredZeroItemCount } = input
   if (itemCount === 0) {
     return {
       itemCount: 0,
@@ -506,26 +514,20 @@ export function aggregateMonetaryCoverage(
       knownSubtotalCents: 0n,
     }
   }
-
-  let knownItemCount = 0
-  let unknownItemCount = 0
-  let declaredZeroItemCount = 0
-  let subtotal: AggregateMoneyCents = 0n
-
-  for (const value of values) {
-    if (value === null) {
-      unknownItemCount += 1
-    } else {
-      const validated = parseMoneyCents(value)
-      knownItemCount += 1
-      if (validated === 0) {
-        declaredZeroItemCount += 1
-      }
-      subtotal += BigInt(validated)
-    }
+  if (
+    !Number.isSafeInteger(itemCount) ||
+    !Number.isSafeInteger(knownItemCount) ||
+    knownItemCount < 0 ||
+    knownItemCount > itemCount ||
+    declaredZeroItemCount < 0 ||
+    declaredZeroItemCount > knownItemCount ||
+    (knownItemCount > 0) !== (input.knownSubtotalCents !== null)
+  ) {
+    throw new StockAlertValidationError(
+      'invalid_money_value',
+      'Totais de cobertura monetária inconsistentes.',
+    )
   }
-
-  const coverageBasisPoints = Math.round((knownItemCount * 10000) / itemCount)
 
   let coverageStatus: MonetaryCoverageStatus
   if (knownItemCount === itemCount) {
@@ -539,13 +541,40 @@ export function aggregateMonetaryCoverage(
   return {
     itemCount,
     knownItemCount,
-    unknownItemCount,
+    unknownItemCount: itemCount - knownItemCount,
     declaredZeroItemCount,
     coverageStatus,
-    coverageBasisPoints,
-    completeTotalCents: coverageStatus === 'complete' ? subtotal : null,
-    knownSubtotalCents: knownItemCount > 0 ? subtotal : null,
+    coverageBasisPoints: Math.round((knownItemCount * 10000) / itemCount),
+    completeTotalCents: coverageStatus === 'complete' ? input.knownSubtotalCents : null,
+    knownSubtotalCents: input.knownSubtotalCents,
   }
+}
+
+/** Agrega valores monetários em `bigint` exato mantendo cobertura explícita e diferenciando `null` de `0`. */
+export function aggregateMonetaryCoverage(
+  values: readonly (MoneyCents | null)[],
+): MonetaryCoverageAggregate {
+  let knownItemCount = 0
+  let declaredZeroItemCount = 0
+  let subtotal: AggregateMoneyCents = 0n
+
+  for (const value of values) {
+    if (value !== null) {
+      const validated = parseMoneyCents(value)
+      knownItemCount += 1
+      if (validated === 0) {
+        declaredZeroItemCount += 1
+      }
+      subtotal += BigInt(validated)
+    }
+  }
+
+  return monetaryCoverageFromTotals({
+    itemCount: values.length,
+    knownItemCount,
+    declaredZeroItemCount,
+    knownSubtotalCents: knownItemCount > 0 ? subtotal : null,
+  })
 }
 
 function createEmptyStatusCounts(): Record<ItemOperationalStatus, number> {
@@ -957,13 +986,17 @@ export function evaluateStockAgingAlerts(
         const dedupKey = formatStockAlertDeduplicationKey(dedupKeyObj)
         const existingForBand = alertsByDedupKey.get(dedupKey)
 
-        // Substitui apenas alertas ainda abertos de faixas estritamente inferiores no mesmo ciclo.
+        // A fila aponta para a faixa atual: avisos abertos de faixa inferior são substituídos pela mais grave
+        // e avisos abertos de faixa superior (política afrouxada) saem da fila. Todos ficam no histórico.
         for (const alert of currentCycleAlerts) {
-          if (
-            alert.status !== 'resolved' &&
-            compareAgingBands(alert.band, band) < 0
-          ) {
+          if (alert.status === 'resolved') {
+            continue
+          }
+          const comparison = compareAgingBands(alert.band, band)
+          if (comparison < 0) {
             resolveOpenAlert(alert, 'superseded_by_higher_band')
+          } else if (comparison > 0) {
+            resolveOpenAlert(alert, 'superseded_by_policy_change')
           }
         }
 

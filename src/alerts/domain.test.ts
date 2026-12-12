@@ -9,6 +9,7 @@ import {
   evaluateStockAgingAlerts,
   formatStockAlertDeduplicationKey,
   markStockAlertRead,
+  monetaryCoverageFromTotals,
   resolveCategoryAgingPolicy,
   resolveStockAlertManually,
   snoozeStockAlert,
@@ -708,5 +709,128 @@ describe('ALT-01 — reuso dos contratos EST-02 e NEG-04', () => {
     const converted = alertCandidateFromInventoryListItem(listItem({ costState: 'pending', totalCostCents: parseMoneyCents(5) }))
     expect(converted.totalCostCents).toBeNull()
     expect(converted.costState).toBe('pending')
+  })
+})
+
+describe('ALT-01 — política alterada, recorte parcial e adaptação de custo (backend)', () => {
+  it('política mais frouxa tira da fila o aviso de faixa superior e a fila aponta para a faixa atual', () => {
+    // Idade 35 sob política apertada (crítico a partir de 30) abre o aviso crítico.
+    const tight: CategoryAgingPolicy[] = [
+      {
+        category: 'GPU',
+        thresholds: { attentionMinDays: 10, stalledMinDays: 20, criticalMinDays: 30 },
+        alertOnReserved: false,
+        alertOnInMaintenance: false,
+      },
+    ]
+    const opened = evaluate([aged(35)], [], { categoryPolicies: tight })
+    expect(opened.actionableAlerts.map((alert) => alert.band)).toEqual(['critical'])
+
+    // Sem política (padrão: parado até 45): a faixa atual é "parado".
+    const relaxed = evaluate([aged(35)], opened.alerts)
+    const critical = relaxed.alerts.find((alert) => alert.band === 'critical')!
+    expect(critical.status).toBe('resolved')
+    expect(critical.resolutionReason).toBe('superseded_by_policy_change')
+    expect(relaxed.createdAlerts.map((alert) => alert.band)).toEqual(['stalled'])
+    expect(relaxed.actionableAlerts.map((alert) => alert.band)).toEqual(['stalled'])
+    expect(relaxed.alerts).toHaveLength(2)
+
+    // Voltar a apertar não recria o crítico resolvido: a deduplicação por ciclo/faixa permanece.
+    const tightAgain = evaluate([aged(35)], relaxed.alerts, { categoryPolicies: tight })
+    expect(tightAgain.createdAlerts).toHaveLength(0)
+    expect(tightAgain.unitEvaluations[0]!.disposition).toBe('alert_already_resolved_in_cycle')
+    expect(tightAgain.alerts).toHaveLength(2)
+    expect(tightAgain.actionableAlerts.map((alert) => alert.band)).toEqual([])
+  })
+
+  it('unidade ausente do lote avaliado não é tratada como saída: seus avisos permanecem intactos', () => {
+    const first = evaluate([aged(33, { itemId: 'a' }), aged(33, { itemId: 'b' })])
+    const partial = evaluate([aged(33, { itemId: 'a' })], first.alerts)
+    expect(partial.resolvedAlerts).toHaveLength(0)
+    const absent = partial.alerts.find((alert) => alert.itemId === 'b')!
+    expect(absent.status).toBe('unread')
+    expect(partial.alerts).toEqual(first.alerts)
+  })
+
+  it('cobertura monetária a partir de totais rejeita contagens contraditórias', () => {
+    expect(() =>
+      monetaryCoverageFromTotals({ itemCount: 2, knownItemCount: 1, declaredZeroItemCount: 0, knownSubtotalCents: null }),
+    ).toThrow(StockAlertValidationError)
+    expect(() =>
+      monetaryCoverageFromTotals({ itemCount: 1, knownItemCount: 2, declaredZeroItemCount: 0, knownSubtotalCents: 5n }),
+    ).toThrow(StockAlertValidationError)
+    expect(
+      monetaryCoverageFromTotals({ itemCount: 2, knownItemCount: 1, declaredZeroItemCount: 1, knownSubtotalCents: 0n }),
+    ).toMatchObject({ coverageStatus: 'partial', knownSubtotalCents: 0n, completeTotalCents: null })
+  })
+
+  function listItem(overrides: Partial<InventoryListItem>): InventoryListItem {
+    return {
+      item: {
+        id: 'item-z',
+        company_id: COMPANY,
+        origin_acquisition_id: null,
+        sku: 'SKU-Z',
+        category: 'RAM',
+        title: 'DDR5',
+        brand: null,
+        model: null,
+        serial_number: null,
+        condition: 'used',
+        operational_status: 'available',
+        entry_date: '2026-11-01',
+        currency_code: 'BRL',
+        allocated_cost_cents: null,
+        listed_price_cents: null,
+        notes: null,
+        recorded_by_source: 'user',
+        created_by: null,
+        recorded_at: '2026-11-01T10:00:00Z',
+        updated_at: '2026-11-01T10:00:00Z',
+        version: 1,
+      },
+      origin: null,
+      costState: 'unknown',
+      totalCostCents: null,
+      isPhysical: true,
+      isAvailable: true,
+      ageState: 'known',
+      ageDays: 41,
+      ...overrides,
+    }
+  }
+
+  it('custo ausente (pendente, desconhecido ou base nula do ciclo) vira desconhecido; zero explícito é preservado', () => {
+    const pending = alertCandidateFromInventoryListItem(listItem({ costState: 'pending' }))
+    expect(pending).toMatchObject({ costState: 'pending', totalCostCents: null })
+    const unknownBaseCycle = alertCandidateFromInventoryListItem(
+      listItem({
+        costState: 'declared',
+        cycleNumber: 2,
+        cycleEntryDate: '2026-12-01',
+        cycleBaseCostCents: null,
+        totalCostCents: undefined,
+      }),
+    )
+    expect(unknownBaseCycle).toMatchObject({ costState: 'unknown', totalCostCents: null })
+    const zero = alertCandidateFromInventoryListItem(
+      listItem({ costState: 'declared', totalCostCents: parseMoneyCents(0) }),
+    )
+    expect(zero).toMatchObject({ costState: 'declared', totalCostCents: 0 })
+    const evaluated = evaluate([zero, unknownBaseCycle, pending].map((row, index) => ({ ...row, itemId: `i${index}` })))
+    expect(evaluated.unitEvaluations.map((unit) => unit.costBasisState)).toEqual([
+      'declared_zero',
+      'unknown',
+      'unknown',
+    ])
+  })
+
+  it('a validação da entrada bruta incoerente continua rejeitando o dado em vez de corrigi-lo', () => {
+    expect(() =>
+      evaluate([aged(40, { costState: 'declared', totalCostCents: null })]),
+    ).toThrow(/costState "declared"/)
+    expect(() =>
+      evaluate([aged(40, { costState: 'unknown', totalCostCents: parseMoneyCents(0) })]),
+    ).toThrow(StockAlertValidationError)
   })
 })

@@ -108,6 +108,8 @@ export interface CategoryAgingPolicy {
 export interface CategoryAgingPolicyRecord extends CategoryAgingPolicy {
   readonly id: string
   readonly companyId: string
+  /** Versão otimista da política; obrigatória para atualizar ou remover. */
+  readonly version: number
   readonly updatedAt: string
   readonly updatedByUserId: string | null
 }
@@ -150,6 +152,7 @@ export type StockAlertResolutionReason =
   | 'manual'
   | 'superseded_by_higher_band'
   | 'superseded_by_new_cycle'
+  | 'superseded_by_policy_change'
   | 'reclassified_healthy'
 
 export const STOCK_ALERT_RESOLUTION_REASON_LABELS: Record<StockAlertResolutionReason, string> = {
@@ -159,6 +162,7 @@ export const STOCK_ALERT_RESOLUTION_REASON_LABELS: Record<StockAlertResolutionRe
   manual: 'Resolvido manualmente',
   superseded_by_higher_band: 'Substituído por faixa mais grave no mesmo ciclo',
   superseded_by_new_cycle: 'Encerrado pela abertura de novo ciclo',
+  superseded_by_policy_change: 'Substituído por faixa atual após mudança de política',
   reclassified_healthy: 'Reclassificado como saudável após ajuste de política',
 }
 
@@ -390,7 +394,8 @@ export interface StockAlertEvaluationResult {
   readonly report: StockAgingReport
 }
 
-export type StockAlertActionTrigger = 'app_open' | 'manual_refresh' | 'inventory_mutation_recheck'
+/** Gatilhos aceitos pelo backend. Mudança de política reavalia internamente (`policy_change`). */
+export type StockAlertActionTrigger = 'app_open' | 'manual_refresh'
 
 export type StockAlertTransitionErrorCode =
   | 'alert_already_resolved'
@@ -409,6 +414,8 @@ export type StockAlertServiceErrorCode =
   | 'forbidden'
   | 'validation'
   | 'not_found'
+  | 'already_resolved'
+  | 'version_conflict'
   | 'conflict'
   | 'network'
   | 'unknown'
@@ -419,6 +426,7 @@ export type StockAlertResult<T> =
       readonly ok: false
       readonly code: StockAlertServiceErrorCode
       readonly message: string
+      readonly currentVersion?: number
     }
 
 export interface EvaluateStockAlertsOnOpenInput {
@@ -431,29 +439,69 @@ export interface EvaluateStockAlertsOnOpenResult {
   readonly timezone: string
   readonly businessDate: string
   readonly evaluatedAt: string
+  readonly trigger: StockAlertActionTrigger | 'policy_change'
+  /** Quantas verificações a empresa já registrou (inclui esta). */
+  readonly evaluationCount: number
   readonly createdCount: number
   readonly resolvedCount: number
   readonly reopenedCount: number
+  /** Avisos abertos (não lidos ou lidos) que não estão suspensos por reserva ou manutenção. */
   readonly actionableCount: number
   readonly unreadCount: number
+  /** Avisos abertos ocultos da fila por reserva ou manutenção (suspensão derivada). */
+  readonly suspendedCount: number
+}
+
+/**
+ * Motivo de suspensão derivado do estado atual da unidade e da política da categoria.
+ * Nunca é persistido: ao voltar a disponível, o mesmo aviso reaparece na fila.
+ */
+export type StockAlertSuspensionReason = 'reserved' | 'in_maintenance'
+
+export const STOCK_ALERT_SUSPENSION_REASON_LABELS: Record<StockAlertSuspensionReason, string> = {
+  reserved: 'Suspenso: unidade reservada',
+  in_maintenance: 'Suspenso: unidade em manutenção',
+}
+
+/** Aviso persistido acrescido do estado canônico atual da unidade. */
+export interface StockAlertListItem extends StockAlertRecord {
+  readonly version: number
+  readonly itemOperationalStatus: ItemOperationalStatus
+  /** Motivo de suspensão derivado; nulo quando o aviso está resolvido ou a unidade está elegível. */
+  readonly suspensionReason: StockAlertSuspensionReason | null
+  /** Aviso aberto (não lido ou lido) e não suspenso: é o que compõe a fila acionável. */
+  readonly isActionable: boolean
 }
 
 export interface StockAlertListQuery {
-  readonly status: 'actionable' | 'all' | StockAlertStatus
+  readonly status: 'actionable' | 'all' | 'suspended' | StockAlertStatus
   readonly band: 'all' | AlertableAgingBand
   readonly category?: string | null
   readonly page: number
   readonly limit?: number
 }
 
-export interface StockAlertListPage {
-  readonly items: readonly StockAlertRecord[]
-  readonly total: number
-  readonly unreadCount: number
+/** Totais da empresa inteira, independentes dos filtros e da página. */
+export interface StockAlertListCounts {
   readonly actionableCount: number
+  readonly unreadCount: number
+  readonly snoozedCount: number
+  readonly suspendedCount: number
+  readonly resolvedCount: number
+  readonly totalCount: number
+  readonly actionableByBand: Readonly<Record<AlertableAgingBand, number>>
+}
+
+export interface StockAlertListPage {
+  readonly items: readonly StockAlertListItem[]
+  /** Total do recorte filtrado (status, faixa e categoria), antes da paginação. */
+  readonly total: number
+  readonly counts: StockAlertListCounts
   readonly businessDate: string
   readonly timezone: string
+  /** Página 1-based. */
   readonly page: number
+  readonly limit: number
   readonly pageCount: number
 }
 
@@ -467,6 +515,20 @@ export interface UpsertCategoryAgingPolicyInput {
   readonly thresholds: AgingThresholds
   readonly alertOnReserved: boolean
   readonly alertOnInMaintenance: boolean
+  /** Ausente para criar; obrigatória para atualizar (conflito `version_conflict` quando divergente). */
+  readonly expectedVersion?: number | null
+}
+
+export interface DeleteCategoryAgingPolicyInput {
+  readonly companyId: string
+  readonly category: string
+  readonly expectedVersion: number
+}
+
+/** Política gravada e a reavaliação atômica da fila que a acompanha. */
+export interface CategoryPolicyChangeResult {
+  readonly policy: CategoryAgingPolicyRecord
+  readonly evaluation: EvaluateStockAlertsOnOpenResult
 }
 
 export interface MarkStockAlertReadInput {
@@ -508,10 +570,13 @@ export interface StockAlertsService {
   ): Promise<StockAlertResult<readonly CategoryAgingPolicyRecord[]>>
   upsertCategoryPolicy(
     input: UpsertCategoryAgingPolicyInput,
-  ): Promise<StockAlertResult<CategoryAgingPolicyRecord>>
-  markAlertRead(input: MarkStockAlertReadInput): Promise<StockAlertResult<StockAlertRecord>>
-  snoozeAlert(input: SnoozeStockAlertInput): Promise<StockAlertResult<StockAlertRecord>>
-  resolveAlert(input: ResolveStockAlertInput): Promise<StockAlertResult<StockAlertRecord>>
+  ): Promise<StockAlertResult<CategoryPolicyChangeResult>>
+  deleteCategoryPolicy(
+    input: DeleteCategoryAgingPolicyInput,
+  ): Promise<StockAlertResult<{ readonly deletedCategory: string; readonly evaluation: EvaluateStockAlertsOnOpenResult }>>
+  markAlertRead(input: MarkStockAlertReadInput): Promise<StockAlertResult<StockAlertListItem>>
+  snoozeAlert(input: SnoozeStockAlertInput): Promise<StockAlertResult<StockAlertListItem>>
+  resolveAlert(input: ResolveStockAlertInput): Promise<StockAlertResult<StockAlertListItem>>
 }
 
 export type StockAlertValidationErrorCode =
