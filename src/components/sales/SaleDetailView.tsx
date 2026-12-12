@@ -27,6 +27,7 @@ import { FACTS_GRID, Fact, Notice, Panel } from '../reservations/reservationUi'
 import type { PendingSaleController, PendingSaleSnapshot } from './pendingSaleController'
 import { SaleChargeForm } from './SaleChargeForm'
 import { describeProfitGap, formatCompetence, formatProfit } from './saleFormat'
+import { SaleWarranty } from './Warranties'
 import { SaleReceiptForm } from './SaleReceiptForm'
 import { ActionBar, ChargeBadge, OriginBadge, ReadError, ReceivableBadge, SummaryItem } from './saleUi'
 
@@ -82,6 +83,7 @@ export function SaleDetailView({
   const [reloadToken, setReloadToken] = useState(0)
   const [load, setLoad] = useState<DetailLoad | null>(null)
   const [mode, setMode] = useState<ActionMode | null>(null)
+  const [warrantyOpen, setWarrantyOpen] = useState(false)
   const [adjustmentOpen, setAdjustmentOpen] = useState(false)
   const [seenConfirmed, setSeenConfirmed] = useState(snapshot.confirmed)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -318,6 +320,12 @@ export function SaleDetailView({
             </ul>
           </Panel>
 
+          {service.queryWarranties && service.recordWarranty && (
+            <SaleWarranty key={requestKey} companyId={companyId} service={service} controller={controller}
+              detail={detail} locked={locked || outdated || mode !== null || adjustmentOpen} onRefresh={reload}
+              onFlowOpenChange={setWarrantyOpen} />
+          )}
+
           {detail.conversionSource ? (
             <Panel
               id="titulo-sinal-reserva"
@@ -533,14 +541,14 @@ export function SaleDetailView({
               externalLockReason={
                 snapshot.marker !== null
                   ? 'Há uma confirmação de venda pendente. Resolva-a antes de iniciar um ajuste.'
-                  : undefined
+                  : warrantyOpen ? 'Conclua a edição da garantia antes de iniciar um ajuste.' : undefined
               }
               onReloadSale={reload}
               onFlowOpenChange={setAdjustmentOpen}
             />
           ) : null}
 
-          {mode === null && !adjustmentOpen ? (
+          {mode === null && !adjustmentOpen && !warrantyOpen ? (
             <ActionBar
               summary={
                 <>

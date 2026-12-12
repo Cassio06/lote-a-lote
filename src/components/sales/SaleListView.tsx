@@ -20,6 +20,7 @@ import { plural } from '../reservations/reservationFormat'
 import { Fact, Notice, Panel, TextField } from '../reservations/reservationUi'
 import type { PendingSaleController } from './pendingSaleController'
 import { describeProfitGap, formatCompetence, formatProfit } from './saleFormat'
+import { WarrantyAlerts } from './Warranties'
 import { ChargeBadge, OriginBadge, ReadError, ReceivableBadge } from './saleUi'
 
 interface SaleListViewProps {
@@ -32,6 +33,7 @@ interface SaleListViewProps {
   readonly onQueryChange: (query: SaleListQuery) => void
   readonly restoreFocusId: string | null
   readonly onOpenSale: (saleId: string) => void
+  readonly onWarranties?: () => void
   readonly onCreateDirect: () => void
   readonly onConvertReservation: () => void
 }
@@ -168,6 +170,7 @@ export function SaleListView({
   onQueryChange,
   restoreFocusId,
   onOpenSale,
+  onWarranties,
   onCreateDirect,
   onConvertReservation,
 }: SaleListViewProps) {
@@ -284,6 +287,7 @@ export function SaleListView({
             <RefreshIcon className="h-4 w-4 shrink-0" />
             <span>{refreshing && data ? 'Atualizando...' : 'Atualizar'}</span>
           </button>
+          {onWarranties && <button type="button" onClick={onWarranties} className={SECONDARY_BUTTON}>Garantias</button>}
           <button type="button" onClick={onConvertReservation} disabled={locked} className={SECONDARY_BUTTON}>
             Converter reserva
           </button>
@@ -293,6 +297,9 @@ export function SaleListView({
           </button>
         </div>
       </div>
+
+      {onWarranties && <WarrantyAlerts key={`${reloadToken}:${revision}`} companyId={companyId} service={service}
+        controller={controller} onOpen={onWarranties} />}
 
       {totals ? (
         <section aria-labelledby="titulo-totais-vendas" className="hm-surface rounded-2xl p-4 sm:p-5">

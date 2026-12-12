@@ -397,7 +397,8 @@ export function ExchangeDetailView({
         </ul>
       </Panel>
 
-      <Panel id="titulo-entregues-troca" title="Unidades entregues">
+      <Panel id="titulo-entregues-troca" title="Unidades entregues"
+        note="A garantia de venda não se aplica às peças entregues nesta troca.">
         <ul className="flex flex-col gap-2.5">
           {detail.deliveredLines.map((line) => (
             <li key={line.id} className={ITEM}>

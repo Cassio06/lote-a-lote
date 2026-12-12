@@ -18,12 +18,14 @@ import { PendingSaleCommandPanel } from './PendingSaleCommandPanel'
 import { getPendingSaleController } from './pendingSaleController'
 import { SaleDetailView } from './SaleDetailView'
 import { SaleListView } from './SaleListView'
+import { WarrantyList, type WarrantyQuery } from './Warranties'
 
 type View =
+  | { readonly kind: 'warranties' }
   | { readonly kind: 'list' }
   | { readonly kind: 'direct'; readonly itemIds: readonly string[] }
   | { readonly kind: 'conversion'; readonly reservationId: string | null }
-  | { readonly kind: 'detail'; readonly saleId: string }
+  | { readonly kind: 'detail'; readonly saleId: string; readonly fromWarranties?: boolean }
 
 type SalesSectionShellProps = SalesSectionProps & {
   readonly onViewedSaleChange?: (saleId: string | null) => void
@@ -127,6 +129,7 @@ function SalesWorkspace({
   const [view, setView] = useState<View>(() =>
     initialViewFor({ initialSaleId, initialReservationId, initialView, initialItemIds }),
   )
+  const [warrantyQuery, setWarrantyQuery] = useState<WarrantyQuery>({ filter: 'alerts', offset: 0 })
   const [returnFocusId, setReturnFocusId] = useState<string | null>(null)
   const [query, setQuery] = useState<SaleListQuery>(() => initialQuery ?? DEFAULT_SALE_LIST_QUERY)
   const [seenConfirmed, setSeenConfirmed] = useState(snapshot.confirmed)
@@ -191,7 +194,7 @@ function SalesWorkspace({
 
   function openSale(saleId: string) {
     controller.dismissResolution()
-    setView({ kind: 'detail', saleId })
+    setView({ kind: 'detail', saleId, fromWarranties: view.kind === 'warranties' })
   }
 
   function backToList() {
@@ -275,7 +278,10 @@ function SalesWorkspace({
         </div>
       ) : null}
 
-      {view.kind === 'detail' ? (
+      {view.kind === 'warranties' ? (
+        <WarrantyList key={snapshot.revision} companyId={companyId} service={service} controller={controller}
+          query={warrantyQuery} onChange={setWarrantyQuery} onBack={backToList} onOpen={openSale} />
+      ) : view.kind === 'detail' ? (
         <SaleDetailView
           key={view.saleId}
           companyId={companyId}
@@ -286,8 +292,8 @@ function SalesWorkspace({
           adjustmentController={adjustmentController}
           adjustmentSnapshot={adjustmentSnapshot}
           inventoryService={inventoryService}
-          backLabel={detailBackLabel ?? 'Voltar às vendas'}
-          onBack={onDetailBackOverride ?? backToList}
+          backLabel={view.fromWarranties ? 'Voltar às garantias' : detailBackLabel ?? 'Voltar às vendas'}
+          onBack={view.fromWarranties ? () => setView({ kind: 'warranties' }) : onDetailBackOverride ?? backToList}
           onOpenInventoryItem={onOpenInventoryItem}
           onOpenAcquisition={onOpenAcquisition}
           onOpenReservation={onOpenReservation}
@@ -326,6 +332,11 @@ function SalesWorkspace({
           onQueryChange={setQuery}
           restoreFocusId={returnFocusId}
           onOpenSale={openSale}
+          onWarranties={service.queryWarranties ? () => {
+            controller.dismissResolution()
+            setWarrantyQuery({ filter: 'alerts', offset: 0 })
+            setView({ kind: 'warranties' })
+          } : undefined}
           onCreateDirect={() => {
             controller.dismissResolution()
             setView({ kind: 'direct', itemIds: [] })
