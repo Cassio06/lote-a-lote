@@ -319,6 +319,13 @@ jobs:
           SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-neg04-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
           node scripts/verify-mig01-app-supabase-e2e.mjs
 
           SUPABASE_URL="$API_URL" \
