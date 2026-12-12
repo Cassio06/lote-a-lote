@@ -1,0 +1,30 @@
+# MIG-05 · Ensaio privado de migração
+
+Use este roteiro para produzir a evidência de CA-35 e preparar a transição para a operação. O ensaio do acervo original depende da autorização de Cássio e acontece em uma empresa de teste isolada. A primeira passagem termina com a prévia e um relatório de conferência.
+
+## Preparação
+
+- Registre a versão do aplicativo, a data da conferência, o fuso da empresa de teste e quem participou.
+- Guarde o acervo original em local privado. Use cópias de trabalho e confira que os originais mantêm o mesmo SHA-256 ao final. Registre nomes, hashes e detalhes sensíveis apenas no relatório privado.
+- Combine com Cássio quais abas representam histórico de vendas, despesas, estoque inicial e registros ainda em andamento. Separe o modelo vazio e eventuais fotografias patrimoniais.
+- Para efetivação posterior, confirme com Cássio a data de corte, o inventário contado por unidade e os saldos reais de caixa, a receber e a pagar. Registre o que continua desconhecido.
+
+## Conferência na prévia
+
+1. Em **Importar planilhas**, selecione os XLSX ou CSV das cópias de trabalho. Revise arquivos rejeitados, abas reconhecidas, delimitadores, mapeamento de colunas e competência.
+2. Compare a prévia com o diagnóstico de CA-35. As referências são **72 linhas candidatas**, **9 incompletas** e **um modelo vazio**. Se houver diferença, registre a aba, o número da linha e o motivo. Separe linhas de controle, subtotais e observações de registros de vendas.
+3. Compare os totais por competência e aba, preservando centavos, quantidade ausente, custo desconhecido, zero confirmado e granularidade mensal. Confirme despesas de registro único, fórmulas aceitas apenas pela política existente e divergências em totais de origem.
+4. Abra **Revisão e confirmação**. Examine a origem idêntica, os candidatos semelhantes e a seleção final proposta. Compare o efeito previsto com o resumo do lote. A conferência privada encerra esta passagem antes de confirmar.
+5. Abra **Abertura (prévia)**. Separe estoque físico conferido, vínculos com unidades existentes e pendências. Revise cada saldo e a sobreposição entre histórico e operações. Uma competência atravessada pelo corte fica fora do consolidado enquanto sua regra o exigir.
+
+## Evidência de aceite
+
+| Verificação | Evidência esperada |
+| --- | --- |
+| CA-35 | Contagem por aba de candidatas, incompletas e excluídas, identificação do modelo vazio e justificativa de divergências. |
+| Proveniência | Registro de arquivo, aba e linha que permite voltar à origem no ambiente privado. |
+| Conferência monetária | Receita, custo e despesas por competência, diferença para os totais de origem e motivo de cada diferença relevante. |
+| Efeito da prévia | Contagens operacionais antes e depois iguais. Confirmação de histórico ou abertura ocorre em passagem própria com decisão registrada. |
+| Encaminhamento | Lista de linhas que podem seguir, precisam de correção ou ficam em revisão. Anote decisões de corte, sobreposição e saldos ainda abertas. |
+
+Compartilhe no registro público apenas o estado do aceite e contagens agregadas autorizadas. O relatório de divergências, os arquivos e as evidências identificáveis permanecem privados. Depois da revisão, atualize o [Guia de operação](../GUIA_OPERACAO.md) com o procedimento confirmado.
