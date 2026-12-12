@@ -26,6 +26,7 @@ import type { SaleTotalsSummary } from '../sales/types'
 import type { Bi04MonthlyHistoryEvidenceRead, Bi04MonthlyHistoryIntegrity } from './bi04MonthlyHistoryEvidence'
 import type { Bi04MonthlySalesValues, Bi04MonthlySalesValuesInput } from './bi04MonthlySalesValues'
 import type { OpeningCashSingleSnapshotRead } from './bi04OpeningCashProof'
+import type { Bi04PrecutoffExpensesRead } from './bi04PrecutoffExpenses'
 import type {
   Bi02CoverageSummary,
   Bi02GroupBy,
@@ -389,6 +390,7 @@ export interface Bi04DashboardInputs {
    * com o recorte pedido. Só alimenta o cartão de apuração: não soma, não libera mês e não entra em `byMonth`.
    */
   readonly monthlySalesValues?: Bi04MonthlySalesValuesInput
+  readonly precutoffExpenses?: Bi04SourceInput<Bi04PrecutoffExpensesRead>
   readonly historicalEquitySnapshots?: Bi04SourceInput<readonly Bi04HistoricalEquitySnapshot[]>
 }
 
@@ -814,6 +816,8 @@ export interface Bi04ReconciledSection {
    * pedida. Nunca soma meses, não libera mês e fica fora de todo total do consolidado.
    */
   readonly monthlySalesValues?: Bi04MonthlySalesValues
+  /** Conferência viva por fonte, sem dedução e fora dos totais do consolidado. */
+  readonly precutoffExpenses?: Bi04SourceInput<Bi04PrecutoffExpensesRead>
   readonly drillDown: Bi04DrillDownLink
 }
 

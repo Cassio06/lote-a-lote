@@ -695,4 +695,39 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
     const refused = await anonymous.queryDashboard(companyA, query())
     expect(refused.ok).toBe(false)
   }, 60_000)
+
+  it('carrega a conferência pré-corte via PostgREST sem alterar o consolidado de vendas', async () => {
+    const baseline = await dashboard({ source: 'reconciled' })
+    must(await createSupabaseFinanceService(clientA).createObligation({
+      companyId: companyA,
+      idempotencyKey: key('review-expense'),
+      obligationOrigin: 'general_expense',
+      description: 'Aluguel sintético pré-corte',
+      competenceDate: `${before}-06`,
+      originalAmountCents: cents(120_000),
+    }), 'despesa geral')
+
+    const data = await dashboard({ source: 'reconciled' })
+    expect(data.reconciled.precutoffExpenses).toMatchObject({
+      status: 'loaded',
+      data: {
+        companyId: companyA,
+        status: 'ready',
+        months: [{
+          competenceKey: before,
+          legacy: { count: 0, subtotalCents: null },
+          operational: {
+            count: 1, subtotalCents: 120_000n,
+            records: [{ label: 'Aluguel sintético pré-corte', recordedAfterOpening: true }],
+          },
+          candidates: { totalCount: 0 },
+        }],
+        straddlingMonth: { competenceKey: straddling, withinRequestedWindow: true },
+      },
+    })
+    expect(data.reconciled.months).toEqual(baseline.reconciled.months)
+    expect(data.reconciled.periodTotals).toEqual(baseline.reconciled.periodTotals)
+    expect((await dashboard()).reconciled.precutoffExpenses).toBeUndefined()
+    expect((await dashboard({ source: 'reconciled', filters: { category: 'GPU' } })).reconciled.precutoffExpenses).toBeUndefined()
+  }, 60_000)
 })

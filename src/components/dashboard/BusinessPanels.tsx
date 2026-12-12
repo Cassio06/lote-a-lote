@@ -13,6 +13,7 @@ import { formatDay, metricFigure, optionalMoneyFigure, plural, positionFigure } 
 import { BADGE, DrillLink, Fact, FigureValue, MUTED, TILE, type Navigate } from './dashboardUi'
 import { MonthlyHistoryIntegrityPanel } from './MonthlyHistoryIntegrityPanel'
 import { MonthlySalesValuesPanel } from './MonthlySalesValuesPanel'
+import { PrecutoffExpensesPanel } from './PrecutoffExpensesPanel'
 
 const SUMMARY = 'flex min-h-11 cursor-pointer items-center text-sm font-semibold text-[var(--hm-text)]'
 
@@ -173,6 +174,7 @@ export function ReconciledPanel({
       ) : null}
       {reconciled.monthlyHistoryIntegrity ? <MonthlyHistoryIntegrityPanel integrity={reconciled.monthlyHistoryIntegrity} /> : null}
       {reconciled.monthlySalesValues ? <MonthlySalesValuesPanel values={reconciled.monthlySalesValues} /> : null}
+      {reconciled.precutoffExpenses ? <PrecutoffExpensesPanel review={reconciled.precutoffExpenses} /> : null}
       {reconciled.blockingGaps.length > 0 ? (
         <details>
           <summary className={SUMMARY}>Lacunas do consolidado ({reconciled.blockingGaps.length})</summary>

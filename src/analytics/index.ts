@@ -31,6 +31,7 @@ export * from './bi04Types'
 export * from './bi04OpeningCashProof'
 export * from './bi04MonthlyHistoryEvidence'
 export * from './bi04MonthlySalesValues'
+export * from './bi04PrecutoffExpenses'
 export * from './bi04Domain'
 export {
   createSupabaseBi04DashboardService,

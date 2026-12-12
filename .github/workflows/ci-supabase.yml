@@ -235,6 +235,7 @@ jobs:
                     'query_bi04_position_components',
                     'query_opening_monthly_history_evidence',
                     'query_opening_monthly_sales_values',
+                    'query_bi04_precutoff_expenses',
                     'query_bi01_operational_dataset',
                     'query_bi01_legacy_dataset',
                     'review_bi01_period_closing',

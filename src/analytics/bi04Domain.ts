@@ -2753,6 +2753,9 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
           }),
         }
       : {}),
+    ...(inputs.query.source === 'reconciled' && inputs.precutoffExpenses
+      ? { precutoffExpenses: inputs.precutoffExpenses }
+      : {}),
   }
 
   const positionSnapshot = currentPosition && inputs.query.source !== 'legacy' && !activeFilterKeys.some((key) => key !== 'minSample') &&

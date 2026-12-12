@@ -43,6 +43,12 @@ import {
   type OpeningCashSingleSnapshotRead,
   type OpeningCashSnapshotOpeningHeader,
 } from './bi04OpeningCashProof'
+import {
+  BI04_PRE_CUTOFF_EXPENSES_RPC,
+  parseBi04PrecutoffExpenses,
+  type Bi04ExpenseMonthRange,
+  type Bi04PrecutoffExpensesRead,
+} from './bi04PrecutoffExpenses'
 import type {
   Bi04DashboardQuery,
   Bi04DashboardReport,
@@ -515,6 +521,22 @@ export function createSupabaseBi04DashboardService(
     return { ok: true, data: parsed }
   }
 
+  async function readPrecutoffExpenses(
+    companyId: string,
+    range: Bi04ExpenseMonthRange,
+  ): Promise<SourceResult<Bi04PrecutoffExpensesRead>> {
+    const { data, error } = await client.rpc(BI04_PRE_CUTOFF_EXPENSES_RPC, {
+      p_company_id: companyId,
+      p_from_month: `${range.fromMonth}-01`,
+      p_to_month: `${range.toMonth}-01`,
+    })
+    if (error) return mapSupabaseAnalyticsError(error)
+    const parsed = parseBi04PrecutoffExpenses(data)
+    return parsed
+      ? { ok: true, data: parsed }
+      : { ok: false, code: 'unknown', message: 'Resposta da conferência de despesas pré-corte inválida.' }
+  }
+
   /**
    * No máximo um lançamento com data efetiva até o corte gravado depois da confirmação, sem filtro
    * de origem ou aquisição. A RLS de `cash_entries` limita a leitura a membros ativos da empresa.
@@ -655,7 +677,8 @@ export function createSupabaseBi04DashboardService(
         (snapshot) => snapshot.persisted?.receipt.companyId,
       )
       if (signal?.aborted) return CANCELLED
-      const hasOpening = openingState.status === 'loaded' && openingState.data.persisted !== null
+      const persistedOpening = openingState.status === 'loaded' ? openingState.data.persisted : null
+      const hasOpening = persistedOpening !== null
 
       const reconciledScope = source === 'reconciled' && !hasRecordFilters(filters)
       const bi01Request =
@@ -691,6 +714,23 @@ export function createSupabaseBi04DashboardService(
           }))
         : Promise.resolve(undefined)
 
+      const precutoffExpensesRequest = reconciledScope && persistedOpening
+        ? read(
+            () => readPrecutoffExpenses(companyId, { fromMonth: startMonth, toMonth: endMonth }),
+            (review) => review.companyId,
+          ).then((review) => {
+            if (review.status !== 'loaded') return review
+            const { requested, opening: reviewedOpening } = review.data
+            return requested.fromMonth === startMonth && requested.toMonth === endMonth &&
+              reviewedOpening?.openingId === persistedOpening.openingId &&
+              reviewedOpening.referenceDate === persistedOpening.referenceDate &&
+              reviewedOpening.reviewVersion === persistedOpening.reviewVersion &&
+              reviewedOpening.serverTimezone === persistedOpening.serverTimezone
+              ? review
+              : skipped<Bi04PrecutoffExpensesRead>('scope_mismatch')
+          })
+        : Promise.resolve(undefined)
+
       const bi02Request =
         source === 'operational' || (source === 'legacy' && !unsupportedLegacy)
           ? readRankings()
@@ -724,7 +764,6 @@ export function createSupabaseBi04DashboardService(
               (overview) => overview.companyId,
             )
 
-      const persistedOpening = openingState.status === 'loaded' ? openingState.data.persisted : null
       const positionSnapshotRequest =
         source !== 'legacy' && current && !hasRecordFilters(filters) && openingState.status === 'loaded'
           ? read(() => readPositionComponents(companyId, temporal.positionDate), (snapshot) =>
@@ -834,6 +873,7 @@ export function createSupabaseBi04DashboardService(
         openingCashProofInput,
         monthlyHistoryInput,
         monthlySalesValuesInput,
+        precutoffExpenses,
         positionSnapshot,
       ] = await Promise.all([
         bi01Request,
@@ -850,6 +890,7 @@ export function createSupabaseBi04DashboardService(
         openingCashProofRequest,
         monthlyHistoryRequest,
         monthlySalesValuesRequest,
+        precutoffExpensesRequest,
         positionSnapshotRequest,
       ])
 
@@ -937,6 +978,7 @@ export function createSupabaseBi04DashboardService(
             ...(positionSnapshot ? { positionSnapshot } : {}),
             ...(monthlyHistoryInput ? { monthlyHistoryEvidence: monthlyHistoryInput } : {}),
             ...(monthlySalesValuesInput ? { monthlySalesValues: monthlySalesValuesInput } : {}),
+            ...(precutoffExpenses ? { precutoffExpenses } : {}),
             reconciledEvidence,
           }),
         }

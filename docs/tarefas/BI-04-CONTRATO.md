@@ -152,7 +152,7 @@ O domínio só calcula valores consolidados (receita, custo conhecido e lucro ge
 
 ### 3.4 Conferência viva das despesas anteriores ao corte (`20261212200000`)
 
-`public.query_bi04_precutoff_expenses(p_company_id uuid, p_from_month date, p_to_month date) returns jsonb` mostra, para conferência humana, as despesas das duas fontes nos meses inteiros anteriores ao corte. **Não resolve a lacuna 4 acima:** não deduplica, não deduz, não soma as fontes, não decide par e não altera cobertura. O leitor TypeScript ainda não a consome.
+`public.query_bi04_precutoff_expenses(p_company_id uuid, p_from_month date, p_to_month date) returns jsonb` mostra, para conferência humana, as despesas das duas fontes nos meses inteiros anteriores ao corte. O Painel consome a consulta na fonte conciliada, sem filtros de registro e com abertura confirmada. Confere a empresa, a abertura e as competências do recorte. As sugestões aguardam conferência, e os subtotais por fonte ficam fora do lucro e dos totais do consolidado.
 
 - **Natureza e acesso:** `STABLE`, `SECURITY DEFINER`, `search_path = pg_catalog`, somente leitura, resposta montada numa única instrução. `internal.assert_opening_owner` (owner ativo; `42501` para outra empresa, vínculo revogado ou sessão sem identidade); `execute` somente para `authenticated`.
 - **Recorte:** meses informados pelo primeiro dia, em ordem, entre 1970-01 e 2100-12, no máximo 120; fora disso, `22023`.
@@ -195,7 +195,7 @@ Prova: `tests/integration/supabase-bi04-precutoff-expenses.test.ts`.
 
 ### 4.1 Fotografia única dos componentes (`20261212190000`)
 
-`public.query_bi04_position_components(p_company_id uuid, p_position_date date) returns jsonb` entrega, numa única instrução `SELECT` (um snapshot MVCC), os componentes que o leitor do Painel hoje lê em chamadas independentes. É a fonte prevista para eliminar leitura partida na posição empresarial. O leitor TypeScript ainda não a consome; essa troca é uma entrega separada.
+`public.query_bi04_position_components(p_company_id uuid, p_position_date date) returns jsonb` entrega, numa única instrução `SELECT` (um snapshot MVCC), os componentes do cartão de posição empresarial.
 
 - **Natureza:** `STABLE`, `SECURITY DEFINER`, `search_path = pg_catalog`, somente leitura. Sem líquido, sem estimativa, sem histórico e sem escrita. `d23.approvalPending` é sempre `true` e `d23.netTotal` é sempre `null`.
 - **Acesso:** `internal.assert_opening_owner` (owner ativo; `42501` para outra empresa, membro revogado, anônimo ou usuário desconhecido). `execute` somente para `authenticated`; revogado de `public`, `anon` e `service_role`. Os leitores originais aceitam qualquer membro ativo; esta API é só do owner por desenho.
