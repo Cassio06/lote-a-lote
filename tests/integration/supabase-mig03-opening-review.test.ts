@@ -1,0 +1,792 @@
+import { randomUUID } from 'node:crypto'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { Client } from 'pg'
+import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it } from 'vitest'
+import { parseLegacyBusinessDate, parseMoneyCents } from '../../src/domain/contracts'
+import type { ExistingLegacyRecordSummary } from '../../src/migration/confirmationTypes'
+import { buildOpeningUnitKey, evaluateOpeningReview } from '../../src/migration/openingDomain'
+import {
+  OPENING_LIMITS,
+  type ExistingStockUnitSummary,
+  type MigrationOpeningReviewService,
+  type OpeningStockUnitInput,
+  type OperationalSaleSummary,
+  type ReviewOpeningInput,
+  type ReviewOpeningResult,
+} from '../../src/migration/openingTypes'
+import { createSupabaseMigrationOpeningReviewService } from '../../src/migration/supabaseMigrationOpeningReviewService'
+
+/**
+ * Cada teste roda numa transação desfeita no fim. O serviço real fala com as RPCs reais, com
+ * `role authenticated` e a identidade da sessão, sem deixar dados no banco efêmero.
+ */
+
+const SHA = 'a'.repeat(64)
+const REFERENCE = '2026-11-18'
+const cents = parseMoneyCents
+let client: Client
+let owner = ''
+let company = ''
+let otherOwner = ''
+let otherCompany = ''
+let batch = ''
+let rowSequence = 0
+
+function serviceAs(userId: string | null): MigrationOpeningReviewService {
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    await client.query('savepoint rpc_call')
+    try {
+      await client.query('set local role authenticated')
+      await client.query(
+        "select set_config('request.jwt.claim.sub', $1, true), set_config('request.jwt.claims', $2, true)",
+        [userId ?? '', userId ? JSON.stringify({ sub: userId, role: 'authenticated' }) : ''],
+      )
+      const names = Object.keys(args)
+      const values = Object.values(args).map((value) =>
+        value !== null && typeof value === 'object' ? JSON.stringify(value) : value,
+      )
+      const result = await client.query<{ data: unknown }>(
+        `select public.${name}(${names.map((key, index) => `${key} => $${index + 1}`).join(', ')}) as data`,
+        values,
+      )
+      await client.query('reset role')
+      return { data: result.rows[0]!.data, error: null }
+    } catch (error) {
+      await client.query('rollback to savepoint rpc_call')
+      const { code, message } = error as { code?: string; message: string }
+      return { data: null, error: { code, message } }
+    }
+  }
+  return createSupabaseMigrationOpeningReviewService({ rpc } as unknown as SupabaseClient)
+}
+
+async function createOwner(name: string): Promise<{ user: string; company: string }> {
+  const user = randomUUID()
+  await client.query('insert into auth.users (id) values ($1)', [user])
+  const created = await client.query<{ id: string }>(
+    'insert into public.companies (name) values ($1) returning id',
+    [name],
+  )
+  const companyId = created.rows[0]!.id
+  await client.query(
+    "insert into public.company_memberships (company_id, user_id, role, status) values ($1, $2, 'owner', 'active')",
+    [companyId, user],
+  )
+  return { user, company: companyId }
+}
+
+async function createBatch(companyId: string, userId: string): Promise<string> {
+  const hash = 'b'.repeat(64)
+  const result = await client.query<{ id: string }>(
+    `insert into public.import_batches (company_id, command_execution_id, idempotency_key, content_hash,
+       review_context_hash, review_version, confirmed_by, audit_files, summary)
+     values ($1, gen_random_uuid(), $2, $3, $3, $3 || '.' || $3, $4, '[]', '{}') returning id`,
+    [companyId, randomUUID(), hash, userId],
+  )
+  return result.rows[0]!.id
+}
+
+interface LegacySeed {
+  readonly label: string
+  readonly year?: number
+  readonly month?: number
+  readonly date?: string
+  readonly revenue?: number
+  readonly cost?: number
+  readonly kind?: 'sale' | 'expense'
+}
+
+/** Insere registros legados sintéticos, com a origem canônica exigida pela MIG-02. */
+async function seedLegacy(seeds: readonly LegacySeed[], scope = { company, owner, batch }): Promise<string[]> {
+  const rows = seeds.map((seed) => {
+    rowSequence += 1
+    return {
+      id: randomUUID(),
+      n: rowSequence,
+      kind: seed.kind ?? 'sale',
+      label: seed.label,
+      precision: seed.date ? 'exact_date' : 'month_only',
+      date: seed.date ?? null,
+      year: seed.date ? Number(seed.date.slice(0, 4)) : (seed.year ?? 2026),
+      month: seed.date ? Number(seed.date.slice(5, 7)) : (seed.month ?? 10),
+      revenue: seed.revenue ?? 150_000,
+      cost: seed.cost ?? 100_000,
+    }
+  })
+  const source = `jsonb_to_recordset($1::jsonb) as r(id uuid, n int, kind text, label text, precision text,
+    date date, year int, month int, revenue bigint, cost bigint)`
+  const params = [JSON.stringify(rows), scope.company, scope.batch]
+  await client.query(
+    `insert into public.legacy_confirmed_origins (company_id, canonical_origin_key, content_sha256, sheet_index,
+       row_number, record_kind, record_id, batch_id, command_execution_id)
+     select $2, 'origin-' || n, '${SHA}', 0, n, 'legacy_' || kind, id, $3, gen_random_uuid() from ${source}`,
+    params,
+  )
+  await client.query(
+    `insert into public.legacy_sales_records (id, company_id, batch_id, command_execution_id, canonical_origin_key,
+       content_sha256, sheet_index, row_number, file_name, sheet_name, mapping_version, prepared_at, imported_by,
+       product_name, normalized_product_name, date_precision, business_date, competence_year, competence_month,
+       quantity, unit_cost_cents, unit_sale_price_cents, total_cost_cents, total_revenue_cents,
+       unit_cost_zero_confirmed, original_snapshot)
+     select id, $2, $3, gen_random_uuid(), 'origin-' || n, '${SHA}', 0, n, 'legado.csv', 'Vendas', 'map.v1', now(), $4,
+       label, internal.normalize_migration_text_token(label), precision, date, year, month,
+       1, cost, revenue, cost, revenue, true, '{}' from ${source} where kind = 'sale'`,
+    [...params, scope.owner],
+  )
+  await client.query(
+    `insert into public.legacy_period_expenses (id, company_id, batch_id, command_execution_id, canonical_origin_key,
+       content_sha256, sheet_index, row_number, file_name, sheet_name, mapping_version, prepared_at, imported_by,
+       label, normalized_label, input_mode, resolved_amount_cents, accepted_by_user, date_precision, business_date,
+       competence_year, competence_month, original_snapshot)
+     select id, $2, $3, gen_random_uuid(), 'origin-' || n, '${SHA}', 0, n, 'legado.csv', 'Despesas', 'map.v1', now(), $4,
+       label, internal.normalize_migration_text_token(label), 'fixed_amount', cost, true, precision, date, year, month,
+       '{}' from ${source} where kind = 'expense'`,
+    [...params, scope.owner],
+  )
+  return rows.map((row) => row.id)
+}
+
+interface SaleSeed {
+  readonly titles: readonly string[]
+  readonly date: string
+  readonly revenue?: number
+  readonly cost?: number | null
+}
+
+/** Insere vendas sintéticas já entregues, uma unidade vendida por título. */
+async function seedSales(seeds: readonly SaleSeed[], companyId = company): Promise<string[]> {
+  const sales = seeds.map((seed) => ({
+    id: randomUUID(),
+    date: seed.date,
+    titles: seed.titles,
+    revenue: seed.revenue ?? 150_000,
+    cost: seed.cost === undefined ? 100_000 : seed.cost,
+  }))
+  const lines = sales.flatMap((sale) =>
+    sale.titles.map((title, index) => ({
+      item: randomUUID(),
+      sale: sale.id,
+      title,
+      line: index + 1,
+      date: sale.date,
+      revenue: index === 0 ? sale.revenue : 0,
+      cost: sale.cost === null ? null : index === 0 ? sale.cost : 0,
+    })),
+  )
+  await client.query(
+    `insert into public.sales (id, company_id, origin_kind, delivery_date, competence_year, competence_month,
+       gross_amount_cents, charged_amount_cents, total_charges_cents, net_revenue_amount_cents, cost_completeness,
+       known_cost_item_count, unknown_cost_item_count, total_cost_cents, profit_cents, recorded_by_source,
+       command_execution_id)
+     select id, $2, 'direct', date, extract(year from date), extract(month from date), revenue, revenue, 0, revenue,
+       case when cost is null then 'unknown' else 'complete' end,
+       case when cost is null then 0 else 1 end, case when cost is null then 1 else 0 end,
+       cost, revenue - cost, 'system', gen_random_uuid()
+     from jsonb_to_recordset($1::jsonb) as r(id uuid, date date, revenue bigint, cost bigint)`,
+    [JSON.stringify(sales), companyId],
+  )
+  const lineSource = `jsonb_to_recordset($1::jsonb) as r(item uuid, sale uuid, title text, line int, date date,
+    revenue bigint, cost bigint)`
+  await client.query(
+    `insert into public.inventory_items (id, company_id, sku, category, title, operational_status, recorded_by_source, version)
+     select item, $2, 'VENDIDO-' || item, 'GPU', title, 'sold', 'system', 2 from ${lineSource}`,
+    [JSON.stringify(lines), companyId],
+  )
+  await client.query(
+    `insert into public.sale_lines (company_id, sale_id, line_order, item_id, sku, title, category, condition,
+       item_version_after_sale, gross_amount_cents, charged_amount_cents, allocated_charges_cents,
+       net_revenue_amount_cents, cost_state, cost_origin, allocated_cost_cents, total_cost_cents, profit_cents,
+       delivery_date, competence_year, competence_month)
+     select $2, sale, line, item, 'VENDIDO-' || item, title, 'GPU', 'used', 2, revenue, revenue, 0, revenue,
+       case when cost is null then 'unknown' else 'known' end,
+       case when cost is null then 'unknown' else 'acquisition_allocation' end,
+       cost, cost, revenue - cost, date, extract(year from date), extract(month from date) from ${lineSource}`,
+    [JSON.stringify(lines), companyId],
+  )
+  return sales.map((sale) => sale.id)
+}
+
+interface ItemSeed {
+  readonly title: string
+  readonly status?: string
+  readonly serial?: string | null
+  readonly cost?: number | null
+  readonly entryDate?: string | null
+}
+
+async function seedItems(seeds: readonly ItemSeed[], companyId = company): Promise<string[]> {
+  const rows = seeds.map((seed) => ({
+    id: randomUUID(),
+    title: seed.title,
+    status: seed.status ?? 'available',
+    serial: seed.serial ?? null,
+    cost: seed.cost ?? null,
+    entry: seed.entryDate ?? null,
+  }))
+  await client.query(
+    `insert into public.inventory_items (id, company_id, sku, category, title, serial_number, condition,
+       operational_status, allocated_cost_cents, entry_date, recorded_by_source)
+     select id, $2, 'SKU-' || id, 'GPU', title, serial, 'used', status, cost, entry, 'system'
+     from jsonb_to_recordset($1::jsonb) as r(id uuid, title text, status text, serial text, cost bigint, entry date)`,
+    [JSON.stringify(rows), companyId],
+  )
+  return rows.map((row) => row.id)
+}
+
+function unit(rowNumber: number, overrides: Partial<OpeningStockUnitInput> = {}): OpeningStockUnitInput {
+  const rowId = `linha-${rowNumber}`
+  const source = { contentSha256: SHA, sheetIndex: 0, rowNumber }
+  return {
+    unitKey: buildOpeningUnitKey(rowId, 1),
+    rowId,
+    origin: { kind: 'spreadsheet_row', companyId: company, ...source, unitOrdinal: 1 },
+    declaredRowQuantity: 1,
+    provenance: {
+      ...source,
+      fileName: 'estoque.csv',
+      sheetName: 'Estoque',
+      mappingVersion: 'map.v1',
+      preparedAt: '2026-12-11T10:00:00.000Z',
+      importedByUserId: null,
+      importedAt: '2026-12-11T10:00:00.000Z',
+    },
+    selected: true,
+    disposition: 'create_physical_unit',
+    original: { rawProductName: 'Placa', rawQuantity: '1', rawUnitCost: null, rawEntryDate: null },
+    title: `Peça sintética ${rowNumber}`,
+    category: 'GPU',
+    condition: 'used',
+    status: 'available',
+    unitCost: { kind: 'declared', cents: cents(10_000) },
+    entryDate: parseLegacyBusinessDate({ precision: 'exact_date', businessDate: '2026-10-02' }),
+    listedPriceCents: null,
+    serialNumber: null,
+    acknowledgedSuggestionItemIds: [],
+    linkTargetItemId: null,
+    notes: null,
+    ...overrides,
+  }
+}
+
+function review(overrides: Partial<ReviewOpeningInput> = {}): ReviewOpeningInput {
+  const balance = { conferredByUser: true, conferenceNote: null, breakdown: null }
+  return {
+    companyId: company,
+    cutoff: {
+      referenceDate: REFERENCE,
+      sourceKind: 'spreadsheet_conference',
+      sourceDescription: 'Conferência sintética',
+    },
+    auditFiles: [
+      {
+        fileName: 'estoque.csv',
+        contentSha256: SHA,
+        sheetName: 'Estoque',
+        sheetIndex: 0,
+        mappingVersion: 'map.v1',
+        preparedAt: '2026-12-11T10:00:00.000Z',
+      },
+    ],
+    stockUnits: [],
+    unselectedCandidateUnitsCount: 0,
+    balances: [
+      { nature: 'cash', amount: { kind: 'declared', cents: cents(250_000) }, ...balance },
+      { nature: 'receivable', amount: { kind: 'declared', cents: cents(80_000) }, ...balance },
+      { nature: 'payable', amount: { kind: 'confirmed_zero', confirmedByUser: true }, ...balance },
+    ],
+    overlapDecisions: [],
+    straddlingMonthDecisions: [],
+    ...overrides,
+  }
+}
+
+async function reviewAsOwner(input: ReviewOpeningInput): Promise<ReviewOpeningResult> {
+  const result = await serviceAs(owner).reviewOpening(input)
+  if (!result.ok) {
+    throw new Error(`${result.code}: ${result.message}`)
+  }
+  return result.data
+}
+
+/** Lê as listas completas da empresa para a avaliação de referência, sem contexto indexado. */
+async function loadReferenceLists() {
+  const legacy = await client.query(
+    `select id, 'legacy_sale' as kind, product_name as label, date_precision, business_date::text as date,
+       competence_year as year, competence_month as month, total_revenue_cents as revenue, total_cost_cents as cost
+     from public.legacy_sales_records where company_id = $1
+     union all
+     select id, 'legacy_expense', label, date_precision, business_date::text, competence_year, competence_month, null, null
+     from public.legacy_period_expenses where company_id = $1`,
+    [company],
+  )
+  const sales = await client.query(
+    `select s.id, s.delivery_date::text as date, s.charged_amount_cents as revenue, s.total_cost_cents as cost,
+       array(select title from public.sale_lines l where l.sale_id = s.id order by line_order) as titles
+     from public.sales s where s.company_id = $1`,
+    [company],
+  )
+  const items = await client.query(
+    `select id, sku, title, condition, operational_status, serial_number, version, allocated_cost_cents,
+       entry_date::text as entry_date from public.inventory_items where company_id = $1`,
+    [company],
+  )
+  const money = (value: string | null) => (value === null ? null : cents(value))
+  return {
+    existingLegacyRecords: legacy.rows.map(
+      (row): ExistingLegacyRecordSummary => ({
+        recordId: row.id,
+        recordKind: row.kind,
+        companyId: company,
+        canonicalOriginKey: '',
+        provenance: unit(1).provenance!,
+        productOrLabel: row.label,
+        competence: parseLegacyBusinessDate({
+          precision: row.date_precision,
+          businessDate: row.date,
+          competenceYear: row.year,
+          competenceMonth: row.month,
+        }),
+        quantity: 1,
+        unitCostCents: null,
+        unitSalePriceCents: null,
+        totalCostCents: money(row.cost),
+        totalRevenueCents: money(row.revenue),
+        expenseAmountCents: null,
+        expensePercentBasisPoints: null,
+      }),
+    ),
+    operationalSales: sales.rows.map(
+      (row): OperationalSaleSummary => ({
+        saleId: row.id,
+        companyId: company,
+        businessDate: row.date,
+        itemTitles: row.titles,
+        totalRevenueCents: cents(row.revenue),
+        totalCostCents: money(row.cost),
+      }),
+    ),
+    existingStockUnits: items.rows.map(
+      (row): ExistingStockUnitSummary => ({
+        itemId: row.id,
+        companyId: company,
+        sku: row.sku,
+        title: row.title,
+        condition: row.condition,
+        operationalStatus: row.operational_status,
+        serialNumber: row.serial_number,
+        version: row.version,
+        allocatedCostCents: money(row.allocated_cost_cents),
+        entryDate: row.entry_date,
+        openingUnitOriginKey: null,
+      }),
+    ),
+  }
+}
+
+/** A revisão do servidor tem de ser a mesma da avaliação pura sobre as listas completas. */
+async function expectParityWithLists(input: ReviewOpeningInput): Promise<ReviewOpeningResult> {
+  const actual = await reviewAsOwner(input)
+  const { operationalSalesWithAdjustmentsCount, ...digest } = actual.historyDigest
+  const expected = evaluateOpeningReview(input, {
+    ...(await loadReferenceLists()),
+    serverBusinessDate: actual.resolvedServerBusinessDate,
+    lookupCoverage: { stock: 'complete', legacy: 'complete', operational: 'complete' },
+  })
+  expect(operationalSalesWithAdjustmentsCount).toEqual(expect.any(Number))
+  expect(digest).toEqual(expected.historyDigest)
+  expect(actual.effectSummary).toEqual(expected.effectSummary)
+  expect(actual.consolidatedPreview).toEqual(expected.consolidatedPreview)
+  expect(actual.lookupCoverage).toEqual(expected.lookupCoverage)
+  expect(actual.pendingItems).toEqual(expected.pendingItems)
+  expect(actual.canConfirm).toBe(expected.canConfirm)
+  return actual
+}
+
+beforeAll(async () => {
+  const connectionString = process.env.DATABASE_URL?.trim()
+  if (!connectionString) {
+    throw new Error('DATABASE_URL é obrigatória para validar a revisão da MIG-03.')
+  }
+  client = new Client({ connectionString })
+  await client.connect()
+})
+
+afterAll(() => client.end())
+
+beforeEach(async () => {
+  await client.query('begin')
+  ;({ user: owner, company } = await createOwner('Abertura sintética A'))
+  ;({ user: otherOwner, company: otherCompany } = await createOwner('Abertura sintética B'))
+  batch = await createBatch(company, owner)
+})
+
+afterEach(() => client.query('rollback'))
+
+describe('MIG-03 · autorização e forma do pedido', () => {
+  it('exige sessão e owner ativo antes de validar ou ler qualquer dado', async () => {
+    const invalid = { ...review(), inesperado: true } as ReviewOpeningInput
+    for (const [userId, code] of [[null, 'session_expired'], [otherOwner, 'forbidden']] as const) {
+      expect(await serviceAs(userId).reviewOpening(invalid)).toMatchObject({ ok: false, code })
+      expect(await serviceAs(userId).getOpeningState(company)).toMatchObject({ ok: false, code })
+    }
+    expect(await serviceAs(owner).reviewOpening(invalid)).toMatchObject({ ok: false, code: 'validation' })
+
+    await client.query("update public.company_memberships set status = 'revoked' where company_id = $1", [company])
+    expect(await serviceAs(owner).reviewOpening(review())).toMatchObject({ ok: false, code: 'forbidden' })
+    expect(await serviceAs(owner).getOpeningState(company)).toMatchObject({ ok: false, code: 'forbidden' })
+  })
+
+  it('só as duas consultas são executáveis pelo cliente e nenhuma função da revisão pode gravar', async () => {
+    const functions = await client.query<{ name: string; volatility: string; anon: boolean; authenticated: boolean }>(
+      `select n.nspname || '.' || p.proname as name, p.provolatile as volatility,
+         has_function_privilege('anon', p.oid, 'execute') as anon,
+         has_function_privilege('authenticated', p.oid, 'execute') as authenticated
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname in ('public', 'internal') and p.proname like '%opening%' order by 1`,
+    )
+    expect(functions.rows.filter((row) => row.authenticated).map((row) => row.name)).toEqual([
+      'public.get_migration_opening_state',
+      'public.review_migration_opening',
+    ])
+    expect(functions.rows.some((row) => row.anon)).toBe(false)
+    expect(functions.rows.every((row) => row.volatility !== 'v')).toBe(true)
+  })
+
+  it('recusa campo do servidor, tipo errado, empresa trocada e lote acima do limite', async () => {
+    const service = serviceAs(owner)
+    const rejected = async (input: unknown, message: RegExp) => {
+      const result = await service.reviewOpening(input as ReviewOpeningInput)
+      expect(result).toMatchObject({ ok: false, code: 'validation' })
+      expect(result.ok ? '' : result.message).toMatch(message)
+    }
+    await rejected({ ...review(), existingStockUnits: [] }, /\$\.existingStockUnits/)
+    await rejected(review({ stockUnits: [{ ...unit(1), actorUserId: owner } as never] }), /stockUnits\[0\]\.actorUserId/)
+    await rejected(review({ stockUnits: [unit(1, { title: 10 as never })] }), /stockUnits\[0\]\.title/)
+    await rejected(review({ stockUnits: [unit(1, { unitCost: { kind: 'outro' } as never })] }), /unitCost\.kind/)
+    await rejected(review({ stockUnits: [unit(1, { acknowledgedSuggestionItemIds: [1 as never] })] }), /acknowledged/)
+    await rejected(
+      review({ stockUnits: Array.from({ length: OPENING_LIMITS.maxStockUnitsPerBatch + 1 }, () => unit(1)) }),
+      /excede o limite/,
+    )
+    await rejected(review({ stockUnits: [unit(1, { notes: 'nulo \u0000' })] }), /recusou/)
+    await client.query('savepoint raw')
+    await expect(
+      client.query('select internal.assert_opening_review_request($1, $2)', [otherCompany, JSON.stringify(review())]),
+    ).rejects.toThrow(/company_scope_mismatch/)
+    await client.query('rollback to savepoint raw')
+  })
+
+  it('sem comando de gravação, o estado da abertura é sempre vazio', async () => {
+    expect(await serviceAs(owner).getOpeningState(company)).toEqual({
+      ok: true,
+      data: {
+        contractVersion: 'mig-03-contract.v3',
+        opening: null,
+        effectSummary: null,
+        pendingItems: [],
+        consolidated: null,
+      },
+    })
+  })
+})
+
+describe('MIG-03 · paridade com o domínio puro', () => {
+  it('conteúdo com acentos, controle, detalhe e decisões tem o mesmo hash e a mesma avaliação', async () => {
+    const [legacyId] = await seedLegacy([{ label: 'Plácа de Vídeo "RX" 🎮', month: 10 }])
+    const [saleId] = await seedSales([{ titles: ['placa'], date: '2026-10-09' }])
+    const pairKey = `overlap:${legacyId}::${saleId}`
+    const input = review({
+      auditFiles: [
+        { ...review().auditFiles[0]!, fileName: 'é.csv' },
+        { ...review().auditFiles[0]!, contentSha256: SHA.toUpperCase() },
+      ],
+      stockUnits: [
+        unit(2, { title: 'Memória\t"DDR4"\n\\ \u0001 🎮', notes: 'ação', unitCost: { kind: 'unknown' } }),
+        unit(10, { entryDate: parseLegacyBusinessDate({ precision: 'unknown' }), listedPriceCents: cents(0) }),
+        unit(1, {
+          entryDate: parseLegacyBusinessDate({ precision: 'month_only', competenceYear: 2026, competenceMonth: 9 }),
+          unitCost: { kind: 'confirmed_zero', confirmedByUser: true },
+        }),
+        unit(3, { selected: false }),
+        unit(4, { disposition: 'keep_in_review' }),
+      ],
+      balances: [
+        {
+          ...review().balances[1]!,
+          breakdown: ['z', 'á', 'b'].map((itemKey, index) => ({
+            itemKey,
+            label: `Parcela ${itemKey}`,
+            counterpartyLabel: null,
+            amountCents: cents([50_000, 20_000, 10_000][index]!),
+            dueDate: parseLegacyBusinessDate({ precision: 'unknown' }),
+          })),
+        },
+        review().balances[0]!,
+        review().balances[2]!,
+      ],
+      overlapDecisions: [{ pairKey, decision: 'link_same_fact', acknowledgedPairKeys: [pairKey], note: 'mesmo' }],
+    })
+    const result = await expectParityWithLists(input)
+    expect(result.effectSummary.stock).toMatchObject({
+      unitsToCreate: 3,
+      costUnknownUnits: 1,
+      entryDateUnknownUnits: 1,
+      entryDateMonthOnlyUnits: 1,
+      ageEligibleUnits: 1,
+    })
+    expect(result.consolidatedPreview.linkedCountedOnceCount).toBe(1)
+  })
+
+  it('classifica corte, mês atravessado, despesa, custo ausente e rótulo parecido como a referência', async () => {
+    await seedLegacy([
+      { label: 'Notebook X', month: 10, revenue: 200_000 },
+      { label: 'Notebook X', date: '2026-11-18', revenue: 150_000 },
+      { label: 'Notebook X', date: '2026-11-19' },
+      { label: 'Notebook X', month: 11 },
+      { label: 'Sem par', month: 11, revenue: 1 },
+      { label: 'Sem par', month: 12, revenue: 2 },
+      { label: 'Sem par', month: 9, revenue: 3 },
+      { label: 'Aluguel', month: 11, kind: 'expense' },
+      { label: 'Frete', month: 12, kind: 'expense' },
+      { label: 'gpu', month: 10, revenue: 77 },
+    ])
+    await seedSales([
+      { titles: ['Kit', 'NOTEBOOK  x 15 polegadas'], date: '2026-10-20', cost: null },
+      { titles: ['Outro'], date: '2026-11-02' },
+      { titles: ['gpu'], date: '2026-10-21', revenue: 78 },
+    ])
+    for (const referenceDate of [REFERENCE, '2026-11-30', '2026-10-31', '2026-02-30']) {
+      const input = review()
+      await expectParityWithLists({ ...input, cutoff: { ...input.cutoff, referenceDate } })
+    }
+    const result = await reviewAsOwner(review())
+    expect(result.historyDigest.straddling).toMatchObject({ competenceMonth: 11, recordCount: 3 })
+    expect(result.historyDigest.afterCutoff.recordCount).toBe(3)
+  })
+})
+
+describe('MIG-03 · estoque existente', () => {
+  it('expõe candidatos, separa o vínculo do estoque novo e não vaza alvo de outra empresa', async () => {
+    const [bySerial, byTitle, sold, unknownTarget] = await seedItems([
+      { title: 'Outro nome', serial: ' SN-9 ' },
+      { title: 'PEÇA sintetica  2' },
+      { title: 'Vendida', status: 'sold' },
+      { title: 'Alvo', cost: null, entryDate: null },
+    ])
+    const [foreign] = await seedItems([{ title: 'Peça sintética 2', serial: 'sn-9' }], otherCompany)
+    const link = (row: number, target: string) =>
+      unit(row, { disposition: 'link_existing_unit', linkTargetItemId: target })
+    const result = await expectParityWithLists(
+      review({ stockUnits: [unit(2, { serialNumber: 'sn-9' }), link(3, unknownTarget!), link(4, sold!), link(5, foreign!)] }),
+    )
+    const [created, linked, soldUnit, foreignUnit] = result.units
+    expect(created).toMatchObject({
+      suggestions: [
+        { existingItemId: bySerial, basis: 'serial_number' },
+        { existingItemId: byTitle, basis: 'title_and_condition' },
+      ],
+      suggestionTotalCount: 2,
+      suggestionCountKind: 'exact',
+      suggestionCoverage: 'complete',
+    })
+    expect(created!.errors.map((error) => error.code)).toContain('serial_already_registered')
+    expect(linked!.state).toBe('ready_to_link')
+    expect(soldUnit!.errors.map((error) => error.code)).toContain('link_target_not_physical')
+    expect(foreignUnit!.errors.map((error) => error.code)).toContain('link_target_not_in_company')
+    expect(JSON.stringify(result.units[0])).not.toContain(foreign)
+    expect(result.effectSummary.stock).toMatchObject({ unitsToCreate: 0, unitsToLink: 1, costKnownUnits: 0 })
+    expect(result.effectSummary.linkedStock).toMatchObject({
+      linkedUnits: 1,
+      currentCostUnknownUnits: 1,
+      currentEntryDateUnknownUnits: 1,
+      countedAsNewStock: false,
+    })
+  })
+
+  it('leitura com sentinela vira limite inferior e cobertura parcial, e bloqueia criar', async () => {
+    const ids = await seedItems(Array.from({ length: 20 }, () => ({ title: 'Peça sintética 2' })))
+    const acknowledged = unit(2, { acknowledgedSuggestionItemIds: ids })
+    const complete = await reviewAsOwner(review({ stockUnits: [acknowledged, unit(3, { disposition: 'ignore' })] }))
+    expect(complete.units[0]).toMatchObject({
+      state: 'ready_to_create', suggestionTotalCount: 20, suggestionCountKind: 'exact',
+    })
+    expect(complete.units[1]).toMatchObject({ suggestionCountKind: 'lower_bound', suggestionCoverage: 'not_reviewed' })
+
+    await seedItems(Array.from({ length: 12 }, () => ({ title: 'Peça sintética 2' })))
+    const truncated = await reviewAsOwner(review({ stockUnits: [acknowledged] }))
+    expect(truncated.units[0]).toMatchObject({
+      state: 'candidate_coverage_incomplete',
+      suggestionTotalCount: 21,
+      suggestionCountKind: 'lower_bound',
+      suggestionCoverage: 'partial_bounded',
+    })
+    expect(truncated.units[0]!.errors[0]!.message).toContain('pelo menos 21')
+    expect(truncated.canConfirm).toBe(false)
+  })
+
+  it('mudança de versão, situação ou histórico altera só o hash de contexto', async () => {
+    const [target] = await seedItems([{ title: 'Alvo' }])
+    const input = review({
+      stockUnits: [unit(2, { disposition: 'link_existing_unit', linkTargetItemId: target! })],
+    })
+    const versions = [await reviewAsOwner(input)]
+    const repeated = await reviewAsOwner(input)
+    expect(repeated.reviewVersion).toBe(versions[0]!.reviewVersion)
+    await client.query('update public.inventory_items set version = version + 1 where id = $1', [target])
+    versions.push(await reviewAsOwner(input))
+    await client.query("update public.inventory_items set operational_status = 'in_maintenance' where id = $1", [target])
+    versions.push(await reviewAsOwner(input))
+    await seedLegacy([{ label: 'Despesa nova', month: 3, kind: 'expense' }])
+    versions.push(await reviewAsOwner(input))
+    const [sale] = await seedSales([{ titles: ['Venda nova'], date: '2026-05-05' }])
+    versions.push(await reviewAsOwner(input))
+    await client.query(
+      `insert into public.sale_adjustments (company_id, sale_id, adjustment_kind, effective_date, competence_year,
+         competence_month, reason, affected_line_count, revenue_adjustment_cents, cost_completeness,
+         reintegrated_cost_cents, profit_impact_cents, actor_source, command_execution_id)
+       values ($1, $2, 'post_sale_discount', '2026-06-01', 2026, 6, 'Ajuste sintético', 1, 500, 'not_applicable', 0, -500,
+         'system', gen_random_uuid())`,
+      [company, sale],
+    )
+    versions.push(await reviewAsOwner(input))
+    expect(new Set(versions.map((item) => item.reviewContextHash)).size).toBe(versions.length)
+    expect(new Set(versions.map((item) => item.contentHash)).size).toBe(1)
+    expect(versions.at(-1)!.historyDigest).toMatchObject({
+      operationalSalesWithAdjustmentsCount: 1,
+      operational: { count: 1, revenueAggregateCents: 150_000n },
+    })
+  })
+})
+
+describe('MIG-03 · sobreposição limitada', () => {
+  it('conta todos os pares, mostra 20 e bloqueia ocorrência distinta', async () => {
+    const [legacyId] = await seedLegacy([{ label: 'Notebook X' }])
+    await seedSales(Array.from({ length: 33 }, () => ({ titles: ['Outro'], date: '2026-10-10' })))
+    const input = review()
+    const open = await expectParityWithLists(input)
+    expect(open.effectSummary.overlap.legacyReviews).toEqual([
+      expect.objectContaining({
+        legacyRecordId: legacyId,
+        totalCandidateCount: 33,
+        countKind: 'exact',
+        shownCandidateCount: 20,
+        coverage: 'partial_bounded',
+        status: 'candidates_truncated',
+      }),
+    ])
+    const keys = open.effectSummary.overlap.candidatePairs.map((item) => item.pair.pairKey)
+    expect(keys).toHaveLength(20)
+    const decided = await reviewAsOwner({
+      ...input,
+      overlapDecisions: [
+        { pairKey: keys[0]!, decision: 'distinct_occurrences', acknowledgedPairKeys: keys, note: null },
+      ],
+    })
+    expect(decided.fieldErrors.map((error) => error.code)).toContain('overlap_coverage_incomplete')
+    expect(decided.canConfirm).toBe(false)
+  })
+
+  it('linhas com candidatos acima do teto da revisão ficam não revisadas, nunca verificadas', async () => {
+    await seedLegacy([
+      ...Array.from({ length: 3 }, () => ({ label: 'Atravessada', month: 11 })),
+      ...Array.from({ length: OPENING_LIMITS.maxOverlapLegacyReviews + 7 }, () => ({ label: 'Notebook X' })),
+      { label: 'Sem par', revenue: 9 },
+    ])
+    await seedSales([
+      { titles: ['Outro'], date: '2026-10-10' },
+      { titles: ['Outro'], date: '2026-11-10' },
+    ])
+    const result = await expectParityWithLists(review())
+    expect(result.effectSummary.overlap.legacyReviews).toHaveLength(OPENING_LIMITS.maxOverlapLegacyReviews)
+    expect(result.lookupCoverage.legacy).toBe('partial_bounded')
+    expect(result.consolidatedPreview).toMatchObject({
+      legacyOnlyReconciledCount: 1,
+      excludedNotReviewedLegacyCount: 7,
+      excludedStraddlingMonthLegacyCount: 3,
+      overlapReviewCoverage: 'partial_bounded',
+    })
+    expect(result.pendingItems.map((item) => item.kind)).toContain('overlap_coverage_incomplete')
+  })
+
+  it('histórico, vendas e estoque de outra empresa não aparecem nem mudam a versão', async () => {
+    await seedLegacy([{ label: 'Notebook X' }])
+    const before = await reviewAsOwner(review({ stockUnits: [unit(2)] }))
+    await seedLegacy([{ label: 'Notebook X' }], {
+      company: otherCompany,
+      owner: otherOwner,
+      batch: await createBatch(otherCompany, otherOwner),
+    })
+    await seedSales([{ titles: ['Notebook X'], date: '2026-10-10' }], otherCompany)
+    await seedItems([{ title: 'Peça sintética 2' }], otherCompany)
+    const after = await reviewAsOwner(review({ stockUnits: [unit(2)] }))
+    expect(after.reviewVersion).toBe(before.reviewVersion)
+    expect(after.historyDigest).toEqual(before.historyDigest)
+  })
+})
+
+describe('MIG-03 · lote grande e ausência de efeito', () => {
+  it('revisa 5.000 unidades com índice, dentro do tempo da API, sem alterar nenhuma tabela', async () => {
+    await client.query(
+      `insert into public.inventory_items (company_id, sku, category, title, serial_number, condition,
+         operational_status, recorded_by_source)
+       select $1, 'G-' || n, 'GPU', 'Peça sintética ' || (n % 10000), 'serie-' || n, 'used', 'available', 'system'
+       from generate_series(1, 30000) n`,
+      [company],
+    )
+    await seedLegacy(
+      Array.from({ length: 4_000 }, (_, index) => ({
+        label: `Produto legado ${index}`, month: 1 + (index % 10), revenue: 1_000_000 + index,
+      })),
+    )
+    await seedSales(
+      Array.from({ length: 1_500 }, (_, index) => ({
+        titles: [`Produto legado ${index}0`], date: `2026-${String(1 + (index % 10)).padStart(2, '0')}-15`,
+      })),
+    )
+    await client.query('analyze public.inventory_items')
+    const input = review({
+      stockUnits: Array.from({ length: OPENING_LIMITS.maxStockUnitsPerBatch }, (_, index) =>
+        unit(index + 1, { serialNumber: `nova-${index}` }),
+      ),
+    })
+    const snapshot = async () => {
+      const tables = await client.query<{ name: string }>(
+        `select format('%I.%I', schemaname, tablename) as name from pg_tables
+         where schemaname in ('public', 'internal') order by 1`,
+      )
+      const counts = await client.query(
+        tables.rows
+          .map(({ name }) => `select '${name}' as name, count(*)::text as n, md5(string_agg(t::text, '' order by t::text)) as h from ${name} t`)
+          .join(' union all '),
+      )
+      return counts.rows
+    }
+    const scans = async () => {
+      const result = await client.query<{ seq: string; idx: string }>(
+        "select seq_scan as seq, idx_scan as idx from pg_stat_xact_user_tables where relname = 'inventory_items'",
+      )
+      return { seq: Number(result.rows[0]!.seq), idx: Number(result.rows[0]!.idx) }
+    }
+
+    const before = await snapshot()
+    const scansBefore = await scans()
+    const startedAt = performance.now()
+    const raw = await client.query<{ data: { context: unknown } }>(
+      `select set_config('request.jwt.claim.sub', $3, true), set_config('request.jwt.claims', $4, true),
+         public.review_migration_opening($1, $2) as data`,
+      [company, JSON.stringify(input), owner, JSON.stringify({ sub: owner })],
+    )
+    const elapsed = performance.now() - startedAt
+    const scansAfter = await scans()
+    expect(raw.rows[0]!.data.context).toBeDefined()
+    // O papel `authenticated` tem limite de 8 s por consulta.
+    expect(elapsed).toBeLessThan(8_000)
+    expect(scansAfter.seq - scansBefore.seq).toBeLessThanOrEqual(1)
+    expect(scansAfter.idx - scansBefore.idx).toBeGreaterThanOrEqual(5_000)
+
+    const result = await reviewAsOwner(input)
+    expect(result.units).toHaveLength(5_000)
+    expect(result.units.every((item) => item.suggestionCoverage === 'complete' && item.suggestionTotalCount === 3)).toBe(true)
+    expect(await snapshot()).toEqual(before)
+  }, 120_000)
+})
