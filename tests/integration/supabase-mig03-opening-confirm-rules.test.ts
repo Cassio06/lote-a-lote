@@ -319,7 +319,7 @@ describe('MIG-03 · efetivação · atomicidade e ausência de efeitos', () => {
 
   it('o SKU das unidades criadas segue o contador da empresa, sem repetir', async () => {
     const result = rowOf(await confirm(review(company, { stockUnits: [unit(company, 1), unit(company, 2), unit(company, 3)] })))
-    const skus = result.response_payload.units.map((row: { sku: string }) => row.sku)
+    const skus = result.response_payload.units.map((row) => row.sku)
     expect(skus).toEqual(['GPU-0001', 'GPU-0002', 'GPU-0003'])
     const next = await client.query("select internal.next_inventory_sku($1, 'GPU') as sku", [company])
     expect(next.rows[0].sku).toBe('GPU-0004')

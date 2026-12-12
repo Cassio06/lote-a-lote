@@ -73,6 +73,38 @@ async function world(label: string): Promise<World> {
   return { ...scope, batch: batch.rows[0]!.id }
 }
 
+async function seedCommittedSale(client: Client, scope: Scope, title: string, date: string): Promise<string> {
+  const exec = await client.query<{ id: string }>(
+    `insert into internal.command_executions (company_id, command_type, idempotency_key, actor_user_id, request_hash, request_payload, response_payload)
+     values ($1, 'confirm_sale', $2, $3, $4, '{}', '{}') returning id`,
+    [scope.company, randomUUID(), scope.user, 'c'.repeat(64)],
+  )
+  const sale = await client.query<{ id: string }>(
+    `insert into public.sales (company_id, origin_kind, delivery_date, competence_year, competence_month,
+       gross_amount_cents, charged_amount_cents, total_charges_cents, net_revenue_amount_cents, cost_completeness,
+       known_cost_item_count, unknown_cost_item_count, total_cost_cents, profit_cents, recorded_by_source,
+       command_execution_id)
+     values ($1, 'direct', $2::date, extract(year from $2::date), extract(month from $2::date),
+       150000, 150000, 0, 150000, 'complete', 1, 0, 100000, 50000, 'system', $3) returning id`,
+    [scope.company, date, exec.rows[0]!.id],
+  )
+  const item = await client.query<{ id: string }>(
+    `insert into public.inventory_items (company_id, sku, category, title, operational_status, recorded_by_source, version)
+     values ($1, 'VENDIDO-' || gen_random_uuid(), 'GPU', $2, 'sold', 'system', 2) returning id`,
+    [scope.company, title],
+  )
+  await client.query(
+    `insert into public.sale_lines (company_id, sale_id, line_order, item_id, sku, title, category, condition,
+       item_version_after_sale, gross_amount_cents, charged_amount_cents, allocated_charges_cents,
+       net_revenue_amount_cents, cost_state, cost_origin, allocated_cost_cents, total_cost_cents, profit_cents,
+       delivery_date, competence_year, competence_month)
+     values ($1, $2, 1, $3::uuid, 'VENDIDO-' || $3::text, $4, 'GPU', 'used', 2, 150000, 150000, 0, 150000,
+       'known', 'acquisition_allocation', 100000, 100000, 50000, $5::date, extract(year from $5::date), extract(month from $5::date))`,
+    [scope.company, sale.rows[0]!.id, item.rows[0]!.id, title, date],
+  )
+  return sale.rows[0]!.id
+}
+
 async function versionOf(scope: Scope, input: ReviewOpeningInput): Promise<string> {
   await admin.query('begin')
   try {
@@ -231,11 +263,36 @@ describe('MIG-03 · efetivação · concorrência (R1)', () => {
     expect((await runConfirm(writerB, w, input, version)).error?.code).toBe('P0432')
     await writerA.query('rollback')
 
-    // Novo registro legado e nova venda: mudam o fingerprint de histórico.
+    // Novo registro legado, nova venda e alteração relevante em venda: mudam o fingerprint de histórico.
     await writerA.query('begin')
     const [legacy] = await seedLegacySales(writerA, { company: w.company, owner: w.user, batch: w.batch }, [{ label: 'Histórico novo', date: '2026-10-03' }])
     expect(legacy).toBeDefined()
     expect((await runConfirm(writerB, w, input, version)).error?.code).toBe('P0432')
+    await writerA.query('rollback')
+
+    await admin.query('begin')
+    const saleId = await seedCommittedSale(admin, w, 'Venda existente', '2026-10-04')
+    await admin.query('commit')
+    const versionWithSale = await versionOf(w, input)
+
+    // Escrita irrelevante em venda (updated_at) e em empresa (nome): não seguram a trava.
+    await writerA.query('begin')
+    await writerA.query('update public.sales set updated_at = now() where id = $1', [saleId])
+    await writerA.query("update public.companies set name = 'Nome atualizado' where id = $1", [w.company])
+    const irrelevantSale = await runConfirm(writerB, w, input, versionWithSale, { commit: false })
+    await writerB.query('rollback')
+    await writerA.query('rollback')
+    expect(irrelevantSale.error?.code ?? 'ok').not.toBe('P0432')
+
+    // Alteração relevante em venda (version) e inserção de venda nova: seguram a trava.
+    await writerA.query('begin')
+    await writerA.query('update public.sales set version = version + 1 where id = $1', [saleId])
+    expect((await runConfirm(writerB, w, input, versionWithSale)).error?.code).toBe('P0432')
+    await writerA.query('rollback')
+
+    await writerA.query('begin')
+    await seedCommittedSale(writerA, w, 'Venda concorrente', '2026-10-05')
+    expect((await runConfirm(writerB, w, input, versionWithSale)).error?.code).toBe('P0432')
     await writerA.query('rollback')
   })
 

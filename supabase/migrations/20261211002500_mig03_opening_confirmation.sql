@@ -716,7 +716,7 @@ begin
     select w.ord, w.unit_key, w.origin_key, w.branch,
       case w.branch when 'create' then 'create' when 'link' then 'link' when 'keep' then 'keep'
         when 'ignore' then 'ignore' else 'none' end as action,
-      pg_catalog.trunc(internal.opening_num(w.o -> 'unitOrdinal'))::bigint as ordinal
+      case when w.ordinal_ok then pg_catalog.trunc(internal.opening_num(w.o -> 'unitOrdinal'))::bigint end as ordinal
     from windowed w
   ),
   stored as (

@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { parseLegacyBusinessDate } from '../../src/domain/contracts'
 import {
   callRpc,
+  cents,
   confirmFor,
   countRows,
   createOwner,
@@ -56,7 +57,7 @@ describe('MIG-03 · efetivação · caminho completo e recibo persistido', () =>
         unit(company, 2, {
           unitCost: { kind: 'confirmed_zero', confirmedByUser: true },
           entryDate: parseLegacyBusinessDate({ precision: 'month_only', competenceYear: 2026, competenceMonth: 9 }),
-          listedPriceCents: 150_000,
+          listedPriceCents: cents(150_000),
           status: 'pending_inspection',
         }),
         unit(company, 3, { unitCost: { kind: 'unknown' }, entryDate: parseLegacyBusinessDate({ precision: 'unknown' }) }),

@@ -1,19 +1,20 @@
-# MIG-03 · Efetivação da abertura (persistência) · checkpoint 1
+# MIG-03 · Efetivação da abertura (persistência) · checkpoint 2
 
-Base `29278d0` (prévia integrada e validada), branch `feat/mig-03-efetivacao`. Referências: [MIG-03-CONTRATO.md](MIG-03-CONTRATO.md) §4 a §6, [MIG-02-CONTRATO.md](MIG-02-CONTRATO.md) (padrão de confirmação), FND-03 (`internal.command_executions`) e as migrations `20261211002200` e `20261211002300`.
+Base `9e4659c` (checkpoint 1 publicado), branch `feat/mig-03-efetivacao`. Referências: [MIG-03-CONTRATO.md](MIG-03-CONTRATO.md) §4 a §6, [MIG-02-CONTRATO.md](MIG-02-CONTRATO.md) (padrão de confirmação), FND-03 (`internal.command_executions`) e as migrations `20261211002200` a `20261211002500`.
 
-Esta rodada é local e sintética: nada na `main`, nada de deploy, nenhuma planilha, data de corte ou valor real, e nenhuma confirmação de abertura na interface.
+Esta rodada é local e sintética: nada na `main`, nada de deploy, nenhuma planilha, data de corte ou valor real, e a interface no App permanece em prévia somente leitura até revisão e execução das provas.
 
 ## Estado deste checkpoint
 
 | Item | Estado |
 | --- | --- |
-| Padrões da versão inicial registrados (§1) | Entregue. Aguarda revisão de Cássio. |
+| Padrões da versão inicial registrados (§1) | Entregue em `9e4659c`. Aguarda revisão de Cássio. |
 | Esquema de persistência (`20261211002400_mig03_opening_persistence_schema.sql`) | Entregue e validado em Postgres efêmero: 21 provas em `supabase-mig03-opening-persistence-schema.test.ts`. |
-| Comando de gravação `confirm_migration_opening` | **Não existe de propósito.** Plano preciso em §3 a §5. Só nasce no checkpoint 2, com validação de ponta a ponta. |
-| Interface de confirmação | Fora desta rodada. |
+| Comando de gravação `confirm_migration_opening` (`20261211002500_mig03_opening_confirmation.sql`) | **Implementado e validado** em Postgres efêmero + Auth/PostgREST HTTP, com travas R1 sem espera, recibo persistido R2, paridade TS/SQL das recusas e carga de 5.000 unidades. |
+| Serviço Supabase (`createSupabaseMigrationOpeningService`) | Entregue em `src/migration/supabaseMigrationOpeningReviewService.ts`. `App.tsx` segue consumindo apenas `createSupabaseMigrationOpeningReviewService`. |
+| Interface de confirmação | Fora desta rodada (mantida em prévia). |
 
-O esquema é inerte sem o comando: `authenticated` só tem `select` nas seis tabelas, `anon` não tem nada e o teste garante que nenhuma função pública de gravação de abertura existe.
+As seis tabelas da abertura seguem somente leitura para `authenticated` (RLS forçada `owner` ativo) e sem acesso para `anon`. `public.confirm_migration_opening` é a única função pública de escrita da abertura, com `grant execute` restrito a `authenticated`.
 
 ## 1. Padrões da versão inicial (`mig-03-initial-defaults.v1`)
 
@@ -56,7 +57,7 @@ Todas as tabelas têm `company_id`, RLS forçada, `select` só para `owner` ativ
 
 Fora do esquema, de propósito: `corrections`/evento compensatório (a tabela só nasce com a decisão de correção), leitura consolidada e consumo do caixa de abertura por FIN/BI (incrementos próprios).
 
-## 3. Comando `confirm_migration_opening` (plano preciso, **não implementado**)
+## 3. Comando `confirm_migration_opening` (implementado em `20261211002500`)
 
 ```
 public.confirm_migration_opening(
@@ -75,8 +76,13 @@ Ordem (cada passo só roda se o anterior passou; qualquer exceção desfaz tudo)
 5. **Idempotência e replay antes do estado vivo.** `internal.begin_idempotent_command(company, 'confirm_opening', key, payload, auth.uid(), 'user')`:
    - `replayed` → devolve o **recibo original** com `replayed = true`, **sem** reler candidatos nem recomputar `reviewContextHash` (a própria gravação mudou o estado lido);
    - mesma chave com conteúdo ou ator diferente → `P0409`; chave encerrada → `P0410`.
-6. **Serialização por empresa (só chave inédita).** `pg_advisory_xact_lock(hashtextextended('mig03_company_opening:' || company, 0))`. Depois da trava, se já existe `company_openings` da empresa: `P0431 opening_already_confirmed` (SQLSTATE novo, `P0430` já é da NEG-04). `unique (company_id)` é a rede de segurança: `23505` em `company_openings_one_per_company` é reerguido como `P0431`.
-7. **Travas de linhas lidas.** `select ... for share` nos itens alvo de vínculo e nas sugestões do lote (ordenados por id), para a versão lida valer até o commit. A janela de inserção concorrente de item novo igual à sugestão está em §6 (R1).
+6. **Serialização por empresa (R1, só chave inédita, sem espera).** `pg_try_advisory_xact_lock(internal.opening_inputs_lock_key(company))`. Se outro escritor relevante ou outra abertura da mesma empresa estiver em andamento, falha imediatamente com `P0432` (`opening_busy`, recuperável com a mesma chave), sem esperar. Depois da trava, se já existe `company_openings` da empresa: `P0431 opening_already_confirmed` (SQLSTATE novo, `P0430` já é da NEG-04). `unique (company_id)` é a rede de segurança: `23505` é reerguido como `P0431`.
+7. **Guarda não bloqueante nas escritas relevantes (R1).** Em vez de `for share` apenas nos itens já lidos (que não fecha inserção de candidato novo nem histórico novo), os gatilhos `BEFORE` abaixo adquirem `pg_try_advisory_xact_lock_shared(internal.opening_inputs_lock_key(company))` sem espera (`55P03` recuperável quando a abertura detém a trava exclusiva):
+   - Estoque (`public.inventory_items`): `INSERT` e `UPDATE` somente quando mudam `sku`, `title`, `condition`, `serial_number`, `operational_status`, `version`, `allocated_cost_cents` ou `entry_date` (escritas irrelevantes como `listed_price_cents` ou `notes` não acionam a trava).
+   - Histórico operacional (`public.sales`, `public.sale_lines`, `public.sale_adjustments`): `INSERT` nas três tabelas e `UPDATE` em `sales` somente quando mudam `delivery_date`, `competence_year`, `competence_month`, `charged_amount_cents`, `total_cost_cents` ou `version` (`sale_lines` e `sale_adjustments` são append-only).
+   - Histórico legado (`public.legacy_sales_records`, `public.legacy_period_expenses`): `INSERT` (tabelas append-only).
+   - Dia/fuso (`public.companies`): `UPDATE` somente quando muda `timezone` (alterar `name` não aciona a trava).
+   - **Tratamento caso outro escritor já segure travas (ex.: contador de SKU).** Se uma aquisição ou troca já tiver adquirido a trava de linha em `internal.company_sku_counters` antes de inserir em `inventory_items` e a abertura tomar `opening_inputs_lock_key` nesse intervalo, a abertura aguarda o contador de SKU e, ao chegar no `INSERT` de `inventory_items`, o gatilho do outro escritor chama `pg_try_advisory_xact_lock_shared` (não bloqueante), falha imediatamente com `55P03` e faz rollback, liberando o contador sem ciclo de deadlock. Se o outro escritor já tiver inserido uma linha antes (detendo a trava compartilhada), a abertura falha imediatamente com `P0432` antes de tocar no contador de SKU. Como advisory locks no PostgreSQL são reentrantes na própria sessão, a abertura consegue inserir seus próprios itens sob sua trava exclusiva.
 8. **Contexto recalculado sob trava.** Novo `internal.build_opening_server_context(company, review)` (extraído, sem mudar o resultado, de `review_migration_opening`; a prévia passa a chamá-lo e os hashes dos testes atuais **não mudam**). Inclui fuso com fallback `22023`, dia de negócio, candidatos, histórico e cobertura. `existingOpening` e `openingUnitOriginKey` passam a vir das tabelas novas, e continuam `null` enquanto a empresa não tem abertura.
 9. **Comparação de versão.** `contentHash` diferente: `P0413 review_version_mismatch` (detalhe com a versão vigente). `reviewContextHash` diferente: `P0412 concurrent_conflict_detected`, **sem gravar**.
 10. **Validação em servidor.** `internal.evaluate_opening_confirmation(company, review, context)` devolve `canConfirm`, os erros bloqueantes e o **plano** (destino por unidade, estado por par, status por mês). `canConfirm` do cliente nunca é lido. Falha: `P0428` se o primeiro erro carrega `pendingDecisionId`, senão `P0422`, com os erros por campo no `hint` (limitados) e nenhuma gravação.
@@ -105,6 +111,7 @@ Ordem (cada passo só roda se o anterior passou; qualquer exceção desfaz tudo)
 | `P0412` | `concurrent_conflict_detected` |
 | `P0428` | `pending_decision_scope` |
 | `P0431` | `opening_already_confirmed` |
+| `P0432`, `55P03` | `opening_busy` (conflito de trava recuperável; repetir com a mesma chave) |
 | `P0409` | `idempotency_conflict` |
 | `P0410` | `command_abandoned` |
 | rede e demais | `network` / `unknown` (incertos: consultar a **mesma** chave) |
@@ -143,19 +150,19 @@ Todas contra Postgres efêmero (e a trilha HTTP com Auth e PostgREST para o cami
 | Semântica da unidade | Custo e data nulos preservados; `month_only` não vira dia; sem aquisição; vínculo deixa `version` e `updated_at` do item intactos; reservada não cria reserva, sinal nem caixa. |
 | Desempenho | 5.000 unidades criadas dentro dos 8 s da API (protótipo em lote: cerca de 1,1 s para 5.000 itens e eventos). |
 
-## 6. Riscos e perguntas para a revisão
+## 6. Decisões R1/R2 aplicadas e pontos em aberto
 
-| ID | Ponto | Proposta |
+| ID | Ponto | Resolução aplicada no checkpoint 2 |
 | --- | --- | --- |
-| R1 | Entre a releitura sob trava e o commit, outra sessão pode inserir um item igual a uma sugestão (série ou título). A trava `for share` cobre só os itens lidos. | Opção A: aceitar e documentar (janela de microssegundos, exige escrita concorrente de estoque). Opção B (recomendada): `pg_advisory_xact_lock_shared` por empresa nos gatilhos de inserção de `inventory_items`, e a abertura toma a trava exclusiva. Toca a via quente do estoque, por isso pede o seu aval. |
-| R2 | `ConfirmOpeningResult` hoje carrega `effectSummary` e `pendingItems` do domínio. O servidor devolve recibo e contadores, não o resumo completo do domínio. | O recibo vira a fonte: ids e contadores calculados no servidor. O resumo da interface é refeito a partir do estado gravado (`getOpeningState`). Muda o tipo `ConfirmOpeningResult` no checkpoint 2. |
-| R3 | Evento `opening_recorded` altera a restrição compartilhada de `inventory_item_events`. | Nenhuma função SQL filtra por lista de tipos. No frontend, `InventoryItemEventType` e `EVENT_TYPE_LABELS` (`Record` exaustivo) ganharam `opening_recorded` ("Entrada por abertura"), a única mudança em `src/`; sem ela a linha do tempo do item mostraria rótulo vazio. |
+| R1 | Exclusão por empresa entre releitura e gravação sem deadlock com contador de SKU. | **Aplicado (§3.6–§3.7):** `pg_try_advisory_xact_lock` exclusivo no comando (`P0432`) e `pg_try_advisory_xact_lock_shared` (`55P03`) nos gatilhos das escritas relevantes de estoque, histórico e fuso. Sem espera em nenhum lado: elimina inversão de travas e permite reentrância na própria abertura. |
+| R2 | `ConfirmOpeningResult` e `getOpeningState` com recibo persistido. | **Aplicado:** `ConfirmOpeningResult` traz IDs, contadores e `nonEffects` calculados na transação e gravados em `internal.command_executions`. Replay devolve o mesmo recibo sem reler o estoque. `getOpeningState` serve o estado confirmado, o recibo e o consolidado apenas da evidência persistida (`persisted`), sem reconstruir a partir do estoque atual. |
+| R3 | Evento `opening_recorded` altera a restrição compartilhada de `inventory_item_events`. | Nenhuma função SQL filtra por lista de tipos. No frontend, `InventoryItemEventType` e `EVENT_TYPE_LABELS` (`Record` exaustivo) ganharam `opening_recorded` ("Entrada por abertura"); sem ela a linha do tempo do item mostraria rótulo vazio. |
 | R4 | `ignored` e `kept_in_review` são gravadas em `opening_stock_units` com a origem única. Como há uma só abertura por empresa, a origem não pode ser reenviada depois. | Resolver revisão pendente é comando futuro, com evento compensatório. |
 | R5 | `already_existing_same_origin` não ocorre na prática: com abertura única, o reenvio vira `opening_already_confirmed`. | Mantido no domínio por defesa. |
 | R6 | Quem lê a abertura: o esquema usa só `owner` ativo (único papel hoje). | Reavaliar se surgirem outros papéis. |
 
-## 7. Verificação deste checkpoint
+## 7. Verificação do checkpoint 2
 
-- Banco efêmero: container `public.ecr.aws/supabase/postgres:17.12.0.006` com as 24 migrations aplicadas em ordem (a nova em transação única, `psql -1`).
-- `supabase-mig03-opening-persistence-schema.test.ts`: 21 provas. Cobrem abertura única e imutável, selagem, unicidade de origem e item, reservada em revisão, custo e data nulos, saldo (um por natureza, zero atestado, negativo recusado), soma exata do detalhe no commit, vínculo 1:1, divergência pendente, FKs compostas e isolamento por empresa, RLS, ausência de escrita para `authenticated` e de comando público, e o novo tipo de evento.
-- A prévia (`supabase-mig03-opening-review*.test.ts`) segue verde sobre o mesmo banco.
+- Banco efêmero dedicado (`hm-mig03-agy`, Postgres 17 + Auth + PostgREST) com as 25 migrations aplicadas em ordem.
+- `supabase-mig03-opening-persistence-schema.test.ts` (21 provas), `supabase-mig03-opening-review.test.ts` (15 provas), `supabase-mig03-opening-review-http.test.ts` (1 prova), `supabase-mig03-opening-confirm.test.ts` (4 provas, incluindo carga de 5.000 unidades), `supabase-mig03-opening-confirm-rules.test.ts` (20 provas), `supabase-mig03-opening-confirm-parity.test.ts` (66 provas, cobrindo paridade TS/SQL de cada código bloqueante inclusive cobertura parcial), `supabase-mig03-opening-confirm-concurrency.test.ts` (7 provas cobrindo R1, escrita irrelevante, replay, empresa independente e inversão de trava com SKU) e `supabase-mig03-opening-confirm-http.test.ts` (trilha completa Auth + PostgREST HTTP).
+- `App.tsx` preservado em prévia (`createSupabaseMigrationOpeningReviewService`); bundle, lint, typecheck, testes unitários e E2E do App validados.

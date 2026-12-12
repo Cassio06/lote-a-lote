@@ -596,7 +596,7 @@ describe('MIG-03 · esquema da abertura · isolamento, permissões e eventos', (
     expect(revoked.rows).toEqual([])
   })
 
-  it('não concede escrita a authenticated nem acesso a anon, e não expõe comando de gravação', async () => {
+  it('não concede escrita direta a authenticated nem acesso a anon, e expõe apenas confirm_migration_opening para authenticated', async () => {
     const tables = ['company_openings', 'opening_stock_units', 'opening_balances', 'opening_balance_items',
       'opening_overlap_decisions', 'opening_straddling_months']
     const grants = await client.query<{ table_name: string; grantee: string; privilege_type: string }>(
@@ -624,11 +624,16 @@ describe('MIG-03 · esquema da abertura · isolamento, permissões e eventos', (
     await client.query('reset role')
     expect(denied.code).toBe('42501')
 
-    const commands = await client.query<{ proname: string }>(
-      `select proname from pg_proc where pronamespace = 'public'::regnamespace
+    const commands = await client.query<{ proname: string; anon: boolean; authenticated: boolean }>(
+      `select proname,
+         has_function_privilege('anon', oid, 'execute') as anon,
+         has_function_privilege('authenticated', oid, 'execute') as authenticated
+       from pg_proc where pronamespace = 'public'::regnamespace
          and (proname like '%confirm%opening%' or proname like '%opening%command%' or proname like '%write%opening%')`,
     )
-    expect(commands.rows).toEqual([])
+    expect(commands.rows).toEqual([
+      { proname: 'confirm_migration_opening', anon: false, authenticated: true },
+    ])
   })
 
   it('aceita o evento de origem de abertura e mantém os tipos existentes', async () => {

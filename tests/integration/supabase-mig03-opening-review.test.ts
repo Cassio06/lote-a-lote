@@ -491,7 +491,7 @@ describe('MIG-03 · autorização e forma do pedido', () => {
     await client.query('rollback to savepoint raw')
   })
 
-  it('sem comando de gravação, o estado da abertura é sempre vazio', async () => {
+  it('sem abertura confirmada, o estado da abertura é vazio', async () => {
     expect(await serviceAs(owner).getOpeningState(company)).toEqual({
       ok: true,
       data: {
@@ -500,6 +500,7 @@ describe('MIG-03 · autorização e forma do pedido', () => {
         effectSummary: null,
         pendingItems: [],
         consolidated: null,
+        persisted: null,
       },
     })
   })

@@ -202,6 +202,14 @@ const scenarios: Scenario[] = [
   { name: 'vínculo informado ao criar', code: 'link_target_not_allowed', input: () => withUnits([unit(company, 1, { linkTargetItemId: fixtures.available })]) },
   { name: 'série já cadastrada', code: 'serial_already_registered', input: async () => { await client.query("update public.inventory_items set serial_number = 'SN-EXISTE' where id = $1", [fixtures.available]); return withUnits([unit(company, 1, { serialNumber: 'sn-existe' })]) } },
   { name: 'sugestão não reconhecida', code: 'suggestion_not_acknowledged', input: () => withUnits([unit(company, 1, { title: 'Peça disponível', condition: 'used' })]) },
+  {
+    name: 'cobertura parcial de sugestões impede criar',
+    code: 'suggestion_coverage_incomplete',
+    input: async () => {
+      await seedItems(client, company, Array.from({ length: 21 }, () => ({ title: 'Peça saturada', status: 'available' })))
+      return withUnits([unit(company, 1, { title: 'Peça saturada', condition: 'used' })])
+    },
+  },
   // Vínculo
   { name: 'vínculo sem alvo', code: 'link_target_missing', input: () => withUnits([unit(company, 1, { disposition: 'link_existing_unit', linkTargetItemId: null })]) },
   { name: 'alvo de outra empresa', code: 'link_target_not_in_company', input: () => withUnits([unit(company, 1, { disposition: 'link_existing_unit', linkTargetItemId: fixtures.foreign })]) },
@@ -225,7 +233,17 @@ const scenarios: Scenario[] = [
   { name: 'decisão repetida', code: 'overlap_decision_duplicated', input: () => { const d = { pairKey: fixtures.pair.key, decision: 'keep_unreconciled' as const, acknowledgedPairKeys: [], note: null }; return review(company, { overlapDecisions: [d, d] }) } },
   { name: 'pares exibidos não reconhecidos', code: 'overlap_not_acknowledged', input: () => review(company, { overlapDecisions: [{ pairKey: fixtures.pair.key, decision: 'link_same_fact', acknowledgedPairKeys: [], note: null }] }) },
   { name: 'dois vínculos do mesmo legado', code: 'overlap_link_not_one_to_one', input: () => { const { legacyA, saleA, saleB } = fixtures.twins; const ack = keysFor(legacyA); const pairs = [`overlap:${legacyA}::${saleA}`, `overlap:${legacyA}::${saleB}`]; return review(company, { overlapDecisions: pairs.map((pairKey) => ({ pairKey, decision: 'link_same_fact' as const, acknowledgedPairKeys: ack, note: null })) }) } },
-  { name: 'dois vínculos da mesma venda', code: 'overlap_link_not_one_to_one', input: () => { const { legacyA, legacyB, saleA, saleB } = fixtures.twins; const ackA = keysFor(legacyA); const ackB = keysFor(legacyB); return review(company, { overlapDecisions: [{ pairKey: `overlap:${legacyA}::${saleA}`, decision: 'link_same_fact', acknowledgedPairKeys: ackA, note: null }, { pairKey: `overlap:${legacyB}::${saleA}`, decision: 'link_same_fact', acknowledgedPairKeys: ackB, note: null }] }) } },
+  { name: 'dois vínculos da mesma venda', code: 'overlap_link_not_one_to_one', input: () => { const { legacyA, legacyB, saleA } = fixtures.twins; const ackA = keysFor(legacyA); const ackB = keysFor(legacyB); return review(company, { overlapDecisions: [{ pairKey: `overlap:${legacyA}::${saleA}`, decision: 'link_same_fact', acknowledgedPairKeys: ackA, note: null }, { pairKey: `overlap:${legacyB}::${saleA}`, decision: 'link_same_fact', acknowledgedPairKeys: ackB, note: null }] }) } },
+  {
+    name: 'cobertura parcial de sobreposição impede marcar distinta',
+    code: 'overlap_coverage_incomplete',
+    input: async () => {
+      const [legacyMany] = await seedLegacySales(client, { company, owner, batch }, [{ label: 'Placa lotada', date: '2026-09-10', revenue: 99_900 }])
+      const salesMany = await seedSales(client, company, Array.from({ length: 21 }, () => ({ titles: ['Placa lotada'], date: '2026-09-10', revenue: 99_900 })))
+      const shown = [...salesMany].sort().slice(0, 20).map((sale) => `overlap:${legacyMany}::${sale}`)
+      return review(company, { overlapDecisions: [{ pairKey: shown[0]!, decision: 'distinct_occurrences', acknowledgedPairKeys: shown, note: null }] })
+    },
+  },
   // Mês atravessado
   { name: 'mês sem registros no corte', code: 'straddling_decision_unknown_month', input: () => review(company, { straddlingMonthDecisions: [{ competenceYear: 2026, competenceMonth: 3, decision: { kind: 'keep_pending' } }] }) },
   { name: 'mês decidido duas vezes', code: 'straddling_decision_duplicated', input: () => { const d = { competenceYear: 2026, competenceMonth: 11, decision: { kind: 'keep_pending' as const } }; return review(company, { straddlingMonthDecisions: [d, d] }) } },
@@ -254,11 +272,11 @@ describe('MIG-03 · efetivação · paridade TS/SQL das recusas', () => {
       'unit_ordinal_out_of_range', 'title_missing', 'category_missing', 'condition_invalid', 'status_not_allowed',
       'reserved_unit_pending_decision', 'cost_zero_requires_confirmation', 'cost_invalid', 'entry_date_invalid',
       'entry_date_after_reference_date', 'listed_price_invalid', 'serial_duplicate_in_batch', 'link_target_not_allowed',
-      'serial_already_registered', 'suggestion_not_acknowledged', 'link_target_missing', 'link_target_not_in_company',
+      'serial_already_registered', 'suggestion_coverage_incomplete', 'suggestion_not_acknowledged', 'link_target_missing', 'link_target_not_in_company',
       'link_target_not_physical', 'link_target_duplicated_in_batch', 'balance_nature_missing', 'balance_nature_duplicated',
       'balance_amount_invalid', 'balance_zero_requires_confirmation', 'balance_amount_unknown', 'balance_not_conferred',
       'breakdown_not_allowed', 'breakdown_item_invalid', 'breakdown_total_mismatch', 'overlap_decision_unknown_pair',
-      'overlap_decision_duplicated', 'overlap_not_acknowledged', 'overlap_link_not_one_to_one',
+      'overlap_decision_duplicated', 'overlap_coverage_incomplete', 'overlap_not_acknowledged', 'overlap_link_not_one_to_one',
       'straddling_decision_unknown_month', 'straddling_decision_duplicated', 'straddling_reconciliation_not_confirmed',
     ]) {
       expect(codes.has(code), code).toBe(true)

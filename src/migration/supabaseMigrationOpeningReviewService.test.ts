@@ -5,6 +5,7 @@ import {
   OPENING_CONTRACT_VERSION,
   buildReviewOpeningResult,
   createSupabaseMigrationOpeningReviewService,
+  createSupabaseMigrationOpeningService,
   type OpeningServerValidationContext,
   type ReviewOpeningInput,
 } from './index'
@@ -104,6 +105,10 @@ function serviceWith(rpc: (...args: unknown[]) => unknown) {
   return createSupabaseMigrationOpeningReviewService({ rpc } as unknown as SupabaseClient)
 }
 
+function fullServiceWith(rpc: (...args: unknown[]) => unknown) {
+  return createSupabaseMigrationOpeningService({ rpc } as unknown as SupabaseClient)
+}
+
 describe('MIG-03 · serviço Supabase de revisão da abertura', () => {
   it('envia só o pedido e avalia sobre o contexto do servidor, com agregados exatos', async () => {
     const rpc = vi.fn(async () => ({ data: await serverResponse(), error: null }))
@@ -173,5 +178,199 @@ describe('MIG-03 · serviço Supabase de revisão da abertura', () => {
     })
     expect(await stateFrom({ ...state, companyId: LEGACY })).toMatchObject({ ok: false, code: 'unknown' })
     expect(await stateFrom({ ...state, opening: {} })).toMatchObject({ ok: false, code: 'unknown' })
+  })
+})
+
+describe('MIG-03 · serviço Supabase de confirmação e estado persistido', () => {
+  const EXECUTION = '44444444-4444-4444-8444-444444444444'
+  const OPENING = '55555555-5555-4555-8555-555555555555'
+  const VERSION = `${'a'.repeat(64)}.${'b'.repeat(64)}`
+
+  const rawReceipt = {
+    contractVersion: OPENING_CONTRACT_VERSION,
+    defaultsVersion: 'mig-03-initial-defaults.v1',
+    openingId: OPENING,
+    executionId: EXECUTION,
+    companyId: COMPANY,
+    referenceDate: '2026-11-30',
+    cutoffSemantics: 'end_of_day_inclusive',
+    serverTimezone: 'America/Sao_Paulo',
+    serverBusinessDate: '2026-12-12',
+    confirmedAt: '2026-12-12T05:00:00Z',
+    reviewVersion: VERSION,
+    counters: {
+      selectedUnits: 1,
+      createdUnits: 0,
+      linkedUnits: 0,
+      keptInReviewUnits: 1,
+      ignoredUnits: 0,
+      reservedKeptOrIgnoredUnits: 1,
+      balances: 3,
+      balanceItems: 0,
+      overlapDecisions: 0,
+      overlapLinked: 0,
+      overlapPendingValue: 0,
+      overlapDistinct: 0,
+      overlapUnreconciled: 0,
+      straddlingMonths: 0,
+      unselectedCandidateUnits: 0,
+    },
+    nonEffects: {
+      cashEntries: 0,
+      financialObligations: 0,
+      financialSettlements: 0,
+      sales: 0,
+      legacyRecords: 0,
+      reservations: 0,
+      deposits: 0,
+      acquisitions: 0,
+      existingItemsChanged: 0,
+    },
+    units: [
+      {
+        unitKey: 'm1#1',
+        unitOriginKey: `${COMPANY}::manual::m1::u1`,
+        outcome: 'kept_in_review',
+        itemId: null,
+        sku: null,
+      },
+    ],
+    balances: [
+      { balanceId: 'b1', nature: 'cash', amountState: 'confirmed_zero', amountCents: 0, breakdownItemCount: 0 },
+    ],
+    overlapDecisions: [],
+    straddlingMonths: [],
+  }
+
+  it('envia o pedido de confirmação, valida o recibo persistido e traduz erros determinísticos', async () => {
+    const rpc = vi.fn(async () => ({
+      data: [{ replayed: false, execution_id: EXECUTION, response_payload: rawReceipt }],
+      error: null,
+    }))
+    const service = fullServiceWith(rpc)
+    const ok = await service.confirmOpening({
+      ...input,
+      idempotencyKey: '  chave-1  ',
+      expectedReviewVersion: VERSION,
+      userConfirmedEffect: true,
+    })
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('confirm_migration_opening', {
+      p_company_id: COMPANY,
+      p_idempotency_key: 'chave-1',
+      p_expected_review_version: VERSION,
+      p_user_confirmed_effect: true,
+      p_review: input,
+    })
+    expect(ok).toMatchObject({ ok: true, data: { openingId: OPENING, executionId: EXECUTION, replayed: false } })
+
+    // Recusa pré-chamada quando efeito não foi confirmado ou chave está vazia.
+    expect(
+      await service.confirmOpening({
+        ...input,
+        idempotencyKey: 'chave-2',
+        expectedReviewVersion: VERSION,
+        userConfirmedEffect: false as never,
+      }),
+    ).toMatchObject({ ok: false, code: 'validation' })
+    expect(
+      await service.confirmOpening({
+        ...input,
+        idempotencyKey: '   ',
+        expectedReviewVersion: VERSION,
+        userConfirmedEffect: true,
+      }),
+    ).toMatchObject({ ok: false, code: 'validation' })
+
+    // Recibo de outra execução é rejeitado.
+    const wrongExec = await fullServiceWith(async () => ({
+      data: [{ replayed: false, execution_id: LEGACY, response_payload: rawReceipt }],
+      error: null,
+    })).confirmOpening({ ...input, idempotencyKey: 'k', expectedReviewVersion: VERSION, userConfirmedEffect: true })
+    expect(wrongExec).toMatchObject({ ok: false, code: 'unknown' })
+  })
+
+  it.each([
+    [{ code: 'P0422', message: 'opening_not_confirmable', hint: '[{"subjectKind":"balance","subjectId":"cash","field":"amount","code":"balance_amount_unknown"}]' }, 'validation'],
+    [{ code: 'P0428', message: 'opening_not_confirmable', hint: '[{"subjectKind":"unit","subjectId":"u#1","field":"status","code":"reserved_unit_pending_decision","pendingDecisionId":"MIG03-RESERVED-UNITS"}]' }, 'pending_decision_scope'],
+    [{ code: 'P0413', message: 'review_version_mismatch' }, 'review_version_mismatch'],
+    [{ code: 'P0412', message: 'concurrent_conflict', details: `{"currentReviewVersion":"${VERSION}"}` }, 'concurrent_conflict_detected'],
+    [{ code: 'P0431', message: 'opening_already_confirmed' }, 'opening_already_confirmed'],
+    [{ code: 'P0432', message: 'opening_busy' }, 'opening_busy'],
+    [{ code: '55P03', message: 'opening_inputs_locked' }, 'opening_busy'],
+    [{ code: 'P0409', message: 'idempotency_conflict' }, 'idempotency_conflict'],
+    [{ code: 'P0410', message: 'command_abandoned' }, 'command_abandoned'],
+  ] as const)('traduz erro de confirmação %o para %s', async (error, code) => {
+    const result = await fullServiceWith(async () => ({ data: null, error })).confirmOpening({
+      ...input,
+      idempotencyKey: 'k-err',
+      expectedReviewVersion: VERSION,
+      userConfirmedEffect: true,
+    })
+    expect(result).toMatchObject({ ok: false, code })
+    if (!result.ok && code === 'concurrent_conflict_detected') {
+      expect(result.currentReviewVersion).toBe(VERSION)
+    }
+    if (!result.ok && code === 'pending_decision_scope') {
+      expect(result.pendingDecisionId).toBe('MIG03-RESERVED-UNITS')
+    }
+  })
+
+  it('consulta resultado, abandona chave e monta getOpeningState a partir da evidência persistida', async () => {
+    const checked = await fullServiceWith(async () => ({
+      data: [{ found: true, command_status: 'completed', execution_id: EXECUTION, response_payload: rawReceipt }],
+      error: null,
+    })).checkOpeningCommandResult(COMPANY, 'confirm_opening', 'k-1')
+    expect(checked).toMatchObject({ ok: true, data: { status: 'completed', executionId: EXECUTION, receipt: { replayed: true } } })
+
+    const abandoned = await fullServiceWith(async () => ({
+      data: [{ outcome: 'abandoned', execution_id: EXECUTION, response_payload: null }],
+      error: null,
+    })).abandonOpeningCommand(COMPANY, 'confirm_opening', 'k-2')
+    expect(abandoned).toEqual({ ok: true, data: { status: 'abandoned', executionId: EXECUTION, receipt: null } })
+
+    const persistedOpening = {
+      openingId: OPENING,
+      executionId: EXECUTION,
+      defaultsVersion: 'mig-03-initial-defaults.v1',
+      referenceDate: '2026-11-30',
+      cutoffSemantics: 'end_of_day_inclusive',
+      serverTimezone: 'America/Sao_Paulo',
+      serverBusinessDate: '2026-12-12',
+      sourceKind: 'manual_conference',
+      sourceDescription: 'Conferência sintética',
+      confirmedBy: '66666666-6666-4666-8666-666666666666',
+      confirmedAt: '2026-12-12T05:00:00Z',
+      reviewVersion: VERSION,
+      unselectedCandidateUnitsCount: 0,
+      summary: {
+        counters: rawReceipt.counters,
+        nonEffects: rawReceipt.nonEffects,
+        lookupCoverage: { stock: 'complete', legacy: 'complete', operational: 'complete' },
+        historyDigest: {
+          operational: { count: 0, revenueKnownCount: 0, revenueAggregateCents: '0', costKnownCount: 0, costAggregateCents: '0' },
+          operationalSalesWithAdjustmentsCount: 0,
+          legacyVerifiedNoCandidate: { count: 0, revenueKnownCount: 0, revenueAggregateCents: '0', costKnownCount: 0, costAggregateCents: '0' },
+          legacyNotReviewedCount: 0,
+          straddling: { competenceYear: null, competenceMonth: null, recordCount: 0, recordIds: [], recordIdsTruncated: false, salesWithoutCandidatesCount: 0 },
+          afterCutoff: { recordCount: 0, recordIds: [], recordIdsTruncated: false, salesWithoutCandidatesCount: 0 },
+        },
+        legacyReviews: [],
+      },
+      balances: [{ ...rawReceipt.balances[0], conferenceNote: null, breakdown: [] }],
+      overlapDecisions: [],
+      straddlingMonths: [],
+      receipt: rawReceipt,
+    }
+    const state = await fullServiceWith(async () => ({
+      data: { contractVersion: OPENING_CONTRACT_VERSION, companyId: COMPANY, opening: persistedOpening },
+      error: null,
+    })).getOpeningState(COMPANY)
+    expect(state.ok).toBe(true)
+    if (!state.ok) return
+    expect(state.data.opening?.openingId).toBe(OPENING)
+    expect(state.data.effectSummary).toBeNull()
+    expect(state.data.persisted?.receipt.openingId).toBe(OPENING)
+    expect(state.data.pendingItems).toEqual([expect.objectContaining({ kind: 'unit_kept_in_review', subjectId: 'm1#1' })])
+    expect(state.data.consolidated).not.toBeNull()
   })
 })
