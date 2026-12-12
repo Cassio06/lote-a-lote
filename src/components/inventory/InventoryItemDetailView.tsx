@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ACQUISITION_TYPE_LABELS,
   EVENT_TYPE_LABELS,
@@ -110,8 +110,8 @@ interface InventoryItemDetailViewProps {
 
 type DetailState =
   | { readonly status: 'loading' }
-  | { readonly status: 'error'; readonly message: string }
-  | { readonly status: 'loaded'; readonly detail: InventoryItemDetail }
+  | { readonly status: 'error'; readonly message: string; readonly scope?: string }
+  | { readonly status: 'loaded'; readonly detail: InventoryItemDetail; readonly scope: string }
 
 interface PendingReviewDraft {
   readonly expectedVersion: number
@@ -124,6 +124,8 @@ interface LockedUncertainPriceChange {
   readonly payload: ChangeListedPriceInput
   readonly errorMessage: string
 }
+
+const RECOVERY_COALESCE_WINDOW_MS = 250
 
 export function InventoryItemDetailView({
   userId,
@@ -148,9 +150,17 @@ export function InventoryItemDetailView({
   onSessionExpired,
   onPendingMarkerChanged,
 }: InventoryItemDetailViewProps) {
+  const activeScope = `${userId}:${companyId}:${itemId}`
   const [state, setState] = useState<DetailState>({ status: 'loading' })
   const [reloading, setReloading] = useState(false)
   const [reloadToken, setReloadToken] = useState(0)
+  const detailInFlightRef = useRef(false)
+  const detailInFlightSourceRef = useRef<'standard' | 'recovery' | null>(null)
+  const pendingRecoveryRef = useRef(false)
+  const recoveryBurstUntilRef = useRef(0)
+  const nextLoadSourceRef = useRef<'standard' | 'recovery'>('standard')
+  const mutationBusyRef = useRef(false)
+  const detailSeqRef = useRef(0)
   const [banner, setBanner] = useState<string | null>(initialBanner)
 
   const [pendingMarker, setPendingMarker] = useState<PendingPriceChangeMarker | null>(() =>
@@ -192,41 +202,193 @@ export function InventoryItemDetailView({
     onPendingMarkerChanged?.()
   }, [companyId, onPendingMarkerChanged, userId])
 
+  useEffect(() => {
+    mutationBusyRef.current =
+      submitting || checking || abandoning || techReconciling || techAbandoning
+  }, [abandoning, checking, submitting, techAbandoning, techReconciling])
+
+  useEffect(() => {
+    pendingRecoveryRef.current = false
+    recoveryBurstUntilRef.current = 0
+    nextLoadSourceRef.current = 'standard'
+    return () => {
+      pendingRecoveryRef.current = false
+      recoveryBurstUntilRef.current = 0
+      nextLoadSourceRef.current = 'standard'
+      detailInFlightSourceRef.current = null
+    }
+  }, [activeScope, service])
+
   const triggerReload = useCallback(() => {
+    pendingRecoveryRef.current = false
+    recoveryBurstUntilRef.current = 0
+    nextLoadSourceRef.current = 'standard'
+    detailInFlightRef.current = true
+    detailInFlightSourceRef.current = 'standard'
     setReloading(true)
     setVersionConflict(null)
     setReloadToken((prev) => prev + 1)
   }, [])
 
+  const requestRecoveryReload = useCallback(() => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return
+    }
+    if (
+      submitting ||
+      checking ||
+      abandoning ||
+      techReconciling ||
+      techAbandoning ||
+      mutationBusyRef.current
+    ) {
+      return
+    }
+
+    const now = Date.now()
+    if (detailInFlightRef.current) {
+      // Eventos do mesmo retorno coalescem na leitura de recuperação já ativa.
+      if (
+        detailInFlightSourceRef.current === 'recovery' &&
+        now <= recoveryBurstUntilRef.current
+      ) {
+        return
+      }
+      // Uma leitura em voo pode ter capturado versão anterior: agenda uma única releitura final.
+      pendingRecoveryRef.current = true
+      recoveryBurstUntilRef.current = now + RECOVERY_COALESCE_WINDOW_MS
+      return
+    }
+
+    if (now <= recoveryBurstUntilRef.current) {
+      return
+    }
+
+    pendingRecoveryRef.current = false
+    recoveryBurstUntilRef.current = now + RECOVERY_COALESCE_WINDOW_MS
+    nextLoadSourceRef.current = 'recovery'
+    detailInFlightRef.current = true
+    detailInFlightSourceRef.current = 'recovery'
+    setReloading(true)
+    setReloadToken((prev) => prev + 1)
+  }, [abandoning, checking, submitting, techAbandoning, techReconciling])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      return
+    }
+
+    const resetReturnWindow = () => {
+      recoveryBurstUntilRef.current = 0
+    }
+    const handleFocus = () => requestRecoveryReload()
+    const handleOnline = () => requestRecoveryReload()
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        requestRecoveryReload()
+      } else {
+        resetReturnWindow()
+      }
+    }
+
+    window.addEventListener('focus', handleFocus)
+    window.addEventListener('blur', resetReturnWindow)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', resetReturnWindow)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      window.removeEventListener('focus', handleFocus)
+      window.removeEventListener('blur', resetReturnWindow)
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', resetReturnWindow)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [requestRecoveryReload])
+
   useEffect(() => {
     let active = true
+    const seq = ++detailSeqRef.current
+    const loadSource = nextLoadSourceRef.current
+    nextLoadSourceRef.current = 'standard'
+    detailInFlightRef.current = true
+    detailInFlightSourceRef.current = loadSource
+    let allowTrailingRecovery = true
 
     async function fetchDetail() {
-      const result = await service.getItemDetail(companyId, itemId)
-      if (!active) {
-        return
-      }
-      setReloading(false)
-      if (!result.ok) {
-        if (result.code === 'session_expired') {
-          clearAllPendingPriceChangeMarkers()
-          clearAllPendingTechnicalEventMarkers()
-          onSessionExpired()
+      try {
+        const result = await service.getItemDetail(companyId, itemId)
+        if (!active || detailSeqRef.current !== seq) {
           return
         }
-        setState({ status: 'error', message: result.message })
-        return
+        setReloading(false)
+        if (!result.ok) {
+          if (result.code === 'session_expired') {
+            allowTrailingRecovery = false
+            pendingRecoveryRef.current = false
+            recoveryBurstUntilRef.current = 0
+            clearAllPendingPriceChangeMarkers()
+            clearAllPendingTechnicalEventMarkers()
+            onSessionExpired()
+            return
+          }
+          setState({ status: 'error', message: result.message, scope: activeScope })
+          return
+        }
+        if (result.data.row.item.company_id !== companyId || result.data.row.item.id !== itemId) {
+          allowTrailingRecovery = false
+          pendingRecoveryRef.current = false
+          recoveryBurstUntilRef.current = 0
+          setState({
+            status: 'error',
+            message: 'O detalhe recebido não pertence ao item ou à empresa ativa e foi descartado.',
+            scope: activeScope,
+          })
+          return
+        }
+        setState({ status: 'loaded', detail: result.data, scope: activeScope })
+      } finally {
+        if (active && detailSeqRef.current === seq) {
+          detailInFlightRef.current = false
+          detailInFlightSourceRef.current = null
+          if (
+            allowTrailingRecovery &&
+            pendingRecoveryRef.current &&
+            !mutationBusyRef.current &&
+            (typeof document === 'undefined' || document.visibilityState !== 'hidden') &&
+            (typeof navigator === 'undefined' || navigator.onLine !== false)
+          ) {
+            pendingRecoveryRef.current = false
+            recoveryBurstUntilRef.current = Date.now() + RECOVERY_COALESCE_WINDOW_MS
+            nextLoadSourceRef.current = 'recovery'
+            detailInFlightRef.current = true
+            detailInFlightSourceRef.current = 'recovery'
+            setReloading(true)
+            setReloadToken((prev) => prev + 1)
+          } else {
+            pendingRecoveryRef.current = false
+          }
+        }
       }
-      setState({ status: 'loaded', detail: result.data })
     }
 
     void fetchDetail()
     return () => {
       active = false
+      detailInFlightRef.current = false
+      detailInFlightSourceRef.current = null
     }
-  }, [companyId, itemId, onSessionExpired, reloadToken, service])
+  }, [activeScope, companyId, itemId, onSessionExpired, reloadToken, service, userId])
 
-  const detail = state.status === 'loaded' ? state.detail : null
+  const scopedState: DetailState =
+    state.status === 'loaded' && state.scope !== activeScope
+      ? { status: 'loading' }
+      : state.status === 'error' && state.scope !== undefined && state.scope !== activeScope
+        ? { status: 'loading' }
+        : state
+  const detail = scopedState.status === 'loaded' ? scopedState.detail : null
   const priceHistory = useMemo(
     () => (detail ? extractPriceHistory(detail.events) : []),
     [detail],
@@ -581,7 +743,7 @@ export function InventoryItemDetailView({
         <button
           type="button"
           onClick={triggerReload}
-          disabled={state.status === 'loading' || reloading}
+          disabled={scopedState.status === 'loading' || reloading}
           className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
         >
           <RefreshIcon className="h-4 w-4 shrink-0" />
@@ -693,7 +855,7 @@ export function InventoryItemDetailView({
         </section>
       ) : null}
 
-      {state.status === 'loading' ? (
+      {scopedState.status === 'loading' ? (
         <section
           role="status"
           aria-live="polite"
@@ -708,7 +870,7 @@ export function InventoryItemDetailView({
         </section>
       ) : null}
 
-      {state.status === 'error' ? (
+      {scopedState.status === 'error' ? (
         <section role="alert" className="hm-surface flex flex-col gap-4 rounded-2xl p-6">
           <div className="flex items-start gap-2.5">
             <AlertTriangleIcon className="mt-0.5 h-5 w-5 shrink-0 text-[var(--hm-attention)]" />
@@ -716,7 +878,7 @@ export function InventoryItemDetailView({
               <h1 className="text-lg font-bold text-[var(--hm-text)]">
                 Não foi possível abrir esta unidade
               </h1>
-              <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">{state.message}</p>
+              <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">{scopedState.message}</p>
             </div>
           </div>
           <div className="flex flex-wrap gap-3">

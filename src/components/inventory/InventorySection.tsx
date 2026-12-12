@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ITEM_CONDITION_LABELS,
   ITEM_CONDITION_OPTIONS,
@@ -96,8 +96,8 @@ interface InventorySectionProps {
 
 type ListState =
   | { readonly status: 'loading' }
-  | { readonly status: 'error'; readonly message: string }
-  | { readonly status: 'loaded'; readonly page: InventoryPage }
+  | { readonly status: 'error'; readonly message: string; readonly scope?: string }
+  | { readonly status: 'loaded'; readonly page: InventoryPage; readonly scope: string }
 
 interface FilterDraft {
   readonly search: string
@@ -129,6 +129,8 @@ function queryToDraft(query: InventoryQuery): FilterDraft {
   }
 }
 
+const RECOVERY_COALESCE_WINDOW_MS = 250
+
 export function InventorySection({
   userId,
   companyId,
@@ -154,15 +156,27 @@ export function InventorySection({
   onSessionExpired,
   onPendingMarkerChanged,
 }: InventorySectionProps) {
+  const activeScope = `${userId}:${companyId}`
   const [draft, setDraft] = useState<FilterDraft>(() => queryToDraft(query))
   const [filterError, setFilterError] = useState<string | null>(null)
-  const [originOptions, setOriginOptions] = useState<readonly InventoryOriginOption[]>([])
+  const [originState, setOriginState] = useState<{
+    readonly scope: string
+    readonly options: readonly InventoryOriginOption[]
+  }>({ scope: activeScope, options: [] })
   const [listState, setListState] = useState<ListState>(() =>
     service
       ? { status: 'loading' }
       : { status: 'error', message: 'Serviço de estoque não está disponível neste ambiente.' },
   )
   const [reloadToken, setReloadToken] = useState(0)
+  const queryInFlightRef = useRef(false)
+  const queryInFlightSourceRef = useRef<'standard' | 'recovery' | null>(null)
+  const pendingRecoveryRef = useRef(false)
+  const recoveryBurstUntilRef = useRef(0)
+  const nextLoadSourceRef = useRef<'standard' | 'recovery'>('standard')
+  const mutationBusyRef = useRef(false)
+  const querySeqRef = useRef(0)
+  const originsSeqRef = useRef(0)
   const [pendingMarker, setPendingMarker] = useState<PendingPriceChangeMarker | null>(() =>
     loadPendingPriceChangeMarker(userId, companyId),
   )
@@ -201,6 +215,22 @@ export function InventorySection({
     onPendingMarkerChanged?.()
   }, [companyId, onPendingMarkerChanged, userId])
 
+  useEffect(() => {
+    mutationBusyRef.current = reconciling || abandoning || autoReconciling
+  }, [abandoning, autoReconciling, reconciling])
+
+  useEffect(() => {
+    pendingRecoveryRef.current = false
+    recoveryBurstUntilRef.current = 0
+    nextLoadSourceRef.current = 'standard'
+    return () => {
+      pendingRecoveryRef.current = false
+      recoveryBurstUntilRef.current = 0
+      nextLoadSourceRef.current = 'standard'
+      queryInFlightSourceRef.current = null
+    }
+  }, [activeScope, query, selectedItemId, service])
+
   const triggerReload = useCallback(() => {
     if (!service) {
       setListState({
@@ -209,18 +239,100 @@ export function InventorySection({
       })
       return
     }
+    pendingRecoveryRef.current = false
+    recoveryBurstUntilRef.current = 0
+    nextLoadSourceRef.current = 'standard'
+    queryInFlightRef.current = true
+    queryInFlightSourceRef.current = 'standard'
     setListState({ status: 'loading' })
     setReloadToken((prev) => prev + 1)
   }, [service])
+
+  const requestRecoveryReload = useCallback(() => {
+    if (!service || selectedItemId !== null) {
+      return
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return
+    }
+    if (reconciling || abandoning || autoReconciling || mutationBusyRef.current) {
+      return
+    }
+
+    const now = Date.now()
+    if (queryInFlightRef.current) {
+      // Eventos do mesmo retorno coalescem na leitura de recuperação já ativa.
+      if (
+        queryInFlightSourceRef.current === 'recovery' &&
+        now <= recoveryBurstUntilRef.current
+      ) {
+        return
+      }
+      // Uma leitura em voo pode ter capturado versão anterior: agenda uma única releitura final.
+      pendingRecoveryRef.current = true
+      recoveryBurstUntilRef.current = now + RECOVERY_COALESCE_WINDOW_MS
+      return
+    }
+
+    if (now <= recoveryBurstUntilRef.current) {
+      return
+    }
+
+    pendingRecoveryRef.current = false
+    recoveryBurstUntilRef.current = now + RECOVERY_COALESCE_WINDOW_MS
+    nextLoadSourceRef.current = 'recovery'
+    queryInFlightRef.current = true
+    queryInFlightSourceRef.current = 'recovery'
+    setReloadToken((prev) => prev + 1)
+  }, [abandoning, autoReconciling, reconciling, selectedItemId, service])
+
+  useEffect(() => {
+    if (!service || selectedItemId !== null) {
+      return
+    }
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      return
+    }
+
+    const resetReturnWindow = () => {
+      recoveryBurstUntilRef.current = 0
+    }
+    const handleFocus = () => requestRecoveryReload()
+    const handleOnline = () => requestRecoveryReload()
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        requestRecoveryReload()
+      } else {
+        resetReturnWindow()
+      }
+    }
+
+    window.addEventListener('focus', handleFocus)
+    window.addEventListener('blur', resetReturnWindow)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', resetReturnWindow)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      window.removeEventListener('focus', handleFocus)
+      window.removeEventListener('blur', resetReturnWindow)
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', resetReturnWindow)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [requestRecoveryReload, selectedItemId, service])
 
   useEffect(() => {
     if (!service || selectedItemId !== null) {
       return
     }
     let active = true
+    const seq = ++originsSeqRef.current
     async function loadOrigins() {
       const res = await service!.listOriginOptions(companyId)
-      if (!active) return
+      if (!active || originsSeqRef.current !== seq) return
       if (!res.ok) {
         if (res.code === 'session_expired') {
           clearAllPendingPriceChangeMarkers()
@@ -228,38 +340,86 @@ export function InventorySection({
         }
         return
       }
-      setOriginOptions(res.data)
+      setOriginState({ scope: activeScope, options: res.data })
     }
     void loadOrigins()
     return () => {
       active = false
     }
-  }, [companyId, onSessionExpired, reloadToken, selectedItemId, service])
+  }, [activeScope, companyId, onSessionExpired, reloadToken, selectedItemId, service, userId])
 
   useEffect(() => {
     if (!service || selectedItemId !== null) {
+      queryInFlightRef.current = false
+      queryInFlightSourceRef.current = null
+      pendingRecoveryRef.current = false
       return
     }
     let active = true
+    const seq = ++querySeqRef.current
+    const loadSource = nextLoadSourceRef.current
+    nextLoadSourceRef.current = 'standard'
+    queryInFlightRef.current = true
+    queryInFlightSourceRef.current = loadSource
+    let allowTrailingRecovery = true
     async function runQuery() {
-      const res = await service!.queryInventory(companyId, query)
-      if (!active) return
-      if (!res.ok) {
-        if (res.code === 'session_expired') {
-          clearAllPendingPriceChangeMarkers()
-          onSessionExpired()
+      try {
+        const res = await service!.queryInventory(companyId, query)
+        if (!active || querySeqRef.current !== seq) return
+        if (!res.ok) {
+          if (res.code === 'session_expired') {
+            allowTrailingRecovery = false
+            pendingRecoveryRef.current = false
+            recoveryBurstUntilRef.current = 0
+            clearAllPendingPriceChangeMarkers()
+            onSessionExpired()
+            return
+          }
+          setListState({ status: 'error', message: res.message, scope: activeScope })
           return
         }
-        setListState({ status: 'error', message: res.message })
-        return
+        if (res.data.items.some((entry) => entry.item.company_id !== companyId)) {
+          allowTrailingRecovery = false
+          pendingRecoveryRef.current = false
+          recoveryBurstUntilRef.current = 0
+          setListState({
+            status: 'error',
+            message: 'A resposta de estoque pertence a outra empresa e foi descartada.',
+            scope: activeScope,
+          })
+          return
+        }
+        setListState({ status: 'loaded', page: res.data, scope: activeScope })
+      } finally {
+        if (active && querySeqRef.current === seq) {
+          queryInFlightRef.current = false
+          queryInFlightSourceRef.current = null
+          if (
+            allowTrailingRecovery &&
+            pendingRecoveryRef.current &&
+            !mutationBusyRef.current &&
+            (typeof document === 'undefined' || document.visibilityState !== 'hidden') &&
+            (typeof navigator === 'undefined' || navigator.onLine !== false)
+          ) {
+            pendingRecoveryRef.current = false
+            recoveryBurstUntilRef.current = Date.now() + RECOVERY_COALESCE_WINDOW_MS
+            nextLoadSourceRef.current = 'recovery'
+            queryInFlightRef.current = true
+            queryInFlightSourceRef.current = 'recovery'
+            setReloadToken((prev) => prev + 1)
+          } else {
+            pendingRecoveryRef.current = false
+          }
+        }
       }
-      setListState({ status: 'loaded', page: res.data })
     }
     void runQuery()
     return () => {
       active = false
+      queryInFlightRef.current = false
+      queryInFlightSourceRef.current = null
     }
-  }, [companyId, onSessionExpired, query, reloadToken, selectedItemId, service])
+  }, [activeScope, companyId, onSessionExpired, query, reloadToken, selectedItemId, service, userId])
 
   async function handleVerifyPendingMarker() {
     if (!pendingMarker || !service) {
@@ -616,7 +776,15 @@ export function InventorySection({
 
   const activeFiltersCount = countActiveInventoryFilters(query)
   const isFiltered = activeFiltersCount > 0
-  const pageData = listState.status === 'loaded' ? listState.page : null
+  const originOptions = originState.scope === activeScope ? originState.options : []
+  const scopedListState: ListState = !service
+    ? { status: 'error', message: 'Serviço de estoque não está disponível neste ambiente.' }
+    : listState.status === 'loaded' && listState.scope !== activeScope
+      ? { status: 'loading' }
+      : listState.status === 'error' && listState.scope !== undefined && listState.scope !== activeScope
+        ? { status: 'loading' }
+        : listState
+  const pageData = scopedListState.status === 'loaded' ? scopedListState.page : null
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
@@ -641,7 +809,7 @@ export function InventorySection({
           <button
             type="button"
             onClick={triggerReload}
-            disabled={listState.status === 'loading'}
+            disabled={scopedListState.status === 'loading'}
             className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
           >
             <RefreshIcon className="h-4 w-4 shrink-0" />
@@ -1192,7 +1360,7 @@ export function InventorySection({
       </section>
 
       {/* Estados da listagem */}
-      {listState.status === 'loading' ? (
+      {scopedListState.status === 'loading' ? (
         <section
           role="status"
           aria-live="polite"
@@ -1205,7 +1373,7 @@ export function InventorySection({
         </section>
       ) : null}
 
-      {listState.status === 'error' ? (
+      {scopedListState.status === 'error' ? (
         <section role="alert" className="hm-surface flex flex-col gap-4 rounded-2xl p-6">
           <div className="flex items-start gap-2.5">
             <AlertTriangleIcon className="mt-0.5 h-5 w-5 shrink-0 text-[var(--hm-attention)]" />
@@ -1213,7 +1381,7 @@ export function InventorySection({
               <h2 className="text-base font-bold text-[var(--hm-text)]">
                 Erro ao consultar o estoque
               </h2>
-              <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">{listState.message}</p>
+              <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">{scopedListState.message}</p>
             </div>
           </div>
           <div>
