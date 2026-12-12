@@ -16,7 +16,7 @@ Executar: `node scripts/verify-mvp02-restore-rehearsal.mjs` (exige Docker; sem a
 
 | Entra | Detalhe |
 | --- | --- |
-| `public` | 49 tabelas do app com dados, restrições (891 nos dois schemas), índices, gatilhos, 47 políticas RLS, funções, grants e `ALTER DEFAULT PRIVILEGES`. |
+| `public` | 50 tabelas do app com dados, restrições (905 nos dois schemas), índices, gatilhos, 48 políticas RLS, funções, grants e `ALTER DEFAULT PRIVILEGES`. |
 | `internal` | Tabelas, funções e gatilhos de apoio (`command_executions`, `company_sku_counters`, idempotência, travas). |
 | `auth.users` | **Só `id` e `email`** dos usuários referenciados por `company_memberships.user_id`, para satisfazer a única FK do app para fora dos seus schemas. Senhas, identidades, sessões e tokens ficam fora. |
 
@@ -30,12 +30,12 @@ Não entram: `storage` e objetos privados (D-13), demais schemas gerenciados pel
 | `ORIGEM-EFEMERA`, `DESTINO-EFEMERO-VAZIO` | A guarda aprova origem e destino: loopback, porta alocada agora, contêiner com o rótulo `com.supabase.cli.project` ou `hm.mvp02.run` da execução e a porta publicada por ele. O destino começa sem tabelas do app. |
 | `SEMEADURA` | Dados sintéticos criados pelas RPCs. |
 | `BACKUP`, `RESTAURACAO` | Os dois comandos terminam sem erro (restauração em transação única). |
-| `RELACOES-LISTA` | As 49 tabelas da origem existem no destino. |
-| `ESTRUTURA` | Digest por categoria, igual nos dois: colunas (904), funções (144, corpo por `md5`), gatilhos (71), índices (240), políticas (47), relações com RLS/FORCE/dono/ACL, restrições (891), enums e domínios. |
+| `RELACOES-LISTA` | As 50 tabelas da origem existem no destino. |
+| `ESTRUTURA` | Digest por categoria, igual nos dois: colunas (915), funções (146, corpo por `md5`), gatilhos (73), índices (243), políticas (48), relações com RLS/FORCE/dono/ACL, restrições (905), enums e domínios. |
 | `CONTAGENS-E-CONTEUDO` | Contagem e `md5` do texto ordenado de todas as linhas, por tabela, idênticos (13 tabelas com dados). |
-| `CENTAVOS-COLUNAS`, `CENTAVOS-CAIXA-ESPERADO` | Contagem e soma de todas as 115 colunas `*_cents` idênticas; `cash_entries.amount_cents` = 5 lançamentos e 287345, o valor semeado de forma independente. |
+| `CENTAVOS-COLUNAS`, `CENTAVOS-CAIXA-ESPERADO` | Contagem e soma de todas as 117 colunas `*_cents` idênticas; `cash_entries.amount_cents` = 5 lançamentos e 287345, o valor semeado de forma independente. |
 | `SEQUENCIAS` | Não há sequências no app; a comparação cobre se surgirem. |
-| `RELACOES-FK`, `RESTRICOES-VALIDADAS` | 195 chaves estrangeiras (inclui `auth.users`) sem órfãs no destino, consultadas uma a uma, e nenhuma restrição `NOT VALID`. |
+| `RELACOES-FK`, `RESTRICOES-VALIDADAS` | 197 chaves estrangeiras (inclui `auth.users`) sem órfãs no destino, consultadas uma a uma, e nenhuma restrição `NOT VALID`. |
 | `RLS-IGUAL-A/B-ORIGEM` | Como usuário `authenticated`, A e B veem no destino exatamente o que veem na origem, em cada tabela com RLS, no resumo FIN-01 e na recusa de ler a outra empresa. |
 | `ISOLAMENTO-AB-DESTINO` | No destino, nenhuma tabela mostra linha da outra empresa, o total visível é só o próprio e a leitura do resumo da outra empresa é recusada. |
 | `SALDO-A/B-FIN01` | `query_company_financial_overview` no destino devolve entradas/saídas/líquido 150000/35000/115000 (A) e 90000/12345/77655 (B). |
