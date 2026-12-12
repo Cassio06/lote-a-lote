@@ -41,6 +41,10 @@ export interface AnalyticsSectionProps {
   /** Data de negócio da empresa (`YYYY-MM-DD`); define o mês final da janela padrão. */
   readonly businessDate: string
   readonly initialQuery?: MonthlyAnalyticsQuery
+  /** Mês que estava selecionado quando a tela foi deixada (retorno de um atalho). */
+  readonly initialSelectedMonth?: CompetenceMonthKey | null
+  /** Informa a consulta e o mês selecionados a cada mudança, para o chamador restaurá-los na volta. */
+  readonly onViewChange?: (view: AnalyticsViewState) => void
   /** Mês mais antigo oferecido nas listas de janela. Padrão: 72 meses antes do mês da data de negócio. */
   readonly earliestMonth?: CompetenceMonthKey
   /** Categorias oferecidas no filtro, além das que a própria consulta já revelou. */
@@ -49,6 +53,11 @@ export interface AnalyticsSectionProps {
   readonly onOpenSale?: (saleId: string) => void
   readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
+}
+
+export interface AnalyticsViewState {
+  readonly query: MonthlyAnalyticsQuery
+  readonly selectedMonth: CompetenceMonthKey | null
 }
 
 export function AnalyticsSection({ service, ...props }: AnalyticsSectionProps) {
@@ -85,6 +94,8 @@ function AnalyticsWorkspace({
   service,
   businessDate,
   initialQuery,
+  initialSelectedMonth = null,
+  onViewChange,
   earliestMonth,
   categoryOptions = [],
   onSessionExpired,
@@ -95,7 +106,7 @@ function AnalyticsWorkspace({
   const [query, setQuery] = useState<MonthlyAnalyticsQuery>(() => initialQuery ?? createDefaultMonthlyAnalyticsQuery(businessDate))
   const [reloadToken, setReloadToken] = useState(0)
   const [load, setLoad] = useState<Load | null>(null)
-  const [pickedKey, setPickedKey] = useState<CompetenceMonthKey | null>(null)
+  const [pickedKey, setPickedKey] = useState<CompetenceMonthKey | null>(initialSelectedMonth)
   const [catalog, setCatalog] = useState<Catalog>({ acquisitions: new Map(), categories: new Set() })
   const evidenceHeadingRef = useRef<HTMLHeadingElement>(null)
   const requestKey = `${companyId}|${JSON.stringify(query)}|${reloadToken}`
@@ -131,6 +142,10 @@ function AnalyticsWorkspace({
       active = false
     }
   }, [companyId, onSessionExpired, query, requestKey, service])
+
+  useEffect(() => {
+    onViewChange?.({ query, selectedMonth: pickedKey })
+  }, [onViewChange, pickedKey, query])
 
   const retry = useCallback(() => setReloadToken((previous) => previous + 1), [])
 

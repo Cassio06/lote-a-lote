@@ -108,11 +108,22 @@ Versão do contrato: `bi-01-contract.v1` (`BI01_CONTRACT_VERSION`).
 
 A migration `20261212013000_bi01_monthly_analytics_readers.sql` acrescenta as consultas operacionais e legadas somente leitura. O adaptador `createSupabaseAnalyticsService` usa os dados das duas fontes separadamente. As RPCs exigem sessão e vínculo ativo, retornam centavos em texto decimal e buscam as linhas completas das vendas relevantes para evitar atribuição indevida em kits. Caixa conserva a própria janela e o escopo de filtros. A migração usa uma versão distinta da sequência já ocupada pela MIG-03.
 
-O checkpoint inclui testes com Postgres, Auth e PostgREST em Supabase efêmero, verificação de permissões no CI e upgrade sobre NEG-04. A numeração no teste de upgrade segue a migration publicada. A tela será ligada após a entrega da interface. A política de fechamento continua sem persistência.
+O checkpoint inclui testes com Postgres, Auth e PostgREST em Supabase efêmero, verificação de permissões no CI e upgrade sobre NEG-04. A numeração no teste de upgrade segue a migration publicada. A política de fechamento continua sem persistência.
 
-## 8. Pendências
+## 8. Integração da interface (`feat/bi-01-integracao`)
 
-1. **Integração da interface:** ligar `createSupabaseAnalyticsService` ao cliente compartilhado no `App.tsx` e verificar as séries operacional e legada no navegador com Supabase real.
-2. **Visão conciliada (`source: 'reconciled'`):** permanece indisponível por desenho até o backend da MIG-03 fornecer data de corte verificada e vínculos de deduplicação operacional/legado.
-3. **Políticas pendentes de D-19:** procedimento formal de fechamento mensal após despesas gerais, dedução de despesas gerais no resultado gerencial líquido e limiar padrão de amostra mínima para rankings aguardam decisão de Cássio.
-4. **Filtros por canal/categoria/condição em legado:** `LegacyMonthlySaleRecord` da MIG-02 ainda não possui taxonomia normalizada de categoria/condição/canal operacional (mapeamento/aliases previstos na BI-02).
+Base: prévia MIG-03 aprovada `29278d0`. Incorpora o backend `11ffab7` e a tela `66ddc8f` com a autoria original. A efetivação da MIG-03 não faz parte desta base.
+
+- **App:** `src/App.tsx` monta `AnalyticsScreen` com `createSupabaseAnalyticsService` sobre o cliente Supabase compartilhado. `analyticsServiceOverride` substitui o serviço nos testes (`null` desliga a tela e informa a indisponibilidade).
+- **Janela inicial:** o dia de negócio vem de `companies.timezone` (`src/app/businessDate.ts`), nunca do fuso do computador. Fuso vazio ou inválido cai em `America/Sao_Paulo`, a convenção do backend (SQLSTATE 22023). O dia é fixado na montagem da tela.
+- **Acesso:** item "Inteligência" na navegação lateral e atalho "Abrir inteligência" no Início. A barra inferior continua com seis destinos (Início, Estoque, Aquisições, Reservas, Vendas, Financeiro), com alvos de 48 px de altura a 320 px.
+- **Atalhos com retorno:** Ver venda, Ver unidade e Ver aquisição abrem o destino com "Voltar à inteligência". A consulta (fonte, janela, filtros) e o mês selecionado ficam no App e voltam intactos, também ao retornar pelo menu. O estado pertence ao par usuário/empresa e é descartado ao sair ou trocar de sessão.
+- **Migrations:** `20261212013000_bi01_monthly_analytics_readers.sql` é a última da sequência, depois das três migrations da prévia MIG-03 (`20261211002100`, `20261211002200` e `20261211002300`).
+- **Verificação no navegador:** `scripts/verify-bi01-app-supabase-e2e.mjs` (Chromium + Supabase efêmero, dados sintéticos) cobre separação operacional/legado, filtro de competência, caixa por data efetiva, kit misto, custo desconhecido versus zero, mês sem fechamento, isolamento entre empresas, 320/1280 px, teclado e os dois temas. Está no workflow `ci-supabase.yml`.
+- **Limitações conhecidas:** o legado não admite custo desconhecido (MIG-02 bloqueia a confirmação), então o contraste desconhecido versus zero é operacional e o legado só traz zero confirmado. Não há fechamento mensal persistido (D-19), então todo mês com dados aparece como "Fechamento pendente" e nenhum entra em recorde. A visão conciliada segue indisponível.
+
+## 9. Pendências
+
+1. **Visão conciliada (`source: 'reconciled'`):** permanece indisponível por desenho até o backend da MIG-03 fornecer data de corte verificada e vínculos de deduplicação operacional/legado.
+2. **Políticas pendentes de D-19:** procedimento formal de fechamento mensal após despesas gerais, dedução de despesas gerais no resultado gerencial líquido e limiar padrão de amostra mínima para rankings aguardam decisão de Cássio.
+3. **Filtros por canal/categoria/condição em legado:** `LegacyMonthlySaleRecord` da MIG-02 ainda não possui taxonomia normalizada de categoria/condição/canal operacional (mapeamento/aliases previstos na BI-02).

@@ -6,6 +6,7 @@ export type NavSectionId =
   | 'vendas'
   | 'trocas'
   | 'financeiro'
+  | 'inteligencia'
   | 'importacao'
   | 'aparencia'
 
@@ -52,6 +53,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
     description: 'Obrigações a pagar, pagamentos, despesas gerais e caixa',
   },
   {
+    id: 'inteligencia',
+    label: 'Inteligência',
+    description: 'Resultado mensal por competência, caixa separado, recordes e origem',
+  },
+  {
     id: 'importacao',
     label: 'Importação',
     description: 'Prévia local de planilhas XLSX e CSV em memória',
@@ -65,9 +71,13 @@ export const NAV_ITEMS: readonly NavItem[] = [
 
 /**
  * Seis destinos operacionais na barra inferior mobile (320/390 px, alvos >= 48 px em uma linha).
- * Trocas, Importação e Aparência permanecem acessíveis pela navegação lateral em desktop e pelos
+ * Trocas, Inteligência, Importação e Aparência permanecem acessíveis pela navegação lateral em desktop e pelos
  * atalhos diretos no Início (e módulos relacionados) sem comprimir alvos de toque em 320 px.
  */
 export const MOBILE_NAV_ITEMS: readonly NavItem[] = NAV_ITEMS.filter(
-  (item) => item.id !== 'aparencia' && item.id !== 'trocas' && item.id !== 'importacao',
+  (item) =>
+    item.id !== 'aparencia' &&
+    item.id !== 'trocas' &&
+    item.id !== 'importacao' &&
+    item.id !== 'inteligencia',
 )
