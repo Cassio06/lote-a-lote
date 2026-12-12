@@ -165,3 +165,54 @@ Compatibilidade com aberturas antigas:
 - **Aberturas v4 já confirmadas** (sem a nova tabela) ficam sem prova até uma reabertura (`MIG03-REOPENING`, em aberto).
 - **Custo**: `compute_bi01_period_evidence` por mês e fonte na confirmação; o teto é a janela de meses da empresa.
 - **Filtros operacionais** (categoria, marca, canal) continuam bloqueados pelo domínio atual, fora desta prova.
+
+## 7. Implementação SQL do vínculo mensal (migration 20261212100000)
+
+Primeira peça SQL da prova, somente leitura e isolada. A função de fingerprints combinados e a captura/binding na
+revisão e na confirmação continuam fora desta migration (a 20261212090000 segue reservada).
+
+Assinatura real:
+
+```sql
+internal.compute_bi04_monthly_overlap_evidence(
+  p_company_id uuid, p_opening_id uuid, p_year integer, p_month integer
+) returns jsonb
+-- LANGUAGE plpgsql, STABLE, SECURITY INVOKER, search_path = pg_catalog
+-- REVOKE ALL FROM public, anon, authenticated, service_role (sem RPC pública, sem leitor)
+```
+
+Retorno (`contractVersion: 'bi04-monthly-overlap-evidence.v1'`): `companyId`, `openingId`, `competenceYear`,
+`competenceMonth`, `legacyRecordCount`, `linkDigest`, `linkCounts` (`linked`, `pendingValueDecision`, `distinct`,
+`unreconciled`, `verifiedNoCandidate`, `notReviewed`, `linkedCrossMonth`), `coverage` (`legacy`, `operational`, como
+declarados no `summary.lookupCoverage`) e `diagnostics` (`multiPairPocketCount`, `recordsAfterConfirmationCount`,
+`structuralAmbiguityCount`). A soma das seis categorias é sempre `legacyRecordCount`. Nenhum valor monetário é lido.
+
+Regras (cada uma tem caso em `tests/integration/supabase-bi04-monthly-overlap-evidence.test.ts`):
+
+- `verifiedNoCandidate` só com cobertura `complete` do legado e do operacional e registro fora de `legacyReviews`;
+  caso contrário `notReviewed`. `summary` sem cobertura nunca prova ausência.
+- Registro importado em ou depois de `confirmed_at`: `notReviewed`.
+- Entrada de revisão duplicada, malformada ou truncada (`candidates_truncated`, `partial_bounded`, contagem inexata, mais
+  de 20 candidatos), `states` que não fecha com a contagem ou com as decisões persistidas, e decisão sem entrada de
+  revisão: `notReviewed`.
+- Um candidato: o registro assume o estado do par; candidato revisado sem decisão persistida é `unreconciled`.
+- Vários candidatos: só `distinct` se todos os pares são `distinct`; o resto é `unreconciled`. Não promove par algum
+  (`MIG03-OVERLAP-CARDINALITY` aberta).
+- `linkedCrossMonth`: par `linked` do conjunto do mês (legado OU venda no mês) com mês legado ≠ mês da venda; venda
+  ausente conta. O vínculo cruzado aparece nos dois meses e entra nos dois `linkDigest`.
+- `linkDigest`: SHA-256 hex do texto JSONB de `[pair_key, decision, state, values_diverge, operational_sale_id]` ordenado
+  por `pair_key`, sobre o mesmo conjunto de pares.
+- Recusas: parâmetro nulo ou competência fora de 1970–2100/1–12 (`22023`); abertura inexistente ou de outra empresa
+  (`P0002`).
+
+Limites:
+
+- Lê o `summary` persistido na confirmação e as decisões atuais; não recalcula candidatos. A existência de candidato
+  novo entre a revisão e hoje só aparece pelos fingerprints de atividade e de entradas do pareamento (função da
+  integração), não por esta função.
+- `verifiedNoCandidate` herda a cobertura declarada na revisão. Registros legados fora da janela de 500 revisões com
+  candidatos já rebaixam a cobertura legada para `partial_bounded`, e então nada é provado vazio.
+- Não olha o lado-venda em bolsões (uma venda candidata de vários registros): só o lado legado define o resultado.
+- Sem `unreadableMonths`: a função não soma valores, então não tem estouro numérico; erro de leitura aborta a chamada.
+- A prova SQL usa `session_replication_role = replica` só dentro de transação sintética que termina em ROLLBACK; ela
+  não exercita os guards de gravação (cobertos nos testes da MIG-03).
