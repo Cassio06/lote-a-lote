@@ -609,7 +609,10 @@ export function evaluateBi03CapitalTimeline(params: {
 // =============================================================================
 
 /** Recebe as unidades ainda em estoque na data de referência. */
-export function buildBi03Projection(remainingItems: readonly Bi03ItemRecord[]): Bi03ProjectionView {
+export function buildBi03Projection(
+  remainingItems: readonly Bi03ItemRecord[],
+  readReason: 'dataset_completeness_unproven' | null = null,
+): Bi03ProjectionView {
   const remaining = [...remainingItems].sort((a, b) => compareCodepoint(a.itemId, b.itemId))
   const premises = remaining.map((item) => ({
     itemId: item.itemId,
@@ -621,9 +624,9 @@ export function buildBi03Projection(remainingItems: readonly Bi03ItemRecord[]): 
     return {
       isRealized: false,
       remainingUnitCount: 0,
-      capitalInStockCents: metricAvailable(ZERO),
-      estimatedExitValueCents: metricAvailable(ZERO),
-      projectedResultCents: metricUnavailable('no_remaining_stock'),
+      capitalInStockCents: metricQualified(ZERO, readReason),
+      estimatedExitValueCents: metricQualified(ZERO, readReason),
+      projectedResultCents: metricUnavailable(readReason ?? 'no_remaining_stock'),
       premises,
     }
   }
@@ -631,7 +634,7 @@ export function buildBi03Projection(remainingItems: readonly Bi03ItemRecord[]): 
   const costTotal = costKnown.reduce((sum, item) => sum + cents(item.carriedCostCents!, item.itemId), ZERO)
   const capital: Bi03Metric<AggregateMoneyCents> =
     costKnown.length === remaining.length
-      ? metricAvailable(costTotal)
+      ? metricQualified(costTotal, readReason)
       : costKnown.length > 0
         ? { status: 'partial', knownValue: costTotal, reason: 'cost_pending_in_stock' }
         : metricUnavailable('cost_pending_in_stock')
@@ -639,14 +642,14 @@ export function buildBi03Projection(remainingItems: readonly Bi03ItemRecord[]): 
   const estimatedTotal = estimated.reduce((sum, item) => sum + cents(item.estimatedExitValueCents!, item.itemId), ZERO)
   const exit: Bi03Metric<AggregateMoneyCents> =
     estimated.length === remaining.length
-      ? metricAvailable(estimatedTotal)
+      ? metricQualified(estimatedTotal, readReason)
       : estimated.length > 0
         ? { status: 'partial', knownValue: estimatedTotal, reason: 'estimate_missing' }
         : metricUnavailable('estimate_missing')
   const projected: Bi03Metric<AggregateMoneyCents> =
     capital.status === 'available' && exit.status === 'available'
       ? metricAvailable(exit.value - capital.value)
-      : metricUnavailable(capital.status !== 'available' ? 'cost_pending_in_stock' : 'estimate_missing')
+      : metricUnavailable(readReason ?? (capital.status !== 'available' ? 'cost_pending_in_stock' : 'estimate_missing'))
   return {
     isRealized: false,
     remainingUnitCount: remaining.length,
@@ -671,6 +674,7 @@ function realizedFromDisposals(disposals: readonly OperationalDisposalRecord[]):
       soldUnitCount: 0,
       byCompetenceMonth: [],
       unattributedResultEventIds: [],
+      incompleteReason: null,
     }
   }
   const months = new Map<CompetenceMonthKey, OperationalDisposalRecord[]>()
@@ -733,6 +737,38 @@ function realizedFromDisposals(disposals: readonly OperationalDisposalRecord[]):
         }
       }),
     unattributedResultEventIds: [],
+    incompleteReason: null,
+  }
+}
+
+/** Sem prova de leitura completa, o conhecido é parcial e razões sobre ele não são calculadas. */
+function qualifyRealizedByCoverage(view: Bi03RealizedView): Bi03RealizedView {
+  const reason = 'missing_period_coverage_evidence' as const
+  const known = <T>(metric: MetricValue<T>, records: number): MetricValue<T> => {
+    if (metric.status === 'partial') return metric
+    if (metric.status === 'unavailable') {
+      // "Sem vendas" não é conclusão possível sobre uma leitura incompleta.
+      return metric.reason === 'no_sales_in_period' ? { status: 'unavailable', value: null, reason } : metric
+    }
+    return {
+      status: 'partial',
+      knownValue: metric.value,
+      knownRecordCount: records,
+      unavailableRecordCount: 0,
+      reason,
+    }
+  }
+  return {
+    ...view,
+    incompleteReason: 'dataset_completeness_unproven',
+    accumulatedRealizedProfit: known(view.accumulatedRealizedProfit, view.soldUnitCount),
+    roiPercent: { status: 'unavailable', value: null, reason },
+    costCoverage: view.costCoverage === 'complete' ? 'partial' : view.costCoverage,
+    byCompetenceMonth: view.byCompetenceMonth.map((month) => ({
+      ...month,
+      recognizedCost: known(month.recognizedCost, month.knownCostUnitCount),
+      realizedProfit: known(month.realizedProfit, month.soldUnitCount),
+    })),
   }
 }
 
@@ -750,6 +786,7 @@ function buildRealizedView(params: {
         soldUnitCount: rollup.soldUnitCount,
         byCompetenceMonth: rollup.byCompetenceMonth,
         unattributedResultEventIds: [],
+        incompleteReason: null,
       }
     : realizedFromDisposals(params.disposals)
   if (unattributedEventIds.length === 0) return base
@@ -1171,8 +1208,9 @@ export function buildBi03AcquisitionPerformance(
       firstCoveredDate = metricUnavailable('zero_contracted_capital')
       recoveryDays = metricUnavailable('zero_contracted_capital')
     } else if (covered === null) {
-      firstCoveredDate = metricUnavailable('not_yet_covered')
-      recoveryDays = metricUnavailable('not_yet_covered')
+      // Sob caixa incompleto a ausência de cruzamento não prova que o lote não recuperou.
+      firstCoveredDate = metricUnavailable(cashReason ?? 'not_yet_covered')
+      recoveryDays = metricUnavailable(cashReason ?? 'not_yet_covered')
     } else {
       firstCoveredDate = metricQualified(covered, cashReason)
       recoveryDays = metricQualified(computeBi02DaysBetween(acquisition.competenceDate, covered), cashReason)
@@ -1182,9 +1220,12 @@ export function buildBi03AcquisitionPerformance(
     const paidUnavailableReason: Bi03GapReason | null = disbursementUnproven
       ? 'consideration_value_not_attributed'
       : principalPaid <= ZERO
-        ? 'no_principal_paid'
+        ? (principalReason ?? 'no_principal_paid')
         : null
-    const paidMissingReason = paidUnavailableReason ?? 'principal_paid_not_covered'
+    const paidMissingReason = paidUnavailableReason ?? paidBasisReason ?? 'principal_paid_not_covered'
+    /** Sem cruzamento observado e com lacuna, a cobertura atual é desconhecida. */
+    const coveredNow = (observed: boolean | null, first: string | null, gap: Bi03GapReason | null) =>
+      first === null && gap !== null ? null : observed
     const paidPrincipal: Bi03PaidPrincipalRecovery = {
       firstCoveredDate:
         paidCovered === null ? metricUnavailable(paidMissingReason) : metricQualified(paidCovered, paidBasisReason),
@@ -1192,9 +1233,10 @@ export function buildBi03AcquisitionPerformance(
         paidCovered === null
           ? metricUnavailable(paidMissingReason)
           : metricQualified(computeBi02DaysBetween(acquisition.competenceDate, paidCovered), paidBasisReason),
-      currentlyCovered: timeline.paidPrincipal.currentlyCovered,
+      currentlyCovered: coveredNow(timeline.paidPrincipal.currentlyCovered, paidCovered, paidBasisReason),
       coverageLostAfterFirst: timeline.paidPrincipal.coverageLostAfterFirst,
       coverageHistory: timeline.paidPrincipal.coverageHistory,
+      coverageHistoryStatus: paidBasisReason === null ? 'complete' : 'partial',
     }
 
     const percentOverPaid: Bi03Metric<number> =
@@ -1223,7 +1265,8 @@ export function buildBi03AcquisitionPerformance(
       cashIncompleteReason: cashReason,
       principalIncompleteReason: principalReason,
       paidPrincipal,
-      contractedComparableCents: contracted,
+      contractedComparableCents:
+        contracted.status === 'available' ? metricQualified(contracted.value, readReason) : contracted,
       principalPaidCents: principalPaid,
       principalRemainingCents: principalRemaining,
       entryCostsPaidCents: entryCostsPaid,
@@ -1238,9 +1281,10 @@ export function buildBi03AcquisitionPerformance(
       surplusOrShortfallCents: surplusOrShortfall,
       firstCoveredDate,
       recoveryDays,
-      currentlyCovered: timeline.currentlyCovered,
+      currentlyCovered: coveredNow(timeline.currentlyCovered, covered, cashReason),
       coverageLostAfterFirst: timeline.coverageLostAfterFirst,
       coverageHistory: timeline.coverageHistory,
+      coverageHistoryStatus: cashReason === null ? 'complete' : 'partial',
       timeline: timeline.timeline,
       attributedCashEntryIds: sortedUnique(attributedCashIds),
       unattributedCash: {
@@ -1255,11 +1299,12 @@ export function buildBi03AcquisitionPerformance(
       },
     }
 
-    const realized = buildRealizedView({
+    const attributedRealized = buildRealizedView({
       rollup: rollups.get(lotId),
       disposals: disposalsOfLot(lotId),
       unattributedEventIds: sortedUnique(unattributedEventsByLot.get(lotId) ?? []),
     })
+    const realized = readReason === null ? attributedRealized : qualifyRealizedByCoverage(attributedRealized)
     const closureDays: Bi03Metric<number> =
       financialStatus !== 'closed'
         ? metricUnavailable('lot_not_financially_closed')
@@ -1277,7 +1322,7 @@ export function buildBi03AcquisitionPerformance(
       consideration,
       recovery,
       realized,
-      projection: buildBi03Projection(inStock),
+      projection: buildBi03Projection(inStock, readReason),
       physical: {
         status: physicalStatus,
         unitsInStock: inStock.length,
@@ -1405,6 +1450,7 @@ export function resolveBi03Exclusion(
   if (first.status === 'partial') return 'recovery_cash_attribution_incomplete'
   if (first.status === 'unavailable') {
     if (first.reason === 'not_yet_covered') return 'recovery_not_covered'
+    if (first.reason === 'cash_attribution_incomplete') return 'recovery_cash_attribution_incomplete'
     return first.reason === 'zero_contracted_capital' ? 'zero_contracted_capital' : 'contracted_capital_unproven'
   }
   if (lot.recovery.currentlyCovered === false) return 'recovery_coverage_lost'

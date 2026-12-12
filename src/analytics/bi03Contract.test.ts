@@ -879,7 +879,7 @@ describe('BI-03 · kit misto e atribuição de caixa', () => {
     })
     expect(report.rankings.recoveryDays.excluded).toEqual([
       { acquisitionId: 'K1', reason: 'recovery_cash_attribution_incomplete' },
-      { acquisitionId: 'K2', reason: 'recovery_not_covered' },
+      { acquisitionId: 'K2', reason: 'recovery_cash_attribution_incomplete' },
     ])
     expect(report.rankings.realizedProfit.ranked.map((e) => e.acquisitionId)).toEqual(['K1', 'K2'])
   })
@@ -897,6 +897,24 @@ describe('BI-03 · kit misto e atribuição de caixa', () => {
     ]) {
       expect(metric).toMatchObject({ status: 'partial', reason: 'cash_attribution_incomplete' })
     }
+  })
+
+  it('sem cruzamento sob caixa incompleto, as datas devolvem a lacuna e o histórico fica parcial', () => {
+    const report = buildBi03AcquisitionPerformance(dataset(kit()))
+    const lot = lotOf(report, 'K2')
+    for (const metric of [
+      lot.recovery.firstCoveredDate,
+      lot.recovery.recoveryDays,
+      lot.recovery.paidPrincipal.firstCoveredDate,
+      lot.recovery.paidPrincipal.recoveryDays,
+    ]) {
+      expect(metric).toEqual({ status: 'unavailable', value: null, reason: 'cash_attribution_incomplete' })
+    }
+    expect(lot.recovery.currentlyCovered).toBeNull()
+    expect(lot.recovery.paidPrincipal.currentlyCovered).toBeNull()
+    expect(lot.recovery.coverageHistoryStatus).toBe('partial')
+    expect(lot.recovery.paidPrincipal.coverageHistoryStatus).toBe('partial')
+    expect(lot.recovery.timeline.at(-1)).toMatchObject({ netRecoveryCents: 0n, covered: false })
   })
 
   it('divisão comprovada que fecha com o lançamento atribui cada parte uma única vez', () => {
@@ -1268,6 +1286,50 @@ describe('BI-03 · projeção, descarte e estados sem prova', () => {
     expect(report.rankings.realizedProfit.ranked).toMatchObject([{ acquisitionId: 'H', value: -100_000n }])
     expect(report.rankings.recoveryDays.excluded).toEqual([{ acquisitionId: 'H', reason: 'recovery_not_covered' }])
     expect(report.rankings.knownRoi.excluded).toEqual([{ acquisitionId: 'H', reason: 'no_realized_result' }])
+  })
+
+  it('principal sem baixa comprovada não vira afirmação de principal zero nem de pago não coberto', () => {
+    const unrecorded = simpleLot('V', { contracted: 100_000, cost: 100_000, revenue: 150_000, saleDate: '2026-02-10' })
+    const none = lotOf(buildBi03AcquisitionPerformance(dataset({ ...unrecorded, obligations: [] })), 'V')
+    expect(none.recovery.paidPrincipal.firstCoveredDate).toMatchObject({ reason: 'principal_payment_unproven' })
+    const low = simpleLot('W', { contracted: 100_000, cost: 100_000, revenue: 20_000, saleDate: '2026-02-10' })
+    const partialPaid = { ...low, obligations: [principal('W', 40_000, [{ date: ACQUISITION_DATE, amount: 40_000 }])] }
+    const lot = lotOf(buildBi03AcquisitionPerformance(dataset(partialPaid)), 'W')
+    expect(lot.recovery.paidPrincipal.firstCoveredDate).toMatchObject({
+      status: 'unavailable',
+      reason: 'principal_payment_unproven',
+    })
+    expect(lot.recovery.paidPrincipal.currentlyCovered).toBeNull()
+    // A base contratada continua provada.
+    expect(lot.recovery.firstCoveredDate).toMatchObject({ reason: 'not_yet_covered' })
+    expect(lot.recovery.currentlyCovered).toBe(false)
+    expect(lot.recovery.coverageHistoryStatus).toBe('complete')
+  })
+
+  it('leitura incompleta deixa lucro, série mensal e bases parciais e retira o ROI por cobertura', () => {
+    const complete = dataset(simpleLot('L', { cost: 100_000, revenue: 150_000, saleDate: '2026-02-10' }))
+    const lot = lotOf(buildBi03AcquisitionPerformance({ ...complete, readCompleteness: 'partial' }), 'L')
+    const coverage = 'missing_period_coverage_evidence'
+    expect(lot.realized.incompleteReason).toBe('dataset_completeness_unproven')
+    expect(lot.realized.accumulatedRealizedProfit).toMatchObject({ status: 'partial', knownValue: 50_000n, reason: coverage })
+    expect(lot.realized.roiPercent).toEqual({ status: 'unavailable', value: null, reason: coverage })
+    expect(lot.realized.costCoverage).toBe('partial')
+    expect(lot.realized.byCompetenceMonth.map((month) => [month.realizedProfit.status, month.recognizedCost.status])).toEqual([
+      ['partial', 'partial'],
+    ])
+    expect(lot.recovery.contractedComparableCents).toMatchObject({ status: 'partial', knownValue: 100_000n })
+    expect(lot.projection.capitalInStockCents).toMatchObject({ status: 'partial', reason: 'dataset_completeness_unproven' })
+    expect(lot.projection.projectedResultCents).toMatchObject({ reason: 'dataset_completeness_unproven' })
+  })
+
+  it('leitura incompleta não conclui que o lote não teve venda', () => {
+    const complete = dataset(simpleLot('E', { cost: 100_000, revenue: 0, saleDate: '2026-02-10', sold: false }))
+    const lot = lotOf(buildBi03AcquisitionPerformance({ ...complete, readCompleteness: 'partial' }), 'E')
+    expect(lot.realized.accumulatedRealizedProfit).toMatchObject({
+      status: 'unavailable',
+      reason: 'missing_period_coverage_evidence',
+    })
+    expect(lot.recovery.firstCoveredDate).toMatchObject({ reason: 'dataset_completeness_unproven' })
   })
 
   it('leitura incompleta mantém percentuais, saldos e datas como apenas conhecidos', () => {

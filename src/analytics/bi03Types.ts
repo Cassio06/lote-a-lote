@@ -353,6 +353,8 @@ export interface Bi03PaidPrincipalRecovery {
   readonly coverageLostAfterFirst: boolean
   /** Cruzamentos e perdas, por nova parcela paga ou saída de caixa atribuível. */
   readonly coverageHistory: readonly Bi03PaidCoverageTransition[]
+  /** `partial`: histórico calculado só sobre os fatos conhecidos. */
+  readonly coverageHistoryStatus: 'complete' | 'partial'
 }
 
 export interface Bi03ReturnableSignals {
@@ -399,6 +401,8 @@ export interface Bi03RecoveryView {
   readonly coverageLostAfterFirst: boolean
   /** Base: capital contratado comparável. */
   readonly coverageHistory: readonly Bi03CoverageTransition[]
+  /** Rótulo do histórico e da linha do tempo sobre o contratado. */
+  readonly coverageHistoryStatus: 'complete' | 'partial'
   readonly timeline: readonly Bi03TimelinePoint[]
   readonly attributedCashEntryIds: readonly string[]
   readonly unattributedCash: {
@@ -418,6 +422,8 @@ export interface Bi03RealizedView {
   readonly byCompetenceMonth: readonly AcquisitionMonthlyContribution[]
   /** Ajustes e recuperações de venda mista sem atribuição: o lucro do lote não é definitivo. */
   readonly unattributedResultEventIds: readonly string[]
+  /** Leitura incompleta: unidades, receitas e a série mensal são apenas os valores conhecidos. */
+  readonly incompleteReason: 'dataset_completeness_unproven' | null
 }
 
 export interface Bi03ProjectionPremise {

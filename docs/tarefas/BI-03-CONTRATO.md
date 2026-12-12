@@ -49,9 +49,13 @@ Partes exportadas para prova e reuso: `classifyBi03CashEntries`, `evaluateBi03Ca
 | `timeline[].covered` / `remainingToCoverCents`, `progressOverContractedPercent`, `surplusOrShortfallCents` | Capital contratado comparável | Progresso e saldo sobre o contratado |
 | `principalRemainingCents` | Obrigações de principal registradas | Saldo a pagar |
 
-A parcela paga entra só na base; não é subtraída da recuperação líquida. Sem principal pago positivo não há data (`no_principal_paid`); pago ainda não coberto usa `principal_paid_not_covered`. Contraprestação sem valor provado deixa a base paga e o percentual `unavailable` (`consideration_value_not_attributed`). Frete de entrada e itens dados não entram na base paga.
+A parcela paga entra só na base; não é subtraída da recuperação líquida. Sem principal pago positivo não há data (`no_principal_paid`); pago ainda não coberto usa `principal_paid_not_covered`. Contraprestação sem valor provado deixa a base paga e o percentual `unavailable` (`consideration_value_not_attributed`). A base paga é dinheiro efetivamente desembolsado: frete de entrada e itens dados não entram. Itens dados com valor comprovado entram na referência contratada.
 
 **Estado dos valores.** `cashIncompleteReason` (leitura incompleta ou caixa sem atribuição) e `principalIncompleteReason` (leitura incompleta, contratado sem obrigação que o cubra, ou caixa de principal sem baixa) deixam `partial` as métricas afetadas. Os campos sem estado próprio (pago, líquido, entradas, saídas, booleanos, históricos, linha do tempo) são valores conhecidos e devem ser qualificados por esses dois campos.
+
+Sem cruzamento observado e com lacuna, data e prazo ficam `unavailable` com a causa da lacuna (nunca `not_yet_covered` ou `principal_paid_not_covered`), `currentlyCovered` é `null` e `coverageHistoryStatus` é `partial`. Com cruzamento observado, a data conhecida continua `partial`.
+
+**Leitura incompleta.** Lucro realizado e série mensal aparecem `partial` e o ROI fica `unavailable`, ambos com `missing_period_coverage_evidence`; `realized.incompleteReason` qualifica unidades e receitas. O contratado comparável e a projeção em estoque ficam `partial`, e o resultado projetado fica `unavailable`.
 
 **Encerramento.** Físico: nenhuma unidade ou descendente em estoque. Financeiro: físico e sem obrigação, recebível, sinal ou quitação sem prova. Sem obrigação que cubra o contratado, há `principal_payment_unproven`.
 
@@ -81,22 +85,16 @@ A parcela paga entra só na base; não é subtraída da recuperação líquida. 
 - Mostrar `paidPrincipal` como "recuperação do principal pago", junto das obrigações remanescentes.
 - Mostrar os campos de base contratada como "cobertura do contratado", inclusive no título do ranking de prazo.
 
-## 7. Para decisão de Cássio
+## 7. Decisões do MVP e pendências
 
-- **Ranking de prazo:** continua pela cobertura do contratado, rotulado. Ordenar também pela recuperação do principal pago é opção ainda não implementada.
-- **Itens dados em compra mista:** a base paga considera só dinheiro, mesmo quando os itens têm valor provado. Somá-los adiaria a data de recuperação.
+- Base paga: dinheiro efetivamente desembolsado. Itens dados com valor comprovado entram na referência contratada.
+- Ranking de prazo: somente a referência contratada, com rótulo explícito.
 - **D-05:** frete de entrada fica fora do principal e da recuperação (`entryCostsPaidCents` à parte).
 - ROI segue a definição da BI-01 (lucro sobre o custo das unidades vendidas).
 
-## 8. Achados da revisão dos estados parciais
+## 8. Estados parciais
 
-Corrigidos nesta rodada:
-
-1. `progressOverContractedPercent`, `surplusOrShortfallCents` e `recoveryOverPrincipalPaidPercent` ficavam `available` com caixa sem atribuição.
-2. Com leitura incompleta, datas, percentuais e saldos de recuperação ficavam `available`; só o encerramento e o ranking eram bloqueados.
-3. `principalRemainingCents` podia mostrar zero `available` quando as obrigações registradas eram menores que o contratado.
-
-Em aberto:
-
-4. `not_yet_covered` e `principal_paid_not_covered` permanecem `unavailable` mesmo com caixa incompleto. Isso não prova que não houve cobertura; a tela deve consultar `cashIncompleteReason`.
-5. Lucro e ROI realizados (visão da BI-01) não passam a `partial` com leitura incompleta; apenas saem do encerramento e dos rankings.
+1. Percentuais e saldo de cobertura com caixa sem atribuição ficam `partial`.
+2. Com leitura incompleta, datas, percentuais, saldos, lucro realizado, série mensal, contratado e projeção ficam `partial`; ROI e resultado projetado ficam `unavailable`.
+3. Saldo de principal menor que o contratado sem obrigação registrada fica `partial`.
+4. Sem cruzamento observado sob lacuna, data e prazo devolvem a causa da lacuna.
