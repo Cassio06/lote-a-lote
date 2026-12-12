@@ -7,10 +7,6 @@ import { plural } from './dashboardModel'
 export const MONTHLY_SALES_VALUES_TITLE = 'Apuração mensal de vendas'
 export const MONTHLY_SALES_VALUES_SCOPE_BADGE = 'Só vendas · antes do corte'
 
-/** Vale para todo estado: a apuração é por mês, só de vendas, e nunca entra em total. */
-export const MONTHLY_SALES_VALUES_SCOPE_NOTE =
-  'Cada mês é apurado sozinho, só com vendas inteiras anteriores ao corte. Não inclui despesas, patrimônio nem caixa, não soma meses e não altera os totais do consolidado.'
-
 export interface MonthlySalesValuesStatusText {
   readonly tone: 'neutral' | 'attention'
   readonly headline: string

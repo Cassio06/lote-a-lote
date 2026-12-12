@@ -119,6 +119,7 @@ import { evaluateBi04MonthlyHistoryIntegrity } from './bi04MonthlyHistoryEvidenc
 import {
   BI04_MONTHLY_SALES_BLOCK_LABELS,
   BI04_MONTHLY_SALES_NO_DATA_LABEL,
+  BI04_MONTHLY_SALES_SCOPE_NOTE,
   evaluateBi04MonthlySalesValues,
   type Bi04MonthlySalesValues,
 } from './bi04MonthlySalesValues'
@@ -4201,30 +4202,38 @@ function addMonthlySalesValuesRows(values: Bi04MonthlySalesValues, add: AddBi04R
   })
 
   const windowLabels = {
-    ready: 'Apuração mensal consultada',
+    ready: values.months.length > 0 ? 'Apuração mensal consultada' : 'Nenhum mês inteiro anterior ao corte neste período',
     proof_unverified: 'A prova da base mensal não está verificada',
     read_unavailable: 'Não foi possível apurar as vendas mensais agora',
   }
-  row('window_status', 'Apuração mensal de vendas antes do corte', period, 'text', {
-    ...textExportFields(values.status, windowLabels[values.status], values.status),
-    reasonCode: values.unreadableReason,
-    reasonLabel: values.unreadableReason === 'inconsistent_response'
-      ? 'Resposta incoerente do servidor'
-      : exportReasonLabel(values.unreadableReason),
-  })
+  const windowLabel = windowLabels[values.status]
+  const windowFields = values.status === 'ready'
+    ? textExportFields(values.status, windowLabel, values.status)
+    : {
+        ...unavailableExportFields(values.unreadableReason ?? values.status, values.status),
+        formattedValue: windowLabel,
+        reasonLabel: values.unreadableReason === 'inconsistent_response'
+          ? 'Resposta incoerente do servidor'
+          : exportReasonLabel(values.unreadableReason) ?? windowLabel,
+      }
+  row('window_status', 'Apuração mensal de vendas antes do corte', period, 'text', windowFields)
+  row('scope', 'Escopo da apuração mensal de vendas', period, 'text', textExportFields(values.scope, BI04_MONTHLY_SALES_SCOPE_NOTE))
   if (values.status !== 'ready') return
 
   for (const month of values.months) {
     const dimension = month.competenceKey
-    const monthLabel = month.status === 'candidate'
-      ? 'Mês apurado'
-      : month.status === 'no_data' ? BI04_MONTHLY_SALES_NO_DATA_LABEL : BI04_MONTHLY_SALES_BLOCK_LABELS[month.reason]
-    row('month_status', 'Situação da apuração do mês', dimension, 'text', {
-      ...textExportFields(month.status, monthLabel, month.status),
-      ...(month.status === 'blocked' ? { reasonCode: month.reason, reasonLabel: monthLabel } : {}),
-    })
-    if (month.status !== 'candidate') continue
+    if (month.status !== 'candidate') {
+      const message = month.status === 'no_data' ? BI04_MONTHLY_SALES_NO_DATA_LABEL : BI04_MONTHLY_SALES_BLOCK_LABELS[month.reason]
+      const reason = month.status === 'no_data' ? month.status : month.reason
+      row('month_status', 'Situação da apuração do mês', dimension, 'text', {
+        ...unavailableExportFields(reason, month.status),
+        formattedValue: message,
+        reasonLabel: message,
+      })
+      continue
+    }
 
+    row('month_status', 'Situação da apuração do mês', dimension, 'text', textExportFields('candidate', 'Mês apurado'))
     row('net_revenue', 'Receita líquida de vendas antes do corte', dimension, 'money_cents', centsExportFields(month.netRevenueCents, null))
     row('recognized_cost', 'Custo reconhecido de vendas antes do corte', dimension, 'money_cents', centsExportFields(month.recognizedCostCents, null))
     row('profit', 'Lucro de vendas antes do corte', dimension, 'money_cents', centsExportFields(month.salesProfitCents, null))

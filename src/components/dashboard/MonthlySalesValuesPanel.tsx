@@ -1,6 +1,7 @@
 import {
   BI04_MONTHLY_SALES_BLOCK_LABELS,
   BI04_MONTHLY_SALES_NO_DATA_LABEL,
+  BI04_MONTHLY_SALES_SCOPE_NOTE,
   type Bi04MonthlySalesValues,
   type Bi04MonthlySalesValuesMonthRead,
 } from '../../analytics'
@@ -10,7 +11,6 @@ import { Notice } from '../analytics/analyticsUi'
 import { BADGE, MUTED, TILE } from './dashboardUi'
 import {
   MONTHLY_SALES_VALUES_SCOPE_BADGE,
-  MONTHLY_SALES_VALUES_SCOPE_NOTE,
   MONTHLY_SALES_VALUES_TITLE,
   monthlySalesValuesStatusText,
 } from './monthlySalesValuesText'
@@ -80,7 +80,7 @@ export function MonthlySalesValuesPanel({ values }: { readonly values: Bi04Month
           ))}
         </ul>
       ) : null}
-      <p className={MUTED}>{MONTHLY_SALES_VALUES_SCOPE_NOTE}</p>
+      <p className={MUTED}>{BI04_MONTHLY_SALES_SCOPE_NOTE}</p>
     </section>
   )
 }

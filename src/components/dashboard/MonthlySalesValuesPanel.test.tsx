@@ -67,7 +67,7 @@ describe('Painel · Consolidado conciliado · apuração mensal de vendas', () =
     expect(plain(february!)).toContain('Receita líquida R$ 10,00')
     expect(plain(february!)).toContain('Custo reconhecido R$ 50,00')
     expect(plain(february!)).toContain('Lucro de vendas -R$ 40,00')
-    expect(plain(march!)).toContain('Sem vendas nem registros no mês')
+    expect(plain(march!)).toContain('Sem vendas no mês')
     expect(plain(march!)).not.toMatch(/R\$/)
     expect(plain(section)).toContain('não soma meses e não altera os totais do consolidado')
   })

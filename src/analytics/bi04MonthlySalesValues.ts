@@ -46,7 +46,9 @@ export const BI04_MONTHLY_SALES_BLOCK_LABELS: Record<Bi04MonthlySalesBlockReason
   incomplete_cost_or_revenue: 'Custo ou receita incompleto',
 }
 
-export const BI04_MONTHLY_SALES_NO_DATA_LABEL = 'Sem vendas nem registros no mês'
+export const BI04_MONTHLY_SALES_NO_DATA_LABEL = 'Sem vendas no mês'
+export const BI04_MONTHLY_SALES_SCOPE_NOTE =
+  'Cada mês é apurado sozinho, só com vendas em meses inteiros anteriores ao corte. Não inclui despesas, patrimônio nem caixa, não soma meses e não altera os totais do consolidado.'
 
 // -----------------------------------------------------------------------------
 // Leitura validada da RPC

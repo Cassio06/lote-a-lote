@@ -387,12 +387,13 @@ describe('Exportação do Painel · consolidado, fotografias e texto seguro', ()
     expect(exported.filter((entry) => entry.valueKind === 'money_cents').map((entry) => [entry.dimensionKey, entry.rawValue]))
       .toEqual([['2026-01', '9007199254740993'], ['2026-01', '9007199254744993'], ['2026-01', '-4000']])
     expect(row(doc, `${prefix}month_status`, '2026-02')).toMatchObject({
-      rawValue: 'no_data', formattedValue: 'Sem vendas nem registros no mês',
+      valueState: 'unavailable', rawValue: null, reasonCode: 'no_data', formattedValue: 'Sem vendas no mês',
     })
     expect(row(doc, `${prefix}month_status`, '2026-03')).toMatchObject({
-      rawValue: 'blocked', reasonCode: 'linked_values_pending',
+      valueState: 'unavailable', rawValue: null, reasonCode: 'linked_values_pending',
       reasonLabel: 'Vínculo entre as fontes sem equivalência comprovada',
     })
+    expect(row(doc, `${prefix}scope`).formattedValue).toContain('Não inclui despesas, patrimônio nem caixa')
     const json = JSON.parse(serializeBi04ExportToJson(doc)) as Bi04ExportDocument
     expect(json.rows.filter((entry) => entry.metricKey.startsWith(prefix))).toEqual(exported)
     const lines = parseCsv(serializeBi04ExportToCsv(doc).content)
@@ -403,21 +404,51 @@ describe('Exportação do Painel · consolidado, fotografias e texto seguro', ()
     }
   })
 
-  it('inclui só o aviso exportado quando a prova mensal não está verificada', () => {
+  it('inclui o escopo e o motivo, sem dinheiro, quando a prova mensal não está verificada', () => {
     const shown = report({
       openingState: { status: 'loaded', data: openingState() },
       monthlySalesValues: monthlySalesValues({ companyId: FIXTURE_COMPANY_ID, status: 'proof_unverified' }),
     }, { ...DEFAULT_QUERY, source: 'reconciled' })
     const exported = buildBi04ExportDocument(shown).rows.filter((entry) => entry.metricKey.startsWith('reconciled_monthly_sales_'))
-    expect(exported).toEqual([expect.objectContaining({
-      metricKey: 'reconciled_monthly_sales_window_status', rawValue: 'proof_unverified',
-      formattedValue: 'A prova da base mensal não está verificada',
-    })])
+    expect(exported).toEqual([
+      expect.objectContaining({
+        metricKey: 'reconciled_monthly_sales_window_status', valueState: 'unavailable',
+        rawValue: null, reasonCode: 'proof_unverified',
+        formattedValue: 'A prova da base mensal não está verificada',
+      }),
+      expect.objectContaining({ metricKey: 'reconciled_monthly_sales_scope', rawValue: 'pre_cutoff_sales_only' }),
+    ])
     for (const source of ['operational', 'legacy'] as const) {
       expect(buildBi04ExportDocument({ ...shown, source }).rows.some(
         (entry) => entry.metricKey.startsWith('reconciled_monthly_sales_'),
       )).toBe(false)
     }
+  })
+
+  it('distingue a falha de leitura de um lucro apurado exatamente em zero', () => {
+    const opening = { openingState: { status: 'loaded' as const, data: openingState() } }
+    const query = { ...DEFAULT_QUERY, source: 'reconciled' as const }
+    const available = report({
+      ...opening,
+      monthlySalesValues: monthlySalesValues({
+        ...MONTHLY_HISTORY_SCOPE,
+        status: 'ready',
+        months: [{ competenceKey: '2026-01', status: 'candidate', netRevenueCents: '500', recognizedCostCents: '500', salesProfitCents: '0' }],
+      }),
+    }, query)
+    expect(row(buildBi04ExportDocument(available), 'reconciled_monthly_sales_profit', '2026-01')).toMatchObject({
+      rawValue: '0', valueState: 'available', formattedValue: formatBrlCents(0n),
+    })
+
+    const unavailable = report({
+      ...opening,
+      monthlySalesValues: { fromMonth: '2026-01', toMonth: '2026-03', evidence: failedSource() },
+    }, query)
+    const doc = buildBi04ExportDocument(unavailable)
+    expect(row(doc, 'reconciled_monthly_sales_window_status')).toMatchObject({
+      rawValue: null, valueState: 'unavailable', reasonCode: 'read_failed', reasonLabel: 'Falha ao consultar a fonte',
+    })
+    expect(doc.rows.some((entry) => entry.metricKey === 'reconciled_monthly_sales_profit')).toBe(false)
   })
 
   it('leva o consolidado exibido, com as lacunas, apenas quando ele é a fonte', () => {
