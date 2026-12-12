@@ -597,6 +597,61 @@ describe('BI-04 · Vínculo da base mensal à revisão', () => {
       await client.query('rollback to savepoint invalid_payload')
     }
   })
+
+  it('sela a captura revista junto da abertura e devolve o mesmo recibo no replay', async () => {
+    await client.query("select set_config('request.jwt.claim.sub', $1, true)", [owner])
+    const readAttestation = async () => (await client.query(
+      'select public.query_opening_monthly_history_evidence($1) as proof', [company],
+    )).rows[0]?.proof
+    expect(await readAttestation()).toMatchObject({ status: 'opening_unavailable' })
+    await seedSales([{ titles: ['Venda operacional'], date: '2026-10-12' }])
+    const optIn = { ...review(), includeMonthlyHistoryProof: true }
+    const preview = await reviewRaw(true)
+    const version = `${preview.contentHash}.${preview.reviewContextHash}`
+    const args = [company, randomUUID(), version, JSON.stringify(optIn)]
+    const sql = 'select * from public.confirm_migration_opening($1, $2, $3, true, $4)'
+    const { rows: initial } = await client.query(sql, args)
+    const { rows: repeated } = await client.query(sql, args)
+    expect(initial[0]?.replayed).toBe(false)
+    expect(repeated).toEqual([{ ...initial[0], replayed: true }])
+    const { rows: seal } = await client.query(
+      `select opening_id, bound_review_version, source_months_digest, sealed_months_digest, overlap_months
+       from public.opening_monthly_history_evidence where company_id = $1`, [company],
+    )
+    expect(seal).toEqual([expect.objectContaining({
+      opening_id: initial[0]?.response_payload.openingId,
+      bound_review_version: version,
+      source_months_digest: preview.context.monthlyHistoryProof?.sourceMonthsDigest,
+      sealed_months_digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      overlap_months: [expect.objectContaining({
+        competenceKey: '2026-10', evidence: expect.objectContaining({ legacyRecordCount: 0 }),
+      })],
+    })])
+
+    await client.query('savepoint immutable_proof')
+    await expect(client.query('update public.opening_monthly_history_evidence set overlap_months = overlap_months where company_id = $1', [company]))
+      .rejects.toMatchObject({ code: '42501' })
+    await client.query('rollback to savepoint immutable_proof')
+    expect(await readAttestation()).toMatchObject({
+      status: 'unchanged', boundReviewVersion: version, singleSnapshotGuaranteed: true,
+      liveSource: { sourceMonthsDigest: preview.context.monthlyHistoryProof?.sourceMonthsDigest },
+    })
+
+    await seedLegacy([{ label: 'Retroativo após a abertura', month: 10 }])
+    const changed = await readAttestation()
+    expect(changed).toMatchObject({
+      status: 'changed', boundReviewVersion: version, singleSnapshotGuaranteed: true,
+      attestedSource: { sourceMonthsDigest: preview.context.monthlyHistoryProof?.sourceMonthsDigest },
+      liveOverlapMonths: [expect.objectContaining({ evidence: expect.objectContaining({ linkCounts: expect.objectContaining({ notReviewed: 1 }) }) })],
+    })
+    expect(changed.liveSource.sourceMonthsDigest).not.toBe(changed.attestedSource.sourceMonthsDigest)
+
+    await client.query('set local role authenticated')
+    expect((await client.query('select opening_id from public.opening_monthly_history_evidence')).rows).toHaveLength(1)
+    await client.query("select set_config('request.jwt.claim.sub', $1, true)", [otherOwner])
+    expect((await client.query('select opening_id from public.opening_monthly_history_evidence')).rows).toHaveLength(0)
+    await expect(readAttestation()).rejects.toMatchObject({ code: '42501' })
+  })
 })
 
 describe('MIG-03 · autorização e forma do pedido', () => {
@@ -625,6 +680,7 @@ describe('MIG-03 · autorização e forma do pedido', () => {
       'public.confirm_migration_opening',
       'public.get_migration_opening_state',
       'public.query_opening_cash_position',
+      'public.query_opening_monthly_history_evidence',
       'public.review_migration_opening',
     ])
     expect(functions.rows.some((row) => row.anon)).toBe(false)
@@ -645,6 +701,7 @@ describe('MIG-03 · autorização e forma do pedido', () => {
       (row) =>
         row.name === 'public.review_migration_opening' ||
         row.name === 'public.get_migration_opening_state' ||
+        row.name === 'public.query_opening_monthly_history_evidence' ||
         row.name === 'public.query_opening_cash_position',
     )
     expect(review.every((row) => row.volatility === 's')).toBe(true)

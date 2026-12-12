@@ -56,6 +56,13 @@ contexto devolve apenas situação, digest, mês inicial e quantidade de meses. 
 o hash v4 anterior e a extensão. Pedidos antigos preservam o hash original, e revisões com digest
 desatualizado passam pela proteção de concorrência da confirmação, com `P0412`.
 
+A migração `20261212130000` grava as fontes e os vínculos em `opening_monthly_history_evidence`, junto
+com uma abertura v4 com prova disponível. Recalcula a base após gravar os vínculos, confirma o digest
+revisado e recusa mudança antes da selagem, revertendo a abertura. O replay continua retornando o recibo
+anterior. A RPC `query_opening_monthly_history_evidence` da migração `20261212140000` exige owner ativo e
+compara a prova selada e o estado vivo em um snapshot. Ela informa alteração ou indisponibilidade e
+entrega as entradas da prova, sem calcular valores consolidados no Painel.
+
 1. **Evidência selada**, na transação de `confirm_migration_opening` (já sob a trava exclusiva
    `opening_inputs_lock_key`), no padrão de `opening_cash_coverage_evidence`: tabela append-only, selada com
    `assert_opening_child_in_opening_transaction`, RLS + FORCE RLS, `unique (company_id, opening_id, competence_year, competence_month)`.
