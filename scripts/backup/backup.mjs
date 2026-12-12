@@ -1,17 +1,22 @@
 import { backupFiles, sealBackup } from './archive.mjs'
 import { dumpSnapshot } from './postgres.mjs'
-import { BackupError, cli, databaseSettings, fingerprint, required, sameFingerprint, withTemporaryDirectory } from './runtime.mjs'
+import { BackupError, cli, databaseSettings, fingerprint, loopback, required, sameFingerprint, withTemporaryDirectory } from './runtime.mjs'
 import { newKey, storage, STORAGE_VARIABLES } from './storage.mjs'
 
 const DATABASE_WARNING_BYTES = 350_000_000
+const CA_VARIABLE = 'BACKUP_DB_CA_PEM'
+const BACKUP_VARIABLES = ['BACKUP_DB_URL', CA_VARIABLE, 'BACKUP_AGE_RECIPIENT', ...STORAGE_VARIABLES]
 
 await cli(async (signal) => {
   const env = process.env
-  const missing = required(env, ['BACKUP_DB_URL', 'BACKUP_AGE_RECIPIENT', ...STORAGE_VARIABLES])
-  if (missing.length) {
-    console.warn(`::warning::Backup ignorado. Configure ${missing.join(', ')} para habilitar a cópia.`)
+  const missing = required(env, BACKUP_VARIABLES)
+  if (missing.length === BACKUP_VARIABLES.length) {
+    console.warn('::warning::Backup ignorado. Configure as variáveis BACKUP_* para habilitar a cópia.')
     return
   }
+  const host = URL.parse(env.BACKUP_DB_URL ?? '')?.hostname
+  const missingRequired = missing.filter((name) => name !== CA_VARIABLE || (host && !loopback(host)))
+  if (missingRequired.length) throw new BackupError(`Configuração parcial do backup. Preencha ${missingRequired.join(', ')}.`)
   // Accept only a public age recipient (X25519), never identity material or plugin commands.
   if (!/^age1[0-9a-z]{58}$/.test(env.BACKUP_AGE_RECIPIENT)) throw new BackupError('Informe a chave pública age em BACKUP_AGE_RECIPIENT.')
   const s3 = storage(env, signal)

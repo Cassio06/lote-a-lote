@@ -226,7 +226,7 @@ async function main(dir) {
     const recipient = run('age-keygen', ['-y', identity]).stdout.trim()
     const bucket = `backup-sintetico-${ID}`
     const env = { ...process.env, TEMP: temp, TMP: temp, TMPDIR: temp,
-      BACKUP_DB_URL: source.DB_URL, BACKUP_AGE_RECIPIENT: recipient, BACKUP_S3_ENDPOINT: s3Url,
+      BACKUP_DB_URL: source.DB_URL, BACKUP_DB_CA_PEM: '', BACKUP_AGE_RECIPIENT: recipient, BACKUP_S3_ENDPOINT: s3Url,
       BACKUP_S3_BUCKET: bucket, BACKUP_S3_KEY_ID: 'local-fixture', BACKUP_S3_SECRET_KEY: 'local-fixture',
       RESTORE_DB_URL: target.DB_URL, RESTORE_AGE_IDENTITY_FILE: identity }
     const aws = (...args) => {
@@ -249,12 +249,18 @@ async function main(dir) {
     const backup = (change = {}, status = 0) => invoke(join(HERE, 'backup.mjs'), [], { ...env, ...change }, status)
     const restore = (key, change = {}, status = 0) => invoke(join(HERE, 'restore.mjs'), [key], { ...env, ...change }, status)
     const brokenEndpoint = `http://127.0.0.1:${ports[17]}`
-    assert.match(await backup({ BACKUP_AGE_RECIPIENT: '', BACKUP_S3_ENDPOINT: brokenEndpoint }), /Backup ignorado/)
+    const unconfigured = Object.fromEntries(Object.keys(env).filter((name) => name.startsWith('BACKUP_')).map((name) => [name, ' \t']))
+    assert.match(await backup(unconfigured), /::warning::Backup ignorado/)
+    assert.deepEqual(requests, [])
+    assert.equal((await backup({ BACKUP_AGE_RECIPIENT: '', BACKUP_S3_BUCKET: '', BACKUP_S3_ENDPOINT: brokenEndpoint }, 1)).trim(),
+      'Configuração parcial do backup. Preencha BACKUP_AGE_RECIPIENT, BACKUP_S3_BUCKET.')
+    assert.equal((await backup({ BACKUP_DB_URL: 'postgresql://synthetic:synthetic@backup.invalid/db', BACKUP_S3_ENDPOINT: brokenEndpoint }, 1)).trim(),
+      'Configuração parcial do backup. Preencha BACKUP_DB_CA_PEM.')
     assert.deepEqual(requests, [])
     assert.match(await backup({ BACKUP_S3_ENDPOINT: brokenEndpoint }, 1), /Falha ao executar aws/)
     assert.ok(requests.length > 0 && requests.every((verb) => verb === 'PUT'))
     assert.ok(keys().includes(old))
-    console.log('OK segredos ausentes e falha no PUT sem retenção')
+    console.log('OK configuração ausente e parcial sem requisições S3, CA remota exigida e falha no PUT sem retenção')
 
     assert.match(await backup(), /enviada e verificada por download/)
     const listed = keys()

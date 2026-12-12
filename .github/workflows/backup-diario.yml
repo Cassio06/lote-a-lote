@@ -31,12 +31,23 @@ jobs:
           BACKUP_S3_KEY_ID: ${{ secrets.BACKUP_S3_KEY_ID }}
           BACKUP_S3_SECRET_KEY: ${{ secrets.BACKUP_S3_SECRET_KEY }}
         run: |
+          missing=()
+          configured=false
           for name in BACKUP_DB_URL BACKUP_DB_CA_PEM BACKUP_AGE_RECIPIENT BACKUP_S3_ENDPOINT BACKUP_S3_BUCKET BACKUP_S3_KEY_ID BACKUP_S3_SECRET_KEY; do
             if [[ -z "${!name//[[:space:]]/}" ]]; then
-              echo "::warning::Backup ignorado. Configure todos os segredos BACKUP_* do repositório."
-              exit 0
+              missing+=("$name")
+            else
+              configured=true
             fi
           done
+          if [[ "$configured" == false ]]; then
+            echo "::warning::Backup ignorado. Configure todos os segredos BACKUP_* do repositório."
+            exit 0
+          fi
+          if (( ${#missing[@]} > 0 )); then
+            printf '::error::Configuração parcial do backup. Preencha %s.\n' "${missing[*]}"
+            exit 1
+          fi
           echo 'ready=true' >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v4
