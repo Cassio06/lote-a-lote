@@ -495,10 +495,10 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
     expect(narrowed.reconciled.months.filter((candidate) => candidate.includedInTotals)).toEqual([])
   }, 90_000)
 
-  it('caixa na posição: subtotal do corte mais o que veio do dia seguinte em diante, sem filtro do painel', async () => {
+  it('caixa na posição: saldo do corte mais o que veio do dia seguinte em diante, sem filtro do painel (v4 provado)', async () => {
     // 250_000 − 3_000 (dia seguinte) − 120_000 + 150_000 + 10_000; os 11_000 do dia do corte não entram.
-    // Parcial de propósito: o subtotal é demonstrável, a cobertura até o corte não.
-    const expected = subtotal(287_000n)
+    // Abertura v4 com evidência selada e snapshot MVCC único: saldo sai `available`.
+    const expected = { status: 'available', value: 287_000n, isConfirmedZero: false } as const
 
     const data = await dashboard()
     expect(data.finance.cashPosition.reconciledCashBalance).toEqual(expected)
@@ -549,12 +549,12 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
     const cash = async () => (await dashboard()).finance.cashPosition.reconciledCashBalance
     expect((await lateEntries(clientA, companyA)).data).toEqual([])
 
-    // Gravado agora, com data posterior ao corte: soma pelo FIN-01 e não conta como tardio.
+    // Gravado agora, com data posterior ao corte: soma no snapshot único e segue `available`.
     await payExpense(clientA, companyA, `${straddling}-20`, 500)
     expect((await lateEntries(clientA, companyA)).data).toEqual([])
-    expect(await cash()).toEqual(subtotal(286_500n))
+    expect(await cash()).toEqual({ status: 'available', value: 286_500n, isConfirmedZero: false })
 
-    // Gravado agora, com data até o corte: não é somado e o motivo muda.
+    // Gravado agora, com data até o corte: não é somado, degrada para `partial` e o motivo muda.
     await payExpense(clientA, companyA, `${straddling}-10`, 900)
     expect((await lateEntries(clientA, companyA)).data).toEqual([{ company_id: companyA, amount_cents: 900 }])
     expect(await cash()).toEqual(subtotal(286_500n, 'cash_entry_recorded_after_opening'))
@@ -566,10 +566,14 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
     expect(anonymous.error?.code).toBe('42501')
   }, 90_000)
 
-  it('no dia do corte o saldo gravado segue parcial, antes e depois de um lançamento posterior', async () => {
+  it('no dia do corte o saldo zero confirmado v4 sai available (isConfirmedZero=true) e degrada após lançamento posterior', async () => {
     const cutoffDay = await dashboard({}, clientC, companyC)
     expect(cutoffDay.finance.cashWindowFlow.outflowsCents).toBe(7_000n)
-    expect(cutoffDay.finance.cashPosition.reconciledCashBalance).toEqual(subtotal(0n))
+    expect(cutoffDay.finance.cashPosition.reconciledCashBalance).toEqual({
+      status: 'available',
+      value: 0n,
+      isConfirmedZero: true,
+    })
 
     await payExpense(clientC, companyC, today, 2_000)
     const late = await dashboard({}, clientC, companyC)
@@ -636,11 +640,13 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
       [companyId],
     )
     expect(order.rows).toEqual([{ recorded_before: true }])
-    // A procura não vê: por isso o saldo não pode sair como disponível.
+    // A procura por `recorded_at` não vê, mas a prova v4 por contagem append-only DETECTA e degrada!
     expect((await lateEntries(client, companyId)).data).toEqual([])
     const data = await dashboard({}, client, companyId)
     expect(data.finance.cashWindowFlow.outflowsCents).toBe(4_000n)
-    expect(data.finance.cashPosition.reconciledCashBalance).toEqual(subtotal(0n))
+    expect(data.finance.cashPosition.reconciledCashBalance).toEqual(
+      subtotal(0n, 'cash_entry_recorded_after_opening'),
+    )
   }, 120_000)
 
   it('não grava nada em nenhuma fonte, filtro ou data', async () => {

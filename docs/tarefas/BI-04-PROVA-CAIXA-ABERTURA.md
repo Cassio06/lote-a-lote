@@ -1,8 +1,8 @@
 # BI-04 · Prova Técnica de Cobertura do Caixa de Abertura
 
 - **Branch isolada:** `feat/bi-04-prova-caixa` (base `021429c4a0e8f16d87194e9349459b1196ccaac3`, `origin/feat/bi-04-integracao`).
-- **Referências:** `docs/tarefas/BI-04-CONTRATO.md` (§2-A), `supabase/migrations/20261211001100_fin01_payables_expenses_and_cash.sql`, `20261211002200_mig03_opening_review.sql`, `20261211002400_mig03_opening_persistence_schema.sql` e `20261211002500_mig03_opening_confirmation.sql`.
-- **Escopo deste checkpoint:** contrato executável, comparação de opções e provas sintéticas (unitárias e no PostgreSQL/Supabase efêmero real). **Ainda NÃO habilitado no App, no leitor runtime da BI-04 nem em migrations de produção.** Nenhuma migration já publicada, D-23, histórico pré-corte, saldo a receber/pagar, App ou CI principal foi alterado. Somente dados sintéticos.
+- **Referências:** `docs/tarefas/BI-04-CONTRATO.md` (§2-A), `supabase/migrations/20261211001100_fin01_payables_expenses_and_cash.sql`, `20261211002200_mig03_opening_review.sql`, `20261211002400_mig03_opening_persistence_schema.sql`, `20261211002500_mig03_opening_confirmation.sql` e `20261212070000_bi04_opening_cash_coverage_proof.sql`.
+- **Escopo implementado:** banco (migration aditiva `20261212070000`), serviços/contratos TS+SQL em paridade sob `mig-03-contract.v4` (D-CAIXA-01 e D-CAIXA-02), leitor BI-04 em snapshot MVCC único e suíte completa de provas unitárias e de integração no Supabase efêmero dedicado. **Nenhuma edição em componentes React/`src/App.tsx`, D-23, histórico pré-corte, saldos a receber/pagar, migrations já publicadas ou CI principal.** Somente dados sintéticos.
 
 ---
 
@@ -37,45 +37,36 @@
 
 ---
 
-## 3. Contrato executável entregue (checkpoint aditivo)
+## 3. Implementação entregue (Opção D · D-CAIXA-01 e D-CAIXA-02)
 
-Sem habilitar ainda em App, `supabaseBi04DashboardService.ts`, `bi04Domain.ts` ou `supabase/migrations/`:
-
-1. **`src/analytics/bi04OpeningCashProof.ts`** — Contrato executável puro (`bi04-opening-cash-proof.v1`):
-   - `OpeningCashCutoffEvidence`: evidência selada por abertura (`companyId`, `openingId`, `referenceDate`, `cutoffSemantics: 'end_of_day_inclusive'`, `serverTimezone`, `boundReviewVersion`, `cutoffEntryCount`, `cutoffInflowsCents`, `cutoffOutflowsCents`).
-   - `verifyReviewToConfirmCashCutoffBinding(attestedAtReview, liveAtConfirm)`: prova de paridade entre revisão atestada e confirmação; qualquer desvio de contagem, somas, empresa, data ou fuso recusa com `concurrent_conflict` / `scope_mismatch`.
-   - `evaluateOpeningCashPositionProof(snapshot)`: avaliador fail-closed sobre `OpeningCashSingleSnapshotRead` exigindo `singleSnapshotGuaranteed === true`, evidência presente e aderente à abertura/revisão, mesmo fuso, janela pós-corte exata e `liveCutoffLedger === attestedEvidence` para liberar `available` (ou `isConfirmedZero: true` quando `0n`).
-2. **`src/analytics/bi04OpeningCashProof.test.ts`** — Matriz unitária determinística (8 cenários) que reprova explicitamente as Alternativas A, C e leitura partida, e prova a Alternativa D em todos os casos de borda (incluindo entradas/saídas retroativas `+X`/`-X` que se anulam em `net = 0`).
-3. **`tests/integration/supabase-bi04-opening-cash-proof.test.ts`** — Prova sintética no **PostgreSQL/Supabase efêmero real** (6 cenários multi-conexão) exercitando `public.cash_entries`, `public.record_financial_settlement`, `public.review_migration_opening`, `public.confirm_migration_opening` e a consulta SQL de snapshot MVCC único (`SINGLE_SNAPSHOT_OPENING_CASH_SQL`).
-
----
-
-## 4. Esboço da futura migration aditiva (aguardando aceite — NÃO aplicada aqui)
-
-Quando autorizada a habilitação em banco/leitor:
-
-1. **Nova tabela append-only e selada `public.opening_cash_coverage_evidence`:**
-   - Colunas: `company_id`, `opening_id` (FK composta para `public.company_openings (company_id, id)` + `UNIQUE (company_id)`), `reference_date`, `cutoff_semantics` (`end_of_day_inclusive`), `server_timezone`, `bound_review_version`, `cutoff_entry_count bigint >= 0`, `cutoff_inflows_cents bigint >= 0`, `cutoff_outflows_cents bigint >= 0`.
-   - Gatilhos já existentes reutilizados: `trg_..._append_only` (`internal.prevent_append_only_mutation()`) e `trg_..._sealed` (`internal.assert_opening_child_in_opening_transaction()`), garantindo que só pode ser gravada na mesma transação da confirmação e que aberturas anteriores sem linha nessa tabela sigam `partial`.
-   - RLS `select` apenas para membros ativos da empresa; nenhuma permissão de escrita direta ao papel `authenticated`.
-2. **Nova RPC somente leitura `STABLE` (`public.query_opening_cash_position(p_company_id uuid, p_position_date date default null)`):**
-   - Valida membro ativo da empresa (`42501`), executa em uma única instrução `SELECT ... FILTER` sobre `companies`, `company_openings`, `opening_balances (nature = 'cash')`, `opening_cash_coverage_evidence` e `cash_entries`, garantindo o mesmo snapshot MVCC entre verificação do corte e soma pós-corte.
-   - Usa o índice existente `idx_cash_entries_company_date_origin (company_id, effective_date desc, ...)`, com varredura única por empresa.
-3. **Sem alteração em `public.cash_entries`, `FIN-01`, `NEG-*`, `D-23`, histórico pré-corte ou saldos a receber/pagar.**
+1. **Migration aditiva `supabase/migrations/20261212070000_bi04_opening_cash_coverage_proof.sql`:**
+   - Tabela `public.opening_cash_coverage_evidence` (append-only via `prevent_append_only_mutation`, selada na transação de abertura via `assert_opening_child_in_opening_transaction`, RLS `owner` ativo somente `SELECT`, zero permissão de escrita direta).
+   - `public.company_openings` aceita `mig-03-contract.v3` (aberturas anteriores preservadas sem backfill) e `mig-03-contract.v4` (novas aberturas com evidência selada).
+   - `internal.build_opening_server_context`, `internal.compute_opening_review_context_hash`, `public.review_migration_opening` e `public.confirm_migration_opening` evoluídos em paridade TS+SQL para `mig-03-contract.v4`, vinculando `cashCutoffContext` ao `reviewContextHash` (`P0412` em stale review mesmo sem drift líquido), sem nenhuma trava em `public.cash_entries` e mantendo replay idempotente exato de chaves `v3`.
+   - `public.get_migration_opening_state` devolve `cashCutoffEvidence` (`null` em aberturas `v3`) e preserva recibos `v3` e `v4` reconciliáveis após F5 e `session_expired`.
+   - Nova RPC somente leitura `STABLE` `public.query_opening_cash_position(p_company_id uuid, p_position_date date default null)` com guarda `internal.assert_opening_owner` e consulta única `SELECT ... FILTER` no mesmo snapshot MVCC.
+2. **Assinatura estável para o frontend (sem editar componentes/App):**
+   - `OPENING_CONTRACT_VERSION = 'mig-03-contract.v4'` e `OPENING_LEGACY_CONTRACT_VERSION = 'mig-03-contract.v3'` (`OpeningPersistedContractVersion`).
+   - `ReviewOpeningResult` / `OpeningReviewEvaluation` expõem `cashCutoffContext: { referenceDate, cutoffSemantics: 'end_of_day_inclusive', entryCount, inflowsCents, outflowsCents } | null` para exibição na etapa de revisão antes da confirmação.
+   - `PersistedOpeningState` e `ConfirmOpeningResult` expõem `cashCutoffEvidence?: PersistedOpeningCashCutoffEvidence | null` (`null` em aberturas `v3`).
+3. **Leitor e avaliador BI-04 (`src/analytics/bi04OpeningCashProof.ts`, `bi04Domain.ts`, `supabaseBi04DashboardService.ts`):**
+   - **D-CAIXA-02:** `isConfirmedZero: true` **apenas** quando `openingCashAmountState === 'confirmed_zero' && openingCashBalanceCents === 0n && postCutoffNetCents === 0n` com cobertura provada; saldo não zero + movimento compensatório pós-corte que zera o total devolve `{ status: 'available', value: 0n, isConfirmedZero: false }`.
+   - Para aberturas `v4` com `cashCutoffEvidence`, `createSupabaseBi04DashboardService` consulta apenas `query_opening_cash_position` (eliminando chamadas redundantes de `FIN-01 pós-corte` e procura `recorded_at`). Para aberturas `v3` sem evidência, preserva integralmente o envelope legado (`partial`), nunca promovendo `v3` para `available`.
+   - Mantém intactos `d23ApprovalPending: true`, bloqueio do consolidado pré-corte e guardas de recebíveis/a pagar iniciais e estoque a custo.
 
 ---
 
-## 5. Lacunas de contrato que exigem decisão antes da habilitação em produção
+## 4. Verificações executadas (dados 100% sintéticos)
 
-Nenhuma data real ou valor real é inferido (`MIG03-CUTOFF-REAL` permanece aberta). Duas decisões pequenas de contrato ficam registradas para aceite:
+- **Unitários (`npm test` / Vitest):** `bi04OpeningCashProof.test.ts` (incluindo distinção D-CAIXA-02 entre zero confirmado da abertura e zero numérico compensatório), `supabaseBi04DashboardService.test.ts` (snapshot único sem chamadas redundantes, downgrade/ausência de evidência, `v3` preservado como `partial`, outra empresa e `session_expired`), `supabaseMigrationOpeningReviewService.test.ts` (`cashCutoffContext`, drift líquido zero e reconciliação `v3` pós-F5/relogin) e toda a suíte `src/analytics/` + `src/migration/`.
+- **Integração real (Supabase efêmero dedicado):** `supabase-bi04-opening-cash-proof.test.ts` (7 cenários: append-only/selagem/RLS/auth `owner`, stale review sem drift líquido, commit tardio concorrente sem trava em caixa, snapshot MVCC único vs *torn read*, D-CAIXA-02 + guardas D-23, upgrade `v3 -> v4` sem backfill com replay/reconciliação `v3`, retroativos/fuso/isolamento A/B), além de regressão em `supabase-bi04-dashboard.test.ts`, `supabase-mig03-opening-review.test.ts`, `supabase-mig03-opening-confirm-rules.test.ts`, `supabase-mig03-opening-confirm.test.ts`, `supabase-mig03-opening-confirm-concurrency.test.ts` e `supabase-mig03-opening-persistence-schema.test.ts`.
 
-### D-CAIXA-01 · Como vincular a evidência de caixa à revisão sem quebrar a paridade `mig-03-contract.v3`
+---
 
-- **Lacuna:** `internal.compute_opening_review_context_hash` (SQL `002200`) e `computeOpeningReviewContextHash` (TS `src/migration/openingDomain.ts`) mantêm paridade bit-a-bit de `reviewContextHash` na versão `mig-03-contract.v3`, e testes publicados (`supabase-mig03-opening-review.test.ts` / `supabase-mig03-opening-confirm-rules.test.ts`) auditam essa paridade e a lista de funções `public.*` da abertura.
-- **Menor decisão recomendada:** em um incremento coordenado de habilitação, incluir `cashCutoffContext: { cutoffEntryCount, cutoffInflowsCents, cutoffOutflowsCents }` no `context` de `review_migration_opening` e no cálculo canônico de `reviewContextHash` (em paridade TS + SQL, versionando o critério de detecção ou contrato `mig-03-contract.v4` / `mig-03-detection.v2`), persistindo `opening_cash_coverage_evidence` em `confirm_migration_opening`. Assim, a mesma trava de versão de revisão (`P0412`) protege automaticamente estoque, histórico **e** razão de caixa até o corte.
-- **Alternativa:** manter `reviewContextHash` `v3` inalterado e passar um parâmetro aditivo opcional `p_expected_cash_cutoff_evidence jsonb default null` numa revisão do comando de confirmação; quando omitido, a abertura confirma sem evidência e o caixa segue `partial`. (Menor impacto em `v3`, porém exige um segundo token fora de `reviewVersion`.)
+## 5. Decisões registradas neste ensaio
 
-### D-CAIXA-02 · Representação de zero confirmado quando a cobertura é provada
+Nenhuma data real ou valor real foi inferido (`MIG03-CUTOFF-REAL` permanece aberta para Cássio).
 
-- **Menor decisão recomendada:** quando `openingCashBalanceCents = 0n` (`confirmed_zero`), `postCutoffNetCents = 0n` e a cobertura é provada, devolver `{ status: 'available', value: 0n, isConfirmedZero: true }` no domínio da BI-04 (já aderente ao tipo `Bi04PositionMetric<AggregateMoneyCents>` em `src/analytics/bi04Types.ts` e projetado como `confirmed_zero` na exportação CSV/JSON).
-- **Alternativa:** manter `reconciledCashBalance` com rótulo/estado próprio de saldo de abertura zerado distinto de `available` padrão — desnecessário enquanto `isConfirmedZero: true` já distingue zero confirmado de lacuna.
+- **D-CAIXA-01 (adotada):** `cashCutoffContext` integrado ao `reviewContextHash` em paridade TS+SQL sob `mig-03-contract.v4`, preservando leitura, reconciliação e replay idempotente de aberturas/recibos `mig-03-contract.v3` sem backfill nem promoção indevida.
+- **D-CAIXA-02 (adotada):** `isConfirmedZero: true` restrito a abertura explicitamente `confirmed_zero` com líquido pós-corte zero e cobertura provada; saldo não zero zerado por movimento compensatório sai `available` com `value: 0n` e `isConfirmedZero: false`.
+- **Pendente para próxima etapa separada:** UI de exibição do `cashCutoffContext` na revisão da abertura (frontend separado) e aprovação para integração/CI principal.

@@ -447,6 +447,7 @@ describe('MIG-03 · autorização e forma do pedido', () => {
     expect(functions.rows.filter((row) => row.authenticated).map((row) => row.name)).toEqual([
       'public.confirm_migration_opening',
       'public.get_migration_opening_state',
+      'public.query_opening_cash_position',
       'public.review_migration_opening',
     ])
     expect(functions.rows.some((row) => row.anon)).toBe(false)
@@ -463,7 +464,12 @@ describe('MIG-03 · autorização e forma do pedido', () => {
     ])
     expect(volatile.filter((row) => row.authenticated).map((row) => row.name)).toEqual(['public.confirm_migration_opening'])
     expect(volatile.some((row) => row.anon)).toBe(false)
-    const review = functions.rows.filter((row) => row.name === 'public.review_migration_opening' || row.name === 'public.get_migration_opening_state')
+    const review = functions.rows.filter(
+      (row) =>
+        row.name === 'public.review_migration_opening' ||
+        row.name === 'public.get_migration_opening_state' ||
+        row.name === 'public.query_opening_cash_position',
+    )
     expect(review.every((row) => row.volatility === 's')).toBe(true)
   })
 
@@ -495,7 +501,7 @@ describe('MIG-03 · autorização e forma do pedido', () => {
     expect(await serviceAs(owner).getOpeningState(company)).toEqual({
       ok: true,
       data: {
-        contractVersion: 'mig-03-contract.v3',
+        contractVersion: 'mig-03-contract.v4',
         opening: null,
         effectSummary: null,
         pendingItems: [],
