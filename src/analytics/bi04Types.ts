@@ -24,6 +24,7 @@ import type {
 import type { ReservationTotalsSummary } from '../reservations/types'
 import type { SaleTotalsSummary } from '../sales/types'
 import type { Bi04MonthlyHistoryEvidenceRead, Bi04MonthlyHistoryIntegrity } from './bi04MonthlyHistoryEvidence'
+import type { Bi04MonthlySalesValues, Bi04MonthlySalesValuesInput } from './bi04MonthlySalesValues'
 import type { OpeningCashSingleSnapshotRead } from './bi04OpeningCashProof'
 import type {
   Bi02CoverageSummary,
@@ -369,6 +370,11 @@ export interface Bi04DashboardInputs {
    * cartão conciliado: não libera mês, não promove `snapshotFreshness` e não entra em `byMonth`.
    */
   readonly monthlyHistoryEvidence?: Bi04SourceInput<Bi04MonthlyHistoryEvidenceRead>
+  /**
+   * Apuração mensal de vendas dos meses pré-corte sem ambiguidade (`public.query_opening_monthly_sales_values`),
+   * com o recorte pedido. Só alimenta o cartão de apuração: não soma, não libera mês e não entra em `byMonth`.
+   */
+  readonly monthlySalesValues?: Bi04MonthlySalesValuesInput
   readonly historicalEquitySnapshots?: Bi04SourceInput<readonly Bi04HistoricalEquitySnapshot[]>
 }
 
@@ -787,6 +793,11 @@ export interface Bi04ReconciledSection {
    * operacional e legada, ou filtros que a visão conciliada não suporta). Só diagnóstico.
    */
   readonly monthlyHistoryIntegrity?: Bi04MonthlyHistoryIntegrity
+  /**
+   * Apuração de vendas mês a mês, só pré-corte e só sem ambiguidade. Ausente quando a leitura não foi
+   * pedida. Nunca soma meses, não libera mês e fica fora de todo total do consolidado.
+   */
+  readonly monthlySalesValues?: Bi04MonthlySalesValues
   readonly drillDown: Bi04DrillDownLink
 }
 

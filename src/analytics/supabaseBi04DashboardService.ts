@@ -27,6 +27,14 @@ import {
   type Bi04MonthlyHistoryEvidenceRead,
 } from './bi04MonthlyHistoryEvidence'
 import {
+  BI04_MONTHLY_SALES_VALUES_RPC,
+  parseOpeningMonthlySalesValues,
+  resolveBi04MonthlySalesValuesRequest,
+  type Bi04MonthlySalesValuesInput,
+  type Bi04MonthlySalesValuesRead,
+  type Bi04MonthlySalesValuesRequest,
+} from './bi04MonthlySalesValues'
+import {
   BI04_OPENING_CASH_PROOF_CONTRACT_VERSION,
   type OpeningCashCutoffEvidence,
   type OpeningCashCutoffLedgerAggregate,
@@ -374,6 +382,27 @@ export function createSupabaseBi04DashboardService(
   }
 
   /**
+   * Apuração mensal de vendas pré-corte (`public.query_opening_monthly_sales_values`). Resposta
+   * malformada é falha de leitura: o cartão degrada, nunca vira valor.
+   */
+  async function readMonthlySalesValues(
+    companyId: string,
+    request: Bi04MonthlySalesValuesRequest,
+  ): Promise<SourceResult<Bi04MonthlySalesValuesRead>> {
+    const { data, error } = await client.rpc(BI04_MONTHLY_SALES_VALUES_RPC, {
+      p_company_id: companyId,
+      p_from_month: request.fromMonth,
+      p_to_month: request.toMonth,
+    })
+    if (error) return mapSupabaseAnalyticsError(error)
+    const parsed = parseOpeningMonthlySalesValues(data)
+    if (!parsed) {
+      return { ok: false, code: 'unknown', message: 'Resposta da apuração mensal de vendas inválida.' }
+    }
+    return { ok: true, data: parsed }
+  }
+
+  /**
    * No máximo um lançamento com data efetiva até o corte gravado depois da confirmação, sem filtro
    * de origem ou aquisição. A RLS de `cash_entries` limita a leitura a membros ativos da empresa.
    */
@@ -533,6 +562,22 @@ export function createSupabaseBi04DashboardService(
           ? read(() => readMonthlyHistoryEvidence(companyId))
           : Promise.resolve(undefined)
 
+      // Mesmo escopo da prova mensal. O recorte pedido só tem meses inteiros anteriores ao corte; a
+      // associação à empresa, abertura, data e versão é conferida no domínio.
+      const salesValuesRequest =
+        reconciledScope && openingState.status === 'loaded' && openingState.data.persisted
+          ? resolveBi04MonthlySalesValuesRequest(
+              temporal.competencePeriod,
+              openingState.data.persisted.referenceDate,
+            )
+          : null
+      const monthlySalesValuesRequest: Promise<Bi04MonthlySalesValuesInput | undefined> = salesValuesRequest
+        ? read(() => readMonthlySalesValues(companyId, salesValuesRequest)).then((evidence) => ({
+            ...salesValuesRequest,
+            evidence,
+          }))
+        : Promise.resolve(undefined)
+
       const bi02Request =
         source === 'operational' || (source === 'legacy' && !unsupportedLegacy)
           ? readRankings()
@@ -659,6 +704,7 @@ export function createSupabaseBi04DashboardService(
         lateEntryInput,
         openingCashProofInput,
         monthlyHistoryInput,
+        monthlySalesValuesInput,
       ] = await Promise.all([
         bi01Request,
         legacyProofRequest,
@@ -673,6 +719,7 @@ export function createSupabaseBi04DashboardService(
         lateEntryRequest,
         openingCashProofRequest,
         monthlyHistoryRequest,
+        monthlySalesValuesRequest,
       ])
 
       if (signal?.aborted) return CANCELLED
@@ -757,6 +804,7 @@ export function createSupabaseBi04DashboardService(
             lateCashEntry: lateEntryInput,
             ...(openingCashProofInput ? { openingCashPositionProof: openingCashProofInput } : {}),
             ...(monthlyHistoryInput ? { monthlyHistoryEvidence: monthlyHistoryInput } : {}),
+            ...(monthlySalesValuesInput ? { monthlySalesValues: monthlySalesValuesInput } : {}),
             reconciledEvidence,
           }),
         }
