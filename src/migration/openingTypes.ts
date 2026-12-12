@@ -46,6 +46,35 @@ export interface OpeningCashCutoffContext {
   readonly outflowsCents: AggregateMoneyCents
 }
 
+/** Limite do recorte mensal devolvido pelo servidor (janela de competências até o corte). */
+export const OPENING_MONTHLY_HISTORY_PROOF_MAX_MONTHS = 120
+
+/**
+ * Base mensal do histórico até o corte, calculada no servidor quando o pedido opta por ela
+ * (`includeMonthlyHistoryProof: true`). Protocolo aditivo em `mig-03-contract.v4`: sem a opção a
+ * chave não existe no pedido nem na resposta, e o `reviewContextHash` é exatamente o anterior.
+ * Nunca carrega valor financeiro: só um digest, a competência inicial e a contagem de meses.
+ *
+ * - `available`: há base mensal; `sourceMonthsDigest` (SHA-256 hex) entra no `reviewContextHash`.
+ * - `empty`: não há histórico mensal até o corte.
+ * - `unavailable`: o servidor não pôde ler a base (não é "vazio"; nada se conclui).
+ */
+export type OpeningMonthlyHistoryProof =
+  | {
+      readonly status: 'available'
+      readonly sourceMonthsDigest: string
+      readonly windowFromMonth: string
+      readonly monthCount: number
+    }
+  | { readonly status: 'empty' }
+  | { readonly status: 'unavailable' }
+
+/** Opções do transporte Supabase da abertura. Tudo opt-in: o padrão é o protocolo anterior. */
+export interface OpeningSupabaseServiceOptions {
+  /** Pede ao servidor a base mensal até o corte na revisão e na confirmação. Padrão: `false`. */
+  readonly includeMonthlyHistoryProof?: boolean
+}
+
 /**
  * Evidência selada na confirmação da abertura (`public.opening_cash_coverage_evidence`).
  * Sempre ausente (`null`) em aberturas `mig-03-contract.v3` confirmadas antes da v4.
@@ -746,6 +775,11 @@ export interface OpeningServerValidationContext {
   readonly historyContext?: OpeningHistoryContext
   /** Evidência do razão de caixa até `referenceDate` capturada no servidor na revisão (D-CAIXA-01). */
   readonly cashCutoffContext?: OpeningCashCutoffContext | null
+  /**
+   * Base mensal até o corte, só quando o pedido optou por ela. Ausente (chave inexistente) mantém o
+   * `reviewContextHash` byte a byte igual ao anterior; presente, entra no hash por extensão.
+   */
+  readonly monthlyHistoryProof?: OpeningMonthlyHistoryProof
   /** Cobertura declarada pelo servidor para cada consulta. Ausente = `not_reviewed`. */
   readonly lookupCoverage?: OpeningLookupCoverageDeclaration
   /** Abertura já confirmada da empresa, quando existir. */
@@ -1072,6 +1106,8 @@ export interface ReviewOpeningResult extends OpeningReviewEvaluation {
   readonly reviewContextHash: string
   /** `${contentHash}.${reviewContextHash}`, mesmo formato da MIG-02. */
   readonly reviewVersion: string
+  /** Base mensal até o corte, só presente quando o servidor a devolveu (opt-in do transporte). */
+  readonly monthlyHistoryProof?: OpeningMonthlyHistoryProof
 }
 
 /** Destino persistido de cada unidade selecionada. Sem item físico quando mantida em revisão ou ignorada. */

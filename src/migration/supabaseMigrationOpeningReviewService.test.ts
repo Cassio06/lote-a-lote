@@ -4,7 +4,13 @@ import { parseMoneyCents } from '../domain/contracts'
 import {
   OPENING_CONTRACT_VERSION,
   OPENING_LEGACY_CONTRACT_VERSION,
+  assertValidOpeningMonthlyHistoryProof,
   buildReviewOpeningResult,
+  canonicalJsonStringify,
+  computeBaseOpeningReviewContextHash,
+  computeOpeningReviewContextHash,
+  findForbiddenOpeningPayloadKeys,
+  type OpeningMonthlyHistoryProof,
   createSupabaseMigrationOpeningReviewService,
   createSupabaseMigrationOpeningService,
   type OpeningServerValidationContext,
@@ -528,5 +534,259 @@ describe('MIG-03 · serviço Supabase de confirmação e estado persistido', () 
       inflowsCents: 0n,
       outflowsCents: aboveInt64,
     })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// BI-04 · base mensal na revisão (protocolo aditivo em mig-03-contract.v4)
+// ---------------------------------------------------------------------------
+
+/** Hashes do fixture acima calculados ANTES da extensão: a ausência da chave tem de reproduzi-los. */
+const GOLDEN_CONTENT_HASH = '52854fd6ac135331976b2c79d57eba9a6f3a0463cbdfca77d5abf6eeb4035429'
+const GOLDEN_CONTEXT_HASH = 'f076f1c1304c269f506f698d0ffbb096213f15f8f075019cef6ec36e46f80126'
+
+const AVAILABLE: OpeningMonthlyHistoryProof = {
+  status: 'available',
+  sourceMonthsDigest: 'c'.repeat(64),
+  windowFromMonth: '2025-01',
+  monthCount: 11,
+}
+const EMPTY: OpeningMonthlyHistoryProof = { status: 'empty' }
+const UNAVAILABLE: OpeningMonthlyHistoryProof = { status: 'unavailable' }
+
+async function sha256Hex(text: string): Promise<string> {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+const withProof = (proof: OpeningMonthlyHistoryProof): OpeningServerValidationContext => ({
+  ...context,
+  monthlyHistoryProof: proof,
+})
+
+/** Resposta do servidor com a extensão, como o PostgREST a devolveria. */
+async function serverResponseWith(proof: unknown, hashOverride?: string) {
+  const base = await serverResponse()
+  const result = await buildReviewOpeningResult(input, withProof(proof as OpeningMonthlyHistoryProof))
+  return {
+    ...base,
+    reviewContextHash: hashOverride ?? result.reviewContextHash,
+    context: { ...base.context, monthlyHistoryProof: proof },
+  }
+}
+
+describe('MIG-03 · base mensal na revisão: hash por extensão', () => {
+  it('sem a chave devolve exatamente o hash anterior (golden) e não cria campo no resultado', async () => {
+    expect(await computeOpeningReviewContextHash(input, context)).toBe(GOLDEN_CONTEXT_HASH)
+    expect(await computeBaseOpeningReviewContextHash(input, context)).toBe(GOLDEN_CONTEXT_HASH)
+    const review = await buildReviewOpeningResult(input, context)
+    expect(review.contentHash).toBe(GOLDEN_CONTENT_HASH)
+    expect(review.reviewContextHash).toBe(GOLDEN_CONTEXT_HASH)
+    expect('monthlyHistoryProof' in review).toBe(false)
+  })
+
+  it.each([
+    ['available', AVAILABLE],
+    ['empty', EMPTY],
+    ['unavailable', UNAVAILABLE],
+  ] as const)('com %s: SHA-256 de canonicalJsonStringify({ baseReviewContextHash, monthlyHistoryProof })', async (_name, proof) => {
+    const expected = await sha256Hex(
+      canonicalJsonStringify({ baseReviewContextHash: GOLDEN_CONTEXT_HASH, monthlyHistoryProof: proof }),
+    )
+    const review = await buildReviewOpeningResult(input, withProof(proof))
+    expect(review.reviewContextHash).toBe(expected)
+    expect(review.reviewContextHash).not.toBe(GOLDEN_CONTEXT_HASH)
+    expect(review.contentHash).toBe(GOLDEN_CONTENT_HASH)
+    expect(review.reviewVersion).toBe(`${GOLDEN_CONTENT_HASH}.${expected}`)
+    expect(review.monthlyHistoryProof).toEqual(proof)
+  })
+
+  it('os três estados e cada campo de `available` mudam o hash', async () => {
+    const hashes = await Promise.all(
+      [
+        AVAILABLE,
+        EMPTY,
+        UNAVAILABLE,
+        { ...AVAILABLE, sourceMonthsDigest: 'd'.repeat(64) },
+        { ...AVAILABLE, windowFromMonth: '2025-02' },
+        { ...AVAILABLE, monthCount: 12 },
+      ].map(async (proof) => (await buildReviewOpeningResult(input, withProof(proof))).reviewContextHash),
+    )
+    expect(new Set([...hashes, GOLDEN_CONTEXT_HASH]).size).toBe(7)
+  })
+
+  it('o hash independe da ordem das chaves da base mensal', async () => {
+    const reordered = {
+      monthCount: 11,
+      windowFromMonth: '2025-01',
+      status: 'available',
+      sourceMonthsDigest: 'c'.repeat(64),
+    } as OpeningMonthlyHistoryProof
+    expect(await computeOpeningReviewContextHash(input, withProof(reordered))).toBe(
+      await computeOpeningReviewContextHash(input, withProof(AVAILABLE)),
+    )
+  })
+
+  it.each([
+    [null],
+    ['available'],
+    [{ status: 'desconhecido' }],
+    [{ status: 'empty', monthCount: 0 }],
+    [{ status: 'unavailable', extra: true }],
+    [{ status: 'available', sourceMonthsDigest: 'C'.repeat(64), windowFromMonth: '2025-01', monthCount: 3 }],
+    [{ status: 'available', sourceMonthsDigest: 'c'.repeat(63), windowFromMonth: '2025-01', monthCount: 3 }],
+    [{ status: 'available', sourceMonthsDigest: 'c'.repeat(64), windowFromMonth: '2025-13', monthCount: 3 }],
+    [{ status: 'available', sourceMonthsDigest: 'c'.repeat(64), windowFromMonth: '1969-12', monthCount: 3 }],
+    [{ status: 'available', sourceMonthsDigest: 'c'.repeat(64), windowFromMonth: '2025-1', monthCount: 3 }],
+    [{ status: 'available', sourceMonthsDigest: 'c'.repeat(64), windowFromMonth: '2025-01', monthCount: 0 }],
+    [{ status: 'available', sourceMonthsDigest: 'c'.repeat(64), windowFromMonth: '2025-01', monthCount: 121 }],
+    [{ status: 'available', sourceMonthsDigest: 'c'.repeat(64), windowFromMonth: '2025-01', monthCount: 1.5 }],
+    [{ status: 'available', sourceMonthsDigest: 'c'.repeat(64), windowFromMonth: '2025-01', monthCount: '3' }],
+    [{ status: 'available', sourceMonthsDigest: 'c'.repeat(64), windowFromMonth: '2025-01' }],
+    [{ status: 'available', sourceMonthsDigest: 'c'.repeat(64), windowFromMonth: '2025-01', monthCount: 3, totalCents: '1' }],
+  ])('recusa forma inválida %o', async (proof) => {
+    expect(() => assertValidOpeningMonthlyHistoryProof(proof)).toThrow(RangeError)
+    await expect(
+      computeOpeningReviewContextHash(input, { ...context, monthlyHistoryProof: proof as never }),
+    ).rejects.toThrow(RangeError)
+  })
+
+  it('aceita os limites 1 e 120 meses', () => {
+    for (const monthCount of [1, 120]) {
+      expect(() => assertValidOpeningMonthlyHistoryProof({ ...AVAILABLE, monthCount })).not.toThrow()
+    }
+  })
+
+  it('a base mensal é campo só do servidor: o pedido do cliente não pode trazê-la', () => {
+    expect(findForbiddenOpeningPayloadKeys({ ...input, monthlyHistoryProof: AVAILABLE })).toEqual([
+      '$.monthlyHistoryProof',
+    ])
+  })
+})
+
+describe('MIG-03 · base mensal na revisão: transporte Supabase', () => {
+  const VERSION = `${'a'.repeat(64)}.${'b'.repeat(64)}`
+  const confirmInput = { ...input, idempotencyKey: 'k', expectedReviewVersion: VERSION, userConfirmedEffect: true as const }
+
+  it('padrão (sem a opção): nenhuma chave nova em review nem em confirm, mesmo objeto de antes', async () => {
+    const reviewRpc = vi.fn(async () => ({ data: await serverResponse(), error: null }))
+    await createSupabaseMigrationOpeningReviewService({ rpc: reviewRpc } as unknown as SupabaseClient).reviewOpening(input)
+    const reviewArgs = reviewRpc.mock.calls[0] as unknown as [string, { p_review: unknown }]
+    expect(reviewArgs[1].p_review).toBe(input)
+    expect(JSON.stringify(reviewArgs[1].p_review)).not.toContain('includeMonthlyHistoryProof')
+
+    for (const options of [undefined, {}, { includeMonthlyHistoryProof: false }]) {
+      const confirmRpc = vi.fn(async () => ({ data: null, error: { code: 'P0413', message: 'x' } }))
+      await createSupabaseMigrationOpeningService({ rpc: confirmRpc } as unknown as SupabaseClient, options).confirmOpening(confirmInput)
+      const sent = (confirmRpc.mock.calls[0] as unknown as [string, { p_review: Record<string, unknown> }])[1].p_review
+      expect(Object.keys(sent)).not.toContain('includeMonthlyHistoryProof')
+    }
+  })
+
+  it('com a opção: includeMonthlyHistoryProof: true nos DOIS pedidos e nenhum outro campo novo', async () => {
+    const reviewRpc = vi.fn(async () => ({ data: await serverResponseWith(AVAILABLE), error: null }))
+    await createSupabaseMigrationOpeningReviewService(
+      { rpc: reviewRpc } as unknown as SupabaseClient,
+      { includeMonthlyHistoryProof: true },
+    ).reviewOpening(input)
+    expect(reviewRpc).toHaveBeenCalledExactlyOnceWith('review_migration_opening', {
+      p_company_id: COMPANY,
+      p_review: { ...input, includeMonthlyHistoryProof: true },
+    })
+
+    const confirmRpc = vi.fn(async () => ({ data: null, error: { code: 'P0413', message: 'x' } }))
+    await createSupabaseMigrationOpeningService(
+      { rpc: confirmRpc } as unknown as SupabaseClient,
+      { includeMonthlyHistoryProof: true },
+    ).confirmOpening(confirmInput)
+    const { idempotencyKey: _k, expectedReviewVersion: _e, userConfirmedEffect: _u, ...content } = confirmInput
+    void _k
+    void _e
+    void _u
+    expect(confirmRpc).toHaveBeenCalledExactlyOnceWith('confirm_migration_opening', {
+      p_company_id: COMPANY,
+      p_idempotency_key: 'k',
+      p_expected_review_version: VERSION,
+      p_user_confirmed_effect: true,
+      p_review: { ...content, includeMonthlyHistoryProof: true },
+    })
+  })
+
+  it('a opção não altera o hash do conteúdo nem o do pedido (idempotência)', async () => {
+    const withFlag = { ...input, includeMonthlyHistoryProof: true } as unknown as ReviewOpeningInput
+    expect((await buildReviewOpeningResult(withFlag, context)).contentHash).toBe(GOLDEN_CONTENT_HASH)
+  })
+
+  it.each([
+    ['available', AVAILABLE],
+    ['empty', EMPTY],
+    ['unavailable', UNAVAILABLE],
+  ] as const)('hidrata %s, confere o hash estendido e devolve a base mensal', async (_name, proof) => {
+    const service = createSupabaseMigrationOpeningReviewService(
+      { rpc: async () => ({ data: await serverResponseWith(proof), error: null }) } as unknown as SupabaseClient,
+      { includeMonthlyHistoryProof: true },
+    )
+    const result = await service.reviewOpening(input)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.data.monthlyHistoryProof).toEqual(proof)
+    expect(result.data.reviewContextHash).not.toBe(GOLDEN_CONTEXT_HASH)
+  })
+
+  it('com a opção e chave ausente na resposta (servidor sem extensão): hash anterior, sem base mensal', async () => {
+    const service = createSupabaseMigrationOpeningReviewService(
+      { rpc: async () => ({ data: await serverResponse(), error: null }) } as unknown as SupabaseClient,
+      { includeMonthlyHistoryProof: true },
+    )
+    const result = await service.reviewOpening(input)
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect('monthlyHistoryProof' in result.data).toBe(false)
+    expect(result.data.reviewContextHash).toBe(GOLDEN_CONTEXT_HASH)
+  })
+
+  it('sem a opção, uma base mensal devolvida sem ter sido pedida recusa a revisão', async () => {
+    const service = createSupabaseMigrationOpeningReviewService({
+      rpc: async () => ({ data: await serverResponseWith(AVAILABLE), error: null }),
+    } as unknown as SupabaseClient)
+    expect(await service.reviewOpening(input)).toMatchObject({ ok: false, code: 'unknown' })
+  })
+
+  it.each([
+    ['null', null],
+    ['status desconhecido', { status: 'ready' }],
+    ['chave a mais em available', { ...AVAILABLE, totalCents: '10' }],
+    ['chave a mais em empty', { status: 'empty', monthCount: 0 }],
+    ['digest em maiúsculas', { ...AVAILABLE, sourceMonthsDigest: 'C'.repeat(64) }],
+    ['digest curto', { ...AVAILABLE, sourceMonthsDigest: 'c'.repeat(8) }],
+    ['competência inválida', { ...AVAILABLE, windowFromMonth: '2025-00' }],
+    ['0 meses', { ...AVAILABLE, monthCount: 0 }],
+    ['121 meses', { ...AVAILABLE, monthCount: 121 }],
+    ['meses em texto', { ...AVAILABLE, monthCount: '11' }],
+  ])('hidratação estrita recusa %s', async (_name, proof) => {
+    const base = await serverResponse()
+    const service = createSupabaseMigrationOpeningReviewService(
+      {
+        rpc: async () => ({
+          data: { ...base, context: { ...base.context, monthlyHistoryProof: proof } },
+          error: null,
+        }),
+      } as unknown as SupabaseClient,
+      { includeMonthlyHistoryProof: true },
+    )
+    expect(await service.reviewOpening(input)).toMatchObject({ ok: false, code: 'unknown' })
+  })
+
+  it('hash do servidor sem a extensão, ou com outra base, recusa a revisão', async () => {
+    const svc = (data: unknown) =>
+      createSupabaseMigrationOpeningReviewService(
+        { rpc: async () => ({ data, error: null }) } as unknown as SupabaseClient,
+        { includeMonthlyHistoryProof: true },
+      )
+    // Chave presente, mas o hash devolvido é o base.
+    expect(await svc(await serverResponseWith(AVAILABLE, GOLDEN_CONTEXT_HASH)).reviewOpening(input)).toMatchObject({ ok: false })
+    // Hash calculado para outra base mensal.
+    const other = await buildReviewOpeningResult(input, withProof({ ...AVAILABLE, monthCount: 12 }))
+    expect(await svc(await serverResponseWith(AVAILABLE, other.reviewContextHash)).reviewOpening(input)).toMatchObject({ ok: false })
   })
 })

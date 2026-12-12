@@ -24,6 +24,7 @@ import {
   OPENING_DETECTION_CRITERIA_VERSION,
   OPENING_LIMITS,
   OPENING_LOOKUP_NOT_REVIEWED,
+  OPENING_MONTHLY_HISTORY_PROOF_MAX_MONTHS,
   OPENING_NON_EFFECTS,
   OPENING_PENDING_POLICIES_SNAPSHOT,
   OPENING_STOCK_STATUSES,
@@ -46,6 +47,7 @@ import {
   type OpeningLinkedUnitDifference,
   type OpeningLookupCoverage,
   type OpeningLookupCoverageDeclaration,
+  type OpeningMonthlyHistoryProof,
   type OpeningOverlapCandidatePair,
   type OpeningOverlapDecisionInput,
   type OpeningOverlapPairEvaluation,
@@ -100,6 +102,7 @@ export const OPENING_SERVER_ONLY_KEYS: readonly string[] = [
   'overlapDetection',
   'lookupCoverage',
   'limits',
+  'monthlyHistoryProof',
 ] as const
 
 const PHYSICAL_STATUS_SET: ReadonlySet<ItemOperationalStatus> = new Set<ItemOperationalStatus>([
@@ -2226,7 +2229,7 @@ function canonicalContextLegacyRecord(record: ExistingLegacyRecordSummary): Reco
  * com o mesmo contexto lido sob trava, e só prossegue se for igual ao da `expectedReviewVersion`.
  * Em replay de comando já confirmado o hash NÃO é recomputado nem comparado.
  */
-export async function computeOpeningReviewContextHash(
+export async function computeBaseOpeningReviewContextHash(
   input: ReviewOpeningInput,
   context: OpeningServerValidationContext,
 ): Promise<string> {
@@ -2348,6 +2351,71 @@ export async function computeOpeningReviewContextHash(
   return computeSha256Hex(new TextEncoder().encode(canonical))
 }
 
+const COMPETENCE_MONTH_PATTERN = /^(?:19[7-9]\d|20\d\d|2100)-(?:0[1-9]|1[0-2])$/
+const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/
+
+/**
+ * Validação estrita da base mensal: forma exata, sem chaves a mais, digest SHA-256 em hex
+ * minúsculo, competência inicial `YYYY-MM` (1970–2100) e 1 a 120 meses. Lança `RangeError`.
+ */
+export function assertValidOpeningMonthlyHistoryProof(
+  value: unknown,
+): asserts value is OpeningMonthlyHistoryProof {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new RangeError('monthlyHistoryProof não é um objeto.')
+  }
+  const raw = value as Record<string, unknown>
+  const keys = Object.keys(raw).sort()
+  const expect = (expected: readonly string[]): void => {
+    if (keys.length !== expected.length || keys.some((key, index) => key !== [...expected].sort()[index])) {
+      throw new RangeError('monthlyHistoryProof tem chaves fora do contrato.')
+    }
+  }
+  if (raw.status === 'empty' || raw.status === 'unavailable') {
+    expect(['status'])
+    return
+  }
+  if (raw.status !== 'available') {
+    throw new RangeError('monthlyHistoryProof.status desconhecido.')
+  }
+  expect(['status', 'sourceMonthsDigest', 'windowFromMonth', 'monthCount'])
+  if (typeof raw.sourceMonthsDigest !== 'string' || !SHA256_HEX_PATTERN.test(raw.sourceMonthsDigest)) {
+    throw new RangeError('monthlyHistoryProof.sourceMonthsDigest não é SHA-256 hex minúsculo.')
+  }
+  if (typeof raw.windowFromMonth !== 'string' || !COMPETENCE_MONTH_PATTERN.test(raw.windowFromMonth)) {
+    throw new RangeError('monthlyHistoryProof.windowFromMonth não é uma competência YYYY-MM.')
+  }
+  if (
+    typeof raw.monthCount !== 'number' ||
+    !Number.isSafeInteger(raw.monthCount) ||
+    raw.monthCount < 1 ||
+    raw.monthCount > OPENING_MONTHLY_HISTORY_PROOF_MAX_MONTHS
+  ) {
+    throw new RangeError('monthlyHistoryProof.monthCount fora de 1..120.')
+  }
+}
+
+/**
+ * Hash do contexto da revisão. Sem `context.monthlyHistoryProof` devolve EXATAMENTE o hash base
+ * (v4 anterior). Com ela, estende por composição:
+ * `SHA-256(canonicalJsonStringify({ baseReviewContextHash, monthlyHistoryProof }))`.
+ */
+export async function computeOpeningReviewContextHash(
+  input: ReviewOpeningInput,
+  context: OpeningServerValidationContext,
+): Promise<string> {
+  const baseReviewContextHash = await computeBaseOpeningReviewContextHash(input, context)
+  if (context.monthlyHistoryProof === undefined) {
+    return baseReviewContextHash
+  }
+  assertValidOpeningMonthlyHistoryProof(context.monthlyHistoryProof)
+  return computeSha256Hex(
+    new TextEncoder().encode(
+      canonicalJsonStringify({ baseReviewContextHash, monthlyHistoryProof: context.monthlyHistoryProof }),
+    ),
+  )
+}
+
 /**
  * Revisão completa (avaliação + hashes + versão), como o servidor a recomputa sob trava.
  */
@@ -2364,6 +2432,7 @@ export async function buildReviewOpeningResult(
     contentHash,
     reviewContextHash,
     reviewVersion: composeMigrationReviewVersion(contentHash, reviewContextHash),
+    ...(context.monthlyHistoryProof !== undefined ? { monthlyHistoryProof: context.monthlyHistoryProof } : {}),
   }
 }
 

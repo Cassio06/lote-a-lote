@@ -887,3 +887,155 @@ describe('MIG-03 v4 · caixa até o corte na conferência e no recibo', () => {
     expect(evidence).toHaveTextContent('Saldo de caixa parcial, sem prova de cobertura')
   })
 })
+
+const MONTHLY_REGION = { name: 'Base mensal até o corte' }
+const MONTHLY_DIGEST = 'c'.repeat(64)
+
+function withMonthlyHistory(
+  service: FakeWriteOpeningService,
+  monthlyHistoryProof: OpeningServerValidationContext['monthlyHistoryProof'],
+) {
+  service.base.context = { ...OPENING_SERVER_CONTEXT, monthlyHistoryProof }
+}
+
+describe('MIG-03 v4 · base mensal até o corte na conferência', () => {
+  it('available: mostra competência inicial e número de meses, sem total financeiro, e usa a ciência existente', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    withMonthlyHistory(service, {
+      status: 'available',
+      sourceMonthsDigest: MONTHLY_DIGEST,
+      windowFromMonth: '2025-01',
+      monthCount: 11,
+    })
+    await prepareAndReviewValidOpening(user, service)
+
+    const region = screen.getByRole('region', MONTHLY_REGION)
+    expect(within(region).getByRole('heading', { name: 'Base mensal até o corte' })).toBeInTheDocument()
+    expect(within(region).getByText('Competência inicial').nextElementSibling).toHaveTextContent('01/2025')
+    expect(within(region).getByText('Meses na base').nextElementSibling).toHaveTextContent('11')
+    expect(region).toHaveTextContent('candidata a ser guardada como prova da abertura')
+    expect(region).toHaveTextContent('Nenhum valor financeiro é mostrado aqui')
+    // Nada de dinheiro, lucro nem o saldo declarado misturado à base.
+    expect(region).not.toHaveTextContent('R$')
+    expect(region).not.toHaveTextContent('2.500,00')
+    expect(within(region).queryByText(/^Lucro/i)).toBeNull()
+
+    // Não há segunda ciência: a existente passa a cobrir a base mensal.
+    expect(screen.getAllByRole('checkbox', { name: /Entendo/ })).toHaveLength(1)
+    const ack = screen.getByRole('checkbox', { name: ACK_NAME })
+    expect(ack).toHaveAccessibleDescription(/Ela também cobre a base mensal até o corte/)
+    expect(document.body).toHaveTextContent('11 meses a partir de 01/2025')
+    await user.click(ack)
+    expect(screen.getByRole('button', { name: 'Confirmar abertura' })).toBeEnabled()
+  })
+
+  it('available com um único mês usa o singular', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    withMonthlyHistory(service, {
+      status: 'available',
+      sourceMonthsDigest: MONTHLY_DIGEST,
+      windowFromMonth: '2026-12',
+      monthCount: 1,
+    })
+    await prepareAndReviewValidOpening(user, service)
+
+    expect(document.body).toHaveTextContent('1 mês a partir de 12/2026')
+    expect(document.body).not.toHaveTextContent('1 meses')
+  })
+
+  it('empty: comunica a ausência de histórico sem bloquear nem mudar a ciência', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    withMonthlyHistory(service, { status: 'empty' })
+    await prepareAndReviewValidOpening(user, service)
+
+    const region = screen.getByRole('region', MONTHLY_REGION)
+    expect(region).toHaveTextContent('Não há histórico mensal até o corte')
+    expect(region).toHaveTextContent('Isso não impede a abertura')
+    expect(within(region).queryByText('Competência inicial')).toBeNull()
+    expect(screen.getByRole('checkbox', { name: ACK_NAME })).toHaveAccessibleDescription(
+      'A ciência vale só para esta conferência. Alterar qualquer campo a desfaz.',
+    )
+    await user.click(screen.getByRole('checkbox', { name: ACK_NAME }))
+    expect(screen.getByRole('button', { name: 'Confirmar abertura' })).toBeEnabled()
+  })
+
+  it('unavailable: avisa que a base está indisponível sem bloquear a abertura', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    withMonthlyHistory(service, { status: 'unavailable' })
+    await prepareAndReviewValidOpening(user, service)
+
+    const region = screen.getByRole('region', MONTHLY_REGION)
+    expect(region).toHaveTextContent('Base mensal indisponível agora')
+    expect(region).toHaveTextContent('Isso não impede a abertura')
+    expect(within(region).queryByText('Meses na base')).toBeNull()
+    await user.click(screen.getByRole('checkbox', { name: ACK_NAME }))
+    const confirm = screen.getByRole('button', { name: 'Confirmar abertura' })
+    expect(confirm).toBeEnabled()
+    await user.click(confirm)
+    expect(await screen.findByRole('heading', { name: 'Recibo da abertura confirmada' })).toBeInTheDocument()
+    expect(service.calls.confirm).toHaveLength(1)
+  })
+
+  it('omitida: não cria região nem altera o texto da ciência', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    await prepareAndReviewValidOpening(user, service)
+
+    expect(screen.queryByRole('region', MONTHLY_REGION)).toBeNull()
+    expect(screen.queryByText(/base mensal/i)).toBeNull()
+    expect(screen.getByRole('checkbox', { name: ACK_NAME })).toHaveAccessibleDescription(
+      'A ciência vale só para esta conferência. Alterar qualquer campo a desfaz.',
+    )
+  })
+
+  it('available convive com o caixa até o corte e a ciência cobre os dois', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    service.base.context = {
+      ...OPENING_SERVER_CONTEXT,
+      cashCutoffContext: CASH_CUTOFF_CONTEXT,
+      monthlyHistoryProof: {
+        status: 'available',
+        sourceMonthsDigest: MONTHLY_DIGEST,
+        windowFromMonth: '2025-03',
+        monthCount: 9,
+      },
+    }
+    await prepareAndReviewValidOpening(user, service)
+
+    expect(screen.getByRole('region', { name: 'Lançamentos de caixa até o corte' })).toBeInTheDocument()
+    expect(screen.getByRole('region', MONTHLY_REGION)).toBeInTheDocument()
+    const ack = screen.getByRole('checkbox', { name: ACK_NAME })
+    expect(ack).toHaveAccessibleDescription(/inclui o resumo do caixa até o corte/)
+    expect(ack).toHaveAccessibleDescription(/Ela também cobre a base mensal até o corte/)
+    expect(screen.getAllByRole('checkbox', { name: /Entendo/ })).toHaveLength(1)
+  })
+
+  it('refazer a conferência marca a base mensal anterior como resumo antigo e remove a ciência', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    withMonthlyHistory(service, {
+      status: 'available',
+      sourceMonthsDigest: MONTHLY_DIGEST,
+      windowFromMonth: '2025-01',
+      monthCount: 11,
+    })
+    await prepareAndReviewValidOpening(user, service)
+    await user.click(screen.getByRole('checkbox', { name: ACK_NAME }))
+
+    withMonthlyHistory(service, {
+      status: 'available',
+      sourceMonthsDigest: 'd'.repeat(64),
+      windowFromMonth: '2025-01',
+      monthCount: 12,
+    })
+    await user.type(screen.getByLabelText('Descrição da fonte conferida'), ' revisada')
+    await waitFor(() => expect(screen.getByText(/A conferência não vale mais/)).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'Confirmar abertura' })).toBeNull()
+    expect(within(screen.getByRole('region', MONTHLY_REGION)).getByText(/Resumo da conferência anterior\./)).toBeInTheDocument()
+  })
+})

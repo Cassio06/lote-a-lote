@@ -5,6 +5,8 @@ import { ChevronLeftIcon, ChevronRightIcon, SearchIcon } from '../Icons'
 import { Notice, Stat } from './migrationUi'
 import { CashCutoffReview } from './OpeningCashCutoff'
 import { describeCashCutoff } from './openingCashCutoffText'
+import { MonthlyHistoryReview } from './OpeningMonthlyHistory'
+import { describeMonthlyHistoryWindow } from './openingMonthlyHistoryText'
 import { OpeningBalancesPanel } from './OpeningBalancesPanel'
 import { OpeningReceiptBody } from './OpeningConfirmationReport'
 import { OpenDecisions, OpeningEffectSummaryView, PendingItemsList } from './OpeningEffectSummary'
@@ -474,6 +476,7 @@ export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview
               stale={stale}
             />
             <CashCutoffReview context={result.cashCutoffContext} stale={stale} />
+            <MonthlyHistoryReview proof={result.monthlyHistoryProof} stale={stale} />
           </div>
         ) : null}
 
@@ -495,16 +498,27 @@ export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview
                   até o fim de {result.cashCutoffContext.referenceDate}, separados do saldo de caixa declarado.
                 </>
               ) : null}
+              {result.monthlyHistoryProof?.status === 'available' ? (
+                <>
+                  {' '}
+                  A base mensal até o corte (<strong>{describeMonthlyHistoryWindow(result.monthlyHistoryProof)}</strong>) fica
+                  candidata a ser guardada como prova da abertura, sem totais financeiros.
+                </>
+              ) : null}
             </p>
             <CheckField
               id={`${uid}-opening-ack`}
               checked={session.acknowledged}
               onChange={session.setAcknowledged}
-              hint={
+              hint={`${
                 result.cashCutoffContext
                   ? 'A ciência vale só para esta conferência e inclui o resumo do caixa até o corte. Alterar qualquer campo, ou um lançamento de caixa até o corte mudar, desfaz a ciência e pede nova conferência.'
                   : 'A ciência vale só para esta conferência. Alterar qualquer campo a desfaz.'
-              }
+              }${
+                result.monthlyHistoryProof?.status === 'available'
+                  ? ' Ela também cobre a base mensal até o corte; se essa base mudar, a conferência perde a validade.'
+                  : ''
+              }`}
             >
               Entendo o efeito e quero confirmar esta abertura
             </CheckField>
