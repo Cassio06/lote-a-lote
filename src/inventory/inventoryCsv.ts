@@ -20,6 +20,8 @@ export const INVENTORY_CSV_HEADERS = [
   'Tipo de origem',
   'Custo atribuído (R$)',
   'Estado do custo',
+  'Custos diretos (R$)',
+  'Custo total da unidade (R$)',
   'Preço anunciado (R$)',
   'Idade (dias)',
   'Estado da idade',
@@ -61,6 +63,11 @@ function rowCells(item: InventoryExportItem): readonly Cell[] {
     item.costState === 'declared' && item.allocatedCostCents !== null
       ? formatCentsAsCsvReais(item.allocatedCostCents)
       : null
+  // Mesma regra da tela (describeTotalUnitCost): sem base atribuída ou sem total, o total fica indisponível.
+  const totalCost =
+    item.allocatedCostCents !== null && item.totalCostCents !== null
+      ? formatCentsAsCsvReais(item.totalCostCents)
+      : null
   return [
     [item.sku, 'free_text'],
     [item.category, 'free_text'],
@@ -76,6 +83,8 @@ function rowCells(item: InventoryExportItem): readonly Cell[] {
     [item.originType ? (ACQUISITION_TYPE_LABELS[item.originType] ?? item.originType) : null, 'free_text'],
     [cost, 'numeric_or_code'],
     [costStateLabel(item), 'free_text'],
+    [item.directCostCents === null ? null : formatCentsAsCsvReais(item.directCostCents), 'numeric_or_code'],
+    [totalCost, 'numeric_or_code'],
     [item.listedPriceCents === null ? null : formatCentsAsCsvReais(item.listedPriceCents), 'numeric_or_code'],
     [item.ageState === 'known' && item.ageDays !== null ? String(item.ageDays) : null, 'numeric_or_code'],
     [ageStateLabel(item), 'free_text'],

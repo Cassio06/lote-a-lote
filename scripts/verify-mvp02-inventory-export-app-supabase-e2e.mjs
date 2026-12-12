@@ -296,7 +296,7 @@ function reais(cents) {
 
 const EXPECTED_HEADERS = [
   'SKU', 'Categoria', 'Título', 'Marca', 'Modelo', 'Número de série', 'Condição', 'Situação',
-  'Data de entrada no ciclo', 'Ciclo', 'Origem', 'Tipo de origem', 'Custo atribuído (R$)', 'Estado do custo',
+  'Data de entrada no ciclo', 'Ciclo', 'Origem', 'Tipo de origem', 'Custo atribuído (R$)', 'Estado do custo', 'Custos diretos (R$)', 'Custo total da unidade (R$)',
   'Preço anunciado (R$)', 'Idade (dias)', 'Estado da idade',
 ]
 
@@ -366,7 +366,7 @@ async function main() {
          case when gs % 4 = 0 then null else 'Marca' || (gs % 3) end,
          'Modelo ' || gs,
          case when gs % 5 = 0 then 'SN' || gs else null end,
-         case when gs <= 150 then 'used' else 'like_new' end,
+         case when gs <= 149 then 'used' else 'like_new' end,
          (array['available','reserved','pending_inspection','in_maintenance','returned_for_inspection'])[1 + gs % 5],
          '2026-11-01'::date + (gs % 30),
          case when gs = 1 then 0 when gs % 9 = 0 then null else 10000 + gs * 11 end,
@@ -384,16 +384,48 @@ async function main() {
        from generate_series(1, 5) as gs`,
       [B.id, B.owner.userId],
     )
+    // Custo direto pelo caminho real do App (RPC de evento técnico): R$ 600,00 + R$ 50,00 = R$ 650,00.
+    const authA = createClient(supabaseUrl, publishableKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } })
+    const signedIn = await authA.auth.signInWithPassword({ email: A.email, password })
+    assert(!signedIn.error, `Login sintético falhou: ${signedIn.error?.message}`)
+    const today0 = (await pgClient.query(`select (now() at time zone (select timezone from public.companies where id = $1))::date::text as d`, [A.id])).rows[0].d
+    const dirItem = (
+      await pgClient.query(
+        `insert into public.inventory_items (
+           company_id, sku, category, title, condition, operational_status, entry_date,
+           allocated_cost_cents, listed_price_cents, recorded_by_source, created_by
+         ) values ($1, 'EXP-DIR-650', 'GPU', 'GPU com custo direto', 'used', 'in_maintenance', '2026-11-20', 60000, 90000, 'user', $2)
+         returning id, version`,
+        [A.id, A.owner.userId],
+      )
+    ).rows[0]
+    const rpc = await authA.rpc('record_inventory_item_technical_event', {
+      p_company_id: A.id,
+      p_idempotency_key: `exp02-direct-${runId}`,
+      p_item_id: dirItem.id,
+      p_expected_version: Number(dirItem.version),
+      p_record_kind: 'maintenance_complete',
+      p_business_date: today0,
+      p_summary: 'Limpeza e troca de pasta térmica',
+      p_target_status: 'available',
+      p_new_condition: null,
+      p_related_event_id: null,
+      p_direct_cost_cents: 5000,
+      p_cost_description: 'Pasta térmica',
+      p_details: { physical_opening: 'yes' },
+    })
+    assert(!rpc.error, `Custo direto pelo RPC real falhou: ${rpc.error?.message}`)
     const expected = (
       await pgClient.query(
         `select sku, category, title, brand, model, serial_number, operational_status, entry_date::text as entry_date,
-                allocated_cost_cents::text as cost, listed_price_cents::text as price
-         from public.inventory_items where company_id = $1 and condition = 'used' order by sku asc`,
+                allocated_cost_cents::text as cost, listed_price_cents::text as price,
+                (select sum(ce.amount_cents)::text from public.item_cost_entries ce where ce.company_id = i.company_id and ce.item_id = i.id) as direct
+         from public.inventory_items i where company_id = $1 and condition = 'used' order by sku asc`,
         [A.id],
       )
     ).rows
     assert(expected.length === 150, `Semente inesperada: ${expected.length}`)
-    console.log(`Semente pronta. Empresa A ${A.id} (150 usados / 210 no total); empresa B ${B.id}.`)
+    console.log(`Semente pronta. Empresa A ${A.id} (150 usados / 211 no total); empresa B ${B.id}.`)
 
     // === 2. Vite + Chromium ===
     viteProc = spawn(process.execPath, [VITE_BIN, '--host', '127.0.0.1', '--port', String(APP_PORT), '--strictPort'], {
@@ -478,7 +510,7 @@ async function main() {
     assert(JSON.stringify(rows[0]) === JSON.stringify(EXPECTED_HEADERS), `Cabeçalhos inesperados: ${JSON.stringify(rows[0])}`)
     const body_ = rows.slice(1)
     assert(body_.length === 150, `Esperava 150 linhas (recorte aplicado, não a página visível): ${body_.length}`)
-    assert(body_.every((r) => r.length === 17), 'Todas as linhas devem ter 17 colunas.')
+    assert(body_.every((r) => r.length === 19), 'Todas as linhas devem ter 19 colunas.')
     assert(JSON.stringify(body_.map((r) => r[0])) === JSON.stringify(expected.map((r) => r.sku)), 'SKUs fora da ordem aplicada (SKU A a Z) ou diferentes do recorte.')
     assert(!text.includes('SEGREDO-B') && !text.includes('RASCUNHO'), 'O CSV não pode conter itens da empresa B nem o rascunho de filtro.')
     assert(body_.every((r) => r[6] === 'Usado'), 'Todas as linhas devem ser de condição Usado.')
@@ -491,17 +523,23 @@ async function main() {
       assert(r[9] === '1', `${label}: ciclo ${r[9]}`)
       assert(r[12] === (e.cost === null ? '' : reais(e.cost)), `${label}: custo "${r[12]}" vs ${e.cost}`)
       assert(r[13] === (e.cost === null ? 'ausente' : 'conhecido'), `${label}: estado do custo ${r[13]}`)
-      assert(r[14] === (e.price === null ? '' : reais(e.price)), `${label}: preço "${r[14]}" vs ${e.price}`)
+      assert(r[14] === (e.direct === null ? '' : reais(e.direct)), `${label}: custos diretos "${r[14]}" vs ${e.direct}`)
+      const total = e.cost === null ? '' : reais(BigInt(e.cost) + BigInt(e.direct ?? 0))
+      assert(r[15] === total, `${label}: custo total "${r[15]}" vs ${total}`)
+      assert(r[16] === (e.price === null ? '' : reais(e.price)), `${label}: preço "${r[16]}" vs ${e.price}`)
     })
 
     const byCostZero = body_.find((r) => r[0] === 'EXP-0001')
     assert(byCostZero[12] === '0,00' && byCostZero[13] === 'conhecido', `Custo zero declarado deve sair 0,00/conhecido: ${JSON.stringify(byCostZero)}`)
     const byPriceZero = body_.find((r) => r[0] === 'EXP-0002')
-    assert(byPriceZero[14] === '0,00', `Preço zero declarado deve sair 0,00: ${JSON.stringify(byPriceZero)}`)
+    assert(byPriceZero[16] === '0,00', `Preço zero declarado deve sair 0,00: ${JSON.stringify(byPriceZero)}`)
+    const withDirect = body_.find((r) => r[0] === 'EXP-DIR-650')
+    assert(withDirect[12] === '600,00' && withDirect[14] === '50,00' && withDirect[15] === '650,00', `Custo direto/total devem sair 600,00 / 50,00 / 650,00: ${JSON.stringify(withDirect)}`)
+    assert(byCostZero[14] === '' && byCostZero[15] === '0,00', `Sem custo direto: vazio, total igual ao atribuído: ${JSON.stringify(byCostZero)}`)
     const absent = body_.find((r) => r[0] === 'EXP-0009')
     assert(absent[12] === '' && absent[13] === 'ausente', `Custo ausente deve sair vazio/ausente: ${JSON.stringify(absent)}`)
     const absentPrice = body_.find((r) => r[0] === 'EXP-0008')
-    assert(absentPrice[14] === '', `Preço ausente deve sair vazio: ${JSON.stringify(absentPrice)}`)
+    assert(absentPrice[16] === '', `Preço ausente deve sair vazio: ${JSON.stringify(absentPrice)}`)
     assert(absentPrice[2] === 'Placa; com "aspas"', `Escape de ; e aspas falhou: ${absentPrice[2]}`)
     const formula = body_.find((r) => r[0] === 'EXP-0007')
     assert(formula[2] === `'=HYPERLINK("http://e2e.invalid")`, `Fórmula deveria estar neutralizada: ${formula[2]}`)

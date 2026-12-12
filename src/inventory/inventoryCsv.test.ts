@@ -20,6 +20,8 @@ function item(overrides: Partial<InventoryExportItem> = {}): InventoryExportItem
     originType: 'lot',
     allocatedCostCents: parseMoneyCents(123456),
     costState: 'declared',
+    directCostCents: null,
+    totalCostCents: parseMoneyCents(123456),
     listedPriceCents: parseMoneyCents(0),
     ageDays: 10,
     ageState: 'known',
@@ -74,25 +76,27 @@ describe('buildInventoryCsv', () => {
     expect(file.filename).toBe('estoque-2026-12-12.csv')
     expect(file.mimeType).toBe('text/csv;charset=utf-8')
     expect(lines[0]).toBe(INVENTORY_CSV_HEADERS.join(';'))
-    expect(INVENTORY_CSV_HEADERS).toHaveLength(17)
+    expect(INVENTORY_CSV_HEADERS).toHaveLength(19)
     expect(lines[0]!.startsWith('SKU;Categoria;Título;Marca;Modelo;Número de série;Condição;Situação;')).toBe(true)
     expect(lines).toHaveLength(2)
     expect(lines[1]).toBe(
-      'SKU-1;GPU;RTX 4070;ASUS;4070;;Seminovo;Em manutenção;2026-12-01;1;Lote A;Lote;1234,56;conhecido;0,00;10;conhecida',
+      'SKU-1;GPU;RTX 4070;ASUS;4070;;Seminovo;Em manutenção;2026-12-01;1;Lote A;Lote;1234,56;conhecido;;1234,56;0,00;10;conhecida',
     )
     expect(file.content).not.toContain('id-1')
   })
 
   it('zero declarado vira 0,00 e ausente vira célula vazia com estado ausente', () => {
     const { lines } = build([
-      item({ allocatedCostCents: parseMoneyCents(0), listedPriceCents: parseMoneyCents(0) }),
-      item({ sku: 'S2', allocatedCostCents: null, costState: 'unknown', listedPriceCents: null, ageDays: null, ageState: 'no_entry_date', cycleEntryDate: null, originTitle: null, originType: null }),
-      item({ sku: 'S3', allocatedCostCents: null, costState: 'pending' }),
+      item({ allocatedCostCents: parseMoneyCents(0), totalCostCents: parseMoneyCents(0), listedPriceCents: parseMoneyCents(0) }),
+      item({ sku: 'S2', allocatedCostCents: null, costState: 'unknown', totalCostCents: null, listedPriceCents: null, ageDays: null, ageState: 'no_entry_date', cycleEntryDate: null, originTitle: null, originType: null }),
+      item({ sku: 'S3', allocatedCostCents: null, costState: 'pending', totalCostCents: null, directCostCents: parseMoneyCents(5000) }),
     ])
     const z = lines[1]!.split(';')
     expect(z[12]).toBe('0,00')
     expect(z[13]).toBe('conhecido')
-    expect(z[14]).toBe('0,00')
+    expect(z[14]).toBe('')
+    expect(z[15]).toBe('0,00')
+    expect(z[16]).toBe('0,00')
     const a = lines[2]!.split(';')
     expect(a[8]).toBe('')
     expect(a[10]).toBe('')
@@ -101,8 +105,28 @@ describe('buildInventoryCsv', () => {
     expect(a[13]).toBe('ausente')
     expect(a[14]).toBe('')
     expect(a[15]).toBe('')
-    expect(a[16]).toBe('ausente (sem data de entrada)')
+    expect(a[16]).toBe('')
+    expect(a[17]).toBe('')
+    expect(a[18]).toBe('ausente (sem data de entrada)')
     expect(lines[3]!.split(';')[13]).toBe('pendente')
+  })
+
+  it('custo total: 600 + 50 = 650, direto zero declarado contra ausente e total indisponível sem base', () => {
+    const { lines } = build([
+      item({ allocatedCostCents: parseMoneyCents(60000), directCostCents: parseMoneyCents(5000), totalCostCents: parseMoneyCents(65000) }),
+      item({ sku: 'D0', allocatedCostCents: parseMoneyCents(60000), directCostCents: parseMoneyCents(0), totalCostCents: parseMoneyCents(60000) }),
+      item({ sku: 'DN', allocatedCostCents: parseMoneyCents(60000), directCostCents: null, totalCostCents: parseMoneyCents(60000) }),
+      item({ sku: 'PEN', allocatedCostCents: null, costState: 'pending', directCostCents: parseMoneyCents(5000), totalCostCents: null }),
+      item({ sku: 'UNK', allocatedCostCents: null, costState: 'unknown', directCostCents: null, totalCostCents: null }),
+      item({ sku: 'BIG', allocatedCostCents: parseMoneyCents(9007199254740000), directCostCents: parseMoneyCents(991), totalCostCents: parseMoneyCents(9007199254740991) }),
+    ])
+    const cells = lines.slice(1).map((l) => l.split(';'))
+    expect(cells[0]!.slice(12, 16)).toEqual(['600,00', 'conhecido', '50,00', '650,00'])
+    expect(cells[1]!.slice(12, 16)).toEqual(['600,00', 'conhecido', '0,00', '600,00'])
+    expect(cells[2]!.slice(12, 16)).toEqual(['600,00', 'conhecido', '', '600,00'])
+    expect(cells[3]!.slice(12, 16)).toEqual(['', 'pendente', '50,00', ''])
+    expect(cells[4]!.slice(12, 16)).toEqual(['', 'ausente', '', ''])
+    expect(cells[5]!.slice(12, 16)).toEqual(['90071992547400,00', 'conhecido', '9,91', '90071992547409,91'])
   })
 
   it('usa os rótulos pt-BR de condição e situação da tela', () => {

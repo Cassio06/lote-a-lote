@@ -91,6 +91,8 @@ function exportData(overrides: Partial<InventoryExport> = {}): InventoryExport {
         originType: null,
         allocatedCostCents: parseMoneyCents(1000),
         costState: 'declared',
+        directCostCents: null,
+        totalCostCents: parseMoneyCents(1000),
         listedPriceCents: parseMoneyCents(2000),
         ageDays: 3,
         ageState: 'known',

@@ -136,6 +136,10 @@ export interface InventoryExportItem {
   readonly originType: AcquisitionType | null
   readonly allocatedCostCents: MoneyCents | null
   readonly costState: CostState
+  /** Soma dos custos diretos do ciclo; nula quando não há lançamentos (zero declarado é 0). */
+  readonly directCostCents: MoneyCents | null
+  /** Base do ciclo mais custos diretos; nula quando a base é pendente ou desconhecida. */
+  readonly totalCostCents: MoneyCents | null
   readonly listedPriceCents: MoneyCents | null
   readonly ageDays: number | null
   readonly ageState: AgeState

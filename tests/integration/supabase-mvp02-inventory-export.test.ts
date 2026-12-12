@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { provisionOwner } from '../../scripts/provision-owner.mjs'
 import { createSupabaseAcquisitionsService } from '../../src/acquisitions/supabaseAcquisitionsService'
 import { parseMoneyCents } from '../../src/domain/contracts'
+import { createSupabaseInventoryService } from '../../src/inventory/supabaseInventoryService'
 
 function requireEnv(name: string): string {
   const value = process.env[name]?.trim()
@@ -52,6 +53,8 @@ interface ExportItem {
   readonly origin_type: string | null
   readonly allocated_cost_cents: number | null
   readonly cost_state: string
+  readonly direct_cost_cents: number | null
+  readonly total_cost_cents: number | null
   readonly listed_price_cents: number | null
   readonly age_days: number | null
   readonly age_state: string
@@ -85,6 +88,8 @@ const EXPORT_FIELDS = [
   'origin_type',
   'allocated_cost_cents',
   'cost_state',
+  'direct_cost_cents',
+  'total_cost_cents',
   'listed_price_cents',
   'age_days',
   'age_state',
@@ -279,6 +284,45 @@ describe('MVP-02 · export_company_inventory no Supabase real', () => {
       [companyAId, ownerAUserId, originAcqId],
     )
 
+    // Custos diretos pelo caminho real (RPC de evento técnico): 600 + 50 = 650, direto zero declarado
+    // e base sem custo atribuído (total indisponível mesmo com custo direto).
+    const businessDate = (
+      await pgAdmin.query<{ d: string }>(
+        `select (now() at time zone (select timezone from public.companies where id = $1))::date::text as d`,
+        [companyAId],
+      )
+    ).rows[0]!.d
+    const direct = [
+      { sku: 'EXP-DIR-650', allocated: 60000, direct: 5000 },
+      { sku: 'EXP-DIR-ZERO', allocated: 60000, direct: 0 },
+      { sku: 'EXP-DIR-NOBASE', allocated: null, direct: 5000 },
+    ]
+    const inventoryService = createSupabaseInventoryService(clientA)
+    for (const d of direct) {
+      const inserted = await pgAdmin.query<{ id: string; version: number }>(
+        `insert into public.inventory_items (
+           company_id, sku, category, title, condition, operational_status, entry_date,
+           allocated_cost_cents, listed_price_cents, recorded_by_source, created_by
+         ) values ($1, $2, 'GPU', $2, 'used', 'in_maintenance', '2026-11-20', $3, 90000, 'user', $4)
+         returning id, version`,
+        [companyAId, d.sku, d.allocated, ownerAUserId],
+      )
+      const done = await inventoryService.recordTechnicalEvent!({
+        companyId: companyAId,
+        idempotencyKey: `mvp02-direct-${d.sku}-${runSuffix}`,
+        itemId: inserted.rows[0]!.id,
+        expectedVersion: Number(inserted.rows[0]!.version),
+        recordKind: 'maintenance_complete',
+        businessDate,
+        summary: 'Limpeza e troca de pasta térmica',
+        targetStatus: 'available',
+        directCostCents: parseMoneyCents(d.direct),
+        costDescription: 'Pasta térmica',
+        details: { physical_opening: 'yes' },
+      })
+      if (!done.ok) throw new Error(`${d.sku}: ${done.message}`)
+    }
+
     await pgAdmin.query(
       `
         insert into public.inventory_items (
@@ -377,8 +421,13 @@ describe('MVP-02 · export_company_inventory no Supabase real', () => {
     expect(nullCost.every((i) => i.cost_state !== 'declared')).toBe(true)
     const withOrigin = items.find((i) => i.sku === 'EXP-ORIG-1')!
     expect(withOrigin).toMatchObject({ origin_title: 'Lote Exportação Alfa', origin_type: 'lot' })
+    const bySku = (sku: string) => items.find((i) => i.sku === sku)!
+    expect(bySku('EXP-DIR-650')).toMatchObject({ allocated_cost_cents: 60000, direct_cost_cents: 5000, total_cost_cents: 65000 })
+    expect(bySku('EXP-DIR-ZERO')).toMatchObject({ direct_cost_cents: 0, total_cost_cents: 60000 })
+    expect(bySku('EXP-DIR-NOBASE')).toMatchObject({ allocated_cost_cents: null, direct_cost_cents: 5000, total_cost_cents: null })
+    expect(bySku('EXP-0001')).toMatchObject({ direct_cost_cents: null, total_cost_cents: items.find((i) => i.sku === 'EXP-0001')!.allocated_cost_cents })
     expect(items.some((i) => i.age_state !== 'known' && i.age_days === null)).toBe(true)
-    // Nada além das 18 colunas planejadas: sem notes, created_by, version, company_id nas linhas.
+    // Nada além das 20 colunas planejadas: sem notes, created_by, version, company_id nas linhas.
     expect(Object.keys(items[0]!).sort()).toEqual([...EXPORT_FIELDS].sort())
   })
 

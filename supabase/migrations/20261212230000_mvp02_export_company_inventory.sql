@@ -421,6 +421,8 @@ begin
               'origin_type', p.origin_type,
               'allocated_cost_cents', p.allocated_cost_cents,
               'cost_state', p.cost_state,
+              'direct_cost_cents', p.direct_cost_cents,
+              'total_cost_cents', p.total_cost_cents,
               'listed_price_cents', p.listed_price_cents,
               'age_days', p.age_days,
               'age_state', p.age_state

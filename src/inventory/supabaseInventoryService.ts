@@ -186,6 +186,8 @@ interface RawExportInventoryItem {
   readonly origin_type: AcquisitionType | null
   readonly allocated_cost_cents: number | string | null
   readonly cost_state: CostState
+  readonly direct_cost_cents: number | string | null
+  readonly total_cost_cents: number | string | null
   readonly listed_price_cents: number | string | null
   readonly age_days: number | string | null
   readonly age_state: AgeState
@@ -219,6 +221,8 @@ function normalizeExportItem(row: RawExportInventoryItem): InventoryExportItem {
     originType: row.origin_type,
     allocatedCostCents: parseOptionalMoneyCents(row.allocated_cost_cents),
     costState: row.cost_state,
+    directCostCents: parseOptionalMoneyCents(row.direct_cost_cents),
+    totalCostCents: parseOptionalMoneyCents(row.total_cost_cents),
     listedPriceCents: parseOptionalMoneyCents(row.listed_price_cents),
     ageDays: row.age_days === null || row.age_days === undefined ? null : Number(row.age_days),
     ageState: row.age_state,
