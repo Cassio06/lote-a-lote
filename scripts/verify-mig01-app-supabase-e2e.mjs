@@ -450,6 +450,24 @@ async function waitForText(cdp, text, timeoutMs = 15000) {
   throw new Error(`Texto não encontrado dentro de ${timeoutMs}ms: "${text}"\nTela:\n${snippet}`)
 }
 
+/**
+ * Aguarda, por tempo limitado, um botão visível e habilitado com o texto informado. A leitura do XLSX/CSV é
+ * assíncrona: o nome do arquivo aparece antes de o botão de avanço ser renderizado e habilitado.
+ */
+async function waitForEnabledButton(cdp, text, timeoutMs = 10000) {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    const ready = await cdp.eval(`(() => Array.from(document.querySelectorAll('button')).some((b) => {
+      if (b.disabled) return false;
+      const r = b.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return false;
+      return (b.innerText || '').trim().replace(/\\s+/g, ' ').includes(${JSON.stringify(text)});
+    }))()`)
+    if (ready) return
+    await new Promise((r) => setTimeout(r, 100))
+  }
+}
+
 async function clickButtonByText(cdp, textOrAria, scopeSelector = 'body', exact = false) {
   const clicked = await cdp.eval(`(() => {
     const scope = document.querySelector(${JSON.stringify(scopeSelector)}) ?? document.body;
@@ -765,6 +783,7 @@ async function main() {
       deviceScaleFactor: 2,
       mobile: true,
     })
+    await waitForEnabledButton(cdp, 'Avançar para o mapeamento')
     await clickButtonByText(cdp, 'Avançar para o mapeamento')
     await waitForText(cdp, 'Conferir o mapeamento e a competência')
     const mobile390Mapping = await assertViewportLayout(cdp, 'Mapeamento (390px)', true)
@@ -907,6 +926,7 @@ async function main() {
       await waitForText(cdp, 'Preparar planilhas para importação')
       await attachFilesToInput(cdp, '#migration-file-input', [fixturePaths.validCsv])
       await waitForText(cdp, 'lote-sintetico-2026-08.csv')
+      await waitForEnabledButton(cdp, 'Avançar para o mapeamento')
       await clickButtonByText(cdp, 'Avançar para o mapeamento')
       await clickButtonByText(cdp, 'Gerar prévia em memória')
       await waitForText(cdp, 'Gabinete "Airflow", Preto')
