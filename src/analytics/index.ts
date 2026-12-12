@@ -27,3 +27,5 @@ export {
   createSupabaseBi03AnalyticsService,
   type SupabaseBi03ServiceOptions,
 } from './supabaseBi03AnalyticsService'
+export * from './bi04Types'
+export * from './bi04Domain'
