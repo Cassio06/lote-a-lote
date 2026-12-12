@@ -2,7 +2,7 @@
 
 Base técnica `c17427e013163c5535042f735625ffa670d5f475` (`origin/feat/neg-04`, NEG-04 aprovada), branch de trabalho `feat/mig-03`. Referências: `origin/docs/equipe-frontend:docs/tarefas/MIG-03-PREPARACAO.md` (sem merge), RF-10 §3.10.4 em [DOCUMENTO_MESTRE.md](../../DOCUMENTO_MESTRE.md), CA-29, CA-31 e CA-43, D-11/D-18 em [DECISOES.md](../DECISOES.md) e o contrato [MIG-02](MIG-02-CONTRATO.md).
 
-Este checkpoint entrega somente o contrato compilável em `src/migration/` (`openingTypes.ts`, `openingDomain.ts`, reexportados em `index.ts`) e testes sintéticos de domínio (`openingContract.test.ts`, 29 casos). Ficam fora: migrations, RPCs, persistência, serviço Supabase, `src/App.tsx`, `src/components/**`, arquivos reais, integração na `main` e deploy. Nenhum símbolo de MIG-01 ou MIG-02 foi alterado.
+Este checkpoint entrega somente o contrato compilável em `src/migration/` (`openingTypes.ts`, `openingDomain.ts`, reexportados em `index.ts`) e testes sintéticos de domínio (`openingContract.test.ts`, 47 casos). A versão do contrato é `mig-03-contract.v2` (corretivo único sobre `265fca0`: §2 revisão e comando, §4 estoque, vínculo e proveniência, §4.1 cobertura limitada). Ficam fora: migrations, RPCs, persistência, serviço Supabase, `src/App.tsx`, `src/components/**`, arquivos reais, integração na `main` e deploy. Nenhum símbolo de MIG-01 ou MIG-02 foi alterado.
 
 ---
 
@@ -30,12 +30,26 @@ Erros (`OpeningErrorCode`): determinísticos são `session_expired`, `forbidden`
 
 ### Revisão explícita
 
-Mesmo desenho da MIG-02. `reviewVersion = ${contentHash}.${reviewContextHash}` (formato de `parseMigrationReviewVersion`).
+Mesmo desenho da MIG-02. `reviewVersion = ${contentHash}.${reviewContextHash}` (formato de `parseMigrationReviewVersion`). Três hashes com papéis separados:
 
-- `contentHash`: SHA-256 canônico (`canonicalJsonStringify`, ordem de chaves e de listas irrelevante) sobre empresa, corte, `auditFiles`, unidades completas (origem, proveniência, `original`, custo, data, vínculo e reconhecimentos), saldos, decisões de sobreposição e de mês atravessado.
-- `reviewContextHash`: estado confiável do servidor lido na revisão: `serverBusinessDate`, fuso, abertura existente, sugestões de estoque, situação das unidades alvo de vínculo, pares candidatos de sobreposição e meses atravessados.
-- `requestHash` (`computeOpeningCommandRequestHash`): conteúdo + `expectedReviewVersion` + `userConfirmedEffect`.
-- Ordem no servidor, como na MIG-02: validar estrutura, checar replay **antes** de reler o estado vivo, e só no primeiro commit recomputar sob trava (`review_version_mismatch` se o conteúdo mudou, `concurrent_conflict_detected` se o contexto mudou).
+- **`contentHash`** (o que o usuário decidiu): SHA-256 canônico (`canonicalJsonStringify`, ordem de chaves e de listas irrelevante) sobre empresa, corte, `auditFiles`, unidades completas (origem, proveniência, `original`, custo, data, vínculo e reconhecimentos), saldos, decisões de sobreposição e de mês atravessado.
+- **`reviewContextHash`** (o que o servidor leu e que muda o resultado ou o efeito exibido): `computeOpeningReviewContextHash` vincula a versão a **valores, critérios, proveniência e versões**, e não apenas a chaves e flags:
+  - dia de negócio, fuso e abertura existente;
+  - `OPENING_CONTRACT_VERSION`, `OPENING_DETECTION_CRITERIA_VERSION` e os tetos de detecção;
+  - a cobertura declarada de cada consulta e, por unidade, cobertura, total e sugestões (id + base);
+  - o estado completo de cada unidade sugerida ou alvo de vínculo (custo, data de entrada, condição, situação, série, origem de abertura);
+  - **todas** as vendas legadas (valores, competência, rótulo, hash do arquivo, aba, linha e versão de mapeamento) e **todas** as vendas operacionais (data, títulos, receita e custo) da empresa, porque a prévia consolidada soma esses valores;
+  - pares candidatos com base, flag de divergência e as comparações exibidas, cobertura por linha legada e meses atravessados.
+
+  Mudar o valor de um candidato já divergente, adicionar uma venda sem candidato, trocar a versão de mapeamento ou a cobertura altera o hash. Todas as listas entram em ordem canônica, independente da ordem de leitura.
+- **`requestHash`** (idempotência): conteúdo + `expectedReviewVersion` + `userConfirmedEffect`. Não contém o estado do servidor, como na MIG-02.
+
+### Ordem do comando (`evaluateOpeningIdempotentCommand`)
+
+1. **Autorização** (sessão + `owner`), antes de qualquer leitura.
+2. Pré-requisitos estruturais e `requestHash`.
+3. **Replay antes de reler o estado vivo.** `completed` com mesmo `requestHash` e mesmo ator devolve o recibo original (`replayed: true`). O `reviewContextHash` **não** é recomputado nem presumido novo: a própria confirmação alterou o estado lido (abertura existente, unidades criadas). Conteúdo ou ator diferente dá `idempotency_conflict`; `abandoned` dá `command_abandoned`; `in_progress` dá `in_progress`.
+4. **Somente com chave inédita:** recomputar `buildReviewOpeningResult` **dentro da transação, sob trava, com o mesmo contexto que será gravado**, e comparar. `contentHash` diferente dá `review_version_mismatch`. `reviewContextHash` diferente dá `concurrent_conflict_detected` (sem gravar). `canConfirm: false` dá `review_blocked`. Só então `execute_new`, e a gravação ocorre na mesma transação, sem reler o estado entre a validação e o commit.
 
 ## 3. Fronteira de autorização
 
@@ -51,21 +65,34 @@ Mesmo desenho da MIG-02. `reviewVersion = ${contentHash}.${reviewContextHash}` (
 
 **Estoque físico (CA-31).**
 - Identidade por **unidade**, não por linha: `OpeningUnitOrigin` = origem de linha MIG-02 + `unitOrdinal`. Chave `companyId::sha256::s{sheet}::r{row}::u{n}`; `unitKey = rowId#n`. `fileName` e `mappingVersion` ficam só na auditoria. Linha de quantidade N gera N unidades, sem série nem data inventadas.
+- Origem por unidade (`OpeningUnitOrigin`): `spreadsheet_row` (hash, aba, linha) ou `manual_entry` (`entryId`, sem arquivo, hash, aba ou linha). Fonte em arquivo exige origem de planilha **e** que a proveniência de cada unidade corresponda a uma entrada de `auditFiles` (hash, aba, arquivo e versão de mapeamento): `unit_provenance_not_in_audit_files`. `manual_conference` não aceita `auditFiles`, origem de planilha nem proveniência (`unit_source_mismatch`). O contrato nunca inventa fonte de planilha para conferência manual.
 - Seleção parcial: `selected`, `disposition` (`create_physical_unit`, `link_existing_unit`, `keep_in_review`, `ignore`) e `unselectedCandidateUnitsCount`. Só `create` e `link` têm efeito.
 - Quantidade ausente (`null`) nunca vira 0 ou 1 (`quantity_unknown`).
 - Custo `OpeningUnitCost`: `declared` (sempre positivo), `confirmed_zero` (confirmação por unidade) ou `unknown`. Zero silencioso é `cost_zero_requires_confirmation`. Custo desconhecido não entra na soma (`knownCostAggregateCents`) e a `costCoverage` mostra `complete`, `partial` ou `none`.
 - Data de entrada é `LegacyBusinessDate`. `month_only` e `unknown` ficam fora de idade e giro (`ageEligibleUnits` conta só `exact_date`) e nada é deduzido. Entrada posterior à referência é recusada.
 - Situação: `available`, `pending_inspection` (em avaliação) e `reserved` ficam separadas em `byStatus`. `reserved` é tipada, mas bloqueia (decisão aberta). Saídas e manutenção não entram.
-- **Vínculo de sugestão:** `detectStockSuggestions` sugere unidades físicas da mesma empresa por série ou por título normalizado + condição. Sugerir nunca vincula. `create_physical_unit` exige `acknowledgedSuggestionItemIds` cobrindo todas as sugestões, e `link_existing_unit` exige `linkTargetItemId` físico, da empresa, ainda não ligado a outra origem e usado uma vez no lote. **Vincular não altera** a unidade existente, só registra a origem de abertura.
+- **Vínculo de sugestão:** `lookupStockSuggestions` sugere unidades físicas da mesma empresa, por índice de série exata e de título normalizado + condição. Sugerir nunca vincula. `create_physical_unit` exige `acknowledgedSuggestionItemIds` cobrindo todas as sugestões (só com cobertura completa, §4.1). **Número de série exato já registrado em estoque físico nunca cria outra unidade**, nem com a sugestão reconhecida (`serial_already_registered`): use vínculo ou mantenha em revisão. `link_existing_unit` exige `linkTargetItemId` físico, da empresa, ainda não ligado a outra origem e usado uma vez no lote.
+- **Vínculo não aplica nem soma valores da planilha.** O vínculo só registra a origem de abertura. O resumo separa dois eixos: `effectSummary.stock` descreve só o **estoque novo** (unidades a criar: custo, situação, data, idade) e `effectSummary.linkedStock` descreve o estado **atual** das unidades já contabilizadas (custo atual conhecido ou desconhecido e sua soma, situação, data de entrada, cobertura) com `differences` campo a campo (custo, condição, situação e data) entre planilha e item. `sheetValuesApplied` e `countedAsNewStock` são `false` por tipo. Exemplo coberto por teste: item existente com custo desconhecido e planilha com custo declarado e data conhecida mantém `costKnownUnits = 0`, `ageEligibleUnits = 0` e exibe as diferenças.
 - Reenvio: origem que já criou ou vinculou unidade vira `already_existing_same_origin` (aviso, zero duplicação).
 
 **Saldos por natureza.** Três naturezas obrigatórias e independentes: `cash`, `receivable`, `payable`. Cada uma é `declared` (positivo, centavos exatos), `confirmed_zero` ou `unknown` (bloqueia), com `conferredByUser: true`. Detalhamento opcional só em `receivable`/`payable`: a soma em `bigint` precisa ser exatamente o total (`breakdown_total_mismatch`, com diferença exposta) e o vencimento é `LegacyBusinessDate`, nunca deduzido. O contrato não calcula posição líquida.
 
-**Sobreposição de fontes (CA-43).** `detectOverlapCandidates` sugere pares venda legada × venda operacional da mesma empresa e do mesmo mês, por receita igual ou rótulo semelhante. A decisão é por par (`link_same_fact`, `distinct_occurrences`, `keep_unreconciled`), exige reconhecer todos os pares exibidos da mesma linha legada e o vínculo é estritamente 1:1. Estados: `linked`, `pending_value_decision` (vinculado com valores divergentes), `distinct`, `unreconciled`. **As duas fontes permanecem consultáveis.** A prévia consolidada (`buildOpeningConsolidatedPreview`) conta a venda detalhada uma vez e só inclui o legado sem par ou com todos os pares `distinct`. Não conciliado, divergente, mês atravessado e posterior ao corte ficam fora e são contados à parte.
+**Sobreposição de fontes (CA-43).** `detectOverlapCandidates` sugere pares venda legada × venda operacional da mesma empresa e do mesmo mês, por receita igual ou rótulo semelhante. A decisão é por par (`link_same_fact`, `distinct_occurrences`, `keep_unreconciled`), exige reconhecer todos os pares exibidos da mesma linha legada e o vínculo é estritamente 1:1. Estados: `linked`, `pending_value_decision` (vinculado com valores divergentes), `distinct`, `unreconciled`. **As duas fontes permanecem consultáveis.** A prévia consolidada (`buildOpeningConsolidatedPreview`) conta a venda detalhada uma vez e só inclui o legado sem par **verificado** (cobertura completa, §4.1) ou com todos os pares `distinct`. Não conciliado, divergente, mês atravessado e posterior ao corte ficam fora e são contados à parte.
 
 **Mês sobreposto ao corte (CA-29).** Com corte inclusivo (proposta provisória), registro legado `month_only` no mês da referência é atravessado quando a data não é o último dia do mês. O contrato fixa `sideOfCutoffDeduced: false` e `includedInConsolidatedView: false`. A decisão é `keep_pending` ou `explicit_reconciliation` (confirmação + justificativa). Isso registra a atestação, sem dividir valores nem datas. Registros posteriores ao corte geram `legacy_record_after_cutoff` (aviso).
 
 **Pendências (`OpeningPendingItem`).** `kind`, `status` (`open`, `blocked_by_decision`, `resolved`), `blocksConfirmation`, `subjectId` e `decisionId`. Bloqueiam a confirmação: unidade reservada e natureza de saldo ausente. Não bloqueiam e ficam visíveis: custo ou data de entrada desconhecidos, unidade em revisão, mês atravessado, sobreposição sem decisão ou com valores divergentes, registro posterior ao corte e `cutoff_real_values_unapproved`.
+
+### 4.1 Cobertura limitada da busca de candidatos e fronteira de consulta
+
+Reaproveita o desenho `candidateCoverage` da MIG-02 (`complete` ou `partial_bounded`) e acrescenta `not_reviewed`.
+
+- **Fronteira server-side (`OPENING_LOOKUP_BOUNDARY`).** O servidor não varre a base a cada linha. Estoque: índice por empresa + série exata e por empresa + título e condição normalizados, só estoque físico. Sobreposição: índice por empresa + ano-mês de competência. Cada consulta lê no máximo `cap + 1` resultados para detectar truncamento. O contrato puro reproduz essa fronteira com índices (`buildStockSuggestionIndex`, vendas por mês) sobre as listas fornecidas, sem varredura por linha.
+- **Tetos.** `maxSuggestionsPerUnit = 20` e `maxOverlapPairsPerLegacyRecord = 20`, ambos limitados a `maxAcknowledgedCandidatesPerPair = 50`. Portanto o reconhecimento exigido nunca ultrapassa o teto de chaves. Se há mais resultados, exibe-se o recorte (série exata primeiro) com `totalCount` e cobertura `partial_bounded`.
+- **Cobertura declarada pelo servidor** (`OpeningServerValidationContext.lookupCoverage`, server-only): `stock`, `legacy` e `operational`. Ausente significa `not_reviewed`. A cobertura efetiva de cada unidade ou linha legada é a pior entre a fonte e o corte por teto.
+- **O que a cobertura incompleta impede.** Estoque: `create_physical_unit` com cobertura diferente de `complete` é recusado (`suggestion_coverage_incomplete`, estado `candidate_coverage_incomplete`), ainda que todas as exibidas sejam reconhecidas. Alternativas explícitas: `keep_in_review` ou vínculo a unidade conhecida. Sobreposição: `distinct_occurrences` é recusado (`overlap_coverage_incomplete`). Alternativas: `keep_unreconciled` ou vínculo com reconhecimento das exibidas.
+- **Ausência de par não é prova.** A prévia distingue, por linha legada, `no_candidates_verified` (só com cobertura `complete`), `has_candidates`, `candidates_truncated` e `not_reviewed` (inclui competência desconhecida). Só o primeiro entra no consolidado como legado sem sobreposição. `not_reviewed` fica fora (`excludedNotReviewedLegacyCount`) e um item de pendência `overlap_coverage_incomplete` torna a lacuna visível. `overlapReviewCoverage` expõe a cobertura efetiva da prévia.
+- **Divergência de valores** continua sinalizada em qualquer cobertura: o par vinculado fica `pending_value_decision`, fora do consolidado, conforme `MIG03-OVERLAP-VALUE-PRECEDENCE`.
 
 ## 5. Decisões de negócio ainda abertas
 
@@ -89,7 +116,7 @@ Continuam abertas as decisões herdadas de D-11/D-18 (consolidação geral com o
 
 ## 6. Invariantes para o próximo incremento (backend)
 
-1. **Atomicidade e idempotência.** Uma transação grava corte, unidades, vínculos, saldos e decisões. Tabela de comandos existente (`internal.command_executions`) com `command_type = 'confirm_opening'`. Replay `completed` com mesmo `requestHash` e ator devolve o recibo original **antes** de reler o estado vivo.
+1. **Atomicidade e idempotência.** Uma transação grava corte, unidades, vínculos, saldos e decisões. Tabela de comandos existente (`internal.command_executions`) com `command_type = 'confirm_opening'`. Replay `completed` com mesmo `requestHash` e ator devolve o recibo original **antes** de reler o estado vivo. No primeiro commit, `reviewContextHash` e `contentHash` são recomputados **na mesma transação** que grava, com o mesmo contexto lido sob trava, e divergência recusa sem gravar. As consultas de candidatos usam os índices e tetos de `OPENING_LOOKUP_BOUNDARY` e declaram a cobertura de cada uma.
 2. **Uma abertura por empresa** (`unique(company_id)` enquanto `MIG03-REOPENING` estiver aberta), com concorrência resolvida por trava, de modo que duas confirmações simultâneas gravem uma só.
 3. **Unicidade por unidade.** `unique(company_id, opening_unit_origin_key)` evita recriar unidade em reenvio ou corrida. Vínculo com `unique(company_id, item_id)` impede ligar a mesma unidade a duas origens.
 4. **Isolamento.** `company_id` em toda tabela nova, RLS por vínculo `owner` ativo, FKs compostas `(company_id, id)` para impedir referência cruzada, RPCs `security definer` com `search_path` fixo e resolução server-only de ator, fuso e dia de negócio.
@@ -102,7 +129,7 @@ Continuam abertas as decisões herdadas de D-11/D-18 (consolidação geral com o
 
 ## 7. Provas sintéticas deste checkpoint
 
-`openingContract.test.ts` cobre, sem dado real: autorização e chaves server-only; data de referência e abertura repetida; identidade por unidade, seleção parcial, custo zero/ausente, datas desconhecidas e mensais, quantidade ausente, situações separadas, reenvio, sugestões, vínculo entre empresas (CA-31); saldos por natureza e detalhamento exato (CA-31); mês atravessado, último dia, posterior ao corte e conciliação explícita (CA-29); sobreposição com vínculo, distinto, divergente, 1:1 e outra empresa (CA-43); hashes canônicos, hash do pedido, hash de contexto e catálogo de decisões abertas.
+`openingContract.test.ts` (47 casos) cobre, sem dado real: autorização e chaves server-only; data de referência e abertura repetida; identidade por unidade, seleção parcial, custo zero/ausente, datas desconhecidas e mensais, quantidade ausente, situações separadas, reenvio, sugestões, vínculo entre empresas (CA-31); saldos por natureza e detalhamento exato (CA-31); mês atravessado, último dia, posterior ao corte e conciliação explícita (CA-29); sobreposição com vínculo, distinto, divergente, 1:1 e outra empresa (CA-43); hashes canônicos e catálogo de decisões abertas; **corretivo:** versão da revisão alterada por valor de candidato divergente, venda nova sem candidato, custo, mapeamento, cobertura e estado do alvo, e estável sob reordenação; máquina do comando (autorização, primeiro commit, replay após o commit sem presumir hash novo, conflito de ator e de conteúdo, abertura existente, abandonado); vínculo fora do estoque novo com discrepância real; série duplicada; proveniência contra `auditFiles` e conferência manual; teto de sugestões e de pares, cobertura parcial e não revisada, e a alternativa de manter em revisão.
 
 Pendente para os próximos incrementos, não coberto aqui: migration, RPC, concorrência real, rollback, upgrade e uso no celular (exigem banco e interface).
 

@@ -6,6 +6,7 @@ import {
   type MoneyCents,
 } from '../domain/contracts'
 import { parseMigrationReviewVersion } from './confirmationDomain'
+import { OPENING_LIMITS as OPENING_LIMITS_FOR_TEST } from './openingTypes'
 import type { ExistingLegacyRecordSummary, MigrationAuditProvenance } from './confirmationTypes'
 import {
   OPENING_BALANCE_NATURES,
@@ -22,6 +23,8 @@ import {
   evaluateOpeningReview,
   findForbiddenOpeningPayloadKeys,
   formatOverlapPairKey,
+  evaluateOpeningIdempotentCommand,
+  buildReviewOpeningResult,
   isUncertainOpeningOutcome,
   type ConfirmOpeningInput,
   type ExistingStockUnitSummary,
@@ -31,6 +34,7 @@ import {
   type OpeningStockUnitInput,
   type OperationalSaleSummary,
   type ReviewOpeningInput,
+  type StoredOpeningCommandSnapshot,
 } from './index'
 
 const COMPANY = 'company-a'
@@ -70,6 +74,7 @@ function unit(
     unitKey: buildOpeningUnitKey(rowId, ordinal),
     rowId,
     origin: {
+      kind: 'spreadsheet_row',
       companyId: COMPANY,
       contentSha256: SHA,
       sheetIndex: 0,
@@ -161,6 +166,7 @@ function serverContext(overrides: Partial<OpeningServerValidationContext> = {}):
     membershipRole: 'owner',
     serverBusinessDate: '2026-12-11',
     serverTimezone: 'America/Sao_Paulo',
+    lookupCoverage: { stock: 'complete', legacy: 'complete', operational: 'complete' },
     ...overrides,
   }
 }
@@ -174,6 +180,8 @@ function existingUnit(overrides: Partial<ExistingStockUnitSummary> = {}): Existi
     condition: 'used',
     operationalStatus: 'available',
     serialNumber: null,
+    allocatedCostCents: cents(10_000),
+    entryDate: '2026-11-02',
     openingUnitOriginKey: null,
     ...overrides,
   }
@@ -880,5 +888,498 @@ describe('MIG-03 · hashes, revisão explícita e decisões abertas', () => {
       expect(ids).toContain(id)
     }
     expect(Object.values(OPENING_PENDING_POLICIES_SNAPSHOT).some((value) => value === 'resolved')).toBe(false)
+  })
+})
+
+
+describe('MIG-03 · versão da revisão vinculada a valores, critérios e proveniência', () => {
+  const legacy = legacySale('l-1', monthOnly(2026, 11))
+  const diverging = (revenue: number) => operationalSale('s-1', { totalRevenueCents: cents(revenue) })
+  const base = (extra: Partial<OpeningServerValidationContext> = {}) =>
+    serverContext({ existingLegacyRecords: [legacy], operationalSales: [diverging(30_000)], ...extra })
+  const hashOf = (context: OpeningServerValidationContext) =>
+    computeOpeningReviewContextHash(review(), context)
+
+  it('valor de candidato já divergente muda a versão mesmo com mesma chave e mesma flag', async () => {
+    const legacyDivergent = legacySale('l-1', monthOnly(2026, 11), { totalRevenueCents: cents(10_000) })
+    const a = await hashOf(base({ existingLegacyRecords: [legacyDivergent], operationalSales: [diverging(30_000)] }))
+    const b = await hashOf(base({ existingLegacyRecords: [legacyDivergent], operationalSales: [diverging(40_000)] }))
+    const reviewA = evaluateOpeningReview(review(), base({ existingLegacyRecords: [legacyDivergent], operationalSales: [diverging(30_000)] }))
+    const reviewB = evaluateOpeningReview(review(), base({ existingLegacyRecords: [legacyDivergent], operationalSales: [diverging(40_000)] }))
+    // Mesma chave e mesma flag nos dois casos (rótulo semelhante), valores distintos.
+    expect(reviewA.effectSummary.overlap.candidatePairs[0]?.pair.pairKey).toBe(
+      reviewB.effectSummary.overlap.candidatePairs[0]?.pair.pairKey,
+    )
+    expect(reviewA.effectSummary.overlap.candidatePairs[0]?.pair.valuesDiverge).toBe(true)
+    expect(reviewB.effectSummary.overlap.candidatePairs[0]?.pair.valuesDiverge).toBe(true)
+    expect(a).not.toBe(b)
+  })
+
+  it('venda nova sem candidato, custo, mapeamento, cobertura e estado do alvo mudam a versão', async () => {
+    const baseHash = await hashOf(base())
+    const newSale = operationalSale('s-9', { itemTitles: ['Fonte sintetica'], totalRevenueCents: cents(5_000), businessDate: '2026-10-02' })
+    expect(await hashOf(base({ operationalSales: [diverging(30_000), newSale] }))).not.toBe(baseHash)
+    expect(
+      await hashOf(base({ existingLegacyRecords: [legacySale('l-1', monthOnly(2026, 11), { totalCostCents: cents(1) })] })),
+    ).not.toBe(baseHash)
+    const remapped = { ...legacy, provenance: { ...legacy.provenance, mappingVersion: 'map.v2' } }
+    expect(await hashOf(base({ existingLegacyRecords: [remapped] }))).not.toBe(baseHash)
+    expect(
+      await hashOf(base({ lookupCoverage: { stock: 'complete', legacy: 'complete', operational: 'partial_bounded' } })),
+    ).not.toBe(baseHash)
+
+    const linkInput = review({
+      stockUnits: [unit(2, 1, { disposition: 'link_existing_unit', linkTargetItemId: 'item-1' })],
+    })
+    const withTarget = (extra: Partial<ExistingStockUnitSummary>) =>
+      computeOpeningReviewContextHash(linkInput, serverContext({ existingStockUnits: [existingUnit(extra)] }))
+    const targetBase = await withTarget({})
+    expect(await withTarget({ allocatedCostCents: null })).not.toBe(targetBase)
+    expect(await withTarget({ entryDate: null })).not.toBe(targetBase)
+    expect(await withTarget({ operationalStatus: 'reserved' })).not.toBe(targetBase)
+  })
+
+  it('o contexto independe da ordem de leitura', async () => {
+    const records = [legacySale('l-1', monthOnly(2026, 11)), legacySale('l-2', monthOnly(2026, 10), { productOrLabel: 'Outro' })]
+    const sales = [operationalSale('s-1'), operationalSale('s-2', { businessDate: '2026-10-05' })]
+    const forward = await hashOf(serverContext({ existingLegacyRecords: records, operationalSales: sales }))
+    const reversed = await hashOf(
+      serverContext({ existingLegacyRecords: [...records].reverse(), operationalSales: [...sales].reverse() }),
+    )
+    expect(reversed).toBe(forward)
+  })
+
+  it('hash do pedido é separado do contexto: só vincula a versão esperada e o conteúdo', async () => {
+    const input = review()
+    const result = await buildReviewOpeningResult(input, serverContext())
+    const changedContext = await buildReviewOpeningResult(input, base())
+    expect(changedContext.contentHash).toBe(result.contentHash)
+    expect(changedContext.reviewContextHash).not.toBe(result.reviewContextHash)
+    const asConfirm = (version: string): ConfirmOpeningInput => ({
+      ...input,
+      idempotencyKey: 'k-1',
+      expectedReviewVersion: version,
+      userConfirmedEffect: true,
+    })
+    expect(await computeOpeningCommandRequestHash(asConfirm(result.reviewVersion))).not.toBe(
+      await computeOpeningCommandRequestHash(asConfirm(changedContext.reviewVersion)),
+    )
+  })
+
+  describe('máquina de estados do comando', () => {
+    const receiptOf = (version: string): StoredOpeningCommandSnapshot['receipt'] =>
+      ({ openingId: 'op-1', replayed: false, reviewVersion: version }) as unknown as StoredOpeningCommandSnapshot['receipt']
+    const confirmFrom = (input: ReviewOpeningInput, version: string, key = 'k-1'): ConfirmOpeningInput => ({
+      ...input,
+      idempotencyKey: key,
+      expectedReviewVersion: version,
+      userConfirmedEffect: true,
+    })
+
+    it('autoriza antes de tudo e valida pré-requisitos', async () => {
+      const input = review()
+      const live = await buildReviewOpeningResult(input, serverContext())
+      expect(
+        await evaluateOpeningIdempotentCommand({
+          input: confirmFrom(input, live.reviewVersion),
+          existingCommands: [],
+          serverContext: serverContext({ membershipRole: null }),
+        }),
+      ).toEqual({ decision: 'unauthorized', code: 'forbidden' })
+      const missingKey = await evaluateOpeningIdempotentCommand({
+        input: confirmFrom(input, live.reviewVersion, ' '),
+        existingCommands: [],
+        serverContext: serverContext(),
+      })
+      expect(missingKey).toMatchObject({ decision: 'validation_failed', code: 'missing_idempotency_key' })
+    })
+
+    it('primeiro commit: mesmo contexto executa; contexto ou conteúdo alterado recusa sem gravar', async () => {
+      const input = review()
+      const ctx = serverContext()
+      const live = await buildReviewOpeningResult(input, ctx)
+      const ok = await evaluateOpeningIdempotentCommand({
+        input: confirmFrom(input, live.reviewVersion),
+        existingCommands: [],
+        serverContext: ctx,
+      })
+      expect(ok.decision).toBe('execute_new')
+
+      const changedValues = serverContext({
+        existingLegacyRecords: [legacySale('l-1', monthOnly(2026, 11))],
+        operationalSales: [operationalSale('s-1', { totalRevenueCents: cents(1) })],
+      })
+      const concurrent = await evaluateOpeningIdempotentCommand({
+        input: confirmFrom(input, live.reviewVersion),
+        existingCommands: [],
+        serverContext: changedValues,
+      })
+      expect(concurrent.decision).toBe('concurrent_conflict_detected')
+
+      const mismatch = await evaluateOpeningIdempotentCommand({
+        input: confirmFrom(review({ stockUnits: [unit(3, 1)] }), live.reviewVersion),
+        existingCommands: [],
+        serverContext: ctx,
+      })
+      expect(mismatch).toMatchObject({ decision: 'validation_failed', code: 'review_version_mismatch' })
+    })
+
+    it('replay de comando confirmado não presume hash novo e conflito de outro pedido ou ator é recusado', async () => {
+      const input = review()
+      const live = await buildReviewOpeningResult(input, serverContext())
+      const confirm = confirmFrom(input, live.reviewVersion)
+      const stored: StoredOpeningCommandSnapshot = {
+        companyId: COMPANY,
+        commandType: 'confirm_opening',
+        idempotencyKey: 'k-1',
+        requestHash: await computeOpeningCommandRequestHash(confirm),
+        actorUserId: 'user-1',
+        status: 'completed',
+        executionId: 'exec-1',
+        receipt: receiptOf(live.reviewVersion),
+      }
+      // Estado do banco já alterado pela própria confirmação (abertura existente, nova unidade).
+      const afterCommit = serverContext({
+        existingOpening: { openingId: 'op-1', companyId: COMPANY, referenceDate: REFERENCE },
+        existingStockUnits: [existingUnit({ openingUnitOriginKey: `${COMPANY}::${SHA}::s0::r2::u1` })],
+      })
+      const replay = await evaluateOpeningIdempotentCommand({
+        input: confirm,
+        existingCommands: [stored],
+        serverContext: afterCommit,
+      })
+      expect(replay).toMatchObject({ decision: 'replay_completed', executionId: 'exec-1' })
+      expect(replay.decision === 'replay_completed' && replay.receipt.replayed).toBe(true)
+
+      const otherActor = await evaluateOpeningIdempotentCommand({
+        input: confirm,
+        existingCommands: [stored],
+        serverContext: { ...afterCommit, actorUserId: 'user-2' },
+      })
+      expect(otherActor.decision).toBe('idempotency_conflict')
+      const otherPayload = await evaluateOpeningIdempotentCommand({
+        input: confirmFrom(review({ stockUnits: [unit(3, 1)] }), live.reviewVersion),
+        existingCommands: [stored],
+        serverContext: afterCommit,
+      })
+      expect(otherPayload.decision).toBe('idempotency_conflict')
+
+      // Chave nova com abertura já confirmada: bloqueia, sem reescrever.
+      const fresh = await evaluateOpeningIdempotentCommand({
+        input: confirmFrom(input, (await buildReviewOpeningResult(input, afterCommit)).reviewVersion, 'k-2'),
+        existingCommands: [stored],
+        serverContext: afterCommit,
+      })
+      expect(fresh.decision).toBe('review_blocked')
+      expect(
+        await evaluateOpeningIdempotentCommand({
+          input: confirm,
+          existingCommands: [{ ...stored, status: 'abandoned' }],
+          serverContext: afterCommit,
+        }),
+      ).toMatchObject({ decision: 'command_abandoned' })
+    })
+  })
+})
+
+describe('MIG-03 · vínculo não soma como estoque novo (CA-31)', () => {
+  const linked = (extra: Partial<ExistingStockUnitSummary> = {}) =>
+    serverContext({
+      existingStockUnits: [
+        existingUnit({ allocatedCostCents: null, entryDate: null, condition: 'new_sealed', ...extra }),
+      ],
+    })
+  const linkUnit = unit(2, 1, {
+    disposition: 'link_existing_unit',
+    linkTargetItemId: 'item-1',
+    unitCost: { kind: 'declared', cents: cents(50_000) },
+    entryDate: exact('2026-10-01'),
+    status: 'pending_inspection',
+  })
+
+  it('item existente com custo e data desconhecidos prevalece sobre a planilha e a diferença é mostrada', () => {
+    const result = evaluateOpeningReview(review({ stockUnits: [linkUnit] }), linked())
+    expect(result.canConfirm).toBe(true)
+    const stock = result.effectSummary.stock
+    expect(stock.unitsToLink).toBe(1)
+    expect(stock.unitsToCreate).toBe(0)
+    expect(stock.costKnownUnits).toBe(0)
+    expect(stock.knownCostAggregateCents).toBe(0n)
+    expect(stock.ageEligibleUnits).toBe(0)
+    expect(stock.entryDateExactUnits).toBe(0)
+    expect(stock.byStatus).toEqual({ available: 0, reserved: 0, pending_inspection: 0 })
+
+    const axis = result.effectSummary.linkedStock
+    expect(axis).toMatchObject({
+      linkedUnits: 1,
+      sheetValuesApplied: false,
+      countedAsNewStock: false,
+      currentCostUnknownUnits: 1,
+      currentCostKnownUnits: 0,
+      currentKnownCostAggregateCents: 0n,
+      currentCostCoverage: 'none',
+      currentEntryDateUnknownUnits: 1,
+      byCurrentStatus: { available: 1 },
+    })
+    expect(axis.differences.map((diff) => [diff.field, diff.sheetDisplay, diff.currentDisplay])).toEqual([
+      ['cost', '50000 centavos', 'desconhecido'],
+      ['condition', 'used', 'new_sealed'],
+      ['status', 'pending_inspection', 'available'],
+      ['entryDate', '2026-10-01', 'desconhecida'],
+    ])
+    expect(
+      result.fieldErrors.find((error) => error.code === 'link_value_differs_from_existing'),
+    ).toMatchObject({ severity: 'warning' })
+    expect(result.pendingItems.map((item) => item.kind)).not.toContain('unit_cost_unknown')
+  })
+
+  it('item existente com custo conhecido soma só no eixo do vínculo', () => {
+    const result = evaluateOpeningReview(
+      review({ stockUnits: [linkUnit, unit(3, 1, { title: 'Outro item sintetico' })] }),
+      linked({ allocatedCostCents: cents(7_000), entryDate: '2026-09-01' }),
+    )
+    expect(result.effectSummary.stock.knownCostAggregateCents).toBe(10_000n)
+    expect(result.effectSummary.linkedStock.currentKnownCostAggregateCents).toBe(7_000n)
+    expect(result.effectSummary.linkedStock.currentCostCoverage).toBe('complete')
+  })
+
+  it('número de série já registrado não cria outra unidade nem com reconhecimento da sugestão', () => {
+    const existing = existingUnit({ serialNumber: 'SN-0001', title: 'Titulo diferente' })
+    const input = (extra: Partial<OpeningStockUnitInput>) =>
+      review({ stockUnits: [unit(2, 1, { serialNumber: 'sn-0001', acknowledgedSuggestionItemIds: ['item-1'], ...extra })] })
+    const ctx = serverContext({ existingStockUnits: [existing] })
+
+    const create = evaluateOpeningReview(input({}), ctx)
+    expect(create.canConfirm).toBe(false)
+    expect(codes(create, 'row-2#1')).toContain('serial_already_registered')
+    expect(create.effectSummary.stock.unitsToCreate).toBe(0)
+
+    expect(evaluateOpeningReview(input({ disposition: 'link_existing_unit', linkTargetItemId: 'item-1' }), ctx).canConfirm).toBe(true)
+    expect(evaluateOpeningReview(input({ disposition: 'keep_in_review' }), ctx).canConfirm).toBe(true)
+
+    const sold = evaluateOpeningReview(input({}), serverContext({ existingStockUnits: [{ ...existing, operationalStatus: 'sold' }] }))
+    expect(codes(sold, 'row-2#1')).not.toContain('serial_already_registered')
+  })
+})
+
+describe('MIG-03 · proveniência da unidade e conferência manual', () => {
+  it('proveniência precisa corresponder a uma entrada de auditFiles', () => {
+    const ok = evaluateOpeningReview(review(), serverContext())
+    expect(ok.canConfirm).toBe(true)
+    const wrongSheet = unit(2, 1, { provenance: { ...provenance(2), sheetName: 'Outra' } })
+    expect(codes(evaluateOpeningReview(review({ stockUnits: [wrongSheet] }), serverContext()), 'row-2#1')).toContain(
+      'unit_provenance_not_in_audit_files',
+    )
+    const wrongMapping = unit(2, 1, { provenance: { ...provenance(2), mappingVersion: 'map.v9' } })
+    expect(codes(evaluateOpeningReview(review({ stockUnits: [wrongMapping] }), serverContext()), 'row-2#1')).toContain(
+      'unit_provenance_not_in_audit_files',
+    )
+    const otherFile = 'b'.repeat(64)
+    const foreign = unit(2, 1, {
+      origin: { kind: 'spreadsheet_row', companyId: COMPANY, contentSha256: otherFile, sheetIndex: 0, rowNumber: 2, unitOrdinal: 1 },
+      provenance: provenance(2, otherFile),
+    })
+    expect(codes(evaluateOpeningReview(review({ stockUnits: [foreign] }), serverContext()), 'row-2#1')).toContain(
+      'unit_provenance_not_in_audit_files',
+    )
+  })
+
+  const manualUnit = (extra: Partial<OpeningStockUnitInput> = {}): OpeningStockUnitInput => ({
+    ...unit(2, 1),
+    unitKey: 'manual-1#1',
+    rowId: 'manual-1',
+    origin: { kind: 'manual_entry', companyId: COMPANY, entryId: 'manual-1', unitOrdinal: 1 },
+    provenance: null,
+    ...extra,
+  })
+  const manualReview = (
+    units: OpeningStockUnitInput[],
+    auditFiles: ReviewOpeningInput['auditFiles'] = [],
+  ) =>
+    review({
+      cutoff: { referenceDate: REFERENCE, sourceKind: 'manual_conference', sourceDescription: 'Conferência física sintética' },
+      auditFiles,
+      stockUnits: units,
+    })
+
+  it('conferência manual não inventa fonte de planilha', () => {
+    const ok = evaluateOpeningReview(manualReview([manualUnit()]), serverContext())
+    expect(ok.canConfirm).toBe(true)
+    expect(ok.units[0]?.canonicalUnitOriginKey).toBe(`${COMPANY}::manual::manual-1::u1`)
+
+    const withFiles = evaluateOpeningReview(manualReview([manualUnit()], review().auditFiles), serverContext())
+    expect(codes(withFiles)).toContain('invalid_audit_files')
+
+    const spreadsheetInManual = evaluateOpeningReview(manualReview([unit(2, 1)]), serverContext())
+    expect(codes(spreadsheetInManual, 'row-2#1')).toContain('unit_source_mismatch')
+
+    const manualInSpreadsheet = evaluateOpeningReview(review({ stockUnits: [manualUnit()] }), serverContext())
+    expect(codes(manualInSpreadsheet, 'manual-1#1')).toContain('unit_source_mismatch')
+
+    const fakeProvenance = evaluateOpeningReview(
+      manualReview([manualUnit({ provenance: provenance(2) })]),
+      serverContext(),
+    )
+    expect(codes(fakeProvenance, 'manual-1#1')).toContain('unit_source_mismatch')
+  })
+})
+
+describe('MIG-03 · cobertura limitada da busca de candidatos (padrão MIG-02)', () => {
+  it('sem cobertura declarada tudo é não revisado e criar unidade nova fica bloqueado', () => {
+    const result = evaluateOpeningReview(review(), serverContext({ lookupCoverage: undefined }))
+    expect(result.lookupCoverage).toEqual({ stock: 'not_reviewed', legacy: 'not_reviewed', operational: 'not_reviewed' })
+    expect(result.units[0]?.state).toBe('candidate_coverage_incomplete')
+    expect(result.units[0]?.suggestionCoverage).toBe('not_reviewed')
+    expect(codes(result, 'row-2#1')).toContain('suggestion_coverage_incomplete')
+    expect(result.canConfirm).toBe(false)
+
+    const keep = evaluateOpeningReview(
+      review({ stockUnits: [unit(2, 1, { disposition: 'keep_in_review' })] }),
+      serverContext({ lookupCoverage: undefined }),
+    )
+    expect(keep.canConfirm).toBe(true)
+  })
+
+  it('consulta de estoque parcial bloqueia criar mesmo com reconhecimento e permite vincular', () => {
+    const partial = serverContext({
+      lookupCoverage: { stock: 'partial_bounded', legacy: 'complete', operational: 'complete' },
+      existingStockUnits: [existingUnit()],
+    })
+    const create = evaluateOpeningReview(
+      review({ stockUnits: [unit(2, 1, { acknowledgedSuggestionItemIds: ['item-1'] })] }),
+      partial,
+    )
+    expect(create.units[0]?.state).toBe('candidate_coverage_incomplete')
+    const link = evaluateOpeningReview(
+      review({ stockUnits: [unit(2, 1, { disposition: 'link_existing_unit', linkTargetItemId: 'item-1' })] }),
+      partial,
+    )
+    expect(link.canConfirm).toBe(true)
+  })
+
+  it('teto de sugestões: truncamento é marcado, série vem primeiro e criar fica bloqueado', () => {
+    const many = Array.from({ length: 25 }, (_, index) =>
+      existingUnit({ itemId: `item-${String(index).padStart(2, '0')}` }),
+    )
+    const serialHit = existingUnit({ itemId: 'item-zz', title: 'Outro titulo', serialNumber: 'SN-9' })
+    const ctx = serverContext({ existingStockUnits: [...many, serialHit] })
+    const input = review({ stockUnits: [unit(2, 1, { serialNumber: 'sn-9' })] })
+    const result = evaluateOpeningReview(input, ctx)
+    const evaluation = result.units[0]!
+    expect(evaluation.suggestionTotalCount).toBe(26)
+    expect(evaluation.suggestions).toHaveLength(OPENING_LIMITS_FOR_TEST.maxSuggestionsPerUnit)
+    expect(evaluation.suggestions[0]).toEqual({ existingItemId: 'item-zz', basis: 'serial_number' })
+    expect(evaluation.suggestionCoverage).toBe('partial_bounded')
+    expect(evaluation.suggestions.length).toBeLessThanOrEqual(OPENING_LIMITS_FOR_TEST.maxAcknowledgedCandidatesPerPair)
+
+    const allAck = evaluateOpeningReview(
+      review({ stockUnits: [unit(2, 1, { acknowledgedSuggestionItemIds: evaluation.suggestions.map((s) => s.existingItemId) })] }),
+      serverContext({ existingStockUnits: many }),
+    )
+    expect(codes(allAck, 'row-2#1')).toContain('suggestion_coverage_incomplete')
+    expect(allAck.canConfirm).toBe(false)
+
+    const keep = evaluateOpeningReview(
+      review({ stockUnits: [unit(2, 1, { disposition: 'keep_in_review' })] }),
+      serverContext({ existingStockUnits: many }),
+    )
+    expect(keep.canConfirm).toBe(true)
+  })
+
+  describe('sobreposição', () => {
+    const legacy = legacySale('l-1', monthOnly(2026, 11))
+    const salesN = (count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        operationalSale(`s-${String(index).padStart(2, '0')}`),
+      )
+    const decide = (decision: OpeningOverlapDecisionInput['decision'], keys: string[], pairKey = keys[0]!) => ({
+      pairKey,
+      decision,
+      acknowledgedPairKeys: keys,
+      note: null,
+    })
+
+    it('mais pares que o teto: exibe o recorte, marca parcial e bloqueia ocorrência distinta', () => {
+      const ctx = serverContext({ existingLegacyRecords: [legacy], operationalSales: salesN(25) })
+      const result = evaluateOpeningReview(review(), ctx)
+      const reviewOfLegacy = result.effectSummary.overlap.legacyReviews[0]!
+      expect(reviewOfLegacy).toMatchObject({
+        totalCandidateCount: 25,
+        shownCandidateCount: OPENING_LIMITS_FOR_TEST.maxOverlapPairsPerLegacyRecord,
+        coverage: 'partial_bounded',
+        status: 'candidates_truncated',
+      })
+      const keys = result.effectSummary.overlap.candidatePairs.map((item) => item.pair.pairKey)
+      expect(keys.length).toBeLessThanOrEqual(OPENING_LIMITS_FOR_TEST.maxAcknowledgedCandidatesPerPair)
+
+      const distinct = evaluateOpeningReview(review({ overlapDecisions: [decide('distinct_occurrences', keys)] }), ctx)
+      expect(codes(distinct)).toContain('overlap_coverage_incomplete')
+      expect(distinct.canConfirm).toBe(false)
+
+      const keep = evaluateOpeningReview(review({ overlapDecisions: [decide('keep_unreconciled', [keys[0]!])] }), ctx)
+      expect(keep.canConfirm).toBe(true)
+      expect(keep.consolidatedPreview.excludedUnreconciledLegacyCount).toBe(1)
+      expect(keep.consolidatedPreview.overlapReviewCoverage).toBe('partial_bounded')
+      expect(keep.pendingItems.map((item) => item.kind)).toContain('overlap_coverage_incomplete')
+
+      const link = evaluateOpeningReview(review({ overlapDecisions: [decide('link_same_fact', keys)] }), ctx)
+      expect(link.canConfirm).toBe(true)
+    })
+
+    it('sem candidatos só vale com cobertura completa; senão é não revisado e fica fora do consolidado', () => {
+      const verified = evaluateOpeningReview(
+        review(),
+        serverContext({ existingLegacyRecords: [legacy], operationalSales: [] }),
+      )
+      expect(verified.effectSummary.overlap.legacyReviews[0]?.status).toBe('no_candidates_verified')
+      expect(verified.consolidatedPreview).toMatchObject({
+        legacyOnlyReconciledCount: 1,
+        excludedNotReviewedLegacyCount: 0,
+        overlapReviewCoverage: 'complete',
+      })
+
+      for (const operational of ['partial_bounded', 'not_reviewed'] as const) {
+        const result = evaluateOpeningReview(
+          review(),
+          serverContext({
+            existingLegacyRecords: [legacy],
+            operationalSales: [],
+            lookupCoverage: { stock: 'complete', legacy: 'complete', operational },
+          }),
+        )
+        expect(result.effectSummary.overlap.legacyReviews[0]?.status).toBe('not_reviewed')
+        expect(result.consolidatedPreview).toMatchObject({
+          legacyOnlyReconciledCount: 0,
+          excludedNotReviewedLegacyCount: 1,
+          overlapReviewCoverage: operational,
+        })
+        expect(result.pendingItems.map((item) => item.kind)).toContain('overlap_coverage_incomplete')
+      }
+
+      const unknownCompetence = evaluateOpeningReview(
+        review(),
+        serverContext({ existingLegacyRecords: [legacySale('l-u', unknownDate())], operationalSales: [] }),
+      )
+      expect(unknownCompetence.effectSummary.overlap.legacyReviews[0]?.status).toBe('not_reviewed')
+      expect(unknownCompetence.consolidatedPreview.excludedNotReviewedLegacyCount).toBe(1)
+    })
+
+    it('valores divergentes seguem sinalizados sob cobertura parcial', () => {
+      const diverging = operationalSale('s-1', { totalRevenueCents: cents(149_000) })
+      const key = formatOverlapPairKey('l-1', 's-1')
+      const result = evaluateOpeningReview(
+        review({ overlapDecisions: [decide('link_same_fact', [key])] }),
+        serverContext({
+          existingLegacyRecords: [legacy],
+          operationalSales: [diverging],
+          lookupCoverage: { stock: 'complete', legacy: 'complete', operational: 'partial_bounded' },
+        }),
+      )
+      expect(result.effectSummary.overlap.pendingValueDecisionPairs).toBe(1)
+      expect(result.consolidatedPreview.excludedPendingValueLegacyCount).toBe(1)
+      expect(result.fieldErrors.find((error) => error.code === 'overlap_values_diverge')?.pendingDecisionId).toBe(
+        'MIG03-OVERLAP-VALUE-PRECEDENCE',
+      )
+    })
   })
 })

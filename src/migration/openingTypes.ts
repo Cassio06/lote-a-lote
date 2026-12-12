@@ -28,7 +28,13 @@ import type {
  *   recebimentos, despesas ou pagamentos anteriores e nunca presume dívida liquidada.
  */
 
-export const OPENING_CONTRACT_VERSION = 'mig-03-contract.v1' as const
+export const OPENING_CONTRACT_VERSION = 'mig-03-contract.v2' as const
+
+/**
+ * Versão dos critérios de detecção (sugestão de estoque e candidatos de sobreposição).
+ * Entra no `reviewContextHash`: mudar o critério invalida revisões abertas.
+ */
+export const OPENING_DETECTION_CRITERIA_VERSION = 'mig-03-detection.v1' as const
 
 export type OpeningCommandType = 'confirm_opening'
 
@@ -189,6 +195,10 @@ export interface OpeningLimits {
   readonly maxFieldTextLength: number
   readonly maxNotesLength: number
   readonly maxAcknowledgedCandidatesPerPair: number
+  /** Teto de sugestões de unidade existente exibidas por unidade. Precisa ser <= o teto de reconhecimento. */
+  readonly maxSuggestionsPerUnit: number
+  /** Teto de pares candidatos exibidos por linha legada. Precisa ser <= o teto de reconhecimento. */
+  readonly maxOverlapPairsPerLegacyRecord: number
   readonly maxUnitCostCents: number
   readonly maxBalanceCents: bigint
 }
@@ -202,6 +212,8 @@ export const OPENING_LIMITS: OpeningLimits = {
   maxFieldTextLength: 2_000,
   maxNotesLength: 2_000,
   maxAcknowledgedCandidatesPerPair: 50,
+  maxSuggestionsPerUnit: 20,
+  maxOverlapPairsPerLegacyRecord: 20,
   maxUnitCostCents: 100_000_000_000,
   maxBalanceCents: 100_000_000_000_000n,
 } as const
@@ -276,11 +288,12 @@ export interface OpeningStockOriginalSnapshot {
 }
 
 /**
- * Identidade canônica de UMA unidade física: a origem de linha MIG-02
- * (`companyId::contentSha256::s{sheet}::r{row}`) mais a posição da unidade na linha.
+ * Identidade canônica de UMA unidade física vinda de linha de planilha: a origem de linha
+ * MIG-02 (`companyId::contentSha256::s{sheet}::r{row}`) mais a posição da unidade na linha.
  * `fileName` e `mappingVersion` ficam na auditoria e nunca criam unidade nova.
  */
-export interface OpeningUnitOrigin {
+export interface OpeningSpreadsheetUnitOrigin {
+  readonly kind: 'spreadsheet_row'
   readonly companyId: string
   readonly contentSha256: string
   readonly sheetIndex: number
@@ -288,6 +301,20 @@ export interface OpeningUnitOrigin {
   /** 1..quantidade declarada da linha. */
   readonly unitOrdinal: number
 }
+
+/**
+ * Origem de conferência manual: sem arquivo, hash, aba ou linha. O contrato nunca inventa
+ * fonte de planilha para ela. Só vale com `sourceKind = 'manual_conference'`.
+ */
+export interface OpeningManualUnitOrigin {
+  readonly kind: 'manual_entry'
+  readonly companyId: string
+  /** Identificador estável da entrada manual. Deve ser igual a `rowId` da unidade. */
+  readonly entryId: string
+  readonly unitOrdinal: number
+}
+
+export type OpeningUnitOrigin = OpeningSpreadsheetUnitOrigin | OpeningManualUnitOrigin
 
 export type OpeningSuggestionBasis = 'serial_number' | 'sku' | 'title_and_condition'
 
@@ -312,7 +339,8 @@ export interface OpeningStockUnitInput {
   readonly origin: OpeningUnitOrigin
   /** Quantidade declarada da linha de origem. `null` = ausente (nunca 0 ou 1). */
   readonly declaredRowQuantity: number | null
-  readonly provenance: MigrationAuditProvenance
+  /** Proveniência de planilha. `null` somente na conferência manual. */
+  readonly provenance: MigrationAuditProvenance | null
   readonly selected: boolean
   readonly disposition: OpeningStockDisposition
   readonly original: OpeningStockOriginalSnapshot
@@ -339,6 +367,7 @@ export type OpeningStockUnitReviewState =
   | 'validation_error'
   | 'pending_decision_blocked'
   | 'suggestion_unacknowledged'
+  | 'candidate_coverage_incomplete'
   | 'already_existing_same_origin'
   | 'kept_in_review'
   | 'ignored'
@@ -353,8 +382,72 @@ export interface ExistingStockUnitSummary {
   readonly condition: ItemCondition
   readonly operationalStatus: ItemOperationalStatus
   readonly serialNumber: string | null
+  /** Custo atual do item. `null` = desconhecido. O vínculo nunca o altera. */
+  readonly allocatedCostCents: MoneyCents | null
+  /** Data de entrada atual do item (`YYYY-MM-DD`). `null` = desconhecida. */
+  readonly entryDate: string | null
   /** Origem de abertura que já criou ou vinculou esta unidade, quando existir. */
   readonly openingUnitOriginKey: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Cobertura da busca de candidatos (padrão `candidateCoverage` da MIG-02)
+// ---------------------------------------------------------------------------
+
+/**
+ * `complete`: a consulta server-side cobriu o recorte inteiro. `partial_bounded`: houve
+ * corte por teto (`totalCount` > exibidos). `not_reviewed`: a consulta não foi feita ou o
+ * servidor não declarou cobertura. Só `complete` transforma ausência de candidato em
+ * evidência. As outras duas nunca autorizam importação distinta.
+ */
+export type OpeningLookupCoverage = 'complete' | 'partial_bounded' | 'not_reviewed'
+
+export interface OpeningLookupCoverageDeclaration {
+  /** Consulta de unidades físicas existentes (série exata e título+condição). */
+  readonly stock: OpeningLookupCoverage
+  /** Consulta de vendas legadas confirmadas da empresa. */
+  readonly legacy: OpeningLookupCoverage
+  /** Consulta de vendas operacionais da empresa. */
+  readonly operational: OpeningLookupCoverage
+}
+
+export const OPENING_LOOKUP_NOT_REVIEWED: OpeningLookupCoverageDeclaration = {
+  stock: 'not_reviewed',
+  legacy: 'not_reviewed',
+  operational: 'not_reviewed',
+} as const
+
+/**
+ * Fronteira de consulta server-side. O servidor não varre a base por linha: resolve cada
+ * chave por índice, filtrada por `company_id`, e lê no máximo `cap + 1` resultados para
+ * detectar truncamento. O contrato puro reproduz essa fronteira sobre as listas fornecidas.
+ */
+export const OPENING_LOOKUP_BOUNDARY = {
+  stock: {
+    keys: ['serial_number (exato, normalizado)', 'title+condition (normalizados)'],
+    scope: 'company_id + estoque físico (available, reserved, pending_inspection, in_maintenance, returned_for_inspection)',
+    capLimit: 'maxSuggestionsPerUnit',
+  },
+  overlap: {
+    keys: ['company_id + ano-mês de competência'],
+    scope: 'vendas legadas confirmadas (legacy_sale) × vendas operacionais da empresa',
+    capLimit: 'maxOverlapPairsPerLegacyRecord',
+  },
+  readUpTo: 'cap + 1 por consulta',
+} as const
+
+export type OpeningLegacyOverlapStatus =
+  | 'no_candidates_verified'
+  | 'has_candidates'
+  | 'candidates_truncated'
+  | 'not_reviewed'
+
+export interface OpeningLegacyOverlapReview {
+  readonly legacyRecordId: string
+  readonly coverage: OpeningLookupCoverage
+  readonly totalCandidateCount: number
+  readonly shownCandidateCount: number
+  readonly status: OpeningLegacyOverlapStatus
 }
 
 // ---------------------------------------------------------------------------
@@ -509,6 +602,8 @@ export interface OpeningServerValidationContext {
   readonly existingStockUnits?: readonly ExistingStockUnitSummary[]
   readonly existingLegacyRecords?: readonly ExistingLegacyRecordSummary[]
   readonly operationalSales?: readonly OperationalSaleSummary[]
+  /** Cobertura declarada pelo servidor para cada consulta. Ausente = `not_reviewed`. */
+  readonly lookupCoverage?: OpeningLookupCoverageDeclaration
   /** Abertura já confirmada da empresa, quando existir. */
   readonly existingOpening?: ExistingOpeningSummary | null
   readonly limits?: OpeningLimits
@@ -528,6 +623,8 @@ export type OpeningValidationCode =
   | 'reference_date_in_future'
   | 'invalid_source'
   | 'invalid_audit_files'
+  | 'unit_source_mismatch'
+  | 'unit_provenance_not_in_audit_files'
   | 'opening_already_confirmed'
   | 'too_many_units'
   | 'duplicate_unit_key'
@@ -553,6 +650,9 @@ export type OpeningValidationCode =
   | 'listed_price_invalid'
   | 'serial_duplicate_in_batch'
   | 'suggestion_not_acknowledged'
+  | 'suggestion_coverage_incomplete'
+  | 'serial_already_registered'
+  | 'link_value_differs_from_existing'
   | 'already_existing_same_origin'
   | 'link_target_missing'
   | 'link_target_not_allowed'
@@ -573,6 +673,7 @@ export type OpeningValidationCode =
   | 'overlap_decision_unknown_pair'
   | 'overlap_decision_duplicated'
   | 'overlap_not_acknowledged'
+  | 'overlap_coverage_incomplete'
   | 'overlap_link_not_one_to_one'
   | 'overlap_values_diverge'
   | 'straddling_decision_unknown_month'
@@ -607,6 +708,7 @@ export type OpeningPendingKind =
   | 'legacy_record_after_cutoff'
   | 'overlap_unreconciled'
   | 'overlap_value_divergence'
+  | 'overlap_coverage_incomplete'
   | 'balance_nature_missing'
 
 /**
@@ -667,6 +769,35 @@ export const OPENING_NON_EFFECTS: OpeningNonEffectsDeclaration = {
 
 export type OpeningCostCoverage = 'complete' | 'partial' | 'none'
 
+/**
+ * Eixo próprio dos vínculos. Descreve o estado ATUAL das unidades já contabilizadas e as
+ * diferenças em relação à planilha. Nada daqui soma ao estoque novo (`stock`).
+ */
+export interface OpeningLinkedUnitDifference {
+  readonly unitKey: string
+  readonly itemId: string
+  readonly field: 'cost' | 'condition' | 'status' | 'entryDate'
+  readonly sheetDisplay: string
+  readonly currentDisplay: string
+}
+
+export interface OpeningLinkedStockEffectSummary {
+  readonly linkedUnits: number
+  /** Sempre `false`: nenhum valor da planilha é aplicado à unidade vinculada. */
+  readonly sheetValuesApplied: false
+  /** Sempre `false`: unidade vinculada já está no estoque e não é estoque novo. */
+  readonly countedAsNewStock: false
+  readonly byCurrentStatus: Readonly<Record<string, number>>
+  readonly currentCostKnownUnits: number
+  readonly currentCostUnknownUnits: number
+  readonly currentKnownCostAggregateCents: AggregateMoneyCents
+  readonly currentCostCoverage: OpeningCostCoverage
+  readonly currentEntryDateKnownUnits: number
+  readonly currentEntryDateUnknownUnits: number
+  readonly differences: readonly OpeningLinkedUnitDifference[]
+}
+
+/** Efeito do estoque NOVO. Só unidades criadas entram nestes contadores e somas. */
 export interface OpeningStockEffectSummary {
   readonly selectedUnits: number
   readonly unitsToCreate: number
@@ -708,6 +839,7 @@ export interface OpeningBalanceEffectSummary {
 export interface OpeningEffectSummary {
   readonly referenceDate: string | null
   readonly stock: OpeningStockEffectSummary
+  readonly linkedStock: OpeningLinkedStockEffectSummary
   readonly balances: readonly OpeningBalanceEffectSummary[]
   readonly overlap: OpeningOverlapSummary
   readonly straddlingMonths: readonly OpeningStraddlingMonth[]
@@ -720,6 +852,7 @@ export interface OpeningOverlapPairEvaluation {
 }
 
 export interface OpeningOverlapSummary {
+  readonly legacyReviews: readonly OpeningLegacyOverlapReview[]
   readonly candidatePairs: readonly OpeningOverlapPairEvaluation[]
   readonly linkedPairs: number
   readonly pendingValueDecisionPairs: number
@@ -740,6 +873,10 @@ export interface OpeningConsolidatedPreview {
   readonly excludedUnreconciledLegacyCount: number
   readonly excludedPendingValueLegacyCount: number
   readonly excludedStraddlingMonthLegacyCount: number
+  /** Legado sem consulta de sobreposição verificável: ausência de par não prova nada. */
+  readonly excludedNotReviewedLegacyCount: number
+  /** Cobertura efetiva da consulta de sobreposição. Só `complete` valida "sem candidatos". */
+  readonly overlapReviewCoverage: OpeningLookupCoverage
   readonly consolidatedFactsCount: number
   readonly consolidatedRevenueAggregateCents: AggregateMoneyCents
   readonly consolidatedKnownCostAggregateCents: AggregateMoneyCents
@@ -752,12 +889,15 @@ export interface OpeningUnitEvaluation {
   readonly state: OpeningStockUnitReviewState
   readonly canonicalUnitOriginKey: string | null
   readonly suggestions: readonly OpeningStockSuggestion[]
+  readonly suggestionTotalCount: number
+  readonly suggestionCoverage: OpeningLookupCoverage
   readonly errors: readonly OpeningFieldValidationError[]
 }
 
 export interface OpeningReviewEvaluation {
   readonly canConfirm: boolean
   readonly resolvedServerBusinessDate: string | null
+  readonly lookupCoverage: OpeningLookupCoverageDeclaration
   readonly units: readonly OpeningUnitEvaluation[]
   readonly fieldErrors: readonly OpeningFieldValidationError[]
   readonly batchErrors: readonly OpeningFieldValidationError[]

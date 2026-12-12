@@ -9,26 +9,40 @@ import {
   canonicalJsonStringify,
   compareUnicodeCodePoints,
   composeMigrationReviewVersion,
+  parseMigrationReviewVersion,
 } from './confirmationDomain'
-import type { ExistingLegacyRecordSummary, MigrationConflictFieldComparison } from './confirmationTypes'
+import type {
+  ExistingLegacyRecordSummary,
+  MigrationAuditFileEntry,
+  MigrationConflictFieldComparison,
+} from './confirmationTypes'
 import { normalizeTextToken } from './layoutDetector'
 import { computeSha256Hex } from './security'
 import {
   OPENING_BALANCE_NATURES,
   OPENING_CONTRACT_VERSION,
+  OPENING_DETECTION_CRITERIA_VERSION,
   OPENING_LIMITS,
+  OPENING_LOOKUP_NOT_REVIEWED,
   OPENING_NON_EFFECTS,
   OPENING_PENDING_POLICIES_SNAPSHOT,
   OPENING_STOCK_STATUSES,
   type ConfirmOpeningInput,
+  type ConfirmOpeningResult,
   type ExistingStockUnitSummary,
   type OpeningBalanceEffectSummary,
   type OpeningBalanceInput,
+  type OpeningCommandType,
   type OpeningConsolidatedPreview,
   type OpeningCostCoverage,
   type OpeningErrorCode,
   type OpeningFieldValidationError,
+  type OpeningLegacyOverlapReview,
   type OpeningLimits,
+  type OpeningLinkedStockEffectSummary,
+  type OpeningLinkedUnitDifference,
+  type OpeningLookupCoverage,
+  type OpeningLookupCoverageDeclaration,
   type OpeningOverlapCandidatePair,
   type OpeningOverlapDecisionInput,
   type OpeningOverlapPairEvaluation,
@@ -45,9 +59,11 @@ import {
   type OpeningStraddlingMonth,
   type OpeningUnitEvaluation,
   type OpeningUnitOrigin,
+  type OpeningValidationCode,
   type OperationalSaleSummary,
   type OverlapSimilarityBasis,
   type ReviewOpeningInput,
+  type ReviewOpeningResult,
 } from './openingTypes'
 
 /**
@@ -76,6 +92,7 @@ export const OPENING_SERVER_ONLY_KEYS: readonly string[] = [
   'existingLegacyRecords',
   'operationalSales',
   'existingOpening',
+  'lookupCoverage',
 ] as const
 
 const PHYSICAL_STATUS_SET: ReadonlySet<ItemOperationalStatus> = new Set<ItemOperationalStatus>([
@@ -116,6 +133,9 @@ export function evaluateOpeningAuthorization(
 // ---------------------------------------------------------------------------
 
 export function buildOpeningUnitOriginKey(origin: OpeningUnitOrigin): string {
+  if (origin.kind === 'manual_entry') {
+    return `${origin.companyId}::manual::${origin.entryId}::u${origin.unitOrdinal}`
+  }
   return `${origin.companyId}::${origin.contentSha256.toLowerCase()}::s${origin.sheetIndex}::r${origin.rowNumber}::u${origin.unitOrdinal}`
 }
 
@@ -269,6 +289,42 @@ export function classifyLegacyRecordsAgainstCutoff(
 }
 
 // ---------------------------------------------------------------------------
+// Cobertura da consulta
+// ---------------------------------------------------------------------------
+
+const COVERAGE_RANK: Readonly<Record<OpeningLookupCoverage, number>> = {
+  complete: 0,
+  partial_bounded: 1,
+  not_reviewed: 2,
+}
+
+/** Pior cobertura entre as informadas. Só `complete` com tudo `complete`. */
+export function combineOpeningCoverage(
+  ...values: readonly OpeningLookupCoverage[]
+): OpeningLookupCoverage {
+  return values.reduce<OpeningLookupCoverage>(
+    (worst, value) => (COVERAGE_RANK[value] > COVERAGE_RANK[worst] ? value : worst),
+    'complete',
+  )
+}
+
+export function resolveOpeningLookupCoverage(
+  context: OpeningServerValidationContext,
+): OpeningLookupCoverageDeclaration {
+  const declared = context.lookupCoverage
+  if (!declared) {
+    return OPENING_LOOKUP_NOT_REVIEWED
+  }
+  const valid = (value: unknown): value is OpeningLookupCoverage =>
+    value === 'complete' || value === 'partial_bounded' || value === 'not_reviewed'
+  return {
+    stock: valid(declared.stock) ? declared.stock : 'not_reviewed',
+    legacy: valid(declared.legacy) ? declared.legacy : 'not_reviewed',
+    operational: valid(declared.operational) ? declared.operational : 'not_reviewed',
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Sobreposição de fontes
 // ---------------------------------------------------------------------------
 
@@ -276,38 +332,64 @@ function formatCents(value: MoneyCents | null): string {
   return value === null ? 'Não informado' : String(value)
 }
 
+export interface OverlapDetection {
+  readonly pairs: readonly OpeningOverlapCandidatePair[]
+  readonly legacyReviews: readonly OpeningLegacyOverlapReview[]
+}
+
 /**
- * Heurística de sugestão. Nunca decide nem vincula: devolve candidatos para decisão
- * explícita. Considera só venda legada confirmada e venda operacional da mesma empresa
- * no mesmo mês de competência.
+ * Heurística de sugestão sobre a fronteira consultada (`OPENING_LOOKUP_BOUNDARY`): vendas
+ * operacionais indexadas por empresa + ano-mês e, por linha legada, no máximo
+ * `maxOverlapPairsPerLegacyRecord` pares exibidos. Nunca decide nem vincula.
+ *
+ * Ausência de par só vale como evidência com cobertura `complete` (consultas completas e
+ * sem truncamento). Competência desconhecida, cobertura parcial ou não declarada resultam
+ * em `not_reviewed`.
  */
 export function detectOverlapCandidates(
   companyId: string,
   legacyRecords: readonly ExistingLegacyRecordSummary[],
   operationalSales: readonly OperationalSaleSummary[],
-): readonly OpeningOverlapCandidatePair[] {
+  limits: OpeningLimits,
+  sourceCoverage: Pick<OpeningLookupCoverageDeclaration, 'legacy' | 'operational'>,
+): OverlapDetection {
+  const salesByMonth = new Map<string, OperationalSaleSummary[]>()
+  for (const sale of operationalSales) {
+    const date = sale.companyId === companyId ? parseIsoDate(sale.businessDate) : null
+    if (!date) {
+      continue
+    }
+    const key = `${date.year}-${date.month}`
+    const bucket = salesByMonth.get(key) ?? []
+    bucket.push(sale)
+    salesByMonth.set(key, bucket)
+  }
+  const sourcesCoverage = combineOpeningCoverage(sourceCoverage.legacy, sourceCoverage.operational)
+  const cap = Math.min(limits.maxOverlapPairsPerLegacyRecord, limits.maxAcknowledgedCandidatesPerPair)
+
   const pairs: OpeningOverlapCandidatePair[] = []
-  for (const legacy of legacyRecords) {
-    if (
-      legacy.companyId !== companyId ||
-      legacy.recordKind !== 'legacy_sale' ||
-      legacy.competence.precision === 'unknown'
-    ) {
+  const reviews: OpeningLegacyOverlapReview[] = []
+
+  const sortedLegacy = [...legacyRecords].sort((a, b) => compareUnicodeCodePoints(a.recordId, b.recordId))
+  for (const legacy of sortedLegacy) {
+    if (legacy.companyId !== companyId || legacy.recordKind !== 'legacy_sale') {
+      continue
+    }
+    if (legacy.competence.precision === 'unknown') {
+      reviews.push({
+        legacyRecordId: legacy.recordId,
+        coverage: 'not_reviewed',
+        totalCandidateCount: 0,
+        shownCandidateCount: 0,
+        status: 'not_reviewed',
+      })
       continue
     }
     const legacyLabel = normalizeTextToken(legacy.productOrLabel)
-    for (const sale of operationalSales) {
-      if (sale.companyId !== companyId) {
-        continue
-      }
-      const saleDate = parseIsoDate(sale.businessDate)
-      if (
-        !saleDate ||
-        saleDate.year !== legacy.competence.competenceYear ||
-        saleDate.month !== legacy.competence.competenceMonth
-      ) {
-        continue
-      }
+    const matches: OpeningOverlapCandidatePair[] = []
+    const bucket =
+      salesByMonth.get(`${legacy.competence.competenceYear}-${legacy.competence.competenceMonth}`) ?? []
+    for (const sale of bucket) {
       const basis: OverlapSimilarityBasis[] = []
       if (legacy.totalRevenueCents !== null && legacy.totalRevenueCents === sale.totalRevenueCents) {
         basis.push('same_month_same_revenue')
@@ -351,7 +433,7 @@ export function detectOverlapCandidates(
           comparison: legacy.totalCostCents === sale.totalCostCents ? 'equal' : 'different',
         },
       ]
-      pairs.push({
+      matches.push({
         pairKey: formatOverlapPairKey(legacy.recordId, sale.saleId),
         legacyRecordId: legacy.recordId,
         operationalSaleId: sale.saleId,
@@ -360,8 +442,32 @@ export function detectOverlapCandidates(
         valuesDiverge: revenueDiffers || costDiffers,
       })
     }
+    matches.sort((a, b) => compareUnicodeCodePoints(a.pairKey, b.pairKey))
+    const shown = matches.slice(0, cap)
+    const coverage = combineOpeningCoverage(
+      sourcesCoverage,
+      matches.length > cap ? 'partial_bounded' : 'complete',
+    )
+    pairs.push(...shown)
+    reviews.push({
+      legacyRecordId: legacy.recordId,
+      coverage,
+      totalCandidateCount: matches.length,
+      shownCandidateCount: shown.length,
+      status:
+        coverage === 'complete'
+          ? shown.length > 0
+            ? 'has_candidates'
+            : 'no_candidates_verified'
+          : shown.length > 0
+            ? 'candidates_truncated'
+            : 'not_reviewed',
+    })
   }
-  return pairs.sort((a, b) => compareUnicodeCodePoints(a.pairKey, b.pairKey))
+  return {
+    pairs: pairs.sort((a, b) => compareUnicodeCodePoints(a.pairKey, b.pairKey)),
+    legacyReviews: reviews,
+  }
 }
 
 interface OverlapEvaluationOutcome {
@@ -370,12 +476,14 @@ interface OverlapEvaluationOutcome {
 }
 
 function evaluateOverlapDecisions(
-  candidates: readonly OpeningOverlapCandidatePair[],
+  detection: OverlapDetection,
   decisions: readonly OpeningOverlapDecisionInput[],
   limits: OpeningLimits,
 ): OverlapEvaluationOutcome {
+  const candidates = detection.pairs
   const errors: OpeningFieldValidationError[] = []
   const candidateByKey = new Map(candidates.map((pair) => [pair.pairKey, pair]))
+  const reviewByLegacy = new Map(detection.legacyReviews.map((review) => [review.legacyRecordId, review]))
   const keysByLegacy = new Map<string, string[]>()
   for (const pair of candidates) {
     const list = keysByLegacy.get(pair.legacyRecordId) ?? []
@@ -408,7 +516,7 @@ function evaluateOverlapDecisions(
         field: 'pairKey',
         code: 'overlap_decision_unknown_pair',
         severity: 'error',
-        message: 'A decisão cita um par que não é candidato nesta revisão.',
+        message: 'A decisão cita um par que não é candidato exibido nesta revisão.',
       })
       continue
     }
@@ -427,6 +535,19 @@ function evaluateOverlapDecisions(
 
     if (decision.decision === 'keep_unreconciled') {
       stateByKey.set(decision.pairKey, 'unreconciled')
+      continue
+    }
+
+    const review = reviewByLegacy.get(pair.legacyRecordId)
+    if (decision.decision === 'distinct_occurrences' && review?.coverage !== 'complete') {
+      errors.push({
+        subjectId: decision.pairKey,
+        subjectKind: 'overlap',
+        field: 'decision',
+        code: 'overlap_coverage_incomplete',
+        severity: 'error',
+        message: `Busca de candidatos incompleta (${review?.totalCandidateCount ?? 0} encontrado(s), ${review?.shownCandidateCount ?? 0} exibido(s)). Confirmar como ocorrência distinta fica bloqueado. Mantenha sem conciliar.`,
+      })
       continue
     }
 
@@ -495,6 +616,7 @@ function evaluateOverlapDecisions(
 
   return {
     summary: {
+      legacyReviews: detection.legacyReviews,
       candidatePairs: evaluations,
       linkedPairs: count('linked'),
       pendingValueDecisionPairs: count('pending_value_decision'),
@@ -507,9 +629,10 @@ function evaluateOverlapDecisions(
 
 /**
  * Visão consolidada. O mesmo fato aparece uma vez: a venda detalhada é a que conta, e a
- * linha legada só entra quando não há par pendente nem vínculo. Não conciliados, pares
- * com valores divergentes, meses atravessados e registros posteriores ao corte ficam
- * fora e seguem consultáveis na própria fonte.
+ * linha legada só entra quando a consulta de sobreposição foi verificável e não há par
+ * pendente nem vínculo. Não revisado (cobertura incompleta ou competência desconhecida),
+ * não conciliado, divergente, mês atravessado e posterior ao corte ficam fora e são
+ * contados à parte, sempre consultáveis na própria fonte.
  */
 export function buildOpeningConsolidatedPreview(args: {
   readonly companyId: string
@@ -518,9 +641,11 @@ export function buildOpeningConsolidatedPreview(args: {
   readonly overlap: OpeningOverlapSummary
   readonly straddlingMonths: readonly OpeningStraddlingMonth[]
   readonly afterCutoffRecordIds: readonly string[]
+  readonly sourceCoverage: Pick<OpeningLookupCoverageDeclaration, 'legacy' | 'operational'>
 }): OpeningConsolidatedPreview {
   const straddlingIds = new Set(args.straddlingMonths.flatMap((month) => month.legacyRecordIds))
   const afterIds = new Set(args.afterCutoffRecordIds)
+  const reviewById = new Map(args.overlap.legacyReviews.map((review) => [review.legacyRecordId, review]))
   const statesByLegacy = new Map<string, OpeningOverlapPairState[]>()
   for (const evaluation of args.overlap.candidatePairs) {
     const list = statesByLegacy.get(evaluation.pair.legacyRecordId) ?? []
@@ -534,6 +659,7 @@ export function buildOpeningConsolidatedPreview(args: {
   let excludedUnreconciled = 0
   let excludedPendingValue = 0
   let excludedStraddling = 0
+  let excludedNotReviewed = 0
   let revenue: AggregateMoneyCents = 0n
   let cost: AggregateMoneyCents = 0n
   let factsWithRevenue = 0
@@ -554,7 +680,8 @@ export function buildOpeningConsolidatedPreview(args: {
   }
   const operationalOnlyCount = facts
 
-  for (const legacy of args.legacyRecords) {
+  const sortedLegacy = [...args.legacyRecords].sort((a, b) => compareUnicodeCodePoints(a.recordId, b.recordId))
+  for (const legacy of sortedLegacy) {
     if (
       legacy.companyId !== args.companyId ||
       legacy.recordKind !== 'legacy_sale' ||
@@ -566,6 +693,7 @@ export function buildOpeningConsolidatedPreview(args: {
       excludedStraddling += 1
       continue
     }
+    const review = reviewById.get(legacy.recordId)
     const states = statesByLegacy.get(legacy.recordId) ?? []
     if (states.includes('linked')) {
       linkedCountedOnceCount += 1
@@ -577,6 +705,11 @@ export function buildOpeningConsolidatedPreview(args: {
     }
     if (states.includes('unreconciled')) {
       excludedUnreconciled += 1
+      continue
+    }
+    if (states.length === 0 && review?.status !== 'no_candidates_verified') {
+      // Sem par exibido, mas a busca não é verificável: ausência não prova ausência de sobreposição.
+      excludedNotReviewed += 1
       continue
     }
     if (states.length > 0) {
@@ -606,6 +739,12 @@ export function buildOpeningConsolidatedPreview(args: {
     excludedUnreconciledLegacyCount: excludedUnreconciled,
     excludedPendingValueLegacyCount: excludedPendingValue,
     excludedStraddlingMonthLegacyCount: excludedStraddling,
+    excludedNotReviewedLegacyCount: excludedNotReviewed,
+    overlapReviewCoverage: combineOpeningCoverage(
+      args.sourceCoverage.legacy,
+      args.sourceCoverage.operational,
+      ...args.overlap.legacyReviews.map((review) => review.coverage),
+    ),
     consolidatedFactsCount: facts,
     consolidatedRevenueAggregateCents: revenue,
     consolidatedKnownCostAggregateCents: cost,
@@ -623,34 +762,83 @@ function normalizeSerial(value: string | null): string | null {
   return trimmed ? trimmed.toLowerCase() : null
 }
 
-export function detectStockSuggestions(
+/** Índice de unidades físicas da empresa. Construído uma vez por revisão. */
+export interface StockSuggestionIndex {
+  readonly bySerial: ReadonlyMap<string, readonly ExistingStockUnitSummary[]>
+  readonly byTitleCondition: ReadonlyMap<string, readonly ExistingStockUnitSummary[]>
+}
+
+function titleConditionKey(title: string, condition: string): string {
+  return `${normalizeTextToken(title)}::${condition}`
+}
+
+export function buildStockSuggestionIndex(
   companyId: string,
-  unit: Pick<OpeningStockUnitInput, 'title' | 'condition' | 'serialNumber'>,
   existingUnits: readonly ExistingStockUnitSummary[],
-): readonly OpeningStockSuggestion[] {
-  const serial = normalizeSerial(unit.serialNumber)
-  const title = normalizeTextToken(unit.title)
-  const suggestions = new Map<string, OpeningStockSuggestion>()
+): StockSuggestionIndex {
+  const bySerial = new Map<string, ExistingStockUnitSummary[]>()
+  const byTitleCondition = new Map<string, ExistingStockUnitSummary[]>()
   for (const existing of existingUnits) {
     if (existing.companyId !== companyId || !PHYSICAL_STATUS_SET.has(existing.operationalStatus)) {
       continue
     }
-    if (serial !== null && normalizeSerial(existing.serialNumber) === serial) {
-      suggestions.set(existing.itemId, { existingItemId: existing.itemId, basis: 'serial_number' })
-    } else if (
-      title.length > 0 &&
-      normalizeTextToken(existing.title) === title &&
-      existing.condition === unit.condition
-    ) {
-      suggestions.set(existing.itemId, {
-        existingItemId: existing.itemId,
-        basis: 'title_and_condition',
-      })
+    const serial = normalizeSerial(existing.serialNumber)
+    if (serial !== null) {
+      bySerial.set(serial, [...(bySerial.get(serial) ?? []), existing])
+    }
+    const title = normalizeTextToken(existing.title)
+    if (title.length > 0) {
+      const key = titleConditionKey(existing.title, existing.condition)
+      byTitleCondition.set(key, [...(byTitleCondition.get(key) ?? []), existing])
     }
   }
-  return [...suggestions.values()].sort((a, b) =>
-    compareUnicodeCodePoints(a.existingItemId, b.existingItemId),
+  return { bySerial, byTitleCondition }
+}
+
+export interface StockSuggestionLookup {
+  readonly suggestions: readonly OpeningStockSuggestion[]
+  readonly totalCount: number
+  readonly coverage: OpeningLookupCoverage
+}
+
+/**
+ * Sugestões por unidade via índice, limitadas a `maxSuggestionsPerUnit`. Série exata vem
+ * primeiro, então o teto nunca esconde uma correspondência por série. Cobertura `complete`
+ * exige consulta de estoque completa e nenhum corte.
+ */
+export function lookupStockSuggestions(
+  index: StockSuggestionIndex,
+  unit: Pick<OpeningStockUnitInput, 'title' | 'condition' | 'serialNumber'>,
+  limits: OpeningLimits,
+  stockCoverage: OpeningLookupCoverage,
+): StockSuggestionLookup {
+  const found = new Map<string, OpeningStockSuggestion>()
+  const serial = normalizeSerial(unit.serialNumber)
+  if (serial !== null) {
+    for (const existing of index.bySerial.get(serial) ?? []) {
+      found.set(existing.itemId, { existingItemId: existing.itemId, basis: 'serial_number' })
+    }
+  }
+  if (normalizeTextToken(unit.title).length > 0) {
+    for (const existing of index.byTitleCondition.get(titleConditionKey(unit.title, unit.condition)) ?? []) {
+      if (!found.has(existing.itemId)) {
+        found.set(existing.itemId, {
+          existingItemId: existing.itemId,
+          basis: 'title_and_condition',
+        })
+      }
+    }
+  }
+  const rank = (suggestion: OpeningStockSuggestion): number => (suggestion.basis === 'serial_number' ? 0 : 1)
+  const all = [...found.values()].sort(
+    (a, b) => rank(a) - rank(b) || compareUnicodeCodePoints(a.existingItemId, b.existingItemId),
   )
+  const cap = Math.min(limits.maxSuggestionsPerUnit, limits.maxAcknowledgedCandidatesPerPair)
+  return {
+    suggestions: all.slice(0, cap),
+    totalCount: all.length,
+    coverage: combineOpeningCoverage(stockCoverage, all.length > cap ? 'partial_bounded' : 'complete'),
+  }
 }
 
 type PushError = (
@@ -664,52 +852,97 @@ function isSafePositiveCents(value: unknown, max: number): value is number {
 function validateUnitStructure(
   unit: OpeningStockUnitInput,
   companyId: string,
+  sourceKind: string | undefined,
+  auditFiles: readonly MigrationAuditFileEntry[],
   push: PushError,
 ): string | null {
   const key = typeof unit.unitKey === 'string' ? unit.unitKey.trim() : ''
   const origin = unit.origin
-  let originKey: string | null = null
   if (key.length === 0 || key.length > 256) {
     push({ field: 'unitKey', code: 'invalid_unit_key', severity: 'error', message: 'Identificador da unidade ausente ou longo demais.' })
   }
+  const ordinalOk = !!origin && Number.isInteger(origin.unitOrdinal) && origin.unitOrdinal >= 1
+  if (!origin || (origin.kind !== 'spreadsheet_row' && origin.kind !== 'manual_entry')) {
+    push({ field: 'origin', code: 'invalid_unit_origin', severity: 'error', message: 'Origem da unidade ausente ou desconhecida.' })
+    return null
+  }
+  if (origin.companyId !== companyId) {
+    push({ field: 'origin', code: 'company_scope_mismatch', severity: 'error', message: 'A origem da unidade pertence a outra empresa.' })
+    return null
+  }
+  const expectedKind = sourceKind === 'manual_conference' ? 'manual_entry' : 'spreadsheet_row'
+  if (sourceKind !== undefined && origin.kind !== expectedKind) {
+    push({
+      field: 'origin',
+      code: 'unit_source_mismatch',
+      severity: 'error',
+      message:
+        expectedKind === 'manual_entry'
+          ? 'Conferência manual não aceita origem de planilha.'
+          : 'Fonte em arquivo exige origem de linha de planilha.',
+    })
+    return null
+  }
+
+  if (origin.kind === 'manual_entry') {
+    if (!origin.entryId?.trim() || !ordinalOk) {
+      push({ field: 'origin', code: 'invalid_unit_origin', severity: 'error', message: 'Origem manual inválida.' })
+      return null
+    }
+    if (unit.provenance !== null) {
+      push({ field: 'provenance', code: 'unit_source_mismatch', severity: 'error', message: 'Conferência manual não tem proveniência de planilha.' })
+    }
+    if (unit.rowId !== origin.entryId || key !== buildOpeningUnitKey(unit.rowId, origin.unitOrdinal)) {
+      push({ field: 'unitKey', code: 'invalid_unit_key', severity: 'error', message: 'unitKey precisa ser entryId#ordinal da unidade.' })
+    }
+    return buildOpeningUnitOriginKey(origin)
+  }
+
   if (
-    !origin ||
-    origin.companyId !== companyId ||
     !SHA256_HEX_REGEX.test(origin.contentSha256 ?? '') ||
     !Number.isInteger(origin.sheetIndex) ||
     origin.sheetIndex < 0 ||
     !Number.isInteger(origin.rowNumber) ||
     origin.rowNumber < 1 ||
-    !Number.isInteger(origin.unitOrdinal) ||
-    origin.unitOrdinal < 1
+    !ordinalOk
+  ) {
+    push({ field: 'origin', code: 'invalid_unit_origin', severity: 'error', message: 'Origem da unidade inválida.' })
+    return null
+  }
+  const originKey = buildOpeningUnitOriginKey(origin)
+  if (key !== buildOpeningUnitKey(unit.rowId, origin.unitOrdinal)) {
+    push({ field: 'unitKey', code: 'invalid_unit_key', severity: 'error', message: 'unitKey precisa ser rowId#ordinal da unidade.' })
+  }
+  const prov = unit.provenance
+  if (
+    !prov ||
+    prov.contentSha256?.toLowerCase() !== origin.contentSha256.toLowerCase() ||
+    prov.rowNumber !== origin.rowNumber ||
+    prov.sheetIndex !== origin.sheetIndex
+  ) {
+    push({ field: 'provenance', code: 'invalid_unit_origin', severity: 'error', message: 'Proveniência diverge da origem canônica da unidade.' })
+  } else if (
+    !auditFiles.some(
+      (file) =>
+        file.contentSha256?.toLowerCase() === prov.contentSha256.toLowerCase() &&
+        file.sheetIndex === prov.sheetIndex &&
+        file.sheetName === prov.sheetName &&
+        file.fileName === prov.fileName &&
+        file.mappingVersion === prov.mappingVersion,
+    )
   ) {
     push({
-      field: 'origin',
-      code: origin && origin.companyId !== companyId ? 'company_scope_mismatch' : 'invalid_unit_origin',
+      field: 'provenance',
+      code: 'unit_provenance_not_in_audit_files',
       severity: 'error',
-      message: 'Origem da unidade inválida ou de outra empresa.',
+      message: 'A proveniência da unidade não corresponde a nenhum arquivo, aba e versão de mapeamento de auditFiles.',
     })
-  } else {
-    originKey = buildOpeningUnitOriginKey(origin)
-    if (key !== buildOpeningUnitKey(unit.rowId, origin.unitOrdinal)) {
-      push({ field: 'unitKey', code: 'invalid_unit_key', severity: 'error', message: 'unitKey precisa ser rowId#ordinal da unidade.' })
-    }
-    const prov = unit.provenance
-    if (
-      !prov ||
-      prov.contentSha256?.toLowerCase() !== origin.contentSha256.toLowerCase() ||
-      prov.rowNumber !== origin.rowNumber ||
-      prov.sheetIndex !== origin.sheetIndex
-    ) {
-      push({ field: 'provenance', code: 'invalid_unit_origin', severity: 'error', message: 'Proveniência diverge da origem canônica da unidade.' })
-    }
   }
   return originKey
 }
 
-function validateUnitValues(
+function validateUnitQuantity(
   unit: OpeningStockUnitInput,
-  referenceDate: string | null,
   limits: OpeningLimits,
   push: PushError,
 ): void {
@@ -721,6 +954,15 @@ function validateUnitValues(
   } else if (unit.origin && unit.origin.unitOrdinal > quantity) {
     push({ field: 'origin', code: 'unit_ordinal_out_of_range', severity: 'error', message: 'A posição da unidade excede a quantidade declarada da linha.' })
   }
+}
+
+function validateUnitValues(
+  unit: OpeningStockUnitInput,
+  referenceDate: string | null,
+  limits: OpeningLimits,
+  push: PushError,
+): void {
+  validateUnitQuantity(unit, limits, push)
 
   if (!unit.title?.trim() || unit.title.length > limits.maxFieldTextLength) {
     push({ field: 'title', code: 'title_missing', severity: 'error', message: 'Informe a identificação da unidade.' })
@@ -931,6 +1173,53 @@ function evaluateBalances(
   return { summaries, errors }
 }
 
+
+// ---------------------------------------------------------------------------
+// Consultas server-side resolvidas uma vez por revisão
+// ---------------------------------------------------------------------------
+
+interface OpeningLookups {
+  readonly coverage: OpeningLookupCoverageDeclaration
+  readonly limits: OpeningLimits
+  readonly legacyRecords: readonly ExistingLegacyRecordSummary[]
+  readonly operationalSales: readonly OperationalSaleSummary[]
+  readonly unitLookups: ReadonlyMap<string, StockSuggestionLookup>
+  readonly overlap: OverlapDetection
+}
+
+/**
+ * Resolve uma única vez as consultas que alimentam a revisão e o `reviewContextHash`.
+ * Avaliação e hash usam o mesmo resultado, então não divergem.
+ */
+function resolveOpeningLookups(
+  input: ReviewOpeningInput,
+  context: OpeningServerValidationContext,
+): OpeningLookups {
+  const limits = context.limits ?? OPENING_LIMITS
+  const coverage = resolveOpeningLookupCoverage(context)
+  const legacyRecords = (context.existingLegacyRecords ?? []).filter(
+    (record) => record.companyId === input.companyId,
+  )
+  const operationalSales = (context.operationalSales ?? []).filter(
+    (sale) => sale.companyId === input.companyId,
+  )
+  const stockIndex = buildStockSuggestionIndex(input.companyId, context.existingStockUnits ?? [])
+  const unitLookups = new Map<string, StockSuggestionLookup>()
+  for (const unit of input.stockUnits ?? []) {
+    if (typeof unit.unitKey === 'string') {
+      unitLookups.set(unit.unitKey, lookupStockSuggestions(stockIndex, unit, limits, coverage.stock))
+    }
+  }
+  return {
+    coverage,
+    limits,
+    legacyRecords,
+    operationalSales,
+    unitLookups,
+    overlap: detectOverlapCandidates(input.companyId, legacyRecords, operationalSales, limits, coverage),
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Avaliação da revisão
 // ---------------------------------------------------------------------------
@@ -964,15 +1253,40 @@ type MutableStockSummary = Mutable<Omit<OpeningStockEffectSummary, 'byStatus'>> 
   byStatus: Mutable<OpeningStockEffectSummary['byStatus']>
 }
 
+function describeSheetCost(cost: OpeningStockUnitInput['unitCost']): string {
+  if (cost?.kind === 'declared') {
+    return `${cost.cents} centavos`
+  }
+  if (cost?.kind === 'confirmed_zero') {
+    return '0 centavos'
+  }
+  return 'desconhecido'
+}
+
+function describeSheetEntryDate(date: LegacyBusinessDate | undefined): string {
+  if (!date || date.precision === 'unknown') {
+    return 'desconhecida'
+  }
+  if (date.precision === 'exact_date') {
+    return date.businessDate
+  }
+  return `${date.competenceYear}-${String(date.competenceMonth).padStart(2, '0')}`
+}
+
 /**
  * Avaliação pura da revisão. O conteúdo e o contexto do servidor entram como dados; o
  * resultado nunca grava nada. `canConfirm` só é `true` sem nenhum erro bloqueante.
+ *
+ * Efeito de estoque novo (`effectSummary.stock`) considera somente unidades a criar. Unidades
+ * vinculadas descrevem o estado atual do item em `effectSummary.linkedStock`, com as
+ * diferenças em relação à planilha, e nunca somam ao estoque novo.
  */
 export function evaluateOpeningReview(
   input: ReviewOpeningInput,
   context: OpeningServerValidationContext = {},
 ): OpeningReviewEvaluation {
-  const limits = context.limits ?? OPENING_LIMITS
+  const lookups = resolveOpeningLookups(input, context)
+  const { limits, legacyRecords, operationalSales } = lookups
   const batchErrors: OpeningFieldValidationError[] = []
   const pendingItems: OpeningPendingItem[] = []
   const pushBatch = (
@@ -1001,18 +1315,23 @@ export function evaluateOpeningReview(
   } else if (input.cutoff.referenceDate > serverDate) {
     pushBatch({ field: 'cutoff.referenceDate', code: 'reference_date_in_future', severity: 'error', message: 'A data de referência não pode ser futura.' })
   }
+  const sourceKindValid = ['spreadsheet_conference', 'csv_template', 'manual_conference'].includes(
+    input.cutoff?.sourceKind,
+  )
   if (
-    !['spreadsheet_conference', 'csv_template', 'manual_conference'].includes(input.cutoff?.sourceKind) ||
+    !sourceKindValid ||
     !input.cutoff?.sourceDescription?.trim() ||
     input.cutoff.sourceDescription.length > limits.maxFieldTextLength
   ) {
     pushBatch({ field: 'cutoff.source', code: 'invalid_source', severity: 'error', message: 'Informe o tipo e a descrição da fonte conferida.' })
   }
-  if (input.cutoff?.sourceKind !== 'manual_conference') {
-    const files = input.auditFiles ?? []
-    if (files.length === 0 || files.some((file) => !SHA256_HEX_REGEX.test(file.contentSha256 ?? ''))) {
-      pushBatch({ field: 'auditFiles', code: 'invalid_audit_files', severity: 'error', message: 'Fonte em arquivo exige proveniência com hash SHA-256 válido.' })
+  const auditFiles = input.auditFiles ?? []
+  if (input.cutoff?.sourceKind === 'manual_conference') {
+    if (auditFiles.length > 0) {
+      pushBatch({ field: 'auditFiles', code: 'invalid_audit_files', severity: 'error', message: 'Conferência manual não tem arquivo de origem. Não informe auditFiles.' })
     }
+  } else if (auditFiles.length === 0 || auditFiles.some((file) => !SHA256_HEX_REGEX.test(file.contentSha256 ?? ''))) {
+    pushBatch({ field: 'auditFiles', code: 'invalid_audit_files', severity: 'error', message: 'Fonte em arquivo exige proveniência com hash SHA-256 válido.' })
   }
   if (context.existingOpening) {
     pushBatch({
@@ -1044,6 +1363,15 @@ export function evaluateOpeningReview(
       ? input.unselectedCandidateUnitsCount
       : 0,
   )
+  const linkedByStatus: Record<string, number> = {}
+  const linkedDifferences: OpeningLinkedUnitDifference[] = []
+  let linkedUnits = 0
+  let linkedCostKnown = 0
+  let linkedCostUnknown = 0
+  let linkedKnownCost: AggregateMoneyCents = 0n
+  let linkedDateKnown = 0
+  let linkedDateUnknown = 0
+
   const unitKeys = new Set<string>()
   const originKeys = new Set<string>()
   const serials = new Set<string>()
@@ -1062,7 +1390,13 @@ export function evaluateOpeningReview(
     const push: PushError = (e) => {
       errors.push({ subjectId, subjectKind: 'unit', ...e })
     }
-    const originKey = validateUnitStructure(unit, input.companyId, push)
+    const originKey = validateUnitStructure(
+      unit,
+      input.companyId,
+      sourceKindValid ? input.cutoff.sourceKind : undefined,
+      auditFiles,
+      push,
+    )
     if (subjectId !== null) {
       if (unitKeys.has(subjectId)) {
         push({ field: 'unitKey', code: 'duplicate_unit_key', severity: 'error', message: 'unitKey repetido no lote.' })
@@ -1076,7 +1410,10 @@ export function evaluateOpeningReview(
       originKeys.add(originKey)
     }
 
+    const lookup = subjectId !== null ? lookups.unitLookups.get(subjectId) : undefined
     let suggestions: readonly OpeningStockSuggestion[] = []
+    let suggestionTotalCount = 0
+    let suggestionCoverage: OpeningLookupCoverage = 'not_reviewed'
     let state: OpeningStockUnitReviewState
 
     if (!unit.selected) {
@@ -1106,26 +1443,50 @@ export function evaluateOpeningReview(
       push({ field: 'origin', code: 'already_existing_same_origin', severity: 'warning', message: 'Esta unidade já foi criada ou vinculada a partir da mesma origem. Nada é duplicado.' })
     } else {
       stock.selectedUnits += 1
-      validateUnitValues(unit, referenceDate, limits, push)
-      suggestions = detectStockSuggestions(input.companyId, unit, existingUnits)
-
-      const serial = normalizeSerial(unit.serialNumber)
-      if (serial !== null) {
-        if (serials.has(serial)) {
-          push({ field: 'serialNumber', code: 'serial_duplicate_in_batch', severity: 'error', message: 'Número de série repetido no lote.' })
-        }
-        serials.add(serial)
-      }
+      suggestions = lookup?.suggestions ?? []
+      suggestionTotalCount = lookup?.totalCount ?? 0
+      suggestionCoverage = lookup?.coverage ?? 'not_reviewed'
+      let linkTarget: ExistingStockUnitSummary | undefined
 
       if (unit.disposition === 'create_physical_unit') {
+        validateUnitValues(unit, referenceDate, limits, push)
+        const serial = normalizeSerial(unit.serialNumber)
+        if (serial !== null) {
+          if (serials.has(serial)) {
+            push({ field: 'serialNumber', code: 'serial_duplicate_in_batch', severity: 'error', message: 'Número de série repetido no lote.' })
+          }
+          serials.add(serial)
+        }
         if (unit.linkTargetItemId !== null && unit.linkTargetItemId !== undefined) {
           push({ field: 'linkTargetItemId', code: 'link_target_not_allowed', severity: 'error', message: 'Vínculo só é aceito na disposição de vincular.' })
         }
-        const acknowledged = new Set(unit.acknowledgedSuggestionItemIds ?? [])
-        if (suggestions.some((s) => !acknowledged.has(s.existingItemId))) {
-          push({ field: 'acknowledgedSuggestionItemIds', code: 'suggestion_not_acknowledged', severity: 'error', message: 'Há unidade existente sugerida. Reconheça todas ou vincule.' })
+        const serialMatches = suggestions.filter((suggestion) => suggestion.basis === 'serial_number')
+        if (serialMatches.length > 0) {
+          push({
+            field: 'serialNumber',
+            code: 'serial_already_registered',
+            severity: 'error',
+            message: `O número de série já está registrado em estoque físico (${serialMatches.map((match) => match.existingItemId).join(', ')}). Reconhecer a sugestão não cria outra unidade. Vincule a unidade existente ou mantenha em revisão.`,
+          })
+        }
+        if (suggestionCoverage !== 'complete') {
+          push({
+            field: 'acknowledgedSuggestionItemIds',
+            code: 'suggestion_coverage_incomplete',
+            severity: 'error',
+            message: `A busca de unidades existentes é incompleta (${suggestionTotalCount} encontrada(s), ${suggestions.length} exibida(s), cobertura ${suggestionCoverage}). Criar como unidade nova fica bloqueado. Vincule ou mantenha em revisão.`,
+          })
+        } else {
+          const acknowledged = new Set(unit.acknowledgedSuggestionItemIds ?? [])
+          if (
+            serialMatches.length === 0 &&
+            suggestions.some((suggestion) => !acknowledged.has(suggestion.existingItemId))
+          ) {
+            push({ field: 'acknowledgedSuggestionItemIds', code: 'suggestion_not_acknowledged', severity: 'error', message: 'Há unidade existente sugerida. Reconheça todas ou vincule.' })
+          }
         }
       } else if (unit.disposition === 'link_existing_unit') {
+        validateUnitQuantity(unit, limits, push)
         const targetId = unit.linkTargetItemId?.trim() ?? ''
         const target = existingById.get(targetId)
         if (!targetId) {
@@ -1134,13 +1495,12 @@ export function evaluateOpeningReview(
           push({ field: 'linkTargetItemId', code: 'link_target_not_in_company', severity: 'error', message: 'A unidade do vínculo não pertence a esta empresa.' })
         } else if (!PHYSICAL_STATUS_SET.has(target.operationalStatus)) {
           push({ field: 'linkTargetItemId', code: 'link_target_not_physical', severity: 'error', message: 'A unidade do vínculo já saiu do estoque físico.' })
-        } else if (
-          target.openingUnitOriginKey !== null &&
-          target.openingUnitOriginKey !== originKey
-        ) {
+        } else if (target.openingUnitOriginKey !== null && target.openingUnitOriginKey !== originKey) {
           push({ field: 'linkTargetItemId', code: 'link_target_not_allowed', severity: 'error', message: 'A unidade já está ligada a outra origem de abertura.' })
         } else if (linkTargets.has(targetId)) {
           push({ field: 'linkTargetItemId', code: 'link_target_duplicated_in_batch', severity: 'error', message: 'A mesma unidade existente foi escolhida duas vezes no lote.' })
+        } else {
+          linkTarget = target
         }
         if (targetId) {
           linkTargets.add(targetId)
@@ -1149,13 +1509,10 @@ export function evaluateOpeningReview(
         push({ field: 'disposition', code: 'invalid_unit_key', severity: 'error', message: 'Disposição desconhecida.' })
       }
 
-      const hasBlocking = errors.some((e) => e.severity === 'error')
-      const blockedByDecision = errors.some(
-        (e) => e.severity === 'error' && e.pendingDecisionId !== undefined,
-      )
-      const onlySuggestion =
-        hasBlocking &&
-        errors.filter((e) => e.severity === 'error').every((e) => e.code === 'suggestion_not_acknowledged')
+      const blocking = errors.filter((error) => error.severity === 'error')
+      const blockedByDecision = blocking.some((error) => error.pendingDecisionId !== undefined)
+      const onlyCode = (code: OpeningValidationCode): boolean =>
+        blocking.length > 0 && blocking.every((error) => error.code === code)
       if (blockedByDecision) {
         state = 'pending_decision_blocked'
         stock.unitsBlocked += 1
@@ -1168,10 +1525,13 @@ export function evaluateOpeningReview(
           decisionId: 'MIG03-RESERVED-UNITS',
           message: 'Unidade reservada depende de decisão sobre reserva e sinal.',
         })
-      } else if (onlySuggestion) {
+      } else if (onlyCode('suggestion_coverage_incomplete')) {
+        state = 'candidate_coverage_incomplete'
+        stock.unitsBlocked += 1
+      } else if (onlyCode('suggestion_not_acknowledged')) {
         state = 'suggestion_unacknowledged'
         stock.unitsBlocked += 1
-      } else if (hasBlocking) {
+      } else if (blocking.length > 0) {
         state = 'validation_error'
         stock.unitsBlocked += 1
       } else if (unit.disposition === 'link_existing_unit') {
@@ -1182,54 +1542,106 @@ export function evaluateOpeningReview(
         stock.unitsToCreate += 1
       }
 
-      if (!hasBlocking || state === 'pending_decision_blocked' || state === 'suggestion_unacknowledged') {
+      const countsAsNewStock =
+        unit.disposition === 'create_physical_unit' &&
+        (state === 'ready_to_create' ||
+          state === 'pending_decision_blocked' ||
+          state === 'suggestion_unacknowledged' ||
+          state === 'candidate_coverage_incomplete')
+
+      if (state === 'ready_to_link' && linkTarget) {
+        // Eixo próprio: estado ATUAL do item. Nada da planilha é aplicado nem somado como novo.
+        linkedUnits += 1
+        linkedByStatus[linkTarget.operationalStatus] =
+          (linkedByStatus[linkTarget.operationalStatus] ?? 0) + 1
+        if (linkTarget.allocatedCostCents === null) {
+          linkedCostUnknown += 1
+        } else {
+          linkedCostKnown += 1
+          linkedKnownCost += BigInt(linkTarget.allocatedCostCents)
+        }
+        if (linkTarget.entryDate === null) {
+          linkedDateUnknown += 1
+        } else {
+          linkedDateKnown += 1
+        }
+        const diffs: OpeningLinkedUnitDifference[] = []
+        const compare = (
+          field: OpeningLinkedUnitDifference['field'],
+          sheetDisplay: string,
+          currentDisplay: string,
+        ): void => {
+          if (sheetDisplay !== currentDisplay) {
+            diffs.push({ unitKey: subjectId ?? '', itemId: linkTarget.itemId, field, sheetDisplay, currentDisplay })
+          }
+        }
+        compare(
+          'cost',
+          describeSheetCost(unit.unitCost),
+          linkTarget.allocatedCostCents === null ? 'desconhecido' : `${linkTarget.allocatedCostCents} centavos`,
+        )
+        compare('condition', String(unit.condition), linkTarget.condition)
+        compare('status', String(unit.status), linkTarget.operationalStatus)
+        compare('entryDate', describeSheetEntryDate(unit.entryDate), linkTarget.entryDate ?? 'desconhecida')
+        if (diffs.length > 0) {
+          linkedDifferences.push(...diffs)
+          push({
+            field: 'linkTargetItemId',
+            code: 'link_value_differs_from_existing',
+            severity: 'warning',
+            message: `O vínculo não aplica valores da planilha. Diferem do item atual: ${diffs.map((diff) => diff.field).join(', ')}.`,
+          })
+        }
+      }
+
+      if (countsAsNewStock) {
         if (OPENING_STOCK_STATUSES.includes(unit.status)) {
           stock.byStatus[unit.status] += 1
         }
-      }
-      if (unit.unitCost?.kind === 'declared' && isSafePositiveCents(unit.unitCost.cents, limits.maxUnitCostCents)) {
-        stock.costKnownUnits += 1
-        stock.knownCostAggregateCents += BigInt(unit.unitCost.cents)
-      } else if (unit.unitCost?.kind === 'confirmed_zero' && unit.unitCost.confirmedByUser === true) {
-        stock.costConfirmedZeroUnits += 1
-      } else if (unit.unitCost?.kind === 'unknown') {
-        stock.costUnknownUnits += 1
-        pendingItems.push({
-          pendingId: `unit:${subjectId}:cost`,
-          kind: 'unit_cost_unknown',
-          status: 'open',
-          blocksConfirmation: false,
-          subjectId: subjectId ?? '',
-          decisionId: null,
-          message: 'Custo desconhecido. Indicadores de custo ficam indisponíveis até o complemento.',
-        })
-      }
-      const entry = unit.entryDate ? safeLegacyDate(unit.entryDate) : null
-      if (entry?.precision === 'exact_date') {
-        stock.entryDateExactUnits += 1
-        stock.ageEligibleUnits += 1
-      } else if (entry?.precision === 'month_only') {
-        stock.entryDateMonthOnlyUnits += 1
-        pendingItems.push({
-          pendingId: `unit:${subjectId}:entry-month`,
-          kind: 'unit_entry_date_month_only',
-          status: 'open',
-          blocksConfirmation: false,
-          subjectId: subjectId ?? '',
-          decisionId: null,
-          message: 'Só o mês de entrada é conhecido. Fora de idade e giro.',
-        })
-      } else if (entry?.precision === 'unknown') {
-        stock.entryDateUnknownUnits += 1
-        pendingItems.push({
-          pendingId: `unit:${subjectId}:entry-unknown`,
-          kind: 'unit_entry_date_unknown',
-          status: 'open',
-          blocksConfirmation: false,
-          subjectId: subjectId ?? '',
-          decisionId: null,
-          message: 'Data de entrada desconhecida. Fora de idade e giro.',
-        })
+        if (unit.unitCost?.kind === 'declared' && isSafePositiveCents(unit.unitCost.cents, limits.maxUnitCostCents)) {
+          stock.costKnownUnits += 1
+          stock.knownCostAggregateCents += BigInt(unit.unitCost.cents)
+        } else if (unit.unitCost?.kind === 'confirmed_zero' && unit.unitCost.confirmedByUser === true) {
+          stock.costConfirmedZeroUnits += 1
+        } else if (unit.unitCost?.kind === 'unknown') {
+          stock.costUnknownUnits += 1
+          pendingItems.push({
+            pendingId: `unit:${subjectId}:cost`,
+            kind: 'unit_cost_unknown',
+            status: 'open',
+            blocksConfirmation: false,
+            subjectId: subjectId ?? '',
+            decisionId: null,
+            message: 'Custo desconhecido. Indicadores de custo ficam indisponíveis até o complemento.',
+          })
+        }
+        const entry = unit.entryDate ? safeLegacyDate(unit.entryDate) : null
+        if (entry?.precision === 'exact_date') {
+          stock.entryDateExactUnits += 1
+          stock.ageEligibleUnits += 1
+        } else if (entry?.precision === 'month_only') {
+          stock.entryDateMonthOnlyUnits += 1
+          pendingItems.push({
+            pendingId: `unit:${subjectId}:entry-month`,
+            kind: 'unit_entry_date_month_only',
+            status: 'open',
+            blocksConfirmation: false,
+            subjectId: subjectId ?? '',
+            decisionId: null,
+            message: 'Só o mês de entrada é conhecido. Fora de idade e giro.',
+          })
+        } else if (entry?.precision === 'unknown') {
+          stock.entryDateUnknownUnits += 1
+          pendingItems.push({
+            pendingId: `unit:${subjectId}:entry-unknown`,
+            kind: 'unit_entry_date_unknown',
+            status: 'open',
+            blocksConfirmation: false,
+            subjectId: subjectId ?? '',
+            decisionId: null,
+            message: 'Data de entrada desconhecida. Fora de idade e giro.',
+          })
+        }
       }
     }
 
@@ -1238,6 +1650,8 @@ export function evaluateOpeningReview(
       state,
       canonicalUnitOriginKey: originKey,
       suggestions,
+      suggestionTotalCount,
+      suggestionCoverage,
       errors,
     })
   }
@@ -1246,6 +1660,27 @@ export function evaluateOpeningReview(
   const costed = known + stock.costUnknownUnits
   stock.costCoverage =
     costed === 0 ? 'none' : stock.costUnknownUnits === 0 ? 'complete' : known === 0 ? 'none' : 'partial'
+
+  const linkedStock: OpeningLinkedStockEffectSummary = {
+    linkedUnits,
+    sheetValuesApplied: false,
+    countedAsNewStock: false,
+    byCurrentStatus: linkedByStatus,
+    currentCostKnownUnits: linkedCostKnown,
+    currentCostUnknownUnits: linkedCostUnknown,
+    currentKnownCostAggregateCents: linkedKnownCost,
+    currentCostCoverage:
+      linkedUnits === 0
+        ? 'none'
+        : linkedCostUnknown === 0
+          ? 'complete'
+          : linkedCostKnown === 0
+            ? 'none'
+            : 'partial',
+    currentEntryDateKnownUnits: linkedDateKnown,
+    currentEntryDateUnknownUnits: linkedDateUnknown,
+    differences: linkedDifferences,
+  }
 
   // Saldos
   const balances = evaluateBalances(input.balances ?? [], limits)
@@ -1264,14 +1699,7 @@ export function evaluateOpeningReview(
   }
 
   // Sobreposição e mês atravessado
-  const legacyRecords = (context.existingLegacyRecords ?? []).filter(
-    (record) => record.companyId === input.companyId,
-  )
-  const operationalSales = (context.operationalSales ?? []).filter(
-    (sale) => sale.companyId === input.companyId,
-  )
-  const candidates = detectOverlapCandidates(input.companyId, legacyRecords, operationalSales)
-  const overlap = evaluateOverlapDecisions(candidates, input.overlapDecisions ?? [], limits)
+  const overlap = evaluateOverlapDecisions(lookups.overlap, input.overlapDecisions ?? [], limits)
   for (const evaluation of overlap.summary.candidatePairs) {
     if (evaluation.state === 'unreconciled') {
       pendingItems.push({
@@ -1294,6 +1722,22 @@ export function evaluateOpeningReview(
         message: 'Valores divergem entre as fontes. Fora do consolidado até a decisão de precedência.',
       })
     }
+  }
+  const incompleteReviews = overlap.summary.legacyReviews.filter((review) => review.coverage !== 'complete')
+  if (
+    incompleteReviews.length > 0 ||
+    lookups.coverage.legacy !== 'complete' ||
+    lookups.coverage.operational !== 'complete'
+  ) {
+    pendingItems.push({
+      pendingId: 'overlap:coverage',
+      kind: 'overlap_coverage_incomplete',
+      status: 'open',
+      blocksConfirmation: false,
+      subjectId: 'overlap',
+      decisionId: null,
+      message: `Consulta de sobreposição incompleta (legado ${lookups.coverage.legacy}, operacional ${lookups.coverage.operational}, ${incompleteReviews.length} linha(s) legada(s) sem cobertura completa). Ausência de par não prova que não há sobreposição. Essas linhas ficam fora do consolidado.`,
+    })
   }
 
   const straddlingDecisions = input.straddlingMonthDecisions ?? []
@@ -1374,6 +1818,7 @@ export function evaluateOpeningReview(
     overlap: overlap.summary,
     straddlingMonths: relative.straddlingMonths,
     afterCutoffRecordIds: relative.afterCutoffRecordIds,
+    sourceCoverage: lookups.coverage,
   })
 
   const unitErrors = unitEvaluations.flatMap((evaluation) => evaluation.errors)
@@ -1389,6 +1834,7 @@ export function evaluateOpeningReview(
   return {
     canConfirm,
     resolvedServerBusinessDate: serverDate,
+    lookupCoverage: lookups.coverage,
     units: unitEvaluations,
     fieldErrors: allErrors.filter((error) => error.subjectKind !== 'batch'),
     batchErrors: allErrors.filter((error) => error.subjectKind === 'batch'),
@@ -1396,6 +1842,7 @@ export function evaluateOpeningReview(
     effectSummary: {
       referenceDate,
       stock,
+      linkedStock,
       balances: balances.summaries,
       overlap: overlap.summary,
       straddlingMonths: relative.straddlingMonths,
@@ -1412,6 +1859,21 @@ export function evaluateOpeningReview(
 
 function sortedBy<T>(items: readonly T[], keyOf: (item: T) => string): T[] {
   return [...items].sort((a, b) => compareUnicodeCodePoints(keyOf(a), keyOf(b)))
+}
+
+function canonicalDate(date: LegacyBusinessDate): Record<string, unknown> {
+  return {
+    precision: date.precision,
+    businessDate: date.businessDate,
+    competenceYear: date.competenceYear,
+    competenceMonth: date.competenceMonth,
+  }
+}
+
+function canonicalOrigin(origin: OpeningUnitOrigin): Record<string, unknown> {
+  return origin.kind === 'manual_entry'
+    ? { ...origin }
+    : { ...origin, contentSha256: origin.contentSha256.toLowerCase() }
 }
 
 function buildCanonicalOpeningContent(input: ReviewOpeningInput): Record<string, unknown> {
@@ -1438,17 +1900,20 @@ function buildCanonicalOpeningContent(input: ReviewOpeningInput): Record<string,
     stockUnits: sortedBy(input.stockUnits, (unit) => unit.unitKey).map((unit) => ({
       unitKey: unit.unitKey,
       rowId: unit.rowId,
-      origin: { ...unit.origin, contentSha256: unit.origin.contentSha256.toLowerCase() },
+      origin: canonicalOrigin(unit.origin),
       declaredRowQuantity: unit.declaredRowQuantity,
-      provenance: {
-        fileName: unit.provenance.fileName,
-        contentSha256: unit.provenance.contentSha256.toLowerCase(),
-        sheetName: unit.provenance.sheetName,
-        sheetIndex: unit.provenance.sheetIndex,
-        rowNumber: unit.provenance.rowNumber,
-        mappingVersion: unit.provenance.mappingVersion,
-        preparedAt: unit.provenance.preparedAt,
-      },
+      provenance:
+        unit.provenance === null
+          ? null
+          : {
+              fileName: unit.provenance.fileName,
+              contentSha256: unit.provenance.contentSha256.toLowerCase(),
+              sheetName: unit.provenance.sheetName,
+              sheetIndex: unit.provenance.sheetIndex,
+              rowNumber: unit.provenance.rowNumber,
+              mappingVersion: unit.provenance.mappingVersion,
+              preparedAt: unit.provenance.preparedAt,
+            },
       selected: unit.selected,
       disposition: unit.disposition,
       original: unit.original,
@@ -1457,12 +1922,7 @@ function buildCanonicalOpeningContent(input: ReviewOpeningInput): Record<string,
       condition: unit.condition,
       status: unit.status,
       unitCost: unit.unitCost,
-      entryDate: {
-        precision: unit.entryDate.precision,
-        businessDate: unit.entryDate.businessDate,
-        competenceYear: unit.entryDate.competenceYear,
-        competenceMonth: unit.entryDate.competenceMonth,
-      },
+      entryDate: canonicalDate(unit.entryDate),
       listedPriceCents: unit.listedPriceCents,
       serialNumber: unit.serialNumber,
       acknowledgedSuggestionItemIds: [...unit.acknowledgedSuggestionItemIds].sort(
@@ -1484,12 +1944,7 @@ function buildCanonicalOpeningContent(input: ReviewOpeningInput): Record<string,
               label: item.label,
               counterpartyLabel: item.counterpartyLabel,
               amountCents: item.amountCents,
-              dueDate: {
-                precision: item.dueDate.precision,
-                businessDate: item.dueDate.businessDate,
-                competenceYear: item.dueDate.competenceYear,
-                competenceMonth: item.dueDate.competenceMonth,
-              },
+              dueDate: canonicalDate(item.dueDate),
             })),
     })),
     overlapDecisions: sortedBy(input.overlapDecisions, (decision) => decision.pairKey).map((decision) => ({
@@ -1517,6 +1972,11 @@ export async function computeOpeningContentHash(input: ReviewOpeningInput): Prom
   return computeSha256Hex(new TextEncoder().encode(serializeCanonicalOpeningBatch(input)))
 }
 
+/**
+ * Hash do PEDIDO (idempotência): conteúdo + `expectedReviewVersion` + `userConfirmedEffect`.
+ * Separado do contexto do servidor, como na MIG-02: o mesmo pedido reenviado após o commit
+ * tem o mesmo hash, mesmo com o estado do banco já alterado pela própria confirmação.
+ */
 export function serializeCanonicalOpeningCommandRequest(input: ConfirmOpeningInput): string {
   return canonicalJsonStringify({
     commandType: 'confirm_opening' as const,
@@ -1530,50 +1990,120 @@ export async function computeOpeningCommandRequestHash(input: ConfirmOpeningInpu
   return computeSha256Hex(new TextEncoder().encode(serializeCanonicalOpeningCommandRequest(input)))
 }
 
+function canonicalContextLegacyRecord(record: ExistingLegacyRecordSummary): Record<string, unknown> {
+  return {
+    recordId: record.recordId,
+    recordKind: record.recordKind,
+    canonicalOriginKey: record.canonicalOriginKey,
+    contentSha256: record.provenance.contentSha256.toLowerCase(),
+    fileName: record.provenance.fileName,
+    sheetName: record.provenance.sheetName,
+    rowNumber: record.provenance.rowNumber,
+    mappingVersion: record.provenance.mappingVersion,
+    productOrLabel: record.productOrLabel,
+    competence: canonicalDate(record.competence),
+    quantity: record.quantity,
+    unitCostCents: record.unitCostCents,
+    unitSalePriceCents: record.unitSalePriceCents,
+    totalCostCents: record.totalCostCents,
+    totalRevenueCents: record.totalRevenueCents,
+    expenseAmountCents: record.expenseAmountCents,
+    expensePercentBasisPoints: record.expensePercentBasisPoints,
+  }
+}
+
 /**
- * Vincula o estado confiável do servidor lido na revisão: dia de negócio, fuso, abertura
- * existente, sugestões de estoque, pares candidatos, mês atravessado e situação das
- * unidades alvo de vínculo. Mudança nesse conjunto invalida a revisão no primeiro commit.
+ * Vincula a versão da revisão a TUDO o que o servidor leu e que muda o resultado ou o efeito
+ * exibido: dia de negócio e fuso, abertura existente, critérios e tetos de detecção, cobertura
+ * declarada de cada consulta, estado completo das unidades sugeridas ou alvo de vínculo
+ * (custo, data, condição, situação, série, origem), TODAS as vendas legadas e operacionais da
+ * empresa com seus valores (a prévia consolidada soma esses valores), pares candidatos com
+ * comparações exibidas, cobertura por linha legada e meses atravessados. Qualquer mudança
+ * (um valor de candidato, uma venda nova sem candidato, uma versão de mapeamento) altera o
+ * hash. Listas entram em ordem canônica, independente da ordem de leitura.
+ *
+ * Uso obrigatório no primeiro commit: o servidor recomputa este hash DENTRO da transação,
+ * com o mesmo contexto lido sob trava, e só prossegue se for igual ao da `expectedReviewVersion`.
+ * Em replay de comando já confirmado o hash NÃO é recomputado nem comparado.
  */
 export async function computeOpeningReviewContextHash(
   input: ReviewOpeningInput,
   context: OpeningServerValidationContext,
 ): Promise<string> {
+  const lookups = resolveOpeningLookups(input, context)
   const existingUnits = context.existingStockUnits ?? []
-  const legacyRecords = (context.existingLegacyRecords ?? []).filter(
-    (record) => record.companyId === input.companyId,
-  )
-  const operationalSales = (context.operationalSales ?? []).filter(
-    (sale) => sale.companyId === input.companyId,
-  )
-  const candidates = detectOverlapCandidates(input.companyId, legacyRecords, operationalSales)
-  const relative = parseIsoDate(input.cutoff.referenceDate)
-    ? classifyLegacyRecordsAgainstCutoff(input.cutoff.referenceDate, legacyRecords)
-    : { straddlingMonths: [], afterCutoffRecordIds: [] }
   const referencedItemIds = new Set<string>()
-  const suggestions = sortedBy(input.stockUnits, (unit) => unit.unitKey).map((unit) => {
-    const ids = detectStockSuggestions(input.companyId, unit, existingUnits).map(
-      (suggestion) => suggestion.existingItemId,
-    )
-    ids.forEach((id) => referencedItemIds.add(id))
+  const unitLookups = sortedBy([...lookups.unitLookups.entries()], ([unitKey]) => unitKey).map(
+    ([unitKey, lookup]) => {
+      lookup.suggestions.forEach((suggestion) => referencedItemIds.add(suggestion.existingItemId))
+      return {
+        unitKey,
+        coverage: lookup.coverage,
+        totalCount: lookup.totalCount,
+        suggestions: lookup.suggestions.map((suggestion) => [suggestion.existingItemId, suggestion.basis]),
+      }
+    },
+  )
+  for (const unit of input.stockUnits) {
     if (unit.linkTargetItemId) {
       referencedItemIds.add(unit.linkTargetItemId)
     }
-    return [unit.unitKey, ids]
-  })
-  const referencedStatuses = sortedBy(
+  }
+  const referencedUnits = sortedBy(
     existingUnits.filter((unit) => referencedItemIds.has(unit.itemId)),
     (unit) => unit.itemId,
-  ).map((unit) => [unit.itemId, unit.operationalStatus, unit.openingUnitOriginKey])
+  ).map((unit) => ({
+    itemId: unit.itemId,
+    companyId: unit.companyId,
+    sku: unit.sku,
+    title: unit.title,
+    condition: unit.condition,
+    operationalStatus: unit.operationalStatus,
+    serialNumber: unit.serialNumber,
+    allocatedCostCents: unit.allocatedCostCents,
+    entryDate: unit.entryDate,
+    openingUnitOriginKey: unit.openingUnitOriginKey,
+  }))
+  const relative = parseIsoDate(input.cutoff.referenceDate)
+    ? classifyLegacyRecordsAgainstCutoff(input.cutoff.referenceDate, lookups.legacyRecords)
+    : { straddlingMonths: [], afterCutoffRecordIds: [] }
 
   const canonical = canonicalJsonStringify({
     contractVersion: OPENING_CONTRACT_VERSION,
+    detectionCriteriaVersion: OPENING_DETECTION_CRITERIA_VERSION,
     serverBusinessDate: context.serverBusinessDate ?? null,
     serverTimezone: context.serverTimezone ?? null,
-    existingOpeningId: context.existingOpening?.openingId ?? null,
-    suggestions,
-    referencedStatuses,
-    overlapCandidates: candidates.map((pair) => [pair.pairKey, pair.valuesDiverge]),
+    existingOpening: context.existingOpening
+      ? {
+          openingId: context.existingOpening.openingId,
+          referenceDate: context.existingOpening.referenceDate,
+        }
+      : null,
+    coverage: lookups.coverage,
+    limits: {
+      maxSuggestionsPerUnit: lookups.limits.maxSuggestionsPerUnit,
+      maxOverlapPairsPerLegacyRecord: lookups.limits.maxOverlapPairsPerLegacyRecord,
+      maxAcknowledgedCandidatesPerPair: lookups.limits.maxAcknowledgedCandidatesPerPair,
+    },
+    unitLookups,
+    referencedUnits,
+    legacyRecords: sortedBy(lookups.legacyRecords, (record) => record.recordId).map(
+      canonicalContextLegacyRecord,
+    ),
+    operationalSales: sortedBy(lookups.operationalSales, (sale) => sale.saleId).map((sale) => ({
+      saleId: sale.saleId,
+      businessDate: sale.businessDate,
+      itemTitles: [...sale.itemTitles].sort(compareUnicodeCodePoints),
+      totalRevenueCents: sale.totalRevenueCents,
+      totalCostCents: sale.totalCostCents,
+    })),
+    overlapPairs: lookups.overlap.pairs.map((pair) => ({
+      pairKey: pair.pairKey,
+      basis: [...pair.basis].sort(compareUnicodeCodePoints),
+      valuesDiverge: pair.valuesDiverge,
+      fieldComparisons: pair.fieldComparisons,
+    })),
+    legacyReviews: lookups.overlap.legacyReviews,
     straddlingMonths: relative.straddlingMonths.map((month) => [
       month.competenceYear,
       month.competenceMonth,
@@ -1582,6 +2112,137 @@ export async function computeOpeningReviewContextHash(
     afterCutoffRecordIds: relative.afterCutoffRecordIds,
   })
   return computeSha256Hex(new TextEncoder().encode(canonical))
+}
+
+/**
+ * Revisão completa (avaliação + hashes + versão), como o servidor a recomputa sob trava.
+ */
+export async function buildReviewOpeningResult(
+  input: ReviewOpeningInput,
+  context: OpeningServerValidationContext = {},
+): Promise<ReviewOpeningResult> {
+  const evaluation = evaluateOpeningReview(input, context)
+  const contentHash = await computeOpeningContentHash(input)
+  const reviewContextHash = await computeOpeningReviewContextHash(input, context)
+  return {
+    ...evaluation,
+    contractVersion: OPENING_CONTRACT_VERSION,
+    contentHash,
+    reviewContextHash,
+    reviewVersion: composeMigrationReviewVersion(contentHash, reviewContextHash),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Máquina de estados do comando idempotente (mesma ordem da MIG-02)
+// ---------------------------------------------------------------------------
+
+export interface StoredOpeningCommandSnapshot {
+  readonly companyId: string
+  readonly commandType: OpeningCommandType
+  readonly idempotencyKey: string
+  readonly requestHash: string
+  readonly actorUserId: string
+  readonly status: 'in_progress' | 'completed' | 'abandoned'
+  readonly executionId: string
+  readonly receipt: ConfirmOpeningResult | null
+}
+
+export type OpeningIdempotentDecision =
+  | { readonly decision: 'unauthorized'; readonly code: 'session_expired' | 'forbidden' }
+  | { readonly decision: 'validation_failed'; readonly code: 'missing_idempotency_key' | 'effect_confirmation_required' | 'review_version_mismatch'; readonly currentReviewVersion?: string; readonly message: string }
+  | { readonly decision: 'replay_completed'; readonly executionId: string; readonly receipt: ConfirmOpeningResult }
+  | { readonly decision: 'in_progress'; readonly message: string }
+  | { readonly decision: 'command_abandoned'; readonly message: string }
+  | { readonly decision: 'idempotency_conflict'; readonly message: string }
+  | { readonly decision: 'concurrent_conflict_detected'; readonly currentReviewVersion: string; readonly liveReview: ReviewOpeningResult; readonly message: string }
+  | { readonly decision: 'review_blocked'; readonly liveReview: ReviewOpeningResult; readonly message: string }
+  | { readonly decision: 'execute_new'; readonly requestHash: string; readonly liveReview: ReviewOpeningResult }
+
+/**
+ * Ordem obrigatória no servidor:
+ * 1. autorização (sessão + vínculo `owner`);
+ * 2. estrutura do pedido e `requestHash`;
+ * 3. replay ANTES de reler o estado vivo: `completed` com mesmo `requestHash` e mesmo ator
+ *    devolve o recibo original. O `reviewContextHash` NÃO é recomputado nem presumido novo,
+ *    porque a própria confirmação alterou o estado lido;
+ * 4. só na chave inédita: recomputar `liveReview` DENTRO da transação, sob trava, com o mesmo
+ *    contexto que será gravado, e comparar `contentHash` e `reviewContextHash` da versão
+ *    esperada. Divergência recusa sem gravar. Aprovado, `execute_new` grava na mesma transação.
+ */
+export async function evaluateOpeningIdempotentCommand(params: {
+  readonly input: ConfirmOpeningInput
+  readonly existingCommands: readonly StoredOpeningCommandSnapshot[]
+  readonly serverContext: OpeningServerValidationContext
+}): Promise<OpeningIdempotentDecision> {
+  const auth = evaluateOpeningAuthorization(params.serverContext)
+  if (!auth.ok) {
+    return { decision: 'unauthorized', code: auth.code }
+  }
+  const key = params.input.idempotencyKey?.trim() ?? ''
+  if (key.length === 0) {
+    return { decision: 'validation_failed', code: 'missing_idempotency_key', message: 'Confirmação exige chave de idempotência não vazia.' }
+  }
+  if (params.input.userConfirmedEffect !== true) {
+    return { decision: 'validation_failed', code: 'effect_confirmation_required', message: 'Confirme que revisou o efeito da abertura antes de efetivar.' }
+  }
+  const parsedExpected = parseMigrationReviewVersion(params.input.expectedReviewVersion ?? '')
+  if (!parsedExpected) {
+    return { decision: 'validation_failed', code: 'review_version_mismatch', message: 'Versão de revisão inválida ou ausente. Execute a revisão antes de confirmar.' }
+  }
+
+  const requestHash = await computeOpeningCommandRequestHash(params.input)
+  const existing = params.existingCommands.find(
+    (command) =>
+      command.companyId.trim() === params.input.companyId.trim() &&
+      command.commandType === 'confirm_opening' &&
+      command.idempotencyKey.trim() === key,
+  )
+  if (existing) {
+    if (existing.status === 'abandoned') {
+      return { decision: 'command_abandoned', message: 'Esta chave foi encerrada definitivamente. Gere nova revisão para enviar de novo.' }
+    }
+    if (existing.status === 'in_progress') {
+      return { decision: 'in_progress', message: 'A confirmação ainda está em processamento. Consulte o resultado novamente.' }
+    }
+    if (existing.requestHash !== requestHash || existing.actorUserId !== auth.actorUserId) {
+      return { decision: 'idempotency_conflict', message: 'A chave já foi usada para outro conteúdo, versão de revisão ou usuário. Faça nova revisão com nova chave.' }
+    }
+    if (!existing.receipt) {
+      return { decision: 'in_progress', message: 'Recibo imutável ainda não disponível. Consulte novamente.' }
+    }
+    return {
+      decision: 'replay_completed',
+      executionId: existing.executionId,
+      receipt: { ...existing.receipt, replayed: true },
+    }
+  }
+
+  const liveReview = await buildReviewOpeningResult(params.input, params.serverContext)
+  if (parsedExpected.contentHash !== liveReview.contentHash) {
+    return {
+      decision: 'validation_failed',
+      code: 'review_version_mismatch',
+      currentReviewVersion: liveReview.reviewVersion,
+      message: 'O conteúdo revisado mudou desde a última revisão. Refaça a revisão antes de confirmar.',
+    }
+  }
+  if (parsedExpected.reviewContextHash !== liveReview.reviewContextHash) {
+    return {
+      decision: 'concurrent_conflict_detected',
+      currentReviewVersion: liveReview.reviewVersion,
+      liveReview,
+      message: 'O estado do servidor mudou desde a revisão (valores, vendas, unidades, cobertura, critérios ou dia de negócio). Atualize a revisão antes de confirmar.',
+    }
+  }
+  if (!liveReview.canConfirm) {
+    return {
+      decision: 'review_blocked',
+      liveReview,
+      message: 'A abertura ainda tem erros de validação, cobertura incompleta ou decisão aberta que bloqueia.',
+    }
+  }
+  return { decision: 'execute_new', requestHash, liveReview }
 }
 
 export { composeMigrationReviewVersion as composeOpeningReviewVersion }
