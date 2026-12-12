@@ -6,7 +6,11 @@ import {
   type ItemCondition,
   type ItemOperationalStatus,
 } from '../domain/contracts'
-import { buildOpeningConsolidatedPreview, buildReviewOpeningResult } from './openingDomain'
+import {
+  assertValidOpeningMonthlyHistoryProof,
+  buildOpeningConsolidatedPreview,
+  buildReviewOpeningResult,
+} from './openingDomain'
 import {
   OPENING_CONTRACT_VERSION,
   OPENING_LEGACY_CONTRACT_VERSION,
@@ -22,6 +26,8 @@ import {
   type OpeningFieldValidationError,
   type OpeningHistoryDigest,
   type OpeningLookupCoverageDeclaration,
+  type OpeningMonthlyHistoryProof,
+  type OpeningSupabaseServiceOptions,
   type OpeningOverlapPairState,
   type OpeningPendingItem,
   type OpeningPersistedContractVersion,
@@ -237,8 +243,29 @@ function parseHistoryDigest(value: unknown): OpeningHistoryDigest {
   }
 }
 
-function parseServerContext(value: unknown): OpeningServerValidationContext {
+/**
+ * Base mensal opcional. Hidratação estrita: a chave só existe se o pedido a solicitou; `null`,
+ * status desconhecido, chave a mais ou digest/competência/contagem inválidos recusam a resposta.
+ */
+function parseMonthlyHistoryProof(value: unknown): OpeningMonthlyHistoryProof {
+  const raw = record(value, 'monthlyHistoryProof')
+  try {
+    assertValidOpeningMonthlyHistoryProof(raw)
+  } catch (error) {
+    throw new InvalidOpeningResponseError(error instanceof Error ? error.message : 'monthlyHistoryProof inválido.')
+  }
+  return raw as unknown as OpeningMonthlyHistoryProof
+}
+
+function parseServerContext(
+  value: unknown,
+  options: OpeningSupabaseServiceOptions = {},
+): OpeningServerValidationContext {
   const raw = record(value, 'context')
+  const hasMonthlyProof = Object.prototype.hasOwnProperty.call(raw, 'monthlyHistoryProof')
+  if (hasMonthlyProof && options.includeMonthlyHistoryProof !== true) {
+    throw new InvalidOpeningResponseError('monthlyHistoryProof devolvido sem ter sido solicitado.')
+  }
   const coverage = record(raw.lookupCoverage, 'lookupCoverage')
   const overlap = record(raw.overlapDetection, 'overlapDetection')
   const existing = raw.existingOpening === null ? null : record(raw.existingOpening, 'existingOpening')
@@ -265,6 +292,7 @@ function parseServerContext(value: unknown): OpeningServerValidationContext {
     },
     historyContext: parseHistoryContext(raw.historyContext),
     cashCutoffContext: parseCashCutoffContext(raw.cashCutoffContext),
+    ...(hasMonthlyProof ? { monthlyHistoryProof: parseMonthlyHistoryProof(raw.monthlyHistoryProof) } : {}),
   }
 }
 
@@ -777,8 +805,9 @@ function singleRow(data: unknown, path: string): JsonRecord {
 
 export function createSupabaseMigrationOpeningReviewService(
   supabase: SupabaseClient,
+  options: OpeningSupabaseServiceOptions = {},
 ): MigrationOpeningReviewService {
-  const service = createSupabaseMigrationOpeningService(supabase)
+  const service = createSupabaseMigrationOpeningService(supabase, options)
   return { reviewOpening: service.reviewOpening, getOpeningState: service.getOpeningState }
 }
 
@@ -787,7 +816,13 @@ export function createSupabaseMigrationOpeningReviewService(
  * não recebe este serviço até a revisão e as provas. A autorização é sempre do servidor
  * (sessão + vínculo \`owner\`): \`canConfirm\` nunca é enviado nem lido como permissão.
  */
-export function createSupabaseMigrationOpeningService(supabase: SupabaseClient): MigrationOpeningService {
+export function createSupabaseMigrationOpeningService(
+  supabase: SupabaseClient,
+  options: OpeningSupabaseServiceOptions = {},
+): MigrationOpeningService {
+  // Opt-in aditivo: só `true` emite a chave. Sem ela o pedido é byte a byte o anterior.
+  const withOptIn = <T extends object>(payload: T): T | (T & { readonly includeMonthlyHistoryProof: true }) =>
+    options.includeMonthlyHistoryProof === true ? { ...payload, includeMonthlyHistoryProof: true } : payload
   return {
     async confirmOpening(input: ConfirmOpeningInput): Promise<OpeningServiceResult<ConfirmOpeningResult>> {
       const fallback = 'Não foi possível confirmar a abertura. Consulte o resultado com a mesma chave antes de repetir.'
@@ -806,7 +841,7 @@ export function createSupabaseMigrationOpeningService(supabase: SupabaseClient):
           p_idempotency_key: key,
           p_expected_review_version: expectedReviewVersion,
           p_user_confirmed_effect: userConfirmedEffect,
-          p_review: content,
+          p_review: withOptIn(content),
         })
         if (error) {
           return mapConfirmError(error, fallback)
@@ -881,14 +916,14 @@ export function createSupabaseMigrationOpeningService(supabase: SupabaseClient):
       try {
         const { data, error } = await supabase.rpc('review_migration_opening', {
           p_company_id: input.companyId,
-          p_review: input,
+          p_review: withOptIn(input),
         })
         if (error) {
           return mapOpeningError(error, fallback)
         }
         const raw = record(data, 'revisão')
         requireContractVersion(raw)
-        const review = await buildReviewOpeningResult(input, parseServerContext(raw.context))
+        const review = await buildReviewOpeningResult(input, parseServerContext(raw.context, options))
         if (review.contentHash !== raw.contentHash || review.reviewContextHash !== raw.reviewContextHash) {
           throw new InvalidOpeningResponseError('Hashes diferentes entre aplicativo e servidor.')
         }
