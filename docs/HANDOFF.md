@@ -1,0 +1,30 @@
+# Handoff
+
+**Atualizado:** 12/12/2026 · Claude (Opus) coordena, executa e revisa. Codex fora até Cássio avisar.
+
+## Base
+
+- Base integrada aceita: `feat/mig05-relatorio-previa` em `9607eba`. CI [49011880653](https://github.com/Cassio06/hardware-manager/actions/runs/49011880653) verde, com lint, typecheck, unitários, build, integração Supabase e E2E Chromium.
+- Em revisão: `test/mvp01-conflito-sessao-expirada` em `bba6c00`. Prova CA-17 de `version_conflict` e sessão expirada (401 simulado), com aviso de sessão expirada no login. Delta revisado sem divergência. CI [49012787284](https://github.com/Cassio06/hardware-manager/actions/runs/49012787284) a confirmar.
+- Governança: `docs/handoff-claude` (sobre `bba6c00`).
+- 20 de 25 marcos obrigatórios com aceite técnico.
+
+## Frente ativa: MVP-01
+
+Cobertura E2E do CA-17 (`scripts/verify-mvp01-ca17-app-supabase-e2e.mjs`): reconsulta entre sessões, offline e reconexão, resposta segurada, conflito de versão e sessão expirada. CA-20 (venda em 320, 390 e 1280 px) está em `verify-neg02`. A recuperação após resposta perdida está provada em troca (`verify-neg03`, CA-10) e reserva (`verify-neg01`).
+
+Tarefa atual: [MVP-01-RECUPERACAO-PRECO](tarefas/MVP-01-RECUPERACAO-PRECO.md). Prova de resposta perdida em alteração de preço.
+
+## Próximos passos
+
+1. Confirmar o CI de `bba6c00` e fechar a tarefa de recuperação de preço.
+2. Avaliar a cobertura E2E de CA-46 (detalhe de ranking do Painel no celular) e da jornada encadeada compra → troca → venda → Painel.
+3. Renovação de sessão por refresh token real (hoje a expiração é simulada na resposta HTTP).
+
+## Bloqueado por decisão de Cássio
+
+- **BI-04:** D-11/D-18 (sobreposição e despesas legadas) e D-23 (fórmula da posição líquida).
+- **MIG-05:** conferência do acervo real, data de corte e saldos de abertura.
+- **MVP-01:** aceite físico no Galaxy S25 Ultra, PC e notebook.
+- **MVP-02:** D-13 (retenção, RTO/RPO, hosting, HTTPS e orçamento).
+- **F0-02:** aprovações formais da arquitetura, do núcleo financeiro e do fluxo Git.
