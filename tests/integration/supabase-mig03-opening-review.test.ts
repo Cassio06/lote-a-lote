@@ -647,7 +647,7 @@ describe('BI-04 · Vínculo da base mensal à revisão', () => {
     expect(JSON.stringify(value)).not.toMatch(/\d/)
   }
 
-  it('só entra o mês cujo vínculo é distinto ou comprovadamente ausente; 1:1, divergência e par sem decisão ficam de fora', async () => {
+  it('deduplica o vínculo equivalente e mantém fora divergência e par sem decisão', async () => {
     await client.query("select set_config('request.jwt.claim.sub', $1, true)", [owner])
     const legacy = await seedLegacy([
       { label: 'Placa vinculada', month: 1, revenue: 150_000, cost: 100_000 },
@@ -675,7 +675,9 @@ describe('BI-04 · Vínculo da base mensal à revisão', () => {
     expect(await liveLinkCounts(4)).toMatchObject({ distinct: 1, verifiedNoCandidate: 0 })
     expect(await liveLinkCounts(5)).toMatchObject({ distinct: 0, verifiedNoCandidate: 1 })
 
-    expectBlocked(await readMonth(1), 'linked_values_pending')
+    expect(await readMonth(1)).toEqual({
+      status: 'candidate', competenceKey: '2026-01', netRevenueCents: '150000', recognizedCostCents: '100000', salesProfitCents: '50000',
+    })
     expectBlocked(await readMonth(2), 'overlap_unresolved')
     expectBlocked(await readMonth(3), 'overlap_unresolved')
     // Distinto soma as duas fontes; sem candidato é só o legado. Nenhum campo é nulo.

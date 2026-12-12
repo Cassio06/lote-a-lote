@@ -15,10 +15,8 @@ import { createBatch, createOwner } from './mig03-opening-fixtures'
 /**
  * BI-04 · Equivalência de vínculos 1:1 selados (análise e especificação executável).
  *
- * Contexto: hoje todo vínculo selado `linked` bloqueia o mês (`linked_values_pending`). O próximo recorte quer
- * contar UMA vez o par 1:1 cujas receitas e custos são exatamente iguais, contra a base operacional da BI-01.
- * Este arquivo (a) fixa a restrição atual, (b) mede cada invariante com um oráculo só de leitura
- * (`bi04-linked-pair-fixtures.ts`) e (c) deixa `it.todo` para o comportamento novo, até a SQL existir.
+ * Um par 1:1 só entra uma vez quando receita e custo coincidem com a base operacional da BI-01.
+ * Os casos confrontam a consulta real com o oráculo de leitura das fixtures.
  *
  * Não escolhe valor em divergência, não altera migration, tipo nem tela. Dados sintéticos, uma transação por caso,
  * sempre desfeita. Exige DATABASE_URL de um Postgres efêmero com as migrations aplicadas.
@@ -69,8 +67,8 @@ async function linkedPair(
   return { legacy: legacy!, sale: sale!, opening, month }
 }
 
-describe('BI-04 · vínculos 1:1 · restrição atual e par equivalente', () => {
-  it('o par equivalente é selado como linked e hoje bloqueia o mês inteiro', async () => {
+describe('BI-04 · vínculos 1:1 · par equivalente', () => {
+  it('o par equivalente é selado e contado uma vez', async () => {
     const { legacy, sale, month } = await linkedPair()
     const stored = (await client.query(
       'select decision, state, values_diverge, field_comparisons from public.opening_overlap_decisions where company_id = $1',
@@ -78,8 +76,9 @@ describe('BI-04 · vínculos 1:1 · restrição atual e par equivalente', () => 
     )).rows
     expect(stored).toEqual([expect.objectContaining({ decision: 'link_same_fact', state: 'linked', values_diverge: false })])
     expect(stored[0].field_comparisons.map((entry: { comparison: string }) => entry.comparison)).toEqual(['equal', 'equal'])
-    // Restrição atual, que o próximo recorte deve substituir só para o par equivalente.
-    expect(await readMonth(month)).toEqual({ status: 'blocked', reason: 'linked_values_pending' })
+    expect(await readMonth(month)).toEqual({
+      status: 'candidate', competenceKey: '2026-03', netRevenueCents: '150000', recognizedCostCents: '100000', salesProfitCents: '50000',
+    })
     expect(await pairOf(client, scope.company, legacy, sale)).toMatchObject({ equivalent: true, blockers: [] })
   })
 
@@ -101,16 +100,29 @@ describe('BI-04 · vínculos 1:1 · restrição atual e par equivalente', () => 
   })
 
   it('o par equivalente entra uma vez: legado e operacional não se somam', async () => {
-    const { month } = await linkedPair()
-    await seedOperationalSales(client, scope.company, [{ titles: ['Venda avulsa operacional'], month, revenue: 70_000, cost: 30_000 }])
-    await seedLegacyBackdated(client, scope, [{ label: 'Cabo avulso legado', month, revenue: 12_000, cost: 2_000 }])
-    // Valor de referência para a SQL nova (o mês só vira candidate quando ela existir). As linhas criadas depois
-    // da abertura mudam a prova, então este número vale sobre uma prova íntegra, não sobre a leitura de hoje.
+    const month = 3
+    const [legacy] = await seedLegacyBackdated(client, scope, [
+      { label: 'Placa de vídeo equivalente', month, revenue: 150_000, cost: 100_000 },
+      { label: 'Cabo avulso legado', month, revenue: 12_000, cost: 2_000 },
+    ])
+    const [sale] = await seedOperationalSales(client, scope.company, [
+      { titles: ['Placa de vídeo equivalente'], month, revenue: 150_000, cost: 100_000 },
+      { titles: ['Venda avulsa operacional'], month, revenue: 70_000, cost: 30_000 },
+    ])
+    await confirmOpeningWithDecisions(client, scope, [{ legacy: legacy!, sale: sale!, decision: 'link_same_fact' }])
     const expected = await expectedDedupedMonth(client, scope.company, month)
     expect(expected).toMatchObject({
       operationalRevenueCents: 220_000n, legacyRevenueCents: 162_000n, duplicatedRevenueCents: 150_000n,
       duplicatedCostCents: 100_000n, revenueCents: 232_000n, costCents: 132_000n, profitCents: 100_000n,
     })
+    const values = {
+      status: 'candidate', competenceKey: '2026-03', netRevenueCents: '232000', recognizedCostCents: '132000', salesProfitCents: '100000',
+    }
+    expect(await readMonth(month)).toEqual(values)
+    const query = "select public.query_opening_monthly_sales_values($1, '2026-03', '2026-03') as v"
+    expect((await client.query(query, [scope.company])).rows[0]?.v).toMatchObject({ status: 'ready', months: [values] })
+    await seedLegacyBackdated(client, scope, [{ label: 'Venda retroativa', month, revenue: 55_000, cost: 30_000 }])
+    expect((await client.query(query, [scope.company])).rows[0]?.v).toEqual({ companyId: scope.company, status: 'proof_unverified' })
   })
 })
 
@@ -186,7 +198,6 @@ describe('BI-04 · vínculos 1:1 · o que bloqueia a equivalência', () => {
       { legacy: second!, sale: sale!, decision: 'distinct_occurrences' },
     ])
     expect(await blockersOf(first!, sale!)).toEqual(expect.arrayContaining(['sale_cardinality']))
-    // Hoje: o mês já bloqueia por vínculo; o novo recorte precisa continuar bloqueando por cardinalidade.
     expect(await readMonth(3)).toEqual({ status: 'blocked', reason: 'linked_values_pending' })
   })
 
@@ -216,6 +227,9 @@ describe('BI-04 · vínculos 1:1 · o que bloqueia a equivalência', () => {
       "select internal.compute_bi01_period_evidence($1, 'legacy', 2026, 3) -> 'snapshot_summary' as s", [scope.company],
     )).rows[0]!.s
     expect(bi01Legacy).toMatchObject({ incomplete_record_count: 0, known_cost_cents: '0' })
+    expect(await readMonth(zero.month)).toEqual({
+      status: 'candidate', competenceKey: '2026-03', netRevenueCents: '150000', recognizedCostCents: '0', salesProfitCents: '150000',
+    })
 
     // O próprio banco recusa custo zero legado sem confirmação (mesmo em restauração privilegiada), então a guarda
     // `legacy_value_unconfirmed` do oráculo é defesa em profundidade, igual à regra de incompletude da BI-01.
@@ -253,11 +267,12 @@ describe('BI-04 · vínculos 1:1 · o que bloqueia a equivalência', () => {
        values ($1, $2, gen_random_uuid(), 'sale_fee', 700, '2026-04-20', 2026, 4, 'Recuperação sintética', 'system', gen_random_uuid())`,
       [scope.company, sale])
     expect(await blockersOf(legacy, sale)).toEqual(['post_sale_movement'])
+    expect(await readMonth(month)).toEqual({ status: 'blocked', reason: 'history_proof_unverified' })
     await client.query('rollback to savepoint recovery')
   })
 
   it('restaurado com cabeçalho e linhas incoerentes bloqueia', async () => {
-    const { legacy, sale } = await linkedPair()
+    const { legacy, sale, month } = await linkedPair()
     const mutations: readonly [string, string, BlockerCode[]][] = [
       ['custo do cabeçalho diferente das linhas', 'update public.sales set total_cost_cents = 99000, profit_cents = net_revenue_amount_cents - 99000 where id = $1', ['header_lines_incoherent']],
       ['receita do cabeçalho diferente das linhas', 'update public.sales set gross_amount_cents = 151000, charged_amount_cents = 151000, net_revenue_amount_cents = 151000, profit_cents = 51000 where id = $1', ['header_lines_incoherent']],
@@ -271,6 +286,7 @@ describe('BI-04 · vínculos 1:1 · o que bloqueia a equivalência', () => {
       const blockers = await blockersOf(legacy, sale)
       expect(blockers, name).toEqual(expect.arrayContaining(expected))
       expect(blockers.length, name).toBeGreaterThan(0)
+      expect(await readMonth(month), name).toEqual({ status: 'blocked', reason: 'history_proof_unverified' })
       await client.query('rollback to savepoint restored')
     }
     expect(await blockersOf(legacy, sale)).toEqual([])
@@ -307,20 +323,4 @@ describe('BI-04 · vínculos 1:1 · o que bloqueia a equivalência', () => {
       await client.query('rollback to savepoint seal_shape')
     }
   })
-})
-
-describe('BI-04 · vínculos 1:1 · comportamento do próximo recorte (aguarda a SQL)', () => {
-  // Valores de referência: par equivalente 150000/100000 + venda avulsa 70000/30000 + legado avulso 12000/2000.
-  //   receita = 150000 + 70000 + 12000 = 232000 (o legado do par equivalente NÃO entra de novo);
-  //   custo   = 100000 + 30000 + 2000  = 132000;  lucro = 100000.
-  it.todo('par equivalente entra uma vez: receita 232000, custo 132000 e lucro 100000 no exemplo de referência')
-  it.todo('mês só com par equivalente continua candidate com os mesmos centavos de uma venda sem legado')
-  it.todo('receita ou custo divergente (estado pending_value_decision) continua blocked, sem escolher valor')
-  it.todo('custo operacional desconhecido bloqueia mesmo com o vínculo selado como linked sem divergência')
-  it.todo('mais de um candidato ou mais de uma decisão em qualquer lado bloqueia o mês')
-  it.todo('zero confirmado nos dois lados é equivalente; zero não confirmado no legado bloqueia')
-  it.todo('ajuste, recuperação de encargo, taxa ou frete na venda bloqueiam o par e o mês')
-  it.todo('cabeçalho diferente das linhas, competência divergente e ponta ausente bloqueiam')
-  it.todo('retroativo depois da abertura continua history_proof_unverified e nunca vira candidate')
-  it.todo('a RPC pública devolve o mesmo valor deduplicado e nunca expõe valor em mês bloqueado')
 })

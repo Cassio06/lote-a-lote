@@ -281,3 +281,8 @@ retorna `proof_unverified` e omite os valores de todos os meses do pedido.
 O recorte é a apuração de vendas com receita e custo completos, sem vínculo que exija escolher fonte de
 valor, sem ajuste, encargo ou descarte que exija conciliação de base. Fechamento mensal, despesas gerais,
 posição patrimonial e totais de todo o período seguem com as regras dos seus próprios relatórios.
+
+A migração `20261212170000` conta uma única vez vínculos 1:1 com receita e custo iguais aos das linhas
+operacionais, cabeçalho coerente e custo conhecido. Verifica a cardinalidade nas duas pontas contra candidatos
+vivos e decisões seladas. Uma segunda candidata mantém o mês bloqueado mesmo quando marcada como distinta.
+Custo indefinido, encargos, ajustes ou recuperação de encargo no par também impedem a deduplicação.
