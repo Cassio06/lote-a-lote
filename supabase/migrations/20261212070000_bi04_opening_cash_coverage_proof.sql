@@ -46,13 +46,11 @@ create table public.opening_cash_coverage_evidence (
   cutoff_entry_count bigint not null check (cutoff_entry_count >= 0),
   cutoff_inflows_cents numeric not null check (
     cutoff_inflows_cents >= 0
-    and pg_catalog.scale(cutoff_inflows_cents) = 0
-    and cutoff_inflows_cents = pg_catalog.trunc(cutoff_inflows_cents)
+    and pg_catalog.scale(cutoff_inflows_cents) is not distinct from 0
   ),
   cutoff_outflows_cents numeric not null check (
     cutoff_outflows_cents >= 0
-    and pg_catalog.scale(cutoff_outflows_cents) = 0
-    and cutoff_outflows_cents = pg_catalog.trunc(cutoff_outflows_cents)
+    and pg_catalog.scale(cutoff_outflows_cents) is not distinct from 0
   ),
   constraint opening_cash_coverage_evidence_zero_count_check check (
     cutoff_entry_count > 0 or (cutoff_inflows_cents = 0 and cutoff_outflows_cents = 0)
@@ -536,7 +534,7 @@ begin
   v_timezone := v_context ->> 'serverTimezone';
   v_has_cash_balance := internal.opening_review_has_cash_balance(v_content);
   v_cash_cutoff := v_context -> 'cashCutoffContext';
-  if v_has_cash_balance and pg_catalog.jsonb_typeof(v_cash_cutoff) <> 'object' then
+  if v_has_cash_balance and pg_catalog.jsonb_typeof(v_cash_cutoff) is distinct from 'object' then
     raise exception 'cash_cutoff_context_missing: contexto de caixa até o corte ausente na confirmação'
       using errcode = 'P0422';
   end if;

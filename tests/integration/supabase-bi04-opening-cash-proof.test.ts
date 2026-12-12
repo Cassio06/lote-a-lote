@@ -1399,9 +1399,11 @@ describe('BI-04 / MIG-03 · prova técnica e banco v4 (Opção D, D-CAIXA-01 e D
         ['-1::numeric', '0::numeric'],
         ['10.5::numeric', '0::numeric'],
         ['10.00::numeric', '0::numeric'],
+        ["'NaN'::numeric", '0::numeric'],
         ['0::numeric', '-1::numeric'],
         ['0::numeric', '10.5::numeric'],
         ['0::numeric', '10.00::numeric'],
+        ['0::numeric', "'Infinity'::numeric"],
       ] as const) {
         await checkTx.query('savepoint sp')
         await expect(
