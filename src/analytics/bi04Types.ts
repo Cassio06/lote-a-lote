@@ -172,6 +172,7 @@ export type Bi04DrillDownView =
   | 'critical_alerts'
   | 'opening_state'
   | 'receivables'
+  | 'sale_charges'
   | 'reservations'
   | 'new_acquisition'
   | 'new_sale'

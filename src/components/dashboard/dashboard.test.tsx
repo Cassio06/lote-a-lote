@@ -10,6 +10,7 @@ import {
   type Bi04DashboardService,
 } from '../../analytics'
 import { formatBrlCents } from '../../domain/acquisitions'
+import { readDashboardDestination } from '../../app/dashboardNavigation'
 import {
   createFixtureInputs,
   createFixtureDashboardReport,
@@ -113,6 +114,26 @@ describe('Painel · situação, ações e atalhos', () => {
     expect(within(position).getByText('Proposta D-23, aguarda aprovação')).toBeVisible()
     // Sem saldo de abertura o caixa é parcial, então a posição líquida não sai como completa.
     expect(within(position).getAllByText('parcial').length).toBeGreaterThan(0)
+  })
+
+  it('abre encargos pendentes sem exigir saldo a receber na venda', async () => {
+    const { user, onNavigate } = renderPanel()
+    await ready()
+
+    const today = within(card('Para hoje'))
+    await user.click(today.getByRole('button', { name: /1 venda com encargo em aberto/ }))
+    const charges = onNavigate.mock.lastCall![0]
+    expect(charges).toMatchObject({ targetSection: 'vendas', targetView: 'sale_charges' })
+    expect(readDashboardDestination(charges).sale).toMatchObject({
+      receivableStatus: 'all',
+      chargeStatus: 'pending',
+    })
+
+    await user.click(today.getByRole('button', { name: /1 recebível vencido/ }))
+    expect(readDashboardDestination(onNavigate.mock.lastCall![0]).sale).toMatchObject({
+      receivableStatus: 'overdue',
+      chargeStatus: 'all',
+    })
   })
 
   it('escreve o que cada destino e cada bloco não recebem quando há filtro', async () => {

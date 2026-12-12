@@ -332,9 +332,16 @@ export function attentionSummary(report: Bi04DashboardReport): AttentionSummary 
     const total = commitments.payablesOverdueCents
     return `${plural(n, 'conta vencida a pagar', 'contas vencidas a pagar')}${total !== null ? ` · ${formatBrlCents(total)}` : ''}`
   }, finance.payables)
-  push('receivables-overdue', commitments.receivablesOverdueCount, 'attention', (n) => plural(n, 'recebível vencido', 'recebíveis vencidos'), finance.receivables)
+  push('receivables-overdue', commitments.receivablesOverdueCount, 'attention', (n) => plural(n, 'recebível vencido', 'recebíveis vencidos'), {
+    ...finance.receivables,
+    supportedParams: { receivableStatus: 'overdue' },
+  })
   push('reservations-expired', commitments.expiredPendingReservationCount, 'attention', (n) => plural(n, 'reserva vencida aguardando decisão', 'reservas vencidas aguardando decisão'), finance.reservations)
-  push('sale-charges', commitments.saleChargesPendingCount, 'action', (n) => plural(n, 'venda com encargo em aberto', 'vendas com encargos em aberto'), finance.receivables)
+  push('sale-charges', commitments.saleChargesPendingCount, 'action', (n) => plural(n, 'venda com encargo em aberto', 'vendas com encargos em aberto'), {
+    ...finance.receivables,
+    targetView: 'sale_charges',
+    label: 'Abrir vendas com encargos pendentes',
+  })
   push('cost-missing', stock.costMissingCount, 'action', (n) => plural(n, 'peça sem custo apurado', 'peças sem custo apurado'), stock.drillDowns.stock)
   push('price-missing', stock.priceMissingCount, 'action', (n) => plural(n, 'peça sem preço anunciado', 'peças sem preço anunciado'), stock.drillDowns.stock)
 

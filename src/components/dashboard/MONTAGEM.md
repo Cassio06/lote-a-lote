@@ -84,4 +84,5 @@ temporal e o estado do valor; fonte sem resposta é `unavailable`, nunca zero.
 ## Limites da versão inicial
 
 - **Data de posição**: exibida, sem seletor (as fontes devolvem a posição atual).
+- **Comparação**: duas competências do recorte carregado. Os pontos entram no arquivo por mês e o delta é calculado na tela quando ambos os meses estão fechados e comparáveis.
 - **Aquisição**: o filtro vindo do recorte aparece e pode ser removido; não há seletor no Painel.

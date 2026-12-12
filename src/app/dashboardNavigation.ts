@@ -129,7 +129,14 @@ export function readDashboardDestination({ targetView, supportedParams }: Bi04Dr
         notice: acquisitionId ? 'O Financeiro abriu sem filtro de aquisição.' : undefined,
       }
     case 'receivables':
-      return { sale: { ...DEFAULT_SALE_LIST_QUERY, receivableStatus: 'open_or_partial' } }
+      return {
+        sale: {
+          ...DEFAULT_SALE_LIST_QUERY,
+          receivableStatus: value('receivableStatus') === 'overdue' ? 'overdue' : 'open_or_partial',
+        },
+      }
+    case 'sale_charges':
+      return { sale: { ...DEFAULT_SALE_LIST_QUERY, chargeStatus: 'pending' } }
     case 'opening_state':
       return { opening: 'opening' }
     default:

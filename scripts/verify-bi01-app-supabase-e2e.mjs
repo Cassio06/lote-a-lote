@@ -441,6 +441,14 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
   await waitForText(cdp, 'Abrir inteligência')
   const layout = await assertLayout(cdp, 'Painel (320px)', { mobileNav: true })
   await assertNoClipping(cdp, 'main', 'Painel (320px)')
+  const seriesReads = cdp.rpcCalls.filter((call) => call.rpc === 'query_bi01_operational_dataset').length
+  await clickButton(cdp, 'Comparar meses', 'main')
+  await waitForText(cdp, 'Diferença de lucro')
+  await assertLayout(cdp, 'Comparação do Painel (320px)', { mobileNav: true })
+  await assertNoClipping(cdp, 'main', 'Comparação do Painel (320px)')
+  if (cdp.rpcCalls.filter((call) => call.rpc === 'query_bi01_operational_dataset').length !== seriesReads) {
+    throw new Error('A comparação do Painel deve reutilizar os pontos já carregados.')
+  }
   await clickButton(cdp, 'Recorte e filtros', 'main')
   await setFieldByLabel(cdp, 'Competência de', competenceKey)
   await setFieldByLabel(cdp, 'até', competenceKey)
@@ -483,7 +491,25 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
     call.body.p_start_month === competenceKey && call.body.p_end_month === competenceKey)) {
     throw new Error('A consulta ao servidor não aplicou o recorte de competência e categoria do Painel.')
   }
-  return { layout, competenceKey, cashStart, cashEnd, exportedRows: rows.length }
+
+  const rankingsRequestStart = cdp.rpcCalls.length
+  await clickButton(cdp, 'Abrir ranking (Maior lucro total)', 'main')
+  await waitForText(cdp, 'Inteligência · rankings')
+  await clickButton(cdp, 'Ver cálculo de GPU', 'main')
+  await waitForText(cdp, 'Detalhe do cálculo')
+  const rankingCategory = await cdp.eval(`document.querySelector('form[aria-label="Consulta de rankings"] input[id$="-cat"]')?.value`)
+  const rankingCall = cdp.rpcCalls.slice(rankingsRequestStart).find(
+    (call) => call.rpc === 'query_bi02_fact_page',
+  )
+  if (rankingCategory !== 'GPU' || !rankingCall || rankingCall.body.p_company_id !== companyId ||
+      rankingCall.body.p_start_date !== `${competenceKey}-01` ||
+      !rankingCall.body.p_end_date?.startsWith(competenceKey)) {
+    throw new Error(`Ranking não recebeu o recorte do Painel: ${JSON.stringify(rankingCall)}`)
+  }
+  await clickButton(cdp, 'Voltar ao Painel', 'main')
+  await waitForText(cdp, 'Abrir inteligência')
+  await waitForCondition(cdp, 'document.querySelector(\'button[aria-label="Remover filtro de categoria"]\') !== null', 'filtro restaurado no Painel')
+  return { layout, competenceKey, cashStart, cashEnd, exportedRows: rows.length, rankingFilter: rankingCategory }
 }
 
 async function selectSource(cdp, value) {

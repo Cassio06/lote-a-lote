@@ -3,13 +3,14 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { AuthService } from './auth/types'
-import { FIXTURE_COMPANY_ID } from './components/analytics/analyticsFixtures'
+import { createFixtureAnalyticsService, FIXTURE_COMPANY_ID } from './components/analytics/analyticsFixtures'
 import {
   createFixtureDashboardService,
   FIXTURE_BUSINESS_DATE,
 } from './components/dashboard/dashboardFixtures'
 
 function renderDashboard(service = createFixtureDashboardService()) {
+  const analyticsService = createFixtureAnalyticsService()
   const authService: AuthService = {
     getSessionUser: async () => ({ id: 'user-1', email: 'owner@exemplo.invalid' }),
     getAuthorizedCompany: async () => ({
@@ -36,9 +37,10 @@ function renderDashboard(service = createFixtureDashboardService()) {
       authServiceOverride={authService}
       configurationIssueOverride={null}
       dashboardServiceOverride={service}
+      analyticsServiceOverride={analyticsService}
     />,
   )
-  return { authService, service, user: userEvent.setup() }
+  return { analyticsService, authService, service, user: userEvent.setup() }
 }
 
 beforeEach(() => {
@@ -87,17 +89,21 @@ describe('App · Painel', () => {
     expect(await screen.findByRole('heading', { name: /Entrar no Hardware Manager/i })).toBeVisible()
   })
 
-  it('não remonta o Painel enquanto a saída da sessão ainda está em andamento', async () => {
-    const { authService, service, user } = renderDashboard()
+  it('desmonta a Inteligência e evita novas leituras enquanto a saída da sessão está pendente', async () => {
+    const { analyticsService, authService, service, user } = renderDashboard()
     let finishLogout!: () => void
     vi.mocked(authService.signOutLocal).mockImplementationOnce(
       () => new Promise<void>((resolve) => { finishLogout = resolve }),
     )
 
-    await user.click(await screen.findByRole('button', { name: 'Importar planilhas' }))
-    const sidebar = screen.getByRole('complementary', { name: 'Navegação lateral do aplicativo' })
+    const sidebar = await screen.findByRole('complementary', { name: 'Navegação lateral do aplicativo' })
+    await user.click(within(sidebar).getByRole('button', { name: 'Inteligência' }))
+    await screen.findByRole('heading', { name: 'Série mensal' })
+    const analyticsReads = analyticsService.calls.length
     await user.click(within(sidebar).getByRole('button', { name: 'Sair' }))
-    expect(screen.queryByRole('heading', { name: 'Painel' })).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Encerrando sessão')
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
+    expect(analyticsService.calls).toHaveLength(analyticsReads)
     expect(service.calls).toHaveLength(1)
 
     await act(async () => { finishLogout() })

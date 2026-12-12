@@ -466,6 +466,8 @@ export function App({
   const theme = useTheme()
   const auth = useAuth(authService, configurationIssue)
   const authSignOut = auth.signOut
+  const [signingOut, setSigningOut] = useState(false)
+  const signingOutRef = useRef(false)
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio')
   const mainRef = useRef<HTMLElement>(null)
   const focusAfterDashboardLink = useRef(false)
@@ -580,9 +582,9 @@ export function App({
   const handledPriceReloadKeyRef = useRef<string | null>(null)
   const handledTechnicalReloadKeyRef = useRef<string | null>(null)
 
-  const authenticatedUserId = auth.state.status === 'authenticated' ? auth.state.user.id : null
+  const authenticatedUserId = !signingOut && auth.state.status === 'authenticated' ? auth.state.user.id : null
   const authenticatedCompanyId =
-    auth.state.status === 'authenticated' ? auth.state.company.companyId : null
+    !signingOut && auth.state.status === 'authenticated' ? auth.state.company.companyId : null
   const authenticatedScope =
     authenticatedUserId && authenticatedCompanyId
       ? `${authenticatedUserId}:${authenticatedCompanyId}`
@@ -1926,6 +1928,9 @@ export function App({
   }, [authenticatedCompanyId, authenticatedUserId])
 
   const handleSignOut = useCallback(async () => {
+    if (signingOutRef.current) return
+    signingOutRef.current = true
+    setSigningOut(true)
     handledReloadKeyRef.current = null
     handledPriceReloadKeyRef.current = null
     handledTechnicalReloadKeyRef.current = null
@@ -1987,8 +1992,13 @@ export function App({
     setPerformanceView(null)
     setOpenPerformanceOnMount(false)
     setAlertsView(null)
-    await authSignOut()
-    setActiveSection('inicio')
+    try {
+      await authSignOut()
+      setActiveSection('inicio')
+    } finally {
+      signingOutRef.current = false
+      setSigningOut(false)
+    }
   }, [authSignOut, stockAlertsService])
 
   const handleSessionExpired = useCallback(() => {
@@ -2001,7 +2011,7 @@ export function App({
     service: stockAlertsService,
     companyId: authenticatedCompanyId,
     userId: authenticatedUserId,
-    enabled: auth.state.status === 'authenticated',
+    enabled: !signingOut && auth.state.status === 'authenticated',
     onSessionExpired: handleSessionExpired,
   })
   const alertsQueueCount = alerts.status === 'done' && alerts.result ? alerts.result.actionableCount : null
@@ -2032,6 +2042,14 @@ export function App({
     setInventoryQuery({ ...DEFAULT_INVENTORY_QUERY, search: category })
     setActiveSection('estoque')
   }, [])
+
+  if (signingOut) {
+    return (
+      <main className="grid min-h-dvh place-items-center bg-[var(--hm-bg)] px-4 text-[var(--hm-text)]">
+        <p role="status" className="text-sm">Encerrando sessão…</p>
+      </main>
+    )
+  }
 
   if (auth.state.status !== 'authenticated') {
     return (

@@ -893,4 +893,21 @@ describe('BI-04 · entrada direta por initialStep no MigrationSection', () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /5\. Abertura/ })).toBeNull()
   })
+
+  it('preserva os arquivos preparados se a entrada de abertura deixar de ser o destino inicial', async () => {
+    const user = setup()
+    const openingService = createFakeOpeningService()
+    const props = { userId: 'user-1', companyId: 'comp-1', openingService, parseBrowserMigrationBatch }
+    const { rerender } = render(<MigrationSection {...props} initialStep="opening" />)
+
+    await user.click(screen.getByRole('button', { name: 'Selecionar arquivos' }))
+    const file = stockCsvFile()
+    await user.upload(screen.getByLabelText('Selecionar arquivos XLSX ou CSV'), file)
+    await screen.findByText(file.name)
+
+    rerender(<MigrationSection {...props} />)
+
+    expect(screen.getByText(file.name)).toBeVisible()
+    expect(screen.getByRole('button', { name: /Avançar para o mapeamento/ })).toBeEnabled()
+  })
 })

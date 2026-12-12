@@ -119,11 +119,11 @@ export function MigrationSection({ parseBrowserMigrationBatch, ...props }: Migra
       </div>
     )
   }
-  // A troca de usuário, de empresa ou da etapa inicial válida descarta o estado local da preparação.
+  // A etapa inicial é usada na montagem. A preparação pertence à sessão de usuário e empresa.
   const resolvedInitialStep: Step = props.initialStep === 'opening' && props.openingService ? 'opening' : 'files'
   return (
     <MigrationWorkspace
-      key={`${props.userId}:${props.companyId}:${resolvedInitialStep}`}
+      key={`${props.userId}:${props.companyId}`}
       userId={props.userId}
       companyId={props.companyId}
       parseBrowserMigrationBatch={parseBrowserMigrationBatch}
