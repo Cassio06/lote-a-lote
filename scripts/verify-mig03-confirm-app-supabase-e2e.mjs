@@ -395,9 +395,10 @@ async function queryCompanyCounts(pgClient, companyId) {
   return out
 }
 
-async function verifyOpeningCashEvidence(pgClient, companyId, referenceDateIso, openingCents) {
+async function verifyOpeningCashEvidence(cdp, pgClient, companyId, referenceDateIso, openingCents) {
   const { rows } = await pgClient.query(
     `select o.contract_version as "openingVersion", b.amount_cents::text as "openingCents",
+            left(e.bound_review_version, 12) as "reviewPrefix",
             e.reference_date::text as "cutoffDate", (e.bound_review_version = o.review_version) as bound,
             e.cutoff_entry_count::text as count, e.cutoff_inflows_cents::text as inflows,
             e.cutoff_outflows_cents::text as outflows
@@ -413,6 +414,18 @@ async function verifyOpeningCashEvidence(pgClient, companyId, referenceDateIso, 
       evidence.count !== '0' || evidence.inflows !== '0' || evidence.outflows !== '0') {
     throw new Error(`Evidência do caixa de abertura divergente: ${JSON.stringify(rows)}`)
   }
+
+  const expected = {
+    'Data de referência (fim do dia, inclusive)': evidence.cutoffDate,
+    'Lançamentos até o corte': evidence.count,
+    'Entradas registradas': 'R$\u00a00,00',
+    'Saídas registradas': 'R$\u00a00,00',
+  }
+  await waitForCondition(cdp, `Array.from(document.querySelectorAll('section[aria-label="Evidência de caixa da abertura"]')).some((region) => {
+    const facts = Object.fromEntries(Array.from(region.querySelectorAll('dt'), (term) => [term.textContent, term.nextElementSibling?.textContent]));
+    return Object.entries(${JSON.stringify(expected)}).every(([label, value]) => facts[label] === value)
+      && region.textContent.includes(${JSON.stringify(`vinculada à revisão ${evidence.reviewPrefix}`)});
+  })`, 'recibo exibe a evidência de caixa vinculada à revisão gravada')
 }
 
 async function verifyDashboardCash(cdp, sidebar, openingCash) {
@@ -587,7 +600,6 @@ async function main() {
     await clickButton(cdp, 'Verificar abertura no servidor', 'main', true)
     await waitForText(cdp, 'Recibo da abertura confirmada')
     await waitForText(cdp, 'recibo foi recuperado sem duplicação')
-    await waitForText(cdp, 'Evidência de caixa da abertura')
 
     const markersAfterRecover = await cdp.eval(`(() => {
       let count = 0;
@@ -621,7 +633,7 @@ async function main() {
     ) {
       throw new Error(`Contagens inesperadas no Postgres para Empresa A: ${JSON.stringify(countsA)}`)
     }
-    await verifyOpeningCashEvidence(pgClient, companyAId, referenceDateIso, '250000')
+    await verifyOpeningCashEvidence(cdp, pgClient, companyAId, referenceDateIso, '250000')
 
     // === 2. Logout e confirmação direta feliz na Empresa B ===
     const sidebar = 'aside[aria-label="Navegação lateral do aplicativo"]'
@@ -641,14 +653,13 @@ async function main() {
     await clickButton(cdp, 'Confirmar abertura', 'main', true)
     await waitForText(cdp, 'Recibo da abertura confirmada')
     await waitForText(cdp, 'Esta empresa já tem abertura confirmada')
-    await waitForText(cdp, 'Evidência de caixa da abertura')
 
     const countsB = await queryCompanyCounts(pgClient, companyBId)
     if (countsB.company_openings !== 1 || countsB.opening_cash_coverage_evidence !== 1 ||
         countsB.inventory_items !== 2 || countsB.cash_entries !== 0) {
       throw new Error(`Contagens inesperadas no Postgres para Empresa B: ${JSON.stringify(countsB)}`)
     }
-    await verifyOpeningCashEvidence(pgClient, companyBId, referenceDateIso, '125000')
+    await verifyOpeningCashEvidence(cdp, pgClient, companyBId, referenceDateIso, '125000')
     await verifyDashboardCash(cdp, sidebar, '1.250,00')
 
     await clickButton(cdp, 'Sair', sidebar, true)
