@@ -203,6 +203,7 @@ const PENDING_LABELS: Readonly<Record<string, string>> = {
   dataset_completeness_unproven: 'Leitura incompleta: encerramento sem prova',
   returnable_signal_open: 'Sinal ainda devolvível (reserva aberta)',
   reservation_signal_unresolved: 'Sinal de reserva encerrada sem decisão',
+  reservation_release_unproven: 'Sinal sem data de liberação comprovada',
   direct_cost_payment_unproven: 'Custo direto sem prova de pagamento',
   freight_payment_unproven: 'Frete sem prova de pagamento',
   sale_charge_open: 'Encargo de venda em aberto',
