@@ -883,6 +883,51 @@ export function buildSimilarityResolution(
 }
 
 // ---------------------------------------------------------------------------
+// Cobertura de candidatos do conflito (MIG-02 P1)
+// ---------------------------------------------------------------------------
+
+/**
+ * Campos aditivos do contrato de conflito: quantos candidatos o servidor viu e quantos ficaram
+ * fora da lista auditável. São opcionais; um servidor sem eles equivale a cobertura completa.
+ * A forma é estrutural, então continua compatível quando o contrato passar a declará-los.
+ */
+export type ConflictWithCoverage = MigrationRowConflictDetail & {
+  readonly candidateCoverage?: 'complete' | 'partial_bounded'
+  readonly totalCandidateCount?: number
+  readonly omittedCandidateCount?: number
+}
+
+export interface ConflictCoverage {
+  readonly coverage: 'complete' | 'partial_bounded'
+  /** Candidatos que o servidor mostrou e que a decisão reconhece. */
+  readonly seen: number
+  /** Total que o servidor encontrou (igual a `seen` quando a cobertura é completa). */
+  readonly total: number
+  /** Candidatos que ficaram fora da lista. Zero com cobertura parcial significa "quantidade não informada". */
+  readonly omitted: number
+}
+
+function nonNegativeInteger(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : null
+}
+
+export function describeConflictCoverage(conflict: ConflictWithCoverage): ConflictCoverage {
+  const seen = conflict.candidateIds.length
+  const declaredTotal = nonNegativeInteger(conflict.totalCandidateCount)
+  const declaredOmitted = nonNegativeInteger(conflict.omittedCandidateCount)
+  const omitted = declaredOmitted ?? Math.max(0, (declaredTotal ?? seen) - seen)
+  const total = Math.max(declaredTotal ?? seen, seen + omitted)
+  // Qualquer sinal de truncamento vence a declaração "complete": na dúvida, a cobertura é parcial.
+  const partial = conflict.candidateCoverage === 'partial_bounded' || omitted > 0
+  return { coverage: partial ? 'partial_bounded' : 'complete', seen, total, omitted }
+}
+
+/** Ações que o servidor autorizou para esta linha. Sem a lista, nada é oferecido além do que já era seguro. */
+export function isConflictActionAllowed(conflict: MigrationRowConflictDetail, action: string): boolean {
+  return (conflict.allowedActions as readonly string[] | undefined)?.includes(action) ?? false
+}
+
+// ---------------------------------------------------------------------------
 // Erros por campo
 // ---------------------------------------------------------------------------
 

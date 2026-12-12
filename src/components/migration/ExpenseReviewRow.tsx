@@ -372,6 +372,7 @@ function ExpenseReviewRowView({ row, result, stale, highlighted, onUpdate }: Exp
             <ConflictPanel
               idBase={`${uid}-expense`}
               conflict={result.conflict}
+              rowKind="expense"
               resolution={submission.conflictResolution}
               requiresDecision={confirming}
               serverErrors={errorsForField(serverErrors, 'conflictResolution')}
