@@ -25,3 +25,11 @@
 - **Integração:** com e sem detalhe, parcial, total, excesso recusado, data até o corte recusada, concorrência, reenvio idempotente, estorno, isolamento entre empresas e lucro inalterado.
 - **Posição:** antes, durante e depois da baixa, o total líquido não muda quando o dinheiro entra ou sai; a cobertura fica completa.
 - **E2E** da jornada, incluído no CI, e E2E de MIG-03 e FIN-01 sem regressão. `npx tsc -b`, `npx eslint .`, `npx vitest run src` e `npm run build`.
+
+## Decisões de implementação e limites
+
+- A coordenação confirmou que a posição completa D-23 (`query_bi04_position_components` v3) continua restrita ao dia da empresa. Estoque, vendas e obrigações atuais não representam datas passadas. O Painel soma o restante a receber da abertura e desconta o restante a pagar, separados das contas operacionais. A fotografia original permanece disponível para conferência.
+- Em Financeiro, a consulta por data (`query_opening_settlements`) cobre do corte até hoje, inclusive, e devolve os saldos com a prova de caixa da abertura v4 no mesmo snapshot. A consulta de dias anteriores é somente leitura. Fotografias patrimoniais históricas continuam na MIG-04.
+- O estorno corrige integralmente a baixa na mesma data efetiva. O histórico preserva os dois eventos, o motivo, o autor e o instante de registro. A soma válida em qualquer dia exclui o par corrigido. A gravação usa o isolamento padrão do PostgREST e serializa as tentativas por saldo.
+- O CSV de caixa distingue recebimento, pagamento e seus estornos. O de contas a pagar inclui a abertura sem filtro de origem ou aquisição, respeita a situação e preserva mês sem dia ou vencimento desconhecido. O de contas a receber continua exclusivo das vendas. As colunas de data da venda, comprador e valor cobrado não descrevem um saldo anterior ao corte, que pode até agregar várias vendas.
+- A jornada em `scripts/verify-mig03-confirm-app-supabase-e2e.mjs` usa a empresa com custo conhecido para conferir o líquido antes da baixa, após recebimento parcial, pagamento integral e estorno. Na outra empresa o custo ausente mantém o total incompleto.
