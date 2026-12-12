@@ -38,8 +38,12 @@ function renderSection(
 
 async function openOpening(user: User, files: File[] = [stockCsvFile()], includeDdr5 = true, expectForm = true) {
   await user.upload(screen.getByLabelText('Selecionar arquivos XLSX ou CSV'), files)
-  await user.click(await screen.findByRole('button', { name: /Avançar para o mapeamento/ }))
-  await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+  const mapping = await screen.findByRole('button', { name: /Avançar para o mapeamento/ })
+  await waitFor(() => expect(mapping).toBeEnabled())
+  await user.click(mapping)
+  const preview = await screen.findByRole('button', { name: 'Gerar prévia em memória' })
+  await waitFor(() => expect(preview).toBeEnabled())
+  await user.click(preview)
   await screen.findByRole('region', { name: /Prévia da aba/ })
   if (includeDdr5) {
     await user.click(screen.getByRole('checkbox', { name: /Incluir na revisão: linha 3 · Memória DDR5 32GB/ }))
