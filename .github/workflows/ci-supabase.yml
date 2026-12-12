@@ -17,7 +17,7 @@ jobs:
   verify-and-integrate:
     name: Build, testes unitários e integração Supabase real
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
       - name: Checkout do repositório
@@ -39,7 +39,7 @@ jobs:
           npm test
           npm run build
 
-      - name: Conferir bundle real (ReservationsSection, SalesSection, ExchangesSection, MigrationSection e AnalyticsSection incluídas e sem credenciais)
+      - name: Conferir bundle real (ReservationsSection, SalesSection, ExchangesSection, MigrationSection e AnalyticsSection e StockAlertsSection incluídas e sem credenciais)
         run: |
           if grep -rnE "SUPABASE_SERVICE_ROLE_KEY|PROVISION_PASSWORD|sb_secret_[A-Za-z0-9_-]{8,}|c2VydmljZV9yb2xl" dist/; then
             echo "Erro: padrão de credencial ou chave privilegiada encontrado no bundle dist/."
@@ -85,7 +85,11 @@ jobs:
             echo "Erro: indicador separado de resultado após despesas gerais (BI-01) não encontrado no bundle dist/assets/."
             exit 1
           fi
-          echo "Bundle verificado: ReservationsSection, SalesSection, ExchangesSection, MigrationSection (MIG-01/MIG-02/MIG-03) e AnalyticsSection (BI-01 consulta e fechamento) reais presentes e nenhuma credencial encontrada."
+          if ! grep -rq "Capital parado" dist/assets/ || ! grep -rq "Limites por categoria" dist/assets/; then
+            echo "Erro: seção real de alertas de estoque (ALT-01) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          echo "Bundle verificado: ReservationsSection, SalesSection, ExchangesSection, MigrationSection (MIG-01/MIG-02/MIG-03) e AnalyticsSection (BI-01 consulta e fechamento) e StockAlertsSection (ALT-01) reais presentes e nenhuma credencial encontrada."
 
       - name: Iniciar Supabase efêmero local (Postgres, Auth, PostgREST e Mailpit)
         shell: bash
@@ -291,7 +295,7 @@ jobs:
           LOCAL_SMTP_URL="$SMTP_UI_URL" \
           npm run test:integration
 
-      - name: Verificar App real + Supabase efêmero no Chromium headless (FIN-01, NEG-01 a NEG-04, MIG-01 a MIG-03 e BI-01 em 320/390/1280px)
+      - name: Verificar App real + Supabase efêmero no Chromium headless (FIN-01, NEG-01 a NEG-04, MIG-01 a MIG-03, BI-01 e ALT-01 em 320/390/1280px)
         shell: bash
         env:
           TZ: America/Sao_Paulo
@@ -401,6 +405,13 @@ jobs:
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
           node scripts/verify-bi01-closing-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-alt01-app-supabase-e2e.mjs
 
       - name: Encerrar containers efêmeros do Supabase
         if: always()

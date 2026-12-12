@@ -48,9 +48,14 @@ const alerts = useStockAlertsAppOpenEvaluation({
 - **Capital.** Custo e valor estimado de venda sempre separados, em `bigint`, formatados por `formatBrlCents`. Cobertura parcial mostra o subtotal conhecido e diz que não é o total. Zero declarado, valor desconhecido e idade indisponível são estados distintos. Sem campos de preço ou custo.
 - **Estilos.** Só `alerts.css` (tokens `--hm-alt-*` para as faixas parado e crítico) sobre os tokens `--hm-*`. Contraste validado em `alertsContrast.test.ts`.
 
-## Pendências para o integrador
+## Como o App monta
 
-1. Rota, item de navegação e contador (`actionableCount`) no App.
-2. Origem de `categoryOptions` (categorias do estoque) e dos dois links.
-3. Chamar `resetStockAlertsAppOpenEvaluations(service)` ao sair.
-4. A verificação não informa unidades que o servidor adiou por estarem bloqueadas por outra operação (ver revisão do corretivo 08f0073..0c7ae1e). Elas entram na próxima verificação; a tela não tem como sinalizar isso hoje.
+- **Rota e contador.** Seção `alertas` na barra lateral e atalho no Início (celular). O rodapé mantém seis destinos. O contador usa `actionableCount`; `onCountsChange` o acompanha a cada listagem (ler, adiar, resolver) por `applyCounts`.
+- **Categorias e links.** `categoryOptions` vem de `ITEM_CATEGORY_SUGGESTIONS`. Abrir unidade leva ao detalhe no estoque; abrir categoria preenche a busca do estoque com o nome. Os dois oferecem “Voltar aos alertas” e restauram a visão.
+- **Sessão.** `resetStockAlertsAppOpenEvaluations(service)` roda no logout, na expiração e na troca de usuário ou empresa.
+- **Prova.** `scripts/verify-alt01-app-supabase-e2e.mjs`, no CI.
+
+## Limitações
+
+- A consulta de estoque não filtra por categoria: a busca também casa com SKU, título e marca, então um item de outra categoria que cite o nome aparece na lista.
+- A verificação não informa unidades que o servidor adiou por estarem bloqueadas por outra operação (ver revisão do corretivo 08f0073..0c7ae1e). Elas entram na próxima verificação; a tela não tem como sinalizar isso hoje.
