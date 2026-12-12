@@ -611,22 +611,28 @@ async function main() {
       `A sessão móvel deveria ainda exibir o dado antigo (R$ 2.100,00) antes do retorno ao foco. Texto: ${staleMobileListText.slice(0, 600)}`,
     )
 
-    // Sessão móvel volta ao foco: dispara reconsulta da lista preservando filtro "Alvo".
+    // Sessão móvel volta ao foco com rajada de eventos do mesmo retorno (visibilidade + foco + online):
+    // deve coalescer em EXATAMENTE 1 reconsulta preservando o filtro "Alvo".
     const mobileReadsBeforeFocus = mobile.cdp.countRpc('query_company_inventory')
     await mobile.cdp.send('Page.bringToFront')
-    await mobile.cdp.eval(`(() => { window.dispatchEvent(new Event('focus')); })()`)
+    await mobile.cdp.eval(`(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('online'));
+    })()`)
 
     await waitForCondition(
       mobile.cdp,
       `(() => { const t = ${resultsOnlyExpr}; return t.includes('R$ 2.350,00') && !t.includes('R$ 2.100,00') && !t.includes(${JSON.stringify(itemA2.title)}); })()`,
       'lista móvel atualizada para R$ 2.350,00 preservando filtro Alvo',
     )
+    await sleep(300)
     const focusRecoveryCalls = mobile.cdp.rpcCalls
       .filter((c) => c.rpc === 'query_company_inventory')
       .slice(mobileReadsBeforeFocus)
     assert(
       focusRecoveryCalls.length === 1,
-      `Esperada exatamente 1 reconsulta de lista ao voltar ao foco, obtidas ${focusRecoveryCalls.length}.`,
+      `Esperada exatamente 1 reconsulta coalescida ao voltar ao foco, obtidas ${focusRecoveryCalls.length}.`,
     )
     assert(
       focusRecoveryCalls[0].body?.p_company_id === A.id &&
@@ -638,56 +644,91 @@ async function main() {
       'Sessão móvel não pode disparar gravação ao recuperar foco na lista.',
     )
 
-    // === 4. Cenário 2: Consulta já pendente não duplica leitura ===
-    const pausedRequests = []
+    // === 4. Cenário 2: Resposta antiga segurada em voo -> recuperação com ela pendente -> 1 única releitura subsequente ===
+    const pausedResponses = []
     await mobile.cdp.send('Fetch.enable', {
-      patterns: [{ urlPattern: '*query_company_inventory*', requestStage: 'Request' }],
+      patterns: [{ urlPattern: '*query_company_inventory*', requestStage: 'Response' }],
     })
     mobile.cdp.listeners.set('Fetch.requestPaused', [
       (params) => {
         if (params.request?.method !== 'POST') {
-          void mobile.cdp.send('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {})
+          void mobile.cdp.send('Fetch.continueResponse', { requestId: params.requestId }).catch(() => {})
           return
         }
-        pausedRequests.push(params.requestId)
+        pausedResponses.push(params.requestId)
       },
     ])
 
-    await mobile.cdp.eval(`(() => { window.dispatchEvent(new Event('focus')); })()`)
+    // Dispara leitura padrão da lista que captura a versão antiga (R$ 2.350,00) no Postgres e tem a RESPOSTA segurada.
+    const readsBeforeHeldResponse = mobile.cdp.countRpc('query_company_inventory')
+    await clickButton(mobile.cdp, 'Atualizar', 'main')
     const startPauseWait = Date.now()
-    while (pausedRequests.length === 0) {
+    while (pausedResponses.length === 0) {
       if (Date.now() - startPauseWait > 8_000) {
-        throw new Error('[mobile] Consulta pendente não foi interceptada via CDP Fetch.')
+        throw new Error('[mobile] Resposta antiga em voo não foi interceptada via CDP Fetch (Response).')
       }
       await sleep(80)
     }
 
-    // Enquanto a consulta #1 está pendente, eventos adicionais de foco/visibilidade/online NÃO disparam segunda consulta.
+    // Enquanto a RESPOSTA antiga (R$ 2.350,00) está segurada, desktop grava o novo preço R$ 2.420,00.
+    await updateItemPriceInDesktopUi(desktop.cdp, '2420,00', 'R$ 2.420,00')
+    const dbAfterHeldEdit = (
+      await pgClient.query(
+        `select listed_price_cents::int as price, version from public.inventory_items where id = $1`,
+        [itemA1.id],
+      )
+    ).rows[0]
+    assert(
+      dbAfterHeldEdit.price === 242_000,
+      `Preço esperado no banco durante resposta segurada = 242000, obtido = ${dbAfterHeldEdit.price}`,
+    )
+
+    // Com a resposta antiga ainda pendente, sessão móvel recebe eventos de retorno:
+    // NENHUMA segunda consulta paralela pode ser iniciada enquanto a primeira não terminar.
     await mobile.cdp.eval(`(() => {
+      window.dispatchEvent(new Event('blur'));
       window.dispatchEvent(new Event('focus'));
       document.dispatchEvent(new Event('visibilitychange'));
       window.dispatchEvent(new Event('online'));
     })()`)
-    await sleep(600)
+    await sleep(500)
     assert(
-      pausedRequests.length === 1,
-      `Consulta já pendente não pode ser duplicada (interceptadas: ${pausedRequests.length}).`,
+      mobile.cdp.countRpc('query_company_inventory') === readsBeforeHeldResponse + 1 &&
+        pausedResponses.length === 1,
+      `Nenhuma segunda leitura paralela pode disparar com a resposta antiga pendente (rpcs=${mobile.cdp.countRpc('query_company_inventory') - readsBeforeHeldResponse}, paused=${pausedResponses.length}).`,
     )
 
-    for (const reqId of pausedRequests) {
-      await mobile.cdp.send('Fetch.continueRequest', { requestId: reqId })
-    }
+    // Desabilita a interceptação para a releitura subsequente e libera a RESPOSTA antiga (R$ 2.350,00):
+    // a tela móvel deve disparar EXATAMENTE 1 releitura sequencial e exibir R$ 2.420,00 (nunca ficar presa em R$ 2.350,00).
+    await mobile.cdp.send('Fetch.continueResponse', { requestId: pausedResponses[0] })
     await mobile.cdp.send('Fetch.disable')
     mobile.cdp.listeners.delete('Fetch.requestPaused')
+
+    await waitForCondition(
+      mobile.cdp,
+      `(() => { const t = ${resultsOnlyExpr}; return t.includes('R$ 2.420,00') && !t.includes('R$ 2.350,00') && !t.includes(${JSON.stringify(itemA2.title)}); })()`,
+      'lista móvel atualizada para R$ 2.420,00 via releitura subsequente única após entrega da resposta antiga',
+    )
     await sleep(300)
+    const heldFlowCalls = mobile.cdp.rpcCalls
+      .filter((c) => c.rpc === 'query_company_inventory')
+      .slice(readsBeforeHeldResponse)
+    assert(
+      heldFlowCalls.length === 2,
+      `Esperadas exatamente 2 consultas sequenciais (1 resposta antiga + 1 releitura final), obtidas ${heldFlowCalls.length}.`,
+    )
+    assert(
+      heldFlowCalls[1].body?.p_company_id === A.id && heldFlowCalls[1].body?.p_search === 'Alvo',
+      `Releitura subsequente deveria preservar empresa A e filtro Alvo: ${JSON.stringify(heldFlowCalls[1].body)}`,
+    )
 
     // === 5. Cenário 3: Ficha do item — offline/reconexão (online nativo) + preservação de rascunho ===
     await clickButton(mobile.cdp, `Ver detalhe de ${itemA1.title} (${itemA1.sku})`, 'main')
-    await waitForText(mobile.cdp, 'R$ 2.350,00')
+    await waitForText(mobile.cdp, 'R$ 2.420,00')
 
     // Abre revisão de preço na sessão móvel sem confirmar (rascunho em preparação).
     await clickButton(mobile.cdp, 'Alterar preço anunciado', 'main')
-    await setFieldByLabel(mobile.cdp, 'Novo preço anunciado', '2410,00', { exact: false })
+    await setFieldByLabel(mobile.cdp, 'Novo preço anunciado', '2450,00', { exact: false })
     await clickButton(mobile.cdp, 'Revisar alteração', 'main')
     await waitForText(mobile.cdp, 'Confirmar alteração de preço')
 
@@ -700,7 +741,7 @@ async function main() {
     })
     await waitForCondition(mobile.cdp, `navigator.onLine === false`, 'sessão móvel offline')
 
-    // Sessão desktop atualiza novamente o preço de R$ 2.350,00 para R$ 2.490,00.
+    // Sessão desktop atualiza novamente o preço de R$ 2.420,00 para R$ 2.490,00.
     await updateItemPriceInDesktopUi(desktop.cdp, '2490,00', 'R$ 2.490,00')
     const dbAfterSecondEdit = (
       await pgClient.query(
@@ -709,7 +750,7 @@ async function main() {
       )
     ).rows[0]
     assert(
-      dbAfterSecondEdit.price === 249_000 && dbAfterSecondEdit.version > dbAfterFirstEdit.version,
+      dbAfterSecondEdit.price === 249_000 && dbAfterSecondEdit.version > dbAfterHeldEdit.version,
       `Banco deveria ter R$ 2.490,00 e versão incrementada: ${JSON.stringify(dbAfterSecondEdit)}`,
     )
 
@@ -717,8 +758,8 @@ async function main() {
     const mobileReadsWhileOffline = mobile.cdp.countRpc('query_company_inventory')
     const staleDetailText = await bodyText(mobile.cdp)
     assert(
-      staleDetailText.includes('R$ 2.350,00') && !staleDetailText.includes('R$ 2.490,00'),
-      `Enquanto offline a ficha móvel deveria ainda mostrar R$ 2.350,00. Texto: ${staleDetailText.slice(0, 600)}`,
+      staleDetailText.includes('R$ 2.420,00') && !staleDetailText.includes('R$ 2.490,00'),
+      `Enquanto offline a ficha móvel deveria ainda mostrar R$ 2.420,00. Texto: ${staleDetailText.slice(0, 600)}`,
     )
 
     // Reconecta a sessão móvel: Chromium dispara o evento nativo `online`.
@@ -817,11 +858,13 @@ async function main() {
           itemA1Sku: itemA1.sku,
           pricesVerified: {
             initial: 'R$ 2.100,00',
-            afterDesktopEdit1MobileFocus: 'R$ 2.350,00',
-            afterDesktopEdit2MobileReconnect: 'R$ 2.490,00',
+            afterDesktopEdit1MobileFocusBurstCoalesced: 'R$ 2.350,00',
+            afterHeldStaleResponseTrailingReread: 'R$ 2.420,00',
+            afterDesktopEdit3MobileReconnect: 'R$ 2.490,00',
           },
           mobileListFilterPreserved: 'Alvo',
-          mobilePendingQueryDeduplicated: true,
+          mobileSameReturnBurstCoalescedToSingleRead: true,
+          mobileHeldStaleResponseTrailingRereadSequential: true,
           mobileReviewDraftPreservedAndMarkedOutdated: true,
           mobileWriteRpcCount: mobile.cdp.countRpc('change_inventory_item_listed_price'),
           desktopWriteRpcCount: desktop.cdp.countRpc('change_inventory_item_listed_price'),

@@ -125,6 +125,8 @@ interface LockedUncertainPriceChange {
   readonly errorMessage: string
 }
 
+const RECOVERY_COALESCE_WINDOW_MS = 250
+
 export function InventoryItemDetailView({
   userId,
   companyId,
@@ -153,6 +155,11 @@ export function InventoryItemDetailView({
   const [reloading, setReloading] = useState(false)
   const [reloadToken, setReloadToken] = useState(0)
   const detailInFlightRef = useRef(false)
+  const detailInFlightSourceRef = useRef<'standard' | 'recovery' | null>(null)
+  const pendingRecoveryRef = useRef(false)
+  const recoveryBurstUntilRef = useRef(0)
+  const nextLoadSourceRef = useRef<'standard' | 'recovery'>('standard')
+  const mutationBusyRef = useRef(false)
   const detailSeqRef = useRef(0)
   const [banner, setBanner] = useState<string | null>(initialBanner)
 
@@ -195,8 +202,29 @@ export function InventoryItemDetailView({
     onPendingMarkerChanged?.()
   }, [companyId, onPendingMarkerChanged, userId])
 
+  useEffect(() => {
+    mutationBusyRef.current =
+      submitting || checking || abandoning || techReconciling || techAbandoning
+  }, [abandoning, checking, submitting, techAbandoning, techReconciling])
+
+  useEffect(() => {
+    pendingRecoveryRef.current = false
+    recoveryBurstUntilRef.current = 0
+    nextLoadSourceRef.current = 'standard'
+    return () => {
+      pendingRecoveryRef.current = false
+      recoveryBurstUntilRef.current = 0
+      nextLoadSourceRef.current = 'standard'
+      detailInFlightSourceRef.current = null
+    }
+  }, [activeScope, service])
+
   const triggerReload = useCallback(() => {
+    pendingRecoveryRef.current = false
+    recoveryBurstUntilRef.current = 0
+    nextLoadSourceRef.current = 'standard'
     detailInFlightRef.current = true
+    detailInFlightSourceRef.current = 'standard'
     setReloading(true)
     setVersionConflict(null)
     setReloadToken((prev) => prev + 1)
@@ -209,13 +237,41 @@ export function InventoryItemDetailView({
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return
     }
-    if (submitting || checking || abandoning || techReconciling || techAbandoning) {
+    if (
+      submitting ||
+      checking ||
+      abandoning ||
+      techReconciling ||
+      techAbandoning ||
+      mutationBusyRef.current
+    ) {
       return
     }
+
+    const now = Date.now()
     if (detailInFlightRef.current) {
+      // Eventos do mesmo retorno coalescem na leitura de recuperação já ativa.
+      if (
+        detailInFlightSourceRef.current === 'recovery' &&
+        now <= recoveryBurstUntilRef.current
+      ) {
+        return
+      }
+      // Uma leitura em voo pode ter capturado versão anterior: agenda uma única releitura final.
+      pendingRecoveryRef.current = true
+      recoveryBurstUntilRef.current = now + RECOVERY_COALESCE_WINDOW_MS
       return
     }
+
+    if (now <= recoveryBurstUntilRef.current) {
+      return
+    }
+
+    pendingRecoveryRef.current = false
+    recoveryBurstUntilRef.current = now + RECOVERY_COALESCE_WINDOW_MS
+    nextLoadSourceRef.current = 'recovery'
     detailInFlightRef.current = true
+    detailInFlightSourceRef.current = 'recovery'
     setReloading(true)
     setReloadToken((prev) => prev + 1)
   }, [abandoning, checking, submitting, techAbandoning, techReconciling])
@@ -225,20 +281,29 @@ export function InventoryItemDetailView({
       return
     }
 
+    const resetReturnWindow = () => {
+      recoveryBurstUntilRef.current = 0
+    }
     const handleFocus = () => requestRecoveryReload()
     const handleOnline = () => requestRecoveryReload()
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         requestRecoveryReload()
+      } else {
+        resetReturnWindow()
       }
     }
 
     window.addEventListener('focus', handleFocus)
+    window.addEventListener('blur', resetReturnWindow)
     window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', resetReturnWindow)
     document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => {
       window.removeEventListener('focus', handleFocus)
+      window.removeEventListener('blur', resetReturnWindow)
       window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', resetReturnWindow)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [requestRecoveryReload])
@@ -246,7 +311,11 @@ export function InventoryItemDetailView({
   useEffect(() => {
     let active = true
     const seq = ++detailSeqRef.current
+    const loadSource = nextLoadSourceRef.current
+    nextLoadSourceRef.current = 'standard'
     detailInFlightRef.current = true
+    detailInFlightSourceRef.current = loadSource
+    let allowTrailingRecovery = true
 
     async function fetchDetail() {
       try {
@@ -257,6 +326,9 @@ export function InventoryItemDetailView({
         setReloading(false)
         if (!result.ok) {
           if (result.code === 'session_expired') {
+            allowTrailingRecovery = false
+            pendingRecoveryRef.current = false
+            recoveryBurstUntilRef.current = 0
             clearAllPendingPriceChangeMarkers()
             clearAllPendingTechnicalEventMarkers()
             onSessionExpired()
@@ -266,6 +338,9 @@ export function InventoryItemDetailView({
           return
         }
         if (result.data.row.item.company_id !== companyId || result.data.row.item.id !== itemId) {
+          allowTrailingRecovery = false
+          pendingRecoveryRef.current = false
+          recoveryBurstUntilRef.current = 0
           setState({
             status: 'error',
             message: 'O detalhe recebido não pertence ao item ou à empresa ativa e foi descartado.',
@@ -277,6 +352,24 @@ export function InventoryItemDetailView({
       } finally {
         if (active && detailSeqRef.current === seq) {
           detailInFlightRef.current = false
+          detailInFlightSourceRef.current = null
+          if (
+            allowTrailingRecovery &&
+            pendingRecoveryRef.current &&
+            !mutationBusyRef.current &&
+            (typeof document === 'undefined' || document.visibilityState !== 'hidden') &&
+            (typeof navigator === 'undefined' || navigator.onLine !== false)
+          ) {
+            pendingRecoveryRef.current = false
+            recoveryBurstUntilRef.current = Date.now() + RECOVERY_COALESCE_WINDOW_MS
+            nextLoadSourceRef.current = 'recovery'
+            detailInFlightRef.current = true
+            detailInFlightSourceRef.current = 'recovery'
+            setReloading(true)
+            setReloadToken((prev) => prev + 1)
+          } else {
+            pendingRecoveryRef.current = false
+          }
         }
       }
     }
@@ -285,6 +378,7 @@ export function InventoryItemDetailView({
     return () => {
       active = false
       detailInFlightRef.current = false
+      detailInFlightSourceRef.current = null
     }
   }, [activeScope, companyId, itemId, onSessionExpired, reloadToken, service, userId])
 

@@ -996,16 +996,22 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
 
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
     act(() => {
+      // Rajada do mesmo retorno (visibilidade + foco + online) deve coalescer em uma única leitura.
       document.dispatchEvent(new Event('visibilitychange'))
+      window.dispatchEvent(new Event('focus'))
+      window.dispatchEvent(new Event('online'))
     })
     expect((await screen.findAllByText(/R\$\s*2\.990,00/)).length).toBeGreaterThan(0)
+    expect(querySpy).toHaveBeenCalledTimes(callsBeforeHidden + 1)
 
-    // Reconexão (online) com aba visível reconsulta.
+    // Desconexão seguida de reconexão (offline -> online) inicia novo retorno e reconsulta.
     currentPrice = 310000
     act(() => {
+      window.dispatchEvent(new Event('offline'))
       window.dispatchEvent(new Event('online'))
     })
     expect((await screen.findAllByText(/R\$\s*3\.100,00/)).length).toBeGreaterThan(0)
+    expect(querySpy).toHaveBeenCalledTimes(callsBeforeHidden + 2)
     expect(changePriceSpy).not.toHaveBeenCalled()
   })
 
@@ -1065,7 +1071,7 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
     expect(changePriceSpy).not.toHaveBeenCalled()
   })
 
-  it('na ficha do item, respeita consulta já pendente, descarta resposta tardia e rejeita payload de outra empresa', async () => {
+  it('na ficha do item, segura a resposta antiga em voo, executa uma única releitura subsequente sem paralelismo e rejeita payload de outra empresa', async () => {
     const buildDetail = (
       overrides?: Parameters<typeof makeListItem>[0],
     ): InventoryItemDetail => ({
@@ -1080,28 +1086,44 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
     let resolveFirst!: (value: { ok: true; data: InventoryItemDetail }) => void
     let resolveSecond!: (value: { ok: true; data: InventoryItemDetail }) => void
     let callCount = 0
+    let activeCalls = 0
+    let maxConcurrentCalls = 0
 
     const detailSpy = vi.fn(() => {
       callCount += 1
-      if (callCount === 1) {
-        return new Promise<{ ok: true; data: InventoryItemDetail }>((resolve) => {
-          resolveFirst = resolve
+      activeCalls += 1
+      maxConcurrentCalls = Math.max(maxConcurrentCalls, activeCalls)
+      const currentCall = callCount
+      const finish = <T,>(promise: Promise<T>) =>
+        promise.finally(() => {
+          activeCalls -= 1
         })
+
+      if (currentCall === 1) {
+        return finish(
+          new Promise<{ ok: true; data: InventoryItemDetail }>((resolve) => {
+            resolveFirst = resolve
+          }),
+        )
       }
-      if (callCount === 2) {
-        return new Promise<{ ok: true; data: InventoryItemDetail }>((resolve) => {
-          resolveSecond = resolve
-        })
+      if (currentCall === 2) {
+        return finish(
+          new Promise<{ ok: true; data: InventoryItemDetail }>((resolve) => {
+            resolveSecond = resolve
+          }),
+        )
       }
-      return Promise.resolve({
-        ok: true as const,
-        data: buildDetail({
-          id: 'item-1',
-          company_id: 'comp-estranha',
-          listed_price_cents: parseMoneyCents(999900),
-          version: 9,
+      return finish(
+        Promise.resolve({
+          ok: true as const,
+          data: buildDetail({
+            id: 'item-1',
+            company_id: 'comp-estranha',
+            listed_price_cents: parseMoneyCents(999900),
+            version: 9,
+          }),
         }),
-      })
+      )
     })
 
     const service: InventoryService = {
@@ -1129,31 +1151,34 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
 
     await waitFor(() => expect(detailSpy).toHaveBeenCalledTimes(1))
 
-    // Consulta inicial pendente: focus, visibilitychange e online não disparam consulta paralela.
+    // Consulta inicial #1 já capturou v1 (R$ 2.600,00) e tem a resposta segurada;
+    // rajada de foco/visibilidade/online com ela pendente NÃO dispara consulta paralela.
     act(() => {
       window.dispatchEvent(new Event('focus'))
       document.dispatchEvent(new Event('visibilitychange'))
       window.dispatchEvent(new Event('online'))
     })
     expect(detailSpy).toHaveBeenCalledTimes(1)
+    expect(maxConcurrentCalls).toBe(1)
 
-    // Libera a primeira resposta com R$ 2.600,00 (v1).
+    // Resposta antiga #1 finalmente chega com R$ 2.600,00 (v1): dispara exatamente 1 releitura subsequente (#2).
     await act(async () => {
       resolveFirst({
         ok: true,
         data: buildDetail({ listed_price_cents: parseMoneyCents(260000), version: 1 }),
       })
     })
-    expect(await screen.findByText(/R\$\s*2\.600,00/)).toBeInTheDocument()
+    await waitFor(() => expect(detailSpy).toHaveBeenCalledTimes(2))
+    expect(maxConcurrentCalls).toBe(1)
 
-    // Foco dispara leitura #2 (pendente); eventos consecutivos não duplicam.
+    // Eventos do mesmo retorno enquanto #2 está em voo coalescem sem agendar #3.
     act(() => {
       window.dispatchEvent(new Event('focus'))
       window.dispatchEvent(new Event('online'))
     })
-    await waitFor(() => expect(detailSpy).toHaveBeenCalledTimes(2))
+    expect(detailSpy).toHaveBeenCalledTimes(2)
 
-    // Resposta #2 entrega R$ 2.950,00 (v2).
+    // Resposta #2 entrega o preço atualizado R$ 2.950,00 (v2) e não dispara #3.
     await act(async () => {
       resolveSecond({
         ok: true,
@@ -1161,9 +1186,12 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
       })
     })
     expect(await screen.findByText(/R\$\s*2\.950,00/)).toBeInTheDocument()
+    expect(detailSpy).toHaveBeenCalledTimes(2)
+    expect(maxConcurrentCalls).toBe(1)
 
-    // Nova recuperação com payload de empresa divergente é rejeitada explicitamente e nunca renderizada.
+    // Novo retorno real (offline -> online) com payload de empresa divergente é rejeitado explicitamente e nunca renderizado.
     act(() => {
+      window.dispatchEvent(new Event('offline'))
       window.dispatchEvent(new Event('online'))
     })
     await waitFor(() => expect(detailSpy).toHaveBeenCalledTimes(3))
@@ -1171,6 +1199,92 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
       await screen.findByText(/O detalhe recebido não pertence ao item ou à empresa ativa e foi descartado/i),
     ).toBeInTheDocument()
     expect(screen.queryByText(/R\$\s*9\.999,00/)).not.toBeInTheDocument()
+  })
+
+  it('na lista de estoque, segura a resposta antiga em voo, executa uma única releitura subsequente após foco/reconexão e nunca dispara duas consultas em paralelo', async () => {
+    let resolveFirst!: (value: { ok: true; data: InventoryPage }) => void
+    let resolveSecond!: (value: { ok: true; data: InventoryPage }) => void
+    let callCount = 0
+    let activeCalls = 0
+    let maxConcurrentCalls = 0
+
+    const querySpy = vi.fn(() => {
+      callCount += 1
+      activeCalls += 1
+      maxConcurrentCalls = Math.max(maxConcurrentCalls, activeCalls)
+      const currentCall = callCount
+      const finish = <T,>(promise: Promise<T>) =>
+        promise.finally(() => {
+          activeCalls -= 1
+        })
+
+      if (currentCall === 1) {
+        return finish(
+          new Promise<{ ok: true; data: InventoryPage }>((resolve) => {
+            resolveFirst = resolve
+          }),
+        )
+      }
+      return finish(
+        new Promise<{ ok: true; data: InventoryPage }>((resolve) => {
+          resolveSecond = resolve
+        }),
+      )
+    })
+
+    const changePriceSpy = vi.fn()
+    const service: InventoryService = {
+      queryInventory: querySpy,
+      listOriginOptions: vi.fn(async () => ({ ok: true as const, data: [] })),
+      getItemDetail: vi.fn(),
+      changeListedPrice: changePriceSpy,
+      checkPriceChange: vi.fn(),
+      abandonPriceChange: vi.fn(),
+    }
+
+    render(<StatefulInventoryHarness service={service} />)
+    await waitFor(() => expect(querySpy).toHaveBeenCalledTimes(1))
+
+    // Leitura #1 está em voo com resposta antiga (R$ 2.100,00) segurada enquanto desktop edita;
+    // múltiplos eventos de retorno não disparam leitura paralela.
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+      document.dispatchEvent(new Event('visibilitychange'))
+      window.dispatchEvent(new Event('online'))
+    })
+    expect(querySpy).toHaveBeenCalledTimes(1)
+    expect(maxConcurrentCalls).toBe(1)
+
+    // Ao entregar a resposta antiga (R$ 2.100,00), agenda exatamente uma releitura final (#2).
+    await act(async () => {
+      resolveFirst({
+        ok: true,
+        data: makePage([makeListItem({ listed_price_cents: parseMoneyCents(210000), version: 1 })]),
+      })
+    })
+    await waitFor(() => expect(querySpy).toHaveBeenCalledTimes(2))
+    expect(maxConcurrentCalls).toBe(1)
+
+    // Resposta #2 entrega o preço novo (R$ 2.890,00) e não dispara #3.
+    await act(async () => {
+      resolveSecond({
+        ok: true,
+        data: makePage([makeListItem({ listed_price_cents: parseMoneyCents(289000), version: 2 })]),
+      })
+    })
+    expect((await screen.findAllByText(/R\$\s*2\.890,00/)).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/R\$\s*2\.100,00/)).not.toBeInTheDocument()
+    expect(querySpy).toHaveBeenCalledTimes(2)
+    expect(maxConcurrentCalls).toBe(1)
+
+    // Rajada do mesmo retorno logo após concluir #2 coalesçe sem nova consulta nem mutação.
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+      document.dispatchEvent(new Event('visibilitychange'))
+      window.dispatchEvent(new Event('online'))
+    })
+    expect(querySpy).toHaveBeenCalledTimes(2)
+    expect(changePriceSpy).not.toHaveBeenCalled()
   })
 
   it('não dispara consulta duplicada quando já há leitura pendente e descarta resposta tardia de consulta anterior', async () => {
@@ -1296,11 +1410,16 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
 
     expect((await screen.findAllByText('RTX Empresa A')).length).toBeGreaterThan(0)
 
-    // Dispara reconsulta pendente em comp-1 e troca imediatamente para user-b / comp-2.
+    // Dispara reconsulta pendente em comp-1 + recuperação adicional enfileirada (após blur)
+    // e troca imediatamente para user-b / comp-2: o marcador pendente de comp-1 deve ser invalidado no fim do escopo.
     act(() => {
       window.dispatchEvent(new Event('focus'))
     })
     await waitFor(() => expect(querySpy).toHaveBeenCalledTimes(2))
+    act(() => {
+      window.dispatchEvent(new Event('blur'))
+      window.dispatchEvent(new Event('focus'))
+    })
 
     rerender(
       <InventorySection
@@ -1318,8 +1437,10 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
 
     expect((await screen.findAllByText('Ryzen 7 Empresa B')).length).toBeGreaterThan(0)
     expect(screen.queryByText('RTX Empresa A')).not.toBeInTheDocument()
+    // Apenas 1 consulta inicial para comp-2 (nenhuma releitura pendente herdada de comp-1).
+    expect(querySpy).toHaveBeenCalledTimes(3)
 
-    // Resposta tardia de comp-1 não contamina comp-2.
+    // Resposta tardia de comp-1 não contamina comp-2 nem aciona releitura.
     await act(async () => {
       resolveComp1Late({
         ok: true,
@@ -1328,11 +1449,13 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
     })
     expect(screen.getAllByText('Ryzen 7 Empresa B').length).toBeGreaterThan(0)
     expect(screen.queryByText('RTX Tardia Empresa A')).not.toBeInTheDocument()
+    expect(querySpy).toHaveBeenCalledTimes(3)
 
-    // Foco após troca consulta exclusivamente comp-2.
+    // Foco após troca de escopo consulta exclusivamente comp-2 (a janela de comp-1 foi invalidada).
     act(() => {
       window.dispatchEvent(new Event('focus'))
     })
-    await waitFor(() => expect(querySpy).toHaveBeenLastCalledWith('comp-2', DEFAULT_INVENTORY_QUERY))
+    await waitFor(() => expect(querySpy).toHaveBeenCalledTimes(4))
+    expect(querySpy).toHaveBeenLastCalledWith('comp-2', DEFAULT_INVENTORY_QUERY)
   })
 })
