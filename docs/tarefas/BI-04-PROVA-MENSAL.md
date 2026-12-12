@@ -2,16 +2,21 @@
 
 Investigação e contrato executável. Nada aqui altera migration, leitor, tipo publicado, App ou UI.
 O módulo puro é `src/analytics/bi04MonthlyReconciliationProof.ts`, provado por
-`bi04MonthlyReconciliationProof.test.ts` (31 casos, fixtures sintéticas). A SQL é implementada depois.
+`bi04MonthlyReconciliationProof.test.ts` (46 casos, fixtures sintéticas; contrato `bi04-monthly-reconciliation-proof.v2`). A SQL é implementada depois.
 
 ## 1. Conclusão
 
 - A prova mensal não pode se apoiar em `summary.historyDigest` (global, receita sem NEG-04). Ela se apoia em
-  duas peças: o `activity_fingerprint` da BI-01 por fonte e mês, e um `linkDigest` novo dos pares da MIG-03.
-- O fingerprint da BI-01 é reutilizado, não recalculado em TypeScript. O módulo só compara hex persistido × vivo.
-  Duplicar o payload em TS não traria ganho: o teste prova que o módulo não calcula hash e que
-  `compute_bi01_period_evidence` já cobre os campos necessários.
-- O que a BI-01 não cobre é o vínculo (`opening_overlap_decisions`). Esse é o único cálculo de hash novo.
+  três peças: um fingerprint **combinado** por fonte e mês (atividade da BI-01 + entradas do pareamento),
+  um `linkDigest` dos pares da MIG-03 e um `monthsDigest` que amarra tudo ao `reviewContextHash`.
+- O `activity_fingerprint` da BI-01 é reutilizado como a parte de atividade, sem recálculo em TypeScript.
+  Sozinho ele **não basta**: o payload não traz `legacy_sales_records.normalized_product_name`,
+  `sale_lines.title` nem os valores de `sales` que a MIG-03 usa para classificar pares (teste de contrato
+  prova a ausência). A revisão da v1 apontou isso; a v2 passa a exigir as entradas do pareamento.
+- A BI-01 também soma em `bigint` dentro de `compute_bi01_period_evidence`, o que pode dar SQLSTATE 22003.
+  Leitura que não termina é "mês ilegível" e bloqueia; nunca vira zero nem prova.
+- Capturar o fingerprint só na confirmação aceitaria mudança entre o momento revisado e o confirmado. A
+  evidência precisa entrar no contexto da revisão (seção 5).
 
 ## 2. Fontes, data e imutabilidade
 
@@ -36,28 +41,63 @@ mês é bloqueado.
    `opening_inputs_lock_key`), no padrão de `opening_cash_coverage_evidence`: tabela append-only, selada com
    `assert_opening_child_in_opening_transaction`, RLS + FORCE RLS, `unique (company_id, opening_id, competence_year, competence_month)`.
    Por mês da janela, gravar:
-   - `operational_activity_fingerprint`, `operational_activity_fact_count`: `internal.compute_bi01_period_evidence(company,'operational',y,m)`
-     campos `activity_fingerprint` e `activity_fact_count`.
-   - `legacy_activity_fingerprint`, `legacy_activity_fact_count`: mesma função com `'legacy'`.
+   - Por fonte (`operational`, `legacy`): `activity_fingerprint` e `activity_fact_count` (payload idêntico ao da
+     BI-01), `pairing_inputs_fingerprint` e `combined_fingerprint` (seção 3.1). Não chamar a função da BI-01 se
+     ela puder estourar (22003); ver a recomendação em 3.1.
    - `link_digest`: SHA-256 de `jsonb_agg([pair_key, decision, state, values_diverge, operational_sale_id] order by pair_key)` dos pares cujo
      `legacy_record_id` pertence ao mês (join em `legacy_sales_records.competence_*`).
    - `link_counts`: um resultado por registro legado (`linked`, `pending_value_decision`, `distinct`, `unreconciled`,
      `verified_no_candidate`, `not_reviewed`) e `linked_cross_month` (par `linked` cujo `sales.competence_*` difere do mês legado).
    - cabeçalho: `bound_review_version` (= `company_openings.review_version`), `reference_date`, `cutoff_semantics`,
      `window_from_month` (primeiro mês com qualquer linha) e `rows_before_window` (operacional e legado, devem ser 0).
-   - Contrato próprio `bi04-monthly-reconciliation-proof.v1`; sem linha, a abertura fica sem prova.
+   - `months_digest` e `review_context_binding = 'monthly_digest_in_review_context_hash'` (seção 5).
+   - Contrato próprio `bi04-monthly-reconciliation-proof.v2`; sem linha, a abertura fica sem prova.
 2. **Leitura viva** (função STABLE, uma só consulta/snapshot, como `OpeningCashSingleSnapshotRead`): abertura + evidência selada +
    os mesmos fingerprints e o mesmo `link_digest` recomputados + `rows_before_window` vivo.
    Diagnóstico apenas: contagem de linhas com `recorded_at`/`imported_at` > `company_openings.confirmed_at` por mês e fonte.
+   Devolve também `recomputed_attested_months_digest` (digest recalculado sobre as linhas seladas) e, por mês cuja
+   leitura falhou, `unreadableMonths` (`numeric_overflow` para 22003, `read_error` para o resto).
 3. **Mapeamento para o domínio**: `snapshotFreshness` ← `evaluation.snapshotFreshness`; um mês só alimenta `byMonth`
    quando `provenForReconciledTotals`. Os valores em centavos de `Bi04ReconciledMonthProofInput` continuam a cargo
    da decisão de base (D-11/D-18/D-23), não deste contrato.
+
+### 3.1 Fingerprint combinado e entradas do pareamento
+
+`combined_fingerprint` (por fonte e mês) = SHA-256 do JSONB canônico
+`{policy_tag:'bi04_monthly_proof_v2', source, competence_year, competence_month, activity_fingerprint, pairing_inputs_fingerprint}`.
+`pairing_inputs_fingerprint` cobre exatamente o que `build_opening_history_context` (MIG-03, 002200) lê para formar pares:
+
+- **Legado** (por `legacy_sales_records` do mês, ordenado por `id`): os campos do `row_hash` da MIG-03
+  (`id`, `canonical_origin_key`, `content_sha256`, `file_name`, `sheet_name`, `row_number`, `mapping_version`,
+  `product_name`, `date_precision`, `business_date`, `competence_*`, `quantity`, `unit_cost_cents`,
+  `unit_sale_price_cents`, `total_cost_cents`, `total_revenue_cents`) mais `normalized_product_name`, que é o rótulo
+  da similaridade e não está no `row_hash`.
+- **Operacional** (por `sales` com `competence_year/month` do mês, ordenado por `id`): `delivery_date`,
+  `charged_amount_cents` (receita da MIG-03), `total_cost_cents`, `version`, os títulos de `sale_lines` por
+  `line_order` (como `normalize_migration_text_token(title)`) e os ajustes NEG-04 da venda
+  (`id`, `adjustment_kind`, `effective_date`, `revenue_adjustment_cents`, `reintegrated_cost_cents`), que a MIG-03
+  hasheia por `sale_id`, independentemente do mês do ajuste.
+
+O mês do conjunto operacional do pareamento é `sales.competence_*`; o de atividade é `sale_lines.competence_*`. A SQL
+deve manter os dois conjuntos explícitos e a prova SQL deve cobrir uma venda cujas linhas e cabeçalho concordam.
+
+Estouro 22003: a função de fingerprints deve gerar o payload e o hash **sem** somar totais em `bigint` (somar em
+`numeric` só se precisar de diagnóstico). O `activity_fingerprint` precisa continuar idêntico ao da BI-01; a prova SQL
+deve comparar os dois em dados que não estouram. Se a BI-01 for refatorada para expor o payload sem totais, a
+paridade fica garantida por construção. Falha de leitura no mês vira `unreadableMonths`; na confirmação, o contexto
+da revisão carrega `monthlyProof.status = 'unavailable'` (determinístico) e nenhuma linha é gravada: a abertura
+fica sem prova, sem derrubar a confirmação (decisão a confirmar).
 
 ## 4. Como cada risco é detectado
 
 | Risco | Detecção | Código de bloqueio |
 |---|---|---|
 | Inserção retroativa (venda, ajuste, legado) | fingerprint vivo ≠ selado; `rows_added_after_confirmation` quando há `recorded_at` > confirmação | `operational_activity_changed` / `legacy_activity_changed` |
+| Mudança só nas entradas do pareamento (nome normalizado, título, valores de `sales`) | fingerprint de atividade igual, `pairing_inputs_fingerprint` diferente; deriva `pairing_inputs_changed_only` | `legacy_pairing_inputs_changed` / `operational_pairing_inputs_changed` |
+| Combinado que discorda das partes | combinado muda sem parte mudar, ou o inverso | `fingerprint_inconsistent` |
+| Leitura viva que estoura ou falha | mês em `unreadableMonths` | `live_read_numeric_overflow` / `live_read_failed` |
+| Linhas seladas ≠ digest revisado | `recomputed_attested_months_digest` ≠ `months_digest` ou ausente | `attested_rows_digest_mismatch` |
+| Evidência sem amarra ao `reviewContextHash` | `review_context_binding` ausente | `review_binding_missing` |
 | Correção mantendo contagem e soma | fingerprint muda; deriva `same_count_content_changed` | idem |
 | Remoção/restauração | fingerprint e contagem menor, `rows_removed` | idem |
 | Troca de vínculo | `link_digest` muda mesmo com as mesmas contagens | `link_digest_changed` |
@@ -74,7 +114,42 @@ Regras mantidas: mês atravessado fica sempre `excluded_straddling`, com ou sem 
 v3, ou v4 confirmada antes da prova, fica `opening_without_monthly_proof`; evidência anexada a v3 é recusada
 (`opening_contract_not_supported`). Nunca há backfill presumido. Corte no último dia fecha o mês (pré-corte).
 
-## 5. Limitações
+## 5. Amarração à revisão e compatibilidade (evolução futura)
+
+Problema: gravar o fingerprint na confirmação aceitaria uma base alterada entre a revisão e a confirmação, porque a
+pessoa revisou outro estado. Hoje o `reviewContextHash` já cobre `historyFingerprints` globais (legado e
+operacional) e o confirm recusa com P0412 se `review_version` mudou; falta o recorte mensal.
+
+Desenho proposto (somente documentado; nenhuma migration aqui):
+
+1. `build_opening_server_context` ganha a chave `monthlyProof`:
+   `{contractVersion:'bi04-monthly-reconciliation-proof.v2', windowFromMonth, rowsBeforeWindow, monthsDigest}` (ou
+   `{status:'unavailable', reason}` se a leitura falhar). `monthsDigest` = SHA-256 do JSONB canônico de
+   `windowFromMonth`, `rowsBeforeWindow` e, por mês ordenado, `[competence, operational.combined, legacy.combined,
+   link_digest, link_counts]`.
+2. `compute_opening_review_context_hash` inclui `monthlyProof` **somente quando a chave existe no contexto**
+   (concatenação condicional). Sem a chave, o JSON canônico é byte a byte o de hoje, então qualquer revisão ou
+   hash antigo continua reproduzível.
+3. A confirmação recomputa o contexto na mesma transação, sob a trava exclusiva já existente, e só então grava
+   as linhas selando `months_digest`. Como o digest está no `review_version`, mudança entre revisão e
+   confirmação cai em P0412. `verifyMonthlyReviewToConfirmBinding` é a conferência pura equivalente (defesa em
+   profundidade, e recusa revisão sem digest).
+4. A leitura viva recalcula o digest sobre as linhas seladas (`recomputed_attested_months_digest`) para detectar
+   adulteração das linhas em relação ao que a revisão amarrou.
+
+Compatibilidade com aberturas antigas:
+
+- v3 e v4 já confirmadas guardam o `review_version` que tinham e **nunca são recomputadas**; sem linhas mensais
+  ficam `opening_without_monthly_proof`. Não há backfill; um backfill futuro exige comando explícito com nova
+  revisão e nova atestação (`MIG03-REOPENING`, em aberto).
+- Proposta de marcador: manter `company_openings.contract_version = 'mig-03-contract.v4'` e tratar a existência
+  das linhas mensais mais `review_context_binding` como o marcador de capacidade; assim nenhum tipo publicado do
+  front muda. A alternativa é um `mig-03-contract.v5`, que exige ampliar `OpeningPersistedContractVersion` e o CHECK
+  de `company_openings`; a decisão fica com a integração.
+- A revisão feita por cliente ou servidor sem `monthlyProof` não gera evidência mensal: o resultado correto é
+  abertura sem prova, nunca prova inferida.
+
+## 6. Limitações
 
 - **Base de valor não escolhida.** O módulo autoriza ou bloqueia o mês; não produz centavos. Receita (NEG-04) e
   lucro seguem em D-11/D-18/D-23.
