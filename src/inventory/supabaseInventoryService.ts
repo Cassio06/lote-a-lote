@@ -785,9 +785,11 @@ export function createSupabaseInventoryService(
         const originAcquisitionId =
           query.origin !== 'all' && query.origin !== 'none' ? query.origin : null
         const originMissing = query.origin === 'none'
+        const category = query.category?.trim()
 
-        const { data, error } = await client.rpc('query_company_inventory', {
+        const { data, error } = await client.rpc(category ? 'query_company_inventory_by_category' : 'query_company_inventory', {
           p_company_id: companyId,
+          ...(category ? { p_category: category } : {}),
           p_search: query.search.trim() || null,
           p_origin_acquisition_id: originAcquisitionId,
           p_origin_missing: originMissing,

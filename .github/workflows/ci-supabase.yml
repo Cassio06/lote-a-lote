@@ -190,6 +190,7 @@ jobs:
                     'abandon_idempotent_command',
                     'list_company_acquisitions_summary',
                     'query_company_inventory',
+                    'query_company_inventory_by_category',
                     'change_inventory_item_listed_price',
                     'record_inventory_item_technical_event',
                     'record_inventory_disposal',

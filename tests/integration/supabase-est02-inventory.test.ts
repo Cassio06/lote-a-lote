@@ -216,7 +216,7 @@ describe('EST-02 · Consulta de estoque, filtros, totais, preço anunciado, conc
           listed_price_cents: parseMoneyCents(0),
         },
         {
-          title: 'Fonte Modular 850W',
+          title: 'Fonte Modular 850W para GPU',
           category: 'Fonte',
           sku: 'ALFA-PSU-001',
           brand: 'Seasonic',
@@ -499,6 +499,32 @@ describe('EST-02 · Consulta de estoque, filtros, totais, preço anunciado, conc
     expect(emptyRes.data.items).toHaveLength(0)
     expect(emptyRes.data.filtered.total).toBe(0)
     expect(emptyRes.data.company.total).toBe(8)
+  })
+
+  it('filtra por categoria exata antes de paginar e mantém os totais da empresa e o isolamento', async () => {
+    const service = createSupabaseInventoryService(ownerAClient, 1)
+    const query = { ...DEFAULT_INVENTORY_QUERY, category: ' gpu ', sort: 'sku_asc' as const }
+
+    const textOnly = await createSupabaseInventoryService(ownerAClient).queryInventory(companyAId, {
+      ...DEFAULT_INVENTORY_QUERY,
+      search: 'GPU',
+    })
+    expect(textOnly.ok && textOnly.data.items.map(({ item }) => item.sku)).toContain('ALFA-PSU-001')
+
+    const first = await service.queryInventory(companyAId, query)
+    const second = await service.queryInventory(companyAId, { ...query, page: 1 })
+    expect(first.ok && first.data.items.map(({ item }) => item.sku)).toEqual(['ALFA-GPU-001'])
+    expect(second.ok && second.data.items.map(({ item }) => item.sku)).toEqual(['ALFA-GPU-002'])
+    expect(first.ok && first.data.filtered.total).toBe(2)
+    expect(first.ok && first.data.company.total).toBe(8)
+
+    const combined = await service.queryInventory(companyAId, { ...query, search: 'Fonte' })
+    expect(combined.ok && combined.data.filtered.total).toBe(0)
+
+    const crossCompany = await service.queryInventory(companyBId, query)
+    const anonymous = await createSupabaseInventoryService(anonClient).queryInventory(companyAId, query)
+    expect(crossCompany).toMatchObject({ ok: false, code: 'forbidden' })
+    expect(anonymous).toMatchObject({ ok: false, code: 'forbidden' })
   })
 
   it('critério 1: pagina além do limite de 1000 linhas do PostgREST com ordenação estável e contagem exata', async () => {
