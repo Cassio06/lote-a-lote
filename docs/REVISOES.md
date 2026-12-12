@@ -308,6 +308,8 @@ Reexecutei 112 testes focados em `b49a5e6` da efetivação e 34 em `02801b4` do 
 
 O Antigravity prepara a correção aditiva e as provas no banco com as duas migrations em `ctx_ee79be953976`. A integração precisa preservar os comandos anteriores, os dois novos tipos, a autorização e os retornos de reconciliação antes de liberar as confirmações na interface.
 
+Em `5b6d986`, a migration aditiva mantém os dois novos comandos e os 19 anteriores, com isolamento por ator e empresa e guarda de responsável ativo. O teste combinado cobre o recibo, o abandono de tentativa e a autorização nos dois fluxos. Com a coexistência verificada no diff e nos testes locais do Antigravity, liberei o trabalho das interfaces em pastas separadas. O CI combinado `48938302862` ainda estava em andamento. O CI isolado da BI-01 `48936773821` falhou no teste Chromium ao consultar `document.body` antes de a navegação renderizá-lo. A espera foi encaminhada para correção separada.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
