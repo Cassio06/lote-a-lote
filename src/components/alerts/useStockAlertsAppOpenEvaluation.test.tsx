@@ -95,4 +95,47 @@ describe('verificação ao abrir o app', () => {
     await waitFor(() => expect(second.result.current.status).toBe('done'))
     expect(service.callsOf('evaluateOnAppOpen')).toHaveLength(2)
   })
+
+  it('acompanha as contagens da fila sem alterar o restante da verificação', async () => {
+    const { result } = setup()
+    await waitFor(() => expect(result.current.status).toBe('done'))
+    const evaluatedAt = result.current.result!.evaluatedAt
+    act(() => result.current.applyCounts({ actionableCount: 4, unreadCount: 5, suspendedCount: 3 }))
+    expect(result.current.result).toMatchObject({ actionableCount: 4, unreadCount: 5, suspendedCount: 3, evaluatedAt })
+  })
+
+  it('ignora contagens e resultados que chegam de uma sessão anterior', async () => {
+    const { result, rerender, options } = setup()
+    await waitFor(() => expect(result.current.status).toBe('done'))
+    const staleApplyResult = result.current.applyResult
+    const staleApplyCounts = result.current.applyCounts
+    const staleResult = { ...result.current.result!, actionableCount: 99 }
+
+    rerender({ ...options, companyId: 'empresa-b' })
+    await waitFor(() => expect(result.current.status).toBe('done'))
+    expect(result.current.result!.actionableCount).toBe(5)
+
+    act(() => {
+      staleApplyResult(staleResult)
+      staleApplyCounts({ actionableCount: 98, unreadCount: 98, suspendedCount: 98 })
+    })
+    expect(result.current.result!.actionableCount).toBe(5)
+    expect(result.current.result!.unreadCount).toBe(6)
+  })
+
+  it('descarta o resultado ao perder a sessão, mesmo quando o mesmo escopo volta', async () => {
+    const { result, rerender, options, service } = setup()
+    await waitFor(() => expect(result.current.status).toBe('done'))
+    rerender({ ...options, userId: null })
+    expect(result.current.status).toBe('idle')
+    expect(result.current.result).toBeNull()
+
+    const hold = service.holdNext('evaluateOnAppOpen')
+    resetStockAlertsAppOpenEvaluations(service)
+    rerender(options)
+    expect(result.current.status).toBe('running')
+    expect(result.current.result).toBeNull()
+    hold.release()
+    await waitFor(() => expect(result.current.status).toBe('done'))
+  })
 })

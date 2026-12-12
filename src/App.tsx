@@ -12,6 +12,8 @@ import type {
   ServiceResult,
 } from './acquisitions/types'
 import { createSupabaseAnalyticsService, createSupabaseBi02AnalyticsService } from './analytics'
+import { createSupabaseStockAlertsService } from './alerts'
+import type { StockAlertsService } from './alerts'
 import { loadPendingPeriodClosingCommandMarker } from './analytics/pendingPeriodClosingCommandStorage'
 import type { AnalyticsService, Bi02AnalyticsService, CompetenceMonthKey, MonthlyAnalyticsQuery } from './analytics'
 import { getAppConfig } from './app/config'
@@ -21,6 +23,7 @@ import type { AuthService } from './auth/types'
 import { useAuth } from './auth/useAuth'
 import { AuthScreen } from './components/AuthScreen'
 import {
+  AlertTriangleIcon,
   BookmarkIcon,
   BrandChipIcon,
   ChartIcon,
@@ -37,6 +40,12 @@ import {
 } from './components/Icons'
 import { ThemeSelector } from './components/ThemeSelector'
 import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
+import {
+  StockAlertsSection,
+  resetStockAlertsAppOpenEvaluations,
+  useStockAlertsAppOpenEvaluation,
+  type StockAlertsViewState,
+} from './components/alerts'
 import { AnalyticsScreen, clearAllPendingPeriodClosingSessionState } from './components/analytics'
 import { hasPeriodClosingWriteSupport } from './components/analytics/pendingPeriodClosingController'
 import { ExchangesSection } from './components/exchanges/ExchangesSection'
@@ -55,6 +64,7 @@ import { ReservationsSection } from './components/reservations/ReservationsSecti
 import { resetAllPendingReservationControllers } from './components/reservations/pendingReservationController'
 import { SalesSection } from './components/sales/SalesSection'
 import { resetAllPendingSaleControllers } from './components/sales/pendingSaleController'
+import { ITEM_CATEGORY_SUGGESTIONS } from './domain/acquisitions'
 import { DEFAULT_INVENTORY_QUERY } from './domain/inventory'
 import {
   clearAllPendingPriceChangeMarkers,
@@ -123,6 +133,7 @@ export interface AppProps {
   readonly migrationOpeningReviewServiceOverride?: MigrationOpeningReviewService | MigrationOpeningService | null
   readonly analyticsServiceOverride?: AnalyticsService | null
   readonly rankingsServiceOverride?: Bi02AnalyticsService | null
+  readonly stockAlertsServiceOverride?: StockAlertsService | null
   readonly parseBrowserMigrationBatchOverride?: ParseBrowserMigrationBatch | null
   readonly configurationIssueOverride?: string | null
 }
@@ -153,10 +164,25 @@ function renderNavIcon(id: NavSectionId) {
   if (id === 'inteligencia') {
     return <ChartIcon className={iconClass} />
   }
+  if (id === 'alertas') {
+    return <AlertTriangleIcon className={iconClass} />
+  }
   if (id === 'importacao') {
     return <UploadIcon className={iconClass} />
   }
   return <SlidersIcon className={iconClass} />
+}
+
+function sameAlertsView(a: StockAlertsViewState, b: StockAlertsViewState): boolean {
+  return (
+    a.view === b.view && a.status === b.status && a.band === b.band && a.category === b.category && a.page === b.page
+  )
+}
+
+/** Texto do contador de alertas para leitores de tela e rótulos: só quando há fila para tratar. */
+function alertsQueueLabel(count: number | null): string | null {
+  if (count === null || count <= 0) return null
+  return count === 1 ? '1 aviso na fila' : `${count} avisos na fila`
 }
 
 const reloadReconcileCache = new WeakMap<
@@ -247,6 +273,7 @@ export function App({
   migrationOpeningReviewServiceOverride,
   analyticsServiceOverride,
   rankingsServiceOverride,
+  stockAlertsServiceOverride,
   parseBrowserMigrationBatchOverride,
   configurationIssueOverride,
 }: AppProps = {}) {
@@ -267,7 +294,8 @@ export function App({
       migrationConfirmationServiceOverride !== undefined &&
       migrationOpeningReviewServiceOverride !== undefined &&
       analyticsServiceOverride !== undefined &&
-      rankingsServiceOverride !== undefined
+      rankingsServiceOverride !== undefined &&
+      stockAlertsServiceOverride !== undefined
     ) {
       return null
     }
@@ -285,6 +313,7 @@ export function App({
     rankingsServiceOverride,
     reservationsServiceOverride,
     salesServiceOverride,
+    stockAlertsServiceOverride,
   ])
 
   const authService = useMemo(() => {
@@ -392,6 +421,11 @@ export function App({
     return sharedSupabaseClient ? createSupabaseBi02AnalyticsService(sharedSupabaseClient) : null
   }, [rankingsServiceOverride, sharedSupabaseClient])
 
+  const stockAlertsService = useMemo<StockAlertsService | null>(() => {
+    if (stockAlertsServiceOverride !== undefined) return stockAlertsServiceOverride
+    return sharedSupabaseClient ? createSupabaseStockAlertsService(sharedSupabaseClient) : null
+  }, [sharedSupabaseClient, stockAlertsServiceOverride])
+
   const configurationIssue =
     configurationIssueOverride !== undefined
       ? configurationIssueOverride
@@ -424,6 +458,7 @@ export function App({
     | { readonly kind: 'vendas'; readonly saleId: string | null }
     | { readonly kind: 'trocas'; readonly exchangeId: string | null }
     | { readonly kind: 'inteligencia' }
+    | { readonly kind: 'alertas' }
   >(null)
   const [selectedObligationId, setSelectedObligationId] = useState<string | null>(null)
   const [reservationsInitialId, setReservationsInitialId] = useState<string | null>(null)
@@ -472,6 +507,10 @@ export function App({
     readonly scope: string
     readonly query: MonthlyAnalyticsQuery
     readonly selectedMonth: CompetenceMonthKey | null
+  } | null>(null)
+  const [alertsView, setAlertsView] = useState<{
+    readonly scope: string
+    readonly view: StockAlertsViewState
   } | null>(null)
   const [autoReconciling, setAutoReconciling] = useState(false)
   const [reloadReconcileFeedback, setReloadReconcileFeedback] = useState<{
@@ -543,8 +582,10 @@ export function App({
       clearAllPendingOpeningCommandMarkers()
       resetAllPendingOpeningControllers()
       clearAllPendingPeriodClosingSessionState()
+      // Sem sessão autorizada, a verificação de alertas recomeça do zero no próximo acesso.
+      if (stockAlertsService) resetStockAlertsAppOpenEvaluations(stockAlertsService)
     }
-  }, [auth.state.status])
+  }, [auth.state.status, stockAlertsService])
 
   // Na troca direta de usuário ou empresa autenticados, descarta o estado de fechamento pendente anterior.
   useEffect(() => {
@@ -557,9 +598,11 @@ export function App({
     ) {
       handledPeriodClosingReloadKeyRef.current = null
       clearAllPendingPeriodClosingSessionState()
+      // A verificação dos alertas pertence ao par usuário/empresa anterior; a do novo par começa limpa.
+      if (stockAlertsService) resetStockAlertsAppOpenEvaluations(stockAlertsService)
     }
     lastAuthenticatedScopeRef.current = authenticatedScope
-  }, [authenticatedScope])
+  }, [authenticatedScope, stockAlertsService])
 
   // Reconcilia no máximo UMA VEZ por (usuário, empresa, chave) após recarga da página.
   // Não depende do objeto `auth` (recriado a cada render) e nunca entra em loop sob falha de rede.
@@ -1320,6 +1363,14 @@ export function App({
       setActiveSection('inteligencia')
       return
     }
+    if (returnItemOrigin?.kind === 'alertas') {
+      setReturnItemOrigin(null)
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      setInventoryQuery(DEFAULT_INVENTORY_QUERY)
+      setActiveSection('alertas')
+      return
+    }
     if (returnItemOrigin?.kind === 'vendas') {
       const targetSaleId = returnItemOrigin.saleId
       setReturnItemOrigin(null)
@@ -1789,6 +1840,7 @@ export function App({
     clearAllPendingOpeningCommandMarkers()
     resetAllPendingOpeningControllers()
     clearAllPendingPeriodClosingSessionState()
+    if (stockAlertsService) resetStockAlertsAppOpenEvaluations(stockAlertsService)
     setRecoveredDetail(null)
     setReturnAcqOrigin(null)
     setReturnItemOrigin(null)
@@ -1815,13 +1867,52 @@ export function App({
     setInventoryAutoReconciling(false)
     setMigrationSessionNonce((prev) => prev + 1)
     setAnalyticsView(null)
+    setAlertsView(null)
     setActiveSection('inicio')
     await authSignOut()
-  }, [authSignOut])
+  }, [authSignOut, stockAlertsService])
 
   const handleSessionExpired = useCallback(() => {
     void handleSignOut()
   }, [handleSignOut])
+
+  // Verificação `app_open` dos alertas: uma vez por serviço, usuário e empresa, em segundo plano. Não bloqueia
+  // a rota inicial; só alimenta o contador e a tela de Alertas.
+  const alerts = useStockAlertsAppOpenEvaluation({
+    service: stockAlertsService,
+    companyId: authenticatedCompanyId,
+    userId: authenticatedUserId,
+    enabled: auth.state.status === 'authenticated',
+    onSessionExpired: handleSessionExpired,
+  })
+  const alertsQueueCount = alerts.status === 'done' && alerts.result ? alerts.result.actionableCount : null
+
+  // A visão guardada pertence a um par usuário/empresa: qualquer outra sessão a descarta.
+  if (alertsView !== null && alertsView.scope !== analyticsScope) {
+    setAlertsView(null)
+  }
+  const handleAlertsViewChange = useCallback(
+    (view: StockAlertsViewState) => {
+      if (!analyticsScope) return
+      setAlertsView((previous) => (previous && previous.scope === analyticsScope && sameAlertsView(previous.view, view) ? previous : { scope: analyticsScope, view }))
+    },
+    [analyticsScope],
+  )
+  const handleOpenInventoryItemFromAlerts = useCallback((itemId: string) => {
+    setReturnItemOrigin({ kind: 'alertas' })
+    setSelectedInventoryItemId(itemId)
+    setSelectedInventoryItemBanner(null)
+    setInventoryReconcileFeedback(null)
+    setActiveSection('estoque')
+  }, [])
+  const handleOpenInventoryCategoryFromAlerts = useCallback((category: string) => {
+    setReturnItemOrigin({ kind: 'alertas' })
+    setSelectedInventoryItemId(null)
+    setSelectedInventoryItemBanner(null)
+    setInventoryReconcileFeedback(null)
+    setInventoryQuery({ ...DEFAULT_INVENTORY_QUERY, search: category })
+    setActiveSection('estoque')
+  }, [])
 
   if (auth.state.status !== 'authenticated') {
     return (
@@ -1883,11 +1974,13 @@ export function App({
           <nav aria-label="Navegação principal" className="flex flex-1 flex-col gap-1.5 p-4">
             {NAV_ITEMS.map((item) => {
               const isCurrent = activeSection === item.id
+              const queueLabel = item.id === 'alertas' ? alertsQueueLabel(alertsQueueCount) : null
               return (
                 <button
                   key={item.id}
                   type="button"
                   aria-current={isCurrent ? 'page' : undefined}
+                  aria-label={queueLabel ? `${item.label}, ${queueLabel}` : undefined}
                   onClick={() => handleSelectNavSection(item.id)}
                   className={[
                     'flex min-h-11 w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-left text-sm font-semibold transition-colors cursor-pointer',
@@ -1898,6 +1991,15 @@ export function App({
                 >
                   {renderNavIcon(item.id)}
                   <span className="truncate">{item.label}</span>
+                  {queueLabel ? (
+                    <span
+                      data-testid="alertas-contador-nav"
+                      aria-hidden="true"
+                      className="ml-auto inline-flex min-w-6 items-center justify-center rounded-full bg-[var(--hm-action)] px-2 py-0.5 text-xs font-bold text-[var(--hm-action-text)]"
+                    >
+                      {alertsQueueCount}
+                    </span>
+                  ) : null}
                 </button>
               )
             })}
@@ -2059,6 +2161,28 @@ export function App({
                         </button>
                         <button
                           type="button"
+                          onClick={() => handleSelectNavSection('alertas')}
+                          aria-label={
+                            alertsQueueLabel(alertsQueueCount)
+                              ? `Abrir alertas, ${alertsQueueLabel(alertsQueueCount)}`
+                              : undefined
+                          }
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <AlertTriangleIcon className="h-4 w-4 shrink-0" />
+                          <span>Abrir alertas</span>
+                          {alertsQueueLabel(alertsQueueCount) ? (
+                            <span
+                              data-testid="alertas-contador-inicio"
+                              aria-hidden="true"
+                              className="inline-flex min-w-6 items-center justify-center rounded-full bg-[var(--hm-action)] px-2 py-0.5 text-xs font-bold text-[var(--hm-action-text)]"
+                            >
+                              {alertsQueueCount}
+                            </span>
+                          ) : null}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleSelectNavSection('importacao')}
                           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
@@ -2115,6 +2239,18 @@ export function App({
                 </section>
               </div>
             ) : activeSection === 'estoque' ? (
+              <>
+              {returnItemOrigin?.kind === 'alertas' && selectedInventoryItemId === null ? (
+                <div className="mx-auto mb-4 max-w-6xl">
+                  <button
+                    type="button"
+                    onClick={handleReturnFromOriginInventoryItem}
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                  >
+                    Voltar aos alertas
+                  </button>
+                </div>
+              ) : null}
               <InventorySection
                 userId={user.id}
                 companyId={company.companyId}
@@ -2140,6 +2276,8 @@ export function App({
                 detailBackLabel={
                   returnItemOrigin?.kind === 'inteligencia'
                     ? 'Voltar à inteligência'
+                    : returnItemOrigin?.kind === 'alertas'
+                    ? 'Voltar aos alertas'
                     : returnItemOrigin?.kind === 'financeiro'
                     ? 'Voltar ao financeiro'
                     : returnItemOrigin?.kind === 'reservas'
@@ -2161,6 +2299,29 @@ export function App({
                 initialReconcileFeedback={inventoryReconcileFeedback}
                 onSessionExpired={handleSessionExpired}
               />
+              </>
+            ) : activeSection === 'alertas' ? (
+              stockAlertsService ? (
+                <StockAlertsSection
+                  key={`${user.id}:${company.companyId}`}
+                  companyId={company.companyId}
+                  userId={user.id}
+                  service={stockAlertsService}
+                  appOpenEvaluation={alerts}
+                  onEvaluated={alerts.applyResult}
+                  onCountsChange={alerts.applyCounts}
+                  categoryOptions={ITEM_CATEGORY_SUGGESTIONS}
+                  initialView={alertsView?.scope === analyticsScope ? alertsView.view : undefined}
+                  onViewChange={handleAlertsViewChange}
+                  onSessionExpired={handleSessionExpired}
+                  onOpenInventoryItem={handleOpenInventoryItemFromAlerts}
+                  onOpenInventoryCategory={handleOpenInventoryCategoryFromAlerts}
+                />
+              ) : (
+                <p role="alert" className="mx-auto max-w-3xl text-sm text-[var(--hm-text-secondary)]">
+                  Os alertas de estoque não estão disponíveis neste ambiente.
+                </p>
+              )
             ) : activeSection === 'aquisicoes' ? (
               <AcquisitionsSection
                 key={acquisitionsViewKey}

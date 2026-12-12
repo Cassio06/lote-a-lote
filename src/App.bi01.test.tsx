@@ -297,7 +297,7 @@ describe('App · BI-01 Inteligência', () => {
 
       // Desktop: a navegação lateral marca o destino atual.
       const sidebar = screen.getByRole('navigation', { name: 'Navegação principal' })
-      expect(within(sidebar).getAllByRole('button')).toHaveLength(10)
+      expect(within(sidebar).getAllByRole('button')).toHaveLength(11)
       expect(within(sidebar).getByRole('button', { name: 'Inteligência' })).toHaveAttribute('aria-current', 'page')
       expect(screen.queryByRole('navigation', { name: 'Seções da Inteligência' })).not.toBeInTheDocument()
     })

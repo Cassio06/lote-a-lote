@@ -41,6 +41,13 @@ import type { AppOpenEvaluationState } from './useStockAlertsAppOpenEvaluation'
 
 export type StockAlertsViewId = 'alerts' | 'capital' | 'policies'
 
+/** Contagens da fila (empresa inteira) que alimentam o contador da navegação. */
+export interface StockAlertsQueueCounts {
+  readonly actionableCount: number
+  readonly unreadCount: number
+  readonly suspendedCount: number
+}
+
 /** O que a tela deixa para o chamador restaurar na volta (retorno de um atalho, por exemplo). */
 export interface StockAlertsViewState {
   readonly view: StockAlertsViewId
@@ -69,6 +76,11 @@ export interface StockAlertsSectionProps {
   readonly categoryOptions?: readonly string[]
   /** Toda verificação concluída aqui (atualizar, mudança de política): atualiza o contador da navegação. */
   readonly onEvaluated?: (result: EvaluateStockAlertsOnOpenResult) => void
+  /**
+   * Contagens da empresa inteira devolvidas por cada listagem concluída (ler, adiar, resolver, filtrar):
+   * mantém o contador da navegação igual ao que a fila mostra.
+   */
+  readonly onCountsChange?: (counts: StockAlertsQueueCounts) => void
   readonly onSessionExpired: () => void
   /** Abre a unidade no estoque (venda, ajuste de preço). Sem o callback, o botão não aparece. */
   readonly onOpenInventoryItem?: (itemId: string) => void
@@ -120,6 +132,7 @@ function StockAlertsWorkspace({
   onViewChange,
   categoryOptions = [],
   onEvaluated,
+  onCountsChange,
   onSessionExpired,
   onOpenInventoryItem,
   onOpenInventoryCategory,
@@ -242,6 +255,17 @@ function StockAlertsWorkspace({
     if (listLoad.filterKey === filterKey && listLoad.page) return { kind: 'ready', page: listLoad.page, refreshing: true }
     return { kind: 'loading' }
   }, [filterKey, gateOpen, listKey, listLoad])
+
+  // A fila recém-carregada é a leitura mais atual das contagens da empresa: o contador da navegação a acompanha.
+  const freshCounts = listLoad.key === listKey && listLoad.page ? listLoad.page.counts : null
+  useEffect(() => {
+    if (!freshCounts || !alive.current) return
+    onCountsChange?.({
+      actionableCount: freshCounts.actionableCount,
+      unreadCount: freshCounts.unreadCount,
+      suspendedCount: freshCounts.suspendedCount,
+    })
+  }, [freshCounts, onCountsChange])
 
   /* ---------- Capital (relatório) ---------- */
 

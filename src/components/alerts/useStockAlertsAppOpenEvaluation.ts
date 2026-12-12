@@ -41,6 +41,14 @@ export interface UseStockAlertsAppOpenEvaluation extends AppOpenEvaluationState 
   readonly retry: () => void
   /** Registra uma verificação feita em outro lugar (seção de alertas) para manter os contadores em dia. */
   readonly applyResult: (result: EvaluateStockAlertsOnOpenResult) => void
+  /** Acompanha as contagens da fila (ler, adiar, resolver) sem inventar uma verificação nova. */
+  readonly applyCounts: (counts: AppOpenEvaluationCounts) => void
+}
+
+export interface AppOpenEvaluationCounts {
+  readonly actionableCount: number
+  readonly unreadCount: number
+  readonly suspendedCount: number
 }
 
 const IDLE: AppOpenEvaluationState = { status: 'idle', result: null, errorCode: null, errorMessage: null, scope: null }
@@ -141,22 +149,41 @@ export function useStockAlertsAppOpenEvaluation({
     setState((previous) => ({ ...IDLE, scope: previous.scope }))
     setAttempt((previous) => previous + 1)
   }, [])
+  // Um chamador antigo (seção de outra sessão) só enxerga o escopo em que nasceu: se a sessão já é outra, a
+  // resposta atrasada é descartada e nunca altera o contador do escopo atual.
   const applyResult = useCallback(
     (result: EvaluateStockAlertsOnOpenResult) => {
-      setState((previous) => ({
-        status: 'done',
-        result,
-        errorCode: null,
-        errorMessage: null,
-        scope: previous.scope ?? scope,
-      }))
+      if (!scope) return
+      setState((previous) =>
+        previous.scope !== null && previous.scope !== scope
+          ? previous
+          : { status: 'done', result, errorCode: null, errorMessage: null, scope },
+      )
+    },
+    [scope],
+  )
+  const applyCounts = useCallback(
+    (counts: AppOpenEvaluationCounts) => {
+      setState((previous) => {
+        if (previous.scope !== scope || !previous.result) return previous
+        const current = previous.result
+        if (
+          current.actionableCount === counts.actionableCount &&
+          current.unreadCount === counts.unreadCount &&
+          current.suspendedCount === counts.suspendedCount
+        ) {
+          return previous
+        }
+        return { ...previous, result: { ...current, ...counts } }
+      })
     },
     [scope],
   )
 
-  // Estado de outro usuário ou empresa nunca vaza para o escopo atual.
+  // Ao sair ou trocar de usuário/empresa, o resultado anterior é descartado de vez (inclusive ao voltar ao mesmo escopo).
+  if (state.scope !== null && state.scope !== scope) setState(IDLE)
   const visible = state.scope === scope ? state : IDLE
   // Ativo e sem resposta ainda conta como verificando: a primeira renderização não libera a lista antes da hora.
   const status: AppOpenEvaluationStatus = !active ? 'idle' : visible.status === 'idle' ? 'running' : visible.status
-  return { ...visible, status, retry, applyResult }
+  return { ...visible, status, retry, applyResult, applyCounts }
 }

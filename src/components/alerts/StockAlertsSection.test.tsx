@@ -247,6 +247,16 @@ describe('ALT-01 · fila de avisos', () => {
     expect(within(row('GPU-0006')).getByText('Adiado até 20/12/2026')).toBeInTheDocument()
   })
 
+  it('informa as contagens da empresa a cada fila carregada, para o contador da navegação', async () => {
+    const onCountsChange = vi.fn()
+    const { user } = renderSection({ onCountsChange })
+    await queueLoaded()
+    expect(onCountsChange).toHaveBeenLastCalledWith({ actionableCount: 5, unreadCount: 6, suspendedCount: 2 })
+    await user.click(within(row('GPU-0001')).getByRole('button', { name: /^Resolver/ }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar resolução' }))
+    await waitFor(() => expect(onCountsChange).toHaveBeenLastCalledWith({ actionableCount: 4, unreadCount: 5, suspendedCount: 2 }))
+  })
+
   it('oferece os links do integrador somente quando eles existem', async () => {
     const withLinks = renderSection()
     await queueLoaded()
