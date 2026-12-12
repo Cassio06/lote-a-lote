@@ -43,6 +43,8 @@ export type InventorySort =
  */
 export interface InventoryQuery {
   readonly search: string
+  /** Categoria exata, independente da busca textual. Ausente ou nula inclui todas. */
+  readonly category?: string | null
   readonly origin: string
   readonly condition: ItemCondition | 'all'
   readonly status: InventoryStatusFilter
