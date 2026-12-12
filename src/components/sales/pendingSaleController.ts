@@ -11,6 +11,7 @@
  * - Com um marcador pendente, nenhuma nova operação de venda da empresa é enviada.
  * - Limpa somente o marcador do comando e chave resolvidos.
  */
+import type { WarrantyInput } from '../../sales/warranties'
 import { formatBrlCents, formatIsoDatePtBr } from '../../domain/acquisitions'
 import type { MoneyCents } from '../../domain/contracts'
 import { SALE_CHARGE_KIND_LABELS } from '../../domain/sales'
@@ -35,6 +36,7 @@ import {
 
 /** Conteúdo revisado pela pessoa. Existe apenas em memória. */
 export type SaleAttempt =
+  | { readonly commandType: 'record_sale_warranty'; readonly payload: WarrantyInput }
   | {
       readonly commandType: 'confirm_sale'
       readonly payload: ConfirmSaleInput
@@ -119,6 +121,10 @@ const STALE_CODES: readonly SaleErrorCode[] = [
 
 function describeOutcome(outcome: CommandOutcome, recovered: boolean): string {
   switch (outcome.commandType) {
+    case 'record_sale_warranty': {
+      const message = { set: 'Garantia salva', open: 'Atendimento registrado', close: 'Atendimento encerrado' }
+      return message[outcome.result.action] + (recovered ? '. Registro recuperado sem duplicação.' : '.')
+    }
     case 'confirm_sale': {
       const result = outcome.result
       const units = `${result.itemCount} ${result.itemCount === 1 ? 'unidade' : 'unidades'}`
@@ -303,6 +309,11 @@ function createController(
 
   async function call(attempt: SaleAttempt): Promise<SaleResult<CommandOutcome>> {
     switch (attempt.commandType) {
+      case 'record_sale_warranty': {
+        if (!service.recordWarranty) return { ok: false, code: 'validation', message: 'Garantias indisponíveis.' }
+        const res = await service.recordWarranty(attempt.payload)
+        return res.ok ? { ok: true, data: { commandType: attempt.commandType, result: res.data } } : res
+      }
       case 'confirm_sale': {
         const res = await service.confirmSale(attempt.payload)
         return res.ok
