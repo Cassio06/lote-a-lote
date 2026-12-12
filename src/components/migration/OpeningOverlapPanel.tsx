@@ -1,4 +1,5 @@
 import { useId, useMemo } from 'react'
+import { isOverlapPairCostUnknown } from '../../migration'
 import type {
   OpeningFieldValidationError,
   OpeningOverlapDecisionKind,
@@ -134,6 +135,7 @@ export function OpeningOverlapPanel({ draft, summary, errors, stale, hasReview, 
               {pairs.map(({ pair, state }) => {
                 const decision = draft.overlapDecisions[pair.pairKey]
                 const pairBase = domId(`${base}-p`, pair.pairKey)
+                const costUnknown = isOverlapPairCostUnknown(pair)
                 const pairErrors = errors.filter((error) => error.subjectKind === 'overlap' && error.subjectId === pair.pairKey)
                 return (
                   <li key={pair.pairKey} className="flex min-w-0 flex-col gap-2 rounded-lg border border-[var(--hm-border)] p-3">
@@ -142,7 +144,7 @@ export function OpeningOverlapPanel({ draft, summary, errors, stale, hasReview, 
                         Venda operacional <span className="font-mono">{shortId(pair.operationalSaleId)}</span>
                       </span>
                       <Badge tone={pair.valuesDiverge ? 'attention' : 'neutral'}>
-                        {pair.valuesDiverge ? 'Valores diferentes' : 'Valores iguais'}
+                        {costUnknown ? 'Custo não informado' : pair.valuesDiverge ? 'Valores diferentes' : 'Valores iguais'}
                       </Badge>
                       {!stale && decision ? <Badge tone="action">{OVERLAP_PAIR_STATE_LABELS[state]}</Badge> : null}
                     </div>
@@ -191,9 +193,16 @@ export function OpeningOverlapPanel({ draft, summary, errors, stale, hasReview, 
                     {!acknowledged ? (
                       <p className="text-[11px] text-[var(--hm-text-muted)]">Confira os pares da linha para decidir.</p>
                     ) : null}
+                    {costUnknown && decision?.decision !== 'link_same_fact' ? (
+                      <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">
+                        Custo não informado em um dos lados: vincular este par bloqueia o mês no consolidado.
+                      </p>
+                    ) : null}
                     {pair.valuesDiverge && decision?.decision === 'link_same_fact' ? (
                       <p className="text-[11px] leading-snug text-[var(--hm-attention)]">
-                        Vinculado com valores diferentes: o mês fica bloqueado no consolidado.
+                        {costUnknown
+                          ? 'Vinculado com custo não informado em um dos lados: o mês fica bloqueado no consolidado até o custo ser conhecido nos dois.'
+                          : 'Vinculado com valores diferentes: o mês fica bloqueado no consolidado.'}
                       </p>
                     ) : null}
                     <div className="flex min-w-0 flex-col gap-1">

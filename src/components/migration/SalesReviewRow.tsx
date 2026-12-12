@@ -13,6 +13,7 @@ import { REVIEW_STATE_LABELS, SALES_DISPOSITION_LABELS } from './reviewLabels'
 import {
   computeLocalSalesTotals,
   errorsForField,
+  informedTotalCostToIgnore,
   isSalesRowRevised,
   restoreSalesOriginal,
   setSalesConflictResolution,
@@ -58,6 +59,11 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
   const serverErrors = result?.fieldErrors ?? []
   const totals = computeLocalSalesTotals(submission)
   const hasSubtotalDivergence = totals.costDivergent || totals.revenueDivergent
+  const ignoredInformedTotal = informedTotalCostToIgnore(row)
+  const ignoresInformedTotal =
+    ignoredInformedTotal !== null &&
+    revised.unitCostCents === null &&
+    revised.zeroConfirmations.unitCostAbsentConfirmed === true
   const productText = (revised.productName ?? '').trim()
   const showNumericConfirm = original.isNumericProductName || /^\d+$/.test(productText)
   const state = result ? REVIEW_STATE_LABELS[result.reviewState] : null
@@ -189,7 +195,11 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
                   id={`${uid}-cost-absent`}
                   checked={revised.zeroConfirmations.unitCostAbsentConfirmed === true}
                   onChange={(value) => edit((current) => setSalesCostAbsent(current, value))}
-                  hint="O custo fica sem informação, nunca R$ 0,00. A receita entra no histórico; lucro e margem desta venda ficam indisponíveis. Digitar um custo desfaz a escolha."
+                  hint={
+                    ignoredInformedTotal === null
+                      ? 'O custo fica sem informação, nunca R$ 0,00. A receita entra no histórico; lucro e margem desta venda ficam indisponíveis. Digitar um custo desfaz a escolha.'
+                      : `A planilha informa custo total de ${formatBrlCents(ignoredInformedTotal)} para esta venda. Ao escolher esta opção esse total é ignorado e o custo fica sem informação, nunca R$ 0,00. Você precisa confirmar que está ciente logo abaixo.`
+                  }
                 >
                   Não sei quanto custou
                 </CheckField>
@@ -255,15 +265,23 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
               </dd>
             </div>
           </dl>
-          {hasSubtotalDivergence ? (
+          {hasSubtotalDivergence || ignoresInformedTotal ? (
             <div className="flex flex-col gap-1">
               <CheckField
                 id={`${uid}-subtotal`}
                 checked={revised.subtotalDivergenceConfirmed}
                 onChange={(value) => edit((current) => setSalesFlag(current, 'subtotalDivergenceConfirmed', value))}
-                hint="O subtotal recalculado difere do valor informado ou em cache. Conferi e aceito a diferença."
+                hint={
+                  ignoresInformedTotal
+                    ? `A planilha informa custo total de ${formatBrlCents(ignoredInformedTotal)}, mas a venda será confirmada sem custo e esse total será ignorado.${hasSubtotalDivergence ? ' Vale também para a diferença de subtotal desta linha.' : ''}`
+                    : 'O subtotal recalculado difere do valor informado ou em cache. Conferi e aceito a diferença.'
+                }
               >
-                Confirmo a divergência de subtotal desta linha
+                {ignoresInformedTotal
+                  ? hasSubtotalDivergence
+                    ? 'Estou ciente de que o custo total da planilha será ignorado e confirmo a divergência de subtotal desta linha'
+                    : 'Estou ciente de que o custo total informado na planilha será ignorado'
+                  : 'Confirmo a divergência de subtotal desta linha'}
               </CheckField>
               <FieldMessages
                 id={`${uid}-subtotal-errors`}

@@ -313,8 +313,16 @@ export function setSalesCostAbsent(row: SalesDraftRow, absent: boolean): SalesDr
   }
 }
 
-/** Linha de venda que pode receber a escolha em lote: incluída, para confirmar e com custo vazio. */
-export function canMarkCostAbsent(row: SalesDraftRow): boolean {
+/**
+ * A planilha informa um custo total maior que zero para a linha. Declarar custo ausente ignora esse
+ * total, então a pessoa precisa dar ciência explícita (total zero ou ausente não pede nada).
+ */
+export function informedTotalCostToIgnore(row: SalesDraftRow): MoneyCents | null {
+  const informed = row.submission.original.informedTotalCostCents
+  return informed !== null && informed > 0 ? informed : null
+}
+
+function isEligibleForCostAbsentChoice(row: SalesDraftRow): boolean {
   const { submission } = row
   return (
     submission.selected &&
@@ -323,6 +331,19 @@ export function canMarkCostAbsent(row: SalesDraftRow): boolean {
     submission.revised.zeroConfirmations.unitCostAbsentConfirmed !== true &&
     row.textErrors.unitCost === undefined
   )
+}
+
+/**
+ * Linha de venda que pode receber a escolha em lote: incluída, para confirmar e com custo vazio.
+ * Linhas com custo total informado na planilha ficam de fora: a escolha é feita linha a linha.
+ */
+export function canMarkCostAbsent(row: SalesDraftRow): boolean {
+  return isEligibleForCostAbsentChoice(row) && informedTotalCostToIgnore(row) === null
+}
+
+/** Linha sem custo que o lote pula porque a planilha informa um custo total (exige ciência por linha). */
+export function isCostAbsentSkippedByInformedTotal(row: SalesDraftRow): boolean {
+  return isEligibleForCostAbsentChoice(row) && informedTotalCostToIgnore(row) !== null
 }
 
 export function isCostMarkedAbsent(row: SalesDraftRow): boolean {

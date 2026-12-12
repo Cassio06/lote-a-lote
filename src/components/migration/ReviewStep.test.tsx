@@ -245,6 +245,46 @@ describe('MIG-02 · etapa de revisão e confirmação', () => {
     expect(row.getByRole('checkbox', { name: 'Não sei quanto custou' })).not.toBeChecked()
   })
 
+  it('custo total informado na planilha: o lote pula a linha e a escolha por linha exige ciência de que o total será ignorado', async () => {
+    const user = setup()
+    renderSection(service)
+    const file = salesCsvFile('vendas_total_informado.csv', [
+      'Fonte Com Total;;1;450,00;350,00;350,00',
+      'Cabo Sem Total;;2;;20,00;40,00',
+    ])
+    await openReview(user, [file], [
+      [2, 'Fonte Com Total'],
+      [3, 'Cabo Sem Total'],
+    ])
+    await chooseDisposition(user, rowItem(2, 'Fonte Com Total'), 'Confirmar no histórico legado')
+    await chooseDisposition(user, rowItem(3, 'Cabo Sem Total'), 'Confirmar no histórico legado')
+
+    // O lote marca só a linha sem total informado e diz quantas ficaram de fora e por quê.
+    const group = screen.getByRole('group', { name: 'Vendas sem custo informado' })
+    expect(within(group).getByText(/1 delas ficam de fora da marcação em lote porque a planilha informa um custo total/)).toBeInTheDocument()
+    await user.click(within(group).getByRole('button', { name: /marcar as 1 vendas sem custo/ }))
+    const withoutTotal = within(rowItem(3, 'Cabo Sem Total'))
+    const withTotal = within(rowItem(2, 'Fonte Com Total'))
+    expect(withoutTotal.getByRole('checkbox', { name: 'Não sei quanto custou' })).toBeChecked()
+    expect(withTotal.getByRole('checkbox', { name: 'Não sei quanto custou' })).not.toBeChecked()
+    expect(withoutTotal.queryByRole('checkbox', { name: /custo total informado na planilha será ignorado/ })).toBeNull()
+
+    // Por linha: mostra o total informado e só segue com a ciência explícita.
+    await user.click(withTotal.getByRole('checkbox', { name: 'Não sei quanto custou' }))
+    expect(withTotal.getAllByText(/A planilha informa custo total de R\$\s*450,00/).length).toBeGreaterThanOrEqual(2)
+    const aware = withTotal.getByRole('checkbox', { name: /Estou ciente de que o custo total informado na planilha será ignorado/ })
+    expect(aware).not.toBeChecked()
+    await runPreflight(user)
+    expect(withTotal.getByText(/esse total será ignorado\. Confirme que está ciente/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Confirmar lote no histórico legado' })).toBeNull()
+    await user.click(aware)
+    await runPreflight(user)
+    expect(withTotal.queryByText(/Confirme que está ciente/)).toBeNull()
+    const sent = input(service, 1).salesRows.find((r) => r.provenance.rowNumber === 2)
+    expect(sent?.revised.subtotalDivergenceConfirmed).toBe(true)
+    expect(sent?.revised.unitCostCents).toBeNull()
+  })
+
   it('exige zero explícito por linha e campo e derruba a confirmação quando o valor muda', async () => {
     const user = setup()
     renderSection(service)
