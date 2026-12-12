@@ -16,6 +16,7 @@ import type {
   ExchangeDetail,
   ExchangeDownstreamResaleSummary,
   ExchangeLineageCashEvent,
+  ExchangeLineagePostSaleCashEvent,
   ExchangesService,
 } from '../../exchanges/types'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
@@ -61,6 +62,52 @@ const CASH_KIND_LABELS: Record<ExchangeLineageCashEvent['kind'], string> = {
   exchange_boot_receipt: EXCHANGE_CASH_ORIGIN_LABELS.exchange_boot_receipt,
   sale_receipt: 'Recebimento de venda',
   reservation_deposit_carried: 'Sinal de reserva aproveitado na venda',
+}
+
+const POST_SALE_KIND_LABELS: Record<ExchangeLineagePostSaleCashEvent['kind'], string> = {
+  sale_refund: 'Reembolso de venda',
+  sale_charge_recovery: 'Recuperação de taxa ou frete',
+}
+
+/** Reembolso é saída e recuperação documentada de encargo é entrada, cada um na sua data efetiva. */
+function PostSaleCashList({
+  label,
+  events,
+  skuOf,
+}: {
+  readonly label: string
+  readonly events: readonly ExchangeLineagePostSaleCashEvent[]
+  readonly skuOf: (itemId: string) => string
+}) {
+  return (
+    <ul aria-label={label} className="flex flex-col gap-2">
+      {events.map((event) => {
+        const outflow = event.entryDirection === 'outflow'
+        return (
+          <li key={event.cashEntryId} className={ITEM}>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className={BLOCK_TITLE}>
+                  {formatIsoDatePtBr(event.effectiveDate)} · {POST_SALE_KIND_LABELS[event.kind]} ·{' '}
+                  {outflow ? 'Saída' : 'Entrada'}
+                </p>
+                <p className={SMALL}>
+                  {describeMethod(event.paymentMethod)} · {RECONCILIATION_STATUS_LABELS[event.reconciliationStatus]}
+                  {event.relatedItemIds.length > 0 ? ` · ${event.relatedItemIds.map(skuOf).join(', ')}` : ''}
+                </p>
+                <p className={CASH_ID}>{event.cashEntryId}</p>
+              </div>
+              <p className="text-sm font-bold tabular-nums text-[var(--hm-text)]">
+                <span className="sr-only">{outflow ? 'Saída de ' : 'Entrada de '}</span>
+                {outflow ? '−' : '+'}
+                {formatBrlCents(event.amountCents)}
+              </p>
+            </div>
+          </li>
+        )
+      })}
+    </ul>
+  )
 }
 
 /** Uma venda pode ter várias linhas da mesma cadeia: os valores de caixa são da venda inteira. */
@@ -195,7 +242,13 @@ export function ExchangeDetailView({
   const skuOf = (itemId: string) => skuByItem.get(itemId) ?? itemId
   const lineageOnly = lineage.cashEvents.filter((event) => event.attributionScope === 'exchange_lineage_only')
   const sharedKit = lineage.cashEvents.filter((event) => event.attributionScope === 'shared_kit_sale')
+  const postSaleEvents = lineage.postSaleCashEvents ?? []
+  const lineageOnlyPostSale = postSaleEvents.filter((event) => event.attributionScope === 'exchange_lineage_only')
+  const sharedKitPostSale = postSaleEvents.filter((event) => event.attributionScope === 'shared_kit_sale')
   const summary = lineage.summary
+  const refundedCents = summary.totalSaleCashRefundedCents ?? 0n
+  const recoveredCents = summary.totalSaleChargeRecoveredCents ?? 0n
+  const hasNetPostSale = postSaleEvents.length > 0 || refundedCents > 0n || recoveredCents > 0n
   const sales = groupBySale(detail.downstreamResales)
   const downstreamReceivableRemainingCents = sales.reduce(
     (acc, group) => acc + BigInt(group[0]!.saleReceivableRemainingCents),
@@ -476,7 +529,11 @@ export function ExchangeDetailView({
       <Panel
         id="titulo-cadeia-troca"
         title="Cadeia e caixa em datas reais"
-        note="Cada movimento aparece uma vez, na sua data efetiva. Nenhuma data é imputada pela entrega."
+        note={
+          hasNetPostSale
+            ? 'Cada movimento aparece uma vez, na sua data efetiva, com reembolsos como saída e recuperações como entrada. Os totais abaixo são líquidos desses movimentos. Nenhuma data é imputada pela entrega.'
+            : 'Cada movimento aparece uma vez, na sua data efetiva. Nenhuma data é imputada pela entrega.'
+        }
       >
         <dl className={FACTS_GRID}>
           <Fact label="Saltos da cadeia" value={String(summary.hopCount)} note={chainPhysicalNote} />
@@ -486,9 +543,13 @@ export function ExchangeDetailView({
             note={`Custo raiz ${formatBrlCents(summary.rootOriginCostCents, 'indisponível')}`}
           />
           <Fact
-            label="Caixa da cadeia"
+            label={hasNetPostSale ? 'Caixa líquido da cadeia' : 'Caixa da cadeia'}
             value={formatBrlCents(summary.totalCashCollectedCents)}
-            note={`Volta ${formatBrlCents(summary.totalBootCashReceivedCents)} + vendas ${formatBrlCents(summary.totalSaleCashCollectedCents)}`}
+            note={
+              hasNetPostSale
+                ? `Volta ${formatBrlCents(summary.totalBootCashReceivedCents)} + vendas líquidas ${formatBrlCents(summary.totalSaleCashCollectedCents)} (já descontados reembolsos de ${formatBrlCents(refundedCents)} e somadas recuperações de ${formatBrlCents(recoveredCents)})`
+                : `Volta ${formatBrlCents(summary.totalBootCashReceivedCents)} + vendas ${formatBrlCents(summary.totalSaleCashCollectedCents)}`
+            }
           />
           {hasOpenDownstreamReceivable ? (
             <Fact
@@ -525,25 +586,46 @@ export function ExchangeDetailView({
 
         <div className="flex flex-col gap-2">
           <h3 className={BLOCK_TITLE}>Movimentos de caixa da cadeia</h3>
-          {lineageOnly.length === 0 ? (
+          {lineageOnly.length === 0 && lineageOnlyPostSale.length === 0 ? (
             <Notice>Nenhum movimento de caixa registrado nesta cadeia.</Notice>
           ) : (
-            <CashEventList label="Movimentos de caixa da cadeia" events={lineageOnly} skuOf={skuOf} />
+            <>
+              {lineageOnly.length > 0 ? (
+                <CashEventList label="Movimentos de caixa da cadeia" events={lineageOnly} skuOf={skuOf} />
+              ) : null}
+              {lineageOnlyPostSale.length > 0 ? (
+                <PostSaleCashList
+                  label="Reembolsos e recuperações da cadeia"
+                  events={lineageOnlyPostSale}
+                  skuOf={skuOf}
+                />
+              ) : null}
+            </>
           )}
         </div>
 
-        {summary.hasSharedKitSaleCashEvents || sharedKit.length > 0 ? (
+        {summary.hasSharedKitSaleCashEvents || sharedKit.length > 0 || sharedKitPostSale.length > 0 ? (
           <div className="flex flex-col gap-2">
             <h3 className={BLOCK_TITLE}>Kit de origem mista</h3>
             <p className={SMALL}>
               Vendas de kit que misturam unidades desta cadeia com peças de outras origens. O valor
-              recebido não é rateado por peça e fica fora do caixa da cadeia:{' '}
+              {sharedKitPostSale.length > 0 ? ' líquido de reembolsos e recuperações' : ' recebido'} não é rateado por peça e
+              fica fora do caixa da cadeia:{' '}
               <strong className="tabular-nums text-[var(--hm-text)]">
                 {formatBrlCents(summary.sharedKitSaleCashCollectedCents)}
               </strong>
               .
             </p>
-            <CashEventList label="Movimentos de kit de origem mista" events={sharedKit} skuOf={skuOf} />
+            {sharedKit.length > 0 ? (
+              <CashEventList label="Movimentos de kit de origem mista" events={sharedKit} skuOf={skuOf} />
+            ) : null}
+            {sharedKitPostSale.length > 0 ? (
+              <PostSaleCashList
+                label="Reembolsos e recuperações de kit de origem mista"
+                events={sharedKitPostSale}
+                skuOf={skuOf}
+              />
+            ) : null}
           </div>
         ) : null}
 

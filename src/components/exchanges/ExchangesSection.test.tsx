@@ -1082,6 +1082,91 @@ describe('NEG-03 · detalhe, cadeia e caixa em datas reais', () => {
     expect(screen.getByText(/ainda não foi aprovado/i)).toBeInTheDocument()
   })
 
+  it('mostra reembolso como saída e recuperação como entrada em datas reais, com totais líquidos e kit misto separado', async () => {
+    const base = exchangeDetail()
+    const service = createService()
+    service.getExchangeDetail.mockResolvedValue({
+      ok: true,
+      data: {
+        ...base,
+        lineage: {
+          ...base.lineage,
+          postSaleCashEvents: [
+            {
+              cashEntryId: 'cash-refund-1',
+              kind: 'sale_refund',
+              entryDirection: 'outflow',
+              sourceId: 'sale-1',
+              relatedItemIds: ['item-gpu-b'],
+              attributionScope: 'exchange_lineage_only',
+              effectiveDate: '2027-02-20',
+              amountCents: cents(40000),
+              paymentMethod: 'pix',
+              reconciliationStatus: 'unreconciled',
+            },
+            {
+              cashEntryId: 'cash-recovery-1',
+              kind: 'sale_charge_recovery',
+              entryDirection: 'inflow',
+              sourceId: 'sale-1',
+              relatedItemIds: ['item-gpu-b'],
+              attributionScope: 'exchange_lineage_only',
+              effectiveDate: '2027-02-25',
+              amountCents: cents(2500),
+              paymentMethod: 'pix',
+              reconciliationStatus: 'unreconciled',
+            },
+            {
+              cashEntryId: 'cash-kit-refund-1',
+              kind: 'sale_refund',
+              entryDirection: 'outflow',
+              sourceId: 'sale-kit',
+              relatedItemIds: ['item-psu-b'],
+              attributionScope: 'shared_kit_sale',
+              effectiveDate: '2027-02-26',
+              amountCents: cents(5000),
+              paymentMethod: 'pix',
+              reconciliationStatus: 'unreconciled',
+            },
+          ],
+          summary: {
+            ...base.lineage.summary,
+            totalSaleCashCollectedCents: 132500n,
+            totalSaleCashRefundedCents: 40000n,
+            totalSaleChargeRecoveredCents: 2500n,
+            sharedKitSaleCashCollectedCents: 17500n,
+            totalCashCollectedCents: 187500n,
+          },
+        },
+      },
+    })
+    renderSection(service, { initialExchangeId: 'exch-1' })
+    const chain = await screen.findByRole('region', { name: 'Cadeia e caixa em datas reais' })
+    expect(chain).toHaveTextContent('Os totais abaixo são líquidos desses movimentos')
+    expect(chain).toHaveTextContent('Caixa líquido da cadeia')
+    expect(chain).toHaveTextContent('R$ 1.875,00')
+    expect(chain).toHaveTextContent('reembolsos de R$ 400,00')
+    expect(chain).toHaveTextContent('recuperações de R$ 25,00')
+
+    const postSale = within(chain).getByRole('list', { name: 'Reembolsos e recuperações da cadeia' })
+    const [refund, recovery] = within(postSale).getAllByRole('listitem')
+    expect(refund).toHaveTextContent('20/02/2027 · Reembolso de venda · Saída')
+    expect(refund).toHaveTextContent('−R$ 400,00')
+    expect(refund).toHaveTextContent('GPU-B')
+    expect(recovery).toHaveTextContent('25/02/2027 · Recuperação de taxa ou frete · Entrada')
+    expect(recovery).toHaveTextContent('+R$ 25,00')
+
+    // O recorte misto continua separado: o reembolso do kit não entra na lista da cadeia exclusiva.
+    expect(within(postSale).queryByText('cash-kit-refund-1')).toBeNull()
+    const sharedPostSale = within(chain).getByRole('list', { name: 'Reembolsos e recuperações de kit de origem mista' })
+    expect(sharedPostSale).toHaveTextContent('26/02/2027 · Reembolso de venda · Saída')
+    expect(sharedPostSale).toHaveTextContent('−R$ 50,00')
+    expect(chain).toHaveTextContent('líquido de reembolsos e recuperações')
+    expect(chain).toHaveTextContent('R$ 175,00')
+    // Os recebimentos originais continuam listados como entradas da cadeia.
+    expect(within(chain).getByRole('list', { name: 'Movimentos de caixa da cadeia' })).toHaveTextContent('Recebimento de venda')
+  })
+
   it('erro de leitura do detalhe oferece nova tentativa e o botão de voltar continua disponível', async () => {
     const user = userEvent.setup()
     const service = createService()
