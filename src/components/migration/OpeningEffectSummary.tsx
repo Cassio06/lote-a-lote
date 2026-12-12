@@ -136,19 +136,64 @@ function Balances({ summary }: { readonly summary: EffectSummaryData['balances']
   )
 }
 
-export function ConsolidatedPreview({ preview }: { readonly preview: OpeningConsolidatedPreview }) {
+/**
+ * Base dos valores operacionais e consolidados: leitura na entrega (valor cobrado e custo), antes de
+ * devoluções e descontos pós-venda. Contagem ausente é cobertura não informada, nunca zero.
+ */
+export function DeliveryBasisNote({
+  adjustments,
+  compact = false,
+}: {
+  readonly adjustments: number | null | undefined
+  /** Só o estado dos ajustes: a base já foi explicada logo acima. */
+  readonly compact?: boolean
+}) {
+  const known = typeof adjustments === 'number'
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      {compact ? null : (
+        <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">
+          Base dos valores operacionais: leitura na entrega, antes de devoluções e descontos pós-venda. Não é valor líquido,
+          caixa nem definitivo.
+        </p>
+      )}
+      {known && adjustments > 0 ? (
+        <p role="status" className="hm-badge-attention rounded-lg px-2 py-1 text-[11px] leading-snug font-semibold">
+          {adjustments} venda(s) operacional(is) com ajuste pós-venda no recorte: os valores abaixo não os descontam.
+        </p>
+      ) : known ? (
+        <p className="text-[11px] leading-snug text-[var(--hm-text-secondary)]">Nenhum ajuste pós-venda no recorte.</p>
+      ) : (
+        <p role="status" className="hm-badge-attention rounded-lg px-2 py-1 text-[11px] leading-snug font-semibold">
+          Cobertura de ajustes pós-venda não informada: não vale como zero.
+        </p>
+      )}
+    </div>
+  )
+}
+
+export function ConsolidatedPreview({
+  preview,
+  adjustments,
+  compactBasis = false,
+}: {
+  readonly preview: OpeningConsolidatedPreview
+  readonly adjustments?: number | null
+  readonly compactBasis?: boolean
+}) {
   return (
     <Section title="Prévia consolidada (cada fato uma vez)">
       <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
         <Stat label="Fatos consolidados" value={preview.consolidatedFactsCount} />
-        <Stat label="Receita consolidada" value={formatBrlCents(preview.consolidatedRevenueAggregateCents)} />
-        <Stat label="Custo conhecido" value={formatBrlCents(preview.consolidatedKnownCostAggregateCents)} />
+        <Stat label="Valor cobrado (base entrega)" value={formatBrlCents(preview.consolidatedRevenueAggregateCents)} />
+        <Stat label="Custo conhecido (base entrega)" value={formatBrlCents(preview.consolidatedKnownCostAggregateCents)} />
         <Stat label="Busca de sobreposição" value={COVERAGE_LABELS[preview.overlapReviewCoverage]} tone={preview.overlapReviewCoverage === 'complete' ? 'gain' : 'attention'} />
         <Stat label="Vinculados (contados uma vez)" value={preview.linkedCountedOnceCount} />
         <Stat label="Ocorrências distintas" value={preview.distinctOccurrencesCount} />
         <Stat label="Só legado verificado" value={preview.legacyOnlyReconciledCount} />
         <Stat label="Só operacional" value={preview.operationalOnlyCount} />
       </dl>
+      <DeliveryBasisNote adjustments={adjustments} compact={compactBasis} />
       <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">
         Ficam fora e continuam consultáveis na própria fonte: sem conciliação {preview.excludedUnreconciledLegacyCount} · valores
         divergentes {preview.excludedPendingValueLegacyCount} · mês atravessado {preview.excludedStraddlingMonthLegacyCount} ·
@@ -168,7 +213,8 @@ export function HistoryDigestView({ digest }: { readonly digest: OpeningHistoryD
     <Section title="Histórico lido (agregados exatos)">
       <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
         <Stat label="Vendas operacionais" value={digest.operational.count} />
-        <Stat label="Receita operacional" value={formatBrlCents(digest.operational.revenueAggregateCents)} />
+        <Stat label="Valor cobrado operacional (base entrega)" value={formatBrlCents(digest.operational.revenueAggregateCents)} />
+        <Stat label="Custo operacional (base entrega)" value={formatBrlCents(digest.operational.costAggregateCents)} />
         <Stat label="Legado verificado, sem par" value={digest.legacyVerifiedNoCandidate.count} />
         <Stat
           label="Legado sem busca verificável"
@@ -178,6 +224,7 @@ export function HistoryDigestView({ digest }: { readonly digest: OpeningHistoryD
         <Stat label="Registros no mês atravessado" value={straddling.recordCount} />
         <Stat label="Registros depois do corte" value={afterCutoff.recordCount} />
       </dl>
+      <DeliveryBasisNote adjustments={digest.operationalSalesWithAdjustmentsCount} />
       {straddling.recordIdsTruncated || afterCutoff.recordIdsTruncated ? (
         <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">
           As contagens são exatas. As listas de ids aparecem recortadas pelo limite e não substituem o total.
@@ -275,7 +322,13 @@ export function OpeningEffectSummaryView({
       <LinkedStock summary={summary.linkedStock} />
       <Balances summary={summary.balances} />
       {digest ? <HistoryDigestView digest={digest} /> : null}
-      {preview ? <ConsolidatedPreview preview={preview} /> : null}
+      {preview ? (
+        <ConsolidatedPreview
+          preview={preview}
+          adjustments={digest?.operationalSalesWithAdjustmentsCount}
+          compactBasis={Boolean(digest)}
+        />
+      ) : null}
       <PendingItemsList items={pending} />
       <OpeningNonEffects nonEffects={summary.nonEffects} />
     </div>
