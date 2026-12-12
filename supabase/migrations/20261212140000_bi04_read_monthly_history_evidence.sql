@@ -35,6 +35,10 @@ begin
     'bi04-monthly-seal.v1', v_opening.review_version, v_recomputed_source_digest, v_attested.overlap_months
   )::text);
   if v_attested.bound_review_version <> v_opening.review_version
+     or v_attested.source_context ->> 'companyId' is distinct from p_company_id::text
+     or v_attested.source_context ->> 'referenceDate' is distinct from pg_catalog.to_char(v_opening.reference_date, 'YYYY-MM-DD')
+     or v_attested.source_context ->> 'status' is distinct from 'available'
+     or v_attested.source_context ->> 'sourceMonthsDigest' is distinct from v_recomputed_source_digest
      or v_attested.source_months_digest <> v_recomputed_source_digest
      or v_attested.sealed_months_digest <> v_recomputed_seal then
     return pg_catalog.jsonb_build_object('status', 'attested_rows_digest_mismatch', 'companyId', p_company_id);

@@ -637,6 +637,26 @@ describe('BI-04 · Vínculo da base mensal à revisão', () => {
       liveSource: { sourceMonthsDigest: preview.context.monthlyHistoryProof?.sourceMonthsDigest },
     })
 
+    // Emula restauro privilegiado de um contexto com digest coerente, mas escopo errado.
+    await client.query('savepoint wrong_scope')
+    await client.query('set local session_replication_role = replica')
+    await client.query(
+      `with substituted as (
+         select jsonb_set(source_context - array['status', 'sourceMonthsDigest'], '{companyId}', to_jsonb($2::text)) as base
+         from public.opening_monthly_history_evidence where company_id = $1
+       ), rehashed as (
+         select base, internal.compute_migration_sha256_hex(base::text) as digest from substituted
+       )
+       update public.opening_monthly_history_evidence e set
+         source_context = r.base || jsonb_build_object('status', 'available', 'sourceMonthsDigest', r.digest),
+         source_months_digest = r.digest,
+         sealed_months_digest = internal.compute_migration_sha256_hex(jsonb_build_array(
+           'bi04-monthly-seal.v1', e.bound_review_version, r.digest, e.overlap_months)::text)
+       from rehashed r where e.company_id = $1`, [company, otherCompany],
+    )
+    expect(await readAttestation()).toMatchObject({ status: 'attested_rows_digest_mismatch' })
+    await client.query('rollback to savepoint wrong_scope')
+
     await seedLegacy([{ label: 'Retroativo após a abertura', month: 10 }])
     const changed = await readAttestation()
     expect(changed).toMatchObject({

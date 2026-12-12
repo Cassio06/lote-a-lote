@@ -282,6 +282,7 @@ describe('MIG-03 · efetivação · autorização e isolamento', () => {
       'public.confirm_migration_opening',
       'public.get_migration_opening_state',
       'public.query_opening_cash_position',
+      'public.query_opening_monthly_history_evidence',
       'public.review_migration_opening',
     ])
     expect(functions.rows.some((row) => row.anon)).toBe(false)
@@ -292,7 +293,16 @@ describe('MIG-03 · efetivação · autorização e isolamento', () => {
        from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'
          and (relname like 'opening\\_%' or relname = 'company_openings')`,
     )
-    expect(tables.rows).toHaveLength(7)
+    expect(tables.rows.map((row) => row.relname).sort()).toEqual([
+      'company_openings',
+      'opening_balance_items',
+      'opening_balances',
+      'opening_cash_coverage_evidence',
+      'opening_monthly_history_evidence',
+      'opening_overlap_decisions',
+      'opening_stock_units',
+      'opening_straddling_months',
+    ])
     expect(tables.rows.every((row) => row.sel && !row.ins && !row.upd && !row.del)).toBe(true)
   })
 })

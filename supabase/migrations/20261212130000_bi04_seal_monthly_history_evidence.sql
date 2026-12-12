@@ -68,14 +68,20 @@ begin
     return;
   end if;
 
-  v_source := internal.compute_bi04_review_monthly_inputs(p_company_id, p_reference_date);
+  -- As duas funções são STABLE e veem o mesmo snapshot deste comando.
+  with captured as materialized (
+    select internal.compute_bi04_review_monthly_inputs(p_company_id, p_reference_date) as source
+  )
+  select source, case when source ->> 'status' = 'available'
+      and source ->> 'sourceMonthsDigest' = p_monthly_proof ->> 'sourceMonthsDigest'
+    then internal.compute_bi04_overlap_months(p_company_id, p_opening_id, source) end
+  into v_source, v_overlaps
+  from captured;
   v_source_digest := v_source ->> 'sourceMonthsDigest';
   if v_source ->> 'status' is distinct from 'available'
     or v_source_digest is distinct from p_monthly_proof ->> 'sourceMonthsDigest' then
     raise exception 'concurrent_conflict: a base mensal mudou antes da selagem' using errcode = 'P0412';
   end if;
-
-  v_overlaps := internal.compute_bi04_overlap_months(p_company_id, p_opening_id, v_source);
 
   insert into public.opening_monthly_history_evidence (
     company_id, opening_id, bound_review_version, source_months_digest, sealed_months_digest,
