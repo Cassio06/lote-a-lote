@@ -114,6 +114,7 @@ import {
   type Bi04TemporalAxes,
   type Bi04TurnoverSummary,
 } from './bi04Types'
+import { evaluateBi04MonthlyHistoryIntegrity } from './bi04MonthlyHistoryEvidence'
 
 // =============================================================================
 // Validação, eixos temporais e escopo de filtros
@@ -2699,7 +2700,7 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
     currentPosition,
   })
 
-  const reconciled = evaluateBi04ReconciledIntersection({
+  const reconciledBase = evaluateBi04ReconciledIntersection({
     companyId: inputs.companyId,
     temporal: temporalAxes,
     filters,
@@ -2707,6 +2708,18 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
     openingStateUnavailable: openingUnavailableReason !== null,
     reconciledEvidence: inputs.reconciledEvidence,
   })
+  // Diagnóstico de integridade da base mensal: só anexa informação; totais, meses e lacunas ficam como estão.
+  const reconciled =
+    persistedOpening && inputs.monthlyHistoryEvidence
+      ? {
+          ...reconciledBase,
+          monthlyHistoryIntegrity: evaluateBi04MonthlyHistoryIntegrity({
+            companyId: inputs.companyId,
+            persistedOpening,
+            evidence: inputs.monthlyHistoryEvidence,
+          }),
+        }
+      : reconciledBase
 
   const businessPosition = buildBi04BusinessPosition({
     positionDate: temporalAxes.positionDate,

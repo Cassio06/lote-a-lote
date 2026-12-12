@@ -22,6 +22,11 @@ import {
   resolveBi04TemporalAxes,
 } from './bi04Domain'
 import {
+  BI04_MONTHLY_HISTORY_EVIDENCE_RPC,
+  parseOpeningMonthlyHistoryEvidence,
+  type Bi04MonthlyHistoryEvidenceRead,
+} from './bi04MonthlyHistoryEvidence'
+import {
   BI04_OPENING_CASH_PROOF_CONTRACT_VERSION,
   type OpeningCashCutoffEvidence,
   type OpeningCashCutoffLedgerAggregate,
@@ -352,6 +357,23 @@ export function createSupabaseBi04DashboardService(
   }
 
   /**
+   * Prova mensal gravada na abertura e estado vivo, em snapshot único
+   * (`public.query_opening_monthly_history_evidence`). Resposta malformada é falha de leitura:
+   * o diagnóstico degrada, nunca vira "íntegra".
+   */
+  async function readMonthlyHistoryEvidence(
+    companyId: string,
+  ): Promise<SourceResult<Bi04MonthlyHistoryEvidenceRead>> {
+    const { data, error } = await client.rpc(BI04_MONTHLY_HISTORY_EVIDENCE_RPC, { p_company_id: companyId })
+    if (error) return mapSupabaseAnalyticsError(error)
+    const parsed = parseOpeningMonthlyHistoryEvidence(data)
+    if (!parsed) {
+      return { ok: false, code: 'unknown', message: 'Resposta da prova mensal da abertura inválida.' }
+    }
+    return { ok: true, data: parsed }
+  }
+
+  /**
    * No máximo um lançamento com data efetiva até o corte gravado depois da confirmação, sem filtro
    * de origem ou aquisição. A RLS de `cash_entries` limita a leitura a membros ativos da empresa.
    */
@@ -504,6 +526,13 @@ export function createSupabaseBi04DashboardService(
       const legacyProofRequest =
         reconciledScope && hasOpening ? readMonthly('legacy') : Promise.resolve(undefined)
 
+      // Só na visão conciliada, sem filtros de registro e com abertura confirmada: nos demais modos
+      // não há consulta nova. A associação à empresa, abertura e corte é conferida no domínio.
+      const monthlyHistoryRequest =
+        reconciledScope && hasOpening
+          ? read(() => readMonthlyHistoryEvidence(companyId))
+          : Promise.resolve(undefined)
+
       const bi02Request =
         source === 'operational' || (source === 'legacy' && !unsupportedLegacy)
           ? readRankings()
@@ -629,6 +658,7 @@ export function createSupabaseBi04DashboardService(
         postCutoffInput,
         lateEntryInput,
         openingCashProofInput,
+        monthlyHistoryInput,
       ] = await Promise.all([
         bi01Request,
         legacyProofRequest,
@@ -642,6 +672,7 @@ export function createSupabaseBi04DashboardService(
         postCutoffRequest,
         lateEntryRequest,
         openingCashProofRequest,
+        monthlyHistoryRequest,
       ])
 
       if (signal?.aborted) return CANCELLED
@@ -725,6 +756,7 @@ export function createSupabaseBi04DashboardService(
               : {}),
             lateCashEntry: lateEntryInput,
             ...(openingCashProofInput ? { openingCashPositionProof: openingCashProofInput } : {}),
+            ...(monthlyHistoryInput ? { monthlyHistoryEvidence: monthlyHistoryInput } : {}),
             reconciledEvidence,
           }),
         }
