@@ -796,12 +796,12 @@ function verifyPositionRpcBody(rest, companyId, expected, coverage, label) {
 /** Lê o cartão "Posição empresarial" como a pessoa vê. */
 async function readPositionCard(cdp) {
   return cdp.eval(`(() => {
-    const card = document.getElementById('hm-dash-position');
+    const card = document.querySelector('section[aria-labelledby="hm-dash-position"]');
     if (!card) return null;
-    const clean = (value) => (value || '').replace(/[\\s]+/g, ' ').trim();
+    const clean = (value) => (value || '').replace(/[ \\t\\r\\n]+/g, ' ').trim();
     const figure = (root) => {
       const node = root?.querySelector('[data-state]');
-      return node ? { state: node.getAttribute('data-state'), text: node.textContent.replace(/\\s+/g, ' ').trim() } : null;
+      return node ? { state: node.getAttribute('data-state'), text: node.textContent.replace(/[ \\t\\r\\n]+/g, ' ').trim() } : null;
     };
     const facts = {};
     for (const dt of card.querySelectorAll('dt')) facts[clean(dt.textContent)] = figure(dt.parentElement?.querySelector('dd'));
@@ -908,10 +908,14 @@ function assertNoNewPositionCalls(cdp, from, label) {
   }
 }
 
-/** Em v4, o caixa da posição vem aninhado na fotografia: o app não repete a prova de caixa. */
+/**
+ * Em v4, o caixa da posição vem aninhado na fotografia: o app não repete a prova de caixa. Só a consulta filtrada
+ * por registro volta ao leitor antigo (e à prova de caixa avulsa); o total dessas chamadas fica em cdp.cashProofAllowed.
+ */
 function assertNoCashProofRequests(cdp, label) {
-  if (cdp.cashProofCalls.length !== 0) {
-    throw new Error(`${label}: o caixa já vem na fotografia, mas houve ${cdp.cashProofCalls.length} chamada(s) de query_opening_cash_position`)
+  const allowed = cdp.cashProofAllowed ?? 0
+  if (cdp.cashProofCalls.length !== allowed) {
+    throw new Error(`${label}: o caixa já vem na fotografia, mas houve ${cdp.cashProofCalls.length - allowed} chamada(s) a mais de query_opening_cash_position`)
   }
 }
 
@@ -1476,10 +1480,13 @@ async function main() {
     await clickButton(cdp, 'Aplicar recorte', recorteForm, true)
     await settle(2500)
     assertNoNewPositionCalls(cdp, positionCallsBeforeFilter, 'Painel operacional filtrado por categoria (Empresa A)')
+    // A consulta filtrada segue pelos leitores de antes; as chamadas dela à prova de caixa são as únicas permitidas.
+    cdp.cashProofAllowed = cdp.cashProofCalls.length
     await setInputByLabel(cdp, 'Categoria', '')
     await clickButton(cdp, 'Aplicar recorte', recorteForm, true)
     await waitForPositionCalls(cdp, positionCallsBeforeFilter + 1, 'Painel sem filtro de categoria (Empresa A)')
     await verifyPositionCard(cdp, expectedA, 'Empresa A, filtro removido')
+    assertNoCashProofRequests(cdp, 'Painel sem filtro de categoria (Empresa A, v4)')
     await clickButton(cdp, 'Sair', sidebar, true)
     await waitForText(cdp, 'Entrar no Hardware Manager')
 
