@@ -883,13 +883,17 @@ async function main() {
     await waitBody(cdp, 'Escopo: empresa inteira')
     await clickByLabel(cdp, 'main', '^Abrir GPU no estoque')
     await waitForText(cdp, 'Voltar aos alertas')
-    // Texto do resultado do estoque sem os controles de filtro (as opções de origem citam as compras).
-    const inventoryResult = () =>
-      cdp.eval(`(() => { const clone = document.querySelector('main').cloneNode(true); clone.querySelectorAll('select, option, datalist').forEach((n) => n.remove()); return clone.textContent })()`)
-    await waitForCondition(cdp, `document.querySelector('main').innerText.includes(${JSON.stringify(u1.title)})`, 'estoque filtrado pela categoria GPU')
-    const gpuList = await inventoryResult()
-    for (const unit of [u1, u2, u6]) assert(gpuList.includes(unit.title), `A categoria GPU deveria listar ${unit.title}.`)
-    for (const unit of [u3, u4, u5]) assert(!gpuList.includes(unit.title), `A categoria GPU não deveria listar ${unit.title}.`)
+    // As opções de origem podem carregar antes da lista e contêm os títulos das compras.
+    const inventoryResults = `Array.from(document.querySelectorAll('main button[aria-label^="Ver detalhe de "]'), (button) => button.getAttribute('aria-label'))`
+    const expectedGpuLabels = [u1, u2, u6].map((unit) => `Ver detalhe de ${unit.title} (`)
+    await waitForCondition(cdp, `(() => {
+      const results = ${inventoryResults};
+      return ${JSON.stringify(expectedGpuLabels)}.every((prefix) => results.some((label) => label.startsWith(prefix)));
+    })()`, 'estoque filtrado com as três unidades da categoria GPU')
+    const gpuList = await cdp.eval(inventoryResults)
+    for (const unit of [u3, u4, u5]) {
+      assert(!gpuList.some((label) => label.startsWith(`Ver detalhe de ${unit.title} (`)), `A categoria GPU não deveria listar ${unit.title}.`)
+    }
     await clickButton(cdp, 'Voltar aos alertas', 'main')
     await waitBody(cdp, 'Escopo: empresa inteira', 'visão de capital preservada ao voltar')
 
