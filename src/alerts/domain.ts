@@ -62,15 +62,6 @@ const ALL_OPERATIONAL_STATUSES: readonly ItemOperationalStatus[] = [
   ...EXITED_STATUSES,
 ]
 
-const UNAVAILABLE_AGE_STATES: readonly Exclude<StockAgingAgeState, 'known'>[] = [
-  'no_entry_date',
-  'invalid_entry_date',
-  'future_entry_date',
-  'exit_not_recorded',
-  'invalid_exit_date',
-  'future_exit_date',
-]
-
 interface ParsedCalendarDate {
   readonly iso: string
   readonly utcMs: number
@@ -416,6 +407,9 @@ export function alertCandidateFromInventoryListItem(
     }
   }
 
+  // CA-14: custo declarado sem valor calculável vira "desconhecido"; nunca zero fictício nem erro de lote.
+  const costState = row.costState === 'declared' && totalCostCents === null ? 'unknown' : row.costState
+
   return {
     companyId: row.item.company_id,
     itemId: row.item.id,
@@ -428,7 +422,7 @@ export function alertCandidateFromInventoryListItem(
     cycleEntryDate,
     cycleExitDate: options?.cycleExitDate ?? null,
     currencyCode: row.item.currency_code,
-    costState: row.costState,
+    costState,
     totalCostCents,
     listedPriceCents: row.item.listed_price_cents,
   }
