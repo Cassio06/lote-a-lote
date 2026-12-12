@@ -191,6 +191,7 @@ jobs:
                     'list_company_acquisitions_summary',
                     'query_company_inventory',
                     'query_company_inventory_by_category',
+                    'export_company_inventory',
                     'change_inventory_item_listed_price',
                     'record_inventory_item_technical_event',
                     'record_inventory_disposal',
@@ -448,6 +449,13 @@ jobs:
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
           node scripts/verify-mvp01-sessao-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mvp02-inventory-export-app-supabase-e2e.mjs
 
       - name: Encerrar containers efêmeros do Supabase
         if: always()
