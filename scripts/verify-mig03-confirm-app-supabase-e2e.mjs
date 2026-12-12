@@ -15,6 +15,10 @@
  *   revisão contra a evidência gravada, exatamente uma prova por abertura após o F5, a RPC
  *   `query_opening_monthly_history_evidence` como `unchanged` e, após inclusão retroativa, `changed`,
  *   sem misturar empresas (inclusive uma linha-isca na Empresa B) e com acesso negado a terceiros.
+ * - Diagnóstico no Painel real (cartão "Consolidado conciliado"): na Empresa A o modo conciliado mostra a base
+ *   mensal como conferida antes da inclusão retroativa e como alterada depois, já com a competência e o motivo;
+ *   a Empresa B segue "sem prova"; os modos operacional e legado não consultam a RPC; nenhum estado muda o
+ *   restante do cartão nem libera valor histórico; cada consulta leva só o `p_company_id` da empresa logada.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -606,6 +610,120 @@ async function verifyOpeningCashEvidence(cdp, pgClient, companyId, referenceDate
   })`, 'recibo exibe a evidência de caixa vinculada à revisão gravada')
 }
 
+const MONTH_ABBREVIATIONS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+const INTEGRITY_SECTION = 'section[aria-labelledby="hm-dash-monthly-history-title"]'
+const EVIDENCE_RPC_PATTERN = /\/rest\/v1\/rpc\/query_opening_monthly_history_evidence(?:\?|$)/
+
+/** `2026-11` → `nov/2026`, como o Painel rotula a competência. */
+function competenceLabel(key) {
+  const [year, month] = key.split('-').map(Number)
+  return `${MONTH_ABBREVIATIONS[month - 1]}/${year}`
+}
+
+async function openDashboard(cdp, sidebar) {
+  await clickButton(cdp, 'Início', sidebar, true)
+  await waitForText(cdp, 'Para hoje')
+}
+
+/** Escolhe a fonte no recorte do Painel e aplica; não faz nada quando a fonte já é a escolhida. */
+async function selectDashboardSource(cdp, sourceText) {
+  const formSelector = 'form[aria-label="Recorte e filtros do Painel"]'
+  const toggleExpanded = `Array.from(document.querySelectorAll('button[aria-expanded]')).some((b) => (b.innerText || '').trim().startsWith('Recorte e filtros') && b.getAttribute('aria-expanded') === 'true')`
+  if (!(await cdp.eval(toggleExpanded))) await clickButton(cdp, 'Recorte e filtros', 'main', false)
+  await waitForCondition(cdp, `${toggleExpanded} && Boolean(document.querySelector(${JSON.stringify(formSelector)}))`, 'recorte e filtros do Painel aberto')
+  const changed = await cdp.eval(`(() => {
+    const form = document.querySelector(${JSON.stringify(formSelector)});
+    const label = Array.from(form.querySelectorAll('label')).find((l) => (l.querySelector('span')?.textContent || '').trim() === 'Fonte');
+    const select = label?.querySelector('select');
+    if (!select) return null;
+    const option = Array.from(select.options).find((o) => o.textContent.trim() === ${JSON.stringify(sourceText)});
+    if (!option) return null;
+    if (select.value === option.value) return false;
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(select, option.value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`)
+  if (changed === null) throw new Error(`Fonte "${sourceText}" não encontrada no recorte do Painel`)
+  if (changed) {
+    await waitForCondition(
+      cdp,
+      `Array.from(document.querySelectorAll(${JSON.stringify(`${formSelector} button`)})).some((b) => (b.innerText || '').trim() === 'Aplicar recorte' && !b.disabled)`,
+      `recorte alterado para "${sourceText}" e pronto para aplicar`,
+    )
+    await clickButton(cdp, 'Aplicar recorte', formSelector, true)
+  }
+}
+
+async function waitForIntegritySection(cdp) {
+  await waitForCondition(
+    cdp,
+    `Boolean(document.querySelector(${JSON.stringify(INTEGRITY_SECTION)}))`,
+    'seção "Base mensal da abertura" no cartão Consolidado conciliado',
+  )
+}
+
+/** Lê o diagnóstico exatamente como a pessoa vê, e o resto do cartão para provar que nada mais mudou. */
+async function readIntegrity(cdp) {
+  const result = await cdp.eval(`(() => {
+    const clean = (value) => (value || '').replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
+    const section = document.querySelector(${JSON.stringify(INTEGRITY_SECTION)});
+    if (!section) return null;
+    const card = document.getElementById('hm-dash-reconciled')?.closest('section');
+    const sectionText = clean(section.textContent);
+    return {
+      status: section.getAttribute('data-integrity'),
+      text: sectionText,
+      months: Array.from(section.querySelectorAll('li'), (li) => clean(li.textContent)),
+      cardRest: clean(card?.textContent).replace(sectionText, ''),
+      historicalStatuses: Array.from(card?.querySelectorAll('ul[aria-label="Situação de cada competência no consolidado"] li') ?? [], (li) => clean(li.textContent)),
+    };
+  })()`)
+  if (!result) throw new Error('Seção "Base mensal da abertura" ausente')
+  if (result.cardRest.length < 100) throw new Error(`Cartão conciliado sem conteúdo para comparar: ${result.cardRest}`)
+  if (/R\$/.test(result.text)) throw new Error(`O diagnóstico exibiu valor financeiro: ${result.text}`)
+  if (result.historicalStatuses.some((status) => status.includes('Conciliado com prova'))) {
+    throw new Error(`Algum mês foi liberado como conciliado: ${JSON.stringify(result.historicalStatuses)}`)
+  }
+  return result
+}
+
+async function settle(ms = 600) {
+  await sleep(ms)
+}
+
+/** Quantas consultas da prova mensal o navegador já enviou, e para quais empresas (na ordem). */
+function assertEvidenceRequests(cdp, expectedCount, label, expectedCompanies = null) {
+  const seen = cdp.evidenceRequests
+  if (seen.length !== expectedCount) {
+    throw new Error(`${label}: esperava ${expectedCount} consulta(s) da prova mensal, houve ${seen.length}`)
+  }
+  if (expectedCompanies && !expectedCompanies.every((id, index) => seen[index]?.p_company_id === id)) {
+    throw new Error(`${label}: consulta da prova mensal com empresa inesperada: ${JSON.stringify(seen)}`)
+  }
+}
+
+/** Base alterada: competência e razão à vista, e o resto do cartão idêntico ao de antes da alteração. */
+function verifyChangedDiagnostic(changed, unchanged, monthly, label) {
+  const seededLabel = competenceLabel(monthly.windowFromMonth)
+  const changedMonth = changed.months.find((line) => line.startsWith(seededLabel))
+  if (
+    changed.status !== 'proof_changed' ||
+    !changed.text.includes('O conteúdo da base mensal mudou depois da confirmação.') ||
+    !changed.text.includes(`Meses afetados: ${seededLabel}`) ||
+    !changed.text.includes('Nenhum mês é liberado por esta verificação.') ||
+    !changedMonth ||
+    !changedMonth.includes('histórico legado mudou')
+  ) {
+    throw new Error(`Diagnóstico de base alterada inesperado (${label}): ${JSON.stringify(changed)}`)
+  }
+  if (changed.cardRest !== unchanged.cardRest) {
+    throw new Error(`O restante do cartão mudou com o diagnóstico (${label}): antes=${unchanged.cardRest} depois=${changed.cardRest}`)
+  }
+  if (JSON.stringify(changed.historicalStatuses) !== JSON.stringify(unchanged.historicalStatuses)) {
+    throw new Error(`A situação dos meses mudou com o diagnóstico (${label})`)
+  }
+}
+
 async function verifyDashboardCash(cdp, sidebar, openingCash) {
   await clickButton(cdp, 'Início', sidebar, true)
   await waitForCondition(cdp, `(() => {
@@ -706,7 +824,18 @@ async function main() {
 
     // Registra os pedidos de revisão/confirmação (flag de opt-in) e a base mensal devolvida na revisão.
     cdp.rpcRequests = []
+    cdp.evidenceRequests = []
     cdp.reviewProofs = []
+    cdp.on('Network.requestWillBeSent', async (params) => {
+      try {
+        if (!EVIDENCE_RPC_PATTERN.test(params.request?.url ?? '') || params.request.method !== 'POST') return
+        let body = params.request.postData
+        if (!body && params.request.hasPostData) body = (await cdp.send('Network.getRequestPostData', { requestId: params.requestId })).postData
+        cdp.evidenceRequests.push(JSON.parse(body ?? '{}'))
+      } catch (error) {
+        cdp.errors.push(`Falha ao registrar a consulta da prova mensal: ${error instanceof Error ? error.message : error}`)
+      }
+    })
     const reviewRequestIds = new Set()
     cdp.on('Network.requestWillBeSent', async (params) => {
       try {
@@ -907,6 +1036,28 @@ async function main() {
     // === 2. Logout e confirmação direta feliz na Empresa B ===
     const sidebar = 'aside[aria-label="Navegação lateral do aplicativo"]'
     await verifyDashboardCash(cdp, sidebar, '2.500,00')
+
+    // Painel real, Empresa A: operacional e legado não consultam a prova; o conciliado confere a base gravada.
+    await settle()
+    assertEvidenceRequests(cdp, 0, 'Painel operacional (padrão) da Empresa A')
+    await selectDashboardSource(cdp, 'Histórico legado')
+    await waitForText(cdp, 'Histórico legado não gera movimentações de caixa')
+    await settle()
+    assertEvidenceRequests(cdp, 0, 'Painel legado da Empresa A')
+    await selectDashboardSource(cdp, 'Consolidado conciliado')
+    await waitForIntegritySection(cdp)
+    assertEvidenceRequests(cdp, 1, 'Painel conciliado da Empresa A', [companyAId])
+    const dashUnchangedA = await readIntegrity(cdp)
+    const monthsWord = monthly.monthCount === 1 ? 'mês' : 'meses'
+    if (
+      dashUnchangedA.status !== 'proof_unchanged' ||
+      !dashUnchangedA.text.includes('A base gravada na confirmação confere com a leitura atual.') ||
+      !dashUnchangedA.text.includes(`${monthly.monthCount} ${monthsWord} a partir de ${competenceLabel(monthly.windowFromMonth)}`) ||
+      !dashUnchangedA.text.includes('não concilia nenhum mês')
+    ) {
+      throw new Error(`Diagnóstico inesperado antes da inclusão retroativa: ${JSON.stringify(dashUnchangedA)}`)
+    }
+    await selectDashboardSource(cdp, 'Operações do aplicativo')
     await clickButton(cdp, 'Sair', sidebar, true)
     await waitForText(cdp, 'Entrar no Hardware Manager')
 
@@ -942,6 +1093,21 @@ async function main() {
     await verifyDashboardCash(cdp, sidebar, '1.250,00')
     assertOptInRequests(cdp, 'review_migration_opening', 'Empresas A e B')
     assertOptInRequests(cdp, 'confirm_migration_opening', 'Empresas A e B')
+    // Painel real, Empresa B (sem prova): operacional não consulta; o conciliado diz que não há prova mensal.
+    await settle()
+    assertEvidenceRequests(cdp, 1, 'Painel operacional da Empresa B (só a consulta da Empresa A existe)', [companyAId])
+    await selectDashboardSource(cdp, 'Consolidado conciliado')
+    await waitForIntegritySection(cdp)
+    assertEvidenceRequests(cdp, 2, 'Painel conciliado da Empresa B', [companyAId, companyBId])
+    const dashNoProofB = await readIntegrity(cdp)
+    if (
+      dashNoProofB.status !== 'no_proof' ||
+      !dashNoProofB.text.includes('Esta abertura não tem prova mensal gravada.') ||
+      dashNoProofB.months.length > 0
+    ) {
+      throw new Error(`A Empresa B deveria aparecer sem prova mensal: ${JSON.stringify(dashNoProofB)}`)
+    }
+    await selectDashboardSource(cdp, 'Operações do aplicativo')
     const emptyB = await callEvidenceRpc(supabaseUrl, publishableKey, tokenB, companyBId)
     if (!emptyB.ok || emptyB.body?.status !== 'opening_without_monthly_proof' || emptyB.body?.companyId !== companyBId) {
       throw new Error(`Empresa B deveria estar sem prova mensal: ${JSON.stringify(emptyB)}`)
@@ -1014,6 +1180,48 @@ async function main() {
     ).rows[0].n
     if (totalEvidence !== 1) throw new Error(`Esperava 1 prova mensal no total (A=1, B=0), encontrou ${totalEvidence}`)
 
+    // === 4. Painel real após a inclusão retroativa: a Empresa A passa a mostrar a base alterada ===
+    const evidenceBefore = cdp.evidenceRequests.length
+    await login(cdp, emailA, password, nameA)
+    await openDashboard(cdp, sidebar)
+    await selectDashboardSource(cdp, 'Histórico legado')
+    await waitForText(cdp, 'Histórico legado não gera movimentações de caixa')
+    await settle()
+    assertEvidenceRequests(cdp, evidenceBefore, 'Painel legado da Empresa A após a inclusão retroativa')
+    await selectDashboardSource(cdp, 'Consolidado conciliado')
+    await waitForIntegritySection(cdp)
+    const dashChangedA = await readIntegrity(cdp)
+    verifyChangedDiagnostic(dashChangedA, dashUnchangedA, monthly, 'depois de entrar')
+    if (cdp.evidenceRequests.length <= evidenceBefore) throw new Error('O Painel conciliado não consultou a prova mensal depois da inclusão retroativa')
+
+    // Recarregar (F5) e consultar de novo: o diagnóstico vem do servidor, não de memória do navegador.
+    const reloaded = new Promise((res) => {
+      const off = cdp.on('Page.loadEventFired', () => {
+        off()
+        res()
+      })
+    })
+    await cdp.send('Page.reload', { ignoreCache: false })
+    await reloaded
+    await waitForText(cdp, nameA)
+    const evidenceAfterReload = cdp.evidenceRequests.length
+    await openDashboard(cdp, sidebar)
+    await selectDashboardSource(cdp, 'Consolidado conciliado')
+    await waitForIntegritySection(cdp)
+    verifyChangedDiagnostic(await readIntegrity(cdp), dashUnchangedA, monthly, 'depois do F5')
+    if (cdp.evidenceRequests.length <= evidenceAfterReload) throw new Error('O Painel não consultou a prova mensal de novo depois do F5')
+    await selectDashboardSource(cdp, 'Operações do aplicativo')
+    await settle()
+    const evidenceFinal = cdp.evidenceRequests.length
+    await clickButton(cdp, 'Atualizar', 'main', false)
+    await settle(1000)
+    assertEvidenceRequests(cdp, evidenceFinal, 'Atualizar no Painel operacional')
+    if (!cdp.evidenceRequests.every((body) => Object.keys(body).length === 1 && [companyAId, companyBId].includes(body.p_company_id))) {
+      throw new Error(`Consultas da prova mensal com parâmetros inesperados: ${JSON.stringify(cdp.evidenceRequests)}`)
+    }
+    await clickButton(cdp, 'Sair', sidebar, true)
+    await waitForText(cdp, 'Entrar no Hardware Manager')
+
     const shaAfter = await sha256File(fixture.csvPath)
     if (shaAfter !== fixture.sha256) throw new Error('Arquivo CSV sintético foi alterado!')
     if (cdp.errors.length > 0) throw new Error(`Erros de console/runtime: ${cdp.errors.join(' | ')}`)
@@ -1038,6 +1246,16 @@ async function main() {
             singleEvidenceAfterF5: true,
             rpcUnchangedThenChanged: true,
             companyIsolation: true,
+          },
+          dashboardDiagnostic: {
+            companyAUnchangedThenChanged: true,
+            changedReasonAndCompetenceShown: true,
+            afterReloadStillChanged: true,
+            companyBNoProof: true,
+            operationalAndLegacyDoNotQueryRpc: true,
+            restOfCardUnchanged: true,
+            noHistoricalMonthReleased: true,
+            evidenceRequests: cdp.evidenceRequests.length,
           },
           countsA,
           countsB,
