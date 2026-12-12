@@ -12,6 +12,11 @@ const COMMAND_COPY: Record<
   SaleCommandType,
   { readonly title: string; readonly sending: string; readonly resend: string }
 > = {
+  record_sale_warranty: {
+    title: 'Garantia da venda',
+    sending: 'Enviando registro de garantia',
+    resend: 'Reenviar mesmo registro',
+  },
   confirm_sale: {
     title: 'Confirmação de venda',
     sending: 'Enviando venda',
@@ -31,6 +36,11 @@ const COMMAND_COPY: Record<
 
 function AttemptPreview({ attempt }: { readonly attempt: SaleAttempt }) {
   switch (attempt.commandType) {
+    case 'record_sale_warranty': {
+      const event = attempt.payload.event
+      return <p className="break-words">{event.action === 'open' ? event.problem :
+        event.action === 'close' ? event.outcome : 'Alteração de cobertura'}</p>
+    }
     case 'confirm_sale': {
       const { payload, unitLabels, chargedAmountCents } = attempt
       const receipt = payload.initialReceipt

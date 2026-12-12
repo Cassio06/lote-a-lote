@@ -3,7 +3,7 @@ import type { SaleCommandType } from './types'
 const STORAGE_KEY_PREFIX = 'hm.neg02.pending-command.v1'
 
 /**
- * Marcador estritamente opaco de tentativa de venda, recebimento ou liquidação de encargo
+ * Marcador estritamente opaco de tentativa de venda, recebimento garantia ou liquidação de encargo
  * pendente de reconciliação.
  * Nunca armazena valores monetários, cliente, unidades, taxas, fretes, meios ou observações.
  */
@@ -39,6 +39,7 @@ function getSessionStorageSafe(): Storage | null {
 
 function isValidCommandType(value: unknown): value is SaleCommandType {
   return (
+    value === 'record_sale_warranty' ||
     value === 'confirm_sale' ||
     value === 'record_sale_receipt' ||
     value === 'record_sale_charge_settlement'

@@ -1,3 +1,4 @@
+import type { WarrantyOperations, WarrantyReceipt } from './warranties'
 import type {
   ActorSource,
   AggregateMoneyCents,
@@ -48,6 +49,7 @@ import type { InventoryListItem } from '../inventory/types'
  */
 
 export type SaleCommandType =
+  | 'record_sale_warranty'
   | 'confirm_sale'
   | 'record_sale_receipt'
   | 'record_sale_charge_settlement'
@@ -969,6 +971,11 @@ export type ReconciledSaleCommand =
   | { readonly status: 'abandoned' }
   | {
       readonly status: 'completed'
+      readonly commandType: 'record_sale_warranty'
+      readonly result: WarrantyReceipt
+    }
+  | {
+      readonly status: 'completed'
       readonly commandType: 'confirm_sale'
       readonly result: ConfirmSaleResult
     }
@@ -985,6 +992,11 @@ export type ReconciledSaleCommand =
 
 export type AbandonedSaleCommand =
   | { readonly outcome: 'abandoned' }
+  | {
+      readonly outcome: 'completed'
+      readonly commandType: 'record_sale_warranty'
+      readonly result: WarrantyReceipt
+    }
   | {
       readonly outcome: 'completed'
       readonly commandType: 'confirm_sale'
@@ -1064,7 +1076,7 @@ export interface SalesAdjustmentOperations {
   ): Promise<SaleResult<AbandonedSaleAdjustmentCommand>>
 }
 
-export interface SalesService {
+export interface SalesService extends Partial<WarrantyOperations> {
   listSales(
     companyId: string,
     query?: Partial<SaleListQuery>,

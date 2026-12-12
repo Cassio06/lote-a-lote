@@ -104,6 +104,8 @@ import type {
   SaleTotalsSummary,
 } from './types'
 
+import { warrantyReceipt, type WarrantyOperations, type WarrantyPage } from './warranties'
+
 interface SupabaseErrorLike {
   readonly code?: string
   readonly message?: string
@@ -1267,10 +1269,56 @@ function parseRecordSaleChargeRecoveryResult(
 export function createSupabaseSalesService(
   client: SupabaseClient,
   inventoryServiceOverride?: InventoryService,
-): SalesService & SalesAdjustmentOperations {
+): SalesService & SalesAdjustmentOperations & WarrantyOperations {
   const inventoryService = inventoryServiceOverride ?? createSupabaseInventoryService(client)
 
   return {
+    async queryWarranties(companyId, { saleId, filter, offset }) {
+      const fallback = 'Não foi possível consultar as garantias.'
+      try {
+        const { data: response, error } = await client.rpc('query_sale_warranties', {
+          p_company_id: companyId,
+          p_sale_id: saleId ?? null,
+          p_filter: filter ?? 'all',
+          p_offset: offset ?? 0,
+        })
+        const data = response as unknown as WarrantyPage | null
+        if (error) return mapSupabaseSaleError(error, fallback)
+        if (!data || !Array.isArray(data.items) || (saleId && (
+          data.items[0]?.saleId !== saleId || !Array.isArray(data.history) ||
+          !Array.isArray(data.cases) || !Array.isArray(data.returnedIds)
+        ))) return { ok: false, code: 'unknown', message: fallback }
+        return { ok: true, data }
+      } catch {
+        return { ok: false, code: 'network', message: fallback }
+      }
+    },
+
+    async recordWarranty(input) {
+      const fallback = 'Verifique se o registro de garantia foi gravado antes de reenviar.'
+      try {
+        const { data, error } = await client.rpc('record_sale_warranty', {
+          p_company_id: input.companyId,
+          p_sale_id: input.saleId,
+          p_sale_version: input.saleVersion,
+          p_expected_revision: input.expectedRevision,
+          p_idempotency_key: input.idempotencyKey,
+          p_event: input.event,
+        }).returns<RpcCommandRow[]>()
+        if (error) {
+          if (error.code === 'P0411') {
+            return { ok: false, code: 'version_conflict', message: 'A garantia ou a venda mudou. Revise os dados atualizados antes de tentar de novo.' }
+          }
+          return mapSupabaseSaleError(error, fallback)
+        }
+        const row = Array.isArray(data) ? data[0] : undefined
+        if (!row?.response_payload) return { ok: false, code: 'unknown', message: fallback }
+        return { ok: true, data: warrantyReceipt(row.replayed, row.execution_id, row.response_payload) }
+      } catch {
+        return { ok: false, code: 'unknown', message: fallback }
+      }
+    },
+
     async listSales(
       companyId: string,
       query?: Partial<SaleListQuery>,
@@ -2051,6 +2099,16 @@ export function createSupabaseSalesService(
           }
         }
 
+        if (commandType === 'record_sale_warranty') {
+          return {
+            ok: true,
+            data: {
+              status: 'completed',
+              commandType,
+              result: warrantyReceipt(true, row.execution_id, row.response_payload),
+            },
+          }
+        }
         if (commandType === 'confirm_sale') {
           return {
             ok: true,
@@ -2225,6 +2283,16 @@ export function createSupabaseSalesService(
           }
         }
 
+        if (commandType === 'record_sale_warranty') {
+          return {
+            ok: true,
+            data: {
+              outcome: 'completed',
+              commandType,
+              result: warrantyReceipt(true, row.execution_id, row.response_payload),
+            },
+          }
+        }
         if (commandType === 'confirm_sale') {
           return {
             ok: true,
