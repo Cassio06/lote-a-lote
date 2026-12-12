@@ -68,13 +68,24 @@ ele não conseguir aplicar deve passar a constar como omitido (decisão de integ
 Hoje o App não tem entrada para várias dessas visões (por exemplo, a aba de Desempenho com um lote
 escolhido ou o Financeiro já em obrigações). Isso é trabalho da integração.
 
+## Exportação (CA-42)
+
+`buildBi04ExportDocument` sai do mesmo relatório exibido, sem nova consulta. Cada linha leva o eixo
+temporal e o estado do valor; fonte sem resposta é `unavailable`, nunca zero.
+
+- Contagens, destaques de giro e lotes em andamento ficam em `summary`; `ranking_bi02` e
+  `ranking_bi03` continuam só com posições de ranking.
+- O arquivo traz todos os lotes em andamento do relatório (a tela mostra os primeiros).
+- Percentuais e prazos saem com duas casas; a tela arredonda. Centavos saem exatos em `rawValue`.
+- Não entram: avisos e notas explicativas, decisões em aberto, textos de "o que falta comprovar",
+  data e situação do corte no aviso de mês atravessado, links e ações.
+- Na fonte operacional com mês atravessado, o arquivo mantém as linhas do consolidado que já
+  existiam; a tela mostra só o aviso.
+
 ## O que falta fora deste escopo
 
-- **Adaptador Supabase de `Bi04DashboardService`**: só existe o contrato. Sem ele não há montagem.
-- **Exportação**: `buildBi04ExportDocument` não traz vários valores que a tela mostra (entradas e
-  saídas de caixa, encargos em aberto, previsão de reservas, contagens de estoque e de alertas,
-  faixas de capital parado, receita/custo/margem por mês, componentes da posição, destaques de lotes
-  em andamento). A tela avisa; ampliar o documento é mudança de contrato.
+- **Adaptador Supabase de `Bi04DashboardService`**: não está nesta branch (vem de
+  `feat/bi-04-leitores`). Sem ele não há montagem.
 - **Data de posição**: exibida, sem seletor (as fontes devolvem a posição atual).
 - **Comparação entre períodos**: o contrato não a fornece.
 - **Aquisição**: o filtro vindo do recorte aparece e pode ser removido; não há seletor no Painel.

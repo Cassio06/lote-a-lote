@@ -339,8 +339,8 @@ function Workspace({
         ) : null}
         {report ? (
           <p className={MUTED}>
-            O arquivo traz as linhas do contrato de exportação. Alguns detalhes da tela, como entradas e saídas de caixa, faixas de capital
-            parado e contagem de alertas, não entram nele.
+            O arquivo leva os valores deste recorte, cada um com o período ou a data a que se refere; percentuais e prazos saem com duas
+            casas. Avisos e textos explicativos, como as decisões em aberto, ficam só na tela.
           </p>
         ) : null}
         <p role="status" className={MUTED}>

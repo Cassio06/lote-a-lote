@@ -27,6 +27,7 @@ import {
   BI03_EXCLUSION_REASON_LABELS,
   BI03_GAP_REASON_LABELS,
   type Bi03GapReason,
+  type Bi03Metric,
   type Bi03PerformanceReport,
   type Bi03Ranking,
   type Bi03RankingMetric,
@@ -44,6 +45,7 @@ import {
 import {
   ANALYTICS_DATA_SOURCE_LABELS,
   METRIC_UNAVAILABLE_REASON_LABELS,
+  PERIOD_CLOSING_STATUS_LABELS,
   PERIOD_COVERAGE_STATUS_LABELS,
   RESULT_AFTER_GENERAL_EXPENSES_UNAVAILABLE_REASON_LABELS,
   type AnalyticsDataSource,
@@ -3366,6 +3368,9 @@ export function buildBi04ExportDocument(
     }
   }
 
+  // 8. Demais valores apresentados no Painel, lidos do mesmo relatório.
+  rows.push(...buildBi04PanelValueRows(report))
+
   const countsByValueState: Record<Bi04ExportValueState, number> = {
     available: 0,
     confirmed_zero: 0,
@@ -3394,6 +3399,585 @@ export function buildBi04ExportDocument(
       countsByValueState,
     },
     rows,
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Demais valores apresentados no Painel (CA-42)
+// -----------------------------------------------------------------------------
+// Cada linha copia um valor que já está no relatório exibido, com o eixo temporal e o estado dele.
+// Nada é consultado, somado ou recalculado; o que o Painel não apresenta não entra.
+
+type Bi04ExportFields = Pick<
+  Bi04ExportRow,
+  'valueState' | 'rawValue' | 'formattedValue' | 'coverageStatus' | 'reasonCode' | 'reasonLabel'
+>
+
+interface Bi04PanelRowInput {
+  readonly section: Bi04ExportRow['section']
+  readonly metricKey: string
+  readonly label: string
+  readonly dimensionKey: string
+  readonly temporalScope: string
+  readonly valueKind: Bi04ExportRow['valueKind']
+  readonly fields: Bi04ExportFields
+  readonly originRef: string
+  readonly source?: AnalyticsDataSource
+  readonly sampleEligible?: number | null
+  readonly sampleExcluded?: number | null
+  readonly rank?: number
+  readonly isTied?: boolean
+}
+
+type AddBi04Row = (input: Bi04PanelRowInput) => void
+
+const BI04_EXPORT_INTERSECTION_LABELS: Record<Bi04ReconciledSection['intersectionStatus'], string> = {
+  proven_complete: 'Interseção comprovada em todo o período',
+  proven_partial: 'Interseção comprovada em parte do período',
+  post_cutoff_operational_only: 'Só há meses operacionais depois do corte',
+  blocked: 'Consolidado bloqueado: faltam provas',
+}
+
+function exportReasonLabel(code: string | null): string | null {
+  if (!code) return null
+  if (code === 'legacy_history_does_not_create_cash_entries') return 'Histórico legado não gera movimentações de caixa'
+  const labels: Readonly<Record<string, string>> = {
+    ...RESULT_AFTER_GENERAL_EXPENSES_UNAVAILABLE_REASON_LABELS,
+    ...BI03_GAP_REASON_LABELS,
+    ...BI02_UNAVAILABLE_REASON_LABELS,
+    ...METRIC_UNAVAILABLE_REASON_LABELS,
+    ...BI04_SOURCE_UNAVAILABLE_LABELS,
+    ...BI04_POSITION_UNAVAILABLE_LABELS,
+  }
+  return labels[code] ?? null
+}
+
+function knownExportFields(raw: string, formatted: string, confirmedZero: boolean, coverageStatus = 'complete'): Bi04ExportFields {
+  return {
+    valueState: confirmedZero ? 'confirmed_zero' : 'available',
+    rawValue: raw,
+    formattedValue: confirmedZero ? `${formatted} (zero confirmado)` : formatted,
+    coverageStatus,
+    reasonCode: null,
+    reasonLabel: null,
+  }
+}
+
+function partialExportFields(raw: string, formatted: string, reason: string, coverageStatus = 'partial'): Bi04ExportFields {
+  return {
+    valueState: 'partial',
+    rawValue: raw,
+    formattedValue: `Parcial: ${formatted}`,
+    coverageStatus,
+    reasonCode: reason,
+    reasonLabel: exportReasonLabel(reason),
+  }
+}
+
+function unavailableExportFields(reason: string | null, coverageStatus = 'unavailable'): Bi04ExportFields {
+  return {
+    valueState: 'unavailable',
+    rawValue: null,
+    formattedValue: 'Indisponível',
+    coverageStatus,
+    reasonCode: reason,
+    reasonLabel: exportReasonLabel(reason),
+  }
+}
+
+/** Contagem de uma fonte que respondeu; `null` é fonte sem resposta, nunca zero. */
+function countExportFields(count: number | null, reason: string | null): Bi04ExportFields {
+  return count === null
+    ? unavailableExportFields(reason ?? 'source_unavailable')
+    : knownExportFields(String(count), String(count), count === 0)
+}
+
+function centsExportFields(cents: AggregateMoneyCents | null, reason: string | null, confirmedZero = false): Bi04ExportFields {
+  return cents === null
+    ? unavailableExportFields(reason ?? 'source_unavailable')
+    : knownExportFields(cents.toString(), formatBrlCents(cents), confirmedZero && cents === 0n)
+}
+
+function textExportFields(code: string, label: string, coverageStatus = 'complete'): Bi04ExportFields {
+  return { valueState: 'available', rawValue: code, formattedValue: label, coverageStatus, reasonCode: null, reasonLabel: null }
+}
+
+function positionUnavailableReason(metric: Bi04PositionMetric<AggregateMoneyCents>): string | null {
+  return metric.status === 'unavailable' ? metric.reason : null
+}
+
+/** Unidades vendidas seguem a cobertura do período: sem registro não é zero. */
+function soldUnitsExportFields(count: number, coverages: readonly Bi04CompetenceMonthView['coverageStatus'][]): Bi04ExportFields {
+  if (coverages.every((coverage) => coverage === 'no_data')) return unavailableExportFields('no_data', 'no_data')
+  const gap = coverages.find(
+    (coverage) => coverage !== 'complete' && coverage !== 'partial_cost' && coverage !== 'zero_activity_confirmed',
+  )
+  if (!gap) return knownExportFields(String(count), String(count), count === 0)
+  const reason = gap === 'unverified_coverage' ? 'missing_period_coverage_evidence' : 'partial_period_coverage'
+  return partialExportFields(String(count), String(count), reason, gap)
+}
+
+/** Métrica de lote: com o conjunto de dados não comprovado, o que é conhecido sai como parcial. */
+function lotExportFields(
+  metric: Bi03Metric<AggregateMoneyCents> | Bi03Metric<number>,
+  section: Bi04Bi03PanelSection,
+): Bi04ExportFields {
+  const coverage = section.datasetCompleteness ?? 'not_provided'
+  if (metric.status === 'unavailable') return unavailableExportFields(metric.reason, coverage)
+  const value = metric.status === 'available' ? metric.value : metric.knownValue
+  const raw = typeof value === 'bigint' ? value.toString() : value.toFixed(2)
+  const formatted = typeof value === 'bigint' ? formatBrlCents(value) : formatPercentPtBr(value)
+  if (metric.status === 'partial') return partialExportFields(raw, formatted, metric.reason, coverage)
+  if (!section.isComparable) return partialExportFields(raw, formatted, 'dataset_completeness_unproven', coverage)
+  return knownExportFields(raw, formatted, false, coverage)
+}
+
+function buildBi04PanelValueRows(report: Bi04DashboardReport): readonly Bi04ExportRow[] {
+  const rows: Bi04ExportRow[] = []
+  const add: AddBi04Row = (input) => {
+    rows.push({
+      section: input.section,
+      metricKey: input.metricKey,
+      label: input.label,
+      dimensionKey: input.dimensionKey,
+      source: input.source ?? report.source,
+      temporalScope: input.temporalScope,
+      valueKind: input.valueKind,
+      ...input.fields,
+      sampleEligible: input.sampleEligible ?? null,
+      sampleExcluded: input.sampleExcluded ?? null,
+      rank: input.rank ?? null,
+      isTied: input.isTied ?? null,
+      originRef: input.originRef,
+    })
+  }
+  addResultRows(report, add)
+  addCashAndCommitmentRows(report, add)
+  addStockRows(report, add)
+  addRankingRows(report, add)
+  addBusinessPositionRows(report, add)
+  addReconciledRows(report, add)
+  return rows
+}
+
+/** Competência: receita, custo, margem, ROI, unidades e fechamento de cada mês, período e recorde. */
+function addResultRows(report: Bi04DashboardReport, add: AddBi04Row): void {
+  const { startMonth, endMonth } = report.temporalAxes.competencePeriod
+  const period = `${startMonth}..${endMonth}`
+  const { periodSummary, recordSummary, series } = report.result
+
+  if (periodSummary) {
+    const coverages = series.map((point) => point.coverageStatus)
+    const summary = (metricKey: string, label: string, valueKind: Bi04ExportRow['valueKind'], fields: Bi04ExportFields) =>
+      add({
+        section: 'summary',
+        metricKey,
+        label,
+        dimensionKey: period,
+        temporalScope: period,
+        valueKind,
+        fields,
+        originRef: `bi01:${report.source}:${period}`,
+      })
+    const cost = periodSummary.recognizedCost
+    summary(
+      'period_recognized_cost',
+      'Custo reconhecido do período',
+      'money_cents',
+      metricValueToExportFields(
+        cost,
+        cost.status === 'available' ? 'complete' : cost.status === 'partial' ? 'partial' : 'no_data',
+        coverages.every((coverage) => coverage === 'zero_activity_confirmed'),
+      ),
+    )
+    summary('period_sold_units', 'Unidades vendidas no período', 'count', soldUnitsExportFields(periodSummary.soldUnitCount, coverages))
+    summary('period_complete_months', 'Meses completos no período', 'count', countExportFields(periodSummary.closedCompleteMonthCount, null))
+    summary('period_partial_months', 'Meses parciais ou não verificados', 'count', countExportFields(periodSummary.partialOrUnverifiedMonthCount, null))
+    summary('period_no_data_months', 'Meses sem registro', 'count', countExportFields(periodSummary.noDataMonthCount, null))
+
+    if (recordSummary && recordSummary.status !== 'unavailable' && recordSummary.recordProfitCents !== null) {
+      for (const winner of recordSummary.tiedMonths) {
+        add({
+          section: 'summary',
+          metricKey: 'period_record_profit',
+          label: `Melhor mês fechado (${winner.competenceKey})`,
+          dimensionKey: winner.competenceKey,
+          temporalScope: winner.competenceKey,
+          valueKind: 'money_cents',
+          fields: centsExportFields(recordSummary.recordProfitCents, null),
+          originRef: `bi01:${report.source}:record:${winner.competenceKey}`,
+          rank: 1,
+          isTied: recordSummary.isTie,
+        })
+      }
+    } else {
+      add({
+        section: 'summary',
+        metricKey: 'period_record_profit',
+        label: 'Melhor mês fechado',
+        dimensionKey: period,
+        temporalScope: period,
+        valueKind: 'money_cents',
+        fields: unavailableExportFields(recordSummary?.unavailableReason ?? 'no_comparable_closed_months'),
+        originRef: `bi01:${report.source}:record:${period}`,
+      })
+    }
+  }
+
+  for (const point of series) {
+    const key = point.competenceKey
+    const zero = point.coverageStatus === 'zero_activity_confirmed'
+    const month = (metricKey: string, label: string, valueKind: Bi04ExportRow['valueKind'], fields: Bi04ExportFields) =>
+      add({
+        section: 'competence_series',
+        metricKey,
+        label: `${label} (${key})`,
+        dimensionKey: key,
+        temporalScope: key,
+        valueKind,
+        fields,
+        source: point.source,
+        originRef: `bi01:${point.source}:${key}`,
+      })
+    month('month_net_revenue', 'Receita líquida', 'money_cents', metricValueToExportFields(point.netRevenue, point.coverageStatus, zero))
+    month('month_recognized_cost', 'Custo reconhecido', 'money_cents', metricValueToExportFields(point.recognizedCost, point.coverageStatus, zero))
+    month('month_margin_percent', 'Margem', 'percent', percentMetricToExportFields(point.marginPercent, point.coverageStatus))
+    month('month_roi_percent', 'ROI sobre o custo', 'percent', percentMetricToExportFields(point.roiPercent, point.coverageStatus))
+    month('month_sold_units', 'Unidades vendidas', 'count', soldUnitsExportFields(point.soldUnitCount, [point.coverageStatus]))
+    const after = point.resultAfterGeneralExpenses
+    month(
+      'month_deducted_general_expenses',
+      'Despesas gerais deduzidas',
+      'money_cents',
+      after.status === 'available'
+        ? centsExportFields(after.deductedGeneralExpensesCents, null, after.deductedObligationCount === 0)
+        : unavailableExportFields(after.reason),
+    )
+    month(
+      'month_closing_status',
+      'Situação do fechamento',
+      'text',
+      textExportFields(point.closingStatus, PERIOD_CLOSING_STATUS_LABELS[point.closingStatus], point.coverageStatus),
+    )
+  }
+}
+
+/** Caixa na janela efetiva; encargos, contas e reservas na data de posição. */
+function addCashAndCommitmentRows(report: Bi04DashboardReport, add: AddBi04Row): void {
+  const { cashWindowFlow: flow, commitments } = report.finance
+  const window = `${flow.window.startDate}..${flow.window.endDate}`
+  const position = commitments.positionDate
+  const emptyWindow = flow.entryCount === 0
+
+  const cash = (metricKey: string, label: string, valueKind: Bi04ExportRow['valueKind'], fields: Bi04ExportFields) =>
+    add({
+      section: 'cash_series',
+      metricKey,
+      label,
+      dimensionKey: window,
+      temporalScope: window,
+      valueKind,
+      fields,
+      originRef: `fin01:cash:${window}`,
+    })
+  cash('cash_window_inflows', 'Entradas de caixa na janela', 'money_cents', centsExportFields(flow.inflowsCents, flow.reason, emptyWindow))
+  cash('cash_window_outflows', 'Saídas de caixa na janela', 'money_cents', centsExportFields(flow.outflowsCents, flow.reason, emptyWindow))
+  cash('cash_window_entry_count', 'Lançamentos de caixa na janela', 'count', countExportFields(flow.entryCount, flow.reason))
+
+  const commitment = (
+    metricKey: string,
+    label: string,
+    valueKind: Bi04ExportRow['valueKind'],
+    fields: Bi04ExportFields,
+    origin: string,
+  ) =>
+    add({
+      section: 'finance_commitments',
+      metricKey,
+      label,
+      dimensionKey: position,
+      temporalScope: position,
+      valueKind,
+      fields,
+      originRef: `${origin}:${position}`,
+    })
+
+  const payables = positionUnavailableReason(commitments.payablesRemaining)
+  commitment('payables_open_count', 'Contas a pagar em aberto (quantidade)', 'count', countExportFields(commitments.payablesOpenCount, payables), 'fin01:payables')
+  commitment('payables_overdue', 'Contas a pagar vencidas', 'money_cents', centsExportFields(commitments.payablesOverdueCents, payables, commitments.payablesOverdueCount === 0), 'fin01:payables')
+  commitment('payables_overdue_count', 'Contas a pagar vencidas (quantidade)', 'count', countExportFields(commitments.payablesOverdueCount, payables), 'fin01:payables')
+
+  const receivables = positionUnavailableReason(commitments.receivablesRemaining)
+  commitment('receivables_open_count', 'Recebíveis em aberto (quantidade)', 'count', countExportFields(commitments.receivablesOpenCount, receivables), 'neg02:receivables')
+  commitment('receivables_overdue_count', 'Recebíveis vencidos (quantidade)', 'count', countExportFields(commitments.receivablesOverdueCount, receivables), 'neg02:receivables')
+
+  const charges = positionUnavailableReason(commitments.saleChargesOpen)
+  commitment('sale_charges_open', 'Encargos de venda em aberto', 'money_cents', positionMetricToExportFields(commitments.saleChargesOpen), 'neg02:charges')
+  commitment('sale_charges_pending_count', 'Vendas com encargo em aberto (quantidade)', 'count', countExportFields(commitments.saleChargesPendingCount, charges), 'neg02:charges')
+
+  const reservations = positionUnavailableReason(commitments.refundableReservationDeposits)
+  commitment('open_reservation_count', 'Reservas abertas (quantidade)', 'count', countExportFields(commitments.openReservationCount, reservations), 'neg01:reservations')
+  commitment('expired_pending_reservation_count', 'Reservas vencidas aguardando decisão (quantidade)', 'count', countExportFields(commitments.expiredPendingReservationCount, reservations), 'neg01:reservations')
+  commitment('reservation_agreed_remaining_forecast', 'Saldo a receber em reservas (previsão; não é recebível nem caixa)', 'money_cents', centsExportFields(commitments.reservationAgreedRemainingForecastCents, reservations, commitments.openReservationCount === 0), 'neg01:reservations')
+}
+
+/** Contagens, faixas de capital parado e fila de alertas, na data de posição. */
+function addStockRows(report: Bi04DashboardReport, add: AddBi04Row): void {
+  const stock = report.stockAndAlerts
+  const position = stock.positionDate
+  const reason = stock.unavailableReason ?? 'source_unavailable'
+  const row = (
+    metricKey: string,
+    label: string,
+    fields: Bi04ExportFields,
+    options: {
+      readonly dimension?: string
+      readonly valueKind?: Bi04ExportRow['valueKind']
+      readonly eligible?: number
+      readonly excluded?: number
+    } = {},
+  ) =>
+    add({
+      section: 'stock_and_alerts',
+      metricKey,
+      label,
+      dimensionKey: options.dimension ?? position,
+      temporalScope: position,
+      valueKind: options.valueKind ?? 'count',
+      fields,
+      sampleEligible: options.eligible,
+      sampleExcluded: options.excluded,
+      originRef: `alt01:${metricKey}:${options.dimension ?? position}`,
+    })
+
+  row('stock_physical_units', 'Peças físicas em estoque', countExportFields(stock.physicalUnitCount, reason))
+  row('stock_available_units', 'Peças disponíveis', countExportFields(stock.availableUnitCount, reason))
+  row('stock_cost_missing_units', 'Peças sem custo apurado', countExportFields(stock.costMissingCount, reason))
+  row('stock_price_missing_units', 'Peças sem preço anunciado', countExportFields(stock.priceMissingCount, reason))
+  row('stock_age_unavailable_units', 'Peças sem idade apurada', countExportFields(stock.ageUnavailableCount, reason))
+
+  const buckets = [
+    ['attention_or_older', 'Atenção ou mais', stock.stalledCapital?.attentionOrOlder],
+    ['stalled_or_critical', 'Parado ou crítico', stock.stalledCapital?.stalledOrCritical],
+    ['critical_only', 'Só crítico', stock.stalledCapital?.criticalOnly],
+    ['suspended', 'Suspensos (reserva ou manutenção)', stock.stalledCapital?.suspendedByStatus],
+  ] as const
+  for (const [dimension, label, bucket] of buckets) {
+    row('stock_bucket_units', `Capital parado, ${label}: peças`, countExportFields(bucket?.itemCount ?? null, reason), { dimension })
+    row('stock_bucket_cost_capital', `Capital parado, ${label}: custo`, monetaryAggregateToExportFields(bucket?.costCapital ?? null, reason), {
+      dimension,
+      valueKind: 'money_cents',
+      eligible: bucket?.costCapital.knownItemCount,
+      excluded: bucket?.costCapital.unknownItemCount,
+    })
+  }
+
+  const alerts = stock.alerts
+  row('alerts_actionable', 'Alertas na fila', countExportFields(alerts?.actionableCount ?? null, reason))
+  row('alerts_actionable_critical', 'Alertas críticos na fila', countExportFields(alerts?.actionableByBand.critical ?? null, reason))
+  row('alerts_suspended', 'Alertas suspensos', countExportFields(alerts?.suspendedCount ?? null, reason))
+  row('alerts_snoozed', 'Alertas adiados', countExportFields(alerts?.snoozedCount ?? null, reason))
+}
+
+/**
+ * Destaque de giro (BI-02) e, na BI-03, contagens e lotes em andamento com as duas bases da D-22.
+ * Ficam no resumo: as seções `ranking_*` continuam reservadas a posições de ranking.
+ */
+function addRankingRows(report: Bi04DashboardReport, add: AddBi04Row): void {
+  const { bi02, bi03 } = report.rankings
+
+  const turnover = bi02.turnoverHighlight
+  if (bi02.ranking && turnover && turnover.groupKey !== null && turnover.groupLabel !== null) {
+    const median = turnover.medianDays
+    let fields: Bi04ExportFields
+    if (median.status === 'unavailable') {
+      fields = unavailableExportFields(median.reason)
+    } else if (median.status === 'below_minimum_sample') {
+      fields = { ...unavailableExportFields(median.reason), valueState: 'below_minimum_sample' }
+    } else {
+      const value = median.status === 'available' ? median.value : median.knownValue
+      const raw = String(value)
+      const formatted = formatDaysPtBr(value)
+      if (median.status === 'partial') fields = partialExportFields(raw, formatted, median.reason)
+      else if (bi02.isComparable) fields = knownExportFields(raw, formatted, false)
+      else fields = partialExportFields(raw, formatted, bi02.coverage?.reason ?? 'missing_period_coverage_evidence')
+    }
+    add({
+      section: 'summary',
+      metricKey: 'bi02_turnover_highlight_median_days',
+      label: `Giro (mediana da entrada à venda): ${turnover.groupLabel}`,
+      dimensionKey: turnover.groupKey,
+      temporalScope: bi02.window ? `${bi02.window.startDate}..${bi02.window.endDate}` : report.temporalAxes.positionDate,
+      valueKind: 'days',
+      fields,
+      sampleEligible: median.sample.eligible,
+      sampleExcluded: median.sample.excluded,
+      originRef: `bi02:${bi02.groupBy}:${turnover.groupKey}`,
+    })
+  }
+
+  const scope = bi03.businessDate ?? report.temporalAxes.positionDate
+  const counted = (value: number): Bi04ExportFields => {
+    if (bi03.status === 'unavailable') return unavailableExportFields(bi03.unavailableReason)
+    if (bi03.isComparable) return countExportFields(value, null)
+    return partialExportFields(String(value), String(value), 'dataset_completeness_unproven', bi03.datasetCompleteness ?? 'not_provided')
+  }
+  const counts = [
+    ['bi03_closed_lots', 'Lotes encerrados', bi03.closedCount],
+    ['bi03_in_progress_lots', 'Lotes em andamento', bi03.inProgressCount],
+  ] as const
+  for (const [metricKey, label, value] of counts) {
+    add({
+      section: 'summary',
+      metricKey,
+      label,
+      dimensionKey: scope,
+      temporalScope: scope,
+      valueKind: 'count',
+      fields: counted(value),
+      originRef: `bi03:${scope}`,
+    })
+  }
+
+  for (const lot of bi03.inProgressHighlights) {
+    const highlight = (metricKey: string, label: string, valueKind: Bi04ExportRow['valueKind'], fields: Bi04ExportFields) =>
+      add({
+        section: 'summary',
+        metricKey,
+        label: `${lot.title}: ${label}`,
+        dimensionKey: lot.acquisitionId,
+        temporalScope: scope,
+        valueKind,
+        fields,
+        originRef: `bi03:${lot.acquisitionId}`,
+      })
+    highlight('bi03_lot_principal_paid', 'principal pago', 'money_cents', lotExportFields({ status: 'available', value: lot.principalPaidCents }, bi03))
+    highlight('bi03_lot_recovery_over_paid_percent', 'recuperação do principal pago', 'percent', lotExportFields(lot.recoveryOverPrincipalPaidPercent, bi03))
+    // O Painel só mostra o contratado quando ele está completo; um subtotal não entra.
+    const contracted = lot.contractedComparableCents
+    highlight(
+      'bi03_lot_contracted_amount',
+      'valor contratado comparável',
+      'money_cents',
+      contracted.status === 'partial'
+        ? unavailableExportFields(contracted.reason, bi03.datasetCompleteness ?? 'not_provided')
+        : lotExportFields(contracted, bi03),
+    )
+    highlight('bi03_lot_progress_over_contracted_percent', 'cobertura do contratado', 'percent', lotExportFields(lot.progressOverContractedPercent, bi03))
+  }
+}
+
+/** Componentes da posição (proposta D-23), saldos de abertura e fotografias, sem bens pessoais. */
+function addBusinessPositionRows(report: Bi04DashboardReport, add: AddBi04Row): void {
+  const position = report.businessPosition
+  const date = position.positionDate
+  const row = (metricKey: string, label: string, fields: Bi04ExportFields, temporalScope = date, dimensionKey = date) =>
+    add({
+      section: 'business_position',
+      metricKey,
+      label,
+      dimensionKey,
+      temporalScope,
+      valueKind: 'money_cents',
+      fields,
+      originRef: `bi04:${metricKey}:${dimensionKey}`,
+    })
+
+  const { cash, stockAtCost, operationalReceivables, operationalPayables, openSaleCharges, refundableReservationDeposits } =
+    position.components
+  const components = [
+    ['position_cash', 'Caixa', cash],
+    ['position_stock_at_cost', 'Estoque a custo', stockAtCost],
+    ['position_operational_receivables', 'Recebíveis de vendas', operationalReceivables],
+    ['position_operational_payables', 'Contas a pagar', operationalPayables],
+    ['position_open_sale_charges', 'Encargos de venda em aberto', openSaleCharges],
+    ['position_refundable_deposits', 'Sinais devolvíveis', refundableReservationDeposits],
+  ] as const
+  for (const [metricKey, label, metric] of components) {
+    row(metricKey, `${label} (componente da posição, proposta D-23)`, positionMetricToExportFields(metric))
+  }
+
+  // Os subtotais só somam o que é conhecido: com componente incompleto, saem como parciais.
+  const subtotal = (cents: AggregateMoneyCents | null, parts: readonly Bi04PositionMetric<AggregateMoneyCents>[]): Bi04ExportFields => {
+    if (cents === null) return unavailableExportFields('incomplete_position_components')
+    return parts.every((part) => part.status === 'available')
+      ? knownExportFields(cents.toString(), formatBrlCents(cents), false)
+      : partialExportFields(cents.toString(), formatBrlCents(cents), 'incomplete_position_components')
+  }
+  row('position_known_assets_subtotal', 'Ativos conhecidos (proposta D-23)', subtotal(position.knownGrossAssetsSubtotalCents, [cash, stockAtCost, operationalReceivables]))
+  row('position_known_liabilities_subtotal', 'Obrigações conhecidas (proposta D-23)', subtotal(position.knownLiabilitiesSubtotalCents, [operationalPayables, openSaleCharges, refundableReservationDeposits]))
+
+  const openings = [
+    ['opening_receivable_snapshot', 'Saldo de abertura a receber (fora da soma)', position.separateOpeningSnapshots.receivables],
+    ['opening_payable_snapshot', 'Saldo de abertura a pagar (fora da soma)', position.separateOpeningSnapshots.payables],
+  ] as const
+  for (const [metricKey, label, opening] of openings) {
+    if (!opening) continue
+    const fields = centsExportFields(opening.amountCents, null, opening.amountState === 'confirmed_zero')
+    row(metricKey, label, fields, opening.referenceDate, opening.referenceDate)
+  }
+
+  const history = position.historicalSnapshots
+  if (history.status === 'available') {
+    for (const snapshot of history.snapshots) {
+      row(
+        'historical_snapshot_business_subtotal',
+        `Fotografia patrimonial, ${snapshot.basis} (separada da posição atual)`,
+        centsExportFields(snapshot.businessSubtotalCents, null),
+        snapshot.snapshotDate,
+        snapshot.snapshotId,
+      )
+    }
+  } else if (history.status === 'unavailable') {
+    row('historical_snapshot_business_subtotal', 'Fotografias patrimoniais históricas', unavailableExportFields(history.unavailableReason))
+  }
+}
+
+/** O restante do consolidado, apenas quando ele é a fonte exibida. */
+function addReconciledRows(report: Bi04DashboardReport, add: AddBi04Row): void {
+  if (report.source !== 'reconciled') return
+  const { startMonth, endMonth } = report.temporalAxes.competencePeriod
+  const period = `${startMonth}..${endMonth}`
+  const reconciled = report.reconciled
+  const status = reconciled.intersectionStatus
+  const row = (
+    metricKey: string,
+    label: string,
+    valueKind: Bi04ExportRow['valueKind'],
+    fields: Bi04ExportFields,
+    dimensionKey = period,
+  ) =>
+    add({
+      section: 'reconciled_status',
+      metricKey,
+      label,
+      dimensionKey,
+      temporalScope: period,
+      valueKind,
+      fields,
+      source: 'reconciled',
+      originRef: `mig03:reconciled:${dimensionKey}`,
+    })
+
+  const totals = reconciled.periodTotals
+  if (totals) {
+    row('reconciled_period_net_revenue', 'Receita conciliada do período', 'money_cents', metricValueToExportFields(totals.netRevenue, status, false))
+    row('reconciled_period_recognized_cost', 'Custo conciliado do período', 'money_cents', metricValueToExportFields(totals.recognizedCost, status, false))
+  } else {
+    const unavailable = [
+      ['reconciled_period_realized_profit', 'Lucro consolidado do período'],
+      ['reconciled_period_net_revenue', 'Receita conciliada do período'],
+      ['reconciled_period_recognized_cost', 'Custo conciliado do período'],
+    ] as const
+    for (const [metricKey, label] of unavailable) {
+      row(metricKey, label, 'money_cents', unavailableExportFields('reconciled_pending_mig03', status))
+    }
+  }
+  row('reconciled_calculable_months', 'Meses no total consolidado', 'count', countExportFields(reconciled.calculableMonthCount, null))
+  row('reconciled_excluded_months', 'Meses fora do total consolidado', 'count', countExportFields(reconciled.excludedMonthCount, null))
+  row('reconciled_intersection_status', 'Situação da interseção comprovada', 'text', textExportFields(status, BI04_EXPORT_INTERSECTION_LABELS[status], status))
+  for (const gap of reconciled.blockingGaps) {
+    row('reconciled_blocking_gap', 'Lacuna do consolidado', 'text', textExportFields(gap.code, gap.message, status), gap.code)
   }
 }
 
