@@ -622,6 +622,298 @@ async function verifyOpeningCashEvidence(cdp, pgClient, companyId, referenceDate
 const MONTH_ABBREVIATIONS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
 const INTEGRITY_SECTION = 'section[aria-labelledby="hm-dash-monthly-history-title"]'
 const EVIDENCE_RPC_PATTERN = /\/rest\/v1\/rpc\/query_opening_monthly_history_evidence(?:\?|$)/
+const POSITION_RPC_PATTERN = /\/rest\/v1\/rpc\/query_bi04_position_components(?:\?|$)/
+const CASH_PROOF_RPC_PATTERN = /\/rest\/v1\/rpc\/query_opening_cash_position(?:\?|$)/
+const POSITION_CONTRACT = 'bi04-position-components.v1'
+const POSITION_COMPONENTS = [
+  'Caixa',
+  'Estoque a custo',
+  'Recebíveis de vendas',
+  'Contas a pagar',
+  'Encargos de venda em aberto',
+  'Sinais devolvíveis',
+]
+const PHYSICAL_STATUSES = "('pending_inspection','available','reserved','in_maintenance','returned_for_inspection')"
+
+/** Centavos exatos (texto) → "R$ 1.234,56" como o Painel formata (espaço inseparável após o R$). */
+function brl(cents) {
+  const value = BigInt(cents)
+  const negative = value < 0n
+  const abs = negative ? -value : value
+  const whole = (abs / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+  return `${negative ? '-' : ''}R$\u00a0${whole},${(abs % 100n).toString().padStart(2, '0')}`
+}
+
+async function callPositionRpc(supabaseUrl, apiKey, token, companyId, positionDate) {
+  const res = await fetch(`${supabaseUrl}/rest/v1/rpc/query_bi04_position_components`, {
+    method: 'POST',
+    headers: { apikey: apiKey, authorization: `Bearer ${token ?? apiKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ p_company_id: companyId, p_position_date: positionDate }),
+  })
+  return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) }
+}
+
+/**
+ * O que o Painel precisa mostrar na posição do dia, calculado direto das tabelas (sem RPC e sem leitor do app),
+ * para que a prova do navegador não dependa da fonte que está sendo provada.
+ */
+async function expectedPosition(pgClient, companyId, positionDate) {
+  const { rows } = await pgClient.query(
+    `select
+       (select b.amount_cents::text from public.opening_balances b where b.company_id = $1 and b.nature = 'cash') as opening_cash,
+       (select coalesce(sum(case when e.entry_direction = 'inflow' then e.amount_cents else -e.amount_cents end), 0)::text
+          from public.cash_entries e
+          join public.company_openings o on o.company_id = e.company_id
+         where e.company_id = $1 and e.effective_date > o.reference_date and e.effective_date <= $2::date) as post_net,
+       (select count(*)::int from public.inventory_items i where i.company_id = $1 and i.operational_status in ${PHYSICAL_STATUSES}) as stock_items,
+       (select count(i.allocated_cost_cents)::int from public.inventory_items i where i.company_id = $1 and i.operational_status in ${PHYSICAL_STATUSES}) as stock_known,
+       (select count(*)::int from public.inventory_items i where i.company_id = $1 and i.operational_status in ${PHYSICAL_STATUSES} and i.allocated_cost_cents = 0) as stock_zero,
+       (select coalesce(sum(i.allocated_cost_cents), 0)::text from public.inventory_items i where i.company_id = $1 and i.operational_status in ${PHYSICAL_STATUSES}) as stock_subtotal,
+       (select coalesce(sum(s.charged_amount_cents::numeric - s.cancelled_receivable_cents::numeric - (s.carried_reservation_deposit_cents::numeric + s.direct_receipts_gross_cents::numeric)), 0)::text
+          from public.sales s where s.company_id = $1) as receivables,
+       (select coalesce(sum(s.total_charges_cents::numeric - (s.charges_withheld_total_cents::numeric + s.charges_paid_separately_total_cents::numeric)), 0)::text
+          from public.sales s where s.company_id = $1) as charges,
+       (select coalesce(sum(o.original_amount_cents::numeric - o.paid_amount_cents::numeric) filter (where o.status in ('open', 'partially_paid')), 0)::text
+          from public.financial_obligations o where o.company_id = $1) as payables,
+       (select coalesce(sum(r.total_received_cents - r.total_refunded_cents) filter (where r.status = 'open'), 0)::text
+          from public.reservations r where r.company_id = $1) as deposits,
+       (select o.id::text from public.company_openings o where o.company_id = $1) as opening_id`,
+    [companyId, positionDate],
+  )
+  const row = rows[0]
+  const cash = (BigInt(row.opening_cash) + BigInt(row.post_net)).toString()
+  const stock = {
+    itemCount: row.stock_items,
+    knownCount: row.stock_known,
+    declaredZeroCount: row.stock_zero,
+    subtotal: row.stock_subtotal,
+  }
+  const stockFigure =
+    stock.itemCount === 0
+      ? { state: 'confirmed_zero', text: brl('0') }
+      : stock.knownCount === stock.itemCount
+        ? {
+            state: stock.subtotal === '0' && stock.declaredZeroCount === stock.itemCount ? 'confirmed_zero' : 'value',
+            text: brl(stock.subtotal),
+          }
+        : stock.knownCount === 0
+          ? { state: 'unavailable', text: 'Indisponível' }
+          : { state: 'partial', text: brl(stock.subtotal) }
+  const amount = (cents) => ({ state: cents === '0' ? ['value', 'confirmed_zero'] : 'value', text: brl(cents) })
+  return {
+    openingId: row.opening_id,
+    cashCents: cash,
+    stock,
+    raw: { receivables: row.receivables, charges: row.charges, payables: row.payables, deposits: row.deposits },
+    figures: {
+      Caixa: { state: 'value', text: brl(cash) },
+      'Estoque a custo': stockFigure,
+      'Recebíveis de vendas': amount(row.receivables),
+      'Contas a pagar': amount(row.payables),
+      'Encargos de venda em aberto': amount(row.charges),
+      'Sinais devolvíveis': amount(row.deposits),
+    },
+  }
+}
+
+/** Compromissos sintéticos só da Empresa B (a A fica zerada) e o custo do item sem custo passa a ser zero declarado. */
+async function seedCompanyBPosition(pgClient, companyId, ownerId) {
+  const execution = async () => {
+    const created = await pgClient.query(
+      `insert into internal.command_executions (company_id, command_type, idempotency_key, actor_user_id, request_hash, request_payload, response_payload)
+       values ($1, 'confirm_sale', $2, $3, $4, '{}', '{}') returning id`,
+      [companyId, randomUUID(), ownerId, 'c'.repeat(64)],
+    )
+    return created.rows[0].id
+  }
+  await pgClient.query("set session_replication_role = replica")
+  try {
+    await pgClient.query(
+      `insert into public.financial_obligations (company_id, obligation_origin, description, competence_date,
+         original_amount_cents, paid_amount_cents, status, command_execution_id)
+       values ($1, 'general_expense', 'Obrigação sintética E2E B', current_date, 100000, 0, 'open', $2)`,
+      [companyId, await execution()],
+    )
+    await pgClient.query(
+      `insert into public.sales (company_id, origin_kind, delivery_date, competence_year, competence_month,
+         gross_amount_cents, charged_amount_cents, total_charges_cents, fee_amount_cents, net_revenue_amount_cents, cost_completeness,
+         known_cost_item_count, unknown_cost_item_count, recorded_by_source, command_execution_id,
+         cancelled_receivable_cents, direct_receipts_gross_cents, direct_receipts_net_cash_cents, charges_withheld_total_cents)
+       values ($1, 'direct', current_date, extract(year from current_date), extract(month from current_date),
+         50000, 50000, 3000, 3000, 47000, 'unknown', 0, 1, 'system', $2, 0, 20000, 19000, 1000)`,
+      [companyId, await execution()],
+    )
+    await pgClient.query(
+      `insert into public.reservations (company_id, agreed_amount_cents, expires_on, command_execution_id, status,
+         total_received_cents, total_refunded_cents)
+       values ($1, 1000000, current_date + 30, $2, 'open', 30000, 5000)`,
+      [companyId, await execution()],
+    )
+    const zeroed = await pgClient.query(
+      `update public.inventory_items set allocated_cost_cents = 0
+        where company_id = $1 and title ilike 'Memoria DDR5%' and allocated_cost_cents is null`,
+      [companyId],
+    )
+    if (zeroed.rowCount !== 1) throw new Error(`Esperava 1 item sem custo na Empresa B, encontrou ${zeroed.rowCount}`)
+  } finally {
+    await pgClient.query("set session_replication_role = origin")
+  }
+}
+
+/** Corpo da RPC lido direto na API contra os números calculados no banco. */
+function verifyPositionRpcBody(rest, companyId, expected, coverage, label) {
+  const body = rest.body
+  const stock = body?.physicalStock
+  const fail = (what) => {
+    throw new Error(`RPC de posição (${label}): ${what}: ${JSON.stringify(rest).slice(0, 700)}`)
+  }
+  if (!rest.ok || body?.contractVersion !== POSITION_CONTRACT || body.companyId !== companyId || body.singleSnapshot !== true) fail('contrato ou escopo')
+  if (body.opening?.openingId !== expected.openingId || body.cash?.proof?.opening?.openingCashBalanceCents !== expected.cashCents) fail('abertura ou caixa')
+  if (
+    stock?.scope !== 'all_physical' ||
+    stock.itemCount !== expected.stock.itemCount ||
+    stock.knownCostItemCount !== expected.stock.knownCount ||
+    stock.unknownCostItemCount !== expected.stock.itemCount - expected.stock.knownCount ||
+    stock.declaredZeroCostItemCount !== expected.stock.declaredZeroCount ||
+    stock.knownCostSubtotalCents !== expected.stock.subtotal ||
+    stock.coverageStatus !== coverage
+  ) fail('estoque físico')
+  if (
+    body.payables?.remainingCents !== expected.raw.payables ||
+    body.operationalReceivables?.remainingCents !== expected.raw.receivables ||
+    body.saleCharges?.remainingCents !== expected.raw.charges ||
+    body.refundableReservationDeposits?.netReceivedCents !== expected.raw.deposits
+  ) fail('componentes operacionais')
+  if (
+    body.openingBalances?.receivable?.amountCents !== '80000' ||
+    body.openingBalances.payable?.amountState !== 'confirmed_zero' ||
+    body.openingBalances.notLinkedToSettlements !== true ||
+    body.d23?.approvalPending !== true ||
+    body.d23.netTotal !== null
+  ) fail('saldos de abertura ou D-23')
+}
+
+/** Lê o cartão "Posição empresarial" como a pessoa vê. */
+async function readPositionCard(cdp) {
+  return cdp.eval(`(() => {
+    const card = document.getElementById('hm-dash-position');
+    if (!card) return null;
+    const clean = (value) => (value || '').replace(/[\\s]+/g, ' ').trim();
+    const figure = (root) => {
+      const node = root?.querySelector('[data-state]');
+      return node ? { state: node.getAttribute('data-state'), text: node.textContent.replace(/\\s+/g, ' ').trim() } : null;
+    };
+    const facts = {};
+    for (const dt of card.querySelectorAll('dt')) facts[clean(dt.textContent)] = figure(dt.parentElement?.querySelector('dd'));
+    const netLabel = Array.from(card.querySelectorAll('p')).find((p) => clean(p.textContent) === 'Posição líquida');
+    return {
+      facts,
+      net: figure(netLabel?.parentElement),
+      text: clean(card.textContent),
+      d23Badge: clean(card.textContent).includes('Proposta D-23, aguarda aprovação'),
+    };
+  })()`)
+}
+
+function positionMismatch(card, expected) {
+  if (!card) return 'cartão "Posição empresarial" ausente'
+  for (const label of POSITION_COMPONENTS) {
+    const seen = card.facts[label]
+    const want = expected.figures[label]
+    const states = Array.isArray(want.state) ? want.state : [want.state]
+    if (!seen || !states.includes(seen.state) || !seen.text.includes(want.text)) {
+      return `${label}: esperava ${JSON.stringify(want)}, viu ${JSON.stringify(seen)}`
+    }
+  }
+  return null
+}
+
+/** Espera o cartão refletir os valores do banco e confere D-23 pendente e saldos de abertura fora da soma. */
+async function verifyPositionCard(cdp, expected, label) {
+  const deadline = Date.now() + 25_000
+  let card = null
+  let problem = 'sem leitura'
+  while (Date.now() < deadline) {
+    card = await readPositionCard(cdp)
+    problem = positionMismatch(card, expected)
+    if (!problem) break
+    await sleep(400)
+  }
+  if (problem) throw new Error(`Posição empresarial (${label}): ${problem}. Cartão: ${JSON.stringify(card)}`)
+  if (!card.d23Badge || !card.net || ['value', 'confirmed_zero'].includes(card.net.state)) {
+    throw new Error(`Posição empresarial (${label}): D-23 deve seguir pendente e sem líquido final: ${JSON.stringify(card)}`)
+  }
+  // Saldos iniciais a receber/pagar ficam fora da soma: o a receber da abertura (R$ 800,00) aparece à parte
+  // e nunca dentro de "Recebíveis de vendas".
+  if (!card.text.includes('Saldos de abertura, fora da soma') || !card.text.includes(brl('80000'))) {
+    throw new Error(`Posição empresarial (${label}): saldos de abertura fora da soma não aparecem: ${card.text}`)
+  }
+  if (card.facts['Recebíveis de vendas'].text.includes(brl('80000')) && expected.raw.receivables !== '80000') {
+    throw new Error(`Posição empresarial (${label}): o saldo inicial a receber entrou na soma de recebíveis`)
+  }
+  return card
+}
+
+/** Chamadas da RPC de posição observadas pelo navegador, já com a resposta (status e corpo) lida. */
+function positionCallsSince(cdp, from) {
+  return cdp.positionCalls.slice(from)
+}
+
+async function waitForPositionCalls(cdp, total, label, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (cdp.positionCalls.length >= total && cdp.positionCalls.every((call) => call.response !== undefined || call.aborted)) return
+    await sleep(250)
+  }
+  throw new Error(`${label}: esperava ao menos ${total} chamada(s) de query_bi04_position_components, houve ${cdp.positionCalls.length}`)
+}
+
+/** Cada pedido leva só empresa e data do dia da empresa logada, e a resposta devolve o mesmo escopo e o caixa aninhado. */
+function assertPositionScope(allCalls, { companyId, positionDate, supabaseUrl, label }) {
+  const calls = allCalls.filter((call) => !call.aborted)
+  if (calls.length === 0) throw new Error(`${label}: nenhuma chamada concluída de query_bi04_position_components`)
+  for (const call of calls) {
+    const keys = Object.keys(call.request).sort()
+    if (
+      call.method !== 'POST' ||
+      call.url !== `${supabaseUrl}/rest/v1/rpc/query_bi04_position_components` ||
+      keys.length !== 2 ||
+      keys[0] !== 'p_company_id' ||
+      keys[1] !== 'p_position_date' ||
+      call.request.p_company_id !== companyId ||
+      call.request.p_position_date !== positionDate
+    ) {
+      throw new Error(`${label}: pedido de posição fora do escopo: ${JSON.stringify({ method: call.method, url: call.url, request: call.request })}`)
+    }
+    const body = call.response
+    if (
+      call.status !== 200 ||
+      body?.contractVersion !== POSITION_CONTRACT ||
+      body.singleSnapshot !== true ||
+      body.companyId !== companyId ||
+      body.positionDate !== positionDate ||
+      body.cash?.proof?.companyId !== companyId ||
+      body.d23?.approvalPending !== true ||
+      body.d23.netTotal !== null
+    ) {
+      throw new Error(`${label}: resposta de posição fora do escopo ou do contrato: status=${call.status} ${JSON.stringify(body)?.slice(0, 600)}`)
+    }
+  }
+}
+
+function assertNoNewPositionCalls(cdp, from, label) {
+  const extra = positionCallsSince(cdp, from)
+  if (extra.length !== 0) {
+    throw new Error(`${label}: não podia chamar query_bi04_position_components, mas houve ${extra.length}: ${JSON.stringify(extra.map((c) => c.request))}`)
+  }
+}
+
+/** Em v4, o caixa da posição vem aninhado na fotografia: o app não repete a prova de caixa. */
+function assertNoCashProofRequests(cdp, label) {
+  if (cdp.cashProofCalls.length !== 0) {
+    throw new Error(`${label}: o caixa já vem na fotografia, mas houve ${cdp.cashProofCalls.length} chamada(s) de query_opening_cash_position`)
+  }
+}
 
 /** `2026-11` → `nov/2026`, como o Painel rotula a competência. */
 function competenceLabel(key) {
@@ -860,6 +1152,50 @@ async function main() {
     cdp.rpcRequests = []
     cdp.evidenceRequests = []
     cdp.reviewProofs = []
+    // Fotografia da posição (query_bi04_position_components) e prova de caixa avulsa (query_opening_cash_position):
+    // pedido, status e resposta de cada chamada que o navegador faz.
+    cdp.positionCalls = []
+    cdp.cashProofCalls = []
+    const positionCallsById = new Map()
+    cdp.on('Network.requestWillBeSent', async (params) => {
+      try {
+        const url = params.request?.url ?? ''
+        const isPosition = POSITION_RPC_PATTERN.test(url)
+        const isCashProof = CASH_PROOF_RPC_PATTERN.test(url)
+        if ((!isPosition && !isCashProof) || params.request.method !== 'POST') return
+        let body = params.request.postData
+        if (!body && params.request.hasPostData) body = (await cdp.send('Network.getRequestPostData', { requestId: params.requestId })).postData
+        const request = JSON.parse(body ?? '{}')
+        if (isCashProof) {
+          cdp.cashProofCalls.push(request)
+          return
+        }
+        const call = { requestId: params.requestId, method: params.request.method, url, request, status: null, response: undefined, aborted: false }
+        cdp.positionCalls.push(call)
+        positionCallsById.set(params.requestId, call)
+      } catch (error) {
+        cdp.errors.push(`Falha ao registrar a consulta da posição: ${error instanceof Error ? error.message : error}`)
+      }
+    })
+    cdp.on('Network.responseReceived', (params) => {
+      const call = positionCallsById.get(params.requestId)
+      if (call) call.status = params.response?.status ?? null
+    })
+    cdp.on('Network.loadingFailed', (params) => {
+      const call = positionCallsById.get(params.requestId)
+      if (call && call.response === undefined) call.aborted = true
+    })
+    cdp.on('Network.loadingFinished', async (params) => {
+      const call = positionCallsById.get(params.requestId)
+      if (!call) return
+      try {
+        const { body, base64Encoded } = await cdp.send('Network.getResponseBody', { requestId: params.requestId })
+        call.response = JSON.parse(base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body)
+      } catch (error) {
+        call.response = null
+        cdp.errors.push(`Falha ao ler a resposta da posição: ${error instanceof Error ? error.message : error}`)
+      }
+    })
     cdp.on('Network.requestWillBeSent', async (params) => {
       try {
         if (!EVIDENCE_RPC_PATTERN.test(params.request?.url ?? '') || params.request.method !== 'POST') return
@@ -1086,13 +1422,38 @@ async function main() {
     // Painel real, Empresa A: operacional e legado não consultam a prova; o conciliado confere a base gravada.
     await settle()
     assertEvidenceRequests(cdp, 0, 'Painel operacional (padrão) da Empresa A')
+    // Posição do dia (BI-04), Empresa A: uma fotografia única, escopo do pedido e valores do cartão.
+    const expectedA = await expectedPosition(pgClient, companyAId, todayIso)
+    if (expectedA.stock.itemCount !== 2 || expectedA.stock.knownCount !== 1 || expectedA.stock.declaredZeroCount !== 0) {
+      throw new Error(`Estoque físico sintético da Empresa A inesperado: ${JSON.stringify(expectedA.stock)}`)
+    }
+    await waitForPositionCalls(cdp, 1, 'Painel operacional da Empresa A')
+    const positionCardA = await verifyPositionCard(cdp, expectedA, 'Empresa A, operacional')
+    if (positionCardA.facts['Estoque a custo'].state !== 'partial' || !positionCardA.facts['Estoque a custo'].text.includes('parcial')) {
+      throw new Error(`Custo ausente na Empresa A deve aparecer parcial, não zero: ${JSON.stringify(positionCardA.facts['Estoque a custo'])}`)
+    }
+    assertPositionScope(cdp.positionCalls, { companyId: companyAId, positionDate: todayIso, supabaseUrl, label: 'Painel operacional da Empresa A' })
+    assertNoCashProofRequests(cdp, 'Painel operacional da Empresa A (v4)')
+    const positionCallsAfterOperationalA = cdp.positionCalls.length
     await selectDashboardSource(cdp, 'Histórico legado')
     await waitForText(cdp, 'Histórico legado não gera movimentações de caixa')
     await settle()
     assertEvidenceRequests(cdp, 0, 'Painel legado da Empresa A')
+    assertNoNewPositionCalls(cdp, positionCallsAfterOperationalA, 'Painel legado da Empresa A')
+    assertNoCashProofRequests(cdp, 'Painel legado da Empresa A')
     await selectDashboardSource(cdp, 'Consolidado conciliado')
     await waitForIntegritySection(cdp)
     assertEvidenceRequests(cdp, 1, 'Painel conciliado da Empresa A', [companyAId])
+    // O conciliado também lê a posição do dia: nova fotografia, mesmo escopo e os mesmos valores.
+    await waitForPositionCalls(cdp, positionCallsAfterOperationalA + 1, 'Painel conciliado da Empresa A')
+    assertPositionScope(positionCallsSince(cdp, positionCallsAfterOperationalA), {
+      companyId: companyAId,
+      positionDate: todayIso,
+      supabaseUrl,
+      label: 'Painel conciliado da Empresa A',
+    })
+    await verifyPositionCard(cdp, expectedA, 'Empresa A, conciliado')
+    assertNoCashProofRequests(cdp, 'Painel conciliado da Empresa A (v4)')
     const dashUnchangedA = await readIntegrity(cdp)
     await verifyMonthlySalesPanel(cdp, 'ready', monthly.windowFromMonth)
     const monthsWord = monthly.monthCount === 1 ? 'mês' : 'meses'
@@ -1104,10 +1465,25 @@ async function main() {
     ) {
       throw new Error(`Diagnóstico inesperado antes da inclusão retroativa: ${JSON.stringify(dashUnchangedA)}`)
     }
+    const positionCallsAfterReconciledA = cdp.positionCalls.length
     await selectDashboardSource(cdp, 'Operações do aplicativo')
+    await waitForPositionCalls(cdp, positionCallsAfterReconciledA + 1, 'Painel operacional da Empresa A (de volta)')
+    await settle()
+    // Consulta filtrada por registro (categoria) não usa a fotografia da posição.
+    const recorteForm = 'form[aria-label="Recorte e filtros do Painel"]'
+    const positionCallsBeforeFilter = cdp.positionCalls.length
+    await setInputByLabel(cdp, 'Categoria', 'GPU')
+    await clickButton(cdp, 'Aplicar recorte', recorteForm, true)
+    await settle(2500)
+    assertNoNewPositionCalls(cdp, positionCallsBeforeFilter, 'Painel operacional filtrado por categoria (Empresa A)')
+    await setInputByLabel(cdp, 'Categoria', '')
+    await clickButton(cdp, 'Aplicar recorte', recorteForm, true)
+    await waitForPositionCalls(cdp, positionCallsBeforeFilter + 1, 'Painel sem filtro de categoria (Empresa A)')
+    await verifyPositionCard(cdp, expectedA, 'Empresa A, filtro removido')
     await clickButton(cdp, 'Sair', sidebar, true)
     await waitForText(cdp, 'Entrar no Hardware Manager')
 
+    const positionCallsBeforeB = cdp.positionCalls.length
     await login(cdp, emailB, password, nameB)
     const reviewsBeforeB = cdp.reviewProofs.length
     await fillOpeningFormAndReview(cdp, fixture.csvPath, referenceDateIso, 'Conferência E2E Confirm B', '1.250,00')
@@ -1137,15 +1513,48 @@ async function main() {
       throw new Error(`Contagens inesperadas no Postgres para Empresa B: ${JSON.stringify(countsB)}`)
     }
     await verifyOpeningCashEvidence(cdp, pgClient, companyBId, referenceDateIso, '125000')
+    // Posição (BI-04): só a Empresa B recebe compromissos (a pagar, venda a receber com encargo e sinal) e o item sem
+    // custo passa a ter custo zero declarado. A Empresa A segue zerada e com custo ausente (parcial).
+    await seedCompanyBPosition(pgClient, companyBId, provB.userId)
+    const expectedB = await expectedPosition(pgClient, companyBId, todayIso)
+    if (
+      expectedB.raw.payables !== '100000' || expectedB.raw.receivables !== '30000' || expectedB.raw.charges !== '2000' ||
+      expectedB.raw.deposits !== '25000' || expectedB.stock.knownCount !== 2 || expectedB.stock.declaredZeroCount !== 1
+    ) {
+      throw new Error(`Posição sintética da Empresa B inesperada: ${JSON.stringify(expectedB)}`)
+    }
     await verifyDashboardCash(cdp, sidebar, '1.250,00')
     assertOptInRequests(cdp, 'review_migration_opening', 'Empresas A e B')
     assertOptInRequests(cdp, 'confirm_migration_opening', 'Empresas A e B')
     // Painel real, Empresa B (sem prova): operacional não consulta; o conciliado diz que não há prova mensal.
     await settle()
     assertEvidenceRequests(cdp, 1, 'Painel operacional da Empresa B (só a consulta da Empresa A existe)', [companyAId])
+    await waitForPositionCalls(cdp, positionCallsBeforeB + 1, 'Painel operacional da Empresa B')
+    const positionCardB = await verifyPositionCard(cdp, expectedB, 'Empresa B, operacional')
+    // Custo zero declarado (B) é diferente de custo ausente (A): completo e com valor, sem selo de parcial.
+    if (positionCardB.facts['Estoque a custo'].state !== 'value' || positionCardB.facts['Estoque a custo'].text.includes('parcial')) {
+      throw new Error(`Custo zero declarado na Empresa B deve fechar completo: ${JSON.stringify(positionCardB.facts['Estoque a custo'])}`)
+    }
+    assertPositionScope(positionCallsSince(cdp, positionCallsBeforeB), {
+      companyId: companyBId,
+      positionDate: todayIso,
+      supabaseUrl,
+      label: 'Painel operacional da Empresa B',
+    })
+    assertNoCashProofRequests(cdp, 'Painel operacional da Empresa B (v4)')
+    const positionCallsAfterOperationalB = cdp.positionCalls.length
     await selectDashboardSource(cdp, 'Consolidado conciliado')
     await waitForIntegritySection(cdp)
     assertEvidenceRequests(cdp, 2, 'Painel conciliado da Empresa B', [companyAId, companyBId])
+    await waitForPositionCalls(cdp, positionCallsAfterOperationalB + 1, 'Painel conciliado da Empresa B')
+    assertPositionScope(positionCallsSince(cdp, positionCallsBeforeB), {
+      companyId: companyBId,
+      positionDate: todayIso,
+      supabaseUrl,
+      label: 'Painel conciliado da Empresa B',
+    })
+    await verifyPositionCard(cdp, expectedB, 'Empresa B, conciliado')
+    assertNoCashProofRequests(cdp, 'Painel conciliado da Empresa B (v4)')
     const dashNoProofB = await readIntegrity(cdp)
     await verifyMonthlySalesPanel(cdp, 'proof_unverified')
     if (
@@ -1159,6 +1568,26 @@ async function main() {
     const emptyB = await callEvidenceRpc(supabaseUrl, publishableKey, tokenB, companyBId)
     if (!emptyB.ok || emptyB.body?.status !== 'opening_without_monthly_proof' || emptyB.body?.companyId !== companyBId) {
       throw new Error(`Empresa B deveria estar sem prova mensal: ${JSON.stringify(emptyB)}`)
+    }
+    // RPC da posição direto na API: números do banco, isolamento A/B, anônimo e datas que não são o dia da empresa.
+    const restA = await callPositionRpc(supabaseUrl, publishableKey, tokenA, companyAId, todayIso)
+    const restB = await callPositionRpc(supabaseUrl, publishableKey, tokenB, companyBId, todayIso)
+    verifyPositionRpcBody(restA, companyAId, expectedA, 'partial', 'Empresa A')
+    verifyPositionRpcBody(restB, companyBId, expectedB, 'complete', 'Empresa B')
+    for (const [label, rest] of [
+      ['dono de B lendo A', await callPositionRpc(supabaseUrl, publishableKey, tokenB, companyAId, todayIso)],
+      ['dono de A lendo B', await callPositionRpc(supabaseUrl, publishableKey, tokenA, companyBId, todayIso)],
+      ['anônimo lendo A', await callPositionRpc(supabaseUrl, publishableKey, null, companyAId, todayIso)],
+    ]) {
+      if (rest.ok || Object.hasOwn(rest.body ?? {}, 'companyId')) {
+        throw new Error(`Posição não pode ser lida por terceiros (${label}): ${JSON.stringify(rest)}`)
+      }
+    }
+    for (const [label, date] of [['ontem', isoDaysAgo(todayIso, 1)], ['amanhã', isoDaysAgo(todayIso, -1)]]) {
+      const rest = await callPositionRpc(supabaseUrl, publishableKey, tokenA, companyAId, date)
+      if (rest.ok || rest.body?.code !== '22023' || Object.hasOwn(rest.body ?? {}, 'companyId')) {
+        throw new Error(`Posição de ${label} deveria ser recusada sem valores: ${JSON.stringify(rest)}`)
+      }
     }
 
     await clickButton(cdp, 'Sair', sidebar, true)
@@ -1235,8 +1664,22 @@ async function main() {
 
     // === 4. Painel real após a inclusão retroativa: a Empresa A passa a mostrar a base alterada ===
     const evidenceBefore = cdp.evidenceRequests.length
+    const positionCallsBeforePhase4 = cdp.positionCalls.length
     await login(cdp, emailA, password, nameA)
     await openDashboard(cdp, sidebar)
+    // Compromissos da Empresa B e histórico legado retroativo da A não mexem na posição de A.
+    const expectedAAfter = await expectedPosition(pgClient, companyAId, todayIso)
+    if (JSON.stringify(expectedAAfter.figures) !== JSON.stringify(expectedA.figures)) {
+      throw new Error(`A posição esperada da Empresa A mudou: antes=${JSON.stringify(expectedA.figures)} depois=${JSON.stringify(expectedAAfter.figures)}`)
+    }
+    await waitForPositionCalls(cdp, positionCallsBeforePhase4 + 1, 'Painel da Empresa A depois da inclusão retroativa')
+    await verifyPositionCard(cdp, expectedAAfter, 'Empresa A, depois da inclusão retroativa')
+    assertPositionScope(positionCallsSince(cdp, positionCallsBeforePhase4), {
+      companyId: companyAId,
+      positionDate: todayIso,
+      supabaseUrl,
+      label: 'Painel da Empresa A depois da inclusão retroativa',
+    })
     await selectDashboardSource(cdp, 'Histórico legado')
     await waitForText(cdp, 'Histórico legado não gera movimentações de caixa')
     await settle()
@@ -1279,6 +1722,17 @@ async function main() {
 
     const shaAfter = await sha256File(fixture.csvPath)
     if (shaAfter !== fixture.sha256) throw new Error('Arquivo CSV sintético foi alterado!')
+    // Toda chamada da fotografia levou só a empresa logada e a data do dia; nunca a prova de caixa avulsa em v4.
+    await waitForPositionCalls(cdp, cdp.positionCalls.length, 'fechamento')
+    const completedPositionCalls = cdp.positionCalls.filter((call) => !call.aborted)
+    if (
+      !completedPositionCalls.every((call) => [companyAId, companyBId].includes(call.request.p_company_id) && call.request.p_position_date === todayIso) ||
+      !completedPositionCalls.some((call) => call.request.p_company_id === companyAId) ||
+      !completedPositionCalls.some((call) => call.request.p_company_id === companyBId)
+    ) {
+      throw new Error(`Chamadas da posição com escopo inesperado: ${JSON.stringify(cdp.positionCalls.map((call) => call.request))}`)
+    }
+    assertNoCashProofRequests(cdp, 'Sessão inteira (v4)')
     if (cdp.errors.length > 0) throw new Error(`Erros de console/runtime: ${cdp.errors.join(' | ')}`)
 
     console.log(
@@ -1313,6 +1767,19 @@ async function main() {
             evidenceRequests: cdp.evidenceRequests.length,
           },
           monthlySales: { exactCentsInApiAndDashboard: true, blockedAfterRetroactiveEntry: true, crossCompanyRejected: true },
+          positionSnapshot: {
+            requestScopeIsCompanyAndBusinessDateOnly: true,
+            operationalAndReconciledUseSnapshot: true,
+            legacyAndFilteredDoNotCallRpc: true,
+            noStandaloneCashProofRequestInV4: true,
+            sixComponentsMatchDatabase: true,
+            missingCostPartialVersusDeclaredZeroComplete: true,
+            openingBalancesOutsideSum: true,
+            d23StillPending: true,
+            companyIsolationAandB: true,
+            historicalAndFutureDatesRejected: true,
+            positionRequests: cdp.positionCalls.length,
+          },
           countsA,
           countsB,
           desktop1280Receipt,
