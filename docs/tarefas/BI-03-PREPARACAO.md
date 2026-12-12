@@ -12,7 +12,9 @@ Referências principais em RF-11 §3.11.3, §4.3 e CA-09, CA-41 e CA-51 do Docum
 | Lucro realizado e ROI | Eventos reconhecidos e ajustes gerenciais das vendas e trocas com atribuição comprovada. O ROI exige custo completo e positivo. |
 | Capital e projeção | Custo conhecido de itens e descendentes remanescentes e valor estimado de saída, com cobertura explícita e premissas da projeção. |
 
-O painel mostra a recuperação em relação ao principal pago, quando positivo, e o progresso sobre o capital contratado, quando comprovado. Em compras a prazo, o progresso sobre o principal pago vem acompanhado das obrigações remanescentes. A data comparável de recuperação é a primeira cobertura do valor contratado pelos recebimentos atribuíveis líquidos, após excluir sinais que ainda possam ser devolvidos. O histórico registra eventual perda posterior de cobertura. Contraprestações em itens exigem valor histórico atribuído e rastreável. Na falta dele, a comparação definitiva apresenta cobertura insuficiente.
+O painel mostra a recuperação em relação ao principal pago, quando positivo, e o progresso sobre o capital contratado, quando comprovado. A data de recuperação do desembolso segue o §4.3 e corresponde ao primeiro dia em que a recuperação líquida cobre o principal positivo efetivamente pago até aquele dia. O histórico acompanha nova parcela, devolução e despesas atribuíveis que possam reduzir essa cobertura.
+
+Em compras a prazo, mostre também as obrigações remanescentes e a data de cobertura do capital contratado. Essa data pode alimentar o ranking comparável de prazo quando a base contratada estiver provada, com rótulo próprio e histórico de perda de cobertura. A recuperação exclui sinais que ainda possam ser devolvidos. Contraprestações em itens exigem valor histórico atribuído e rastreável. Na falta dele, a comparação definitiva apresenta cobertura insuficiente.
 
 ## Comparabilidade
 
