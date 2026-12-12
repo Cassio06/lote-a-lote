@@ -1559,7 +1559,7 @@ describe('BI-03 · liberação do sinal convertido ou retido', () => {
     expect(lot.calculation.cashEntryIds).toEqual(['sig-in', 'sig-out'])
   })
 
-  it('cobertura obtida sem o sinal fica parcial e fora da classificação enquanto faltar a data', () => {
+  it('cobertura obtida sem o sinal fica parcial e o lote segue pendente enquanto faltar a data', () => {
     const report = build(simpleLot('N', { contracted: 8_000, cost: 8_000, revenue: 9_000, saleDate: '2026-02-10' }), {
       reservations: [retained()],
       cash: signal,
@@ -1571,9 +1571,78 @@ describe('BI-03 · liberação do sinal convertido ou retido', () => {
       knownValue: '2026-02-10',
       reason: 'reservation_release_unproven',
     })
-    expect(report.rankings.recoveryDays.excluded).toEqual([
-      { acquisitionId: 'N', reason: 'recovery_release_date_unproven' },
+    expect(lot.physical.status).toBe('closed')
+    expect(lot.lifecycle).toBe('physically_closed_financially_open')
+    expect(lot.financial.closedDate).toBeNull()
+    expect(lot.financial.pending).toEqual([
+      { kind: 'reservation_release_unproven', amountCents: 6_000n, refs: ['sig'] },
     ])
+    expect(report.rankings.recoveryDays.excluded).toEqual([{ acquisitionId: 'N', reason: 'not_financially_closed' }])
+  })
+
+  const soldOn = (date: string) => simpleLot('N', { contracted: 8_000, cost: 8_000, revenue: 9_000, saleDate: date })
+
+  it('lote já encerrado fisicamente só encerra o financeiro na liberação posterior do sinal', () => {
+    const report = build(soldOn('2026-02-10'), { reservations: [retained('2026-03-15')], cash: signal })
+    const lot = lotOf(report, 'N')
+    expect(lot.physical.closedDate).toBe('2026-02-10')
+    expect(lot.lifecycle).toBe('financially_closed')
+    expect(lot.financial.closedDate).toBe('2026-03-15')
+    expect(available<number>(lot.closureDays)).toBe(69)
+    expect(report.cashEntries.map((entry) => entry.effectiveDate)).toEqual(['2026-02-10', '2026-01-20', '2026-01-22'])
+
+    const later = cash({ id: 'sig-late', date: '2026-04-01', origin: 'reservation_refund', amount: 2_000, reservation: 'sig' })
+    const after = build(soldOn('2026-02-10'), { reservations: [retained('2026-03-15')], cash: [...signal, later] })
+    expect(lotOf(after, 'N').financial.closedDate).toBe('2026-04-01')
+  })
+
+  it.each([
+    ['sem data', undefined],
+    ['com data posterior à venda', '2026-03-15'],
+  ])('sinal integralmente devolvido e %s não segura nem adia o encerramento', (_label, releaseDate) => {
+    const refunded = [
+      signal[0]!,
+      cash({ id: 'sig-out', date: '2026-01-22', origin: 'reservation_refund', amount: 10_000, reservation: 'sig' }),
+    ]
+    const report = build(soldOn('2026-02-10'), {
+      reservations: [
+        { reservationId: 'sig', status: 'converted', itemIds: ['N-i1'], ...(releaseDate ? { releaseDate } : {}) },
+      ],
+      cash: refunded,
+    })
+    const lot = lotOf(report, 'N')
+    expect(lot.lifecycle).toBe('financially_closed')
+    expect(lot.financial.closedDate).toBe('2026-02-10')
+    expect(lot.financial.pending).toEqual([])
+    expect(lot.recovery.cashIncompleteReason).toBeNull()
+    expect(lot.recovery.netRecoveryCents).toBe(9_000n)
+    expect(available<string>(lot.recovery.firstCoveredDate)).toBe('2026-02-10')
+    expect(lot.recovery.unreleasedReservationCash).toEqual({ cashEntryIds: [], netCents: 0n })
+  })
+
+  it.each([
+    ['com data', '2026-03-15'],
+    ['sem data', undefined],
+  ])('reserva compartilhada entre lotes, %s, vale para o encerramento dos dois', (_label, releaseDate) => {
+    const other = simpleLot('O', { contracted: 8_000, cost: 8_000, revenue: 9_000, saleDate: '2026-02-12' })
+    const report = build(soldOn('2026-02-10'), other, {
+      reservations: [
+        {
+          reservationId: 'sig',
+          status: 'converted',
+          itemIds: ['N-i1', 'O-i1'],
+          ...(releaseDate ? { releaseDate } : {}),
+        },
+      ],
+      cash: [signal[0]!],
+    })
+    for (const id of ['N', 'O']) {
+      const lot = lotOf(report, id)
+      expect(lot.financial.closedDate).toBe(releaseDate ?? null)
+      expect(lot.financial.pending).toEqual(
+        releaseDate ? [] : [{ kind: 'reservation_release_unproven', amountCents: null, refs: ['sig'] }],
+      )
+    }
   })
 })
 

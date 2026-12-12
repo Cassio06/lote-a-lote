@@ -39,9 +39,9 @@ Partes exportadas para prova e reuso: `classifyBi03CashEntries`, `evaluateBi03Ca
 
 **Liberação do sinal (D-22).** O sinal convertido ou retido era devolvível até a conversão ou a confirmação da retenção. Na recuperação, cada lançamento da reserva conta na maior data entre a sua data efetiva e a liberação (`releaseDate`: `converted_at` ou `retention_confirmed_at` no fuso da empresa). Recebimentos e devoluções anteriores se compensam no saldo liberado, sem lançamento novo; os posteriores ficam na própria data. `effectiveDate`, papéis e caixa auditável não mudam, e `cashEntries[].releaseDate` registra a prova.
 
-Sem data comprovada (ausente ou posterior à referência), o saldo não entra em `netRecoveryCents`: aparece em `recovery.unreleasedReservationCash`, segue em `calculation.cashEntryIds` e `cashIncompleteReason` vira `reservation_release_unproven`. Cruzamento obtido sem o sinal fica `partial`; sem cruzamento, data e prazo ficam `unavailable` com essa causa. O lote sai do ranking de prazo (`recovery_release_date_unproven`).
+Sem data comprovada (ausente ou posterior à referência), o saldo não entra em `netRecoveryCents`: aparece em `recovery.unreleasedReservationCash`, segue em `calculation.cashEntryIds` e `cashIncompleteReason` vira `reservation_release_unproven`. Cruzamento obtido sem o sinal fica `partial`; sem cruzamento, data e prazo ficam `unavailable` com essa causa. O lote também fica com pendência financeira (ver abaixo).
 
-A liberação não altera o encerramento: `closedDate` e o prazo de encerramento continuam pela data efetiva dos lançamentos e podem anteceder a liberação.
+**Liberação e encerramento.** O encerramento financeiro não precede a liberação: `financial.closedDate` e `closureDays` usam, em cada lançamento da reserva, a maior data entre a efetiva e `releaseDate`, inclusive no caixa compartilhado entre lotes. O encerramento físico e as datas do caixa não mudam. Saldo convertido ou retido sem data comprovada gera a pendência `reservation_release_unproven` (valor `null` quando compartilhado): o financeiro segue aberto, sem `closedDate`, e o lote sai dos rankings como `not_financially_closed`. Sinal integralmente devolvido (saldo zero na reserva) não tem o que liberar: não gera pendência nem lacuna, não adia o encerramento e, sem data, não entra na linha do tempo.
 
 **Duas coberturas (D-22).** As duas usam a mesma linha do tempo, a recuperação líquida atribuível e o saldo do fim do dia (data efetiva; no sinal de reserva, a data liberada). Só a base muda.
 
@@ -65,7 +65,7 @@ Sem cruzamento observado e com lacuna, data e prazo ficam `unavailable` com a ca
 
 **Compromissos e retenção.** Custo direto sem obrigação, frete `additional` sem obrigação e encargo de venda em aberto entram em `commitments` e impedem o encerramento financeiro. O custo direto sem prova também deixa `partial` o que foi coberto (`expense_payment_unproven`); a ausência de cruzamento continua válida, pois um pagamento não registrado só reduziria a recuperação. Sinal retido com confirmação explícita deixa de ser devolvível e entra na recuperação líquida a partir da data da confirmação.
 
-**Encerramento.** Físico: nenhuma unidade ou descendente em estoque. Financeiro: físico e sem obrigação, recebível, sinal ou quitação sem prova. Sem obrigação que cubra o contratado, há `principal_payment_unproven`.
+**Encerramento.** Físico: nenhuma unidade ou descendente em estoque. Financeiro: físico e sem obrigação, recebível, sinal, liberação de sinal ou quitação sem prova. Sem obrigação que cubra o contratado, há `principal_payment_unproven`.
 
 **Resultado e projeção.** Ajuste sem linha ou encargo recuperado em venda de vários lotes deixa o lucro dos lotes `partial`. Lote só com descarte mostra o prejuízo. A projeção (`isRealized: false`) nunca é somada ao realizado.
 
@@ -75,7 +75,7 @@ Sem cruzamento observado e com lacuna, data e prazo ficam `unavailable` com a ca
 
 ## 4. Provas
 
-`src/analytics/bi03Contract.test.ts`: CA-09 (R$ 855,56 e R$ 119,44; caixa R$ 2.250,00 antes da última venda; R$ 975,00 ao fechar), CA-51, CA-41, recebimento tardio, parcelada com perda de cobertura, venda a prazo, custo pendente e zero, kit misto, sinais, contraprestação em itens, descarte, leitura parcial e validações. D-22: datas diferentes para pago e contratado em compra parcelada, perda por nova parcela e por devolução, saída contada uma vez, saldo do fim do dia, principal zero e estados parciais. Liberação do sinal: retenção com devolução anterior, conversão sem duplicação, efeito posterior, data ausente ou futura e exclusão do ranking.
+`src/analytics/bi03Contract.test.ts`: CA-09 (R$ 855,56 e R$ 119,44; caixa R$ 2.250,00 antes da última venda; R$ 975,00 ao fechar), CA-51, CA-41, recebimento tardio, parcelada com perda de cobertura, venda a prazo, custo pendente e zero, kit misto, sinais, contraprestação em itens, descarte, leitura parcial e validações. D-22: datas diferentes para pago e contratado em compra parcelada, perda por nova parcela e por devolução, saída contada uma vez, saldo do fim do dia, principal zero e estados parciais. Liberação do sinal: retenção com devolução anterior, conversão sem duplicação, efeito posterior, data ausente ou futura, encerramento na liberação posterior à venda, pendência sem data, sinal devolvido por inteiro e reserva compartilhada entre lotes.
 
 `tests/integration/supabase-bi03-performance.test.ts` repete CA-09/41/51, parcelamento, kit misto, custo ausente e zero, compromissos, retenção e conversão com liberação posterior ao sinal, descarte, isolamento, truncamento e caixa ausente sobre os comandos reais em Supabase efêmero.
 
@@ -111,4 +111,4 @@ Sem cruzamento observado e com lacuna, data e prazo ficam `unavailable` com a ca
 2. Com leitura incompleta, datas, percentuais, saldos, lucro realizado, série mensal, contratado e projeção ficam `partial`; ROI e resultado projetado ficam `unavailable`.
 3. Saldo de principal menor que o contratado sem obrigação registrada fica `partial`.
 4. Sem cruzamento observado sob lacuna, data e prazo devolvem a causa da lacuna.
-5. Sinal convertido ou retido sem data de liberação fica fora da recuperação e qualifica o lote (`reservation_release_unproven`).
+5. Sinal convertido ou retido sem data de liberação fica fora da recuperação , qualifica o lote e mantém o financeiro pendente (`reservation_release_unproven`).

@@ -592,7 +592,7 @@ describe('BI-03 · leitor e adaptador no Supabase real (cadeias, parcelamento, k
     expect(lost.lifecycle).toBe('financially_closed')
   }, 180_000)
 
-  it('reserva convertida libera o saldo líquido na conversão, sem duplicar o sinal', async () => {
+  it('reserva convertida libera o saldo líquido na conversão, sem duplicar o sinal nem encerrar antes dela', async () => {
     const chain = await acquire('Reserva convertida', ago(30), 5_000, [5_000])
     lots.v = chain.id
     await inspect(chain.itemIds[0]!, ago(30))
@@ -603,7 +603,7 @@ describe('BI-03 · leitor e adaptador no Supabase real (cadeias, parcelamento, k
         companyId: companyA,
         idempotencyKey: key('res'),
         items: [{ itemId: chain.itemIds[0]!, expectedVersion: 2 }],
-        agreedAmountCents: cents(20_000),
+        agreedAmountCents: cents(22_000),
         expiresOn: shiftIso(today, 5),
         initialPayment: { amountCents: cents(10_000), effectiveDate: ago(12), paymentMethod: 'pix' },
       }),
@@ -628,12 +628,13 @@ describe('BI-03 · leitor e adaptador no Supabase real (cadeias, parcelamento, k
         where r.id = $1`,
       [reservation.reservationId, chain.itemIds[0]],
     )
-    must(
-      await createSupabaseSalesService(clientA).confirmSale({
+    const sales = createSupabaseSalesService(clientA)
+    const sale = must(
+      await sales.confirmSale({
         originKind: 'reservation_conversion',
         companyId: companyA,
         idempotencyKey: key('conv'),
-        deliveryDate: today,
+        deliveryDate: ago(3),
         salesChannel: 'direct_local',
         reservationId: reservation.reservationId,
         expectedReservationVersion: current.rows[0]!.version,
@@ -642,7 +643,7 @@ describe('BI-03 · leitor e adaptador no Supabase real (cadeias, parcelamento, k
           {
             itemId: chain.itemIds[0]!,
             expectedVersion: current.rows[0]!.item_version,
-            grossAmountCents: cents(20_000),
+            grossAmountCents: cents(22_000),
           },
         ],
       }),
@@ -660,6 +661,27 @@ describe('BI-03 · leitor e adaptador no Supabase real (cadeias, parcelamento, k
     ])
     expect(converted.calculation.cashEntryIds).toHaveLength(2)
     expect(converted.financial.pending.map((entry) => entry.kind)).toEqual(['receivable_open'])
+    expect(converted.financial.closedDate).toBeNull()
+
+    // Entrega e quitação ficam antes da conversão: o encerramento financeiro espera a liberação.
+    must(
+      await sales.recordReceipt({
+        companyId: companyA,
+        idempotencyKey: key('rcpt'),
+        saleId: sale.saleId,
+        expectedVersion: sale.version,
+        grossAmountCents: cents(16_000),
+        effectiveDate: ago(2),
+        paymentMethod: 'pix',
+      }),
+      'quitação da venda',
+    )
+    const closed = lot(await report(), lots.v)
+    expect(closed.physical.closedDate).toBe(ago(3))
+    expect(closed.lifecycle).toBe('financially_closed')
+    expect(closed.financial.closedDate).toBe(today)
+    expect(closed.closureDays).toEqual({ status: 'available', value: 30 })
+    expect(closed.recovery.firstCoveredDate).toEqual({ status: 'available', value: ago(2) })
   }, 120_000)
 
   it('CA-41: os rankings usam só lotes encerrados e a base de prazo é a contratada', async () => {
@@ -668,6 +690,7 @@ describe('BI-03 · leitor e adaptador no Supabase real (cadeias, parcelamento, k
       [lots.a, 97_500n],
       [lots.m, 42_000n],
       [lots.b, 20_000n],
+      [lots.v, 17_000n],
       [lots.k1, 15_000n],
       [lots.z, 10_000n],
       [lots.k2, 0n],
@@ -675,7 +698,7 @@ describe('BI-03 · leitor e adaptador no Supabase real (cadeias, parcelamento, k
     ])
     expect(data.rankings.recoveryDays.coverageBasis).toBe('contracted_capital')
     expect(new Set(data.rankings.recoveryDays.ranked.map((entry) => entry.acquisitionId))).toEqual(
-      new Set([lots.a, lots.b, lots.m]),
+      new Set([lots.a, lots.b, lots.m, lots.v]),
     )
     expect(data.rankings.recoveryDays.ranked.find((entry) => entry.acquisitionId === lots.a)?.value).toBe(
       daysBetween(monthDay(today, -3, 2), monthDay(today, -2, 12)),
