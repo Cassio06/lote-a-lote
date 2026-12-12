@@ -13,6 +13,7 @@
  * sobre o contrato congelado `src/migration/index.ts` (mig-01-contract.v1).
  */
 import { parseLegacyBusinessDate, type LegacyBusinessDate } from '../../domain/contracts'
+import type { OpeningReadService } from './useOpeningSession'
 import {
   buildSheetKey,
   buildSheetPreview,
@@ -57,6 +58,11 @@ export interface MigrationSectionProps {
    * continua sendo só preparação local e a etapa de revisão e confirmação não é oferecida.
    */
   readonly confirmationService?: MigrationConfirmationService
+  /**
+   * Recorte de leitura do serviço de abertura (MIG-03): só conferência e consulta do estado.
+   * Sem ele a etapa de abertura não é oferecida. Não há confirmação nesta prévia.
+   */
+  readonly openingService?: OpeningReadService
   /** Acesso encerrado durante pré-voo ou confirmação. */
   readonly onSessionExpired?: () => void
   /** O marcador opaco de confirmação pendente foi gravado, resolvido ou limpo. */
