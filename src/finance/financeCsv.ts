@@ -5,8 +5,9 @@ import {
   OBLIGATION_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
 } from '../domain/finance'
+import { SALE_RECEIVABLE_STATUS_LABELS } from '../domain/sales'
 import { formatCentsAsCsvReais } from '../inventory/inventoryCsv'
-import type { CashExportRow, FinanceExport, FinanceExportKind, ObligationExportRow } from './types'
+import type { CashExportRow, FinanceExport, FinanceExportKind, ObligationExportRow, ReceivableExportRow } from './types'
 
 export const FINANCE_CSV_DELIMITER = ';'
 
@@ -30,6 +31,17 @@ export const OBLIGATIONS_CSV_HEADERS = [
   'Em aberto (R$)',
   'Vencimento',
   'Contraparte',
+] as const
+
+export const RECEIVABLES_CSV_HEADERS = [
+  'Data da venda',
+  'Comprador',
+  'Descrição',
+  'Valor cobrado (R$)',
+  'Recebido (R$)',
+  'Saldo a receber (R$)',
+  'Vencimento',
+  'Situação',
 ] as const
 
 type CellKind = 'free_text' | 'numeric_or_code'
@@ -57,6 +69,19 @@ function obligationCells(row: ObligationExportRow): readonly Cell[] {
     [formatCentsAsCsvReais(row.remainingAmountCents), 'numeric_or_code'],
     [row.dueDate, 'numeric_or_code'],
     [row.counterpartyName, 'free_text'],
+  ]
+}
+
+function receivableCells(row: ReceivableExportRow): readonly Cell[] {
+  return [
+    [row.deliveryDate, 'numeric_or_code'],
+    [row.customerName, 'free_text'],
+    [row.description, 'free_text'],
+    [formatCentsAsCsvReais(row.chargedAmountCents), 'numeric_or_code'],
+    [formatCentsAsCsvReais(row.receivedCents), 'numeric_or_code'],
+    [formatCentsAsCsvReais(row.remainingCents), 'numeric_or_code'],
+    [row.dueDate, 'numeric_or_code'],
+    [SALE_RECEIVABLE_STATUS_LABELS[row.status], 'free_text'],
   ]
 }
 
@@ -105,25 +130,34 @@ export function buildFinanceCsv(data: FinanceExport, expectedKind: FinanceExport
   if (
     data.status !== 'ok' ||
     !Number.isSafeInteger(data.total) ||
+    data.maxRows !== 5000 || data.total > data.maxRows ||
     data.items.length !== data.total ||
     !ISO_DATE.test(data.businessDate)
   ) {
     return incomplete
   }
-  const headers = data.kind === 'cash' ? CASH_CSV_HEADERS : OBLIGATIONS_CSV_HEADERS
-  const body =
-    data.kind === 'cash'
-      ? data.items.map((row) => cashCells(row).map(encode).join(FINANCE_CSV_DELIMITER))
-      : data.items.map((row) => obligationCells(row).map(encode).join(FINANCE_CSV_DELIMITER))
+  const [prefix, headers, rows] = csvRows(data)
+  const body = rows.map((cells) => cells.map(encode).join(FINANCE_CSV_DELIMITER))
   const lines = [headers.map((h) => encode([h, 'free_text'])).join(FINANCE_CSV_DELIMITER), ...body]
   return {
     ok: true,
     file: {
-      filename: `${data.kind === 'cash' ? 'caixa-efetivo' : 'contas-a-pagar'}-${data.businessDate}.csv`,
+      filename: `${prefix}-${data.businessDate}.csv`,
       mimeType: 'text/csv;charset=utf-8',
       content: `${UTF8_BOM}${lines.join('\r\n')}`,
       rowCount: data.items.length,
       kind: data.kind,
     },
+  }
+}
+
+function csvRows(data: FinanceExport) {
+  switch (data.kind) {
+    case 'cash':
+      return ['caixa-efetivo', CASH_CSV_HEADERS, data.items.map(cashCells)] as const
+    case 'obligations':
+      return ['contas-a-pagar', OBLIGATIONS_CSV_HEADERS, data.items.map(obligationCells)] as const
+    case 'receivables':
+      return ['contas-a-receber', RECEIVABLES_CSV_HEADERS, data.items.map(receivableCells)] as const
   }
 }

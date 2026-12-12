@@ -51,7 +51,7 @@ interface ExportItem {
   readonly current_cycle_number: number
   readonly origin_title: string | null
   readonly origin_type: string | null
-  readonly allocated_cost_cents: number | null
+  readonly cycle_base_cost_cents: number | null
   readonly cost_state: string
   readonly direct_cost_cents: number | null
   readonly total_cost_cents: number | null
@@ -86,7 +86,7 @@ const EXPORT_FIELDS = [
   'current_cycle_number',
   'origin_title',
   'origin_type',
-  'allocated_cost_cents',
+  'cycle_base_cost_cents',
   'cost_state',
   'direct_cost_cents',
   'total_cost_cents',
@@ -411,8 +411,8 @@ describe('MVP-02 · export_company_inventory no Supabase real', () => {
     const items = all.data!.items
     const zeroPrice = items.filter((i) => i.listed_price_cents === 0)
     const nullPrice = items.filter((i) => i.listed_price_cents === null)
-    const zeroCost = items.filter((i) => i.allocated_cost_cents === 0)
-    const nullCost = items.filter((i) => i.allocated_cost_cents === null)
+    const zeroCost = items.filter((i) => i.cycle_base_cost_cents === 0)
+    const nullCost = items.filter((i) => i.cycle_base_cost_cents === null)
     expect(zeroPrice.length).toBeGreaterThan(0)
     expect(nullPrice.length).toBeGreaterThan(0)
     expect(zeroCost.length).toBeGreaterThan(0)
@@ -422,10 +422,10 @@ describe('MVP-02 · export_company_inventory no Supabase real', () => {
     const withOrigin = items.find((i) => i.sku === 'EXP-ORIG-1')!
     expect(withOrigin).toMatchObject({ origin_title: 'Lote Exportação Alfa', origin_type: 'lot' })
     const bySku = (sku: string) => items.find((i) => i.sku === sku)!
-    expect(bySku('EXP-DIR-650')).toMatchObject({ allocated_cost_cents: 60000, direct_cost_cents: 5000, total_cost_cents: 65000 })
+    expect(bySku('EXP-DIR-650')).toMatchObject({ cycle_base_cost_cents: 60000, direct_cost_cents: 5000, total_cost_cents: 65000 })
     expect(bySku('EXP-DIR-ZERO')).toMatchObject({ direct_cost_cents: 0, total_cost_cents: 60000 })
-    expect(bySku('EXP-DIR-NOBASE')).toMatchObject({ allocated_cost_cents: null, direct_cost_cents: 5000, total_cost_cents: null })
-    expect(bySku('EXP-0001')).toMatchObject({ direct_cost_cents: null, total_cost_cents: items.find((i) => i.sku === 'EXP-0001')!.allocated_cost_cents })
+    expect(bySku('EXP-DIR-NOBASE')).toMatchObject({ cycle_base_cost_cents: null, direct_cost_cents: 5000, total_cost_cents: null })
+    expect(bySku('EXP-0001')).toMatchObject({ direct_cost_cents: null, total_cost_cents: items.find((i) => i.sku === 'EXP-0001')!.cycle_base_cost_cents })
     expect(items.some((i) => i.age_state !== 'known' && i.age_days === null)).toBe(true)
     // Nada além das 20 colunas planejadas: sem notes, created_by, version, company_id nas linhas.
     expect(Object.keys(items[0]!).sort()).toEqual([...EXPORT_FIELDS].sort())

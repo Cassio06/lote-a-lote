@@ -134,7 +134,7 @@ export interface InventoryExportItem {
   readonly cycleNumber: number
   readonly originTitle: string | null
   readonly originType: AcquisitionType | null
-  readonly allocatedCostCents: MoneyCents | null
+  readonly cycleBaseCostCents: MoneyCents | null
   readonly costState: CostState
   /** Soma dos custos diretos do ciclo; nula quando não há lançamentos (zero declarado é 0). */
   readonly directCostCents: MoneyCents | null

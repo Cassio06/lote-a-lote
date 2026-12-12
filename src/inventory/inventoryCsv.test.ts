@@ -1,3 +1,6 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { DEFAULT_INVENTORY_QUERY } from '../domain/inventory'
+import { createSupabaseInventoryService } from './supabaseInventoryService'
 import { describe, expect, it } from 'vitest'
 import { parseMoneyCents } from '../domain/contracts'
 import { buildInventoryCsv, formatCentsAsCsvReais, INVENTORY_CSV_HEADERS } from './inventoryCsv'
@@ -18,7 +21,7 @@ function item(overrides: Partial<InventoryExportItem> = {}): InventoryExportItem
     cycleNumber: 1,
     originTitle: 'Lote A',
     originType: 'lot',
-    allocatedCostCents: parseMoneyCents(123456),
+    cycleBaseCostCents: parseMoneyCents(123456),
     costState: 'declared',
     directCostCents: null,
     totalCostCents: parseMoneyCents(123456),
@@ -70,6 +73,16 @@ describe('formatCentsAsCsvReais', () => {
 })
 
 describe('buildInventoryCsv', () => {
+  it.each([
+    { items: [] },
+    { schema_version: 2, items: [{ allocated_cost_cents: 60000 }] },
+  ])('recusa envelope antigo ou sem base do ciclo: %o', async (payload) => {
+    const service = createSupabaseInventoryService({
+      rpc: async () => ({ data: { status: 'ok', company_id: 'a', ...payload }, error: null }),
+    } as unknown as SupabaseClient)
+    expect((await service.exportInventory!('a', DEFAULT_INVENTORY_QUERY)).ok).toBe(false)
+  })
+
   it('gera BOM, CRLF, cabeçalhos pt-BR na ordem do contrato, ; e nome com a business_date', () => {
     const { file, lines } = build([item()])
     expect(file.content.charCodeAt(0)).toBe(0xfeff)
@@ -87,9 +100,9 @@ describe('buildInventoryCsv', () => {
 
   it('zero declarado vira 0,00 e ausente vira célula vazia com estado ausente', () => {
     const { lines } = build([
-      item({ allocatedCostCents: parseMoneyCents(0), totalCostCents: parseMoneyCents(0), listedPriceCents: parseMoneyCents(0) }),
-      item({ sku: 'S2', allocatedCostCents: null, costState: 'unknown', totalCostCents: null, listedPriceCents: null, ageDays: null, ageState: 'no_entry_date', cycleEntryDate: null, originTitle: null, originType: null }),
-      item({ sku: 'S3', allocatedCostCents: null, costState: 'pending', totalCostCents: null, directCostCents: parseMoneyCents(5000) }),
+      item({ cycleBaseCostCents: parseMoneyCents(0), totalCostCents: parseMoneyCents(0), listedPriceCents: parseMoneyCents(0) }),
+      item({ sku: 'S2', cycleBaseCostCents: null, costState: 'unknown', totalCostCents: null, listedPriceCents: null, ageDays: null, ageState: 'no_entry_date', cycleEntryDate: null, originTitle: null, originType: null }),
+      item({ sku: 'S3', cycleBaseCostCents: null, costState: 'pending', totalCostCents: null, directCostCents: parseMoneyCents(5000) }),
     ])
     const z = lines[1]!.split(';')
     expect(z[12]).toBe('0,00')
@@ -113,12 +126,12 @@ describe('buildInventoryCsv', () => {
 
   it('custo total: 600 + 50 = 650, direto zero declarado contra ausente e total indisponível sem base', () => {
     const { lines } = build([
-      item({ allocatedCostCents: parseMoneyCents(60000), directCostCents: parseMoneyCents(5000), totalCostCents: parseMoneyCents(65000) }),
-      item({ sku: 'D0', allocatedCostCents: parseMoneyCents(60000), directCostCents: parseMoneyCents(0), totalCostCents: parseMoneyCents(60000) }),
-      item({ sku: 'DN', allocatedCostCents: parseMoneyCents(60000), directCostCents: null, totalCostCents: parseMoneyCents(60000) }),
-      item({ sku: 'PEN', allocatedCostCents: null, costState: 'pending', directCostCents: parseMoneyCents(5000), totalCostCents: null }),
-      item({ sku: 'UNK', allocatedCostCents: null, costState: 'unknown', directCostCents: null, totalCostCents: null }),
-      item({ sku: 'BIG', allocatedCostCents: parseMoneyCents(9007199254740000), directCostCents: parseMoneyCents(991), totalCostCents: parseMoneyCents(9007199254740991) }),
+      item({ cycleBaseCostCents: parseMoneyCents(60000), directCostCents: parseMoneyCents(5000), totalCostCents: parseMoneyCents(65000) }),
+      item({ sku: 'D0', cycleBaseCostCents: parseMoneyCents(60000), directCostCents: parseMoneyCents(0), totalCostCents: parseMoneyCents(60000) }),
+      item({ sku: 'DN', cycleBaseCostCents: parseMoneyCents(60000), directCostCents: null, totalCostCents: parseMoneyCents(60000) }),
+      item({ sku: 'PEN', cycleBaseCostCents: null, costState: 'pending', directCostCents: parseMoneyCents(5000), totalCostCents: null }),
+      item({ sku: 'UNK', cycleBaseCostCents: null, costState: 'unknown', directCostCents: null, totalCostCents: null }),
+      item({ sku: 'BIG', cycleBaseCostCents: parseMoneyCents(9007199254740000), directCostCents: parseMoneyCents(991), totalCostCents: parseMoneyCents(9007199254740991) }),
     ])
     const cells = lines.slice(1).map((l) => l.split(';'))
     expect(cells[0]!.slice(12, 16)).toEqual(['600,00', 'conhecido', '50,00', '650,00'])

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCsvExport } from '../../app/useCsvExport'
 import {
   ITEM_CONDITION_LABELS,
   ITEM_CONDITION_OPTIONS,
@@ -134,12 +135,10 @@ const RECOVERY_COALESCE_WINDOW_MS = 250
 
 type ExportRaw =
   | { readonly status: 'idle' }
-  | { readonly status: 'loading'; readonly scope: string; readonly query: InventoryQuery }
+  | { readonly status: 'loading' }
   | {
       readonly status: 'done' | 'blocked' | 'error'
       readonly message: string
-      readonly scope: string
-      readonly query: InventoryQuery
     }
 
 export function InventorySection({
@@ -180,11 +179,6 @@ export function InventorySection({
       : { status: 'error', message: 'Serviço de estoque não está disponível neste ambiente.' },
   )
   const [reloadToken, setReloadToken] = useState(0)
-  const [exportRaw, setExportRaw] = useState<ExportRaw>({ status: 'idle' })
-  const latestExportScopeRef = useRef<{ readonly scope: string; readonly query: InventoryQuery }>({
-    scope: activeScope,
-    query,
-  })
   const queryInFlightRef = useRef(false)
   const queryInFlightSourceRef = useRef<'standard' | 'recovery' | null>(null)
   const pendingRecoveryRef = useRef(false)
@@ -264,23 +258,14 @@ export function InventorySection({
     setReloadToken((prev) => prev + 1)
   }, [service])
 
-  // Troca de empresa, usuário ou consulta aplicada descarta uma exportação em andamento ou concluída.
-  useEffect(() => {
-    latestExportScopeRef.current = { scope: activeScope, query }
-  }, [activeScope, query])
-  const exportState: ExportRaw =
-    exportRaw.status !== 'idle' && exportRaw.scope === activeScope && exportRaw.query === query
-      ? exportRaw
-      : { status: 'idle' }
-
+  const { state, start: startExport } = useCsvExport<ExportRaw>(
+    `${activeScope}:${selectedItemId ?? ''}`, query, service,
+  )
+  const exportState: ExportRaw = state ?? { status: 'idle' }
   const exportInventory = service?.exportInventory
   const handleExportCsv = useCallback(async () => {
     if (!service || !exportInventory) return
-    const origin = { scope: activeScope, query }
-    const isCurrent = () =>
-      latestExportScopeRef.current.scope === origin.scope &&
-      latestExportScopeRef.current.query === origin.query
-    setExportRaw({ status: 'loading', ...origin })
+    const { isCurrent, finish } = startExport({ status: 'loading' })
     const res = await exportInventory.call(service, companyId, query)
     if (!isCurrent()) return
     if (!res.ok) {
@@ -288,26 +273,23 @@ export function InventorySection({
         onSessionExpired()
         return
       }
-      setExportRaw({
+      finish({
         status: 'error',
         message: 'Não foi possível exportar o estoque agora. Tente novamente em instantes.',
-        ...origin,
       })
       return
     }
     const csv = buildInventoryCsv(res.data)
     if (!csv.ok) {
-      setExportRaw(
+      finish(
         csv.reason === 'too_large'
           ? {
               status: 'blocked',
               message: `O recorte tem ${csv.total} itens; refine os filtros para exportar até ${csv.maxRows}.`,
-              ...origin,
             }
           : {
               status: 'error',
               message: 'A exportação veio incompleta e nada foi baixado. Tente novamente.',
-              ...origin,
             },
       )
       return
@@ -315,15 +297,14 @@ export function InventorySection({
     try {
       downloadFile(csv.file)
     } catch {
-      setExportRaw({ status: 'error', message: 'Não foi possível gerar o arquivo para download.', ...origin })
+      finish({ status: 'error', message: 'Não foi possível gerar o arquivo para download.' })
       return
     }
-    setExportRaw({
+    finish({
       status: 'done',
       message: `${csv.file.rowCount} ${csv.file.rowCount === 1 ? 'item exportado' : 'itens exportados'} em ${csv.file.filename}.`,
-      ...origin,
     })
-  }, [activeScope, companyId, exportInventory, onSessionExpired, query, service])
+  }, [companyId, exportInventory, onSessionExpired, query, service, startExport])
 
   const requestRecoveryReload = useCallback(() => {
     if (!service || selectedItemId !== null) {

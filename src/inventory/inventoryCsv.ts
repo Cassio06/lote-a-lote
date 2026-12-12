@@ -18,7 +18,7 @@ export const INVENTORY_CSV_HEADERS = [
   'Ciclo',
   'Origem',
   'Tipo de origem',
-  'Custo atribuído (R$)',
+  'Custo base do ciclo (R$)',
   'Estado do custo',
   'Custos diretos (R$)',
   'Custo total da unidade (R$)',
@@ -44,7 +44,7 @@ export function formatCentsAsCsvReais(cents: number | bigint): string {
 }
 
 function costStateLabel(item: InventoryExportItem): string {
-  if (item.costState === 'declared' && item.allocatedCostCents !== null) return 'conhecido'
+  if (item.costState === 'declared' && item.cycleBaseCostCents !== null) return 'conhecido'
   if (item.costState === 'pending') return 'pendente'
   return 'ausente'
 }
@@ -60,12 +60,12 @@ type Cell = readonly [string | null, CellKind]
 
 function rowCells(item: InventoryExportItem): readonly Cell[] {
   const cost =
-    item.costState === 'declared' && item.allocatedCostCents !== null
-      ? formatCentsAsCsvReais(item.allocatedCostCents)
+    item.costState === 'declared' && item.cycleBaseCostCents !== null
+      ? formatCentsAsCsvReais(item.cycleBaseCostCents)
       : null
-  // Mesma regra da tela (describeTotalUnitCost): sem base atribuída ou sem total, o total fica indisponível.
+  // Sem base do ciclo ou sem total, o total fica indisponível.
   const totalCost =
-    item.allocatedCostCents !== null && item.totalCostCents !== null
+    item.cycleBaseCostCents !== null && item.totalCostCents !== null
       ? formatCentsAsCsvReais(item.totalCostCents)
       : null
   return [
@@ -122,6 +122,8 @@ export function buildInventoryCsv(data: InventoryExport): InventoryCsvResult {
   if (
     data.status !== 'ok' ||
     !Number.isSafeInteger(data.total) ||
+    data.maxRows !== 5000 || data.total > data.maxRows ||
+    data.items.some((item) => item.cycleBaseCostCents === undefined) ||
     data.items.length !== data.total ||
     !ISO_DATE.test(data.businessDate)
   ) {

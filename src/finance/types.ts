@@ -14,6 +14,7 @@ import type {
   SaleAdjustmentCostCompleteness,
   SaleAdjustmentKind,
   SaleChargeKind,
+  SaleReceivableStatus,
   SignedMoneyCents,
 } from '../domain/sales'
 import type { PreSaleCostOrigin } from '../domain/technicalEvents'
@@ -440,8 +441,8 @@ export interface CompanyManagerialResultReport {
   readonly chargeRecoveries: readonly ManagerialChargeRecoveryEntry[]
 }
 
-/** Base exportada: lançamentos efetivos de caixa ou obrigações previstas; nunca as duas no mesmo arquivo. */
-export type FinanceExportKind = 'cash' | 'obligations'
+/** Uma base por arquivo, separando caixa, contas a pagar e recebíveis de vendas. */
+export type FinanceExportKind = 'cash' | 'obligations' | 'receivables'
 
 /** Linha do caixa efetivo: só o que o card "Movimentos de caixa" da tela exibe. */
 export interface CashExportRow {
@@ -467,6 +468,17 @@ export interface ObligationExportRow {
   readonly counterpartyName: string | null
 }
 
+export interface ReceivableExportRow {
+  readonly deliveryDate: string
+  readonly customerName: string | null
+  readonly description: string | null
+  readonly chargedAmountCents: MoneyCents
+  readonly receivedCents: MoneyCents
+  readonly remainingCents: MoneyCents
+  readonly dueDate: string | null
+  readonly status: SaleReceivableStatus
+}
+
 interface FinanceExportBase {
   readonly status: 'ok' | 'too_large'
   readonly companyId: string
@@ -478,6 +490,7 @@ interface FinanceExportBase {
 
 /** Fotografia única de uma base; `too_large` nunca traz itens. */
 export type FinanceExport =
+  | (FinanceExportBase & { readonly kind: 'receivables'; readonly items: readonly ReceivableExportRow[] })
   | (FinanceExportBase & { readonly kind: 'cash'; readonly items: readonly CashExportRow[] })
   | (FinanceExportBase & {
       readonly kind: 'obligations'

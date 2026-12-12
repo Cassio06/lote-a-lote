@@ -184,7 +184,7 @@ interface RawExportInventoryItem {
   readonly current_cycle_number: number | string
   readonly origin_title: string | null
   readonly origin_type: AcquisitionType | null
-  readonly allocated_cost_cents: number | string | null
+  readonly cycle_base_cost_cents: number | string | null
   readonly cost_state: CostState
   readonly direct_cost_cents: number | string | null
   readonly total_cost_cents: number | string | null
@@ -194,6 +194,7 @@ interface RawExportInventoryItem {
 }
 
 interface RawExportInventoryPayload {
+  readonly schema_version: number
   readonly status: string
   readonly company_id: string
   readonly business_date: string
@@ -219,7 +220,7 @@ function normalizeExportItem(row: RawExportInventoryItem): InventoryExportItem {
     cycleNumber: Number(row.current_cycle_number),
     originTitle: row.origin_title,
     originType: row.origin_type,
-    allocatedCostCents: parseOptionalMoneyCents(row.allocated_cost_cents),
+    cycleBaseCostCents: parseOptionalMoneyCents(row.cycle_base_cost_cents),
     costState: row.cost_state,
     directCostCents: parseOptionalMoneyCents(row.direct_cost_cents),
     totalCostCents: parseOptionalMoneyCents(row.total_cost_cents),
@@ -945,7 +946,10 @@ export function createSupabaseInventoryService(
           !payload ||
           typeof payload !== 'object' ||
           (payload.status !== 'ok' && payload.status !== 'too_large') ||
-          !Array.isArray(payload.items)
+          payload.schema_version !== 2 ||
+          payload.company_id !== companyId ||
+          !Array.isArray(payload.items) ||
+          payload.items.some((item) => item.cycle_base_cost_cents === undefined)
         ) {
           return { ok: false, code: 'unknown', message: failure }
         }
