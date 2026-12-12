@@ -31,7 +31,7 @@ const SCHEMAS = ['public', 'internal']
 const SCHEMA_LIST = SCHEMAS.map((name) => `'${name}'`).join(',')
 const POSTGRES_IMAGE = 'public.ecr.aws/supabase/postgres:17.12.0.006'
 /** Portas de instâncias conhecidas (padrão do Supabase local e do Postgres): nunca são alvo. */
-const WELL_KNOWN_PORTS = new Set([5432, 54320, 54321, 54322, 54323, 54324, 54327, 54329, 54421, 54422, 54522])
+export const WELL_KNOWN_PORTS = new Set([5432, 54320, 54321, 54322, 54323, 54324, 54327, 54329, 54421, 54422, 54522])
 
 const results = []
 function check(code, ok, detail = '') {
@@ -41,23 +41,23 @@ function check(code, ok, detail = '') {
 }
 
 /** Retira do texto qualquer linha que possa carregar credencial. */
-function scrub(text) {
+export function scrub(text) {
   return String(text)
     .split(/\r?\n/)
     .filter((line) => line.trim() && !/(key|secret|password|token|jwt|postgres(ql)?:\/\/)/i.test(line))
     .join('\n')
 }
 
-function run(command, args, options = {}) {
+export function run(command, args, options = {}) {
   const needsShell = process.platform === 'win32' && command === 'npx'
   return spawnSync(command, args, { encoding: 'utf8', shell: needsShell, maxBuffer: 64 * 1024 * 1024, ...options })
 }
 
-function docker(args) {
+export function docker(args) {
   return run('docker', args)
 }
 
-async function freePorts(count) {
+export async function freePorts(count) {
   const servers = []
   const ports = []
   for (let i = 0; i < count; i += 1) {
@@ -74,7 +74,7 @@ async function freePorts(count) {
 // Recusa de fonte ou destino que não sejam os recursos efêmeros desta execução
 // ---------------------------------------------------------------------------
 
-function inspectContainer(name) {
+export function inspectContainer(name) {
   const res = docker(['inspect', name])
   if (res.status !== 0) return null
   const info = JSON.parse(res.stdout)[0]
@@ -142,7 +142,7 @@ function refusalSelfTest(own) {
 // Recursos próprios: Supabase efêmero (origem) e Postgres separado (destino)
 // ---------------------------------------------------------------------------
 
-async function writeSourceProject(workdir, projectId, ports) {
+export async function writeSourceProject(workdir, projectId, ports) {
   const config = (await readFile(join(REPO_DIR, 'supabase', 'config.jsonc'), 'utf8')).replace(/\r\n/g, '\n')
   const portLine = /^(\s*"(?:port|shadow_port|inspector_port)":\s*)\d+/gm
   const matches = config.match(portLine) ?? []
@@ -156,7 +156,7 @@ async function writeSourceProject(workdir, projectId, ports) {
   await cp(join(REPO_DIR, 'supabase', 'migrations'), join(workdir, 'supabase', 'migrations'), { recursive: true })
 }
 
-function parseEnv(text) {
+export function parseEnv(text) {
   const out = {}
   for (const line of text.split(/\r?\n/)) {
     const match = /^([A-Z0-9_]+)="?(.*?)"?$/.exec(line.trim())
@@ -165,7 +165,7 @@ function parseEnv(text) {
   return out
 }
 
-function pipeDump(container, args, file) {
+export function pipeDump(container, args, file) {
   return new Promise((done, fail) => {
     const child = spawn('docker', ['exec', container, ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
     const out = createWriteStream(file)
@@ -176,7 +176,7 @@ function pipeDump(container, args, file) {
   })
 }
 
-function pipeRestore(container, args, file) {
+export function pipeRestore(container, args, file) {
   return new Promise((done, fail) => {
     const child = spawn('docker', ['exec', '-i', container, ...args], { stdio: ['pipe', 'pipe', 'pipe'] })
     let stderr = ''
@@ -197,12 +197,12 @@ function rpcData(res, label) {
   return row?.response_payload ?? row
 }
 
-function isoDay(base, delta) {
+export function isoDay(base, delta) {
   const [y, m, d] = base.split('-').map(Number)
   return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10)
 }
 
-async function seedCompany({ client, sourcePg, companyId, runId, key, today, allocated, listed, expenseCents, partial }) {
+export async function seedCompany({ client, sourcePg, companyId, runId, key, today, allocated, listed, expenseCents, partial }) {
   const acquisition = rpcData(
     await client.rpc('create_acquisition_with_items', {
       p_company_id: companyId,
@@ -435,14 +435,14 @@ async function visibility(client, rlsTables, userId, ownCompany, otherCompany) {
   })
 }
 
-function stable(value) {
+export function stable(value) {
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`
   if (value && typeof value === 'object') return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(',')}}`
   return JSON.stringify(value)
 }
 
 /** A imagem sobe um servidor temporário só em socket e reinicia: só a conexão TCP prova que o definitivo está de pé. */
-async function connectWhenReady(config, attempts = 45) {
+export async function connectWhenReady(config, attempts = 45) {
   for (let i = 0; i < attempts; i += 1) {
     const client = new pg.Client(config)
     client.on('error', () => {})

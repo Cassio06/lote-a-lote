@@ -55,6 +55,35 @@ Não entram: `storage` e objetos privados (D-13), demais schemas gerenciados pel
 - A comparação de restrições `CHECK` ignora parênteses: o `pg_restore` reescreve a árvore de `AND` (`((a AND b) AND c)` vira `(a AND b AND c)`), sem mudar o sentido. As demais restrições são comparadas literalmente.
 - ACLs com valor padrão (`NULL`) e explícito do dono são tratadas como iguais (`acldefault`).
 - No destino, `auth.uid()` da imagem só devolveu usuário com `request.jwt.claim.sub`; o verificador define as duas formas de contexto. Num ambiente real, confirmar essa leitura faz parte do aceite físico.
-- `auth.users` é restaurado só em `id` e `email`: o Auth (contas, senhas, sessões) precisa do seu próprio backup e fica fora deste ensaio.
+- Neste ensaio `auth.users` é restaurado só em `id` e `email`, só para a FK. O login no Auth do destino é provado no complemento abaixo; backup de senhas, sessões e demais dados do Auth continua fora.
 - Origem e destino usam a mesma imagem e versão do Postgres (17.12); migrar entre versões diferentes não foi ensaiado.
 - Rodou em Windows com Docker Desktop; as chamadas usam só `docker` e `npx supabase`, sem ferramentas Postgres no host.
+
+## Complemento: login novo no Auth do destino (CA-19, identidade)
+
+Executar: `node scripts/verify-mvp02-restore-auth-rehearsal.mjs` (exige Docker; sem argumentos nem variáveis de ambiente; reutiliza os helpers do script acima, que só ganhou `export`). Sai com 0 só se as 19 verificações passarem. Não está ligado a nenhum workflow.
+
+**Ambiente.** Origem e destino são dois projetos Supabase locais descartáveis, `hm-mvp02-auth-o-<id>` e `hm-mvp02-auth-d-<id>`, com 16 portas alocadas pela execução. O destino tem Auth e PostgREST próprios e nenhuma migration do app. A guarda `assertEphemeralSupabase` exige, para cada lado: banco e API em loopback, portas alocadas agora e fora das portas conhecidas, contêineres do banco e do Kong com o rótulo do projeto publicando essas portas, e origem diferente de destino. Autoteste: 14 alvos inválidos recusados com código próprio e o válido aceito.
+
+**O que é restaurado no destino.** O dump `public`+`internal` e, de `auth`, só as linhas de `auth.users` e `auth.identities` dos usuários referenciados por `company_memberships`, em colunas permitidas (13 de `users`: id, e-mail, aud, role, instância, confirmação, metadados e datas; 7 de `identities`). As colunas de token do GoTrue entram vazias. Ficam de fora senha/hash, `last_sign_in_at`, sessões, refresh tokens, MFA e tokens de uso único.
+
+**O que o ensaio prova.**
+
+| Código | Prova |
+| --- | --- |
+| `IDENTIDADE-IGUAL`, `MEMBERSHIPS-IGUAIS` | Mesmos UUIDs, e-mails, metadados e identidades (id, provider, provider_id, dados) nos dois Auth; empresas e memberships com o mesmo digest de linhas. |
+| `SEM-SEGREDOS-PORTADOS` | Antes do login, o destino tem 0 senhas, 0 sessões, 0 refresh tokens, 0 fatores MFA e 0 tokens de uso único; a senha da origem e o refresh token da origem são recusados pelo Auth do destino. |
+| `SENHA-ERRADA-RECUSADA` | Controle negativo: senha incorreta não entra. |
+| `LOGIN-NOVO-DESTINO-A/B` | Senha nova, gerada na execução e definida pelo Auth do destino; `signInWithPassword` e `getUser` devolvem o mesmo UUID, e-mail e identidade da origem. |
+| `SESSOES-NOVAS` | As sessões do destino nasceram no login novo e não coincidem com as da origem. |
+| `ISOLAMENTO-AB-AUTH-POSTGREST` | Com o token do destino, pelo PostgREST: A e B veem só a própria empresa, o próprio membership e o próprio caixa; a outra empresa e o resumo financeiro dela são recusados; o acesso anônimo não vê nada; as leituras são iguais às da origem. |
+| `SALDO-A/B-DESTINO` | `query_company_financial_overview` via login no destino: 150000/35000/115000 (A) e 90000/12345/77655 (B), iguais aos da origem. |
+| `LIMPEZA` | Os dois projetos são encerrados pelo id; nenhum contêiner ou volume próprio sobra e os pré-existentes seguem intactos. |
+
+**Segurança.** Senhas, chaves, tokens e dump existem só em memória e no diretório temporário da execução, apagado no fim; a saída filtra linhas com chave, senha, token ou URL de conexão. Só e-mails `@exemplo.invalid` e dados sintéticos. Nada toca instâncias existentes nem usa `supabase stop --all`.
+
+**Limites.**
+- Os projetos locais compartilham a chave de assinatura padrão de JWT do CLI; por isso o ensaio não usa "token da origem rejeitado no destino" como prova (seria aceito pela assinatura) e prova a não portabilidade pelo refresh token, pelas sessões e pela senha. A separação de chaves entre projetos é do ambiente gerenciado.
+- A restauração das identidades é feita por SQL, com as colunas acima. Num projeto Supabase gerenciado, a forma de reinserir `auth.users`/`auth.identities` e de definir a senha nova (API de administração) precisa ser confirmada no aceite físico.
+- Fora do escopo, como antes: Storage (o app não usa objetos), D-13 (retenção, periodicidade, RPO/RTO), hosting e aceite físico continuam pendentes.
+- Provedores sociais, MFA e convites não existem no app; só a identidade de e-mail foi exercitada.
