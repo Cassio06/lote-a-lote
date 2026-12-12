@@ -302,6 +302,12 @@ No SHA `4bd74ec`, reexecutei 112 testes focados da interface, integração do Ap
 
 O aceite cobre o leitor integrado. A elegibilidade a recordes ainda depende de evidência persistida de período fechado. A visão conciliada continua condicionada às evidências da MIG-03.
 
+## Revisão de coexistência da abertura MIG-03 com o fechamento BI-01
+
+Reexecutei 112 testes focados em `b49a5e6` da efetivação e 34 em `02801b4` do fechamento. Ambos passaram nas respectivas branches. O diff mostrou que a migration de fechamento, aplicada depois da abertura, redefine a consulta e o abandono de comandos idempotentes com uma lista que omite `confirm_opening`. Isso impediria recuperar o recibo ou encerrar uma tentativa incerta da abertura no banco combinado.
+
+O Antigravity prepara a correção aditiva e as provas no banco com as duas migrations em `ctx_ee79be953976`. A integração precisa preservar os comandos anteriores, os dois novos tipos, a autorização e os retornos de reconciliação antes de liberar as confirmações na interface.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
