@@ -45,7 +45,9 @@ export function CompetenceTable({ items }: { readonly items: readonly MigrationC
               <dd className="font-semibold tabular-nums">{item.salesConfirmedCount}</dd>
             </div>
             <div>
-              <dt className="text-[11px] text-[var(--hm-text-muted)]">Custo total</dt>
+              <dt className="text-[11px] text-[var(--hm-text-muted)]">
+                {item.salesConfirmedAbsentCostCount > 0 ? 'Custo total (só os informados)' : 'Custo total'}
+              </dt>
               <dd className="font-semibold tabular-nums">{formatBrlCents(item.salesTotalCostAggregateCents)}</dd>
             </div>
             <div>
@@ -76,6 +78,10 @@ export function CompetenceTable({ items }: { readonly items: readonly MigrationC
               <dd className="font-semibold tabular-nums">
                 {item.salesConfirmedZeroCostCount} / {item.salesConfirmedZeroSalePriceCount}
               </dd>
+            </div>
+            <div>
+              <dt className="text-[11px] text-[var(--hm-text-muted)]">Custo desconhecido (escolhido)</dt>
+              <dd className="font-semibold tabular-nums">{item.salesConfirmedAbsentCostCount}</dd>
             </div>
             <div>
               <dt className="text-[11px] text-[var(--hm-text-muted)]">Sem custo / sem quantidade</dt>
@@ -141,9 +147,13 @@ export function EffectStats({
           tone={summary.conflictsUnresolvedCount > 0 ? 'attention' : 'default'}
         />
         <Stat label="Zeros confirmados por campo" value={summary.confirmedZeroFieldsCount} />
+        <Stat label="Vendas com custo desconhecido" value={summary.confirmedAbsentCostCount} />
         <Stat label="Fora da seleção da prévia" value={summary.unselectedCandidateRowsCount} />
         <Stat label="Unidades vendidas" value={summary.totalSalesQuantity} />
-        <Stat label="Custo total das vendas" value={formatBrlCents(summary.totalSalesCostAggregateCents)} />
+        <Stat
+          label={summary.confirmedAbsentCostCount > 0 ? 'Custo total (só as vendas com custo)' : 'Custo total das vendas'}
+          value={formatBrlCents(summary.totalSalesCostAggregateCents)}
+        />
         <Stat label="Receita total das vendas" value={formatBrlCents(summary.totalSalesRevenueAggregateCents)} />
         <Stat label="Total das despesas" value={formatBrlCents(summary.totalExpensesAggregateCents)} />
       </dl>

@@ -8,6 +8,8 @@ import {
 import {
   MIGRATION_BATCH_CONFIRMATION_LIMITS,
   MIGRATION_CONFIRMATION_CONTRACT_VERSION,
+  MIGRATION_CONFIRMATION_HASH_CONTRACT_TAG,
+  MIGRATION_CONFIRMATION_LEGACY_CONTRACT_VERSION,
   MIGRATION_CONTRACT_VERSION,
   MIGRATION_LEGACY_NON_EFFECTS,
   MIGRATION_MAPPING_VERSION,
@@ -249,7 +251,9 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
   describe('Versão do contrato, estados pendentes D-11/D-18 e classificação de erros', () => {
     it('preserva contrato MIG-01 e expõe versão aditiva e políticas pendentes explícitas', () => {
       expect(MIGRATION_CONTRACT_VERSION).toBe('mig-01-contract.v1')
-      expect(MIGRATION_CONFIRMATION_CONTRACT_VERSION).toBe('mig-02-contract.v1')
+      expect(MIGRATION_CONFIRMATION_CONTRACT_VERSION).toBe('mig-02-contract.v2')
+      expect(MIGRATION_CONFIRMATION_LEGACY_CONTRACT_VERSION).toBe('mig-02-contract.v1')
+      expect(MIGRATION_CONFIRMATION_HASH_CONTRACT_TAG).toBe('mig-02-contract.v1')
       expect(MIGRATION_PENDING_POLICIES_SNAPSHOT).toEqual({
         consolidationWithOperational: 'pending_d11_d18_approval',
         expenseOperationalScope: 'pending_d11_d18_approval',
@@ -1402,6 +1406,162 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       )
       expect(numConfirmedEval.fieldErrors).toHaveLength(0)
       expect(numConfirmedEval.reviewState).toBe('ready_to_confirm')
+    })
+
+    it('custo ausente (D-11): só vale por escolha explícita, nunca vira zero e é excludente com zero confirmado', () => {
+      const absentRevised = { unitCostCents: null, quantity: 2 } as const
+
+      // Em branco sem escolha continua pendente.
+      const blank = validateReviewedSalesRow(
+        makeSalesRow({ rowId: 'ab-blank', revisedOverrides: absentRevised }),
+        { companyId: COMPANY_A },
+      )
+      expect(blank.reviewState).toBe('validation_error')
+      expect(blank.hasConfirmedAbsentCost).toBe(false)
+      expect(blank.fieldErrors).toEqual([
+        expect.objectContaining({ field: 'unitCostCents', code: 'missing_unit_cost_blocks_confirmation' }),
+      ])
+
+      // Escolha explícita: confirmável, sem custo total e sem zero.
+      const absent = validateReviewedSalesRow(
+        makeSalesRow({
+          rowId: 'ab-ok',
+          revisedOverrides: {
+            ...absentRevised,
+            zeroConfirmations: {
+              unitCostZeroConfirmed: false,
+              unitSalePriceZeroConfirmed: false,
+              unitCostAbsentConfirmed: true,
+            },
+          },
+        }),
+        { companyId: COMPANY_A },
+      )
+      expect(absent.fieldErrors).toHaveLength(0)
+      expect(absent.reviewState).toBe('revised_ready')
+      expect(absent.hasConfirmedAbsentCost).toBe(true)
+      expect(absent.hasConfirmedZeroCost).toBe(false)
+      expect(absent.calculatedTotalCostCents).toBeNull()
+      expect(absent.calculatedTotalRevenueCents).toBe(250_000)
+
+      // Receita continua obrigatória.
+      const noRevenue = validateReviewedSalesRow(
+        makeSalesRow({
+          rowId: 'ab-norev',
+          revisedOverrides: {
+            ...absentRevised,
+            unitSalePriceCents: null,
+            zeroConfirmations: {
+              unitCostZeroConfirmed: false,
+              unitSalePriceZeroConfirmed: false,
+              unitCostAbsentConfirmed: true,
+            },
+          },
+        }),
+        { companyId: COMPANY_A },
+      )
+      expect(noRevenue.fieldErrors).toEqual([
+        expect.objectContaining({ code: 'missing_unit_sale_price_blocks_confirmation' }),
+      ])
+
+      // Ausência e zero confirmado são excludentes.
+      const both = validateReviewedSalesRow(
+        makeSalesRow({
+          rowId: 'ab-both',
+          revisedOverrides: {
+            ...absentRevised,
+            zeroConfirmations: {
+              unitCostZeroConfirmed: true,
+              unitSalePriceZeroConfirmed: false,
+              unitCostAbsentConfirmed: true,
+            },
+          },
+        }),
+        { companyId: COMPANY_A },
+      )
+      expect(both.fieldErrors).toEqual([
+        expect.objectContaining({ code: 'cost_absent_and_zero_confirmed_exclusive' }),
+      ])
+
+      // Marca de ausência com custo preenchido é inconsistente; zero continua exigindo confirmação própria.
+      const withValue = validateReviewedSalesRow(
+        makeSalesRow({
+          rowId: 'ab-value',
+          revisedOverrides: {
+            unitCostCents: cents(0),
+            zeroConfirmations: {
+              unitCostZeroConfirmed: false,
+              unitSalePriceZeroConfirmed: false,
+              unitCostAbsentConfirmed: true,
+            },
+          },
+        }),
+        { companyId: COMPANY_A },
+      )
+      expect(withValue.fieldErrors.map((e) => e.code)).toEqual(
+        expect.arrayContaining([
+          'cost_absent_conflicts_with_value',
+          'explicit_zero_cost_requires_confirmation',
+        ]),
+      )
+    })
+
+    it('custo ausente: o resumo conta as vendas sem custo e a forma canônica só muda quando a escolha é verdadeira', async () => {
+      const row = makeSalesRow({ rowId: 'ab-hash', revisedOverrides: { unitCostCents: null } })
+      const explicitFalse = makeSalesRow({
+        rowId: 'ab-hash',
+        revisedOverrides: {
+          unitCostCents: null,
+          zeroConfirmations: {
+            unitCostZeroConfirmed: false,
+            unitSalePriceZeroConfirmed: false,
+            unitCostAbsentConfirmed: false,
+          },
+        },
+      })
+      const chosen = makeSalesRow({
+        rowId: 'ab-hash',
+        revisedOverrides: {
+          unitCostCents: null,
+          zeroConfirmations: {
+            unitCostZeroConfirmed: false,
+            unitSalePriceZeroConfirmed: false,
+            unitCostAbsentConfirmed: true,
+          },
+        },
+      })
+      const input = (r: MigrationSalesRowSubmissionInput): ReviewMigrationBatchInput => ({
+        companyId: COMPANY_A,
+        auditFiles: makeAuditFiles(r.provenance),
+        salesRows: [r],
+        expenseRows: [],
+      })
+      // Pedido antigo (sem a chave) e pedido com falso explícito geram o mesmo hash.
+      expect(await computeMigrationContentHash(input(explicitFalse))).toBe(
+        await computeMigrationContentHash(input(row)),
+      )
+      expect(await computeMigrationContentHash(input(chosen))).not.toBe(
+        await computeMigrationContentHash(input(row)),
+      )
+      expect(serializeCanonicalMigrationBatch(input(row))).not.toContain(
+        'unitCostAbsentConfirmed',
+      )
+      expect(serializeCanonicalMigrationBatch(input(chosen))).toContain(
+        '"unitCostAbsentConfirmed":true',
+      )
+
+      const review = await evaluateMigrationBatchReview(input(chosen))
+      expect(review.canConfirm).toBe(true)
+      expect(review.contractVersion).toBe('mig-02-contract.v2')
+      expect(review.effectSummary.confirmedAbsentCostCount).toBe(1)
+      expect(review.effectSummary.confirmedZeroFieldsCount).toBe(0)
+      expect(review.effectSummary.totalSalesCostAggregateCents).toBe(0n)
+      expect(review.effectSummary.totalSalesRevenueAggregateCents).toBe(250_000n)
+      expect(review.effectSummary.byCompetence[0]).toMatchObject({
+        salesConfirmedCount: 1,
+        salesConfirmedAbsentCostCount: 1,
+        salesConfirmedZeroCostCount: 0,
+      })
     })
 
     it('rejeita dia fictício em month_only, bloqueia data futura via contexto server-only e preserva ausência de giro/caixa (CA-29)', async () => {

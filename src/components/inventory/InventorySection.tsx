@@ -19,6 +19,7 @@ import {
 } from '../../domain/inventory'
 import { downloadFile } from '../../app/downloadFile'
 import { buildInventoryCsv } from '../../inventory/inventoryCsv'
+import { describeInventoryRowTotalCost } from '../../inventory/rowCostDescription'
 import { countInventoryFilters, inventoryQueriesEqual, queryCategory, withInventoryCategory } from './inventoryCategoryScope'
 import type { ItemCondition } from '../../domain/contracts'
 import {
@@ -35,7 +36,6 @@ import {
 } from '../../inventory/pendingTechnicalEventStorage'
 import {
   TECHNICAL_RECORD_KIND_LABELS,
-  describeTotalUnitCost,
 } from '../../domain/technicalEvents'
 import type {
   InventoryAgeMode,
@@ -1588,15 +1588,7 @@ export function InventorySection({
                 {pageData.items.map((row) => {
                   const { item } = row
                   const costDesc = describeCost(row.costState, item.allocated_cost_cents)
-                  const totalCostDesc =
-                    row.directCostCents !== undefined && row.directCostCents !== null
-                      ? describeTotalUnitCost(
-                          row.costState,
-                          item.allocated_cost_cents,
-                          row.directCostCents,
-                          row.totalCostCents ?? null,
-                        )
-                      : null
+                  const totalCostDesc = describeInventoryRowTotalCost(row)
                   const priceDesc = describeListedPrice(item.listed_price_cents)
                   const ageDesc = describeAge(row.ageDays, row.ageState)
 
@@ -1700,15 +1692,7 @@ export function InventorySection({
             {pageData.items.map((row) => {
               const { item } = row
               const costDesc = describeCost(row.costState, item.allocated_cost_cents)
-              const totalCostDesc =
-                row.directCostCents !== undefined && row.directCostCents !== null
-                  ? describeTotalUnitCost(
-                      row.costState,
-                      item.allocated_cost_cents,
-                      row.directCostCents,
-                      row.totalCostCents ?? null,
-                    )
-                  : null
+              const totalCostDesc = describeInventoryRowTotalCost(row)
               const priceDesc = describeListedPrice(item.listed_price_cents)
               const ageDesc = describeAge(row.ageDays, row.ageState)
 

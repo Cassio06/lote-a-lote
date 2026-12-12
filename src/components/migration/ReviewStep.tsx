@@ -13,7 +13,15 @@ import {
 import { ExpenseReviewRow } from './ExpenseReviewRow'
 import { Notice, SheetTabs, Stat } from './migrationUi'
 import type { PendingMigrationSnapshot } from './pendingMigrationController'
-import { mapRowLabels, type ExpenseDraftRow, type ReviewSheetSource, type SalesDraftRow } from './reviewModel'
+import {
+  canMarkCostAbsent,
+  isCostMarkedAbsent,
+  mapRowLabels,
+  setSalesCostAbsent,
+  type ExpenseDraftRow,
+  type ReviewSheetSource,
+  type SalesDraftRow,
+} from './reviewModel'
 import { SalesReviewRow } from './SalesReviewRow'
 import { CheckField, FieldMessages } from './reviewUi'
 import type { ReviewSession } from './useReviewSession'
@@ -152,6 +160,18 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
   }
 
   const labels = useMemo(() => mapRowLabels(draft), [draft])
+  const costBulk = useMemo(
+    () => ({
+      markable: draft.sales.filter(canMarkCostAbsent).map((row) => row.submission.rowId),
+      marked: draft.sales.filter(isCostMarkedAbsent).map((row) => row.submission.rowId),
+    }),
+    [draft.sales],
+  )
+  function bulkSetCostAbsent(rowIds: readonly string[], absent: boolean) {
+    for (const rowId of rowIds) {
+      session.updateSales(rowId, (row) => setSalesCostAbsent(row, absent))
+    }
+  }
   const result = review?.result ?? null
   const pendingMarker = snapshot.marker !== null
   const canConfirmNow = validity === 'current' && result?.canConfirm === true
@@ -265,6 +285,41 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
                 </select>
               </div>
             </div>
+
+            {costBulk.markable.length > 0 || costBulk.marked.length > 0 ? (
+              <div
+                role="group"
+                aria-label="Vendas sem custo informado"
+                className="hm-surface-subtle flex min-w-0 flex-col gap-2 rounded-xl p-3"
+              >
+                <p className="text-xs leading-relaxed text-[var(--hm-text-secondary)]">
+                  {costBulk.markable.length} venda(s) incluída(s) no lote estão sem custo. Se você não sabe quanto custou,
+                  o custo fica sem informação (nunca R$ 0,00): a receita entra no histórico e o lucro dessas vendas
+                  fica indisponível.
+                  {costBulk.marked.length > 0 ? ` ${costBulk.marked.length} já estão marcadas como custo desconhecido.` : ''}
+                </p>
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                  {costBulk.markable.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => bulkSetCostAbsent(costBulk.markable, true)}
+                      className={SECONDARY_BUTTON}
+                    >
+                      Não sei quanto custou: marcar as {costBulk.markable.length} vendas sem custo
+                    </button>
+                  ) : null}
+                  {costBulk.marked.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => bulkSetCostAbsent(costBulk.marked, false)}
+                      className={SECONDARY_BUTTON}
+                    >
+                      Desfazer a marca nas {costBulk.marked.length} vendas
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
 
             <p role="status" aria-live="polite" className="text-xs text-[var(--hm-text-secondary)]">
               {filtered.length === 0
@@ -430,8 +485,11 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
                 despesa(s)
               </strong>{' '}
               apenas no histórico legado, por competência (custo {formatBrlCents(result.effectSummary.totalSalesCostAggregateCents)}
-              , receita {formatBrlCents(result.effectSummary.totalSalesRevenueAggregateCents)}). Não cria caixa, estoque,
-              venda operacional nem garantia e não altera o lucro operacional.
+              , receita {formatBrlCents(result.effectSummary.totalSalesRevenueAggregateCents)}
+              {result.effectSummary.confirmedAbsentCostCount > 0
+                ? `; ${result.effectSummary.confirmedAbsentCostCount} venda(s) ficam com custo desconhecido, fora da soma do custo e sem lucro calculado`
+                : ''}
+              ). Não cria caixa, estoque, venda operacional nem garantia e não altera o lucro operacional.
             </p>
             <CheckField
               id={`${uid}-ack`}

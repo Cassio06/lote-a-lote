@@ -16,6 +16,7 @@ import {
   isSalesRowRevised,
   restoreSalesOriginal,
   setSalesConflictResolution,
+  setSalesCostAbsent,
   setSalesDisposition,
   setSalesFlag,
   setSalesProductName,
@@ -181,6 +182,16 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
                   hint="Vale só para este valor, nesta linha. Mudar o custo desfaz a confirmação."
                 >
                   Confirmo que o custo unitário é R$ 0,00 nesta linha
+                </CheckField>
+              ) : null}
+              {revised.unitCostCents === null ? (
+                <CheckField
+                  id={`${uid}-cost-absent`}
+                  checked={revised.zeroConfirmations.unitCostAbsentConfirmed === true}
+                  onChange={(value) => edit((current) => setSalesCostAbsent(current, value))}
+                  hint="O custo fica sem informação, nunca R$ 0,00. A receita entra no histórico; lucro e margem desta venda ficam indisponíveis. Digitar um custo desfaz a escolha."
+                >
+                  Não sei quanto custou
                 </CheckField>
               ) : null}
             </TextField>

@@ -183,7 +183,7 @@ describe('MIG-02 · etapa de revisão e confirmação', () => {
     await runPreflight(user)
     const row = within(rowItem(4, 'Fonte Gama'))
     expect(row.getByText(/Quantidade ausente não pode ser presumida como 0 ou 1/)).toBeInTheDocument()
-    expect(row.getByText(/Custo unitário ausente \(diferente de zero\)/)).toBeInTheDocument()
+    expect(row.getByText(/Custo unitário não informado/)).toBeInTheDocument()
     expect(row.getByLabelText('Quantidade')).toHaveAttribute('aria-invalid', 'true')
     expect(screen.getByRole('list', { name: 'Pendências que impedem a confirmação' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Confirmar lote no histórico legado' })).toBeNull()
@@ -197,6 +197,52 @@ describe('MIG-02 · etapa de revisão e confirmação', () => {
     await waitFor(() => expect(screen.queryByText(/A conferência não vale mais/)).toBeNull())
     expect(screen.getByRole('button', { name: 'Confirmar lote no histórico legado' })).toBeDisabled()
     expect(screen.getByText(/O que esta confirmação faz/)).toBeInTheDocument()
+  })
+
+  it('permite confirmar venda sem custo só por escolha explícita, nunca como zero, por linha e em lote', async () => {
+    const user = setup()
+    renderSection(service)
+    await openReview(user, [salesCsvFile()], [[4, 'Fonte Gama']])
+
+    await chooseDisposition(user, rowItem(4, 'Fonte Gama'), 'Confirmar no histórico legado')
+    const row = within(rowItem(4, 'Fonte Gama'))
+    await user.type(row.getByLabelText('Quantidade'), '1')
+
+    // Em branco sem escolha continua pendente.
+    await runPreflight(user)
+    expect(row.getByText(/Custo unitário não informado/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Confirmar lote no histórico legado' })).toBeNull()
+
+    // Escolha por linha: o custo fica vazio (nunca zero) e a marca vai no pedido.
+    const absent = row.getByRole('checkbox', { name: 'Não sei quanto custou' })
+    expect(absent).not.toBeChecked()
+    await user.click(absent)
+    expect(row.getByLabelText('Custo unitário')).toHaveValue('')
+    await runPreflight(user)
+    expect(row.queryByText(/Custo unitário não informado/)).toBeNull()
+    const sentRow = input(service, 1).salesRows.find((r) => r.provenance.rowNumber === 4)
+    expect(sentRow?.revised.unitCostCents).toBeNull()
+    expect(sentRow?.revised.zeroConfirmations).toEqual({
+      unitCostZeroConfirmed: false,
+      unitSalePriceZeroConfirmed: false,
+      unitCostAbsentConfirmed: true,
+    })
+    expect(screen.getByText('Vendas com custo desconhecido').nextElementSibling).toHaveTextContent('1')
+    expect(screen.getByText(/1 venda\(s\) ficam com custo desconhecido/)).toBeInTheDocument()
+
+    // Digitar um custo desfaz a escolha; apagar não volta a valer sozinho.
+    const cost = row.getByLabelText('Custo unitário')
+    await user.type(cost, '10,00')
+    expect(row.queryByRole('checkbox', { name: 'Não sei quanto custou' })).toBeNull()
+    await user.clear(cost)
+    expect(row.getByRole('checkbox', { name: 'Não sei quanto custou' })).not.toBeChecked()
+
+    // Em lote: marca e desfaz todas as vendas incluídas sem custo.
+    const group = screen.getByRole('group', { name: 'Vendas sem custo informado' })
+    await user.click(within(group).getByRole('button', { name: /marcar as 1 vendas sem custo/ }))
+    expect(row.getByRole('checkbox', { name: 'Não sei quanto custou' })).toBeChecked()
+    await user.click(within(group).getByRole('button', { name: /Desfazer a marca nas 1 vendas/ }))
+    expect(row.getByRole('checkbox', { name: 'Não sei quanto custou' })).not.toBeChecked()
   })
 
   it('exige zero explícito por linha e campo e derruba a confirmação quando o valor muda', async () => {

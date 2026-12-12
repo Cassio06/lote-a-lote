@@ -118,6 +118,8 @@ export type {
 export {
   MIGRATION_BATCH_CONFIRMATION_LIMITS,
   MIGRATION_CONFIRMATION_CONTRACT_VERSION,
+  MIGRATION_CONFIRMATION_HASH_CONTRACT_TAG,
+  MIGRATION_CONFIRMATION_LEGACY_CONTRACT_VERSION,
   MIGRATION_LEGACY_NON_EFFECTS,
   MIGRATION_PENDING_POLICIES_SNAPSHOT,
   MIGRATION_REVERSAL_PENDING_STATE,
@@ -125,6 +127,7 @@ export {
   type CanonicalRowOrigin,
   type ConfirmMigrationBatchInput,
   type ConfirmMigrationBatchResult,
+  type MigrationConfirmationPersistedContractVersion,
   type ExistingLegacyRecordSummary,
   type IntraBatchSimilarRowSummary,
   type LegacyExpenseBaseKind,

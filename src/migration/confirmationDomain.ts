@@ -15,6 +15,7 @@ import type { ExpenseConferenceRow, PreparedProvenance, PreparedSalesRow } from 
 import {
   MIGRATION_BATCH_CONFIRMATION_LIMITS,
   MIGRATION_CONFIRMATION_CONTRACT_VERSION,
+  MIGRATION_CONFIRMATION_HASH_CONTRACT_TAG,
   MIGRATION_LEGACY_NON_EFFECTS,
   MIGRATION_PENDING_POLICIES_SNAPSHOT,
   MIGRATION_REVERSAL_PENDING_STATE,
@@ -151,7 +152,11 @@ const ALLOWED_SALES_REVISED_KEYS = new Set([
   'competence',
   'notes',
 ])
-const ALLOWED_SALES_ZERO_KEYS = new Set(['unitCostZeroConfirmed', 'unitSalePriceZeroConfirmed'])
+const ALLOWED_SALES_ZERO_KEYS = new Set([
+  'unitCostZeroConfirmed',
+  'unitSalePriceZeroConfirmed',
+  'unitCostAbsentConfirmed',
+])
 const ALLOWED_EXPENSE_ROW_KEYS = new Set([
   'rowId',
   'selected',
@@ -847,7 +852,6 @@ function areSalesCandidatesSimilar(
     anyUnknownCompetence &&
     incoming.revised.quantity !== null &&
     incoming.revised.quantity === candidate.quantity &&
-    incoming.revised.unitCostCents !== null &&
     incoming.revised.unitCostCents === candidate.unitCostCents &&
     incoming.revised.unitSalePriceCents !== null &&
     incoming.revised.unitSalePriceCents === candidate.unitSalePriceCents
@@ -1622,6 +1626,9 @@ export function validateReviewedSalesRow(
 
   const hasConfirmedZeroCost =
     costCheck.ok && costCheck.cents === 0 && row.revised.zeroConfirmations.unitCostZeroConfirmed
+  // D-11: custo ausente só vale por escolha explícita; ausente nunca é zero.
+  const absentCostFlag = row.revised.zeroConfirmations.unitCostAbsentConfirmed === true
+  const hasConfirmedAbsentCost = costCheck.ok && costCheck.cents === null && absentCostFlag
   const hasConfirmedZeroSalePrice =
     priceCheck.ok &&
     priceCheck.cents === 0 &&
@@ -1713,6 +1720,7 @@ export function validateReviewedSalesRow(
       totalCostDivergenceCents,
       totalRevenueDivergenceCents,
       hasConfirmedZeroCost,
+      hasConfirmedAbsentCost,
       hasConfirmedZeroSalePrice,
       conflict,
       fieldErrors: errors,
@@ -1779,6 +1787,7 @@ export function validateReviewedSalesRow(
       totalCostDivergenceCents,
       totalRevenueDivergenceCents,
       hasConfirmedZeroCost,
+      hasConfirmedAbsentCost,
       hasConfirmedZeroSalePrice,
       conflict,
       fieldErrors: errors,
@@ -1874,6 +1883,7 @@ export function validateReviewedSalesRow(
         totalCostDivergenceCents,
         totalRevenueDivergenceCents,
         hasConfirmedZeroCost,
+        hasConfirmedAbsentCost,
         hasConfirmedZeroSalePrice,
         conflict,
         fieldErrors: errors,
@@ -1892,6 +1902,7 @@ export function validateReviewedSalesRow(
         totalCostDivergenceCents,
         totalRevenueDivergenceCents,
         hasConfirmedZeroCost,
+        hasConfirmedAbsentCost,
         hasConfirmedZeroSalePrice,
         conflict,
         fieldErrors: errors,
@@ -1913,6 +1924,7 @@ export function validateReviewedSalesRow(
       totalCostDivergenceCents,
       totalRevenueDivergenceCents,
       hasConfirmedZeroCost,
+      hasConfirmedAbsentCost,
       hasConfirmedZeroSalePrice,
       conflict,
       fieldErrors: errors,
@@ -1933,6 +1945,7 @@ export function validateReviewedSalesRow(
       totalCostDivergenceCents,
       totalRevenueDivergenceCents,
       hasConfirmedZeroCost,
+      hasConfirmedAbsentCost,
       hasConfirmedZeroSalePrice,
       conflict,
       fieldErrors: errors,
@@ -1953,6 +1966,7 @@ export function validateReviewedSalesRow(
       totalCostDivergenceCents,
       totalRevenueDivergenceCents,
       hasConfirmedZeroCost,
+      hasConfirmedAbsentCost,
       hasConfirmedZeroSalePrice,
       conflict,
       fieldErrors: errors,
@@ -2007,25 +2021,50 @@ export function validateReviewedSalesRow(
 
   if (costCheck.ok) {
     if (costCheck.cents === null) {
-      errors.push({
-        rowId: row.rowId,
-        rowKind: 'sales',
-        field: 'unitCostCents',
-        code: 'missing_unit_cost_blocks_confirmation',
-        severity: 'error',
-        message:
-          'Custo unitário ausente (diferente de zero). Preencha o custo ou mantenha a linha em revisão.',
-      })
-    } else if (costCheck.cents === 0 && !row.revised.zeroConfirmations.unitCostZeroConfirmed) {
-      errors.push({
-        rowId: row.rowId,
-        rowKind: 'sales',
-        field: 'unitCostCents',
-        code: 'explicit_zero_cost_requires_confirmation',
-        severity: 'error',
-        message:
-          'Custo R$ 0,00 exige confirmação explícita nesta linha (zero informado é diferente de valor ausente).',
-      })
+      if (!absentCostFlag) {
+        errors.push({
+          rowId: row.rowId,
+          rowKind: 'sales',
+          field: 'unitCostCents',
+          code: 'missing_unit_cost_blocks_confirmation',
+          severity: 'error',
+          message:
+            'Custo unitário não informado. Preencha o custo ou escolha "Não sei quanto custou".',
+        })
+      } else if (row.revised.zeroConfirmations.unitCostZeroConfirmed) {
+        errors.push({
+          rowId: row.rowId,
+          rowKind: 'sales',
+          field: 'unitCostCents',
+          code: 'cost_absent_and_zero_confirmed_exclusive',
+          severity: 'error',
+          message:
+            'Custo ausente e custo zero confirmado não podem valer ao mesmo tempo. Escolha só um.',
+        })
+      }
+    } else {
+      if (absentCostFlag) {
+        errors.push({
+          rowId: row.rowId,
+          rowKind: 'sales',
+          field: 'unitCostCents',
+          code: 'cost_absent_conflicts_with_value',
+          severity: 'error',
+          message:
+            'A linha tem custo preenchido e também está marcada como custo desconhecido. Limpe o custo ou desfaça a marca.',
+        })
+      }
+      if (costCheck.cents === 0 && !row.revised.zeroConfirmations.unitCostZeroConfirmed) {
+        errors.push({
+          rowId: row.rowId,
+          rowKind: 'sales',
+          field: 'unitCostCents',
+          code: 'explicit_zero_cost_requires_confirmation',
+          severity: 'error',
+          message:
+            'Custo R$ 0,00 exige confirmação explícita nesta linha (zero informado é diferente de valor ausente).',
+        })
+      }
     }
   }
 
@@ -2110,6 +2149,7 @@ export function validateReviewedSalesRow(
     totalCostDivergenceCents,
     totalRevenueDivergenceCents,
     hasConfirmedZeroCost,
+    hasConfirmedAbsentCost,
     hasConfirmedZeroSalePrice,
     conflict,
     fieldErrors: errors,
@@ -2937,6 +2977,10 @@ function canonicalizeSalesRowForContentHash(
       zeroConfirmations: {
         unitCostZeroConfirmed: row.revised.zeroConfirmations.unitCostZeroConfirmed,
         unitSalePriceZeroConfirmed: row.revised.zeroConfirmations.unitSalePriceZeroConfirmed,
+        // Só entra na forma canônica quando verdadeira: pedidos antigos mantêm o mesmo hash.
+        ...(row.revised.zeroConfirmations.unitCostAbsentConfirmed === true
+          ? { unitCostAbsentConfirmed: true }
+          : {}),
       },
       subtotalDivergenceConfirmed: row.revised.subtotalDivergenceConfirmed,
       competence: canonicalizeCompetence(row.revised.competence),
@@ -3014,7 +3058,7 @@ function buildCanonicalContentObject(input: ReviewMigrationBatchInput): Record<s
     .sort((a, b) => compareUnicodeCodePoints(String(a.rowId), String(b.rowId)))
 
   return {
-    contractVersion: MIGRATION_CONFIRMATION_CONTRACT_VERSION,
+    contractVersion: MIGRATION_CONFIRMATION_HASH_CONTRACT_TAG,
     companyId: input.companyId.trim(),
     unselectedCandidateRowsCount: input.unselectedCandidateRowsCount ?? 0,
     auditFiles: sortedAuditFiles,
@@ -3116,7 +3160,7 @@ export async function computeMigrationReviewContextHash(params: {
   readonly expenseRows: readonly ReviewedExpenseRowResult[]
 }): Promise<string> {
   const canonicalContext = canonicalJsonStringify({
-    contractVersion: MIGRATION_CONFIRMATION_CONTRACT_VERSION,
+    contractVersion: MIGRATION_CONFIRMATION_HASH_CONTRACT_TAG,
     companyId: params.companyId.trim(),
     serverBusinessDate: params.serverBusinessDate,
     serverTimezone: params.serverTimezone,
@@ -3190,6 +3234,7 @@ interface MutableCompetenceBucket {
   salesMissingCostCount: number
   salesMissingQuantityCount: number
   salesConfirmedZeroCostCount: number
+  salesConfirmedAbsentCostCount: number
   salesConfirmedZeroSalePriceCount: number
   salesTotalCostAggregateCents: AggregateMoneyCents
   salesTotalRevenueAggregateCents: AggregateMoneyCents
@@ -3229,6 +3274,7 @@ function getOrCreateBucket(
     salesMissingCostCount: 0,
     salesMissingQuantityCount: 0,
     salesConfirmedZeroCostCount: 0,
+    salesConfirmedAbsentCostCount: 0,
     salesConfirmedZeroSalePriceCount: 0,
     salesTotalCostAggregateCents: 0n,
     salesTotalRevenueAggregateCents: 0n,
@@ -3583,6 +3629,7 @@ export async function evaluateMigrationBatchReview(
   let conflictsUnresolvedCount = 0
   let conflictsResolvedAsDistinctCount = 0
   let confirmedZeroFieldsCount = 0
+  let confirmedAbsentCostCount = 0
   let totalSalesCostAggregateCents: AggregateMoneyCents = 0n
   let totalSalesRevenueAggregateCents: AggregateMoneyCents = 0n
   let totalSalesQuantity = 0
@@ -3626,6 +3673,10 @@ export async function evaluateMigrationBatchReview(
       if (evaluated.hasConfirmedZeroCost) {
         confirmedZeroFieldsCount += 1
         bucket.salesConfirmedZeroCostCount += 1
+      }
+      if (evaluated.hasConfirmedAbsentCost) {
+        confirmedAbsentCostCount += 1
+        bucket.salesConfirmedAbsentCostCount += 1
       }
       if (evaluated.hasConfirmedZeroSalePrice) {
         confirmedZeroFieldsCount += 1
@@ -3763,6 +3814,7 @@ export async function evaluateMigrationBatchReview(
     conflictsUnresolvedCount,
     conflictsResolvedAsDistinctCount,
     confirmedZeroFieldsCount,
+    confirmedAbsentCostCount,
     totalSalesCostAggregateCents,
     totalSalesRevenueAggregateCents,
     totalSalesQuantity,

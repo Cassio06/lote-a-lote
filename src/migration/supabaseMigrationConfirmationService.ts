@@ -12,6 +12,8 @@ import {
 import type { PreparedProvenance } from './types'
 import {
   MIGRATION_CONFIRMATION_CONTRACT_VERSION,
+  MIGRATION_CONFIRMATION_LEGACY_CONTRACT_VERSION,
+  type MigrationConfirmationPersistedContractVersion,
   MIGRATION_LEGACY_NON_EFFECTS,
   MIGRATION_PENDING_POLICIES_SNAPSHOT,
   MIGRATION_REVERSAL_PENDING_STATE,
@@ -330,6 +332,7 @@ function parseCompetenceSummary(raw: unknown): MigrationCompetenceSummary {
     salesMissingCostCount: Number(rec.salesMissingCostCount ?? 0),
     salesMissingQuantityCount: Number(rec.salesMissingQuantityCount ?? 0),
     salesConfirmedZeroCostCount: Number(rec.salesConfirmedZeroCostCount ?? 0),
+    salesConfirmedAbsentCostCount: Number(rec.salesConfirmedAbsentCostCount ?? 0),
     salesConfirmedZeroSalePriceCount: Number(rec.salesConfirmedZeroSalePriceCount ?? 0),
     salesTotalCostAggregateCents: parseAggregateMoneyCents(
       (rec.salesTotalCostAggregateCents as string | number | bigint | undefined) ?? '0',
@@ -369,6 +372,7 @@ function parseEffectSummary(raw: unknown): MigrationBatchEffectSummary {
     conflictsUnresolvedCount: Number(rec.conflictsUnresolvedCount ?? 0),
     conflictsResolvedAsDistinctCount: Number(rec.conflictsResolvedAsDistinctCount ?? 0),
     confirmedZeroFieldsCount: Number(rec.confirmedZeroFieldsCount ?? 0),
+    confirmedAbsentCostCount: Number(rec.confirmedAbsentCostCount ?? 0),
     totalSalesCostAggregateCents: parseAggregateMoneyCents(
       (rec.totalSalesCostAggregateCents as string | number | bigint | undefined) ?? '0',
     ),
@@ -403,6 +407,7 @@ function parseReviewedSalesRow(raw: unknown): ReviewedSalesRowResult {
     totalCostDivergenceCents: parseOptionalSignedMoneyCents(rec.totalCostDivergenceCents),
     totalRevenueDivergenceCents: parseOptionalSignedMoneyCents(rec.totalRevenueDivergenceCents),
     hasConfirmedZeroCost: Boolean(rec.hasConfirmedZeroCost),
+    hasConfirmedAbsentCost: Boolean(rec.hasConfirmedAbsentCost),
     hasConfirmedZeroSalePrice: Boolean(rec.hasConfirmedZeroSalePrice),
     conflict: parseRowConflict(rec.conflict),
     fieldErrors: asArray(rec.fieldErrors).map(parseFieldValidationError),
@@ -450,10 +455,20 @@ function parseReviewedExpenseRow(raw: unknown): ReviewedExpenseRowResult {
   }
 }
 
+/**
+ * Recibos gravados antes da v2 trazem `mig-02-contract.v1` e continuam recuperáveis; qualquer
+ * outro valor é tratado como a versão atual.
+ */
+function parseContractVersion(raw: unknown): MigrationConfirmationPersistedContractVersion {
+  return raw === MIGRATION_CONFIRMATION_LEGACY_CONTRACT_VERSION
+    ? MIGRATION_CONFIRMATION_LEGACY_CONTRACT_VERSION
+    : MIGRATION_CONFIRMATION_CONTRACT_VERSION
+}
+
 function parseReviewBatchResult(raw: unknown): ReviewMigrationBatchResult {
   const rec = asRecord(raw)
   return {
-    contractVersion: MIGRATION_CONFIRMATION_CONTRACT_VERSION,
+    contractVersion: parseContractVersion(rec.contractVersion),
     companyId: String(rec.companyId ?? ''),
     contentHash: String(rec.contentHash ?? ''),
     reviewContextHash: String(rec.reviewContextHash ?? ''),
@@ -551,7 +566,7 @@ function parseConfirmBatchResult(
 ): ConfirmMigrationBatchResult {
   const rec = asRecord(raw)
   return {
-    contractVersion: MIGRATION_CONFIRMATION_CONTRACT_VERSION,
+    contractVersion: parseContractVersion(rec.contractVersion),
     batchId: String(rec.batchId ?? ''),
     companyId: String(rec.companyId ?? ''),
     executionId: overrides?.executionId ?? String(rec.executionId ?? ''),
