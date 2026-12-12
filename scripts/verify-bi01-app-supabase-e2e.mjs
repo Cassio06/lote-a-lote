@@ -506,9 +506,43 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
       !rankingCall.body.p_end_date?.startsWith(competenceKey)) {
     throw new Error(`Ranking não recebeu o recorte do Painel: ${JSON.stringify(rankingCall)}`)
   }
+  const returnRequestStart = cdp.rpcCalls.length
   await clickButton(cdp, 'Voltar ao Painel', 'main')
   await waitForText(cdp, 'Abrir inteligência')
   await waitForCondition(cdp, 'document.querySelector(\'button[aria-label="Remover filtro de categoria"]\') !== null', 'filtro restaurado no Painel')
+  // CA-46: a volta preserva competência, valor, recorte da consulta e origem (foco).
+  await waitForCondition(cdp, `(document.body.innerText ?? '').replace(/\\u00a0/g, ' ').includes(${JSON.stringify(brl(50_000))})`,
+    'lucro do recorte exibido no Painel após a volta')
+  await sleep(1500) // tempo para qualquer consulta tardia da volta ser registrada
+  const readWrappedField = (labelText) => cdp.eval(`(() => {
+    const label = Array.from(document.querySelectorAll('label')).find((l) => (l.innerText || '').trim() === ${JSON.stringify(labelText)});
+    const el = label ? (label.htmlFor ? document.getElementById(label.htmlFor) : label.querySelector('input, select, textarea')) : null;
+    return el ? el.value : null;
+  })()`)
+  if (await readWrappedField('Competência de') === null) {
+    await clickButton(cdp, 'Recorte e filtros', 'main')
+    await waitForCondition(cdp, `Array.from(document.querySelectorAll('label')).some((l) => (l.innerText || '').trim() === 'Competência de')`,
+      'campos do recorte visíveis no Painel após a volta')
+  }
+  const returnedFrom = await readWrappedField('Competência de')
+  const returnedTo = await readWrappedField('até')
+  if (returnedFrom !== competenceKey || returnedTo !== competenceKey) {
+    throw new Error(`A volta ao Painel perdeu a competência aplicada: de=${returnedFrom} até=${returnedTo}, esperado ${competenceKey}.`)
+  }
+  if (!(await bodyText(cdp)).includes(brl(50_000))) {
+    throw new Error('A volta ao Painel não mostrou o mesmo lucro do recorte aplicado.')
+  }
+  const strayCall = cdp.rpcCalls.slice(returnRequestStart).find((call) =>
+    call.rpc === 'query_bi01_operational_dataset' && (call.body.p_category !== 'GPU' ||
+      call.body.p_start_month !== competenceKey || call.body.p_end_month !== competenceKey))
+  if (strayCall) {
+    throw new Error(`Consulta após a volta ao Painel usou outro recorte: ${JSON.stringify(strayCall.body)}`)
+  }
+  // O app promete foco em #conteudo-principal ao voltar (App.tsx, focusAfterDashboardLink); não restaura rolagem nem o cartão.
+  const returnFocus = await cdp.eval('document.activeElement?.id ?? null')
+  if (returnFocus !== 'conteudo-principal') {
+    throw new Error(`A volta ao Painel deveria focar #conteudo-principal; foco em: ${returnFocus}`)
+  }
   return { layout, competenceKey, cashStart, cashEnd, exportedRows: rows.length, rankingFilter: rankingCategory }
 }
 
