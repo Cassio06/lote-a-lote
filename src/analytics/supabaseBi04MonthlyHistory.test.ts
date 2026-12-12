@@ -347,3 +347,145 @@ describe('BI-04 · leitor do Painel · prova mensal da abertura (visão concilia
     expect(monthlyCalls).toEqual([[RPC, { p_company_id: COMPANY_A }]])
   })
 })
+
+const SALES_RPC = 'query_opening_monthly_sales_values'
+
+const salesMonths = [
+  { competenceKey: '2026-08', status: 'candidate', netRevenueCents: '150000', recognizedCostCents: '100000', salesProfitCents: '50000' },
+  { competenceKey: '2026-09', status: 'no_data' },
+  { competenceKey: '2026-10', status: 'blocked', reason: 'overlap_unresolved' },
+]
+
+function salesReady(over: Record<string, unknown> = {}) {
+  return {
+    companyId: COMPANY_A,
+    status: 'ready',
+    openingId: 'open-1',
+    referenceDate: REFERENCE_DATE,
+    boundReviewVersion: 'rv-1',
+    months: salesMonths,
+    ...over,
+  }
+}
+
+async function salesDashboard(
+  sales: RpcReply | undefined,
+  overrides: Partial<Bi04DashboardQuery> = {},
+  opening: RpcReply = OPENING,
+) {
+  const fake = fakeClient({ get_migration_opening_state: opening, ...(sales ? { [SALES_RPC]: sales } : {}) })
+  const result = await createSupabaseBi04DashboardService(fake.client, { now: NOW }).queryDashboard(
+    COMPANY_A,
+    query(overrides),
+  )
+  return { fake, result }
+}
+
+describe('BI-04 · leitor do Painel · apuração mensal de vendas (visão conciliada)', () => {
+  it('lê a RPC uma vez, com empresa e recorte pré-corte, e entrega os meses sem somar', async () => {
+    const { fake, result } = await salesDashboard({ data: salesReady(), error: null })
+    const report = reportOf(result)
+
+    expect(fake.called().filter((fn) => fn === SALES_RPC)).toHaveLength(1)
+    expect(fake.rpc.mock.calls.find(([fn]) => fn === SALES_RPC)?.[1]).toEqual({
+      p_company_id: COMPANY_A,
+      p_from_month: '2026-08',
+      p_to_month: '2026-10',
+    })
+    expect(report.reconciled.monthlySalesValues).toMatchObject({
+      status: 'ready',
+      scope: 'pre_cutoff_sales_only',
+      releasesMonths: false,
+      affectsTotals: false,
+      candidateMonthCount: 1,
+      noDataMonthCount: 1,
+      blockedMonthCount: 1,
+    })
+    expect(report.reconciled.monthlySalesValues?.months[0]).toMatchObject({ salesProfitCents: 50000n })
+  })
+
+  it('limita o fim do pedido ao último mês inteiro antes do corte', async () => {
+    const { fake } = await salesDashboard({ data: salesReady({ months: [] }), error: null }, { endMonth: '2026-12' })
+    expect(fake.rpc.mock.calls.find(([fn]) => fn === SALES_RPC)?.[1]).toMatchObject({ p_to_month: '2026-10' })
+  })
+
+  it('não consulta quando o período não tem mês inteiro antes do corte', async () => {
+    const { fake, result } = await salesDashboard(undefined, { startMonth: '2026-11', endMonth: '2026-12' })
+    expect(fake.called()).not.toContain(SALES_RPC)
+    expect(reportOf(result).reconciled).not.toHaveProperty('monthlySalesValues')
+  })
+
+  it('a apuração não muda totais, meses, lacunas, frescura nem a prova mensal', async () => {
+    const ok = reportOf((await salesDashboard({ data: salesReady(), error: null })).result)
+    const failed = reportOf((await salesDashboard(FAILURE)).result)
+    const strip = (report: Bi04DashboardReport) => {
+      const { monthlySalesValues, ...rest } = report.reconciled
+      void monthlySalesValues
+      return rest
+    }
+    expect(strip(ok)).toEqual(strip(failed))
+    expect(ok.reconciled.periodTotals).toBeNull()
+    expect(ok.reconciled.snapshotFreshness).toBe('stale_or_unverified')
+    expect(ok.reconciled.months.every((month) => !month.includedInTotals)).toBe(true)
+  })
+
+  it('prova não verificada chega sem valores', async () => {
+    const { result } = await salesDashboard({ data: { companyId: COMPANY_A, status: 'proof_unverified' }, error: null })
+    expect(reportOf(result).reconciled.monthlySalesValues).toMatchObject({ status: 'proof_unverified', months: [] })
+  })
+
+  it('erro da RPC, permissão negada e resposta malformada degradam só o cartão', async () => {
+    const failed = await salesDashboard(FAILURE)
+    expect(reportOf(failed.result).reconciled.monthlySalesValues).toMatchObject({ status: 'read_unavailable', unreadableReason: 'read_failed' })
+    const denied = await salesDashboard({ data: null, error: { code: '42501', message: 'permission denied' } })
+    expect(reportOf(denied.result).reconciled.monthlySalesValues).toMatchObject({ status: 'read_unavailable', unreadableReason: 'permission_denied' })
+    for (const data of [null, { status: 'ready', companyId: COMPANY_A }, salesReady({ months: [{ ...salesMonths[0], salesProfitCents: '1' }] })]) {
+      const malformed = await salesDashboard({ data, error: null })
+      expect(reportOf(malformed.result).reconciled.monthlySalesValues).toMatchObject({ status: 'read_unavailable', unreadableReason: 'read_failed' })
+    }
+  })
+
+  it('sessão expirada falha o relatório como nas demais fontes', async () => {
+    expect((await salesDashboard(EXPIRED)).result).toMatchObject({ ok: false, code: 'session_expired' })
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['empresa alheia', { companyId: 'company-b' }],
+    ['abertura alheia', { openingId: 'open-9' }],
+    ['corte alheio', { referenceDate: '2026-11-16' }],
+    ['revisão alheia', { boundReviewVersion: 'rv-2' }],
+  ])('resposta com %s degrada como escopo divergente, sem valor', async (_label, over) => {
+    const { result } = await salesDashboard({ data: salesReady(over), error: null })
+    expect(reportOf(result).reconciled.monthlySalesValues).toMatchObject({
+      status: 'read_unavailable', unreadableReason: 'scope_mismatch', months: [],
+    })
+  })
+
+  it('mês fora do pedido degrada como incoerente', async () => {
+    const { result } = await salesDashboard({ data: salesReady({ months: [{ competenceKey: '2026-11', status: 'no_data' }] }), error: null })
+    expect(reportOf(result).reconciled.monthlySalesValues).toMatchObject({
+      status: 'read_unavailable', unreadableReason: 'inconsistent_response',
+    })
+  })
+
+  it.each(['operational', 'legacy'] as const)('no modo %s não consulta a RPC e não cria o campo', async (source) => {
+    const { fake, result } = await salesDashboard({ data: salesReady(), error: null }, { source })
+    expect(fake.called()).not.toContain(SALES_RPC)
+    expect(reportOf(result).reconciled).not.toHaveProperty('monthlySalesValues')
+  })
+
+  it('na conciliada sem abertura confirmada ou com filtro de registro não consulta a RPC', async () => {
+    const withoutOpening = await salesDashboard({ data: salesReady(), error: null }, {}, NO_OPENING)
+    expect(withoutOpening.fake.called()).not.toContain(SALES_RPC)
+    expect(reportOf(withoutOpening.result).reconciled).not.toHaveProperty('monthlySalesValues')
+    const filtered = await salesDashboard({ data: salesReady(), error: null }, { filters: { category: 'GPU' } })
+    expect(filtered.fake.called()).not.toContain(SALES_RPC)
+    expect(reportOf(filtered.result).reconciled).not.toHaveProperty('monthlySalesValues')
+  })
+
+  it('só lê: a nova RPC recebe apenas empresa e meses', async () => {
+    const { fake } = await salesDashboard({ data: salesReady(), error: null })
+    expect(fake.called().filter((fn) => /evaluate|confirm|create|update|upsert|delete|register|record|cancel|abandon|snooze|read_state|mark/i.test(fn))).toEqual([])
+    expect(Object.keys(fake.rpc.mock.calls.find(([fn]) => fn === SALES_RPC)![1] as object).sort()).toEqual(['p_company_id', 'p_from_month', 'p_to_month'])
+  })
+})

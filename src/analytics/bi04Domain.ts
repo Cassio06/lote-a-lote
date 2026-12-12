@@ -115,6 +115,7 @@ import {
   type Bi04TurnoverSummary,
 } from './bi04Types'
 import { evaluateBi04MonthlyHistoryIntegrity } from './bi04MonthlyHistoryEvidence'
+import { evaluateBi04MonthlySalesValues } from './bi04MonthlySalesValues'
 
 // =============================================================================
 // Validação, eixos temporais e escopo de filtros
@@ -2709,17 +2710,28 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
     reconciledEvidence: inputs.reconciledEvidence,
   })
   // Diagnóstico de integridade da base mensal: só anexa informação; totais, meses e lacunas ficam como estão.
-  const reconciled =
-    persistedOpening && inputs.monthlyHistoryEvidence
+  const reconciled = {
+    ...reconciledBase,
+    ...(persistedOpening && inputs.monthlyHistoryEvidence
       ? {
-          ...reconciledBase,
           monthlyHistoryIntegrity: evaluateBi04MonthlyHistoryIntegrity({
             companyId: inputs.companyId,
             persistedOpening,
             evidence: inputs.monthlyHistoryEvidence,
           }),
         }
-      : reconciledBase
+      : {}),
+    // Apuração mensal de vendas: só anexa informação ao cartão; totais, meses e lacunas ficam como estão.
+    ...(persistedOpening && inputs.monthlySalesValues
+      ? {
+          monthlySalesValues: evaluateBi04MonthlySalesValues({
+            companyId: inputs.companyId,
+            persistedOpening,
+            input: inputs.monthlySalesValues,
+          }),
+        }
+      : {}),
+  }
 
   const businessPosition = buildBi04BusinessPosition({
     positionDate: temporalAxes.positionDate,

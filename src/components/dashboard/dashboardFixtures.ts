@@ -9,12 +9,15 @@ import {
   buildOperationalMonthlyAnalytics,
   buildReconciledAnalyticsUnavailable,
   parseOpeningMonthlyHistoryEvidence,
+  parseOpeningMonthlySalesValues,
   type AnalyticsResult,
   type Bi04DashboardInputs,
   type Bi04DashboardQuery,
   type Bi04DashboardReport,
   type Bi04DashboardService,
   type Bi04MonthlyHistoryEvidenceRead,
+  type Bi04MonthlySalesValuesInput,
+  type Bi04MonthlySalesValuesRequest,
   type Bi04SourceInput,
   type MonthlyAnalyticsQuery,
   type MonthlyAnalyticsResponse,
@@ -430,4 +433,17 @@ export function monthlyHistoryEvidence(raw: unknown): Bi04SourceInput<Bi04Monthl
   const parsed = parseOpeningMonthlyHistoryEvidence(raw)
   if (!parsed) throw new Error('Resposta sintética da prova mensal inválida.')
   return loaded(parsed)
+}
+
+/** Recorte pedido pela apuração mensal de vendas na abertura sintética (corte em 2026-04-15). */
+export const MONTHLY_SALES_VALUES_REQUEST: Bi04MonthlySalesValuesRequest = { fromMonth: '2026-01', toMonth: '2026-03' }
+
+/** Passa a resposta crua pelo mesmo leitor estrito do serviço; resposta inválida falha o teste. */
+export function monthlySalesValues(
+  raw: unknown,
+  request: Bi04MonthlySalesValuesRequest = MONTHLY_SALES_VALUES_REQUEST,
+): Bi04MonthlySalesValuesInput {
+  const parsed = parseOpeningMonthlySalesValues(raw)
+  if (!parsed) throw new Error('Resposta sintética da apuração mensal de vendas inválida.')
+  return { ...request, evidence: loaded(parsed) }
 }
