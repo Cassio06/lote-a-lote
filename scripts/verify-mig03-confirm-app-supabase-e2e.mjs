@@ -290,7 +290,7 @@ async function login(cdp, email, password, companyName) {
   await waitForText(cdp, companyName)
 }
 
-async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, description) {
+async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, description, openingCash) {
   const sidebar = 'aside[aria-label="Navegação lateral do aplicativo"]'
   await clickButton(cdp, 'Importação', sidebar, true)
   await waitForText(cdp, 'Preparar planilhas para importação')
@@ -349,7 +349,7 @@ async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, descript
     }
   })()`)
 
-  await setInputByLabel(cdp, 'Valor de caixa', '2.500,00')
+  await setInputByLabel(cdp, 'Valor de caixa', openingCash)
   await setInputByLabel(cdp, 'Valor de a receber', '800,00')
 
   await cdp.eval(`(() => {
@@ -395,7 +395,7 @@ async function queryCompanyCounts(pgClient, companyId) {
   return out
 }
 
-async function verifyOpeningCashEvidence(pgClient, companyId, referenceDateIso) {
+async function verifyOpeningCashEvidence(pgClient, companyId, referenceDateIso, openingCents) {
   const { rows } = await pgClient.query(
     `select o.contract_version as "openingVersion", b.amount_cents::text as "openingCents",
             e.reference_date::text as "cutoffDate", (e.bound_review_version = o.review_version) as bound,
@@ -409,10 +409,19 @@ async function verifyOpeningCashEvidence(pgClient, companyId, referenceDateIso) 
   )
   const [evidence] = rows
   if (rows.length !== 1 || evidence.openingVersion !== 'mig-03-contract.v4' || !evidence.bound ||
-      evidence.cutoffDate !== referenceDateIso || evidence.openingCents !== '250000' ||
+      evidence.cutoffDate !== referenceDateIso || evidence.openingCents !== openingCents ||
       evidence.count !== '0' || evidence.inflows !== '0' || evidence.outflows !== '0') {
     throw new Error(`Evidência do caixa de abertura divergente: ${JSON.stringify(rows)}`)
   }
+}
+
+async function verifyDashboardCash(cdp, sidebar, openingCash) {
+  await clickButton(cdp, 'Início', sidebar, true)
+  await waitForCondition(cdp, `(() => {
+    const tile = Array.from(document.querySelectorAll('#hm-dash-situation dt')).find((dt) => dt.textContent === 'Saldo de caixa');
+    const value = tile?.parentElement?.querySelector('[data-state="value"]');
+    return Boolean(value && value.textContent.includes(${JSON.stringify(openingCash)}));
+  })()`, 'saldo integral da abertura disponível no Painel')
 }
 
 async function main() {
@@ -485,7 +494,7 @@ async function main() {
 
     // === 1. Empresa A: ciência + envio por teclado + resposta perdida após commit + F5 + recuperação ===
     await login(cdp, emailA, password, nameA)
-    await fillOpeningFormAndReview(cdp, fixture.csvPath, referenceDateIso, 'Conferência E2E Confirm A')
+    await fillOpeningFormAndReview(cdp, fixture.csvPath, referenceDateIso, 'Conferência E2E Confirm A', '2.500,00')
 
     // Marca a ciência explícita por teclado (foco + Espaço).
     const ackFocused = await cdp.eval(`(() => {
@@ -611,22 +620,16 @@ async function main() {
     ) {
       throw new Error(`Contagens inesperadas no Postgres para Empresa A: ${JSON.stringify(countsA)}`)
     }
-    await verifyOpeningCashEvidence(pgClient, companyAId, referenceDateIso)
+    await verifyOpeningCashEvidence(pgClient, companyAId, referenceDateIso, '250000')
 
     // === 2. Logout e confirmação direta feliz na Empresa B ===
     const sidebar = 'aside[aria-label="Navegação lateral do aplicativo"]'
-    await clickButton(cdp, 'Início', sidebar, true)
-    await waitForCondition(cdp, `(() => {
-      const tile = Array.from(document.querySelectorAll('#hm-dash-situation dt')).find((dt) => dt.textContent === 'Saldo de caixa');
-      const value = tile?.parentElement?.querySelector('[data-state="value"]');
-      return Boolean(value && value.textContent.includes('2.500,00'));
-    })()`, 'saldo integral da abertura disponível no Painel')
-
+    await verifyDashboardCash(cdp, sidebar, '2.500,00')
     await clickButton(cdp, 'Sair', sidebar, true)
     await waitForText(cdp, 'Entrar no Hardware Manager')
 
     await login(cdp, emailB, password, nameB)
-    await fillOpeningFormAndReview(cdp, fixture.csvPath, referenceDateIso, 'Conferência E2E Confirm B')
+    await fillOpeningFormAndReview(cdp, fixture.csvPath, referenceDateIso, 'Conferência E2E Confirm B', '1.250,00')
     await cdp.eval(`(() => {
       const box = Array.from(document.querySelectorAll('input[type="checkbox"]')).find((el) =>
         (el.closest('label')?.innerText || '').includes('Entendo o efeito e quero confirmar esta abertura') ||
@@ -644,7 +647,8 @@ async function main() {
         countsB.inventory_items !== 2 || countsB.cash_entries !== 0) {
       throw new Error(`Contagens inesperadas no Postgres para Empresa B: ${JSON.stringify(countsB)}`)
     }
-    await verifyOpeningCashEvidence(pgClient, companyBId, referenceDateIso)
+    await verifyOpeningCashEvidence(pgClient, companyBId, referenceDateIso, '125000')
+    await verifyDashboardCash(cdp, sidebar, '1.250,00')
 
     await clickButton(cdp, 'Sair', sidebar, true)
     await waitForText(cdp, 'Entrar no Hardware Manager')
