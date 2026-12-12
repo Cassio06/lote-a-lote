@@ -144,6 +144,7 @@ export {
   type MigrationConfirmationErrorCode,
   type MigrationConfirmationService,
   type MigrationConflictAction,
+  type MigrationConflictCandidateCoverage,
   type MigrationConflictFieldComparison,
   type MigrationConflictKind,
   type MigrationConflictSourceScope,

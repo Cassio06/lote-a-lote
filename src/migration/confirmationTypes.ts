@@ -51,6 +51,7 @@ export interface MigrationBatchConfirmationLimits {
   readonly maxMappingVersionLength: number
   readonly maxFieldTextLength: number
   readonly maxNotesLength: number
+  readonly maxSimilarCandidatesPerRow: number
   readonly maxAcknowledgedCandidatesPerRow: number
   readonly maxQuantityPerRow: number
   readonly maxUnitAmountCents: number
@@ -66,7 +67,8 @@ export const MIGRATION_BATCH_CONFIRMATION_LIMITS: MigrationBatchConfirmationLimi
   maxMappingVersionLength: 64,
   maxFieldTextLength: 2_000,
   maxNotesLength: 2_000,
-  maxAcknowledgedCandidatesPerRow: 100,
+  maxSimilarCandidatesPerRow: 200,
+  maxAcknowledgedCandidatesPerRow: 200,
   maxQuantityPerRow: 1_000_000,
   maxUnitAmountCents: 100_000_000_000,
 } as const
@@ -231,6 +233,7 @@ export type MigrationRowValidationCode =
   | 'exact_origin_already_confirmed'
   | 'same_origin_revision_pending_decision'
   | 'similarity_conflict_unresolved'
+  | 'similarity_candidates_partial_coverage'
   | 'conflict_candidates_changed'
   | 'invalid_conflict_action'
   | 'missing_expense_label'
@@ -249,6 +252,7 @@ export type MigrationRowValidationCode =
   | 'pending_decision_scope'
   | 'empty_batch_selection'
   | 'batch_limit_exceeded'
+  | 'unexpected_payload_fields'
   | 'review_version_mismatch'
   | 'effect_confirmation_required'
   | 'missing_idempotency_key'
@@ -414,6 +418,8 @@ export interface IntraBatchSimilarRowSummary {
   readonly expensePercentBasisPoints: number | null
 }
 
+export type MigrationConflictCandidateCoverage = 'complete' | 'partial_bounded'
+
 export interface MigrationRowConflictDetail {
   readonly kind: MigrationConflictKind
   readonly sourceScope: MigrationConflictSourceScope
@@ -425,6 +431,20 @@ export interface MigrationRowConflictDetail {
    * normalizados), usada para vincular a decisão do usuário ao conjunto visto.
    */
   readonly candidateIds: readonly string[]
+  /**
+   * Contagem total de candidatos semelhantes encontrados pelo servidor (pode
+   * exceder `candidateIds.length` quando o limite acotado `maxSimilarCandidatesPerRow`
+   * é atingido).
+   */
+  readonly totalCandidateCount?: number
+  /**
+   * Indica se todos os candidatos semelhantes couberam na lista auditável (`complete`)
+   * ou se houve truncamento acotado (`partial_bounded`, que bloqueia importação como
+   * ocorrência distinta e mantém alternativas operacionais como revisão/descarte).
+   */
+  readonly candidateCoverage?: MigrationConflictCandidateCoverage
+  /** Quantidade de candidatos semelhantes omitidos além do limite acotado por linha. */
+  readonly omittedCandidateCount?: number
   readonly revisionDiffersFromExisting: boolean
   readonly existingRecord: ExistingLegacyRecordSummary | null
   readonly similarRecords: readonly ExistingLegacyRecordSummary[]

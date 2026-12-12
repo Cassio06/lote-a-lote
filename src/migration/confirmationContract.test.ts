@@ -2105,5 +2105,304 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       expect(review.effectSummary.salesReadyToConfirmCount).toBe(500)
       expect(elapsedMs).toBeLessThan(3_000)
     })
+
+    it('P1.1 · trata origem canônica cruzada (venda -> despesa e despesa -> venda) como já confirmada preservando política pendente sem segunda gravação', async () => {
+      const originSale = makeSalesRow({
+        rowId: 'cross-s1',
+        provenanceOverrides: { contentSha256: HASH_FILE_1, sheetIndex: 0, rowNumber: 33 },
+      })
+      const originKey = buildCanonicalRowOriginKey({
+        companyId: COMPANY_A,
+        contentSha256: HASH_FILE_1,
+        sheetIndex: 0,
+        rowNumber: 33,
+      })
+
+      const existingSaleSummary: ExistingLegacyRecordSummary = {
+        recordId: 'sale-rec-cross',
+        recordKind: 'legacy_sale',
+        companyId: COMPANY_A,
+        canonicalOriginKey: originKey,
+        provenance: {
+          ...originSale.provenance,
+          importedByUserId: USER_OWNER,
+          importedAt: '2026-12-11T10:00:00.000Z',
+        },
+        productOrLabel: 'Placa RTX 4060',
+        competence: MARCH_2026,
+        quantity: 1,
+        unitCostCents: cents(150000),
+        unitSalePriceCents: cents(210000),
+        totalCostCents: cents(150000),
+        totalRevenueCents: cents(210000),
+        expenseAmountCents: null,
+        expensePercentBasisPoints: null,
+      }
+
+      // Mesmo (empresa, hash, aba, linha) agora submetido como despesa sob outro mapeamento
+      const expenseSameOrigin = makeExpenseRow({
+        rowId: 'cross-e1',
+        provenanceOverrides: {
+          fileName: 'outro_nome_mapa_v2.xlsx',
+          mappingVersion: 'mig-01.v2',
+          contentSha256: HASH_FILE_1,
+          sheetIndex: 0,
+          rowNumber: 33,
+        },
+      })
+
+      const revCrossExpBlocked = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: makeAuditFiles(expenseSameOrigin.provenance),
+          salesRows: [],
+          expenseRows: [expenseSameOrigin],
+        },
+        { existingRecords: [existingSaleSummary] },
+      )
+      expect(revCrossExpBlocked.canConfirm).toBe(false)
+      expect(revCrossExpBlocked.expenseRows[0]!.reviewState).toBe('pending_decision_blocked')
+      expect(revCrossExpBlocked.expenseRows[0]!.conflict?.kind).toBe('exact_origin_already_confirmed')
+      expect(revCrossExpBlocked.expenseRows[0]!.conflict?.existingRecord?.recordKind).toBe('legacy_sale')
+      expect(revCrossExpBlocked.expenseRows[0]!.conflict?.revisionDiffersFromExisting).toBe(true)
+
+      const revCrossExpKeep = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: makeAuditFiles(expenseSameOrigin.provenance),
+          salesRows: [],
+          expenseRows: [
+            {
+              ...expenseSameOrigin,
+              conflictResolution: { action: 'keep_existing_history' },
+            },
+          ],
+        },
+        { existingRecords: [existingSaleSummary] },
+      )
+      expect(revCrossExpKeep.canConfirm).toBe(true)
+      expect(revCrossExpKeep.expenseRows[0]!.reviewState).toBe('already_existing_same_origin')
+      expect(revCrossExpKeep.expenseRows[0]!.effects.affectsLegacyHistory).toBe(false)
+
+      // Inverso: despesa confirmada -> mesma origem submetida como venda
+      const existingExpSummary: ExistingLegacyRecordSummary = {
+        recordId: 'exp-rec-cross',
+        recordKind: 'legacy_expense',
+        companyId: COMPANY_A,
+        canonicalOriginKey: originKey,
+        provenance: {
+          ...expenseSameOrigin.provenance,
+          importedByUserId: USER_OWNER,
+          importedAt: '2026-12-11T10:00:00.000Z',
+        },
+        productOrLabel: 'Taxa anúncio',
+        competence: MARCH_2026,
+        quantity: null,
+        unitCostCents: null,
+        unitSalePriceCents: null,
+        totalCostCents: null,
+        totalRevenueCents: null,
+        expenseAmountCents: cents(25000),
+        expensePercentBasisPoints: null,
+      }
+
+      const revCrossSaleBlocked = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: makeAuditFiles(originSale.provenance),
+          salesRows: [originSale],
+          expenseRows: [],
+        },
+        { existingRecords: [existingExpSummary] },
+      )
+      expect(revCrossSaleBlocked.canConfirm).toBe(false)
+      expect(revCrossSaleBlocked.salesRows[0]!.reviewState).toBe('pending_decision_blocked')
+      expect(revCrossSaleBlocked.salesRows[0]!.conflict?.existingRecord?.recordKind).toBe('legacy_expense')
+    })
+
+    it('P1.2 · rejeita campos extras fora do contrato canônico em auditFiles, original e revised', async () => {
+      const tamperedAuditFile = {
+        ...makeAuditFiles()[0]!,
+        extraInjected: 'mutacao-fora-do-hash',
+      } as unknown as MigrationAuditFileEntry
+      const tamperedSale = {
+        ...makeSalesRow(),
+        original: {
+          ...makeSalesRow().original,
+          extraOriginalField: 'tamper',
+        },
+      } as unknown as MigrationSalesRowSubmissionInput
+
+      const rev = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles: [tamperedAuditFile],
+        salesRows: [tamperedSale],
+        expenseRows: [],
+      })
+      expect(rev.canConfirm).toBe(false)
+      expect(rev.batchErrors.some((e) => e.code === 'unexpected_payload_fields')).toBe(true)
+    })
+
+    it('P1.3 · permite resolver 101 candidatos semelhantes com reconhecimento completo e aplica teto acotado (200) bloqueando importação silenciosa sob cobertura parcial', async () => {
+      const makeExistingSale = (idx: number): ExistingLegacyRecordSummary => ({
+        recordId: `sim-sale-${String(idx).padStart(4, '0')}`,
+        recordKind: 'legacy_sale',
+        companyId: COMPANY_A,
+        canonicalOriginKey: buildCanonicalRowOriginKey({
+          companyId: COMPANY_A,
+          contentSha256: HASH_FILE_1,
+          sheetIndex: 0,
+          rowNumber: idx + 10,
+        }),
+        provenance: {
+          fileName: 'base_101.xlsx',
+          contentSha256: HASH_FILE_1,
+          sheetName: 'Vendas',
+          sheetIndex: 0,
+          rowNumber: idx + 10,
+          mappingVersion: 'mig-01.v1',
+          preparedAt: '2026-12-11T10:00:00.000Z',
+          importedByUserId: USER_OWNER,
+          importedAt: '2026-12-11T10:05:00.000Z',
+        },
+        productOrLabel: 'Placa RTX 4060',
+        competence: MARCH_2026,
+        quantity: 1,
+        unitCostCents: cents(150000),
+        unitSalePriceCents: cents(210000),
+        totalCostCents: cents(150000),
+        totalRevenueCents: cents(210000),
+        expenseAmountCents: null,
+        expensePercentBasisPoints: null,
+      })
+
+      const incoming = makeSalesRow({
+        rowId: 'inc-101',
+        provenanceOverrides: { fileName: 'outro.xlsx', contentSha256: HASH_FILE_2, rowNumber: 8 },
+        originalOverrides: {
+          rawProductName: 'Placa RTX 4060',
+          normalizedProductName: 'Placa RTX 4060',
+        },
+        revisedOverrides: {
+          productName: 'Placa RTX 4060',
+        },
+      })
+
+      // 101 similares -> cobertura completa (<= 200), resolução total funciona sem deadlock!
+      const existing101 = Array.from({ length: 101 }, (_, i) => makeExistingSale(i))
+      const rev101 = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: makeAuditFiles(incoming.provenance),
+          salesRows: [incoming],
+          expenseRows: [],
+        },
+        { existingRecords: existing101 },
+      )
+      expect(rev101.canConfirm).toBe(false)
+      const c101 = rev101.salesRows[0]!.conflict!
+      expect(c101.candidateIds).toHaveLength(101)
+      expect(c101.totalCandidateCount).toBe(101)
+      expect(c101.candidateCoverage).toBe('complete')
+      expect(c101.omittedCandidateCount).toBe(0)
+
+      const rev101Resolved = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: makeAuditFiles(incoming.provenance),
+          salesRows: [
+            {
+              ...incoming,
+              conflictResolution: {
+                action: 'import_as_distinct_occurrence',
+                acknowledgedCandidateIds: c101.candidateIds,
+              },
+            },
+          ],
+          expenseRows: [],
+        },
+        { existingRecords: existing101 },
+      )
+      expect(rev101Resolved.canConfirm).toBe(true)
+      expect(rev101Resolved.salesRows[0]!.reviewState).toBe('ready_to_confirm')
+
+      // 205 similares -> truncamento acotado a 200 (partial_bounded): bloqueia import_as_distinct_occurrence,
+      // mas permite keep_in_review_decide_later e discard_as_same_record sem deadlock!
+      const existing205 = Array.from({ length: 205 }, (_, i) => makeExistingSale(i))
+      const rev205 = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: makeAuditFiles(incoming.provenance),
+          salesRows: [incoming],
+          expenseRows: [],
+        },
+        { existingRecords: existing205 },
+      )
+      const c205 = rev205.salesRows[0]!.conflict!
+      expect(c205.candidateIds).toHaveLength(MIGRATION_BATCH_CONFIRMATION_LIMITS.maxSimilarCandidatesPerRow)
+      expect(c205.totalCandidateCount).toBe(205)
+      expect(c205.candidateCoverage).toBe('partial_bounded')
+      expect(c205.omittedCandidateCount).toBe(5)
+      expect(c205.allowedActions).not.toContain('import_as_distinct_occurrence')
+
+      // Tentar forçar import_as_distinct_occurrence sob cobertura parcial é bloqueado!
+      const rev205ImportBlocked = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: makeAuditFiles(incoming.provenance),
+          salesRows: [
+            {
+              ...incoming,
+              conflictResolution: {
+                action: 'import_as_distinct_occurrence',
+                acknowledgedCandidateIds: c205.candidateIds,
+              },
+            },
+          ],
+          expenseRows: [],
+        },
+        { existingRecords: existing205 },
+      )
+      expect(rev205ImportBlocked.canConfirm).toBe(false)
+      expect(
+        rev205ImportBlocked.salesRows[0]!.fieldErrors.some(
+          (e) => e.code === 'similarity_candidates_partial_coverage',
+        ),
+      ).toBe(true)
+
+      // Alternativas operacionais funcionam sem deadlock!
+      const rev205KeepInReview = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: makeAuditFiles(incoming.provenance),
+          salesRows: [
+            {
+              ...incoming,
+              conflictResolution: {
+                action: 'keep_in_review_decide_later',
+                acknowledgedCandidateIds: c205.candidateIds,
+              },
+            },
+          ],
+          expenseRows: [],
+        },
+        { existingRecords: existing205 },
+      )
+      expect(rev205KeepInReview.canConfirm).toBe(true)
+      expect(rev205KeepInReview.salesRows[0]!.reviewState).toBe('pending_review')
+
+      // 206º candidato ainda altera reviewContextHash mesmo além do teto de 200!
+      const existing206 = [...existing205, makeExistingSale(205)]
+      const rev206 = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: makeAuditFiles(incoming.provenance),
+          salesRows: [incoming],
+          expenseRows: [],
+        },
+        { existingRecords: existing206 },
+      )
+      expect(rev206.reviewContextHash).not.toBe(rev205.reviewContextHash)
+    })
   })
 })

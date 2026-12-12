@@ -34,6 +34,7 @@ import {
   type MigrationConfirmationErrorCode,
   type MigrationConfirmationService,
   type MigrationConflictAction,
+  type MigrationConflictCandidateCoverage,
   type MigrationConflictFieldComparison,
   type MigrationConflictKind,
   type MigrationConflictSourceScope,
@@ -252,12 +253,28 @@ function parseRowConflict(raw: unknown): MigrationRowConflictDetail | null {
     return null
   }
   const rec = asRecord(raw)
+  const candidateIds = asArray(rec.candidateIds).map((c) => String(c))
+  const totalCandidateCount =
+    typeof rec.totalCandidateCount === 'number' && Number.isFinite(rec.totalCandidateCount)
+      ? Math.trunc(rec.totalCandidateCount)
+      : candidateIds.length
+  const omittedCandidateCount =
+    typeof rec.omittedCandidateCount === 'number' && Number.isFinite(rec.omittedCandidateCount)
+      ? Math.max(0, Math.trunc(rec.omittedCandidateCount))
+      : Math.max(0, totalCandidateCount - candidateIds.length)
+  const candidateCoverage: MigrationConflictCandidateCoverage =
+    rec.candidateCoverage === 'partial_bounded' || omittedCandidateCount > 0
+      ? 'partial_bounded'
+      : 'complete'
   return {
     kind: rec.kind as MigrationConflictKind,
     sourceScope: rec.sourceScope as MigrationConflictSourceScope,
     resolutionScope: 'per_row',
     allowedActions: asArray(rec.allowedActions).map((a) => String(a) as MigrationConflictAction),
-    candidateIds: asArray(rec.candidateIds).map((c) => String(c)),
+    candidateIds,
+    totalCandidateCount,
+    candidateCoverage,
+    omittedCandidateCount,
     revisionDiffersFromExisting: Boolean(rec.revisionDiffersFromExisting),
     existingRecord:
       rec.existingRecord === null || rec.existingRecord === undefined

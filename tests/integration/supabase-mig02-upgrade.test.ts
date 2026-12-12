@@ -50,6 +50,10 @@ describe('MIG-02 · Upgrade aditivo desde NEG-03 preservando dados operacionais 
       resolve(migrationsDir, '20261211001700_mig02_legacy_history_confirmation.sql'),
       'utf8',
     )
+    const mig02P1Sql = await readFile(
+      resolve(migrationsDir, '20261211001800_mig02_p1_consistency_hardening.sql'),
+      'utf8',
+    )
 
     const adminConn = new PgClient({ connectionString: databaseUrl })
     await adminConn.connect()
@@ -290,6 +294,65 @@ describe('MIG-02 · Upgrade aditivo desde NEG-03 preservando dados operacionais 
           [companyId],
         )
         expect(recSale.rows[0]!.command_status).toBe('completed')
+
+        // 5. Aplica migration aditiva 001800 sobre base já populada sob 001700 e prova backfill + exclusividade cross-type!
+        await upgradeConn.query(mig02P1Sql)
+
+        const originsRes = await upgradeConn.query<{ record_kind: string; row_number: number }>(
+          `select record_kind, row_number from public.legacy_confirmed_origins where company_id = $1 order by row_number asc`,
+          [companyId],
+        )
+        expect(originsRes.rows).toEqual([
+          { record_kind: 'legacy_sale', row_number: 8 },
+          { record_kind: 'legacy_expense', row_number: 20 },
+        ])
+
+        // Tentar reimportar a linha 8 (venda pré-001800) como despesa após 001800 -> detecta origem cruzada sem segunda gravação
+        const crossExpRow = {
+          ...expenseRows[0]!,
+          rowId: 'upg-cross-exp',
+          provenance: { ...auditFiles[0], rowNumber: 8 },
+        }
+        const crossExpRev = await upgradeConn.query<{
+          review: {
+            canConfirm: boolean
+            expenseRows: { reviewState: string; conflict: { kind: string; existingRecord: { recordKind: string } } }[]
+          }
+        }>(
+          `select public.review_migration_batch($1::uuid, $2::jsonb, '[]'::jsonb, $3::jsonb, 0) as review`,
+          [companyId, JSON.stringify(auditFiles), JSON.stringify([crossExpRow])],
+        )
+        expect(crossExpRev.rows[0]!.review.canConfirm).toBe(false)
+        expect(crossExpRev.rows[0]!.review.expenseRows[0]!.reviewState).toBe('pending_decision_blocked')
+        expect(crossExpRev.rows[0]!.review.expenseRows[0]!.conflict.kind).toBe('exact_origin_already_confirmed')
+        expect(crossExpRev.rows[0]!.review.expenseRows[0]!.conflict.existingRecord.recordKind).toBe('legacy_sale')
+
+        // Tentar reimportar a linha 20 (despesa pré-001800) como venda após 001800 -> detecta origem cruzada sem segunda gravação
+        const crossSaleRow = {
+          ...salesRows[0]!,
+          rowId: 'upg-cross-sale',
+          provenance: { ...auditFiles[0], rowNumber: 20 },
+        }
+        const crossSaleRev = await upgradeConn.query<{
+          review: {
+            canConfirm: boolean
+            salesRows: { reviewState: string; conflict: { kind: string; existingRecord: { recordKind: string } } }[]
+          }
+        }>(
+          `select public.review_migration_batch($1::uuid, $2::jsonb, $3::jsonb, '[]'::jsonb, 0) as review`,
+          [companyId, JSON.stringify(auditFiles), JSON.stringify([crossSaleRow])],
+        )
+        expect(crossSaleRev.rows[0]!.review.canConfirm).toBe(false)
+        expect(crossSaleRev.rows[0]!.review.salesRows[0]!.reviewState).toBe('pending_decision_blocked')
+        expect(crossSaleRev.rows[0]!.review.salesRows[0]!.conflict.kind).toBe('exact_origin_already_confirmed')
+        expect(crossSaleRev.rows[0]!.review.salesRows[0]!.conflict.existingRecord.recordKind).toBe('legacy_expense')
+
+        // Dados operacionais continuam 100% intactos após 001800
+        const finAfterRes = await upgradeConn.query<{
+          overview: { cash_company: { entry_count: number; net_registered_movements_cents: string } }
+        }>(`select public.query_company_financial_overview($1::uuid) as overview`, [companyId])
+        expect(Number(finAfterRes.rows[0]!.overview.cash_company.entry_count)).toBe(2)
+        expect(finAfterRes.rows[0]!.overview.cash_company.net_registered_movements_cents).toBe('40000')
       } finally {
         await upgradeConn.end()
       }

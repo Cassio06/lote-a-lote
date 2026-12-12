@@ -74,6 +74,237 @@ const SIMILARITY_ALLOWED_ACTIONS: readonly MigrationConflictAction[] = [
   'link_existing_pending_decision',
 ]
 
+const SIMILARITY_PARTIAL_ALLOWED_ACTIONS: readonly MigrationConflictAction[] = [
+  'discard_as_same_record',
+  'keep_in_review_decide_later',
+  'link_existing_pending_decision',
+]
+
+const ALLOWED_AUDIT_FILE_KEYS = new Set([
+  'fileName',
+  'contentSha256',
+  'sheetName',
+  'sheetIndex',
+  'mappingVersion',
+  'preparedAt',
+])
+const ALLOWED_PROVENANCE_KEYS = new Set([
+  'fileName',
+  'contentSha256',
+  'sheetName',
+  'sheetIndex',
+  'rowNumber',
+  'mappingVersion',
+  'preparedAt',
+])
+const ALLOWED_COMPETENCE_KEYS = new Set([
+  'precision',
+  'businessDate',
+  'competenceYear',
+  'competenceMonth',
+])
+const ALLOWED_ISSUE_KEYS = new Set(['code', 'severity', 'message'])
+const ALLOWED_CONFLICT_RESOLUTION_KEYS = new Set([
+  'action',
+  'targetExistingRecordId',
+  'acknowledgedCandidateIds',
+  'note',
+])
+const ALLOWED_ONGOING_ACQ_KEYS = new Set(['acquisitionId', 'expectedVersion', 'note'])
+const ALLOWED_SALES_ROW_KEYS = new Set([
+  'rowId',
+  'selected',
+  'disposition',
+  'provenance',
+  'original',
+  'revised',
+  'conflictResolution',
+  'ongoingAcquisitionRef',
+])
+const ALLOWED_SALES_ORIGINAL_KEYS = new Set([
+  'rawProductName',
+  'normalizedProductName',
+  'isNumericProductName',
+  'rawQuantity',
+  'quantity',
+  'rawUnitCost',
+  'unitCostCents',
+  'isExplicitZeroCost',
+  'rawUnitSalePrice',
+  'unitSalePriceCents',
+  'isExplicitZeroSalePrice',
+  'informedTotalCostCents',
+  'informedTotalCostSource',
+  'informedTotalRevenueCents',
+  'informedTotalRevenueSource',
+  'suggestedCompetence',
+  'originalIssues',
+])
+const ALLOWED_SALES_REVISED_KEYS = new Set([
+  'productName',
+  'numericProductNameConfirmed',
+  'quantity',
+  'unitCostCents',
+  'unitSalePriceCents',
+  'zeroConfirmations',
+  'subtotalDivergenceConfirmed',
+  'competence',
+  'notes',
+])
+const ALLOWED_SALES_ZERO_KEYS = new Set(['unitCostZeroConfirmed', 'unitSalePriceZeroConfirmed'])
+const ALLOWED_EXPENSE_ROW_KEYS = new Set([
+  'rowId',
+  'selected',
+  'disposition',
+  'provenance',
+  'original',
+  'revised',
+  'conflictResolution',
+])
+const ALLOWED_EXPENSE_ORIGINAL_KEYS = new Set([
+  'label',
+  'sourceRowKind',
+  'percentBasisPoints',
+  'rawPercentText',
+  'baseCents',
+  'calculatedAmountCents',
+  'informedAmountCents',
+  'informedAmountSource',
+  'divergenceCents',
+  'hasFormula',
+  'originalIssues',
+])
+const ALLOWED_EXPENSE_REVISED_KEYS = new Set([
+  'label',
+  'inputMode',
+  'percentBasisPoints',
+  'baseKind',
+  'baseCents',
+  'fixedAmountCents',
+  'zeroConfirmations',
+  'divergenceConfirmed',
+  'acceptedByUser',
+  'competence',
+  'scopeRequest',
+  'notes',
+])
+const ALLOWED_EXPENSE_ZERO_KEYS = new Set(['fixedAmountZeroConfirmed', 'percentZeroConfirmed'])
+
+function collectUnexpectedObjectKeys(
+  value: unknown,
+  allowed: ReadonlySet<string>,
+  prefix: string,
+  found: string[],
+): void {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return
+  }
+  for (const key of Object.keys(value as Record<string, unknown>)) {
+    if (!allowed.has(key)) {
+      found.push(`${prefix}.${key}`)
+      if (found.length >= 20) {
+        return
+      }
+    }
+  }
+}
+
+export function findUnexpectedMigrationPayloadKeys(input: ReviewMigrationBatchInput): readonly string[] {
+  const found: string[] = []
+  input.auditFiles.forEach((file, index) => {
+    collectUnexpectedObjectKeys(file, ALLOWED_AUDIT_FILE_KEYS, `auditFiles[${index}]`, found)
+  })
+  input.salesRows.forEach((row, index) => {
+    const prefix = `salesRows[${index}]`
+    collectUnexpectedObjectKeys(row, ALLOWED_SALES_ROW_KEYS, prefix, found)
+    collectUnexpectedObjectKeys(row.provenance, ALLOWED_PROVENANCE_KEYS, `${prefix}.provenance`, found)
+    collectUnexpectedObjectKeys(row.original, ALLOWED_SALES_ORIGINAL_KEYS, `${prefix}.original`, found)
+    collectUnexpectedObjectKeys(
+      row.original?.suggestedCompetence,
+      ALLOWED_COMPETENCE_KEYS,
+      `${prefix}.original.suggestedCompetence`,
+      found,
+    )
+    if (Array.isArray(row.original?.originalIssues)) {
+      row.original.originalIssues.forEach((issue, issueIdx) => {
+        collectUnexpectedObjectKeys(
+          issue,
+          ALLOWED_ISSUE_KEYS,
+          `${prefix}.original.originalIssues[${issueIdx}]`,
+          found,
+        )
+      })
+    }
+    collectUnexpectedObjectKeys(row.revised, ALLOWED_SALES_REVISED_KEYS, `${prefix}.revised`, found)
+    collectUnexpectedObjectKeys(
+      row.revised?.zeroConfirmations,
+      ALLOWED_SALES_ZERO_KEYS,
+      `${prefix}.revised.zeroConfirmations`,
+      found,
+    )
+    collectUnexpectedObjectKeys(
+      row.revised?.competence,
+      ALLOWED_COMPETENCE_KEYS,
+      `${prefix}.revised.competence`,
+      found,
+    )
+    if (row.conflictResolution) {
+      collectUnexpectedObjectKeys(
+        row.conflictResolution,
+        ALLOWED_CONFLICT_RESOLUTION_KEYS,
+        `${prefix}.conflictResolution`,
+        found,
+      )
+    }
+    if (row.ongoingAcquisitionRef) {
+      collectUnexpectedObjectKeys(
+        row.ongoingAcquisitionRef,
+        ALLOWED_ONGOING_ACQ_KEYS,
+        `${prefix}.ongoingAcquisitionRef`,
+        found,
+      )
+    }
+  })
+  input.expenseRows.forEach((row, index) => {
+    const prefix = `expenseRows[${index}]`
+    collectUnexpectedObjectKeys(row, ALLOWED_EXPENSE_ROW_KEYS, prefix, found)
+    collectUnexpectedObjectKeys(row.provenance, ALLOWED_PROVENANCE_KEYS, `${prefix}.provenance`, found)
+    collectUnexpectedObjectKeys(row.original, ALLOWED_EXPENSE_ORIGINAL_KEYS, `${prefix}.original`, found)
+    if (Array.isArray(row.original?.originalIssues)) {
+      row.original.originalIssues.forEach((issue, issueIdx) => {
+        collectUnexpectedObjectKeys(
+          issue,
+          ALLOWED_ISSUE_KEYS,
+          `${prefix}.original.originalIssues[${issueIdx}]`,
+          found,
+        )
+      })
+    }
+    collectUnexpectedObjectKeys(row.revised, ALLOWED_EXPENSE_REVISED_KEYS, `${prefix}.revised`, found)
+    collectUnexpectedObjectKeys(
+      row.revised?.zeroConfirmations,
+      ALLOWED_EXPENSE_ZERO_KEYS,
+      `${prefix}.revised.zeroConfirmations`,
+      found,
+    )
+    collectUnexpectedObjectKeys(
+      row.revised?.competence,
+      ALLOWED_COMPETENCE_KEYS,
+      `${prefix}.revised.competence`,
+      found,
+    )
+    if (row.conflictResolution) {
+      collectUnexpectedObjectKeys(
+        row.conflictResolution,
+        ALLOWED_CONFLICT_RESOLUTION_KEYS,
+        `${prefix}.conflictResolution`,
+        found,
+      )
+    }
+  })
+  return found
+}
+
 export function formatExistingCandidateId(recordId: string): string {
   return `existing:${recordId.trim()}`
 }
@@ -507,6 +738,7 @@ function buildExpenseFieldComparisonsFromTarget(
 function doesSalesRevisionDifferFromTarget(
   row: MigrationSalesRowSubmissionInput,
   target: {
+    readonly recordKind?: 'legacy_sale' | 'legacy_expense'
     readonly productOrLabel: string
     readonly competence: LegacyBusinessDate
     readonly quantity: number | null
@@ -514,6 +746,9 @@ function doesSalesRevisionDifferFromTarget(
     readonly unitSalePriceCents: MoneyCents | null
   },
 ): boolean {
+  if (target.recordKind !== undefined && target.recordKind !== 'legacy_sale') {
+    return true
+  }
   const incomingProduct = (row.revised.productName ?? '').trim()
   if (normalizeTextToken(incomingProduct) !== normalizeTextToken(target.productOrLabel)) {
     return true
@@ -537,12 +772,16 @@ function doesExpenseRevisionDifferFromTarget(
   row: MigrationExpenseRowSubmissionInput,
   resolvedAmountCents: MoneyCents | null,
   target: {
+    readonly recordKind?: 'legacy_sale' | 'legacy_expense'
     readonly productOrLabel: string
     readonly competence: LegacyBusinessDate
     readonly expenseAmountCents: MoneyCents | null
     readonly expensePercentBasisPoints: number | null
   },
 ): boolean {
+  if (target.recordKind !== undefined && target.recordKind !== 'legacy_expense') {
+    return true
+  }
   if (normalizeTextToken(row.revised.label) !== normalizeTextToken(target.productOrLabel)) {
     return true
   }
@@ -706,6 +945,7 @@ export function detectSalesRowConflict(
 
   const exactMatch = sameCompanyRecords.find((rec) => rec.canonicalOriginKey === originKey)
   if (exactMatch) {
+    const isCrossType = exactMatch.recordKind !== 'legacy_sale'
     const revisionDiffersFromExisting = doesSalesRevisionDifferFromTarget(row, exactMatch)
     const allowedActions: readonly MigrationConflictAction[] = revisionDiffersFromExisting
       ? ['keep_existing_history', 'link_existing_pending_decision']
@@ -716,18 +956,23 @@ export function detectSalesRowConflict(
       resolutionScope: 'per_row',
       allowedActions,
       candidateIds: [formatExistingCandidateId(exactMatch.recordId)],
+      totalCandidateCount: 1,
+      candidateCoverage: 'complete',
+      omittedCandidateCount: 0,
       revisionDiffersFromExisting,
       existingRecord: exactMatch,
       similarRecords: [],
       intraBatchSimilarRows: [],
       fieldComparisons: buildSalesFieldComparisonsFromTarget(row, exactMatch),
-      message: revisionDiffersFromExisting
-        ? `Esta linha já foi importada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" (origem idêntica), mas os valores revisados diferem do histórico existente; sobrescrita silenciosa é proibida.`
-        : `Esta linha já foi importada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" (origem idêntica). Novo nome de arquivo ou versão de mapeamento não cria nova venda.`,
+      message: isCrossType
+        ? `Esta origem já foi confirmada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" como despesa gerencial legada (origem idêntica independente de mapeamento). Reclassificar ou gravar novamente como venda não é permitido; mantenha o histórico existente ou deixe em revisão (política de correção aguarda D-11/D-18).`
+        : revisionDiffersFromExisting
+          ? `Esta linha já foi importada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" (origem idêntica), mas os valores revisados diferem do histórico existente; sobrescrita silenciosa é proibida.`
+          : `Esta linha já foi importada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" (origem idêntica). Novo nome de arquivo ou versão de mapeamento não cria nova venda.`,
     }
   }
 
-  const similarRecords = sameCompanyRecords
+  const allSimilarRecords = sameCompanyRecords
     .filter(
       (rec) =>
         rec.recordKind === 'legacy_sale' &&
@@ -742,7 +987,7 @@ export function detectSalesRowConflict(
     )
     .sort((a, b) => compareUnicodeCodePoints(a.recordId, b.recordId))
 
-  const intraBatchSimilarRows: IntraBatchSimilarRowSummary[] = intraBatchPeers
+  const allIntraBatchSimilarRows: IntraBatchSimilarRowSummary[] = intraBatchPeers
     .filter((peer) => {
       if (peer.rowId === row.rowId || !isSalesRowCompetingForConfirmation(peer)) {
         return false
@@ -785,14 +1030,25 @@ export function detectSalesRowConflict(
     })
     .sort((a, b) => compareUnicodeCodePoints(a.rowId, b.rowId))
 
-  if (similarRecords.length === 0 && intraBatchSimilarRows.length === 0) {
+  if (allSimilarRecords.length === 0 && allIntraBatchSimilarRows.length === 0) {
     return null
   }
 
+  const maxSimilar = MIGRATION_BATCH_CONFIRMATION_LIMITS.maxSimilarCandidatesPerRow
+  const intraBatchSimilarRows = allIntraBatchSimilarRows.slice(0, maxSimilar)
+  const remainingSlots = Math.max(0, maxSimilar - intraBatchSimilarRows.length)
+  const similarRecords = allSimilarRecords.slice(0, remainingSlots)
+  const totalCandidateCount = allIntraBatchSimilarRows.length + allSimilarRecords.length
+  const omittedCandidateCount = Math.max(
+    0,
+    totalCandidateCount - (intraBatchSimilarRows.length + similarRecords.length),
+  )
+  const candidateCoverage = omittedCandidateCount > 0 ? 'partial_bounded' : 'complete'
+
   const sourceScope: MigrationConflictSourceScope =
-    similarRecords.length > 0 && intraBatchSimilarRows.length > 0
+    allSimilarRecords.length > 0 && allIntraBatchSimilarRows.length > 0
       ? 'existing_and_intra_batch'
-      : similarRecords.length > 0
+      : allSimilarRecords.length > 0
         ? 'existing_record'
         : 'intra_batch_cross_file'
 
@@ -803,23 +1059,31 @@ export function detectSalesRowConflict(
     ]),
   ).sort(compareUnicodeCodePoints)
 
-  const primaryExisting = similarRecords[0] ?? null
-  const primaryPeer = intraBatchSimilarRows[0] ?? null
+  const primaryExisting = similarRecords[0] ?? allSimilarRecords[0] ?? null
+  const primaryPeer = intraBatchSimilarRows[0] ?? allIntraBatchSimilarRows[0] ?? null
   const primaryTarget = primaryExisting ?? primaryPeer!
 
   const message =
-    sourceScope === 'existing_and_intra_batch'
-      ? `Linha semelhante encontrada no histórico existente ("${primaryExisting!.provenance.fileName}") e também em outro arquivo neste mesmo lote ("${primaryPeer!.provenance.fileName}"). Decida explicitamente considerando todos os candidatos exibidos.`
-      : sourceScope === 'existing_record'
-        ? `Linha semelhante à linha ${primaryExisting!.provenance.rowNumber} de "${primaryExisting!.provenance.fileName}" (arquivo diferente já confirmado). Escolha explicitamente se são vendas distintas, se é a mesma venda ou se fica em revisão.`
-        : `Linha semelhante à linha ${primaryPeer!.provenance.rowNumber} de "${primaryPeer!.provenance.fileName}" carregada neste mesmo lote (arquivo diferente). Escolha explicitamente se são vendas distintas, se descarta ou se mantém em revisão.`
+    candidateCoverage === 'partial_bounded'
+      ? `Foram encontrados ${totalCandidateCount} candidatos semelhantes, acima do limite auditável de ${maxSimilar} por linha (${omittedCandidateCount} omitido(s)). Para evitar importação silenciosa sem reconhecimento completo, confirmar como ocorrência distinta fica bloqueado; mantenha a linha em revisão, descarte/ignore ou refine produto/competência/lote para reduzir os candidatos.`
+      : sourceScope === 'existing_and_intra_batch'
+        ? `Linha semelhante encontrada no histórico existente ("${primaryExisting!.provenance.fileName}") e também em outro arquivo neste mesmo lote ("${primaryPeer!.provenance.fileName}"). Decida explicitamente considerando todos os candidatos exibidos.`
+        : sourceScope === 'existing_record'
+          ? `Linha semelhante à linha ${primaryExisting!.provenance.rowNumber} de "${primaryExisting!.provenance.fileName}" (arquivo diferente já confirmado). Escolha explicitamente se são vendas distintas, se é a mesma venda ou se fica em revisão.`
+          : `Linha semelhante à linha ${primaryPeer!.provenance.rowNumber} de "${primaryPeer!.provenance.fileName}" carregada neste mesmo lote (arquivo diferente). Escolha explicitamente se são vendas distintas, se descarta ou se mantém em revisão.`
 
   return {
     kind: 'similar_cross_file_record',
     sourceScope,
     resolutionScope: 'per_row',
-    allowedActions: SIMILARITY_ALLOWED_ACTIONS,
+    allowedActions:
+      candidateCoverage === 'partial_bounded'
+        ? SIMILARITY_PARTIAL_ALLOWED_ACTIONS
+        : SIMILARITY_ALLOWED_ACTIONS,
     candidateIds,
+    totalCandidateCount,
+    candidateCoverage,
+    omittedCandidateCount,
     revisionDiffersFromExisting: doesSalesRevisionDifferFromTarget(row, primaryTarget),
     existingRecord: null,
     similarRecords,
@@ -851,6 +1115,7 @@ export function detectExpenseRowConflict(
 
   const exactMatch = sameCompanyRecords.find((rec) => rec.canonicalOriginKey === originKey)
   if (exactMatch) {
+    const isCrossType = exactMatch.recordKind !== 'legacy_expense'
     const revisionDiffersFromExisting = doesExpenseRevisionDifferFromTarget(
       row,
       resolvedAmountCents,
@@ -865,18 +1130,23 @@ export function detectExpenseRowConflict(
       resolutionScope: 'per_row',
       allowedActions,
       candidateIds: [formatExistingCandidateId(exactMatch.recordId)],
+      totalCandidateCount: 1,
+      candidateCoverage: 'complete',
+      omittedCandidateCount: 0,
       revisionDiffersFromExisting,
       existingRecord: exactMatch,
       similarRecords: [],
       intraBatchSimilarRows: [],
       fieldComparisons: buildExpenseFieldComparisonsFromTarget(row, resolvedAmountCents, exactMatch),
-      message: revisionDiffersFromExisting
-        ? `Esta despesa já foi importada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" (origem idêntica), mas os valores revisados diferem do histórico existente.`
-        : `Esta despesa já foi importada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" (origem idêntica).`,
+      message: isCrossType
+        ? `Esta origem já foi confirmada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" como venda histórica legada (origem idêntica independente de mapeamento). Reclassificar ou gravar novamente como despesa não é permitido; mantenha o histórico existente ou deixe em revisão (política de correção aguarda D-11/D-18).`
+        : revisionDiffersFromExisting
+          ? `Esta despesa já foi importada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" (origem idêntica), mas os valores revisados diferem do histórico existente.`
+          : `Esta despesa já foi importada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" (origem idêntica).`,
     }
   }
 
-  const similarRecords = sameCompanyRecords
+  const allSimilarRecords = sameCompanyRecords
     .filter(
       (rec) =>
         rec.recordKind === 'legacy_expense' &&
@@ -888,7 +1158,7 @@ export function detectExpenseRowConflict(
     )
     .sort((a, b) => compareUnicodeCodePoints(a.recordId, b.recordId))
 
-  const intraBatchSimilarRows: IntraBatchSimilarRowSummary[] = intraBatchPeers
+  const allIntraBatchSimilarRows: IntraBatchSimilarRowSummary[] = intraBatchPeers
     .filter((peer) => {
       if (peer.rowId === row.rowId || !isExpenseRowCompetingForConfirmation(peer)) {
         return false
@@ -928,14 +1198,25 @@ export function detectExpenseRowConflict(
     })
     .sort((a, b) => compareUnicodeCodePoints(a.rowId, b.rowId))
 
-  if (similarRecords.length === 0 && intraBatchSimilarRows.length === 0) {
+  if (allSimilarRecords.length === 0 && allIntraBatchSimilarRows.length === 0) {
     return null
   }
 
+  const maxSimilar = MIGRATION_BATCH_CONFIRMATION_LIMITS.maxSimilarCandidatesPerRow
+  const intraBatchSimilarRows = allIntraBatchSimilarRows.slice(0, maxSimilar)
+  const remainingSlots = Math.max(0, maxSimilar - intraBatchSimilarRows.length)
+  const similarRecords = allSimilarRecords.slice(0, remainingSlots)
+  const totalCandidateCount = allIntraBatchSimilarRows.length + allSimilarRecords.length
+  const omittedCandidateCount = Math.max(
+    0,
+    totalCandidateCount - (intraBatchSimilarRows.length + similarRecords.length),
+  )
+  const candidateCoverage = omittedCandidateCount > 0 ? 'partial_bounded' : 'complete'
+
   const sourceScope: MigrationConflictSourceScope =
-    similarRecords.length > 0 && intraBatchSimilarRows.length > 0
+    allSimilarRecords.length > 0 && allIntraBatchSimilarRows.length > 0
       ? 'existing_and_intra_batch'
-      : similarRecords.length > 0
+      : allSimilarRecords.length > 0
         ? 'existing_record'
         : 'intra_batch_cross_file'
 
@@ -946,23 +1227,31 @@ export function detectExpenseRowConflict(
     ]),
   ).sort(compareUnicodeCodePoints)
 
-  const primaryExisting = similarRecords[0] ?? null
-  const primaryPeer = intraBatchSimilarRows[0] ?? null
+  const primaryExisting = similarRecords[0] ?? allSimilarRecords[0] ?? null
+  const primaryPeer = intraBatchSimilarRows[0] ?? allIntraBatchSimilarRows[0] ?? null
   const primaryTarget = primaryExisting ?? primaryPeer!
 
   const message =
-    sourceScope === 'existing_and_intra_batch'
-      ? `Despesa semelhante encontrada no histórico existente ("${primaryExisting!.provenance.fileName}") e também em outro arquivo neste mesmo lote ("${primaryPeer!.provenance.fileName}"). Decida explicitamente considerando todos os candidatos exibidos.`
-      : sourceScope === 'existing_record'
-        ? `Despesa semelhante à linha ${primaryExisting!.provenance.rowNumber} de "${primaryExisting!.provenance.fileName}" (arquivo diferente já confirmado). Escolha explicitamente como tratar esta ocorrência.`
-        : `Despesa semelhante à linha ${primaryPeer!.provenance.rowNumber} de "${primaryPeer!.provenance.fileName}" carregada neste mesmo lote (arquivo diferente). Escolha explicitamente se são ocorrências distintas, se descarta ou se mantém em revisão.`
+    candidateCoverage === 'partial_bounded'
+      ? `Foram encontradas ${totalCandidateCount} despesas semelhantes, acima do limite auditável de ${maxSimilar} por linha (${omittedCandidateCount} omitida(s)). Para evitar importação silenciosa sem reconhecimento completo, confirmar como ocorrência distinta fica bloqueado; mantenha a despesa em revisão, descarte/ignore ou refine descrição/competência/lote para reduzir os candidatos.`
+      : sourceScope === 'existing_and_intra_batch'
+        ? `Despesa semelhante encontrada no histórico existente ("${primaryExisting!.provenance.fileName}") e também em outro arquivo neste mesmo lote ("${primaryPeer!.provenance.fileName}"). Decida explicitamente considerando todos os candidatos exibidos.`
+        : sourceScope === 'existing_record'
+          ? `Despesa semelhante à linha ${primaryExisting!.provenance.rowNumber} de "${primaryExisting!.provenance.fileName}" (arquivo diferente já confirmado). Escolha explicitamente como tratar esta ocorrência.`
+          : `Despesa semelhante à linha ${primaryPeer!.provenance.rowNumber} de "${primaryPeer!.provenance.fileName}" carregada neste mesmo lote (arquivo diferente). Escolha explicitamente se são ocorrências distintas, se descarta ou se mantém em revisão.`
 
   return {
     kind: 'similar_cross_file_record',
     sourceScope,
     resolutionScope: 'per_row',
-    allowedActions: SIMILARITY_ALLOWED_ACTIONS,
+    allowedActions:
+      candidateCoverage === 'partial_bounded'
+        ? SIMILARITY_PARTIAL_ALLOWED_ACTIONS
+        : SIMILARITY_ALLOWED_ACTIONS,
     candidateIds,
+    totalCandidateCount,
+    candidateCoverage,
+    omittedCandidateCount,
     revisionDiffersFromExisting: doesExpenseRevisionDifferFromTarget(
       row,
       resolvedAmountCents,
@@ -1533,6 +1822,19 @@ export function validateReviewedSalesRow(
           'Ação "keep_existing_history" é exclusiva de origem idêntica; para similaridade escolha venda distinta, descartar ou decidir depois.',
       })
     } else if (
+      action === 'import_as_distinct_occurrence' &&
+      conflict.candidateCoverage === 'partial_bounded'
+    ) {
+      errors.push({
+        rowId: row.rowId,
+        rowKind: 'sales',
+        field: 'conflictResolution',
+        code: 'similarity_candidates_partial_coverage',
+        severity: 'error',
+        message:
+          `Há ${conflict.totalCandidateCount ?? conflict.candidateIds.length} candidatos semelhantes (acima do limite auditável de ${MIGRATION_BATCH_CONFIRMATION_LIMITS.maxSimilarCandidatesPerRow}). Confirmar como ocorrência distinta fica bloqueado sem cobertura completa; mantenha em revisão, descarte/ignore ou refine produto/competência/lote.`,
+      })
+    } else if (
       (action === 'import_as_distinct_occurrence' || action === 'discard_as_same_record') &&
       !hasAcknowledgedAllCandidates(resolution?.acknowledgedCandidateIds, conflict.candidateIds)
     ) {
@@ -1774,6 +2076,7 @@ export function validateReviewedSalesRow(
     errors.some(
       (e) =>
         e.code === 'similarity_conflict_unresolved' ||
+        e.code === 'similarity_candidates_partial_coverage' ||
         e.code === 'conflict_candidates_changed' ||
         e.code === 'invalid_conflict_action',
     )
@@ -2208,6 +2511,19 @@ export function validateReviewedExpenseRow(
         message: 'Ação "keep_existing_history" aplica-se apenas a origem idêntica.',
       })
     } else if (
+      action === 'import_as_distinct_occurrence' &&
+      conflict.candidateCoverage === 'partial_bounded'
+    ) {
+      errors.push({
+        rowId: row.rowId,
+        rowKind: 'expense',
+        field: 'conflictResolution',
+        code: 'similarity_candidates_partial_coverage',
+        severity: 'error',
+        message:
+          `Há ${conflict.totalCandidateCount ?? conflict.candidateIds.length} despesas semelhantes (acima do limite auditável de ${MIGRATION_BATCH_CONFIRMATION_LIMITS.maxSimilarCandidatesPerRow}). Confirmar como ocorrência distinta fica bloqueado sem cobertura completa; mantenha em revisão, descarte/ignore ou refine descrição/competência/lote.`,
+      })
+    } else if (
       (action === 'import_as_distinct_occurrence' || action === 'discard_as_same_record') &&
       !hasAcknowledgedAllCandidates(resolution?.acknowledgedCandidateIds, conflict.candidateIds)
     ) {
@@ -2474,6 +2790,7 @@ export function validateReviewedExpenseRow(
     errors.some(
       (e) =>
         e.code === 'similarity_conflict_unresolved' ||
+        e.code === 'similarity_candidates_partial_coverage' ||
         e.code === 'conflict_candidates_changed' ||
         e.code === 'invalid_conflict_action',
     )
@@ -2767,10 +3084,13 @@ function canonicalizeConflictForServerContext(
     kind: conflict.kind,
     sourceScope: conflict.sourceScope,
     candidateIds: [...conflict.candidateIds].sort(compareUnicodeCodePoints),
+    totalCandidateCount: conflict.totalCandidateCount ?? conflict.candidateIds.length,
+    candidateCoverage: conflict.candidateCoverage ?? 'complete',
     revisionDiffersFromExisting: conflict.revisionDiffersFromExisting,
     existingRecord: conflict.existingRecord
       ? {
           recordId: conflict.existingRecord.recordId,
+          recordKind: conflict.existingRecord.recordKind,
           canonicalOriginKey: conflict.existingRecord.canonicalOriginKey,
           productOrLabel: conflict.existingRecord.productOrLabel,
           competence: canonicalizeCompetence(conflict.existingRecord.competence),
@@ -2981,6 +3301,18 @@ export async function evaluateMigrationBatchReview(
       code: 'batch_limit_exceeded',
       severity: 'error',
       message: `Lote excede o limite de ${batchLimits.maxAuditFilesPerBatch} arquivos de auditoria por confirmação.`,
+    })
+  }
+
+  const unexpectedKeys = findUnexpectedMigrationPayloadKeys(input)
+  if (unexpectedKeys.length > 0) {
+    batchErrors.push({
+      rowId: null,
+      rowKind: 'batch',
+      field: 'batch',
+      code: 'unexpected_payload_fields',
+      severity: 'error',
+      message: `Payload contém campos fora do contrato canônico MIG-02: ${unexpectedKeys.slice(0, 5).join(', ')}.`,
     })
   }
 
@@ -3965,7 +4297,21 @@ export async function assembleConfirmedBatchResult(params: {
     atomicityMode: 'atomic_logical_batch',
     confirmedByUserId: params.confirmedByUserId,
     confirmedAt: params.confirmedAt,
-    auditFiles: params.input.auditFiles,
+    auditFiles: [...params.input.auditFiles]
+      .map((file) => ({
+        fileName: file.fileName,
+        contentSha256: file.contentSha256.trim().toLowerCase(),
+        sheetName: file.sheetName,
+        sheetIndex: file.sheetIndex,
+        mappingVersion: file.mappingVersion,
+        preparedAt: file.preparedAt,
+      }))
+      .sort((a, b) =>
+        compareUnicodeCodePoints(
+          `${a.contentSha256}::${a.sheetIndex}::${a.fileName}::${a.sheetName}::${a.mappingVersion}::${a.preparedAt}`,
+          `${b.contentSha256}::${b.sheetIndex}::${b.fileName}::${b.sheetName}::${b.mappingVersion}::${b.preparedAt}`,
+        ),
+      ),
     rowOutcomes,
     expenseOutcomes,
     summary: params.review.effectSummary,

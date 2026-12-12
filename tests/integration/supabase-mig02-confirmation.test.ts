@@ -239,6 +239,7 @@ describe('MIG-02 · Revisão server-side, confirmação atômica, conflitos, con
   let anonClient: SupabaseClient
 
   let companyAId = ''
+  let companyBId = ''
   let ownerAUserId = ''
   let ownerA2UserId = ''
   let ownerBUserId = ''
@@ -286,6 +287,7 @@ describe('MIG-02 · Revisão server-side, confirmação atômica, conflitos, con
       companyName: `Empresa MIG-02 B ${runSuffix}`,
       timezone: 'America/Sao_Paulo',
     })
+    companyBId = provB.company.id
     ownerBUserId = provB.userId
 
     ownerAClient = createPublicClient(supabaseUrl, publishableKey)
@@ -1374,5 +1376,778 @@ describe('MIG-02 · Revisão server-side, confirmação atômica, conflitos, con
         companyAId,
       ]),
     ).rejects.toThrow()
+    await expect(
+      pgAdmin.query(`delete from public.legacy_confirmed_origins where company_id = $1`, [companyAId]),
+    ).rejects.toThrow()
+    const bOriginsSelect = await ownerBClient
+      .from('legacy_confirmed_origins')
+      .select('canonical_origin_key')
+      .eq('company_id', companyAId)
+    expect(bOriginsSelect.error).toBeNull()
+    expect(bOriginsSelect.data).toEqual([])
+  })
+
+  it('P1.1 · exclusividade de origem canônica entre vendas e despesas no banco (venda->despesa, despesa->venda, FK durável, coexistência multi-empresa e corrida concorrente)', async () => {
+    const serviceA = createSupabaseMigrationConfirmationService(ownerAClient)
+    const serviceA2 = createSupabaseMigrationConfirmationService(ownerA2Client)
+    const serviceB = createSupabaseMigrationConfirmationService(ownerBClient)
+
+    // 1. Venda confirmada primeiro -> mesma origem (company + sha + aba + linha) enviada depois como despesa sob outro mapeamento
+    const hashSaleFirst = makeHash('a', 'c101')
+    const saleFirst = makeSalesRow({
+      rowId: 'p11-sale-first',
+      provenanceOverrides: {
+        fileName: 'mapa_v1.xlsx',
+        contentSha256: hashSaleFirst,
+        sheetIndex: 0,
+        rowNumber: 41,
+        mappingVersion: 'mig-01.v1',
+      },
+      revisedOverrides: { productName: 'Item Cross Venda Primeiro', competence: APRIL_2026 },
+    })
+    const rev1 = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: makeAuditFiles([saleFirst.provenance]),
+      salesRows: [saleFirst],
+      expenseRows: [],
+    })
+    expect(rev1.ok && rev1.data.canConfirm).toBe(true)
+    if (!rev1.ok) throw new Error(rev1.message)
+    const conf1 = await serviceA.confirmBatch({
+      companyId: companyAId,
+      idempotencyKey: `mig02-p11-s1-${runSuffix}`,
+      expectedReviewVersion: rev1.data.reviewVersion,
+      userConfirmedEffect: true,
+      auditFiles: makeAuditFiles([saleFirst.provenance]),
+      salesRows: [saleFirst],
+      expenseRows: [],
+    })
+    expect(conf1.ok).toBe(true)
+    if (!conf1.ok) throw new Error(conf1.message)
+    const saleRecordId = conf1.data.rowOutcomes[0]!.createdLegacyRecordId!
+
+    const expSameOrigin = makeExpenseRow({
+      rowId: 'p11-exp-same-origin',
+      provenanceOverrides: {
+        fileName: 'mapa_v2_renomeado.xlsx',
+        contentSha256: hashSaleFirst,
+        sheetIndex: 0,
+        rowNumber: 41,
+        mappingVersion: 'mig-01.v2',
+      },
+      originalOverrides: { label: 'Reclassificada Despesa', informedAmountCents: cents(10_000) },
+      revisedOverrides: {
+        label: 'Reclassificada Despesa',
+        inputMode: 'fixed_amount',
+        percentBasisPoints: null,
+        baseKind: null,
+        baseCents: null,
+        fixedAmountCents: cents(10_000),
+        competence: APRIL_2026,
+      },
+    })
+    const revCrossExpBlocked = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: makeAuditFiles([expSameOrigin.provenance]),
+      salesRows: [],
+      expenseRows: [expSameOrigin],
+    })
+    expect(revCrossExpBlocked.ok && !revCrossExpBlocked.data.canConfirm).toBe(true)
+    if (!revCrossExpBlocked.ok) throw new Error(revCrossExpBlocked.message)
+    expect(revCrossExpBlocked.data.expenseRows[0]!.reviewState).toBe('pending_decision_blocked')
+    expect(revCrossExpBlocked.data.expenseRows[0]!.conflict?.kind).toBe('exact_origin_already_confirmed')
+    expect(revCrossExpBlocked.data.expenseRows[0]!.conflict?.existingRecord?.recordKind).toBe('legacy_sale')
+    expect(revCrossExpBlocked.data.expenseRows[0]!.conflict?.existingRecord?.recordId).toBe(saleRecordId)
+
+    // Com keep_existing_history -> confirma lote sem segunda gravação em legacy_period_expenses
+    const expKeep = { ...expSameOrigin, conflictResolution: { action: 'keep_existing_history' as const } }
+    const revCrossExpKeep = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: makeAuditFiles([expKeep.provenance]),
+      salesRows: [],
+      expenseRows: [expKeep],
+    })
+    expect(revCrossExpKeep.ok && revCrossExpKeep.data.canConfirm).toBe(true)
+    if (!revCrossExpKeep.ok) throw new Error(revCrossExpKeep.message)
+    const confCrossExpKeep = await serviceA.confirmBatch({
+      companyId: companyAId,
+      idempotencyKey: `mig02-p11-e1-keep-${runSuffix}`,
+      expectedReviewVersion: revCrossExpKeep.data.reviewVersion,
+      userConfirmedEffect: true,
+      auditFiles: makeAuditFiles([expKeep.provenance]),
+      salesRows: [],
+      expenseRows: [expKeep],
+    })
+    expect(confCrossExpKeep.ok).toBe(true)
+    if (confCrossExpKeep.ok) {
+      expect(confCrossExpKeep.data.expenseOutcomes[0]!.outcomeStatus).toBe('already_processed_same_origin')
+      expect(confCrossExpKeep.data.expenseOutcomes[0]!.createdLegacyExpenseId).toBeNull()
+      expect(confCrossExpKeep.data.expenseOutcomes[0]!.existingRecordId).toBe(saleRecordId)
+    }
+
+    // 2. Despesa confirmada primeiro -> mesma origem enviada depois como venda
+    const hashExpFirst = makeHash('a', 'c102')
+    const expFirst = makeExpenseRow({
+      rowId: 'p11-exp-first',
+      provenanceOverrides: {
+        fileName: 'exp_primeiro.xlsx',
+        contentSha256: hashExpFirst,
+        sheetIndex: 0,
+        rowNumber: 55,
+      },
+      originalOverrides: { label: 'Despesa Cross Primeiro', informedAmountCents: cents(12_000) },
+      revisedOverrides: {
+        label: 'Despesa Cross Primeiro',
+        inputMode: 'fixed_amount',
+        percentBasisPoints: null,
+        baseKind: null,
+        baseCents: null,
+        fixedAmountCents: cents(12_000),
+        competence: APRIL_2026,
+      },
+    })
+    const revExp1 = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: makeAuditFiles([expFirst.provenance]),
+      salesRows: [],
+      expenseRows: [expFirst],
+    })
+    expect(revExp1.ok && revExp1.data.canConfirm).toBe(true)
+    if (!revExp1.ok) throw new Error(revExp1.message)
+    const confExp1 = await serviceA.confirmBatch({
+      companyId: companyAId,
+      idempotencyKey: `mig02-p11-e2-${runSuffix}`,
+      expectedReviewVersion: revExp1.data.reviewVersion,
+      userConfirmedEffect: true,
+      auditFiles: makeAuditFiles([expFirst.provenance]),
+      salesRows: [],
+      expenseRows: [expFirst],
+    })
+    expect(confExp1.ok).toBe(true)
+    if (!confExp1.ok) throw new Error(confExp1.message)
+    const expRecordId = confExp1.data.expenseOutcomes[0]!.createdLegacyExpenseId!
+
+    const saleSameOrigin = makeSalesRow({
+      rowId: 'p11-sale-same-origin',
+      provenanceOverrides: {
+        fileName: 'exp_primeiro_mapa_venda.xlsx',
+        contentSha256: hashExpFirst,
+        sheetIndex: 0,
+        rowNumber: 55,
+        mappingVersion: 'mig-01.v3',
+      },
+      revisedOverrides: { productName: 'Tentativa Reclassificar Venda', competence: APRIL_2026 },
+    })
+    const revCrossSaleBlocked = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: makeAuditFiles([saleSameOrigin.provenance]),
+      salesRows: [saleSameOrigin],
+      expenseRows: [],
+    })
+    expect(revCrossSaleBlocked.ok && !revCrossSaleBlocked.data.canConfirm).toBe(true)
+    if (!revCrossSaleBlocked.ok) throw new Error(revCrossSaleBlocked.message)
+    expect(revCrossSaleBlocked.data.salesRows[0]!.reviewState).toBe('pending_decision_blocked')
+    expect(revCrossSaleBlocked.data.salesRows[0]!.conflict?.existingRecord?.recordKind).toBe('legacy_expense')
+    expect(revCrossSaleBlocked.data.salesRows[0]!.conflict?.existingRecord?.recordId).toBe(expRecordId)
+
+    // 3. Invariante durável de banco (FK composta para legacy_confirmed_origins): tentativa direta SQL cross-type falha!
+    await expect(
+      pgAdmin.query(
+        `insert into public.legacy_confirmed_origins
+          (company_id, canonical_origin_key, content_sha256, sheet_index, row_number, record_kind, record_id, batch_id, command_execution_id)
+         values ($1, $2, $3, 0, 41, 'legacy_expense', gen_random_uuid(), $4, $5)`,
+        [
+          companyAId,
+          `${companyAId}::${hashSaleFirst}::s0::r41`,
+          hashSaleFirst,
+          conf1.data.batchId,
+          conf1.data.executionId,
+        ],
+      ),
+    ).rejects.toThrow()
+
+    // 4. Coexistência multi-empresa: Empresa B pode confirmar a MESMA (sha, aba, linha) como despesa!
+    const expCompanyB = makeExpenseRow({
+      rowId: 'p11-exp-company-b',
+      provenanceOverrides: {
+        fileName: 'mapa_v1.xlsx',
+        contentSha256: hashSaleFirst,
+        sheetIndex: 0,
+        rowNumber: 41,
+      },
+      originalOverrides: { label: 'Despesa Empresa B Mesma Origem', informedAmountCents: cents(9_000) },
+      revisedOverrides: {
+        label: 'Despesa Empresa B Mesma Origem',
+        inputMode: 'fixed_amount',
+        percentBasisPoints: null,
+        baseKind: null,
+        baseCents: null,
+        fixedAmountCents: cents(9_000),
+        competence: APRIL_2026,
+      },
+    })
+    const revB = await serviceB.reviewBatch({
+      companyId: companyBId,
+      auditFiles: makeAuditFiles([expCompanyB.provenance]),
+      salesRows: [],
+      expenseRows: [expCompanyB],
+    })
+    expect(revB.ok && revB.data.canConfirm).toBe(true)
+    if (!revB.ok) throw new Error(revB.message)
+    const confB = await serviceB.confirmBatch({
+      companyId: companyBId,
+      idempotencyKey: `mig02-p11-b-${runSuffix}`,
+      expectedReviewVersion: revB.data.reviewVersion,
+      userConfirmedEffect: true,
+      auditFiles: makeAuditFiles([expCompanyB.provenance]),
+      salesRows: [],
+      expenseRows: [expCompanyB],
+    })
+    expect(confB.ok).toBe(true)
+
+    // 5. Corrida concorrente na mesma empresa: Sessão 1 (venda) vs Sessão 2 (despesa) sobre a mesma origem!
+    const hashRace = makeHash('a', 'c103')
+    const raceSale = makeSalesRow({
+      rowId: 'p11-race-sale',
+      provenanceOverrides: { fileName: 'race_cross.xlsx', contentSha256: hashRace, sheetIndex: 0, rowNumber: 77 },
+      revisedOverrides: { productName: 'Corrida Cross Venda', competence: APRIL_2026 },
+    })
+    const raceExp = makeExpenseRow({
+      rowId: 'p11-race-exp',
+      provenanceOverrides: { fileName: 'race_cross.xlsx', contentSha256: hashRace, sheetIndex: 0, rowNumber: 77 },
+      originalOverrides: { label: 'Corrida Cross Despesa', informedAmountCents: cents(8_000) },
+      revisedOverrides: {
+        label: 'Corrida Cross Despesa',
+        inputMode: 'fixed_amount',
+        percentBasisPoints: null,
+        baseKind: null,
+        baseCents: null,
+        fixedAmountCents: cents(8_000),
+        competence: APRIL_2026,
+      },
+    })
+    const [revRaceSale, revRaceExp] = await Promise.all([
+      serviceA.reviewBatch({
+        companyId: companyAId,
+        auditFiles: makeAuditFiles([raceSale.provenance]),
+        salesRows: [raceSale],
+        expenseRows: [],
+      }),
+      serviceA2.reviewBatch({
+        companyId: companyAId,
+        auditFiles: makeAuditFiles([raceExp.provenance]),
+        salesRows: [],
+        expenseRows: [raceExp],
+      }),
+    ])
+    expect(revRaceSale.ok && revRaceSale.data.canConfirm).toBe(true)
+    expect(revRaceExp.ok && revRaceExp.data.canConfirm).toBe(true)
+    if (!revRaceSale.ok || !revRaceExp.ok) throw new Error('Falha no pré-voo da corrida cross-type')
+
+    const [resRaceSale, resRaceExp] = await Promise.all([
+      serviceA.confirmBatch({
+        companyId: companyAId,
+        idempotencyKey: `mig02-p11-race-s-${runSuffix}`,
+        expectedReviewVersion: revRaceSale.data.reviewVersion,
+        userConfirmedEffect: true,
+        auditFiles: makeAuditFiles([raceSale.provenance]),
+        salesRows: [raceSale],
+        expenseRows: [],
+      }),
+      serviceA2.confirmBatch({
+        companyId: companyAId,
+        idempotencyKey: `mig02-p11-race-e-${runSuffix}`,
+        expectedReviewVersion: revRaceExp.data.reviewVersion,
+        userConfirmedEffect: true,
+        auditFiles: makeAuditFiles([raceExp.provenance]),
+        salesRows: [],
+        expenseRows: [raceExp],
+      }),
+    ])
+    const raceWinners = [resRaceSale, resRaceExp].filter((r) => r.ok)
+    const raceLosers = [resRaceSale, resRaceExp].filter((r) => !r.ok)
+    expect(raceWinners).toHaveLength(1)
+    expect(raceLosers).toHaveLength(1)
+    if (!raceLosers[0]!.ok) {
+      expect(raceLosers[0]!.code).toBe('concurrent_conflict_detected')
+    }
+
+    const raceOrigins = await pgAdmin.query<{ cnt: string }>(
+      `select count(*)::text as cnt from public.legacy_confirmed_origins where company_id = $1 and content_sha256 = $2 and row_number = 77`,
+      [companyAId, hashRace],
+    )
+    expect(Number(raceOrigins.rows[0]!.cnt)).toBe(1)
+  })
+
+  it('P1.2 · rejeita mutação somente em campos extras (revisão, confirmação e replay) e garante congruência canônica em lote, snapshots e recibo', async () => {
+    const serviceA = createSupabaseMigrationConfirmationService(ownerAClient)
+    const hashP12A = makeHash('b', 'c201')
+    const hashP12B = makeHash('b', 'c202')
+    const baseSale = makeSalesRow({
+      rowId: 'p12-sale-1',
+      provenanceOverrides: {
+        fileName: 'canon_z.xlsx',
+        contentSha256: hashP12B.toUpperCase(),
+        sheetIndex: 0,
+        rowNumber: 12,
+      },
+      revisedOverrides: { productName: 'Fonte Canônica P1.2', competence: APRIL_2026 },
+    })
+    const auditFilesUnordered: MigrationAuditFileEntry[] = [
+      {
+        fileName: 'canon_z.xlsx',
+        contentSha256: hashP12B.toUpperCase(),
+        sheetName: 'Planilha de Lucro por Venda',
+        sheetIndex: 0,
+        mappingVersion: MIGRATION_MAPPING_VERSION,
+        preparedAt: '2026-12-11T18:00:00.000Z',
+      },
+      {
+        fileName: 'canon_a.xlsx',
+        contentSha256: hashP12A.toUpperCase(),
+        sheetName: 'Planilha de Lucro por Venda',
+        sheetIndex: 0,
+        mappingVersion: MIGRATION_MAPPING_VERSION,
+        preparedAt: '2026-12-11T18:00:00.000Z',
+      },
+    ]
+
+    // 1. Mutação SOMENTE em campos extras via RPC direto (contornando serializador TS) ->
+    //    rejeitada no PostgreSQL na revisão (unexpected_payload_fields) e na confirmação (P0422)
+    const tamperedAuditFiles = [
+      { ...auditFilesUnordered[0]!, extraTamper: 'nao-deve-persistir' },
+      auditFilesUnordered[1]!,
+    ]
+    const tamperedSale = {
+      ...baseSale,
+      original: { ...baseSale.original, extraOrig: 'tamper-orig' },
+      revised: { ...baseSale.revised, extraRev: 'tamper-rev' },
+    }
+
+    const revTamperedRpc = await ownerAClient.rpc('review_migration_batch', {
+      p_company_id: companyAId,
+      p_audit_files: tamperedAuditFiles,
+      p_sales_rows: [tamperedSale],
+      p_expense_rows: [],
+      p_unselected_candidate_rows_count: 0,
+    })
+    expect(revTamperedRpc.error).toBeNull()
+    const revTamperedData = revTamperedRpc.data as {
+      canConfirm: boolean
+      batchErrors: { code: string }[]
+    }
+    expect(revTamperedData.canConfirm).toBe(false)
+    expect(revTamperedData.batchErrors.some((e) => e.code === 'unexpected_payload_fields')).toBe(true)
+
+    // 2. Pré-voo limpo e confirmação válida com auditFiles em ordem alternativa e SHA em maiúsculas
+    const revClean = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: auditFilesUnordered,
+      salesRows: [baseSale],
+      expenseRows: [],
+    })
+    expect(revClean.ok && revClean.data.canConfirm).toBe(true)
+    if (!revClean.ok) throw new Error(revClean.message)
+
+    // Tentar confirmar via RPC direto passando reviewVersion válido MAS injetando campo extra -> rejeitado P0422!
+    const confirmTamperedRpc = await ownerAClient.rpc('confirm_migration_batch', {
+      p_company_id: companyAId,
+      p_idempotency_key: `mig02-p12-tamper-${runSuffix}`,
+      p_expected_review_version: revClean.data.reviewVersion,
+      p_user_confirmed_effect: true,
+      p_audit_files: tamperedAuditFiles,
+      p_sales_rows: [tamperedSale],
+      p_expense_rows: [],
+      p_unselected_candidate_rows_count: 0,
+    })
+    expect(confirmTamperedRpc.error).not.toBeNull()
+    expect(confirmTamperedRpc.error?.code).toBe('P0422')
+
+    // Confirmação limpa -> persiste projeção canônica normalizada (ordenada + SHA minúsculo)
+    const idempKey = `mig02-p12-clean-${runSuffix}`
+    const confClean = await serviceA.confirmBatch({
+      companyId: companyAId,
+      idempotencyKey: idempKey,
+      expectedReviewVersion: revClean.data.reviewVersion,
+      userConfirmedEffect: true,
+      auditFiles: auditFilesUnordered,
+      salesRows: [baseSale],
+      expenseRows: [],
+    })
+    expect(confClean.ok).toBe(true)
+    if (!confClean.ok) throw new Error(confClean.message)
+
+    // Replay via RPC direto com mutação somente em campo extra -> rejeitado P0422!
+    const replayTamperedRpc = await ownerAClient.rpc('confirm_migration_batch', {
+      p_company_id: companyAId,
+      p_idempotency_key: idempKey,
+      p_expected_review_version: revClean.data.reviewVersion,
+      p_user_confirmed_effect: true,
+      p_audit_files: tamperedAuditFiles,
+      p_sales_rows: [baseSale],
+      p_expense_rows: [],
+      p_unselected_candidate_rows_count: 0,
+    })
+    expect(replayTamperedRpc.error).not.toBeNull()
+    expect(replayTamperedRpc.error?.code).toBe('P0422')
+
+    // Replay legítimo (ordem invertida de auditFiles, sem extras) -> recibo idêntico e congruente com o banco!
+    const replayClean = await serviceA.confirmBatch({
+      companyId: companyAId,
+      idempotencyKey: idempKey,
+      expectedReviewVersion: revClean.data.reviewVersion,
+      userConfirmedEffect: true,
+      auditFiles: [auditFilesUnordered[1]!, auditFilesUnordered[0]!],
+      salesRows: [baseSale],
+      expenseRows: [],
+    })
+    expect(replayClean.ok && replayClean.data.replayed).toBe(true)
+    if (!replayClean.ok) throw new Error(replayClean.message)
+
+    const dbBatch = await pgAdmin.query<{ audit_files: MigrationAuditFileEntry[] }>(
+      `select audit_files from public.import_batches where id = $1`,
+      [confClean.data.batchId],
+    )
+    expect(dbBatch.rows[0]!.audit_files).toEqual(confClean.data.auditFiles)
+    expect(replayClean.data.auditFiles).toEqual(confClean.data.auditFiles)
+    expect(confClean.data.auditFiles[0]!.contentSha256).toBe(hashP12A)
+    expect(confClean.data.auditFiles[1]!.contentSha256).toBe(hashP12B)
+  })
+
+  it('P1.3 · resolve 101 candidatos semelhantes (vendas, despesas e intra-lote) com paridade TS/SQL e aplica teto acotado (200) sob 205 candidatos bloqueando importação silenciosa', async () => {
+    const serviceA = createSupabaseMigrationConfirmationService(ownerAClient)
+
+    // 1. Semeia 205 vendas semelhantes no arquivo base (mesmo produto + competência 2026-05)
+    const hashBase205 = makeHash('c', 'c301')
+    const base205Sales = Array.from({ length: 205 }, (_, i) =>
+      makeSalesRow({
+        rowId: `p13-base-s-${String(i).padStart(4, '0')}`,
+        provenanceOverrides: { fileName: 'base_205_vendas.xlsx', contentSha256: hashBase205, rowNumber: i + 10 },
+        originalOverrides: {
+          rawProductName: 'Cooler P13 Similar',
+          normalizedProductName: 'Cooler P13 Similar',
+        },
+        revisedOverrides: {
+          productName: 'Cooler P13 Similar',
+          competence: parseLegacyBusinessDate({ precision: 'month_only', competenceYear: 2026, competenceMonth: 5 }),
+        },
+      }),
+    )
+    const revBase205 = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: makeAuditFiles([base205Sales[0]!.provenance]),
+      salesRows: base205Sales,
+      expenseRows: [],
+    })
+    expect(revBase205.ok && revBase205.data.canConfirm).toBe(true)
+    if (!revBase205.ok) throw new Error(revBase205.message)
+    const confBase205 = await serviceA.confirmBatch({
+      companyId: companyAId,
+      idempotencyKey: `mig02-p13-base205-${runSuffix}`,
+      expectedReviewVersion: revBase205.data.reviewVersion,
+      userConfirmedEffect: true,
+      auditFiles: makeAuditFiles([base205Sales[0]!.provenance]),
+      salesRows: base205Sales,
+      expenseRows: [],
+    })
+    expect(confBase205.ok).toBe(true)
+
+    // 2. Semeia 100 vendas semelhantes em competência 2026-06 + 1 intra-lote = 101 candidatos (vendas)!
+    const hashBase100Sale = makeHash('c', 'c302')
+    const june2026 = parseLegacyBusinessDate({ precision: 'month_only', competenceYear: 2026, competenceMonth: 6 })
+    const base100Sales = Array.from({ length: 100 }, (_, i) =>
+      makeSalesRow({
+        rowId: `p13-100s-${String(i).padStart(4, '0')}`,
+        provenanceOverrides: { fileName: 'base_100_vendas.xlsx', contentSha256: hashBase100Sale, rowNumber: i + 10 },
+        originalOverrides: { rawProductName: 'SSD P13 101', normalizedProductName: 'SSD P13 101' },
+        revisedOverrides: { productName: 'SSD P13 101', competence: june2026 },
+      }),
+    )
+    const revBase100S = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: makeAuditFiles([base100Sales[0]!.provenance]),
+      salesRows: base100Sales,
+      expenseRows: [],
+    })
+    expect(revBase100S.ok && revBase100S.data.canConfirm).toBe(true)
+    if (!revBase100S.ok) throw new Error(revBase100S.message)
+    const confBase100S = await serviceA.confirmBatch({
+      companyId: companyAId,
+      idempotencyKey: `mig02-p13-base100s-${runSuffix}`,
+      expectedReviewVersion: revBase100S.data.reviewVersion,
+      userConfirmedEffect: true,
+      auditFiles: makeAuditFiles([base100Sales[0]!.provenance]),
+      salesRows: base100Sales,
+      expenseRows: [],
+    })
+    expect(confBase100S.ok).toBe(true)
+
+    // 3. Semeia 100 despesas semelhantes em competência 2026-06 + 1 intra-lote = 101 candidatos (despesas)!
+    const hashBase100Exp = makeHash('c', 'c303')
+    const base100Exps = Array.from({ length: 100 }, (_, i) =>
+      makeExpenseRow({
+        rowId: `p13-100e-${String(i).padStart(4, '0')}`,
+        provenanceOverrides: { fileName: 'base_100_despesas.xlsx', contentSha256: hashBase100Exp, rowNumber: i + 10 },
+        originalOverrides: { label: 'Taxa P13 101', informedAmountCents: cents(5_000) },
+        revisedOverrides: {
+          label: 'Taxa P13 101',
+          inputMode: 'fixed_amount',
+          percentBasisPoints: null,
+          baseKind: null,
+          baseCents: null,
+          fixedAmountCents: cents(5_000),
+          competence: june2026,
+        },
+      }),
+    )
+    const revBase100E = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: makeAuditFiles([base100Exps[0]!.provenance]),
+      salesRows: [],
+      expenseRows: base100Exps,
+    })
+    expect(revBase100E.ok && revBase100E.data.canConfirm).toBe(true)
+    if (!revBase100E.ok) throw new Error(revBase100E.message)
+    const confBase100E = await serviceA.confirmBatch({
+      companyId: companyAId,
+      idempotencyKey: `mig02-p13-base100e-${runSuffix}`,
+      expectedReviewVersion: revBase100E.data.reviewVersion,
+      userConfirmedEffect: true,
+      auditFiles: makeAuditFiles([base100Exps[0]!.provenance]),
+      salesRows: [],
+      expenseRows: base100Exps,
+    })
+    expect(confBase100E.ok).toBe(true)
+
+    // 4. Lote com 2 arquivos distintos competindo intra-lote sobre os 100 do banco -> 101 candidatos em vendas E 101 em despesas!
+    const hashIncA = makeHash('c', 'c304')
+    const hashIncB = makeHash('c', 'c305')
+    const incSaleA = makeSalesRow({
+      rowId: 'p13-inc-sa',
+      provenanceOverrides: { fileName: 'inc_a.xlsx', contentSha256: hashIncA, rowNumber: 8 },
+      originalOverrides: { rawProductName: 'SSD P13 101', normalizedProductName: 'SSD P13 101' },
+      revisedOverrides: { productName: 'SSD P13 101', competence: june2026 },
+    })
+    const incSaleB = makeSalesRow({
+      rowId: 'p13-inc-sb',
+      provenanceOverrides: { fileName: 'inc_b.xlsx', contentSha256: hashIncB, rowNumber: 8 },
+      originalOverrides: { rawProductName: 'SSD P13 101', normalizedProductName: 'SSD P13 101' },
+      revisedOverrides: { productName: 'SSD P13 101', competence: june2026 },
+    })
+    const incExpA = makeExpenseRow({
+      rowId: 'p13-inc-ea',
+      provenanceOverrides: { fileName: 'inc_a.xlsx', contentSha256: hashIncA, rowNumber: 20 },
+      originalOverrides: { label: 'Taxa P13 101', informedAmountCents: cents(5_000) },
+      revisedOverrides: {
+        label: 'Taxa P13 101',
+        inputMode: 'fixed_amount',
+        percentBasisPoints: null,
+        baseKind: null,
+        baseCents: null,
+        fixedAmountCents: cents(5_000),
+        competence: june2026,
+      },
+    })
+    const incExpB = makeExpenseRow({
+      rowId: 'p13-inc-eb',
+      provenanceOverrides: { fileName: 'inc_b.xlsx', contentSha256: hashIncB, rowNumber: 20 },
+      originalOverrides: { label: 'Taxa P13 101', informedAmountCents: cents(5_000) },
+      revisedOverrides: {
+        label: 'Taxa P13 101',
+        inputMode: 'fixed_amount',
+        percentBasisPoints: null,
+        baseKind: null,
+        baseCents: null,
+        fixedAmountCents: cents(5_000),
+        competence: june2026,
+      },
+    })
+    const rev101 = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: makeAuditFiles([incSaleA.provenance, incSaleB.provenance]),
+      salesRows: [incSaleA, incSaleB],
+      expenseRows: [incExpA, incExpB],
+    })
+    expect(rev101.ok && !rev101.data.canConfirm).toBe(true)
+    if (!rev101.ok) throw new Error(rev101.message)
+    const saleAConflict = rev101.data.salesRows[0]!.conflict!
+    const saleBConflict = rev101.data.salesRows[1]!.conflict!
+    const expAConflict = rev101.data.expenseRows[0]!.conflict!
+    const expBConflict = rev101.data.expenseRows[1]!.conflict!
+    expect(saleAConflict.candidateIds).toHaveLength(101)
+    expect(saleAConflict.candidateCoverage).toBe('complete')
+    expect(expAConflict.candidateIds).toHaveLength(101)
+    expect(expAConflict.candidateCoverage).toBe('complete')
+
+    // Reconhece todos os 101 candidatos (vendas e despesas) e confirma no banco real sem erro de limite!
+    const rev101Resolved = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: makeAuditFiles([incSaleA.provenance, incSaleB.provenance]),
+      salesRows: [
+        {
+          ...incSaleA,
+          conflictResolution: {
+            action: 'import_as_distinct_occurrence',
+            acknowledgedCandidateIds: saleAConflict.candidateIds,
+          },
+        },
+        {
+          ...incSaleB,
+          conflictResolution: {
+            action: 'import_as_distinct_occurrence',
+            acknowledgedCandidateIds: saleBConflict.candidateIds,
+          },
+        },
+      ],
+      expenseRows: [
+        {
+          ...incExpA,
+          conflictResolution: {
+            action: 'import_as_distinct_occurrence',
+            acknowledgedCandidateIds: expAConflict.candidateIds,
+          },
+        },
+        {
+          ...incExpB,
+          conflictResolution: {
+            action: 'import_as_distinct_occurrence',
+            acknowledgedCandidateIds: expBConflict.candidateIds,
+          },
+        },
+      ],
+    })
+    expect(rev101Resolved.ok && rev101Resolved.data.canConfirm).toBe(true)
+    if (!rev101Resolved.ok) throw new Error(rev101Resolved.message)
+    const conf101 = await serviceA.confirmBatch({
+      companyId: companyAId,
+      idempotencyKey: `mig02-p13-conf101-${runSuffix}`,
+      expectedReviewVersion: rev101Resolved.data.reviewVersion,
+      userConfirmedEffect: true,
+      auditFiles: makeAuditFiles([incSaleA.provenance, incSaleB.provenance]),
+      salesRows: [
+        {
+          ...incSaleA,
+          conflictResolution: {
+            action: 'import_as_distinct_occurrence',
+            acknowledgedCandidateIds: saleAConflict.candidateIds,
+          },
+        },
+        {
+          ...incSaleB,
+          conflictResolution: {
+            action: 'import_as_distinct_occurrence',
+            acknowledgedCandidateIds: saleBConflict.candidateIds,
+          },
+        },
+      ],
+      expenseRows: [
+        {
+          ...incExpA,
+          conflictResolution: {
+            action: 'import_as_distinct_occurrence',
+            acknowledgedCandidateIds: expAConflict.candidateIds,
+          },
+        },
+        {
+          ...incExpB,
+          conflictResolution: {
+            action: 'import_as_distinct_occurrence',
+            acknowledgedCandidateIds: expBConflict.candidateIds,
+          },
+        },
+      ],
+    })
+    expect(conf101.ok).toBe(true)
+
+    // 5. Cenário acima do teto (205 similares): bounded a 200, bloqueia import_as_distinct_occurrence,
+    //    mas permite keep_in_review_decide_later sem deadlock nem importação silenciosa!
+    const hashInc205 = makeHash('c', 'c306')
+    const inc205Sale = makeSalesRow({
+      rowId: 'p13-inc-205',
+      provenanceOverrides: { fileName: 'inc_205.xlsx', contentSha256: hashInc205, rowNumber: 8 },
+      originalOverrides: { rawProductName: 'Cooler P13 Similar', normalizedProductName: 'Cooler P13 Similar' },
+      revisedOverrides: {
+        productName: 'Cooler P13 Similar',
+        competence: parseLegacyBusinessDate({ precision: 'month_only', competenceYear: 2026, competenceMonth: 5 }),
+      },
+    })
+    const rev205 = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: makeAuditFiles([inc205Sale.provenance]),
+      salesRows: [inc205Sale],
+      expenseRows: [],
+    })
+    expect(rev205.ok && !rev205.data.canConfirm).toBe(true)
+    if (!rev205.ok) throw new Error(rev205.message)
+    const c205 = rev205.data.salesRows[0]!.conflict!
+    expect(c205.candidateIds).toHaveLength(MIGRATION_BATCH_CONFIRMATION_LIMITS.maxSimilarCandidatesPerRow)
+    expect(c205.totalCandidateCount).toBe(205)
+    expect(c205.candidateCoverage).toBe('partial_bounded')
+    expect(c205.omittedCandidateCount).toBe(5)
+    expect(c205.allowedActions).not.toContain('import_as_distinct_occurrence')
+
+    // Tentar forçar import_as_distinct_occurrence sob cobertura parcial -> bloqueado!
+    const rev205Import = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: makeAuditFiles([inc205Sale.provenance]),
+      salesRows: [
+        {
+          ...inc205Sale,
+          conflictResolution: {
+            action: 'import_as_distinct_occurrence',
+            acknowledgedCandidateIds: c205.candidateIds,
+          },
+        },
+      ],
+      expenseRows: [],
+    })
+    expect(rev205Import.ok && !rev205Import.data.canConfirm).toBe(true)
+    if (rev205Import.ok) {
+      expect(
+        rev205Import.data.salesRows[0]!.fieldErrors.some(
+          (e) => e.code === 'similarity_candidates_partial_coverage',
+        ),
+      ).toBe(true)
+    }
+
+    // Alternativa operacional: keep_in_review_decide_later confirma sem gravar venda silenciosa!
+    const rev205Keep = await serviceA.reviewBatch({
+      companyId: companyAId,
+      auditFiles: makeAuditFiles([inc205Sale.provenance]),
+      salesRows: [
+        {
+          ...inc205Sale,
+          conflictResolution: {
+            action: 'keep_in_review_decide_later',
+            acknowledgedCandidateIds: c205.candidateIds,
+          },
+        },
+      ],
+      expenseRows: [],
+    })
+    expect(rev205Keep.ok && rev205Keep.data.canConfirm).toBe(true)
+    if (!rev205Keep.ok) throw new Error(rev205Keep.message)
+    const conf205Keep = await serviceA.confirmBatch({
+      companyId: companyAId,
+      idempotencyKey: `mig02-p13-205-keep-${runSuffix}`,
+      expectedReviewVersion: rev205Keep.data.reviewVersion,
+      userConfirmedEffect: true,
+      auditFiles: makeAuditFiles([inc205Sale.provenance]),
+      salesRows: [
+        {
+          ...inc205Sale,
+          conflictResolution: {
+            action: 'keep_in_review_decide_later',
+            acknowledgedCandidateIds: c205.candidateIds,
+          },
+        },
+      ],
+      expenseRows: [],
+    })
+    expect(conf205Keep.ok).toBe(true)
+    if (conf205Keep.ok) {
+      expect(conf205Keep.data.rowOutcomes[0]!.outcomeStatus).toBe('kept_in_review')
+      expect(conf205Keep.data.rowOutcomes[0]!.createdLegacyRecordId).toBeNull()
+    }
   })
 })
