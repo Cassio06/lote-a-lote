@@ -1,6 +1,6 @@
 # D-14 · Proposta para estornos, devoluções e descarte
 
-Proposta pendente de aceite de Cássio. Base técnica verificada em `4a059bd`. Os invariantes e o roteiro de testes estão em [NEG-04](NEG-04-PREPARACAO.md).
+Proposta aprovada por Cássio para implementar a NEG-04. Base técnica verificada em `4a059bd`. Os invariantes e o roteiro de testes estão em [NEG-04](NEG-04-PREPARACAO.md).
 
 | Decisão | Regra proposta | Exemplo de conferência |
 | --- | --- | --- |
