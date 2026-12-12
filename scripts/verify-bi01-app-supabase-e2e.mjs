@@ -499,7 +499,12 @@ async function verifyPosition(cdp, expectedCents) {
         components: card.querySelector('dl').querySelectorAll('dt').length,
       };
     })()`)
-    if (components !== 6 || !text.includes('após o MVP')) throw new Error(`Posição incompleta na tela de ${width}px`)
+    // Com abertura confirmada, o restante a receber e a pagar aparece em linhas próprias.
+    const opening = ['Abertura ainda a receber', 'Abertura ainda a pagar'].filter((label) => text.includes(label)).length
+    const expectedOpening = expectedCents === null ? 0 : 2
+    if (components !== 6 + expectedOpening || opening !== expectedOpening || !text.includes('após o MVP')) {
+      throw new Error(`Posição incompleta na tela de ${width}px`)
+    }
     if (expectedCents === null) {
       if (net !== null || !text.includes('Total incompleto') || !text.includes('saldo inicial do caixa')) {
         throw new Error(`Posição sem abertura deve explicar a lacuna e omitir o total em ${width}px`)
