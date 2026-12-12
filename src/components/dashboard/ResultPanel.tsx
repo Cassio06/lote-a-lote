@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import {
   PERIOD_CLOSING_STATUS_LABELS,
   PERIOD_COVERAGE_STATUS_LABELS,
@@ -10,7 +10,7 @@ import {
 import { formatBrlCents } from '../../domain/acquisitions'
 import { describeWindow, monthLabel, monthLabelLong, resultAfterExpensesReasonLabel } from '../analytics/analyticsModel'
 import { Card, EmptyNote } from '../analytics/analyticsUi'
-import { FIELD, FIELD_LABEL } from '../finance/financeStyles'
+import { FIELD, FIELD_LABEL, SECONDARY_BUTTON } from '../finance/financeStyles'
 import {
   metricFigure,
   moneyFigure,
@@ -115,6 +115,212 @@ function magnitude(point: Bi04CompetenceMonthView): bigint | null {
   return value < 0n ? -value : value
 }
 
+function isComparableClosedProfit(point: Bi04CompetenceMonthView): boolean {
+  return (
+    point.recordEligible &&
+    point.closingStatus === 'closed' &&
+    point.realizedProfit.status === 'available' &&
+    (point.coverageStatus === 'complete' || point.coverageStatus === 'zero_activity_confirmed')
+  )
+}
+
+function incomparabilityReason(point: Bi04CompetenceMonthView): string | null {
+  if (isComparableClosedProfit(point)) return null
+  const label = monthLabel(point.competenceKey)
+  if (point.coverageStatus === 'no_data') {
+    return `${label}: ${PERIOD_COVERAGE_STATUS_LABELS.no_data}`
+  }
+  const parts: string[] = []
+  if (point.closingStatus !== 'closed') {
+    parts.push(PERIOD_CLOSING_STATUS_LABELS[point.closingStatus])
+  }
+  if (point.coverageStatus !== 'complete' && point.coverageStatus !== 'zero_activity_confirmed') {
+    parts.push(PERIOD_COVERAGE_STATUS_LABELS[point.coverageStatus])
+  } else if (point.realizedProfit.status !== 'available') {
+    parts.push(reasonText(point.realizedProfit.reason))
+  } else if (!point.recordEligible) {
+    parts.push('mês inelegível para comparação fechada')
+  }
+  return `${label}: ${parts.join(' · ')}`
+}
+
+function profitDeltaFigure(left: Bi04CompetenceMonthView, right: Bi04CompetenceMonthView): Figure {
+  if (left.competenceKey === right.competenceKey) {
+    return {
+      state: 'unavailable',
+      text: 'Indisponível',
+      note: 'Escolha duas competências diferentes para calcular a diferença de lucro.',
+      negative: false,
+    }
+  }
+  const blockers = [incomparabilityReason(left), incomparabilityReason(right)].filter(
+    (item): item is string => item !== null,
+  )
+  if (blockers.length > 0 || left.realizedProfit.status !== 'available' || right.realizedProfit.status !== 'available') {
+    return {
+      state: 'unavailable',
+      text: 'Indisponível',
+      note: `Diferença exige dois meses fechados com lucro completo (${blockers.join('; ')}).`,
+      negative: false,
+    }
+  }
+  const delta = right.realizedProfit.value - left.realizedProfit.value
+  const pairText = `${monthLabel(right.competenceKey)} frente a ${monthLabel(left.competenceKey)}`
+  if (delta === 0n) {
+    return moneyFigure(0n, {
+      confirmedZero: true,
+      note: `Zero confirmado · mesmo lucro realizado (${pairText}).`,
+    })
+  }
+  if (delta > 0n) {
+    const figure = moneyFigure(delta, { note: `${pairText} (centavos exatos).` })
+    return { ...figure, text: `+${figure.text}` }
+  }
+  return moneyFigure(delta, { note: `${pairText} (centavos exatos).` })
+}
+
+function defaultComparisonPair(
+  series: readonly Bi04CompetenceMonthView[],
+  focusMonth: Bi04CompetenceMonthView | null,
+): readonly [CompetenceMonthKey, CompetenceMonthKey] {
+  const focusIndex = focusMonth
+    ? series.findIndex((point) => point.competenceKey === focusMonth.competenceKey)
+    : -1
+  if (focusIndex > 0) {
+    return [series[focusIndex - 1]!.competenceKey, series[focusIndex]!.competenceKey]
+  }
+  if (focusIndex === 0) {
+    return [series[0]!.competenceKey, series[1]!.competenceKey]
+  }
+  return [series[series.length - 2]!.competenceKey, series[series.length - 1]!.competenceKey]
+}
+
+function ComparisonColumn({
+  roleLabel,
+  point,
+}: {
+  readonly roleLabel: string
+  readonly point: Bi04CompetenceMonthView
+}) {
+  const zero = isConfirmedZero(point)
+  return (
+    <article
+      aria-label={`${roleLabel}: ${monthLabelLong(point.competenceKey)}`}
+      className="hm-surface-subtle flex min-w-0 flex-col gap-2.5 rounded-xl p-3.5"
+    >
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className={MUTED}>{roleLabel}</p>
+          <h3 className="text-sm font-bold text-[var(--hm-text)]">{monthLabelLong(point.competenceKey)}</h3>
+        </div>
+        <span className={`${BADGE} ${point.closingStatus === 'closed' ? 'hm-badge-gain' : 'hm-badge-attention'}`}>
+          {PERIOD_CLOSING_STATUS_LABELS[point.closingStatus]}
+        </span>
+      </div>
+      <p className={MUTED}>{PERIOD_COVERAGE_STATUS_LABELS[point.coverageStatus]}</p>
+      <dl className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
+        <Fact label="Lucro realizado" figure={metricFigure(point.realizedProfit, zero)} />
+        <Fact
+          label="Receita líquida"
+          figure={metricFigure(point.netRevenue, zero)}
+          hint={plural(point.soldUnitCount, 'unidade vendida', 'unidades vendidas')}
+        />
+        <Fact label="Margem" figure={percentFigure(point.marginPercent)} />
+      </dl>
+    </article>
+  )
+}
+
+function MonthComparison({
+  series,
+  focusMonth,
+}: {
+  readonly series: readonly Bi04CompetenceMonthView[]
+  readonly focusMonth: Bi04CompetenceMonthView | null
+}) {
+  const [open, setOpen] = useState(false)
+  const [selectedLeft, setSelectedLeft] = useState<CompetenceMonthKey | null>(null)
+  const [selectedRight, setSelectedRight] = useState<CompetenceMonthKey | null>(null)
+  const panelId = useId()
+  const leftId = useId()
+  const rightId = useId()
+
+  if (series.length < 2) {
+    return <p className={MUTED}>Selecione ao menos dois meses no recorte para comparar competências.</p>
+  }
+
+  const [defaultLeft, defaultRight] = defaultComparisonPair(series, focusMonth)
+  const hasLeft = selectedLeft !== null && series.some((point) => point.competenceKey === selectedLeft)
+  const hasRight = selectedRight !== null && series.some((point) => point.competenceKey === selectedRight)
+  const rightKey = hasRight ? selectedRight : hasLeft && selectedLeft === defaultRight ? defaultLeft : defaultRight
+  const leftKey = hasLeft ? selectedLeft : rightKey === defaultLeft ? defaultRight : defaultLeft
+
+  const left = series.find((point) => point.competenceKey === leftKey) ?? series[0]!
+  const right = series.find((point) => point.competenceKey === rightKey) ?? series[1]!
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3 border-t border-[var(--hm-border)] pt-3">
+      <div>
+        <button
+          type="button"
+          className={SECONDARY_BUTTON}
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          onClick={() => setOpen((previous) => !previous)}
+        >
+          Comparar meses
+        </button>
+      </div>
+      {open ? (
+        <section id={panelId} aria-label="Comparação de competências" className="flex min-w-0 flex-col gap-3">
+          <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+            <label htmlFor={leftId} className="flex min-w-0 flex-col gap-1">
+              <span className={FIELD_LABEL}>Competência A (base)</span>
+              <select
+                id={leftId}
+                className={FIELD}
+                value={left.competenceKey}
+                onChange={(event) => setSelectedLeft(event.target.value as CompetenceMonthKey)}
+              >
+                {series.map((month) => (
+                  <option key={month.competenceKey} value={month.competenceKey}>
+                    {monthLabelLong(month.competenceKey)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label htmlFor={rightId} className="flex min-w-0 flex-col gap-1">
+              <span className={FIELD_LABEL}>Competência B (comparada)</span>
+              <select
+                id={rightId}
+                className={FIELD}
+                value={right.competenceKey}
+                onChange={(event) => setSelectedRight(event.target.value as CompetenceMonthKey)}
+              >
+                {series.map((month) => (
+                  <option key={month.competenceKey} value={month.competenceKey}>
+                    {monthLabelLong(month.competenceKey)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
+            <ComparisonColumn roleLabel="Competência A (base)" point={left} />
+            <ComparisonColumn roleLabel="Competência B (comparada)" point={right} />
+          </div>
+          <dl className="grid min-w-0 grid-cols-1">
+            <Fact
+              label={`Diferença de lucro (${monthLabel(right.competenceKey)} − ${monthLabel(left.competenceKey)})`}
+              figure={profitDeltaFigure(left, right)}
+            />
+          </dl>
+        </section>
+      ) : null}
+    </div>
+  )
+}
+
 /** Uma linha por competência. A barra é só geometria; os valores escritos são os do contrato. */
 export function SeriesPanel({
   result,
@@ -187,6 +393,7 @@ export function SeriesPanel({
           )
         })}
       </ul>
+      <MonthComparison series={series} focusMonth={focusMonth} />
     </Card>
   )
 }
