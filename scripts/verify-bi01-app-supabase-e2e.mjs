@@ -1114,11 +1114,15 @@ async function main() {
     const dashboardBI04 = await verifyDashboard(cdp, {
       companyId: A.id, competenceKey: monthKey(m3), cashStart: isoDay(m2, 1), cashEnd: isoDay(m2, 28),
     })
+    const monthlyRequestStart = cdp.rpcCalls.length
     await clickButton(cdp, 'Abrir inteligência', 'main')
     await waitForText(cdp, 'Série mensal')
     await waitSeries(cdp)
-    const monthlyFromDashboard = lastCall(cdp, 'query_bi01_operational_dataset')
-    if (monthlyFromDashboard?.p_category !== 'GPU' || monthlyFromDashboard?.p_start_month !== monthKey(m3)) {
+    const monthlyFromDashboard = cdp.rpcCalls.slice(monthlyRequestStart).find(
+      (call) => call.rpc === 'query_bi01_operational_dataset',
+    )?.body
+    if (monthlyFromDashboard?.p_company_id !== A.id || monthlyFromDashboard.p_category !== 'GPU' ||
+      monthlyFromDashboard.p_start_month !== monthKey(m3) || monthlyFromDashboard.p_end_month !== monthKey(m3)) {
       throw new Error('A visão mensal não recebeu o recorte do Painel.')
     }
     const mobile320 = await assertLayout(cdp, 'Inteligência (320px)', { mobileNav: true })

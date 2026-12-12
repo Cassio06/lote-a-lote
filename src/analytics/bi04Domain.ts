@@ -316,9 +316,8 @@ export function getBi04UnsupportedLegacyFilters(
 }
 
 function buildQuickActions(
-  temporal: Bi04TemporalAxes,
   filters: Bi04NormalizedFilters,
-  source: AnalyticsDataSource,
+  monthlyLink: Bi04DrillDownLink,
 ): readonly Bi04QuickAction[] {
   const activeKeys = getActiveFilterKeys(filters)
   const stockOmitted = activeKeys.filter((k) => k !== 'category' && k !== 'condition')
@@ -389,26 +388,7 @@ function buildQuickActions(
     {
       id: 'open_intelligence',
       label: 'Abrir inteligência',
-      link: {
-        targetSection: 'inteligencia',
-        targetView: 'monthly',
-        label: 'Inteligência comercial',
-        supportedParams: {
-          source,
-          startMonth: temporal.competencePeriod.startMonth,
-          endMonth: temporal.competencePeriod.endMonth,
-          focusMonth: temporal.competencePeriod.focusMonth,
-          ...(source === 'operational'
-            ? {
-                category: filters.category,
-                condition: filters.condition,
-                salesChannel: filters.salesChannel,
-                acquisitionId: filters.acquisitionId,
-              }
-            : {}),
-        },
-        omittedFilters: activeKeys.filter((k) => source !== 'operational' || k === 'brand' || k === 'minSample'),
-      },
+      link: { ...monthlyLink, label: 'Inteligência comercial' },
     },
   ]
 }
@@ -2653,7 +2633,7 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
     source: inputs.query.source,
     temporalAxes,
     filters,
-    quickActions: buildQuickActions(temporalAxes, filters, inputs.query.source),
+    quickActions: buildQuickActions(filters, result.drillDown),
     result,
     rankings: { bi02, bi03 },
     finance,
@@ -3376,8 +3356,8 @@ export function buildBi04ExportDocument(
     originRef: `bi04:business_position:${report.businessPosition.positionDate}`,
   })
 
-  // 7. Estado do consolidado (quando consultado ou com competência atravessada)
-  if (report.source === 'reconciled' || report.reconciled.straddlingCompetence) {
+  // 7. Estado do consolidado na fonte conciliada.
+  if (report.source === 'reconciled') {
     if (report.reconciled.periodTotals) {
       rows.push({
         section: 'reconciled_status',

@@ -93,6 +93,10 @@ jobs:
             echo "Erro: seção real de alertas de estoque (ALT-01) não encontrada no bundle dist/assets/."
             exit 1
           fi
+          if ! grep -rq "Recorte e filtros do Painel" dist/assets/ || ! grep -rq "Exportar JSON" dist/assets/; then
+            echo "Erro: Painel e exportação (BI-04) não encontrados no bundle dist/assets/."
+            exit 1
+          fi
           echo "Bundle verificado: ReservationsSection, SalesSection, ExchangesSection, MigrationSection (MIG-01/MIG-02/MIG-03) e AnalyticsSection (BI-01 consulta e fechamento) e StockAlertsSection (ALT-01) reais presentes e nenhuma credencial encontrada."
 
       - name: Iniciar Supabase efêmero local (Postgres, Auth, PostgREST e Mailpit)

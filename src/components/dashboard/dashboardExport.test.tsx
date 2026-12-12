@@ -374,7 +374,7 @@ describe('Exportação do Painel · consolidado, fotografias e texto seguro', ()
     )
 
     const operational = buildBi04ExportDocument(report({ openingState: { status: 'loaded', data: openingState() } }))
-    expect(operational.rows.some((entry) => entry.metricKey === 'reconciled_blocking_gap')).toBe(false)
+    expect(operational.rows.some((entry) => entry.section === 'reconciled_status')).toBe(false)
     expect(raw(operational, 'opening_receivable_snapshot')).toBe('0')
     expect(row(operational, 'opening_receivable_snapshot')).toMatchObject({
       valueState: 'confirmed_zero',
