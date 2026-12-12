@@ -61,16 +61,20 @@ import {
   type OperationalGeneralExpenseReferenceRecord,
   type OperationalMonthlyAnalyticsReport,
   type OperationalMonthlyCompetencePoint,
+  type OperationalResultAfterGeneralExpenses,
   type OperationalSaleAdjustmentRecord,
   type OperationalSaleUnitRecord,
   type OperationalSliceAttributionGaps,
   type PartialMonthFractionComparisonResult,
   type PartialMonthHighlight,
+  type PeriodClosingEvidenceSummary,
+  type PeriodClosingInvalidationReason,
   type PeriodClosingStatus,
   type PeriodCoverageStatus,
   type ReconciledMonthlyAnalyticsUnavailable,
   type RecordEligibilityEvaluation,
   type RecordExclusionReason,
+  type GeneralExpensesPolicyVersion,
   type UnitCostBasisState,
   type UnitOriginDetail,
   type UnsupportedCashFilterDimension,
@@ -133,6 +137,85 @@ export function parseCompetenceMonthKey(raw: string): ParsedCompetenceMonth {
   const competenceMonth = Number(match[2])
   const competenceKey = formatCompetenceMonthKey(competenceYear, competenceMonth)
   return { competenceKey, competenceYear, competenceMonth }
+}
+
+const DEFAULT_COMPANY_TIMEZONE = 'America/Sao_Paulo'
+
+/**
+ * Resolve a data de negócio (`YYYY-MM-DD`) no fuso da empresa, caindo para `America/Sao_Paulo`
+ * quando o fuso for vazio ou inválido — espelhando `internal.resolve_company_business_date`.
+ */
+export function resolveBusinessDateInTimezone(
+  timezone: string | null | undefined,
+  referenceNow: Date = new Date(),
+): { readonly resolvedTimezone: string; readonly businessDate: string } {
+  const candidate = timezone?.trim() || DEFAULT_COMPANY_TIMEZONE
+  let resolvedTimezone = candidate
+  let formatter: Intl.DateTimeFormat
+  try {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: resolvedTimezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+  } catch {
+    resolvedTimezone = DEFAULT_COMPANY_TIMEZONE
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: resolvedTimezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+  }
+  const parts = formatter.formatToParts(referenceNow)
+  const year = parts.find((p) => p.type === 'year')?.value
+  const month = parts.find((p) => p.type === 'month')?.value
+  const day = parts.find((p) => p.type === 'day')?.value
+  if (!year || !month || !day) {
+    throw new RangeError('Não foi possível resolver a data de negócio no fuso da empresa.')
+  }
+  return {
+    resolvedTimezone,
+    businessDate: `${year}-${month}-${day}`,
+  }
+}
+
+/**
+ * Verifica se a competência `(competenceYear, competenceMonth)` é estritamente anterior ao mês
+ * em curso de `businessDate` (`YYYY-MM-DD`). Nunca permite fechar o mês em curso nem meses futuros.
+ */
+export function isCompetencePastForBusinessDate(
+  competenceYear: number,
+  competenceMonth: number,
+  businessDate: string,
+): boolean {
+  formatCompetenceMonthKey(competenceYear, competenceMonth)
+  const current = extractSaleCompetence(businessDate)
+  const targetIdx = competenceYear * 12 + (competenceMonth - 1)
+  const currentIdx = current.competenceYear * 12 + (current.competenceMonth - 1)
+  return targetIdx < currentIdx
+}
+
+export function isCompetencePastInTimezone(
+  competenceYear: number,
+  competenceMonth: number,
+  timezone: string | null | undefined,
+  referenceNow: Date = new Date(),
+): {
+  readonly isPast: boolean
+  readonly resolvedTimezone: string
+  readonly businessDate: string
+  readonly currentCompetenceKey: CompetenceMonthKey
+} {
+  const { resolvedTimezone, businessDate } = resolveBusinessDateInTimezone(timezone, referenceNow)
+  const current = extractSaleCompetence(businessDate)
+  return {
+    isPast: isCompetencePastForBusinessDate(competenceYear, competenceMonth, businessDate),
+    resolvedTimezone,
+    businessDate,
+    currentCompetenceKey: formatCompetenceMonthKey(current.competenceYear, current.competenceMonth),
+  }
 }
 
 export function compareCompetenceMonthKeys(a: CompetenceMonthKey, b: CompetenceMonthKey): number {
@@ -820,7 +903,17 @@ function indexPeriodClosings(
         `Registro de fechamento explícito duplicado para ${source} na competência ${key}.`,
       )
     }
-    if (closing.closingStatus === 'closed' && (!closing.closedAt || Number.isNaN(Date.parse(closing.closedAt)))) {
+    if (source === 'legacy' && closing.generalExpensesCoverageAttested === true) {
+      throw new RangeError(
+        `Fonte legada não permite atestar dedução automática de despesas gerais na competência ${key}.`,
+      )
+    }
+    const isInvalidated = closing.validationStatus === 'invalidated_by_retroactive_change'
+    if (
+      !isInvalidated &&
+      closing.closingStatus === 'closed' &&
+      (!closing.closedAt || Number.isNaN(Date.parse(closing.closedAt)))
+    ) {
       throw new RangeError(
         `Fechamento explícito "closed" em ${key} (${source}) exige timestamp closedAt válido.`,
       )
@@ -830,21 +923,107 @@ function indexPeriodClosings(
   return map
 }
 
+function buildClosingEvidenceSummary(
+  explicitClosing: ExplicitPeriodClosingState | undefined,
+  source: ConcreteAnalyticsDataSource,
+): PeriodClosingEvidenceSummary | null {
+  if (!explicitClosing) {
+    return null
+  }
+  const hasPersistedMetadata =
+    explicitClosing.closingId !== undefined ||
+    explicitClosing.validationStatus !== undefined ||
+    explicitClosing.evidenceFingerprint !== undefined ||
+    explicitClosing.generalExpensesCoverageAttested !== undefined ||
+    explicitClosing.generalExpensesPolicyVersion !== undefined ||
+    explicitClosing.closingSequence !== undefined
+  if (!hasPersistedMetadata) {
+    return null
+  }
+  const validationStatus = explicitClosing.validationStatus ?? 'valid'
+  const invalidationReasons: readonly PeriodClosingInvalidationReason[] =
+    validationStatus === 'invalidated_by_retroactive_change'
+      ? (explicitClosing.invalidationReasons && explicitClosing.invalidationReasons.length > 0
+          ? explicitClosing.invalidationReasons
+          : ['activity_changed'])
+      : []
+  const isValid = validationStatus === 'valid'
+  const policyVersion: GeneralExpensesPolicyVersion =
+    explicitClosing.generalExpensesPolicyVersion ??
+    (source === 'legacy'
+      ? 'legacy_disabled_pending_mig03_d11_d18'
+      : explicitClosing.recordedGeneralExpensesCoverageAttested ||
+          explicitClosing.generalExpensesCoverageAttested
+        ? 'operational_v1_attested_once_per_competence'
+        : 'operational_v1_unattested_reference_only')
+  return {
+    closingId: explicitClosing.closingId ?? null,
+    closingSequence: explicitClosing.closingSequence ?? null,
+    closingHistoryCount: explicitClosing.closingHistoryCount ?? 1,
+    validationStatus,
+    invalidationReasons,
+    lastClosedAt: explicitClosing.lastClosedAt ?? explicitClosing.closedAt ?? null,
+    closedBy: explicitClosing.closedBy ?? null,
+    zeroActivityVerified: isValid ? explicitClosing.zeroActivityVerified : false,
+    emptyActivitySetVerified:
+      explicitClosing.emptyActivitySetVerified ??
+      explicitClosing.recordedZeroActivityVerified ??
+      explicitClosing.zeroActivityVerified,
+    generalExpensesCoverageAttested:
+      isValid && source === 'operational'
+        ? Boolean(explicitClosing.generalExpensesCoverageAttested)
+        : false,
+    generalExpensesPolicyVersion: policyVersion,
+    activityFingerprint: explicitClosing.activityFingerprint ?? null,
+    currentActivityFingerprint: explicitClosing.currentActivityFingerprint ?? null,
+    generalExpensesFingerprint: explicitClosing.generalExpensesFingerprint ?? null,
+    currentGeneralExpensesFingerprint: explicitClosing.currentGeneralExpensesFingerprint ?? null,
+    evidenceFingerprint: explicitClosing.evidenceFingerprint ?? null,
+    currentEvidenceFingerprint: explicitClosing.currentEvidenceFingerprint ?? null,
+    companyTimezone: explicitClosing.companyTimezone ?? null,
+    businessDateAtClosing: explicitClosing.businessDateAtClosing ?? null,
+    note: explicitClosing.note ?? null,
+  }
+}
+
 function resolveCoverageAndEligibility(params: {
   readonly explicitClosing: ExplicitPeriodClosingState | undefined
+  readonly source: ConcreteAnalyticsDataSource
   readonly hasAnyActivity: boolean
   readonly hasIncompleteCost: boolean
 }): {
   readonly closingStatus: PeriodClosingStatus
   readonly closedAt: string | null
+  readonly closingEvidence: PeriodClosingEvidenceSummary | null
   readonly coverageStatus: PeriodCoverageStatus
   readonly hasExplicitCompleteCoverage: boolean
+  readonly isInvalidatedByRetroactiveChange: boolean
+  readonly generalExpensesCoverageAttested: boolean
   readonly recordEligibility: RecordEligibilityEvaluation
 } {
-  const closingStatus: PeriodClosingStatus = params.explicitClosing?.closingStatus ?? 'unconfirmed'
-  const closedAt = closingStatus === 'closed' ? (params.explicitClosing?.closedAt ?? null) : null
-  const declaredCoverage = params.explicitClosing?.declaredCoverage ?? 'missing'
-  const zeroActivityVerified = params.explicitClosing?.zeroActivityVerified ?? false
+  const closingEvidence = buildClosingEvidenceSummary(params.explicitClosing, params.source)
+  const isInvalidatedByRetroactiveChange =
+    params.explicitClosing?.validationStatus === 'invalidated_by_retroactive_change'
+
+  // Alteração retroativa invalida imediatamente a elegibilidade e a cobertura completa até nova conferência.
+  const closingStatus: PeriodClosingStatus = isInvalidatedByRetroactiveChange
+    ? 'unconfirmed'
+    : (params.explicitClosing?.closingStatus ?? 'unconfirmed')
+  const closedAt =
+    !isInvalidatedByRetroactiveChange && closingStatus === 'closed'
+      ? (params.explicitClosing?.closedAt ?? null)
+      : null
+  const declaredCoverage = isInvalidatedByRetroactiveChange
+    ? 'missing'
+    : (params.explicitClosing?.declaredCoverage ?? 'missing')
+  const zeroActivityVerified = isInvalidatedByRetroactiveChange
+    ? false
+    : (params.explicitClosing?.zeroActivityVerified ?? false)
+  const generalExpensesCoverageAttested =
+    !isInvalidatedByRetroactiveChange &&
+    params.source === 'operational' &&
+    closingStatus === 'closed' &&
+    Boolean(params.explicitClosing?.generalExpensesCoverageAttested)
 
   const isPeriodPartial = closingStatus === 'open_partial' || declaredCoverage === 'partial'
   const hasMissingCoverageEvidence = declaredCoverage === 'missing' && !isPeriodPartial
@@ -896,8 +1075,11 @@ function resolveCoverageAndEligibility(params: {
   return {
     closingStatus,
     closedAt,
+    closingEvidence,
     coverageStatus,
     hasExplicitCompleteCoverage,
+    isInvalidatedByRetroactiveChange,
+    generalExpensesCoverageAttested,
     recordEligibility: {
       eligible: exclusionReasons.length === 0,
       exclusionReasons,
@@ -2229,11 +2411,18 @@ export function buildOperationalMonthlyAnalytics(
     disposalsInScope.push(disp)
   }
 
+  const seenGeneralExpenseObligationIds = new Set<string>()
   const generalExpensesByMonth = new Map<
     CompetenceMonthKey,
     OperationalGeneralExpenseReferenceRecord[]
   >()
   for (const exp of dataset.generalExpensesReference ?? []) {
+    if (seenGeneralExpenseObligationIds.has(exp.obligationId)) {
+      throw new RangeError(
+        `Despesa geral duplicada na consulta analítica ("${exp.obligationId}"): cada obrigação só pode ser considerada uma vez por competência.`,
+      )
+    }
+    seenGeneralExpenseObligationIds.add(exp.obligationId)
     const key = assertDateMatchesCompetence(
       exp.competenceDate,
       exp.competenceYear,
@@ -2354,11 +2543,15 @@ export function buildOperationalMonthlyAnalytics(
     const {
       closingStatus,
       closedAt,
+      closingEvidence,
       coverageStatus,
       hasExplicitCompleteCoverage,
+      isInvalidatedByRetroactiveChange,
+      generalExpensesCoverageAttested,
       recordEligibility,
     } = resolveCoverageAndEligibility({
       explicitClosing: closingsByMonth.get(month.competenceKey),
+      source: 'operational',
       hasAnyActivity,
       hasIncompleteCost,
     })
@@ -2506,6 +2699,47 @@ export function buildOperationalMonthlyAnalytics(
       (realizedProfit.status === 'available' && realizedProfit.value < 0n) ||
       (realizedProfit.status === 'partial' && realizedProfit.knownValue < 0n)
 
+    let resultAfterGeneralExpenses: OperationalResultAfterGeneralExpenses
+    if (hasNarrowFilter) {
+      resultAfterGeneralExpenses = {
+        status: 'unavailable',
+        value: null,
+        reason: 'narrow_filter_excludes_company_general_expenses',
+      }
+    } else if (isInvalidatedByRetroactiveChange) {
+      resultAfterGeneralExpenses = {
+        status: 'unavailable',
+        value: null,
+        reason: 'closing_invalidated_by_retroactive_change',
+      }
+    } else if (closingStatus !== 'closed') {
+      resultAfterGeneralExpenses = {
+        status: 'unavailable',
+        value: null,
+        reason: 'month_not_closed',
+      }
+    } else if (realizedProfit.status !== 'available') {
+      resultAfterGeneralExpenses = {
+        status: 'unavailable',
+        value: null,
+        reason: realizedProfit.reason,
+      }
+    } else if (!generalExpensesCoverageAttested) {
+      resultAfterGeneralExpenses = {
+        status: 'unavailable',
+        value: null,
+        reason: 'general_expenses_coverage_unattested',
+      }
+    } else {
+      resultAfterGeneralExpenses = {
+        status: 'available',
+        value: realizedProfit.value - recordedGeneralExpensesReferenceCents,
+        deductedGeneralExpensesCents: recordedGeneralExpensesReferenceCents,
+        deductedObligationCount: monthGeneralExpenses.length,
+        policyVersion: 'operational_v1_attested_once_per_competence',
+      }
+    }
+
     const saleIds = uniqueSorted(monthUnits.map((u) => u.saleId))
 
     return {
@@ -2516,6 +2750,7 @@ export function buildOperationalMonthlyAnalytics(
       currencyCode,
       closingStatus,
       closedAt,
+      closingEvidence,
       coverageStatus,
       dailyGranularityAvailable: hasAnyActivity,
       recordEligibility,
@@ -2551,11 +2786,7 @@ export function buildOperationalMonthlyAnalytics(
       roiPercent,
       hasNegativeRealizedResult,
       recordedGeneralExpensesReferenceCents,
-      resultAfterGeneralExpenses: {
-        status: 'unavailable',
-        value: null,
-        reason: 'pending_d19_policy',
-      },
+      resultAfterGeneralExpenses,
       originRefs: {
         saleIds,
         saleLineIds: uniqueSorted(monthUnits.map((u) => u.saleLineId)),
@@ -2845,11 +3076,13 @@ export function buildLegacyMonthlyAnalytics(
     const {
       closingStatus,
       closedAt,
+      closingEvidence,
       coverageStatus,
       hasExplicitCompleteCoverage,
       recordEligibility,
     } = resolveCoverageAndEligibility({
       explicitClosing: closingsByMonth.get(month.competenceKey),
+      source: 'legacy',
       hasAnyActivity,
       hasIncompleteCost,
     })
@@ -3004,6 +3237,7 @@ export function buildLegacyMonthlyAnalytics(
       currencyCode,
       closingStatus,
       closedAt,
+      closingEvidence,
       coverageStatus,
       datePrecisionsPresent,
       dailyGranularityAvailable,
@@ -3025,7 +3259,7 @@ export function buildLegacyMonthlyAnalytics(
       resultAfterGeneralExpenses: {
         status: 'unavailable',
         value: null,
-        reason: 'pending_d19_policy',
+        reason: 'legacy_expense_deduction_disabled_pending_mig03_d11_d18',
       },
       originRefs: {
         legacySaleRecordIds: uniqueSorted(monthSales.map((s) => s.legacyRecordId)),

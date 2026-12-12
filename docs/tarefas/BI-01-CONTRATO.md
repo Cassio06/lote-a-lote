@@ -122,8 +122,89 @@ Base: prévia MIG-03 aprovada `29278d0`. Incorpora o backend `11ffab7` e a tela 
 - **Verificação no navegador:** `scripts/verify-bi01-app-supabase-e2e.mjs` (Chromium + Supabase efêmero, dados sintéticos) cobre separação operacional/legado, filtro de competência, caixa por data efetiva, kit misto, custo desconhecido versus zero, mês sem fechamento, isolamento entre empresas, 320/1280 px, teclado e os dois temas. Está no workflow `ci-supabase.yml`.
 - **Limitações conhecidas:** o legado não admite custo desconhecido (MIG-02 bloqueia a confirmação), então o contraste desconhecido versus zero é operacional e o legado só traz zero confirmado. Não há fechamento mensal persistido (D-19), então todo mês com dados aparece como "Fechamento pendente" e nenhum entra em recorde. A visão conciliada segue indisponível.
 
-## 9. Pendências
+## 9. Fechamento mensal persistido e resultado após despesas gerais v1 (`feat/bi-01-fechamento`)
 
-1. **Visão conciliada (`source: 'reconciled'`):** permanece indisponível por desenho até o backend da MIG-03 fornecer data de corte verificada e vínculos de deduplicação operacional/legado.
-2. **Políticas pendentes de D-19:** procedimento formal de fechamento mensal após despesas gerais, dedução de despesas gerais no resultado gerencial líquido e limiar padrão de amostra mínima para rankings aguardam decisão de Cássio.
-3. **Filtros por canal/categoria/condição em legado:** `LegacyMonthlySaleRecord` da MIG-02 ainda não possui taxonomia normalizada de categoria/condição/canal operacional (mapeamento/aliases previstos na BI-02).
+Base técnica: `4bd74ec` (`feat/bi-01-integracao`, CI `48933725395`). Branch de trabalho: `feat/bi-01-fechamento`.
+
+Este incremento entrega exclusivamente **backend, migration, contrato tipado, domínio puro, adaptador Supabase e testes** (sem tocar em componentes de UI ou rankings), implementando as decisões delegadas para a primeira versão de CA-37 e D-19:
+
+### 9.1 Persistência append-only, revalidação e concorrência (`20261212020000_bi01_period_closings_and_general_expenses.sql`)
+
+- **Versão da migration:** `20261212020000` — estritamente posterior a `20261212013000` e independente das migrations da MIG-03 (validado em teste de upgrade sobre `000100..002000 + 20261212013000`, sem MIG-03).
+- **Tabela `public.monthly_period_closings`:**
+  - Append-only (`trg_monthly_period_closings_append_only` bloqueia `UPDATE`/`DELETE`), `RLS + FORCE RLS`, `SELECT` apenas para membro ativo e escrita exclusiva via RPC transacional.
+  - Escopo por `(company_id, source, competence_year, competence_month, closing_sequence)` com `source in ('operational', 'legacy')`.
+  - Invariantes em `CHECK`: competência estritamente passada no fuso da empresa (`business_date_at_closing`), coerência bidirecional entre `zero_activity_verified` e conjunto vazio (`empty_activity_set_verified` + `activity_fact_count = 0`), bloqueio de dedução no legado (`general_expenses_coverage_attested = false`, `result_after_general_expenses_cents is null`) e coerência exata de `result_after_general_expenses_cents = realized_profit_cents - general_expenses_total_cents` somente com custo completo e cobertura atestada.
+- **Autorização, fuso, idempotência e concorrência:**
+  - `review_bi01_period_closing` (`SECURITY DEFINER`, `STABLE`) e `confirm_bi01_period_closing` (`SECURITY DEFINER`, `VOLATILE`) exigem sessão autenticada e `company_memberships.role = 'owner' and status = 'active'`. `list_bi01_period_closings` exige vínculo ativo.
+  - O mês em curso é sempre resolvido no servidor via `companies.timezone` com fallback para `America/Sao_Paulo` (`internal.resolve_company_business_date` / `internal.is_competence_past_in_timezone`). Fechar mês em curso ou futuro falha com `22023` (`current_or_future_month_cannot_be_closed`).
+  - `confirm_bi01_period_closing` reutiliza `internal.begin_idempotent_command` / `internal.complete_idempotent_command` (registrado nos reconciliadores `get_idempotent_command_result` e `abandon_idempotent_command`), exige `expected_evidence_fingerprint` conferido em `review_bi01_period_closing` (rejeitando `P0409` em `closing_evidence_stale`) e serializa fechamentos concorrentes da mesma `(company_id, source, YYYY-MM)` via `pg_advisory_xact_lock`.
+- **Revalidação por fingerprint nos leitores existentes (`SECURITY INVOKER`):**
+  - `query_bi01_operational_dataset` e `query_bi01_legacy_dataset` preservam `SECURITY INVOKER` e RLS, integrando `public.monthly_period_closings` sem emitir cobertura artificial para meses não fechados.
+  - Cada competência com fechamento persistido tem `activity_fingerprint`, `general_expenses_fingerprint` e `evidence_fingerprint` recalculados sobre o estado vivo. Alteração retroativa relevante (venda, ajuste NEG-04, recuperação de encargo, descarte, nova despesa geral ou cancelamento de despesa geral; ou registro legado MIG-02) marca `validation_status = 'invalidated_by_retroactive_change'`, rebaixa `closing_status = 'unconfirmed'` e `declared_coverage = 'missing'`, remove elegibilidade ao recorde e indisponibiliza `resultAfterGeneralExpenses` até nova conferência (`closing_sequence = N + 1`), sem sobrescrever o histórico.
+  - Liquidações posteriores em caixa (`financial_settlements`, `sale_receipts`, `cash_entries`) seguem pela data efetiva em `cashSeries` e não invalidam o fechamento gerencial da competência.
+
+### 9.2 Política v1 de resultado após despesas gerais e separação de fontes
+
+- **Operacional (`OperationalResultAfterGeneralExpenses`):** indicador separado de `realizedProfit` (que continua sendo a base única do recorde fechado com preservação de empate). Deduz, uma única vez por competência, `financial_obligations` confirmadas com `obligation_origin = 'general_expense'` e `status <> 'cancelled'`, exclusivamente quando:
+  1. não há filtro estreito (`acquisitionId`, `category`, `condition`, `salesChannel`);
+  2. o fechamento é válido (`closingStatus === 'closed'` e `validationStatus !== 'invalidated_by_retroactive_change'`);
+  3. `realizedProfit.status === 'available'` (lucro completo, incluindo `zero_activity_confirmed`); e
+  4. `generalExpensesCoverageAttested === true`.
+- Principal da compra (`acquisition_supplier`), frete de compra (`acquisition_freight`), custo direto pré-venda (`direct_item_cost`), liquidações em caixa, sinais de reserva e taxas/fretes de venda já reconhecidos ficam estritamente fora da dedução.
+- **Legado:** sem dedução automática (`resultAfterGeneralExpenses.reason = 'legacy_expense_deduction_disabled_pending_mig03_d11_d18'`) e sem visão consolidada até MIG-03 e D-11/D-18.
+- **BI-02:** a sugestão inicial de amostra de 3 unidades para médias e percentuais permanece fora da BI-01 (`rankingDefaultMinSampleThreshold: null`) e não limita a série mensal.
+- **Conflitos com o Documento Mestre:** nenhum conflito identificado com as regras aprovadas (D-04, D-05, D-06, D-07, D-11/D-18, D-14, D-22); as políticas de fechamento v1 e dedução separada ficam explicitamente versionadas em `BI01_PENDING_POLICIES_SNAPSHOT` para revisão final de Cássio.
+
+### 9.3 Contrato tipado para o próximo incremento de UI (`src/analytics/index.ts`)
+
+`createSupabaseAnalyticsService` implementa `AnalyticsService & PeriodClosingService`:
+- `reviewPeriodClosing(companyId, { source, competenceYear, competenceMonth })` -> `PeriodClosingReview`
+- `confirmPeriodClosing({ companyId, idempotencyKey, source, competenceYear, competenceMonth, expectedEvidenceFingerprint, zeroActivityVerified?, generalExpensesCoverageAttested?, note? })` -> `ConfirmPeriodClosingReceipt`
+- `listPeriodClosings(companyId, { source?, startMonth?, endMonth? })` -> `readonly PeriodClosingHistoryEntry[]`
+- `checkPeriodClosingCommand(companyId, idempotencyKey)` -> `PeriodClosingCommandReconciliation`
+- `abandonPeriodClosingCommand(companyId, idempotencyKey)` -> `PeriodClosingCommandAbandonment`
+- Cada ponto mensal expõe `closingEvidence: PeriodClosingEvidenceSummary | null` e `resultAfterGeneralExpenses` com rótulos em `RESULT_AFTER_GENERAL_EXPENSES_UNAVAILABLE_REASON_LABELS`.
+
+### 9.4 Plano de UI e E2E para o próximo incremento (Claude Code + integração)
+
+1. **Superfície visual (`src/components/analytics/**`, sem alterar regras financeiras nem recalcular totais):**
+   - No `MonthEvidencePanel`:
+     - Exibir cartão separado **"Resultado após despesas gerais"** (somente operacional), mostrando o valor líquido quando `status === 'available'` (incluindo prejuízo negativo válido e contagem de despesas deduzidas) ou o motivo exato de `RESULT_AFTER_GENERAL_EXPENSES_UNAVAILABLE_REASON_LABELS` quando indisponível, preservando "Lucro por competência (antes de despesas gerais)" e "Despesas gerais registradas" distintos.
+     - Exibir selo e alerta explícito quando `closingEvidence?.validationStatus === 'invalidated_by_retroactive_change'`, listando `invalidationReasons` (`activity_changed` / `general_expenses_changed`) e preservando data/sequência do fechamento anterior.
+     - Adicionar ação **"Conferir e fechar mês"** (ou **"Reconferir fechamento"** quando invalidado ou para atestar cobertura de despesas gerais) acessível por teclado e toque (alvo >= 48 px em 320 px), somente quando o serviço expuser `reviewPeriodClosing` e `confirmPeriodClosing`.
+   - Fluxo de conferência em duas etapas (mesmo padrão seguro de FIN-01 / NEG-02 / MIG-02):
+     - Etapa 1 (`reviewPeriodClosing`): mostra competência, fuso/data de negócio, bloqueios (`current_or_future_month_not_closable`, `already_closed_with_current_evidence`), contagens, lucro realizado, despesas gerais do mês, projeção após despesas e resumo do fingerprint auditável. Exige caixa de seleção expressa para `zeroActivityVerified` quando `requiresZeroActivityAttestation === true`; oferece caixa opcional de `generalExpensesCoverageAttested` somente quando `canAttestGeneralExpensesCoverage === true` (operacional); desabilita confirmação quando `canClose === false`.
+     - Etapa 2 (`confirmPeriodClosing`): gera `idempotencyKey`, persiste marcador opaco de envio pendente no `sessionStorage`, bloqueia duplo clique e oferece recuperação/abandono (`checkPeriodClosingCommand` / `abandonPeriodClosingCommand`) em erro de rede incerto, além de recarregar a consulta (`queryMonthlyMetrics`) após sucesso ou conflito `closing_evidence_stale`.
+   - Histórico auditável recolhível no detalhe do mês (`listPeriodClosings`): lista todas as sequências (`valid`, `invalidated_by_retroactive_change`, `superseded`) sem permitir edição ou exclusão.
+   - Atualizar o aviso `PendingPolicies` em `AnalyticsSection.tsx` para refletir que o fechamento mensal v1 e o resultado após despesas gerais operacional já estão ativos, mantendo registradas as pendências reais (consolidado MIG-03 / D-11 / D-18, amostra mínima BI-02 e recuperação definitiva BI-03 / D-22).
+2. **Testes unitários de UI (`src/components/analytics/*.test.tsx`):**
+   - Fluxo completo conferir -> fechar com vendas + atestação de despesas gerais, zero confirmado expresso, bloqueio de mês em curso, conflito `closing_evidence_stale`, resultado incerto + reconciliação/abandono, exibição de fechamento invalidado e histórico multi-sequência, e contraste/acessibilidade.
+3. **Verificação E2E no navegador (Chromium + Supabase efêmero, dados 100% sintéticos):**
+   - Estender `scripts/verify-bi01-app-supabase-e2e.mjs` (ou adicionar `scripts/verify-bi01-closing-app-supabase-e2e.mjs` no `ci-supabase.yml`) cobrindo:
+     - conferência e fechamento de mês passado com despesas gerais atestadas -> exibição do cartão separado e manutenção do recorde por lucro realizado;
+     - fechamento de segundo mês empatado -> banner de empate preservado e mês em curso (lucro maior) mantido fora do recorde e com fechamento bloqueado;
+     - fechamento com zero confirmado expresso vs mês vazio sem fechamento (`Sem dados`);
+     - inserção retroativa após fechamento -> recarga mostra invalidação imediata, perda de elegibilidade ao recorde e reconferência criando sequência 2 sem apagar sequência 1;
+     - fechamento no legado sem opção de dedução automática de despesas;
+     - isolamento entre Empresa A e Empresa B, 320/1280 px, navegação por teclado e contraste nos temas claro e escuro.
+
+### 9.5 Verificações executadas neste checkpoint
+
+- `npm run typecheck`: verde, zero erros.
+- `npm run lint`: verde, zero erros/avisos.
+- `npm test`: 62 arquivos, 901/901 testes unitários passando (incluindo 21 testes em `src/analytics/bi01Contract.test.ts` e 5 em `src/analytics/supabaseAnalyticsService.test.ts`).
+- `npm run build`: verde (256 módulos).
+- `npm run test:integration` (Supabase local real): 28 arquivos, 115/115 testes passando, incluindo:
+  - `tests/integration/supabase-bi01-closing.test.ts` (Auth/PostgREST HTTP, duas empresas, dono ativo vs revogado, escrita direta bloqueada, append-only, faixa de fuso na virada de mês + fallback inválido, bloqueio mês em curso/futuro, zero confirmado vs ausência, dedução separada única de despesas gerais excluindo caixa/principal/frete/custo direto/sinal/taxa/cancelada, empate no recorde fechado, corrida concorrente, idempotência/replay/conflito/tombstone, invalidação retroativa de atividade e despesa, reconferência preservando histórico e fonte legada sem dedução automática);
+  - `tests/integration/supabase-bi01-analytics.test.ts` (leitores e paridade NEG-04);
+  - `tests/integration/supabase-bi01-upgrade.test.ts` (upgrade `002000 -> 20261212013000 -> 20261212020000` sem depender da MIG-03, RLS + FORCE RLS, `SECURITY INVOKER` e grants).
+- `node scripts/verify-bi01-app-supabase-e2e.mjs` (Chromium + Supabase real): `ok: true`, `consoleErrors: 0`, `lowContrast: 0` (temas claro/escuro), `readOnlyProof: true`.
+
+## 10. Pendências
+
+1. **Interface de fechamento e resultado após despesas gerais (BI-01 UI + E2E):** próximo incremento conforme plano na seção 9.4 (Claude Code + integração).
+2. **Visão conciliada (`source: 'reconciled'`):** permanece indisponível por desenho até o backend da MIG-03 fornecer data de corte verificada e vínculos de deduplicação operacional/legado (D-11 / D-18).
+3. **Dedução de despesas no legado:** permanece desabilitada até resolução de MIG-03 e D-11/D-18.
+4. **Limiar de amostra mínima (BI-02) e recuperação definitiva de capital (BI-03 / D-22):** permanecem fora da BI-01 e não limitam a série mensal.
+5. **Filtros por canal/categoria/condição em legado:** `LegacyMonthlySaleRecord` da MIG-02 ainda não possui taxonomia normalizada de categoria/condição/canal operacional (mapeamento/aliases previstos na BI-02).

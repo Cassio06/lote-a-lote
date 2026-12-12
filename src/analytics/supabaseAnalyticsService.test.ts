@@ -329,4 +329,236 @@ describe('BI-01 · SupabaseAnalyticsService (unitário)', () => {
       }),
     ).toThrow(/month_only/)
   })
+
+  it('normaliza period_closings snake_case revalidados, executa review/confirm/list/reconcile/abandon e mapeia conflitos P0409/P0410', async () => {
+    const validFp = 'a'.repeat(64)
+    const staleFp = 'd'.repeat(64)
+    const rpc = vi.fn().mockImplementation((fnName: string) => {
+      if (fnName === 'query_bi01_operational_dataset') {
+        return Promise.resolve({
+          data: {
+            company_id: COMPANY_ID,
+            business_date: '2026-05-10',
+            timezone: 'America/Sao_Paulo',
+            currency_code: 'BRL',
+            sale_units: [
+              {
+                sale_id: 'sale-1',
+                sale_line_id: 'line-1',
+                item_id: 'item-1',
+                sku: 'GPU-001',
+                title: 'RTX 4060',
+                category: 'GPU',
+                condition: 'used',
+                item_cycle_number: 1,
+                delivery_date: '2026-03-10',
+                competence_year: 2026,
+                competence_month: 3,
+                sales_channel: 'whatsapp',
+                origin_acquisition_id: 'acq-1',
+                origin_acquisition_title: 'Lote 1',
+                origin_acquisition_competence_date: '2026-02-10',
+                origin_exchange_id: null,
+                gross_amount_cents: '150000',
+                discount_amount_cents: '0',
+                charged_amount_cents: '150000',
+                fee_amount_cents: '0',
+                seller_freight_amount_cents: '0',
+                net_revenue_amount_cents: '150000',
+                cost_state: 'known',
+                cost_origin: 'acquisition_allocation',
+                allocated_cost_cents: '100000',
+                direct_cost_cents: '0',
+                total_cost_cents: '100000',
+                profit_cents: '50000',
+              },
+            ],
+            adjustments: [],
+            charge_recoveries: [],
+            disposals: [],
+            cash_entries: [],
+            general_expenses_reference: [
+              {
+                obligation_id: 'obl-1',
+                competence_date: '2026-03-05',
+                competence_year: 2026,
+                competence_month: 3,
+                amount_cents: '15000',
+                description: 'Aluguel',
+              },
+            ],
+            period_closings: [
+              {
+                closing_id: 'cl-1',
+                closing_sequence: 1,
+                closing_history_count: 1,
+                competence_year: 2026,
+                competence_month: 3,
+                source: 'operational',
+                validation_status: 'valid',
+                invalidation_reasons: [],
+                closing_status: 'closed',
+                declared_coverage: 'complete',
+                closed_at: '2026-04-02T12:00:00.000Z',
+                last_closed_at: '2026-04-02T12:00:00.000Z',
+                closed_by: 'user-owner',
+                zero_activity_verified: false,
+                recorded_zero_activity_verified: false,
+                empty_activity_set_verified: false,
+                general_expenses_coverage_attested: true,
+                recorded_general_expenses_coverage_attested: true,
+                general_expenses_policy_version: 'operational_v1_attested_once_per_competence',
+                activity_fingerprint: validFp,
+                current_activity_fingerprint: validFp,
+                general_expenses_fingerprint: validFp,
+                current_general_expenses_fingerprint: validFp,
+                evidence_fingerprint: validFp,
+                current_evidence_fingerprint: validFp,
+                company_timezone: 'America/Sao_Paulo',
+                business_date_at_closing: '2026-04-02',
+                recorded_realized_profit_cents: '50000',
+                recorded_general_expenses_total_cents: '15000',
+                recorded_result_after_general_expenses_cents: '35000',
+                note: 'Conferido',
+              },
+            ],
+          },
+          error: null,
+        })
+      }
+      if (fnName === 'review_bi01_period_closing') {
+        return Promise.resolve({
+          data: {
+            contract_version: 'bi-01-closing.v1',
+            company_id: COMPANY_ID,
+            source: 'operational',
+            competence_year: 2026,
+            competence_month: 3,
+            competence_key: '2026-03',
+            timezone: 'America/Sao_Paulo',
+            business_date: '2026-05-10',
+            current_competence_key: '2026-05',
+            is_past_month: true,
+            can_close: true,
+            blocking_reasons: [],
+            requires_zero_activity_attestation: false,
+            empty_activity_set_verified: false,
+            has_incomplete_cost: false,
+            can_attest_general_expenses_coverage: true,
+            would_be_record_eligible_after_close: true,
+            would_compute_result_after_general_expenses_if_attested: true,
+            evidence: {
+              source: 'operational',
+              competence_year: 2026,
+              competence_month: 3,
+              activity_fingerprint: validFp,
+              general_expenses_fingerprint: validFp,
+              evidence_fingerprint: validFp,
+              activity_fact_count: 1,
+              empty_activity_set_verified: false,
+              incomplete_cost_fact_count: 0,
+              known_managerial_result_cents: '50000',
+              realized_profit_cents: '50000',
+              general_expenses_count: 1,
+              general_expenses_total_cents: '15000',
+              projected_result_after_general_expenses_cents: '35000',
+              snapshot_summary: { sale_unit_count: 1 },
+            },
+            latest_closing: null,
+            closing_history_count: 0,
+          },
+          error: null,
+        })
+      }
+      if (fnName === 'confirm_bi01_period_closing') {
+        return Promise.resolve({
+          data: null,
+          error: { code: 'P0409', message: 'closing_evidence_stale' },
+        })
+      }
+      if (fnName === 'get_idempotent_command_result') {
+        return Promise.resolve({
+          data: [{ found: false, command_status: 'in_progress', execution_id: null, response_payload: null }],
+          error: null,
+        })
+      }
+      if (fnName === 'abandon_idempotent_command') {
+        return Promise.resolve({
+          data: [{ outcome: 'abandoned', execution_id: 'exec-ab-1', response_payload: null }],
+          error: null,
+        })
+      }
+      return Promise.resolve({ data: { company_id: COMPANY_ID, closings: [] }, error: null })
+    })
+
+    const service = createSupabaseAnalyticsService(createMockSupabase(rpc))
+
+    const queryRes = await service.queryMonthlyMetrics(COMPANY_ID, {
+      source: 'operational',
+      startMonth: '2026-03',
+      endMonth: '2026-03',
+    })
+    expect(queryRes.ok).toBe(true)
+    if (queryRes.ok && queryRes.data.source === 'operational') {
+      const mar = queryRes.data.competenceSeries[0]!
+      expect(mar.closingStatus).toBe('closed')
+      expect(mar.recordEligibility.eligible).toBe(true)
+      expect(mar.realizedProfit).toEqual({ status: 'available', value: 500_00n })
+      expect(mar.resultAfterGeneralExpenses).toEqual({
+        status: 'available',
+        value: 350_00n,
+        deductedGeneralExpensesCents: 150_00n,
+        deductedObligationCount: 1,
+        policyVersion: 'operational_v1_attested_once_per_competence',
+      })
+      expect(mar.closingEvidence?.closingId).toBe('cl-1')
+    }
+
+    const reviewRes = await service.reviewPeriodClosing(COMPANY_ID, {
+      source: 'operational',
+      competenceYear: 2026,
+      competenceMonth: 3,
+    })
+    expect(reviewRes.ok).toBe(true)
+    if (reviewRes.ok) {
+      expect(reviewRes.data.evidence.projectedResultAfterGeneralExpensesCents).toBe(350_00n)
+    }
+
+    // Legado com atestação de despesas é rejeitado já na validação do cliente antes da RPC
+    const legacyAttestRes = await service.confirmPeriodClosing({
+      companyId: COMPANY_ID,
+      idempotencyKey: 'k-leg-bad',
+      source: 'legacy',
+      competenceYear: 2026,
+      competenceMonth: 3,
+      expectedEvidenceFingerprint: validFp,
+      generalExpensesCoverageAttested: true,
+    })
+    expect(legacyAttestRes.ok).toBe(false)
+    if (!legacyAttestRes.ok) expect(legacyAttestRes.code).toBe('validation')
+
+    // Conflito P0409 do servidor mapeado como 'conflict'
+    const staleRes = await service.confirmPeriodClosing({
+      companyId: COMPANY_ID,
+      idempotencyKey: 'k-stale',
+      source: 'operational',
+      competenceYear: 2026,
+      competenceMonth: 3,
+      expectedEvidenceFingerprint: staleFp,
+    })
+    expect(staleRes.ok).toBe(false)
+    if (!staleRes.ok) expect(staleRes.code).toBe('conflict')
+
+    const checkRes = await service.checkPeriodClosingCommand(COMPANY_ID, 'k-stale')
+    expect(checkRes).toEqual({ ok: true, data: { status: 'in_progress' } })
+
+    const abandonRes = await service.abandonPeriodClosingCommand(COMPANY_ID, 'k-stale')
+    expect(abandonRes).toEqual({
+      ok: true,
+      data: { outcome: 'abandoned', executionId: 'exec-ab-1' },
+    })
+
+    const listRes = await service.listPeriodClosings(COMPANY_ID, { source: 'operational' })
+    expect(listRes).toEqual({ ok: true, data: [] })
+  })
 })

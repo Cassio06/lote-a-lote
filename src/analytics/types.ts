@@ -42,6 +42,10 @@ import type {
 
 export const BI01_CONTRACT_VERSION = 'bi-01-contract.v1' as const
 
+export const BI01_CLOSING_CONTRACT_VERSION = 'bi-01-closing.v1' as const
+
+export const BI01_CLOSING_COMMAND_TYPE = 'confirm_bi01_period_closing' as const
+
 export const MAX_ANALYTICS_MONTH_SPAN = 120
 
 /** Chave canônica de competência mensal no formato `YYYY-MM`. */
@@ -134,6 +138,13 @@ export type MetricUnavailableReason =
   | 'daily_granularity_unavailable'
   | 'pending_d19_policy'
 
+export type ResultAfterGeneralExpensesUnavailableReason =
+  | MetricUnavailableReason
+  | 'general_expenses_coverage_unattested'
+  | 'closing_invalidated_by_retroactive_change'
+  | 'narrow_filter_excludes_company_general_expenses'
+  | 'legacy_expense_deduction_disabled_pending_mig03_d11_d18'
+
 export const METRIC_UNAVAILABLE_REASON_LABELS: Record<MetricUnavailableReason, string> = {
   no_data: 'Sem dados no período (lacuna não convertida em zero)',
   no_sales_in_period: 'Sem vendas no período',
@@ -151,6 +162,21 @@ export const METRIC_UNAVAILABLE_REASON_LABELS: Record<MetricUnavailableReason, s
   daily_granularity_unavailable:
     'Comparação parcial exige datas exatas; registros apenas mensais ficam fora da comparação diária',
   pending_d19_policy: 'Política pendente de aprovação em D-19',
+}
+
+export const RESULT_AFTER_GENERAL_EXPENSES_UNAVAILABLE_REASON_LABELS: Record<
+  ResultAfterGeneralExpensesUnavailableReason,
+  string
+> = {
+  ...METRIC_UNAVAILABLE_REASON_LABELS,
+  general_expenses_coverage_unattested:
+    'Cobertura das despesas gerais não atestada no fechamento da competência',
+  closing_invalidated_by_retroactive_change:
+    'Fechamento invalidado por alteração retroativa relevante; exige nova conferência',
+  narrow_filter_excludes_company_general_expenses:
+    'Despesas gerais pertencem à empresa e não são deduzidas em recortes filtrados',
+  legacy_expense_deduction_disabled_pending_mig03_d11_d18:
+    'Sem dedução automática de despesas no legado até resolver MIG-03 e D-11/D-18',
 }
 
 /**
@@ -175,9 +201,26 @@ export type MetricValue<T> =
       readonly reason: MetricUnavailableReason
     }
 
+export type PeriodClosingValidationStatus = 'valid' | 'invalidated_by_retroactive_change'
+
+export type PeriodClosingHistoryValidationStatus =
+  | PeriodClosingValidationStatus
+  | 'superseded'
+
+export type PeriodClosingInvalidationReason = 'activity_changed' | 'general_expenses_changed'
+
+export type GeneralExpensesPolicyVersion =
+  | 'operational_v1_attested_once_per_competence'
+  | 'operational_v1_unattested_reference_only'
+  | 'legacy_disabled_pending_mig03_d11_d18'
+
+export type PeriodClosingBlockingReason =
+  | 'current_or_future_month_not_closable'
+  | 'already_closed_with_current_evidence'
+
 /**
  * Registro explícito de fechamento mensal consumido pela BI-01.
- * Sem um registro com `closingStatus: 'closed'`, a BI-01 nunca promove um mês a fechado.
+ * Sem um registro válido com `closingStatus: 'closed'`, a BI-01 nunca promove um mês a fechado.
  */
 export interface ExplicitPeriodClosingState {
   readonly competenceYear: number
@@ -185,35 +228,63 @@ export interface ExplicitPeriodClosingState {
   readonly source: ConcreteAnalyticsDataSource
   readonly closingStatus: PeriodClosingStatus
   readonly declaredCoverage: DeclaredPeriodCoverage
-  /** Timestamp ISO da conciliação expressa quando `closingStatus === 'closed'`. */
+  /** Timestamp ISO da conciliação expressa quando `closingStatus === 'closed'` e válido. */
   readonly closedAt: string | null
   /**
-   * True somente quando a conciliação confirmou explicitamente que não houve vendas
-   * no mês — distingue zero confirmado de lacuna/ausência de cobertura.
+   * True somente quando a conciliação confirmou explicitamente que não houve vendas/atividade
+   * no mês (e o conjunto estava efetivamente vazio) — distingue zero confirmado de lacuna.
    */
   readonly zeroActivityVerified: boolean
   readonly note?: string | null
+  /** Metadados persistidos e revalidados no servidor (BI-01 fechamento v1). */
+  readonly closingId?: string | null
+  readonly closingSequence?: number | null
+  readonly closingHistoryCount?: number | null
+  readonly closedBy?: string | null
+  readonly validationStatus?: PeriodClosingValidationStatus
+  readonly invalidationReasons?: readonly PeriodClosingInvalidationReason[]
+  readonly lastClosedAt?: string | null
+  readonly recordedZeroActivityVerified?: boolean
+  readonly emptyActivitySetVerified?: boolean
+  readonly generalExpensesCoverageAttested?: boolean
+  readonly recordedGeneralExpensesCoverageAttested?: boolean
+  readonly generalExpensesPolicyVersion?: GeneralExpensesPolicyVersion
+  readonly activityFingerprint?: string | null
+  readonly currentActivityFingerprint?: string | null
+  readonly generalExpensesFingerprint?: string | null
+  readonly currentGeneralExpensesFingerprint?: string | null
+  readonly evidenceFingerprint?: string | null
+  readonly currentEvidenceFingerprint?: string | null
+  readonly companyTimezone?: string | null
+  readonly businessDateAtClosing?: string | null
+  readonly recordedRealizedProfitCents?: AggregateMoneyCents | null
+  readonly recordedGeneralExpensesTotalCents?: AggregateMoneyCents | null
+  readonly recordedResultAfterGeneralExpensesCents?: AggregateMoneyCents | null
 }
 
 /**
- * Decisões em aberto preservadas explicitamente no contrato (D-19 / MIG-03 / BI-03),
- * sem congelar regras ainda não aprovadas por Cássio.
+ * Políticas da primeira versão na BI-01 e decisões mantidas em aberto para marcos seguintes
+ * (MIG-03 / BI-02 / BI-03), sem congelar regras fora do escopo aprovado.
  */
 export interface Bi01PendingPoliciesSummary {
   readonly reconciledViewPolicy: 'unavailable_pending_mig03'
-  readonly resultAfterGeneralExpensesPolicy: 'pending_d19_approval'
-  readonly periodClosingAfterGeneralExpensesPolicy: 'pending_d19_approval'
-  readonly rankingDefaultMinSamplePolicy: 'pending_d19_approval'
-  /** Permanece `null` até aprovação explícita do limiar padrão em D-19. */
+  readonly periodClosingPolicy: 'explicit_owner_past_month_v1_fingerprint_revalidated'
+  readonly resultAfterGeneralExpensesPolicy: 'operational_v1_attested_once_per_competence'
+  readonly periodClosingAfterGeneralExpensesPolicy: 'operational_v1_optional_expense_coverage_attestation'
+  readonly legacyGeneralExpensesDeductionPolicy: 'disabled_pending_mig03_d11_d18'
+  readonly rankingDefaultMinSamplePolicy: 'deferred_to_bi02_d19'
+  /** Permanece `null` na BI-01; sugestão inicial de 3 unidades pertence à BI-02 e não limita a série mensal. */
   readonly rankingDefaultMinSampleThreshold: null
   readonly capitalRecoveryDefinitivePolicy: 'deferred_to_bi03_d22'
 }
 
 export const BI01_PENDING_POLICIES_SNAPSHOT: Bi01PendingPoliciesSummary = {
   reconciledViewPolicy: 'unavailable_pending_mig03',
-  resultAfterGeneralExpensesPolicy: 'pending_d19_approval',
-  periodClosingAfterGeneralExpensesPolicy: 'pending_d19_approval',
-  rankingDefaultMinSamplePolicy: 'pending_d19_approval',
+  periodClosingPolicy: 'explicit_owner_past_month_v1_fingerprint_revalidated',
+  resultAfterGeneralExpensesPolicy: 'operational_v1_attested_once_per_competence',
+  periodClosingAfterGeneralExpensesPolicy: 'operational_v1_optional_expense_coverage_attestation',
+  legacyGeneralExpensesDeductionPolicy: 'disabled_pending_mig03_d11_d18',
+  rankingDefaultMinSamplePolicy: 'deferred_to_bi02_d19',
   rankingDefaultMinSampleThreshold: null,
   capitalRecoveryDefinitivePolicy: 'deferred_to_bi03_d22',
 } as const
@@ -253,6 +324,8 @@ export type AnalyticsErrorCode =
   | 'forbidden'
   | 'validation'
   | 'unsupported_filter_for_source'
+  | 'conflict'
+  | 'abandoned'
   | 'not_found'
   | 'network'
   | 'unknown'
@@ -539,6 +612,53 @@ export interface RecordEligibilityEvaluation {
   readonly exclusionReasons: readonly RecordExclusionReason[]
 }
 
+/**
+ * Evidência auditável do fechamento persistido para uma competência e fonte, incluindo
+ * revalidação por fingerprint para detectar alterações retroativas sem sobrescrever o histórico.
+ */
+export interface PeriodClosingEvidenceSummary {
+  readonly closingId: string | null
+  readonly closingSequence: number | null
+  readonly closingHistoryCount: number
+  readonly validationStatus: PeriodClosingValidationStatus
+  readonly invalidationReasons: readonly PeriodClosingInvalidationReason[]
+  readonly lastClosedAt: string | null
+  readonly closedBy: string | null
+  readonly zeroActivityVerified: boolean
+  readonly emptyActivitySetVerified: boolean
+  readonly generalExpensesCoverageAttested: boolean
+  readonly generalExpensesPolicyVersion: GeneralExpensesPolicyVersion
+  readonly activityFingerprint: string | null
+  readonly currentActivityFingerprint: string | null
+  readonly generalExpensesFingerprint: string | null
+  readonly currentGeneralExpensesFingerprint: string | null
+  readonly evidenceFingerprint: string | null
+  readonly currentEvidenceFingerprint: string | null
+  readonly companyTimezone: string | null
+  readonly businessDateAtClosing: string | null
+  readonly note: string | null
+}
+
+/**
+ * Indicador operacional separado de resultado após despesas gerais (política v1):
+ * deduz uma única vez por competência as despesas gerais operacionais confirmadas e não canceladas,
+ * exclusivamente quando o mês está validamente fechado, sem filtro estreito, com lucro completo e
+ * cobertura de despesas atestada.
+ */
+export type OperationalResultAfterGeneralExpenses =
+  | {
+      readonly status: 'available'
+      readonly value: AggregateMoneyCents
+      readonly deductedGeneralExpensesCents: AggregateMoneyCents
+      readonly deductedObligationCount: number
+      readonly policyVersion: 'operational_v1_attested_once_per_competence'
+    }
+  | {
+      readonly status: 'unavailable'
+      readonly value: null
+      readonly reason: ResultAfterGeneralExpensesUnavailableReason
+    }
+
 export interface OperationalMonthlyCompetencePoint {
   readonly competenceKey: CompetenceMonthKey
   readonly competenceYear: number
@@ -547,6 +667,7 @@ export interface OperationalMonthlyCompetencePoint {
   readonly currencyCode: CurrencyCode
   readonly closingStatus: PeriodClosingStatus
   readonly closedAt: string | null
+  readonly closingEvidence: PeriodClosingEvidenceSummary | null
   readonly coverageStatus: PeriodCoverageStatus
   readonly dailyGranularityAvailable: boolean
   readonly recordEligibility: RecordEligibilityEvaluation
@@ -580,13 +701,9 @@ export interface OperationalMonthlyCompetencePoint {
   readonly marginPercent: MetricValue<number>
   readonly roiPercent: MetricValue<number>
   readonly hasNegativeRealizedResult: boolean
-  /** Referência informativa separada de despesas gerais; política de dedução aberta em D-19. */
+  /** Referência informativa separada de despesas gerais; dedução apenas com cobertura atestada e lucro completo. */
   readonly recordedGeneralExpensesReferenceCents: AggregateMoneyCents
-  readonly resultAfterGeneralExpenses: {
-    readonly status: 'unavailable'
-    readonly value: null
-    readonly reason: 'pending_d19_policy'
-  }
+  readonly resultAfterGeneralExpenses: OperationalResultAfterGeneralExpenses
   readonly originRefs: OperationalMonthOriginRefs
 }
 
@@ -605,6 +722,7 @@ export interface LegacyMonthlyCompetencePoint {
   readonly currencyCode: CurrencyCode
   readonly closingStatus: PeriodClosingStatus
   readonly closedAt: string | null
+  readonly closingEvidence: PeriodClosingEvidenceSummary | null
   readonly coverageStatus: PeriodCoverageStatus
   readonly datePrecisionsPresent: readonly LegacyDatePrecision[]
   /** `false` se qualquer registro do mês tiver precisão `month_only` ou `unknown` (CA-43). */
@@ -628,7 +746,7 @@ export interface LegacyMonthlyCompetencePoint {
   readonly resultAfterGeneralExpenses: {
     readonly status: 'unavailable'
     readonly value: null
-    readonly reason: 'pending_d19_policy'
+    readonly reason: 'legacy_expense_deduction_disabled_pending_mig03_d11_d18'
   }
   readonly originRefs: LegacyMonthOriginRefs
 }
@@ -960,13 +1078,197 @@ export type PartialMonthFractionComparisonResult =
       readonly ineligibleMonthKeys: readonly CompetenceMonthKey[]
     }
 
+// =============================================================================
+// Fechamento explícito de competência passada (conferência, confirmação e histórico)
+// =============================================================================
+
+export interface ReviewPeriodClosingInput {
+  readonly source: ConcreteAnalyticsDataSource
+  readonly competenceYear: number
+  readonly competenceMonth: number
+}
+
+export interface PeriodClosingEvidenceSnapshot {
+  readonly source: ConcreteAnalyticsDataSource
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly activityFingerprint: string
+  readonly generalExpensesFingerprint: string
+  readonly evidenceFingerprint: string
+  readonly activityFactCount: number
+  readonly emptyActivitySetVerified: boolean
+  readonly incompleteCostFactCount: number
+  readonly knownManagerialResultCents: AggregateMoneyCents
+  readonly realizedProfitCents: AggregateMoneyCents | null
+  readonly generalExpensesCount: number
+  readonly generalExpensesTotalCents: AggregateMoneyCents
+  readonly projectedResultAfterGeneralExpensesCents: AggregateMoneyCents | null
+  readonly snapshotSummary: Readonly<Record<string, unknown>>
+}
+
+export interface PeriodClosingReview {
+  readonly contractVersion: typeof BI01_CLOSING_CONTRACT_VERSION
+  readonly companyId: string
+  readonly source: ConcreteAnalyticsDataSource
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly competenceKey: CompetenceMonthKey
+  readonly timezone: string
+  readonly businessDate: string
+  readonly currentCompetenceKey: CompetenceMonthKey
+  readonly isPastMonth: boolean
+  readonly canClose: boolean
+  readonly blockingReasons: readonly PeriodClosingBlockingReason[]
+  readonly requiresZeroActivityAttestation: boolean
+  readonly emptyActivitySetVerified: boolean
+  readonly hasIncompleteCost: boolean
+  readonly canAttestGeneralExpensesCoverage: boolean
+  readonly wouldBeRecordEligibleAfterClose: boolean
+  readonly wouldComputeResultAfterGeneralExpensesIfAttested: boolean
+  readonly evidence: PeriodClosingEvidenceSnapshot
+  readonly latestClosing: ExplicitPeriodClosingState | null
+  readonly closingHistoryCount: number
+}
+
+export interface ConfirmPeriodClosingInput {
+  readonly companyId: string
+  readonly idempotencyKey: string
+  readonly source: ConcreteAnalyticsDataSource
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly expectedEvidenceFingerprint: string
+  readonly zeroActivityVerified?: boolean
+  readonly generalExpensesCoverageAttested?: boolean
+  readonly note?: string | null
+}
+
+export interface ConfirmPeriodClosingReceipt {
+  readonly replayed: boolean
+  readonly executionId: string
+  readonly closingId: string
+  readonly companyId: string
+  readonly source: ConcreteAnalyticsDataSource
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly competenceKey: CompetenceMonthKey
+  readonly closingSequence: number
+  readonly closedAt: string
+  readonly closedBy: string
+  readonly zeroActivityVerified: boolean
+  readonly emptyActivitySetVerified: boolean
+  readonly generalExpensesCoverageAttested: boolean
+  readonly generalExpensesPolicyVersion: GeneralExpensesPolicyVersion
+  readonly companyTimezone: string
+  readonly businessDateAtClosing: string
+  readonly activityFingerprint: string
+  readonly generalExpensesFingerprint: string
+  readonly evidenceFingerprint: string
+  readonly activityFactCount: number
+  readonly incompleteCostFactCount: number
+  readonly realizedProfitCents: AggregateMoneyCents | null
+  readonly generalExpensesCount: number
+  readonly generalExpensesTotalCents: AggregateMoneyCents
+  readonly resultAfterGeneralExpensesCents: AggregateMoneyCents | null
+  readonly snapshotSummary: Readonly<Record<string, unknown>>
+  readonly note: string | null
+}
+
+export interface ListPeriodClosingsQuery {
+  readonly source?: ConcreteAnalyticsDataSource | null
+  readonly startMonth?: CompetenceMonthKey | null
+  readonly endMonth?: CompetenceMonthKey | null
+}
+
+export interface PeriodClosingHistoryEntry {
+  readonly closingId: string
+  readonly companyId: string
+  readonly source: ConcreteAnalyticsDataSource
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly competenceKey: CompetenceMonthKey
+  readonly closingSequence: number
+  readonly isLatestForPeriod: boolean
+  readonly validationStatus: PeriodClosingHistoryValidationStatus
+  readonly invalidationReasons: readonly PeriodClosingInvalidationReason[]
+  readonly zeroActivityVerified: boolean
+  readonly emptyActivitySetVerified: boolean
+  readonly generalExpensesCoverageAttested: boolean
+  readonly generalExpensesPolicyVersion: GeneralExpensesPolicyVersion
+  readonly companyTimezone: string
+  readonly businessDateAtClosing: string
+  readonly activityFingerprint: string
+  readonly generalExpensesFingerprint: string
+  readonly evidenceFingerprint: string
+  readonly currentEvidenceFingerprint: string | null
+  readonly activityFactCount: number
+  readonly incompleteCostFactCount: number
+  readonly realizedProfitCents: AggregateMoneyCents | null
+  readonly generalExpensesCount: number
+  readonly generalExpensesTotalCents: AggregateMoneyCents
+  readonly resultAfterGeneralExpensesCents: AggregateMoneyCents | null
+  readonly snapshotSummary: Readonly<Record<string, unknown>>
+  readonly note: string | null
+  readonly closedBy: string
+  readonly closedAt: string
+}
+
+export type PeriodClosingCommandReconciliation =
+  | {
+      readonly status: 'completed'
+      readonly executionId: string
+      readonly receipt: ConfirmPeriodClosingReceipt
+    }
+  | { readonly status: 'in_progress' }
+  | { readonly status: 'abandoned'; readonly executionId: string }
+  | { readonly status: 'not_found' }
+
+export type PeriodClosingCommandAbandonment =
+  | {
+      readonly outcome: 'completed'
+      readonly executionId: string
+      readonly receipt: ConfirmPeriodClosingReceipt
+    }
+  | { readonly outcome: 'abandoned'; readonly executionId: string }
+
 /**
- * Contrato do serviço de leitura da BI-01 a ser implementado pelo backend Supabase
- * (após integração com MIG-03) e consumido pelo frontend React (Claude Code).
+ * Contrato tipado das operações de conferência, fechamento explícito e reconciliação
+ * idempotente de competências passadas (BI-01 / CA-37).
+ */
+export interface PeriodClosingService {
+  reviewPeriodClosing(
+    companyId: string,
+    input: ReviewPeriodClosingInput,
+  ): Promise<AnalyticsResult<PeriodClosingReview>>
+  confirmPeriodClosing(
+    input: ConfirmPeriodClosingInput,
+  ): Promise<AnalyticsResult<ConfirmPeriodClosingReceipt>>
+  listPeriodClosings(
+    companyId: string,
+    query?: ListPeriodClosingsQuery,
+  ): Promise<AnalyticsResult<readonly PeriodClosingHistoryEntry[]>>
+  checkPeriodClosingCommand(
+    companyId: string,
+    idempotencyKey: string,
+  ): Promise<AnalyticsResult<PeriodClosingCommandReconciliation>>
+  abandonPeriodClosingCommand(
+    companyId: string,
+    idempotencyKey: string,
+  ): Promise<AnalyticsResult<PeriodClosingCommandAbandonment>>
+}
+
+/**
+ * Contrato do serviço da BI-01 implementado pelo backend Supabase e consumido pela interface React.
+ * Os métodos de fechamento são opcionais na interface base para preservar compatibilidade com
+ * stubs somente leitura da tela de consulta, e são sempre implementados por `createSupabaseAnalyticsService`.
  */
 export interface AnalyticsService {
   queryMonthlyMetrics(
     companyId: string,
     query: MonthlyAnalyticsQuery,
   ): Promise<AnalyticsResult<MonthlyAnalyticsResponse>>
+  reviewPeriodClosing?: PeriodClosingService['reviewPeriodClosing']
+  confirmPeriodClosing?: PeriodClosingService['confirmPeriodClosing']
+  listPeriodClosings?: PeriodClosingService['listPeriodClosings']
+  checkPeriodClosingCommand?: PeriodClosingService['checkPeriodClosingCommand']
+  abandonPeriodClosingCommand?: PeriodClosingService['abandonPeriodClosingCommand']
 }

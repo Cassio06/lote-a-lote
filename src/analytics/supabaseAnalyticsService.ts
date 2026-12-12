@@ -3,6 +3,7 @@ import {
   parseLegacyBusinessDate,
   parseMoneyCents,
   parseOptionalMoneyCents,
+  type AggregateMoneyCents,
   type CurrencyCode,
   type ItemCondition,
   type LegacyDatePrecision,
@@ -25,26 +26,48 @@ import {
   buildLegacyMonthlyAnalytics,
   buildOperationalMonthlyAnalytics,
   buildReconciledAnalyticsUnavailable,
+  formatCompetenceMonthKey,
+  parseCompetenceMonthKey,
   validateMonthlyAnalyticsQuery,
 } from './domain'
-import type {
-  AnalyticsErrorCode,
-  AnalyticsResult,
-  AnalyticsService,
-  ExplicitPeriodClosingState,
-  LegacyAnalyticsDataset,
-  LegacyMonthlyExpenseRecord,
-  LegacyMonthlySaleRecord,
-  MonthlyAnalyticsQuery,
-  MonthlyAnalyticsResponse,
-  OperationalAnalyticsDataset,
-  OperationalCashEntryRecord,
-  OperationalChargeRecoveryRecord,
-  OperationalDisposalRecord,
-  OperationalGeneralExpenseReferenceRecord,
-  OperationalSaleAdjustmentLineRecord,
-  OperationalSaleAdjustmentRecord,
-  OperationalSaleUnitRecord,
+import {
+  BI01_CLOSING_COMMAND_TYPE,
+  BI01_CLOSING_CONTRACT_VERSION,
+  type AnalyticsErrorCode,
+  type AnalyticsResult,
+  type AnalyticsService,
+  type CompetenceMonthKey,
+  type ConcreteAnalyticsDataSource,
+  type ConfirmPeriodClosingInput,
+  type ConfirmPeriodClosingReceipt,
+  type DeclaredPeriodCoverage,
+  type ExplicitPeriodClosingState,
+  type GeneralExpensesPolicyVersion,
+  type LegacyAnalyticsDataset,
+  type LegacyMonthlyExpenseRecord,
+  type LegacyMonthlySaleRecord,
+  type ListPeriodClosingsQuery,
+  type MonthlyAnalyticsQuery,
+  type MonthlyAnalyticsResponse,
+  type OperationalAnalyticsDataset,
+  type OperationalCashEntryRecord,
+  type OperationalChargeRecoveryRecord,
+  type OperationalDisposalRecord,
+  type OperationalGeneralExpenseReferenceRecord,
+  type OperationalSaleAdjustmentLineRecord,
+  type OperationalSaleAdjustmentRecord,
+  type OperationalSaleUnitRecord,
+  type PeriodClosingBlockingReason,
+  type PeriodClosingCommandAbandonment,
+  type PeriodClosingCommandReconciliation,
+  type PeriodClosingHistoryEntry,
+  type PeriodClosingHistoryValidationStatus,
+  type PeriodClosingInvalidationReason,
+  type PeriodClosingReview,
+  type PeriodClosingService,
+  type PeriodClosingStatus,
+  type PeriodClosingValidationStatus,
+  type ReviewPeriodClosingInput,
 } from './types'
 
 interface SupabaseErrorLike {
@@ -173,6 +196,40 @@ interface RawGeneralExpenseReferenceRow {
   readonly description: string
 }
 
+interface RawPeriodClosingStateRow {
+  readonly closing_id?: string | null
+  readonly closing_sequence?: number | string | null
+  readonly closing_history_count?: number | string | null
+  readonly competence_year: number | string
+  readonly competence_month: number | string
+  readonly source: ConcreteAnalyticsDataSource
+  readonly validation_status?: PeriodClosingValidationStatus
+  readonly invalidation_reasons?: readonly PeriodClosingInvalidationReason[]
+  readonly closing_status: PeriodClosingStatus
+  readonly declared_coverage: DeclaredPeriodCoverage
+  readonly closed_at: string | null
+  readonly last_closed_at?: string | null
+  readonly closed_by?: string | null
+  readonly zero_activity_verified: boolean
+  readonly recorded_zero_activity_verified?: boolean
+  readonly empty_activity_set_verified?: boolean
+  readonly general_expenses_coverage_attested?: boolean
+  readonly recorded_general_expenses_coverage_attested?: boolean
+  readonly general_expenses_policy_version?: GeneralExpensesPolicyVersion
+  readonly activity_fingerprint?: string | null
+  readonly current_activity_fingerprint?: string | null
+  readonly general_expenses_fingerprint?: string | null
+  readonly current_general_expenses_fingerprint?: string | null
+  readonly evidence_fingerprint?: string | null
+  readonly current_evidence_fingerprint?: string | null
+  readonly company_timezone?: string | null
+  readonly business_date_at_closing?: string | null
+  readonly recorded_realized_profit_cents?: string | number | null
+  readonly recorded_general_expenses_total_cents?: string | number | null
+  readonly recorded_result_after_general_expenses_cents?: string | number | null
+  readonly note?: string | null
+}
+
 interface RawOperationalDatasetPayload {
   readonly company_id: string
   readonly business_date: string
@@ -184,7 +241,7 @@ interface RawOperationalDatasetPayload {
   readonly disposals?: readonly RawOperationalDisposalRow[]
   readonly cash_entries?: readonly RawOperationalCashEntryRow[] | null
   readonly general_expenses_reference?: readonly RawGeneralExpenseReferenceRow[]
-  readonly period_closings?: readonly ExplicitPeriodClosingState[]
+  readonly period_closings?: readonly (RawPeriodClosingStateRow | ExplicitPeriodClosingState)[]
 }
 
 interface RawLegacySaleRow {
@@ -232,7 +289,175 @@ interface RawLegacyDatasetPayload {
   readonly currency_code?: CurrencyCode
   readonly sales?: readonly RawLegacySaleRow[]
   readonly expenses?: readonly RawLegacyExpenseRow[]
-  readonly period_closings?: readonly ExplicitPeriodClosingState[]
+  readonly period_closings?: readonly (RawPeriodClosingStateRow | ExplicitPeriodClosingState)[]
+}
+
+interface RawPeriodClosingEvidenceSnapshot {
+  readonly source: ConcreteAnalyticsDataSource
+  readonly competence_year: number | string
+  readonly competence_month: number | string
+  readonly activity_fingerprint: string
+  readonly general_expenses_fingerprint: string
+  readonly evidence_fingerprint: string
+  readonly activity_fact_count: number | string
+  readonly empty_activity_set_verified: boolean
+  readonly incomplete_cost_fact_count: number | string
+  readonly known_managerial_result_cents: string | number
+  readonly realized_profit_cents: string | number | null
+  readonly general_expenses_count: number | string
+  readonly general_expenses_total_cents: string | number
+  readonly projected_result_after_general_expenses_cents: string | number | null
+  readonly snapshot_summary: Readonly<Record<string, unknown>>
+}
+
+interface RawPeriodClosingReviewPayload {
+  readonly contract_version: typeof BI01_CLOSING_CONTRACT_VERSION
+  readonly company_id: string
+  readonly source: ConcreteAnalyticsDataSource
+  readonly competence_year: number | string
+  readonly competence_month: number | string
+  readonly competence_key: CompetenceMonthKey
+  readonly timezone: string
+  readonly business_date: string
+  readonly current_competence_key: CompetenceMonthKey
+  readonly is_past_month: boolean
+  readonly can_close: boolean
+  readonly blocking_reasons: readonly PeriodClosingBlockingReason[]
+  readonly requires_zero_activity_attestation: boolean
+  readonly empty_activity_set_verified: boolean
+  readonly has_incomplete_cost: boolean
+  readonly can_attest_general_expenses_coverage: boolean
+  readonly would_be_record_eligible_after_close: boolean
+  readonly would_compute_result_after_general_expenses_if_attested: boolean
+  readonly evidence: RawPeriodClosingEvidenceSnapshot
+  readonly latest_closing: RawPeriodClosingStateRow | null
+  readonly closing_history_count: number | string
+}
+
+interface RawConfirmPeriodClosingReceiptPayload {
+  readonly replayed: boolean
+  readonly execution_id: string
+  readonly closing_id: string
+  readonly company_id: string
+  readonly source: ConcreteAnalyticsDataSource
+  readonly competence_year: number | string
+  readonly competence_month: number | string
+  readonly competence_key: CompetenceMonthKey
+  readonly closing_sequence: number | string
+  readonly closed_at: string
+  readonly closed_by: string
+  readonly zero_activity_verified: boolean
+  readonly empty_activity_set_verified: boolean
+  readonly general_expenses_coverage_attested: boolean
+  readonly general_expenses_policy_version: GeneralExpensesPolicyVersion
+  readonly company_timezone: string
+  readonly business_date_at_closing: string
+  readonly activity_fingerprint: string
+  readonly general_expenses_fingerprint: string
+  readonly evidence_fingerprint: string
+  readonly activity_fact_count: number | string
+  readonly incomplete_cost_fact_count: number | string
+  readonly realized_profit_cents: string | number | null
+  readonly general_expenses_count: number | string
+  readonly general_expenses_total_cents: string | number
+  readonly result_after_general_expenses_cents: string | number | null
+  readonly snapshot_summary: Readonly<Record<string, unknown>>
+  readonly note: string | null
+}
+
+interface RawPeriodClosingHistoryRow {
+  readonly closing_id: string
+  readonly company_id: string
+  readonly source: ConcreteAnalyticsDataSource
+  readonly competence_year: number | string
+  readonly competence_month: number | string
+  readonly competence_key: CompetenceMonthKey
+  readonly closing_sequence: number | string
+  readonly is_latest_for_period: boolean
+  readonly validation_status: PeriodClosingHistoryValidationStatus
+  readonly invalidation_reasons: readonly PeriodClosingInvalidationReason[]
+  readonly zero_activity_verified: boolean
+  readonly empty_activity_set_verified: boolean
+  readonly general_expenses_coverage_attested: boolean
+  readonly general_expenses_policy_version: GeneralExpensesPolicyVersion
+  readonly company_timezone: string
+  readonly business_date_at_closing: string
+  readonly activity_fingerprint: string
+  readonly general_expenses_fingerprint: string
+  readonly evidence_fingerprint: string
+  readonly current_evidence_fingerprint: string | null
+  readonly activity_fact_count: number | string
+  readonly incomplete_cost_fact_count: number | string
+  readonly realized_profit_cents: string | number | null
+  readonly general_expenses_count: number | string
+  readonly general_expenses_total_cents: string | number
+  readonly result_after_general_expenses_cents: string | number | null
+  readonly snapshot_summary: Readonly<Record<string, unknown>>
+  readonly note: string | null
+  readonly closed_by: string
+  readonly closed_at: string
+}
+
+interface RawPeriodClosingHistoryPayload {
+  readonly company_id: string
+  readonly closings?: readonly RawPeriodClosingHistoryRow[]
+}
+
+interface RawCommandReconciliationRow {
+  readonly found: boolean
+  readonly command_status: 'completed' | 'in_progress' | 'abandoned' | 'not_found'
+  readonly execution_id: string | null
+  readonly response_payload: unknown
+}
+
+interface RawCommandAbandonmentRow {
+  readonly outcome: 'completed' | 'abandoned'
+  readonly execution_id: string
+  readonly response_payload: unknown
+}
+
+const DECIMAL_INT_REGEX = /^-?\d+$/
+const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/i
+
+function parseAggregateCents(
+  raw: string | number | bigint,
+  options?: { readonly allowNegative?: boolean },
+): AggregateMoneyCents {
+  if (typeof raw === 'bigint') {
+    if (!options?.allowNegative && raw < 0n) {
+      throw new RangeError(`Valor em centavos não pode ser negativo: ${raw.toString()}.`)
+    }
+    return raw
+  }
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw)) {
+      throw new RangeError(`Valor em centavos deve ser inteiro exato: ${String(raw)}.`)
+    }
+    const big = BigInt(raw)
+    if (!options?.allowNegative && big < 0n) {
+      throw new RangeError(`Valor em centavos não pode ser negativo: ${raw}.`)
+    }
+    return big
+  }
+  const trimmed = raw.trim()
+  if (!DECIMAL_INT_REGEX.test(trimmed)) {
+    throw new RangeError(`Valor em centavos inválido (esperado inteiro decimal): "${raw}".`)
+  }
+  const big = BigInt(trimmed)
+  if (!options?.allowNegative && big < 0n) {
+    throw new RangeError(`Valor em centavos não pode ser negativo: "${raw}".`)
+  }
+  return big
+}
+
+function parseOptionalAggregateCents(
+  raw: string | number | bigint | null | undefined,
+  options?: { readonly allowNegative?: boolean },
+): AggregateMoneyCents | null {
+  if (raw === null || raw === undefined) {
+    return null
+  }
+  return parseAggregateCents(raw, options)
 }
 
 function mapSupabaseAnalyticsError(error: SupabaseErrorLike): {
@@ -255,19 +480,45 @@ function mapSupabaseAnalyticsError(error: SupabaseErrorLike): {
     return {
       ok: false,
       code: 'session_expired',
-      message: 'Sua sessão expirou. Entre novamente para consultar as métricas.',
+      message: 'Sua sessão expirou. Entre novamente para consultar ou fechar competências.',
     }
   }
 
   if (
     code === '42501' ||
     lower.includes('permission denied') ||
-    lower.includes('active company membership required')
+    lower.includes('active company membership required') ||
+    lower.includes('active owner membership required')
   ) {
     return {
       ok: false,
       code: 'forbidden',
-      message: 'Sem permissão ativa para consultar métricas desta empresa.',
+      message: 'Sem permissão ativa de proprietário ou vínculo autorizado nesta empresa.',
+    }
+  }
+
+  if (code === 'P0410' || lower.includes('idempotency_abandoned')) {
+    return {
+      ok: false,
+      code: 'abandoned',
+      message:
+        rawMessage ||
+        'A chave de idempotência foi abandonada no servidor e não pode mais ser executada.',
+    }
+  }
+
+  if (
+    code === 'P0409' ||
+    lower.includes('idempotency_conflict') ||
+    lower.includes('closing_evidence_stale') ||
+    lower.includes('period_already_closed_with_current_evidence')
+  ) {
+    return {
+      ok: false,
+      code: 'conflict',
+      message:
+        rawMessage ||
+        'Conflito de concorrência ou evidência desatualizada no fechamento da competência.',
     }
   }
 
@@ -280,20 +531,29 @@ function mapSupabaseAnalyticsError(error: SupabaseErrorLike): {
     lower.includes('month span') ||
     lower.includes('invalid condition') ||
     lower.includes('invalid sales_channel') ||
-    lower.includes('company_id is required')
+    lower.includes('company_id is required') ||
+    lower.includes('current_or_future_month_cannot_be_closed') ||
+    lower.includes('zero_activity_attestation_required') ||
+    lower.includes('activity_exists_cannot_attest_zero') ||
+    lower.includes('legacy_expense_deduction_not_allowed') ||
+    lower.includes('expected_evidence_fingerprint') ||
+    lower.includes('competence_year') ||
+    lower.includes('competence_month') ||
+    lower.includes('source must be') ||
+    lower.includes('closing note')
   ) {
     return {
       ok: false,
       code: 'validation',
-      message: rawMessage || 'Parâmetros inválidos na consulta de métricas mensais.',
+      message: rawMessage || 'Parâmetros inválidos na operação de métricas ou fechamento mensal.',
     }
   }
 
-  if (code === 'PGRST116') {
+  if (code === 'PGRST116' || code === '23503') {
     return {
       ok: false,
       code: 'not_found',
-      message: 'Registro ou empresa não encontrado para a consulta de métricas.',
+      message: 'Registro ou empresa não encontrado para a operação solicitada.',
     }
   }
 
@@ -307,15 +567,225 @@ function mapSupabaseAnalyticsError(error: SupabaseErrorLike): {
     return {
       ok: false,
       code: 'network',
-      message: 'Não foi possível comunicar com o servidor para consultar as métricas.',
+      message: 'Não foi possível comunicar com o servidor para concluir a operação.',
     }
   }
 
   return {
     ok: false,
     code: 'unknown',
-    message: rawMessage || 'Erro inesperado ao consultar as métricas mensais.',
+    message: rawMessage || 'Erro inesperado ao comunicar com o backend da BI-01.',
   }
+}
+
+export function normalizePeriodClosingStatePayload(
+  raw: RawPeriodClosingStateRow | ExplicitPeriodClosingState,
+): ExplicitPeriodClosingState {
+  if ('competenceYear' in raw) {
+    return raw
+  }
+  return {
+    competenceYear: Number(raw.competence_year),
+    competenceMonth: Number(raw.competence_month),
+    source: raw.source,
+    closingStatus: raw.closing_status,
+    declaredCoverage: raw.declared_coverage,
+    closedAt: raw.closed_at,
+    zeroActivityVerified: Boolean(raw.zero_activity_verified),
+    note: raw.note ?? null,
+    closingId: raw.closing_id ?? null,
+    closingSequence:
+      raw.closing_sequence === undefined || raw.closing_sequence === null
+        ? null
+        : Number(raw.closing_sequence),
+    closingHistoryCount:
+      raw.closing_history_count === undefined || raw.closing_history_count === null
+        ? null
+        : Number(raw.closing_history_count),
+    closedBy: raw.closed_by ?? null,
+    validationStatus: raw.validation_status,
+    invalidationReasons: raw.invalidation_reasons ?? [],
+    lastClosedAt: raw.last_closed_at ?? raw.closed_at ?? null,
+    recordedZeroActivityVerified:
+      raw.recorded_zero_activity_verified !== undefined
+        ? Boolean(raw.recorded_zero_activity_verified)
+        : Boolean(raw.zero_activity_verified),
+    emptyActivitySetVerified:
+      raw.empty_activity_set_verified !== undefined
+        ? Boolean(raw.empty_activity_set_verified)
+        : Boolean(raw.zero_activity_verified),
+    generalExpensesCoverageAttested: Boolean(raw.general_expenses_coverage_attested),
+    recordedGeneralExpensesCoverageAttested: Boolean(
+      raw.recorded_general_expenses_coverage_attested ?? raw.general_expenses_coverage_attested,
+    ),
+    generalExpensesPolicyVersion: raw.general_expenses_policy_version,
+    activityFingerprint: raw.activity_fingerprint ?? null,
+    currentActivityFingerprint: raw.current_activity_fingerprint ?? null,
+    generalExpensesFingerprint: raw.general_expenses_fingerprint ?? null,
+    currentGeneralExpensesFingerprint: raw.current_general_expenses_fingerprint ?? null,
+    evidenceFingerprint: raw.evidence_fingerprint ?? null,
+    currentEvidenceFingerprint: raw.current_evidence_fingerprint ?? null,
+    companyTimezone: raw.company_timezone ?? null,
+    businessDateAtClosing: raw.business_date_at_closing ?? null,
+    recordedRealizedProfitCents: parseOptionalAggregateCents(raw.recorded_realized_profit_cents, {
+      allowNegative: true,
+    }),
+    recordedGeneralExpensesTotalCents: parseOptionalAggregateCents(
+      raw.recorded_general_expenses_total_cents,
+    ),
+    recordedResultAfterGeneralExpensesCents: parseOptionalAggregateCents(
+      raw.recorded_result_after_general_expenses_cents,
+      { allowNegative: true },
+    ),
+  }
+}
+
+export function normalizePeriodClosingReviewPayload(raw: unknown): PeriodClosingReview {
+  if (!raw || typeof raw !== 'object') {
+    throw new RangeError('Payload de conferência de fechamento BI-01 ausente ou inválido.')
+  }
+  const payload = raw as RawPeriodClosingReviewPayload
+  const ev = payload.evidence
+  return {
+    contractVersion: payload.contract_version ?? BI01_CLOSING_CONTRACT_VERSION,
+    companyId: payload.company_id,
+    source: payload.source,
+    competenceYear: Number(payload.competence_year),
+    competenceMonth: Number(payload.competence_month),
+    competenceKey: payload.competence_key,
+    timezone: payload.timezone,
+    businessDate: payload.business_date,
+    currentCompetenceKey: payload.current_competence_key,
+    isPastMonth: Boolean(payload.is_past_month),
+    canClose: Boolean(payload.can_close),
+    blockingReasons: payload.blocking_reasons ?? [],
+    requiresZeroActivityAttestation: Boolean(payload.requires_zero_activity_attestation),
+    emptyActivitySetVerified: Boolean(payload.empty_activity_set_verified),
+    hasIncompleteCost: Boolean(payload.has_incomplete_cost),
+    canAttestGeneralExpensesCoverage: Boolean(payload.can_attest_general_expenses_coverage),
+    wouldBeRecordEligibleAfterClose: Boolean(payload.would_be_record_eligible_after_close),
+    wouldComputeResultAfterGeneralExpensesIfAttested: Boolean(
+      payload.would_compute_result_after_general_expenses_if_attested,
+    ),
+    evidence: {
+      source: ev.source,
+      competenceYear: Number(ev.competence_year),
+      competenceMonth: Number(ev.competence_month),
+      activityFingerprint: ev.activity_fingerprint,
+      generalExpensesFingerprint: ev.general_expenses_fingerprint,
+      evidenceFingerprint: ev.evidence_fingerprint,
+      activityFactCount: Number(ev.activity_fact_count),
+      emptyActivitySetVerified: Boolean(ev.empty_activity_set_verified),
+      incompleteCostFactCount: Number(ev.incomplete_cost_fact_count),
+      knownManagerialResultCents: parseAggregateCents(ev.known_managerial_result_cents, {
+        allowNegative: true,
+      }),
+      realizedProfitCents: parseOptionalAggregateCents(ev.realized_profit_cents, {
+        allowNegative: true,
+      }),
+      generalExpensesCount: Number(ev.general_expenses_count),
+      generalExpensesTotalCents: parseAggregateCents(ev.general_expenses_total_cents),
+      projectedResultAfterGeneralExpensesCents: parseOptionalAggregateCents(
+        ev.projected_result_after_general_expenses_cents,
+        { allowNegative: true },
+      ),
+      snapshotSummary: ev.snapshot_summary ?? {},
+    },
+    latestClosing: payload.latest_closing
+      ? normalizePeriodClosingStatePayload(payload.latest_closing)
+      : null,
+    closingHistoryCount: Number(payload.closing_history_count ?? 0),
+  }
+}
+
+export function normalizeConfirmPeriodClosingReceiptPayload(
+  raw: unknown,
+): ConfirmPeriodClosingReceipt {
+  if (!raw || typeof raw !== 'object') {
+    throw new RangeError('Recibo de fechamento mensal BI-01 ausente ou inválido.')
+  }
+  const payload = raw as RawConfirmPeriodClosingReceiptPayload
+  return {
+    replayed: Boolean(payload.replayed),
+    executionId: payload.execution_id,
+    closingId: payload.closing_id,
+    companyId: payload.company_id,
+    source: payload.source,
+    competenceYear: Number(payload.competence_year),
+    competenceMonth: Number(payload.competence_month),
+    competenceKey: payload.competence_key,
+    closingSequence: Number(payload.closing_sequence),
+    closedAt: payload.closed_at,
+    closedBy: payload.closed_by,
+    zeroActivityVerified: Boolean(payload.zero_activity_verified),
+    emptyActivitySetVerified: Boolean(payload.empty_activity_set_verified),
+    generalExpensesCoverageAttested: Boolean(payload.general_expenses_coverage_attested),
+    generalExpensesPolicyVersion: payload.general_expenses_policy_version,
+    companyTimezone: payload.company_timezone,
+    businessDateAtClosing: payload.business_date_at_closing,
+    activityFingerprint: payload.activity_fingerprint,
+    generalExpensesFingerprint: payload.general_expenses_fingerprint,
+    evidenceFingerprint: payload.evidence_fingerprint,
+    activityFactCount: Number(payload.activity_fact_count),
+    incompleteCostFactCount: Number(payload.incomplete_cost_fact_count),
+    realizedProfitCents: parseOptionalAggregateCents(payload.realized_profit_cents, {
+      allowNegative: true,
+    }),
+    generalExpensesCount: Number(payload.general_expenses_count),
+    generalExpensesTotalCents: parseAggregateCents(payload.general_expenses_total_cents),
+    resultAfterGeneralExpensesCents: parseOptionalAggregateCents(
+      payload.result_after_general_expenses_cents,
+      { allowNegative: true },
+    ),
+    snapshotSummary: payload.snapshot_summary ?? {},
+    note: payload.note ?? null,
+  }
+}
+
+export function normalizePeriodClosingHistoryPayload(
+  raw: unknown,
+): readonly PeriodClosingHistoryEntry[] {
+  if (!raw || typeof raw !== 'object') {
+    throw new RangeError('Payload de histórico de fechamentos BI-01 ausente ou inválido.')
+  }
+  const payload = raw as RawPeriodClosingHistoryPayload
+  return (payload.closings ?? []).map((row) => ({
+    closingId: row.closing_id,
+    companyId: row.company_id,
+    source: row.source,
+    competenceYear: Number(row.competence_year),
+    competenceMonth: Number(row.competence_month),
+    competenceKey: row.competence_key,
+    closingSequence: Number(row.closing_sequence),
+    isLatestForPeriod: Boolean(row.is_latest_for_period),
+    validationStatus: row.validation_status,
+    invalidationReasons: row.invalidation_reasons ?? [],
+    zeroActivityVerified: Boolean(row.zero_activity_verified),
+    emptyActivitySetVerified: Boolean(row.empty_activity_set_verified),
+    generalExpensesCoverageAttested: Boolean(row.general_expenses_coverage_attested),
+    generalExpensesPolicyVersion: row.general_expenses_policy_version,
+    companyTimezone: row.company_timezone,
+    businessDateAtClosing: row.business_date_at_closing,
+    activityFingerprint: row.activity_fingerprint,
+    generalExpensesFingerprint: row.general_expenses_fingerprint,
+    evidenceFingerprint: row.evidence_fingerprint,
+    currentEvidenceFingerprint: row.current_evidence_fingerprint ?? null,
+    activityFactCount: Number(row.activity_fact_count),
+    incompleteCostFactCount: Number(row.incomplete_cost_fact_count),
+    realizedProfitCents: parseOptionalAggregateCents(row.realized_profit_cents, {
+      allowNegative: true,
+    }),
+    generalExpensesCount: Number(row.general_expenses_count),
+    generalExpensesTotalCents: parseAggregateCents(row.general_expenses_total_cents),
+    resultAfterGeneralExpensesCents: parseOptionalAggregateCents(
+      row.result_after_general_expenses_cents,
+      { allowNegative: true },
+    ),
+    snapshotSummary: row.snapshot_summary ?? {},
+    note: row.note ?? null,
+    closedBy: row.closed_by,
+    closedAt: row.closed_at,
+  }))
 }
 
 function normalizeOperationalSaleUnit(row: RawOperationalSaleUnitRow): OperationalSaleUnitRecord {
@@ -487,7 +957,7 @@ export function normalizeOperationalDatasetPayload(
     generalExpensesReference: (payload.general_expenses_reference ?? []).map(
       normalizeGeneralExpenseReference,
     ),
-    periodClosings: payload.period_closings ?? [],
+    periodClosings: (payload.period_closings ?? []).map(normalizePeriodClosingStatePayload),
   }
 }
 
@@ -551,17 +1021,21 @@ export function normalizeLegacyDatasetPayload(raw: unknown): LegacyAnalyticsData
     currencyCode: payload.currency_code ?? 'BRL',
     sales: (payload.sales ?? []).map(normalizeLegacySaleRow),
     expenses: (payload.expenses ?? []).map(normalizeLegacyExpenseRow),
-    periodClosings: payload.period_closings ?? [],
+    periodClosings: (payload.period_closings ?? []).map(normalizePeriodClosingStatePayload),
   }
 }
 
 /**
- * Implementação somente leitura de `AnalyticsService` sobre as RPCs da BI-01 no Supabase
- * (`query_bi01_operational_dataset` e `query_bi01_legacy_dataset`), mantendo fontes operacional
- * e legada separadas, visão conciliada indisponível até evidência da MIG-03 e ausência de
- * fechamento/cobertura explicitada (D-19 em aberto).
+ * Implementação de `AnalyticsService & PeriodClosingService` sobre as RPCs da BI-01 no Supabase:
+ * - Leitores somente leitura `SECURITY INVOKER` (`query_bi01_operational_dataset` e
+ *   `query_bi01_legacy_dataset`) já integrados à evidência revalidada de `monthly_period_closings`;
+ * - Conferência (`review_bi01_period_closing`), fechamento explícito idempotente
+ *   (`confirm_bi01_period_closing`), histórico (`list_bi01_period_closings`) e reconciliação
+ *   compartilhada (`get_idempotent_command_result` / `abandon_idempotent_command`).
  */
-export function createSupabaseAnalyticsService(client: SupabaseClient): AnalyticsService {
+export function createSupabaseAnalyticsService(
+  client: SupabaseClient,
+): AnalyticsService & PeriodClosingService {
   return {
     async queryMonthlyMetrics(
       companyId: string,
@@ -631,8 +1105,6 @@ export function createSupabaseAnalyticsService(client: SupabaseClient): Analytic
           }
         }
 
-        // Visão conciliada: autentica e consulta separadamente operacional (sem caixa) e legado
-        // para diagnosticar sobreposições reais, mantendo available=false até evidência da MIG-03.
         const [opRes, legRes] = await Promise.all([
           client.rpc('query_bi01_operational_dataset', {
             p_company_id: normalizedCompanyId,
@@ -684,6 +1156,294 @@ export function createSupabaseAnalyticsService(client: SupabaseClient): Analytic
             message: err.message,
           }
         }
+        const message = err instanceof Error ? err.message : String(err)
+        return mapSupabaseAnalyticsError({ message })
+      }
+    },
+
+    async reviewPeriodClosing(
+      companyId: string,
+      input: ReviewPeriodClosingInput,
+    ): Promise<AnalyticsResult<PeriodClosingReview>> {
+      const normalizedCompanyId = companyId.trim()
+      if (!normalizedCompanyId) {
+        return {
+          ok: false,
+          code: 'validation',
+          message: 'Selecione uma empresa válida para conferir o fechamento mensal.',
+        }
+      }
+      if (input.source !== 'operational' && input.source !== 'legacy') {
+        return {
+          ok: false,
+          code: 'validation',
+          message: 'A conferência de fechamento aceita apenas as fontes "operational" ou "legacy".',
+        }
+      }
+      try {
+        formatCompetenceMonthKey(input.competenceYear, input.competenceMonth)
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'validation',
+          message: err instanceof Error ? err.message : 'Competência mensal inválida.',
+        }
+      }
+
+      try {
+        const { data, error } = await client.rpc('review_bi01_period_closing', {
+          p_company_id: normalizedCompanyId,
+          p_source: input.source,
+          p_competence_year: input.competenceYear,
+          p_competence_month: input.competenceMonth,
+        })
+        if (error) {
+          return mapSupabaseAnalyticsError(error)
+        }
+        return {
+          ok: true,
+          data: normalizePeriodClosingReviewPayload(data),
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        return mapSupabaseAnalyticsError({ message })
+      }
+    },
+
+    async confirmPeriodClosing(
+      input: ConfirmPeriodClosingInput,
+    ): Promise<AnalyticsResult<ConfirmPeriodClosingReceipt>> {
+      const normalizedCompanyId = input.companyId.trim()
+      if (!normalizedCompanyId) {
+        return {
+          ok: false,
+          code: 'validation',
+          message: 'Selecione uma empresa válida para confirmar o fechamento mensal.',
+        }
+      }
+      const normalizedKey = input.idempotencyKey.trim()
+      if (!normalizedKey || normalizedKey.length > 128) {
+        return {
+          ok: false,
+          code: 'validation',
+          message: 'Chave de idempotência obrigatória (entre 1 e 128 caracteres).',
+        }
+      }
+      if (input.source !== 'operational' && input.source !== 'legacy') {
+        return {
+          ok: false,
+          code: 'validation',
+          message: 'O fechamento mensal aceita apenas as fontes "operational" ou "legacy".',
+        }
+      }
+      if (input.source === 'legacy' && input.generalExpensesCoverageAttested === true) {
+        return {
+          ok: false,
+          code: 'validation',
+          message:
+            'A fonte legada não admite dedução automática de despesas até resolver MIG-03 e D-11/D-18.',
+        }
+      }
+      try {
+        formatCompetenceMonthKey(input.competenceYear, input.competenceMonth)
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'validation',
+          message: err instanceof Error ? err.message : 'Competência mensal inválida.',
+        }
+      }
+      const expectedFp = input.expectedEvidenceFingerprint.trim().toLowerCase()
+      if (!SHA256_HEX_REGEX.test(expectedFp)) {
+        return {
+          ok: false,
+          code: 'validation',
+          message: 'Informe o fingerprint SHA-256 conferido antes de fechar a competência.',
+        }
+      }
+      const trimmedNote = input.note?.trim() || null
+      if (trimmedNote && trimmedNote.length > 1000) {
+        return {
+          ok: false,
+          code: 'validation',
+          message: 'A observação do fechamento não pode exceder 1000 caracteres.',
+        }
+      }
+
+      try {
+        const { data, error } = await client.rpc('confirm_bi01_period_closing', {
+          p_company_id: normalizedCompanyId,
+          p_idempotency_key: normalizedKey,
+          p_source: input.source,
+          p_competence_year: input.competenceYear,
+          p_competence_month: input.competenceMonth,
+          p_expected_evidence_fingerprint: expectedFp,
+          p_zero_activity_verified: Boolean(input.zeroActivityVerified),
+          p_general_expenses_coverage_attested: Boolean(input.generalExpensesCoverageAttested),
+          p_note: trimmedNote,
+        })
+        if (error) {
+          return mapSupabaseAnalyticsError(error)
+        }
+        return {
+          ok: true,
+          data: normalizeConfirmPeriodClosingReceiptPayload(data),
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        return mapSupabaseAnalyticsError({ message })
+      }
+    },
+
+    async listPeriodClosings(
+      companyId: string,
+      query?: ListPeriodClosingsQuery,
+    ): Promise<AnalyticsResult<readonly PeriodClosingHistoryEntry[]>> {
+      const normalizedCompanyId = companyId.trim()
+      if (!normalizedCompanyId) {
+        return {
+          ok: false,
+          code: 'validation',
+          message: 'Selecione uma empresa válida para consultar o histórico de fechamentos.',
+        }
+      }
+      if (query?.source && query.source !== 'operational' && query.source !== 'legacy') {
+        return {
+          ok: false,
+          code: 'validation',
+          message: 'Filtro de fonte inválido para histórico de fechamentos.',
+        }
+      }
+      try {
+        if (query?.startMonth) parseCompetenceMonthKey(query.startMonth)
+        if (query?.endMonth) parseCompetenceMonthKey(query.endMonth)
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'validation',
+          message: err instanceof Error ? err.message : 'Intervalo de competência inválido.',
+        }
+      }
+
+      try {
+        const { data, error } = await client.rpc('list_bi01_period_closings', {
+          p_company_id: normalizedCompanyId,
+          p_source: query?.source ?? null,
+          p_start_month: query?.startMonth ?? null,
+          p_end_month: query?.endMonth ?? null,
+        })
+        if (error) {
+          return mapSupabaseAnalyticsError(error)
+        }
+        return {
+          ok: true,
+          data: normalizePeriodClosingHistoryPayload(data),
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        return mapSupabaseAnalyticsError({ message })
+      }
+    },
+
+    async checkPeriodClosingCommand(
+      companyId: string,
+      idempotencyKey: string,
+    ): Promise<AnalyticsResult<PeriodClosingCommandReconciliation>> {
+      const normalizedCompanyId = companyId.trim()
+      const normalizedKey = idempotencyKey.trim()
+      if (!normalizedCompanyId || !normalizedKey) {
+        return {
+          ok: false,
+          code: 'validation',
+          message: 'Empresa e chave de idempotência são obrigatórias para reconciliar o fechamento.',
+        }
+      }
+
+      try {
+        const { data, error } = await client.rpc('get_idempotent_command_result', {
+          p_company_id: normalizedCompanyId,
+          p_command_type: BI01_CLOSING_COMMAND_TYPE,
+          p_idempotency_key: normalizedKey,
+        })
+        if (error) {
+          return mapSupabaseAnalyticsError(error)
+        }
+        const row = (Array.isArray(data) ? data[0] : data) as RawCommandReconciliationRow | undefined
+        if (!row || row.command_status === 'not_found') {
+          return { ok: true, data: { status: 'not_found' } }
+        }
+        if (row.command_status === 'in_progress') {
+          return { ok: true, data: { status: 'in_progress' } }
+        }
+        if (row.command_status === 'abandoned') {
+          return {
+            ok: true,
+            data: { status: 'abandoned', executionId: row.execution_id ?? '' },
+          }
+        }
+        return {
+          ok: true,
+          data: {
+            status: 'completed',
+            executionId: row.execution_id ?? '',
+            receipt: normalizeConfirmPeriodClosingReceiptPayload(row.response_payload),
+          },
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        return mapSupabaseAnalyticsError({ message })
+      }
+    },
+
+    async abandonPeriodClosingCommand(
+      companyId: string,
+      idempotencyKey: string,
+    ): Promise<AnalyticsResult<PeriodClosingCommandAbandonment>> {
+      const normalizedCompanyId = companyId.trim()
+      const normalizedKey = idempotencyKey.trim()
+      if (!normalizedCompanyId || !normalizedKey) {
+        return {
+          ok: false,
+          code: 'validation',
+          message: 'Empresa e chave de idempotência são obrigatórias para abandonar a tentativa.',
+        }
+      }
+
+      try {
+        const { data, error } = await client.rpc('abandon_idempotent_command', {
+          p_company_id: normalizedCompanyId,
+          p_command_type: BI01_CLOSING_COMMAND_TYPE,
+          p_idempotency_key: normalizedKey,
+        })
+        if (error) {
+          return mapSupabaseAnalyticsError(error)
+        }
+        const row = (Array.isArray(data) ? data[0] : data) as RawCommandAbandonmentRow | undefined
+        if (!row) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message: 'Resposta vazia ao abandonar a tentativa de fechamento.',
+          }
+        }
+        if (row.outcome === 'completed') {
+          return {
+            ok: true,
+            data: {
+              outcome: 'completed',
+              executionId: row.execution_id,
+              receipt: normalizeConfirmPeriodClosingReceiptPayload(row.response_payload),
+            },
+          }
+        }
+        return {
+          ok: true,
+          data: {
+            outcome: 'abandoned',
+            executionId: row.execution_id,
+          },
+        }
+      } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         return mapSupabaseAnalyticsError({ message })
       }

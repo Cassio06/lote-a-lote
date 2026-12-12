@@ -17,7 +17,10 @@ import {
   computeAggregateRatioPercent,
   createDefaultMonthlyAnalyticsQuery,
   evaluateLegacyCostBasisState,
+  isCompetencePastForBusinessDate,
+  isCompetencePastInTimezone,
   reconcileMonthlyPointWithNeg04Slice,
+  resolveBusinessDateInTimezone,
   toOperationalAdjustmentFromNeg04,
   toOperationalCashEntryFromFinance,
   toOperationalChargeRecoveryFromNeg04,
@@ -1172,7 +1175,7 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
       expect(legMar.resultAfterGeneralExpenses).toEqual({
         status: 'unavailable',
         value: null,
-        reason: 'pending_d19_policy',
+        reason: 'legacy_expense_deduction_disabled_pending_mig03_d11_d18',
       })
 
       // Visão conciliada explicitamente indisponível até MIG-03, diagnosticando a sobreposição sem duplicar
@@ -1343,10 +1346,10 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
       expect(mar.resultAfterGeneralExpenses).toEqual({
         status: 'unavailable',
         value: null,
-        reason: 'pending_d19_policy',
+        reason: 'general_expenses_coverage_unattested',
       })
       expect(report.pendingPolicies).toEqual(BI01_PENDING_POLICIES_SNAPSHOT)
-      expect(report.pendingPolicies.rankingDefaultMinSamplePolicy).toBe('pending_d19_approval')
+      expect(report.pendingPolicies.rankingDefaultMinSamplePolicy).toBe('deferred_to_bi02_d19')
       expect(report.pendingPolicies.rankingDefaultMinSampleThreshold).toBeNull()
     })
 
@@ -1842,18 +1845,18 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
       expect(opApr!.resultAfterGeneralExpenses).toEqual({
         status: 'unavailable',
         value: null,
-        reason: 'pending_d19_policy',
+        reason: 'no_data',
       })
       expect(opApr!.recordEligibility.eligible).toBe(false)
 
-      // Mai (despesa geral sem venda e zero verificado): zero confirmado em lucro de vendas, despesa separada
+      // Mai (despesa geral sem venda e zero verificado): zero confirmado em lucro de vendas, despesa separada (não atestada)
       expect(opMay!.coverageStatus).toBe('zero_activity_confirmed')
       expect(opMay!.realizedProfit).toEqual({ status: 'available', value: 0n })
       expect(opMay!.recordedGeneralExpensesReferenceCents).toBe(300_00n)
       expect(opMay!.resultAfterGeneralExpenses).toEqual({
         status: 'unavailable',
         value: null,
-        reason: 'pending_d19_policy',
+        reason: 'general_expenses_coverage_unattested',
       })
       expect(opMay!.recordEligibility.eligible).toBe(true)
 
@@ -2646,6 +2649,364 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
         unattributedMixedSaleCashEntryIds: ['ce-sale-only'],
         capitalRecoveryPolicy: 'deferred_to_bi03_d22',
       })
+    })
+  })
+
+  describe('BI-01 Fechamento v1 · Política de despesas gerais, invalidação retroativa e faixa de fuso', () => {
+    it('deduz despesas gerais operacionais uma vez por competência apenas com cobertura atestada, lucro completo e sem filtro estreito', () => {
+      const baseDataset = {
+        companyId: SYNTHETIC_COMPANY_ID,
+        businessDate: '2026-06-15',
+        timezone: 'America/Sao_Paulo',
+        saleUnits: [
+          makeUnit({
+            saleId: 's-mar-exp',
+            saleLineId: 'l-mar-exp',
+            itemId: 'i-mar-exp',
+            deliveryDate: '2026-03-10',
+            competenceYear: 2026,
+            competenceMonth: 3,
+            grossAmountCents: cents(1500_00),
+            allocatedCostCents: cents(1000_00),
+            profitCents: signedCents(500_00),
+          }),
+          makeUnit({
+            saleId: 's-apr-exp',
+            saleLineId: 'l-apr-exp',
+            itemId: 'i-apr-exp',
+            deliveryDate: '2026-04-12',
+            competenceYear: 2026,
+            competenceMonth: 4,
+            grossAmountCents: cents(1200_00),
+            allocatedCostCents: cents(1000_00),
+            profitCents: signedCents(200_00),
+          }),
+          makeUnit({
+            saleId: 's-may-unk',
+            saleLineId: 'l-may-unk',
+            itemId: 'i-may-unk',
+            deliveryDate: '2026-05-10',
+            competenceYear: 2026,
+            competenceMonth: 5,
+            grossAmountCents: cents(900_00),
+            costState: 'unknown',
+            costOrigin: 'unknown',
+            allocatedCostCents: null,
+            directCostCents: cents(0),
+            totalCostCents: null,
+            profitCents: null,
+          }),
+        ],
+        generalExpensesReference: [
+          {
+            obligationId: 'obl-mar-1',
+            competenceDate: '2026-03-05',
+            competenceYear: 2026,
+            competenceMonth: 3,
+            amountCents: cents(250_00),
+            description: 'Aluguel março',
+          },
+          {
+            obligationId: 'obl-apr-1',
+            competenceDate: '2026-04-05',
+            competenceYear: 2026,
+            competenceMonth: 4,
+            amountCents: cents(350_00),
+            description: 'Aluguel abril (gera resultado negativo após despesas)',
+          },
+          {
+            obligationId: 'obl-may-1',
+            competenceDate: '2026-05-05',
+            competenceYear: 2026,
+            competenceMonth: 5,
+            amountCents: cents(100_00),
+            description: 'Despesa de mês com custo desconhecido',
+          },
+          {
+            obligationId: 'obl-feb-1',
+            competenceDate: '2026-02-05',
+            competenceYear: 2026,
+            competenceMonth: 2,
+            amountCents: cents(120_00),
+            description: 'Despesa de mês com zero de vendas confirmado',
+          },
+        ],
+        periodClosings: [
+          {
+            competenceYear: 2026,
+            competenceMonth: 2,
+            source: 'operational' as const,
+            closingStatus: 'closed' as const,
+            declaredCoverage: 'complete' as const,
+            closedAt: '2026-03-01T12:00:00Z',
+            zeroActivityVerified: true,
+            generalExpensesCoverageAttested: true,
+            closingId: 'cl-feb',
+            closingSequence: 1,
+            validationStatus: 'valid' as const,
+          },
+          {
+            competenceYear: 2026,
+            competenceMonth: 3,
+            source: 'operational' as const,
+            closingStatus: 'closed' as const,
+            declaredCoverage: 'complete' as const,
+            closedAt: '2026-04-01T12:00:00Z',
+            zeroActivityVerified: false,
+            generalExpensesCoverageAttested: true,
+            closingId: 'cl-mar',
+            closingSequence: 1,
+            validationStatus: 'valid' as const,
+          },
+          {
+            competenceYear: 2026,
+            competenceMonth: 4,
+            source: 'operational' as const,
+            closingStatus: 'closed' as const,
+            declaredCoverage: 'complete' as const,
+            closedAt: '2026-05-01T12:00:00Z',
+            zeroActivityVerified: false,
+            generalExpensesCoverageAttested: true,
+            closingId: 'cl-apr',
+            closingSequence: 1,
+            validationStatus: 'valid' as const,
+          },
+          {
+            competenceYear: 2026,
+            competenceMonth: 5,
+            source: 'operational' as const,
+            closingStatus: 'closed' as const,
+            declaredCoverage: 'complete' as const,
+            closedAt: '2026-06-01T12:00:00Z',
+            zeroActivityVerified: false,
+            generalExpensesCoverageAttested: true,
+            closingId: 'cl-may',
+            closingSequence: 1,
+            validationStatus: 'valid' as const,
+          },
+        ],
+      }
+
+      const report = buildOperationalMonthlyAnalytics(baseDataset, {
+        source: 'operational',
+        startMonth: '2026-02',
+        endMonth: '2026-05',
+      })
+
+      const [feb, mar, apr, may] = report.competenceSeries
+      // Fev: zero de vendas confirmado (lucro 0) - despesa atestada 120 = -120
+      expect(feb!.realizedProfit).toEqual({ status: 'available', value: 0n })
+      expect(feb!.resultAfterGeneralExpenses).toEqual({
+        status: 'available',
+        value: -120_00n,
+        deductedGeneralExpensesCents: 120_00n,
+        deductedObligationCount: 1,
+        policyVersion: 'operational_v1_attested_once_per_competence',
+      })
+
+      // Mar: lucro realizado permanece R$ 500 (indicador separado!); resultado após despesas = R$ 250
+      expect(mar!.realizedProfit).toEqual({ status: 'available', value: 500_00n })
+      expect(mar!.resultAfterGeneralExpenses).toEqual({
+        status: 'available',
+        value: 250_00n,
+        deductedGeneralExpensesCents: 250_00n,
+        deductedObligationCount: 1,
+        policyVersion: 'operational_v1_attested_once_per_competence',
+      })
+      // Recorde continua comparando lucro realizado (R$ 500), não resultado após despesas
+      expect(report.recordSummary.status).toBe('single_winner')
+      expect(report.recordSummary.recordProfitCents).toBe(500_00n)
+
+      // Abr: lucro R$ 200 - despesas R$ 350 = prejuízo operacional líquido de -R$ 150
+      expect(apr!.realizedProfit).toEqual({ status: 'available', value: 200_00n })
+      expect(apr!.resultAfterGeneralExpenses).toEqual({
+        status: 'available',
+        value: -150_00n,
+        deductedGeneralExpensesCents: 350_00n,
+        deductedObligationCount: 1,
+        policyVersion: 'operational_v1_attested_once_per_competence',
+      })
+
+      // Mai: custo desconhecido impede lucro completo -> bloqueia dedução de despesas mesmo com atestação!
+      expect(may!.realizedProfit).toEqual({
+        status: 'unavailable',
+        value: null,
+        reason: 'cost_unknown',
+      })
+      expect(may!.resultAfterGeneralExpenses).toEqual({
+        status: 'unavailable',
+        value: null,
+        reason: 'cost_unknown',
+      })
+
+      // Recorte filtrado (ex.: por categoria) nunca deduz despesa geral da empresa!
+      const filteredReport = buildOperationalMonthlyAnalytics(baseDataset, {
+        source: 'operational',
+        startMonth: '2026-03',
+        endMonth: '2026-03',
+        category: 'GPU',
+      })
+      expect(filteredReport.competenceSeries[0]!.resultAfterGeneralExpenses).toEqual({
+        status: 'unavailable',
+        value: null,
+        reason: 'narrow_filter_excludes_company_general_expenses',
+      })
+
+      // Obrigação de despesa geral duplicada é rejeitada para garantir que nunca entra duas vezes
+      expect(() =>
+        buildOperationalMonthlyAnalytics(
+          {
+            ...baseDataset,
+            generalExpensesReference: [
+              baseDataset.generalExpensesReference[0]!,
+              baseDataset.generalExpensesReference[0]!,
+            ],
+          },
+          { source: 'operational', startMonth: '2026-03', endMonth: '2026-03' },
+        ),
+      ).toThrow(/Despesa geral duplicada/)
+    })
+
+    it('invalida elegibilidade e resultado após despesas quando o fechamento sofre alteração retroativa sem sobrescrever histórico', () => {
+      const report = buildOperationalMonthlyAnalytics(
+        {
+          companyId: SYNTHETIC_COMPANY_ID,
+          businessDate: '2026-05-15',
+          timezone: 'America/Sao_Paulo',
+          saleUnits: [
+            makeUnit({
+              saleId: 's-ret',
+              saleLineId: 'l-ret',
+              itemId: 'i-ret',
+              deliveryDate: '2026-03-10',
+              competenceYear: 2026,
+              competenceMonth: 3,
+              grossAmountCents: cents(1500_00),
+              allocatedCostCents: cents(1000_00),
+              profitCents: signedCents(500_00),
+            }),
+          ],
+          generalExpensesReference: [
+            {
+              obligationId: 'obl-ret-1',
+              competenceDate: '2026-03-05',
+              competenceYear: 2026,
+              competenceMonth: 3,
+              amountCents: cents(100_00),
+              description: 'Despesa retroativa',
+            },
+          ],
+          periodClosings: [
+            {
+              competenceYear: 2026,
+              competenceMonth: 3,
+              source: 'operational',
+              // Mesmo se algum chamador tentar passar 'closed', validationStatus=invalidated bloqueia defensivamente!
+              closingStatus: 'closed',
+              declaredCoverage: 'complete',
+              closedAt: '2026-04-01T12:00:00Z',
+              lastClosedAt: '2026-04-01T12:00:00Z',
+              zeroActivityVerified: false,
+              generalExpensesCoverageAttested: true,
+              closingId: 'cl-ret-1',
+              closingSequence: 1,
+              closingHistoryCount: 1,
+              validationStatus: 'invalidated_by_retroactive_change',
+              invalidationReasons: ['general_expenses_changed'],
+              evidenceFingerprint: 'a'.repeat(64),
+              currentEvidenceFingerprint: 'b'.repeat(64),
+            },
+          ],
+        },
+        { source: 'operational', startMonth: '2026-03', endMonth: '2026-03' },
+      )
+
+      const mar = report.competenceSeries[0]!
+      expect(mar.closingStatus).toBe('unconfirmed')
+      expect(mar.closedAt).toBeNull()
+      expect(mar.coverageStatus).toBe('unverified_coverage')
+      expect(mar.recordEligibility).toEqual({
+        eligible: false,
+        exclusionReasons: ['not_closed', 'missing_coverage_evidence'],
+      })
+      expect(mar.realizedProfit).toMatchObject({
+        status: 'partial',
+        knownValue: 500_00n,
+        reason: 'missing_period_coverage_evidence',
+      })
+      expect(mar.resultAfterGeneralExpenses).toEqual({
+        status: 'unavailable',
+        value: null,
+        reason: 'closing_invalidated_by_retroactive_change',
+      })
+      expect(mar.closingEvidence).toMatchObject({
+        closingId: 'cl-ret-1',
+        closingSequence: 1,
+        validationStatus: 'invalidated_by_retroactive_change',
+        invalidationReasons: ['general_expenses_changed'],
+        lastClosedAt: '2026-04-01T12:00:00Z',
+        evidenceFingerprint: 'a'.repeat(64),
+        currentEvidenceFingerprint: 'b'.repeat(64),
+      })
+      expect(report.recordSummary.status).toBe('unavailable')
+    })
+
+    it('rejeita atestação de dedução automática de despesas no legado e aplica faixa de fuso na virada do mês', () => {
+      expect(() =>
+        buildLegacyMonthlyAnalytics(
+          {
+            companyId: SYNTHETIC_COMPANY_ID,
+            businessDate: '2026-05-15',
+            timezone: 'America/Sao_Paulo',
+            sales: [],
+            periodClosings: [
+              {
+                competenceYear: 2026,
+                competenceMonth: 3,
+                source: 'legacy',
+                closingStatus: 'closed',
+                declaredCoverage: 'complete',
+                closedAt: '2026-04-01T12:00:00Z',
+                zeroActivityVerified: true,
+                generalExpensesCoverageAttested: true,
+              },
+            ],
+          },
+          { source: 'legacy', startMonth: '2026-03', endMonth: '2026-03' },
+        ),
+      ).toThrow(/Fonte legada não permite atestar dedução automática/)
+
+      // Instante exato de virada de mês UTC: 2026-05-01T01:30:00Z
+      // - Em America/Sao_Paulo (UTC-3): ainda é 2026-04-30 -> 2026-04 é mês em curso (NÃO fechável)
+      // - Em Asia/Tokyo (UTC+9): já é 2026-05-01 -> 2026-04 é mês passado (fechável), 2026-05 é em curso
+      const rolloverInstant = new Date('2026-05-01T01:30:00Z')
+      const spCheck = isCompetencePastInTimezone(2026, 4, 'America/Sao_Paulo', rolloverInstant)
+      expect(spCheck).toEqual({
+        isPast: false,
+        resolvedTimezone: 'America/Sao_Paulo',
+        businessDate: '2026-04-30',
+        currentCompetenceKey: '2026-04',
+      })
+
+      const tokyoCheckApr = isCompetencePastInTimezone(2026, 4, 'Asia/Tokyo', rolloverInstant)
+      expect(tokyoCheckApr).toEqual({
+        isPast: true,
+        resolvedTimezone: 'Asia/Tokyo',
+        businessDate: '2026-05-01',
+        currentCompetenceKey: '2026-05',
+      })
+
+      const tokyoCheckMay = isCompetencePastInTimezone(2026, 5, 'Asia/Tokyo', rolloverInstant)
+      expect(tokyoCheckMay.isPast).toBe(false)
+
+      // Fuso inválido cai para America/Sao_Paulo sem quebrar
+      const fallback = resolveBusinessDateInTimezone('Mars/Olympus_Mons', rolloverInstant)
+      expect(fallback).toEqual({
+        resolvedTimezone: 'America/Sao_Paulo',
+        businessDate: '2026-04-30',
+      })
+      expect(isCompetencePastForBusinessDate(2026, 3, '2026-04-30')).toBe(true)
+      expect(isCompetencePastForBusinessDate(2026, 4, '2026-04-30')).toBe(false)
     })
   })
 })

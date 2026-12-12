@@ -636,13 +636,13 @@ describe('BI-01 · Leitores somente leitura no Supabase real (Auth, PostgREST, R
     expect(opFullRes.data.recordSummary.status).toBe('unavailable')
     expect(opFullRes.data.recordSummary.unavailableReason).toBe('no_comparable_closed_months')
 
-    // Despesa geral separada em mMinus1 (nunca deduzida de realizedProfit)
+    // Despesa geral separada em mMinus1 (sem fechamento -> resultado após despesas indisponível)
     const opM1 = opFullRes.data.competenceSeries.find((p) => p.competenceKey === mMinus1.key)!
     expect(opM1.recordedGeneralExpensesReferenceCents).toBe(220_00n)
     expect(opM1.resultAfterGeneralExpenses).toEqual({
       status: 'unavailable',
       value: null,
-      reason: 'pending_d19_policy',
+      reason: 'month_not_closed',
     })
 
     // --- 4. CA-50 via filtro de aquisição no PC (R$ 500 em mMinus2, R$ 1.000 em mMinus1, R$ 1.500 acumulados; caixa em mCurrent) ---
