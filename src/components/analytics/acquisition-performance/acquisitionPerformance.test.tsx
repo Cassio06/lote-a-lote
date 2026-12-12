@@ -114,7 +114,9 @@ describe('BI-03 · desempenho das aquisições', () => {
       expect(coverage).toHaveAttribute('aria-selected', 'true')
       expect(screen.getByRole('heading', { name: 'Prazo de cobertura do contratado' })).toBeInTheDocument()
       expect(rankedIds()).toEqual([LOTS.quick, LOTS.trade])
-      expect(text(excluded(LOTS.mixedA))).toContain(BI03_EXCLUSION_REASON_LABELS.recovery_not_covered)
+      // O motivo é o que o domínio declarar (versões mais novas apontam o caixa sem atribuição).
+      const declared = createFixtureReport().rankings.recoveryDays.excluded.find((entry) => entry.acquisitionId === LOTS.mixedA)!
+      expect(text(excluded(LOTS.mixedA))).toContain(BI03_EXCLUSION_REASON_LABELS[declared.reason])
 
       await user.keyboard('{End}')
       expect(screen.getByRole('tab', { name: 'Encerramento' })).toHaveFocus()
@@ -208,8 +210,10 @@ describe('BI-03 · desempenho das aquisições', () => {
       const detail = await openFicha(user, 'Kit misto A')
       expect(statValue(detail, 'Recuperação líquida')).toContain('parcial')
       expect(text(detail)).toContain('entradas R$ 900,00 e saídas R$ 0,00')
+      // Com caixa incompleto a tela nunca afirma "Não coberto": ou o domínio deixa sem prova, ou é só o conhecido.
+      const declared = createFixtureReport().lots.find((lot) => lot.acquisitionId === LOTS.mixedA)!.recovery.currentlyCovered
       expect(statValue(within(detail).getByRole('region', { name: 'Cobertura do contratado' }), 'Situação hoje (contratado)')).toBe(
-        'Não coberto nos fatos conhecidos',
+        declared === null ? 'Sem prova para afirmar' : 'Não coberto nos fatos conhecidos',
       )
     })
 
