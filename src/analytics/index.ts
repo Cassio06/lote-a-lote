@@ -29,6 +29,7 @@ export {
 } from './supabaseBi03AnalyticsService'
 export * from './bi04Types'
 export * from './bi04OpeningCashProof'
+export * from './bi04MonthlyHistoryEvidence'
 export * from './bi04Domain'
 export {
   createSupabaseBi04DashboardService,

@@ -11,6 +11,7 @@ import { monthLabel } from '../analytics/analyticsModel'
 import { Card, EmptyNote, Notice } from '../analytics/analyticsUi'
 import { formatDay, metricFigure, optionalMoneyFigure, plural, positionFigure } from './dashboardModel'
 import { BADGE, DrillLink, Fact, FigureValue, MUTED, TILE, type Navigate } from './dashboardUi'
+import { MonthlyHistoryIntegrityPanel } from './MonthlyHistoryIntegrityPanel'
 
 const SUMMARY = 'flex min-h-11 cursor-pointer items-center text-sm font-semibold text-[var(--hm-text)]'
 
@@ -169,6 +170,7 @@ export function ReconciledPanel({
           ))}
         </ul>
       ) : null}
+      {reconciled.monthlyHistoryIntegrity ? <MonthlyHistoryIntegrityPanel integrity={reconciled.monthlyHistoryIntegrity} /> : null}
       {reconciled.blockingGaps.length > 0 ? (
         <details>
           <summary className={SUMMARY}>Lacunas do consolidado ({reconciled.blockingGaps.length})</summary>

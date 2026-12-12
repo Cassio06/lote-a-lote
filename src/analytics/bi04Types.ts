@@ -23,6 +23,7 @@ import type {
 } from '../migration/openingTypes'
 import type { ReservationTotalsSummary } from '../reservations/types'
 import type { SaleTotalsSummary } from '../sales/types'
+import type { Bi04MonthlyHistoryEvidenceRead, Bi04MonthlyHistoryIntegrity } from './bi04MonthlyHistoryEvidence'
 import type { OpeningCashSingleSnapshotRead } from './bi04OpeningCashProof'
 import type {
   Bi02CoverageSummary,
@@ -362,6 +363,12 @@ export interface Bi04DashboardInputs {
    */
   readonly openingCashPositionProof?: Bi04SourceInput<OpeningCashSingleSnapshotRead>
   readonly reconciledEvidence?: Bi04ReconciledEvidenceInput
+  /**
+   * Leitura em snapshot único da prova mensal gravada na abertura
+   * (`public.query_opening_monthly_history_evidence`). Só alimenta o diagnóstico de integridade do
+   * cartão conciliado: não libera mês, não promove `snapshotFreshness` e não entra em `byMonth`.
+   */
+  readonly monthlyHistoryEvidence?: Bi04SourceInput<Bi04MonthlyHistoryEvidenceRead>
   readonly historicalEquitySnapshots?: Bi04SourceInput<readonly Bi04HistoricalEquitySnapshot[]>
 }
 
@@ -775,6 +782,11 @@ export interface Bi04ReconciledSection {
     readonly resultAfterGeneralExpenses: 'unavailable_pending_d11_d18_d19'
   }
   readonly blockingGaps: readonly Bi04ConsolidationGap[]
+  /**
+   * Integridade da base mensal gravada na abertura. Ausente quando a leitura não foi pedida (fontes
+   * operacional e legada, ou filtros que a visão conciliada não suporta). Só diagnóstico.
+   */
+  readonly monthlyHistoryIntegrity?: Bi04MonthlyHistoryIntegrity
   readonly drillDown: Bi04DrillDownLink
 }
 

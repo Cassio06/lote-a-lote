@@ -250,3 +250,16 @@ Limites:
   Actions (`GITHUB_ACTIONS=true`) reutiliza a stack do job, só se `DATABASE_URL` for loopback e o contêiner
   `supabase_db_<project_id de supabase/config.jsonc>` estiver em execução, com o rótulo do projeto e publicando essa
   porta; falhando qualquer checagem, o teste aborta. Nenhum workflow foi alterado.
+
+## 8. Diagnóstico no Painel (leitor TypeScript)
+
+`src/analytics/bi04MonthlyHistoryEvidence.ts` adapta `query_opening_monthly_history_evidence(p_company_id)` com leitura
+estrita (formas, digests hex, janela contínua de 1 a 120 meses, vetores de vínculo alinhados mês a mês e contagens que
+fecham com `legacyRecordCount`). O leitor do Painel só a chama na visão `reconciled`, sem filtros de registro e com
+abertura confirmada; as visões operacional e legada não ganham consulta nova. O cartão "Consolidado conciliado" mostra
+"Base mensal da abertura" com cinco situações: confere, mudou (com o mês e a razão derivável das impressões digitais e
+dos vínculos), sem prova, resumo divergente e não verificável (erro, resposta malformada, resposta de outra
+empresa/abertura/corte/revisão ou incoerente com o status afirmado).
+
+O diagnóstico é só informação: não promove `snapshotFreshness`, não alimenta `byMonth`, não muda totais, meses nem
+lacunas, e nunca diz que um mês está conciliado. Mês com vínculo pendente continua fora do consolidado.

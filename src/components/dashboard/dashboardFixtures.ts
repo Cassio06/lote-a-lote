@@ -8,11 +8,13 @@ import {
   buildLegacyMonthlyAnalytics,
   buildOperationalMonthlyAnalytics,
   buildReconciledAnalyticsUnavailable,
+  parseOpeningMonthlyHistoryEvidence,
   type AnalyticsResult,
   type Bi04DashboardInputs,
   type Bi04DashboardQuery,
   type Bi04DashboardReport,
   type Bi04DashboardService,
+  type Bi04MonthlyHistoryEvidenceRead,
   type Bi04SourceInput,
   type MonthlyAnalyticsQuery,
   type MonthlyAnalyticsResponse,
@@ -23,6 +25,7 @@ import type { FinancialOverview } from '../../finance/types'
 import type { OpeningStateSnapshot, PersistedOpeningState } from '../../migration/openingTypes'
 import type { ReservationTotalsSummary } from '../../reservations/types'
 import type { SaleTotalsSummary } from '../../sales/types'
+import type { RawEvidenceScope } from '../../analytics/bi04MonthlyHistoryTestFixtures'
 import { createFixtureReport } from '../analytics/acquisition-performance/performanceFixtures'
 import { LEGACY_DATASET, OPERATIONAL_DATASET } from '../analytics/analyticsFixtures'
 import { LEGACY_BI02_DATASET, OPERATIONAL_BI02_DATASET } from '../analytics/rankings/rankingsFixtures'
@@ -412,4 +415,19 @@ export function createFixtureDashboardService(
       return Promise.resolve({ ok: true, data: createFixtureDashboardReport(query, over) })
     },
   }
+}
+
+/** Escopo da abertura sintética de `openingState()`, para as respostas da prova mensal. */
+export const MONTHLY_HISTORY_SCOPE: RawEvidenceScope = {
+  companyId: FIXTURE_COMPANY_ID,
+  openingId: 'abertura-1',
+  referenceDate: '2026-04-15',
+  boundReviewVersion: `${'a'.repeat(64)}.${'b'.repeat(64)}`,
+}
+
+/** Passa a resposta crua pelo mesmo leitor estrito do serviço; resposta inválida falha o teste. */
+export function monthlyHistoryEvidence(raw: unknown): Bi04SourceInput<Bi04MonthlyHistoryEvidenceRead> {
+  const parsed = parseOpeningMonthlyHistoryEvidence(raw)
+  if (!parsed) throw new Error('Resposta sintética da prova mensal inválida.')
+  return loaded(parsed)
 }
