@@ -167,8 +167,9 @@ async function waitForText(cdp, text, timeoutMs = 15000) {
 }
 
 async function clickButtonByText(cdp, exactOrRegexText, scopeSelector = 'body', exact = false) {
-  const clicked = await cdp.eval(`(() => {
+  const clickWhenReady = `(() => {
     const scope = document.querySelector(${JSON.stringify(scopeSelector)}) ?? document.body;
+    if (!scope) return false;
     const target = ${JSON.stringify(exactOrRegexText)};
     const exactMode = ${JSON.stringify(exact)};
     const buttons = Array.from(scope.querySelectorAll('button')).filter((b) => {
@@ -186,13 +187,17 @@ async function clickButtonByText(cdp, exactOrRegexText, scopeSelector = 'body', 
     match.scrollIntoView({ block: 'center', inline: 'center' });
     match.click();
     return true;
-  })()`)
-  if (!clicked) {
-    const available = await cdp.eval(`Array.from((document.querySelector(${JSON.stringify(scopeSelector)}) ?? document.body).querySelectorAll('button')).map(b => ({ text: (b.innerText || '').trim(), aria: b.getAttribute('aria-label'), disabled: b.disabled }))`)
-    throw new Error(
-      `Botão não encontrado ou desabilitado em "${scopeSelector}": "${exactOrRegexText}". Disponíveis: ${JSON.stringify(available).slice(0, 1200)}`,
-    )
+  })()`
+  const timeoutMs = 10_000
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await cdp.eval(clickWhenReady)) return
+    await new Promise((resolve) => setTimeout(resolve, 120))
   }
+  const available = await cdp.eval(`Array.from((document.querySelector(${JSON.stringify(scopeSelector)}) ?? document.body)?.querySelectorAll('button') ?? []).map(b => ({ text: (b.innerText || '').trim(), aria: b.getAttribute('aria-label'), disabled: b.disabled }))`)
+  throw new Error(
+    `Botão não encontrado ou desabilitado em "${scopeSelector}" dentro de ${timeoutMs}ms: "${exactOrRegexText}". Disponíveis: ${JSON.stringify(available).slice(0, 1200)}`,
+  )
 }
 
 async function setInputByLabel(cdp, labelText, value) {
