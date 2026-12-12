@@ -32,16 +32,19 @@ import {
   type PendingMigrationController,
   type PendingMigrationSnapshot,
 } from './pendingMigrationController'
+import { OpeningStep } from './OpeningStep'
 import { PendingMigrationPanel } from './PendingMigrationPanel'
 import { PreviewStep, type PreviewResult } from './PreviewStep'
 import { countExcludedStockSheets, listReviewSources } from './reviewModel'
 import { ReviewStep } from './ReviewStep'
+import { listOpeningStockSources } from './openingModel'
 import type { SelectionSetter } from './SheetPreviewPanel'
+import { useOpeningSession } from './useOpeningSession'
 import { useReviewSession } from './useReviewSession'
 
 export type { MigrationSectionProps, ParseBrowserMigrationBatch } from './migrationModel'
 
-type Step = 'files' | 'mapping' | 'preview' | 'review'
+type Step = 'files' | 'mapping' | 'preview' | 'review' | 'opening'
 type View = 'prepare' | 'history'
 
 const VIEWS: readonly { readonly id: View; readonly label: string }[] = [
@@ -54,6 +57,7 @@ const STEPS: readonly { readonly id: Step; readonly label: string }[] = [
   { id: 'mapping', label: '2. Mapeamento' },
   { id: 'preview', label: '3. Prévia em memória' },
   { id: 'review', label: '4. Revisão e confirmação' },
+  { id: 'opening', label: '5. Abertura (prévia)' },
 ]
 
 const STEP_TITLES: Readonly<Record<Step, string>> = {
@@ -61,6 +65,7 @@ const STEP_TITLES: Readonly<Record<Step, string>> = {
   mapping: 'Conferir o mapeamento e a competência',
   preview: 'Revisar a prévia em memória',
   review: 'Revisar, corrigir e confirmar o histórico',
+  opening: 'Preparar a abertura (estoque e saldos)',
 }
 
 const IDLE_SNAPSHOT: PendingMigrationSnapshot = {
@@ -105,6 +110,7 @@ export function MigrationSection({ parseBrowserMigrationBatch, ...props }: Migra
       companyId={props.companyId}
       parseBrowserMigrationBatch={parseBrowserMigrationBatch}
       confirmationService={props.confirmationService}
+      openingService={props.openingService}
       onSessionExpired={props.onSessionExpired}
       onPendingMarkerChanged={props.onPendingMarkerChanged}
     />
@@ -116,6 +122,7 @@ function MigrationWorkspace({
   companyId,
   parseBrowserMigrationBatch,
   confirmationService,
+  openingService,
   onSessionExpired,
   onPendingMarkerChanged,
 }: {
@@ -123,6 +130,7 @@ function MigrationWorkspace({
   readonly companyId: string
   readonly parseBrowserMigrationBatch: NonNullable<MigrationSectionProps['parseBrowserMigrationBatch']>
   readonly confirmationService?: MigrationConfirmationService
+  readonly openingService?: NonNullable<MigrationSectionProps['openingService']>
   readonly onSessionExpired?: () => void
   readonly onPendingMarkerChanged?: () => void
 }) {
@@ -183,7 +191,7 @@ function MigrationWorkspace({
   }, [controller, onPendingMarkerChanged, onSessionExpired])
 
   // A prévia é calculada só quando a pessoa chega a ela e fica toda em memória.
-  const previewsNeeded = step === 'preview' || step === 'review'
+  const previewsNeeded = step === 'preview' || step === 'review' || step === 'opening'
   const previewResults = useMemo<readonly PreviewResult[] | null>(
     () => (previewsNeeded ? includedRefs.map((ref) => ({ ref, outcome: buildPreviewForSheet(ref) })) : null),
     [includedRefs, previewsNeeded],
@@ -216,6 +224,27 @@ function MigrationWorkspace({
     onSessionExpired,
   })
   const resetReviewSession = session.reset
+  const openingSources = useMemo(
+    () =>
+      step === 'opening' && previewResults
+        ? listOpeningStockSources(
+            previewResults.map(({ ref, outcome }) => ({
+              sheetKey: ref.sheetKey,
+              preview: outcome.ok ? outcome.preview : null,
+              selection:
+                selections[ref.sheetKey] ?? (outcome.ok ? createSafeInitialSelection(outcome.preview) : emptySelection(ref.sheetKey)),
+            })),
+          )
+        : EMPTY_OPENING_SOURCES,
+    [previewResults, selections, step],
+  )
+  const openingSession = useOpeningSession({
+    service: openingService ?? null,
+    companyId,
+    sources: openingSources,
+    onSessionExpired,
+  })
+  const resetOpeningSession = openingSession.reset
 
   const handleSelectFiles = useCallback(
     async (files: readonly File[]) => {
@@ -370,10 +399,11 @@ function MigrationWorkspace({
     setSelections({})
     occurrencesRef.current = {}
     resetReviewSession()
+    resetOpeningSession()
     controller?.dismissResolution()
     setAnnouncement('Preparação limpa. Nenhum arquivo ou dado foi alterado.')
     goToStep('files')
-  }, [controller, goToStep, resetReviewSession])
+  }, [controller, goToStep, resetOpeningSession, resetReviewSession])
 
   const handleToggleSheet = useCallback((sheetKey: string, included: boolean) => {
     setConfigs((current) => {
@@ -406,7 +436,7 @@ function MigrationWorkspace({
 
   const hasContent = accepted.length > 0 || rejected.length > 0
   const mappingBlocked = includedRefs.some((ref) => listBlockingProblems(ref.profile, ref.config).length > 0)
-  const steps = confirmationService ? STEPS : STEPS.filter((item) => item.id !== 'review')
+  const steps = STEPS.filter((item) => (item.id === 'review' ? confirmationService : item.id === 'opening' ? openingService : true))
   const resolution = pendingSnapshot.resolution
 
   return (
@@ -475,7 +505,7 @@ function MigrationWorkspace({
                 const current = id === step
                 const disabled =
                   (id !== 'files' && includedRefs.length === 0) ||
-                  ((id === 'preview' || id === 'review') && mappingBlocked)
+                  ((id === 'preview' || id === 'review' || id === 'opening') && mappingBlocked)
                 return (
                   <li key={id}>
                     <button
@@ -582,6 +612,10 @@ function MigrationWorkspace({
             />
           ) : null}
 
+          {step === 'opening' && openingService ? (
+            <OpeningStep session={openingSession} sources={openingSources} onBackToPreview={() => goToStep('preview')} />
+          ) : null}
+
           {step === 'review' && confirmationService && reviewSources ? (
             <ReviewStep
               session={session}
@@ -608,6 +642,8 @@ function MigrationWorkspace({
     </div>
   )
 }
+
+const EMPTY_OPENING_SOURCES: ReturnType<typeof listOpeningStockSources> = []
 
 function emptySelection(sheetKey: string): SheetLocalSelectionState {
   return { sheetKey, selectedRowIds: [], confirmedPendingRowIds: [] }
