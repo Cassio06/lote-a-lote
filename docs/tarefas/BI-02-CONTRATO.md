@@ -161,7 +161,7 @@ const report = await service.queryRankings(companyId, query) // Bi02RankingsQuer
 - Janela máxima: 1.830 dias. A base `reconciled` não é lida pelo adaptador (devolve indisponível sem consulta).
 - Erros mapeados por `mapSupabaseAnalyticsError` (validação, `unsupported_filter_for_source`, permissão, empresa).
 
-### 8.2 Leitores (migration `20261212040000_bi02_rankings_readers.sql`)
+### 8.2 Leitores (migration `20261212050000_bi02_rankings_readers.sql`)
 
 | RPC | Segurança | Conteúdo |
 | --- | --- | --- |
@@ -173,17 +173,18 @@ Só índices e funções novos; nenhuma tabela ou coluna alterada. Grants soment
 ### 8.3 Regras
 
 - **Vendas e ajustes**: linhas com `delivery_date` no recorte mais as linhas de vendas originais anteriores cujo ajuste é efetivo no recorte (indispensável para `priorSaleAdjustments`). Ajuste sem linha ou com linha desconhecida permanece em `unattributedAdjustments`.
-- **Cobertura por fonte e intervalo**: `complete` só com fechamento válido em todos os meses tocados. Fechamento invalidado retroativamente → `missing` (`closing_invalidated_by_retroactive_change`); sem fechamento → `no_closing`; legado `month_only` com mês cortado pela janela → `partial` (`legacy_month_only_without_daily_granularity`) e exclusão `legacy_month_not_fully_inside_window`; leitura truncada ou alterada durante a leitura (assinatura de cobertura lida antes e depois) → `partial`. Cobertura de fechamento não é prova de aptidão para o denominador da coorte.
+- **Cobertura por fonte e intervalo**: `complete` só com fechamento válido em todos os meses tocados. Fechamento invalidado retroativamente → `missing` (`closing_invalidated_by_retroactive_change`); sem fechamento → `no_closing`; legado `month_only` com mês cortado pela janela → `partial` (`legacy_month_only_without_daily_granularity`) e exclusão `legacy_month_not_fully_inside_window`; leitura truncada ou alterada durante a leitura (assinatura de cobertura lida antes e depois) → `partial`. **Ordem da coleta**: a cobertura inicial termina antes da primeira requisição de fatos (operacional e legado); depois as coleções operacionais correm em paralelo e a cobertura final é lida após todas as páginas. Assim o par de assinaturas iguais só vale se a primeira leitura precedeu todos os fatos. Cobertura de fechamento não é prova de aptidão para o denominador da coorte.
 - **Coorte (CA-44)**: derivada de `inventory_item_events` por unidade/ciclo. Apto = `available` ou `reserved`. `apt_at_start` = último estado antes do início; `entries` = primeira transição para apto dentro do recorte vindo de não apto. Início só é `proven` quando há evento da empresa anterior ao início e nenhuma `opening_recorded` na janela; estado inicial nunca é imputado. Unidade sem evento, cadeia quebrada ou estado final divergente do cadastro → ciclo `unresolved` (`unresolved_cohort_cycle_state`).
 - **Caixa**: líquido (recebimentos − estornos) com data efetiva no recorte, atribuído somente quando a venda tem uma única linha; caso contrário, nulo.
 - **Dimensões**: disponíveis categoria, marca, modelo, condição e título. `capacity`, `vram` e `revision` ficam nulos; sem tabela de alias, `alias` é nulo e o modelo agrupa pela descrição original; legado fica em `pending_classification`.
 
-### 8.4 Escolhas de produto para Cássio decidir
-1. Caixa líquido por janela de caixa, só para venda de linha única (venda multilinha não rateia caixa).
-2. Coorte falha fechada: sem prova de evento, o ciclo fica não resolvido em vez de assumir estado.
-3. Teto de 1.830 dias e de 40 páginas por seção como padrão; acima disso a resposta é marcada truncada.
-4. Consistência não é de snapshot único; a dupla leitura de cobertura mitiga e sinaliza `changed_during_read`.
+### 8.4 Escolhas operacionais da versão
+1. Caixa líquido por janela de caixa, atribuído somente a venda de linha única (venda multilinha não rateia caixa).
+2. A coorte depende de evento comprovado e falha fechada: sem prova, o ciclo fica não resolvido em vez de assumir estado.
+3. Limites de 1.830 dias de janela e 40 páginas por seção (padrão); acima disso a resposta é marcada truncada.
+4. Limitação de consistência: as requisições não compartilham um snapshot único. A dupla leitura de cobertura (inicial antes de qualquer fato, final depois de todas as páginas) sinaliza `changed_during_read`, mas não elimina a janela entre requisições. O App deve destacar recorte incompleto (`retrieval.truncated`, cobertura `partial`/`missing` e `intervals`).
 
 ### 8.5 Verificações
 - Unitários do adaptador (cliente `rpc` simulado) e integração real em Supabase efêmero: mesma venda e ajuste em meses diferentes, acumulado combinado igual à competência da BI-01, coorte 9/15 (60%) e 9/16 com devolução (56,25%), fechamento retroativamente invalidado, ausência de cobertura, legado mensal, paginação e truncamento, validações PostgREST, reserva apta, ciclo órfão e isolamento entre duas empresas; teste de upgrade/grants (`supabase-bi02-upgrade.test.ts`).
+- Corretivo: migration renomeada para `20261212050000` (posterior à `20261212040000` da ALT-01, sem incorporá-la); prova unitária determinística com a cobertura inicial bloqueada (nenhuma página começa, operacional e legado) e prova de fuso distinto da empresa B (`Pacific/Kiritimati` contra `America/Sao_Paulo`).
 - Mutações manuais (reserva fora do estado apto; remoção do ramo de ajustes anteriores) derrubaram 1 e 2 testes de integração; código restaurado.

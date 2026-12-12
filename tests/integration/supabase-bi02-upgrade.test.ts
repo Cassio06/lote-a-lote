@@ -17,7 +17,7 @@ function replaceDatabaseName(connectionString: string, dbName: string): string {
   return url.toString()
 }
 
-const BI02_MIGRATION = '20261212040000_bi02_rankings_readers.sql'
+const BI02_MIGRATION = '20261212050000_bi02_rankings_readers.sql'
 
 async function withTempUpgradeDb(
   databaseUrl: string,
