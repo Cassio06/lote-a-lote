@@ -5,10 +5,12 @@ import mig03SchemaMigration from '../../supabase/migrations/20261211002400_mig03
 import neg02Migration from '../../supabase/migrations/20261211001400_neg02_sales_conversions_and_receivables.sql?raw'
 import neg04AdjustmentsMigration from '../../supabase/migrations/20261211002000_neg04_sale_adjustments_and_refunds.sql?raw'
 import neg04DisposalsMigration from '../../supabase/migrations/20261211001900_neg04_inventory_cycles_and_disposals.sql?raw'
+import mig03ReviewMigration from '../../supabase/migrations/20261211002200_mig03_opening_review.sql?raw'
 import moduleSource from './bi04MonthlyReconciliationProof.ts?raw'
 import {
   BI04_MONTHLY_RECONCILIATION_PROOF_CONTRACT_VERSION,
   evaluateMonthlyReconciliationProof,
+  verifyMonthlyReviewToConfirmBinding,
   type MonthlyReconciliationAttestedEvidence,
   type MonthlyReconciliationLinkCounts,
   type MonthlyReconciliationLiveMonth,
@@ -30,6 +32,8 @@ const REVIEW_VERSION = `${'a'.repeat(64)}.${'b'.repeat(64)}`
 interface LegacyRow {
   readonly id: string
   readonly month: CompetenceMonthKey
+  /** Entrada do pareamento: fora do payload da BI-01. */
+  readonly normalizedProductName: string
   readonly revenueCents: number
   readonly costCents: number
   readonly importedAt: string
@@ -41,6 +45,10 @@ interface SaleLine {
   readonly netRevenueCents: number
   readonly totalCostCents: number
   readonly recordedAt: string
+  /** Entradas do pareamento: `sale_lines.title` e valores de `sales` lidos pela MIG-03. */
+  readonly title: string
+  readonly saleChargedCents: number
+  readonly saleVersion: number
 }
 interface Pair {
   readonly legacyId: string
@@ -60,6 +68,20 @@ async function sha256Hex(text: string): Promise<string> {
 
 const byId = <T extends { readonly id: string }>(rows: readonly T[]): T[] =>
   [...rows].sort((a, b) => a.id.localeCompare(b.id))
+
+/** Espelha a BI-01: o payload de atividade NÃO traz nome normalizado nem título; o pareamento sim. */
+async function sourceEvidence(
+  activityPayload: unknown,
+  pairingPayload: unknown,
+  activityFactCount: number,
+): Promise<MonthlyReconciliationLiveMonth['operational']> {
+  const activityFingerprint = await sha256Hex(JSON.stringify(activityPayload))
+  const pairingInputsFingerprint = await sha256Hex(JSON.stringify(pairingPayload))
+  const combinedFingerprint = await sha256Hex(
+    JSON.stringify({ activityFingerprint, pairingInputsFingerprint }),
+  )
+  return { activityFingerprint, pairingInputsFingerprint, combinedFingerprint, activityFactCount }
+}
 
 async function monthEvidence(
   db: Db,
@@ -84,14 +106,16 @@ async function monthEvidence(
   const undecided = legacy.filter((l) => !decided.has(l.id)).length
   return {
     competenceKey: month,
-    operational: {
-      activityFingerprint: await sha256Hex(JSON.stringify({ sale_lines: lines })),
-      activityFactCount: lines.length,
-    },
-    legacy: {
-      activityFingerprint: await sha256Hex(JSON.stringify({ legacy_sales: legacy })),
-      activityFactCount: legacy.length,
-    },
+    operational: await sourceEvidence(
+      { sale_lines: lines.map((l) => ({ id: l.id, net: l.netRevenueCents, cost: l.totalCostCents })) },
+      { lines: lines.map((l) => [l.id, l.title, l.saleChargedCents, l.saleVersion]) },
+      lines.length,
+    ),
+    legacy: await sourceEvidence(
+      { legacy_sales: legacy.map((l) => ({ id: l.id, rev: l.revenueCents, cost: l.costCents })) },
+      { legacy: legacy.map((l) => [l.id, l.normalizedProductName]) },
+      legacy.length,
+    ),
     linkDigest: await sha256Hex(JSON.stringify(pairs)),
     linkCounts: {
       linked,
@@ -114,16 +138,25 @@ const MONTHS: readonly CompetenceMonthKey[] = ['2026-01', '2026-02', '2026-03', 
 
 const BASE_DB: Db = {
   legacy: [
-    { id: 'leg-1', month: '2026-01', revenueCents: 100_00, costCents: 60_00, importedAt: '2026-04-01T00:00:00Z' },
-    { id: 'leg-2', month: '2026-02', revenueCents: 200_00, costCents: 120_00, importedAt: '2026-04-01T00:00:00Z' },
-    { id: 'leg-4', month: '2026-02', revenueCents: 50_00, costCents: 30_00, importedAt: '2026-04-01T00:00:00Z' },
-    { id: 'leg-3', month: '2026-03', revenueCents: 50_00, costCents: 30_00, importedAt: '2026-04-01T00:00:00Z' },
+    { id: 'leg-1', month: '2026-01', normalizedProductName: 'ryzen 5 5600', revenueCents: 100_00, costCents: 60_00, importedAt: '2026-04-01T00:00:00Z' },
+    { id: 'leg-2', month: '2026-02', normalizedProductName: 'rtx 4070', revenueCents: 200_00, costCents: 120_00, importedAt: '2026-04-01T00:00:00Z' },
+    { id: 'leg-4', month: '2026-02', normalizedProductName: 'ssd 1tb', revenueCents: 50_00, costCents: 30_00, importedAt: '2026-04-01T00:00:00Z' },
+    { id: 'leg-3', month: '2026-03', normalizedProductName: 'ram 16gb', revenueCents: 50_00, costCents: 30_00, importedAt: '2026-04-01T00:00:00Z' },
   ],
   lines: [
-    { id: 'ln-1', saleId: 'sale-1', month: '2026-03', netRevenueCents: 50_00, totalCostCents: 30_00, recordedAt: '2026-03-20T00:00:00Z' },
-    { id: 'ln-2', saleId: 'sale-2', month: '2026-04', netRevenueCents: 80_00, totalCostCents: 50_00, recordedAt: '2026-04-18T00:00:00Z' },
+    { id: 'ln-1', saleId: 'sale-1', month: '2026-03', netRevenueCents: 50_00, totalCostCents: 30_00, recordedAt: '2026-03-20T00:00:00Z', title: 'Memória 16GB', saleChargedCents: 50_00, saleVersion: 2 },
+    { id: 'ln-2', saleId: 'sale-2', month: '2026-04', netRevenueCents: 80_00, totalCostCents: 50_00, recordedAt: '2026-04-18T00:00:00Z', title: 'Placa RTX', saleChargedCents: 80_00, saleVersion: 2 },
   ],
   pairs: [{ legacyId: 'leg-3', saleId: 'sale-1', state: 'linked' }],
+}
+
+/** Digest dos meses atestados (a SQL usará o mesmo papel no `reviewContextHash`). */
+async function digestOf(months: readonly MonthlyReconciliationLiveMonth[]): Promise<string> {
+  return sha256Hex(
+    JSON.stringify(
+      months.map((m) => [m.competenceKey, m.operational, m.legacy, m.linkDigest, m.linkCounts]),
+    ),
+  )
 }
 
 async function attest(db: Db, referenceDate: string): Promise<MonthlyReconciliationAttestedEvidence> {
@@ -135,6 +168,8 @@ async function attest(db: Db, referenceDate: string): Promise<MonthlyReconciliat
     referenceDate,
     cutoffSemantics: 'end_of_day_inclusive',
     boundReviewVersion: REVIEW_VERSION,
+    monthsDigest: await digestOf(months),
+    reviewContextBinding: 'monthly_digest_in_review_context_hash',
     windowFromMonth: '2026-01',
     rowsBeforeWindow: { operational: 0, legacy: 0 },
     months: months.map((m) => ({
@@ -171,6 +206,9 @@ async function buildRead(
     singleSnapshotGuaranteed: true,
     opening: header({ referenceDate }),
     attested: await attest(attestedDb, referenceDate),
+    recomputedAttestedMonthsDigest: await digestOf(
+      await Promise.all(MONTHS.map((m) => monthEvidence(attestedDb, m, CONFIRMED_AT))),
+    ),
     liveRowsBeforeWindow: { operational: 0, legacy: 0 },
     liveMonths: await Promise.all(MONTHS.map((m) => monthEvidence(liveDb, m, CONFIRMED_AT))),
     ...rest,
@@ -207,7 +245,7 @@ describe('bi04MonthlyReconciliationProof', () => {
         ...BASE_DB,
         legacy: [
           ...BASE_DB.legacy,
-          { id: 'leg-9', month: '2026-02', revenueCents: 10_00, costCents: 5_00, importedAt: '2026-06-01T00:00:00Z' },
+          { id: 'leg-9', month: '2026-02', normalizedProductName: 'cabo hdmi', revenueCents: 10_00, costCents: 5_00, importedAt: '2026-06-01T00:00:00Z' },
         ],
       }
       const e = statusOf(await buildRead(BASE_DB, live))
@@ -224,7 +262,7 @@ describe('bi04MonthlyReconciliationProof', () => {
         ...BASE_DB,
         lines: [
           ...BASE_DB.lines,
-          { id: 'ln-9', saleId: 'sale-9', month: '2026-02', netRevenueCents: 70_00, totalCostCents: 40_00, recordedAt: '2026-07-01T00:00:00Z' },
+          { id: 'ln-9', saleId: 'sale-9', month: '2026-02', netRevenueCents: 70_00, totalCostCents: 40_00, recordedAt: '2026-07-01T00:00:00Z', title: 'Cabo', saleChargedCents: 70_00, saleVersion: 2 },
         ],
       }
       const feb = month(statusOf(await buildRead(BASE_DB, live)), '2026-02')
@@ -499,7 +537,7 @@ describe('bi04MonthlyReconciliationProof', () => {
         ...BASE_DB,
         legacy: [
           ...BASE_DB.legacy,
-          { id: 'leg-8', month: '2026-03', revenueCents: 1_00, costCents: 1_00, importedAt: '2026-06-01T00:00:00Z' },
+          { id: 'leg-8', month: '2026-03', normalizedProductName: 'fonte 500w', revenueCents: 1_00, costCents: 1_00, importedAt: '2026-06-01T00:00:00Z' },
         ],
       }
       const e = statusOf(await buildRead(BASE_DB, live, { referenceDate: '2026-03-15' }))
@@ -518,15 +556,130 @@ describe('bi04MonthlyReconciliationProof', () => {
     })
   })
 
+  describe('entradas do pareamento fora do payload da BI-01', () => {
+    it('mudança no nome normalizado legado mantém o fingerprint de atividade e ainda assim bloqueia', async () => {
+      const live: Db = {
+        ...BASE_DB,
+        legacy: BASE_DB.legacy.map((l) => (l.id === 'leg-1' ? { ...l, normalizedProductName: 'ryzen 7 5700' } : l)),
+      }
+      const read = await buildRead(BASE_DB, live)
+      const attestedJan = read.attested!.months.find((m) => m.competenceKey === '2026-01')!
+      const liveJan = read.liveMonths.find((m) => m.competenceKey === '2026-01')!
+      expect(liveJan.legacy.activityFingerprint).toBe(attestedJan.legacy.activityFingerprint)
+      const jan = month(statusOf(read), '2026-01')
+      expect(jan.status).toBe('blocked')
+      expect(jan.blockingReasons).toEqual(['legacy_pairing_inputs_changed'])
+      expect(jan.drift.legacy).toBe('pairing_inputs_changed_only')
+    })
+
+    it.each([
+      ['título da linha de venda', { title: 'Outra placa' }],
+      ['valor cobrado em sales', { saleChargedCents: 81_00 }],
+      ['versão de sales', { saleVersion: 3 }],
+    ] as const)('mudança em %s bloqueia o mês operacional', async (_label, patch) => {
+      const live: Db = {
+        ...BASE_DB,
+        lines: BASE_DB.lines.map((l) => (l.id === 'ln-1' ? { ...l, ...patch } : l)),
+      }
+      const mar = month(statusOf(await buildRead(BASE_DB, live)), '2026-03')
+      expect(mar.blockingReasons).toEqual(['operational_pairing_inputs_changed'])
+      expect(mar.drift.operational).toBe('pairing_inputs_changed_only')
+    })
+
+    it('combinado que discorda das partes é inconsistência, nunca prova', async () => {
+      const base = await buildRead(BASE_DB, BASE_DB)
+      const tampered = {
+        ...base,
+        liveMonths: base.liveMonths.map((m) =>
+          m.competenceKey === '2026-02'
+            ? { ...m, legacy: { ...m.legacy, combinedFingerprint: 'f'.repeat(64) } }
+            : m,
+        ),
+      }
+      expect(month(statusOf(tampered), '2026-02').blockingReasons).toEqual(['fingerprint_inconsistent'])
+    })
+  })
+
+  describe('leitura viva que não completa', () => {
+    it('estouro numérico (22003) bloqueia o mês e não o trata como zero; os demais seguem', async () => {
+      const base = await buildRead(BASE_DB, BASE_DB)
+      const read = { ...base, unreadableMonths: [{ competenceKey: '2026-02' as CompetenceMonthKey, reason: 'numeric_overflow' as const }] }
+      const e = statusOf(read)
+      expect(month(e, '2026-02').blockingReasons).toEqual(['live_read_numeric_overflow'])
+      expect(month(e, '2026-01').status).toBe('proven')
+      expect(e.snapshotFreshness).toBe('stale_or_unverified')
+    })
+
+    it('falha de leitura prevalece mesmo que exista linha viva idêntica', async () => {
+      const base = await buildRead(BASE_DB, BASE_DB)
+      const read = { ...base, unreadableMonths: [{ competenceKey: '2026-01' as CompetenceMonthKey, reason: 'read_error' as const }] }
+      expect(month(statusOf(read), '2026-01').blockingReasons).toEqual(['live_read_failed'])
+    })
+
+    it('mês antes da janela com leitura que estourou também bloqueia', async () => {
+      const base = await buildRead(BASE_DB, BASE_DB)
+      const read = { ...base, unreadableMonths: [{ competenceKey: '2025-12' as CompetenceMonthKey, reason: 'numeric_overflow' as const }] }
+      expect(month(statusOf(read, ['2025-12']), '2025-12').blockingReasons).toEqual(['live_read_numeric_overflow'])
+    })
+  })
+
+  describe('amarração da evidência à revisão', () => {
+    it('linhas seladas que não batem com o digest da revisão bloqueiam todos os meses', async () => {
+      const base = await buildRead(BASE_DB, BASE_DB)
+      for (const recomputed of ['9'.repeat(64), null]) {
+        const e = statusOf({ ...base, recomputedAttestedMonthsDigest: recomputed })
+        expect(e.months.every((m) => m.blockingReasons.includes('attested_rows_digest_mismatch'))).toBe(true)
+      }
+    })
+
+    it('digest malformado na evidência bloqueia', async () => {
+      const base = await buildRead(BASE_DB, BASE_DB)
+      const e = statusOf({ ...base, attested: { ...base.attested!, monthsDigest: 'xyz' }, recomputedAttestedMonthsDigest: 'xyz' })
+      expect(month(e, '2026-01').blockingReasons).toContain('attested_rows_digest_mismatch')
+    })
+
+    it('evidência sem a marca de que o digest entrou no reviewContextHash não vale', async () => {
+      const base = await buildRead(BASE_DB, BASE_DB)
+      const legacyShape = { ...base.attested!, reviewContextBinding: undefined } as unknown as MonthlyReconciliationAttestedEvidence
+      expect(month(statusOf({ ...base, attested: legacyShape }), '2026-01').blockingReasons).toEqual(['review_binding_missing'])
+    })
+
+    it('na confirmação, a base mudada depois da revisão muda o digest e a evidência é recusada', async () => {
+      const reviewedMonths = await Promise.all(MONTHS.map((m) => monthEvidence(BASE_DB, m, CONFIRMED_AT)))
+      const changedDb: Db = {
+        ...BASE_DB,
+        legacy: BASE_DB.legacy.map((l) => (l.id === 'leg-1' ? { ...l, normalizedProductName: 'outro nome' } : l)),
+      }
+      const confirmingMonths = await Promise.all(MONTHS.map((m) => monthEvidence(changedDb, m, CONFIRMED_AT)))
+      const reviewed = { reviewVersion: REVIEW_VERSION, monthsDigest: await digestOf(reviewedMonths) }
+      const confirming = { reviewVersion: REVIEW_VERSION, monthsDigest: await digestOf(confirmingMonths) }
+      expect(verifyMonthlyReviewToConfirmBinding({ reviewed, confirming })).toEqual({
+        ok: false,
+        reason: 'monthly_digest_changed_since_review',
+      })
+      expect(verifyMonthlyReviewToConfirmBinding({ reviewed, confirming: reviewed })).toEqual({ ok: true })
+    })
+
+    it('review_version diferente ou digest ausente na revisão ou na confirmação recusa', async () => {
+      const digest = 'a'.repeat(64)
+      const same = { reviewVersion: REVIEW_VERSION, monthsDigest: digest }
+      expect(
+        verifyMonthlyReviewToConfirmBinding({ reviewed: same, confirming: { ...same, reviewVersion: `${'e'.repeat(64)}.${'f'.repeat(64)}` } }),
+      ).toEqual({ ok: false, reason: 'review_version_changed' })
+      // Revisão feita sem o digest (cliente ou servidor antigos): nunca gera evidência mensal.
+      expect(verifyMonthlyReviewToConfirmBinding({ reviewed: { ...same, monthsDigest: null }, confirming: same })).toEqual({ ok: false, reason: 'monthly_digest_missing' })
+      expect(verifyMonthlyReviewToConfirmBinding({ reviewed: same, confirming: { ...same, monthsDigest: 'nope' } })).toEqual({ ok: false, reason: 'monthly_digest_missing' })
+    })
+  })
+
   describe('reutilização do mecanismo de fingerprint da BI-01 (sem duplicar o hash)', () => {
     it('o módulo não calcula hash: só compara hex SHA-256 produzido pela SQL', () => {
       expect(moduleSource).not.toMatch(/crypto|digest\(|createHash|sha256\(/)
     })
 
     it('compute_bi01_period_evidence já cobre os campos e a ordenação exigidos pela prova', () => {
-      const body = bi01Migration.slice(
-        bi01Migration.indexOf('function internal.compute_bi01_period_evidence'),
-      )
+      const start = bi01Migration.indexOf('function internal.compute_bi01_period_evidence')
+      const body = bi01Migration.slice(start, bi01Migration.indexOf('\n$$;', start))
       // Hash determinístico sobre JSONB ordenado por id, dos dois lados.
       expect(body).toContain("'activity_fingerprint', v_activity_fingerprint")
       expect(body).toContain('order by sl.id asc')
@@ -542,6 +695,31 @@ describe('bi04MonthlyReconciliationProof', () => {
       }
       // O que a BI-01 NÃO cobre e a prova mensal precisa acrescentar: o vínculo da MIG-03.
       expect(body).not.toContain('opening_overlap_decisions')
+    })
+
+    it('a BI-01 não hasheia as entradas do pareamento que a MIG-03 usa, então o combinado é necessário', () => {
+      const start = bi01Migration.indexOf('function internal.compute_bi01_period_evidence')
+      const body = bi01Migration.slice(start, bi01Migration.indexOf('\n$$;', start))
+      for (const absent of ['normalized_product_name', "'title'", 'charged_amount_cents', "'version'"]) {
+        // `charged_amount_cents` aparece só por linha (`sl.`), nunca em `sales`.
+        if (absent === 'charged_amount_cents') expect(body).not.toContain('s.charged_amount_cents')
+        else expect(body).not.toContain(absent)
+      }
+      // Entradas lidas pela MIG-03 para classificar pares (revisão 002200).
+      for (const used of [
+        'normalized_product_name as label',
+        'sales.id, sales.delivery_date, sales.revenue, sales.cost, sales.version, titles.entries, sales.adjustments',
+        'internal.normalize_migration_text_token(lines.title)',
+      ]) {
+        expect(mig03ReviewMigration).toContain(used)
+      }
+    })
+
+    it('registra o risco de estouro: a BI-01 soma em bigint, então a leitura pode falhar e o mês não vale como zero', () => {
+      const start = bi01Migration.indexOf('function internal.compute_bi01_period_evidence')
+      const body = bi01Migration.slice(start, bi01Migration.indexOf('\n$$;', start))
+      expect(body).toContain('coalesce(sum(sl.net_revenue_amount_cents), 0)::bigint')
+      expect(body).toContain('v_sales_net_revenue_cents bigint')
     })
 
     it('as fontes são append-only: id + conteúdo no hash fecha a detecção, sem coluna updated_at', () => {
