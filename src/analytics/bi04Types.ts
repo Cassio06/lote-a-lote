@@ -282,8 +282,6 @@ export interface Bi04ReconciledEvidenceInput {
    * após `company_openings.confirmed_at`. A MIG-03 hoje não persiste fingerprint vivo para isso.
    */
   readonly snapshotFreshness: 'verified_unchanged' | 'stale_or_unverified'
-  /** Movimentos líquidos em caixa estritamente posteriores a `opening.referenceDate` até `positionDate`. */
-  readonly postCutoffCashMovementsNetCents?: AggregateMoneyCents | null
   /** Evidência mensal explícita por competência (necessária porque `historyDigest` é global). */
   readonly byMonth?: readonly Bi04ReconciledMonthProofInput[]
   /**
@@ -317,6 +315,17 @@ export interface Bi04HistoricalEquitySnapshot {
   readonly note?: string | null
 }
 
+/**
+ * Movimentos de caixa depois do corte da abertura: leitura FIN-01 própria, só com o período, sem
+ * aquisição nem origem, para o total cobrir todos os lançamentos da empresa. O domínio confere
+ * empresa, data, fuso e período antes de somar ao saldo gravado.
+ */
+export interface Bi04PostCutoffCashInput {
+  /** Período pedido ao FIN-01: do dia seguinte ao corte até a data de posição. */
+  readonly window: { readonly startDate: string; readonly endDate: string }
+  readonly overview: Bi04SourceInput<FinancialOverview>
+}
+
 export interface Bi04DashboardInputs {
   readonly companyId: string
   readonly timezone?: string | null
@@ -333,6 +342,7 @@ export interface Bi04DashboardInputs {
   readonly alertsReport?: Bi04SourceInput<StockAgingReport>
   readonly alertsCounts?: Bi04SourceInput<StockAlertListCounts>
   readonly openingState?: Bi04SourceInput<OpeningStateSnapshot>
+  readonly postCutoffCash?: Bi04PostCutoffCashInput
   readonly reconciledEvidence?: Bi04ReconciledEvidenceInput
   readonly historicalEquitySnapshots?: Bi04SourceInput<readonly Bi04HistoricalEquitySnapshot[]>
 }

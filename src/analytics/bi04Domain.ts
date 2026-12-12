@@ -91,6 +91,7 @@ import {
   type Bi04Mig03PersistedProofSummary,
   type Bi04NormalizedFilters,
   type Bi04OpeningBalanceSnapshot,
+  type Bi04PostCutoffCashInput,
   type Bi04PendingDecisionNote,
   type Bi04PeriodRollupSummary,
   type Bi04PositionMetric,
@@ -1183,6 +1184,38 @@ function extractOpeningBalanceSnapshot(
   }
 }
 
+export function nextBi04IsoDay(day: string): string {
+  const [year, month, date] = day.split('-').map(Number) as [number, number, number]
+  return new Date(Date.UTC(year, month - 1, date + 1)).toISOString().slice(0, 10)
+}
+
+/**
+ * O que falta ler para provar o caixa na posição atual a partir da abertura confirmada. O corte é
+ * `end_of_day_inclusive`: no próprio dia vale só o saldo gravado; depois dele, os movimentos contam
+ * a partir do dia seguinte. `null` quando não há como provar (data passada ou anterior ao corte,
+ * fuso diferente do gravado ou abertura sem saldo de caixa).
+ */
+export function resolveBi04PostCutoffCashScope(params: {
+  readonly persistedOpening: PersistedOpeningState | null
+  readonly temporal: Bi04TemporalAxes
+  readonly currentPosition: boolean
+}):
+  | { readonly kind: 'cutoff_day' }
+  | { readonly kind: 'after_cutoff'; readonly window: { readonly startDate: string; readonly endDate: string } }
+  | null {
+  const { persistedOpening: opening, temporal, currentPosition } = params
+  if (!opening || !currentPosition) return null
+  if (opening.cutoffSemantics !== 'end_of_day_inclusive') return null
+  if (opening.serverTimezone !== temporal.timezone) return null
+  if (!opening.balances.some((balance) => balance.nature === 'cash')) return null
+  if (opening.referenceDate > temporal.positionDate) return null
+  if (opening.referenceDate === temporal.positionDate) return { kind: 'cutoff_day' }
+  return {
+    kind: 'after_cutoff',
+    window: { startDate: nextBi04IsoDay(opening.referenceDate), endDate: temporal.positionDate },
+  }
+}
+
 function buildFinanceSection(params: {
   readonly companyId: string
   readonly source: AnalyticsDataSource
@@ -1198,7 +1231,7 @@ function buildFinanceSection(params: {
   readonly openingUnavailableReason: Bi04SourceUnavailableReason | null
   /** `false` quando a data pedida não é a de hoje: os leitores só informam a posição atual. */
   readonly currentPosition: boolean
-  readonly postCutoffCashMovementsNetCents?: AggregateMoneyCents | null
+  readonly postCutoffCash?: Bi04PostCutoffCashInput
 }): Bi04FinanceSection {
   const { source, temporal, filters, activeFilterKeys, persistedOpening } = params
   const unsupportedCashDims = getActiveUnsupportedCashFilters({
@@ -1368,14 +1401,34 @@ function buildFinanceSection(params: {
 
   const registeredMovementsNetCents = financeNow ? financeNow.cashCompany.netRegisteredMovementsCents : null
 
-  let reconciledCashBalance: Bi04PositionMetric<AggregateMoneyCents>
-  if (
-    openingCashBalance &&
-    openingCashBalance.referenceDate <= temporal.positionDate &&
-    params.postCutoffCashMovementsNetCents !== undefined &&
-    params.postCutoffCashMovementsNetCents !== null
+  // Saldo de caixa só com prova: saldo gravado no corte mais os movimentos estritamente posteriores.
+  const cutoffScope = resolveBi04PostCutoffCashScope({
+    persistedOpening,
+    temporal,
+    currentPosition: params.currentPosition,
+  })
+  const postCutoff =
+    params.postCutoffCash?.overview.status === 'loaded' ? params.postCutoffCash.overview.data : null
+  if (postCutoff) {
+    assertSameCompany(params.companyId, postCutoff.companyId, 'FIN-01 pós-corte')
+  }
+  let provenMovementsNetCents: AggregateMoneyCents | null = null
+  if (cutoffScope?.kind === 'cutoff_day') {
+    provenMovementsNetCents = 0n
+  } else if (
+    cutoffScope?.kind === 'after_cutoff' &&
+    postCutoff &&
+    params.postCutoffCash?.window.startDate === cutoffScope.window.startDate &&
+    params.postCutoffCash.window.endDate === cutoffScope.window.endDate &&
+    postCutoff.businessDate === temporal.positionDate &&
+    postCutoff.timezone === temporal.timezone
   ) {
-    const total = openingCashBalance.amountCents + params.postCutoffCashMovementsNetCents
+    provenMovementsNetCents = postCutoff.cashFiltered.netRegisteredMovementsCents
+  }
+
+  let reconciledCashBalance: Bi04PositionMetric<AggregateMoneyCents>
+  if (openingCashBalance && provenMovementsNetCents !== null) {
+    const total = openingCashBalance.amountCents + provenMovementsNetCents
     reconciledCashBalance = {
       status: 'available',
       value: total,
@@ -2574,7 +2627,7 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
     persistedOpening,
     openingUnavailableReason,
     currentPosition,
-    postCutoffCashMovementsNetCents: inputs.reconciledEvidence?.postCutoffCashMovementsNetCents,
+    postCutoffCash: inputs.postCutoffCash,
   })
 
   const stockAndAlerts = buildStockAndAlertsSection({

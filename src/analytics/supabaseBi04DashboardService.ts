@@ -17,6 +17,7 @@ import {
   getBi04UnsupportedLegacyFilters,
   normalizeBi04Filters,
   resolveBi04CompetenceWindow,
+  resolveBi04PostCutoffCashScope,
   resolveBi04TemporalAxes,
 } from './bi04Domain'
 import type {
@@ -311,6 +312,28 @@ export function createSupabaseBi04DashboardService(
               (overview) => overview.companyId,
             )
 
+      // Caixa da posição: leitura própria do dia seguinte ao corte até hoje, sem aquisição nem
+      // origem. No dia do corte e sem prova possível, nada é consultado.
+      const cutoffScope =
+        source === 'legacy'
+          ? null
+          : resolveBi04PostCutoffCashScope({
+              persistedOpening: openingState.status === 'loaded' ? openingState.data.persisted : null,
+              temporal,
+              currentPosition: current,
+            })
+      const postCutoffWindow = cutoffScope?.kind === 'after_cutoff' ? cutoffScope.window : null
+      const postCutoffRequest = postCutoffWindow
+        ? read(
+            () =>
+              finance.queryOverview(companyId, {
+                dateFrom: postCutoffWindow.startDate,
+                dateTo: postCutoffWindow.endDate,
+              }),
+            (overview) => overview.companyId,
+          )
+        : Promise.resolve(undefined)
+
       const commitmentsSkip: Bi04SourceUnavailableReason | null =
         source === 'legacy'
           ? 'not_applicable_for_source'
@@ -350,18 +373,29 @@ export function createSupabaseBi04DashboardService(
             alerts.listAlerts(companyId, { status: 'actionable', band: 'all', page: 1, limit: 1 }),
           )
 
-      const [bi01, legacyProof, bi02, bi03, financeInput, salesPage, reservationsPage, alertsReport, alertsPage] =
-        await Promise.all([
-          bi01Request,
-          legacyProofRequest,
-          bi02Request,
-          bi03Request,
-          financeRequest,
-          salesRequest,
-          reservationsRequest,
-          alertsReportRequest,
-          alertsPageRequest,
-        ])
+      const [
+        bi01,
+        legacyProof,
+        bi02,
+        bi03,
+        financeInput,
+        salesPage,
+        reservationsPage,
+        alertsReport,
+        alertsPage,
+        postCutoffInput,
+      ] = await Promise.all([
+        bi01Request,
+        legacyProofRequest,
+        bi02Request,
+        bi03Request,
+        financeRequest,
+        salesRequest,
+        reservationsRequest,
+        alertsReportRequest,
+        alertsPageRequest,
+        postCutoffRequest,
+      ])
 
       if (signal?.aborted) return CANCELLED
 
@@ -439,6 +473,9 @@ export function createSupabaseBi04DashboardService(
               (page) => page.counts,
             ),
             openingState,
+            ...(postCutoffWindow && postCutoffInput
+              ? { postCutoffCash: { window: postCutoffWindow, overview: postCutoffInput } }
+              : {}),
             reconciledEvidence,
           }),
         }

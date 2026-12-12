@@ -75,6 +75,10 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
   let companyB = ''
   let ownerA = ''
   let batch = ''
+  let lotA = ''
+  /** Empresa com corte no próprio dia e caixa confirmado em zero. */
+  let clientC: SupabaseClient
+  let companyC = ''
   const userIds: string[] = []
 
   let today = ''
@@ -94,6 +98,46 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
     cashWindow: { startDate: `${current}-01`, endDate: today },
     ...overrides,
   })
+
+  async function payExpense(client: SupabaseClient, companyId: string, date: string, amount: number) {
+    const finance = createSupabaseFinanceService(client)
+    const obligation = must(
+      await finance.createObligation({
+        companyId,
+        idempotencyKey: key('exp'),
+        obligationOrigin: 'general_expense',
+        description: 'Despesa sintética',
+        competenceDate: date,
+        originalAmountCents: cents(amount),
+      }),
+      'despesa',
+    )
+    must(
+      await finance.recordSettlement({
+        companyId,
+        idempotencyKey: key('exp-set'),
+        obligationId: obligation.obligationId,
+        amountCents: cents(amount),
+        settlementDate: date,
+        paymentMethod: 'pix',
+      }),
+      'baixa da despesa',
+    )
+  }
+
+  async function confirmOpening(client: SupabaseClient, input: ReviewOpeningInput) {
+    const service = createSupabaseMigrationOpeningService(client)
+    const review = must(await service.reviewOpening(input), 'conferência da abertura')
+    must(
+      await service.confirmOpening({
+        ...input,
+        idempotencyKey: key('opening'),
+        expectedReviewVersion: review.reviewVersion,
+        userConfirmedEffect: true,
+      }),
+      'abertura',
+    )
+  }
 
   async function dashboard(
     overrides: Partial<Bi04DashboardQuery> = {},
@@ -264,6 +308,11 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
       'reserva',
     )
 
+    lotA = lot.id
+    // Despesas pagas no próprio dia do corte (já dentro do saldo conferido) e no dia seguinte.
+    await payExpense(clientA, companyA, `${straddling}-15`, 11_000)
+    await payExpense(clientA, companyA, `${straddling}-16`, 3_000)
+
     // Legado anterior ao corte e abertura confirmada no meio do mês seguinte.
     await seedLegacy('Venda legada sintética', `${before}-08`, 80_000, 50_000)
     const balance = { conferredByUser: true, conferenceNote: null, breakdown: null }
@@ -286,17 +335,25 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
       overlapDecisions: [],
       straddlingMonthDecisions: [],
     }
-    const openingService = createSupabaseMigrationOpeningService(clientA)
-    const review = must(await openingService.reviewOpening(opening), 'conferência da abertura')
-    must(
-      await openingService.confirmOpening({
-        ...opening,
-        idempotencyKey: key('opening'),
-        expectedReviewVersion: review.reviewVersion,
-        userConfirmedEffect: true,
-      }),
-      'abertura',
-    )
+    await confirmOpening(clientA, opening)
+
+    // Empresa C: corte hoje, caixa zero, com um pagamento do dia antes e outro depois de confirmar.
+    ;({ client: clientC, companyId: companyC } = await signIn('c'))
+    await payExpense(clientC, companyC, today, 7_000)
+    await confirmOpening(clientC, {
+      ...opening,
+      companyId: companyC,
+      cutoff: {
+        ...opening.cutoff,
+        referenceDate: parseLegacyBusinessDate({ precision: 'exact_date', businessDate: today }).businessDate!,
+      },
+      balances: (['cash', 'receivable', 'payable'] as const).map((nature) => ({
+        nature,
+        amount: { kind: 'confirmed_zero' as const, confirmedByUser: true },
+        ...balance,
+      })),
+    })
+    await payExpense(clientC, companyC, today, 2_000)
   }, 180_000)
 
   afterAll(async () => {
@@ -402,6 +459,79 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
 
     const narrowed = await dashboard({ source: 'reconciled', filters: { category: 'GPU' } })
     expect(narrowed.reconciled.months.filter((candidate) => candidate.includedInTotals)).toEqual([])
+  }, 90_000)
+
+  it('caixa na posição: saldo do corte mais o que veio do dia seguinte em diante, sem filtro do painel', async () => {
+    // 250_000 − 3_000 (dia seguinte) − 120_000 + 150_000 + 10_000; os 11_000 do dia do corte não entram.
+    const expected = { status: 'available', value: 287_000n, isConfirmedZero: false }
+
+    const data = await dashboard()
+    expect(data.finance.cashPosition.reconciledCashBalance).toEqual(expected)
+    // A janela do painel segue só com o mês corrente.
+    expect(data.finance.cashWindowFlow).toMatchObject({ entryCount: 1, netCashFlowCents: 10_000n })
+
+    const filtered = await dashboard({
+      filters: { acquisitionId: lotA },
+      cashWindow: { startDate: `${after}-01`, endDate: `${after}-28` },
+    })
+    expect(filtered.finance.cashWindowFlow.netCashFlowCents).toBe(-120_000n)
+    expect(filtered.finance.cashPosition.reconciledCashBalance).toEqual(expected)
+
+    const past = await dashboard({ positionDate: shiftIso(today, -1) })
+    expect(past.finance.cashPosition.reconciledCashBalance).toEqual({
+      status: 'unavailable',
+      value: null,
+      reason: 'position_history_not_supported',
+    })
+  }, 60_000)
+
+  it('FIN-01 totaliza o período inteiro, sem depender da página nem da situação das obrigações', async () => {
+    const read = async (args: Record<string, unknown>) => {
+      const { data, error } = await clientA.rpc('query_company_financial_overview', {
+        p_company_id: companyA,
+        p_date_from: `${straddling}-16`,
+        p_date_to: today,
+        ...args,
+      })
+      if (error) throw new Error(error.message)
+      return data as {
+        cash_filtered: { entry_count: number; net_registered_movements_cents: string | number }
+        cash_entries: unknown[]
+      }
+    }
+    const onePage = await read({ p_cash_limit: 1, p_obligation_status: 'open' })
+    const beyond = await read({ p_cash_limit: 1, p_cash_offset: 1_000 })
+
+    for (const result of [onePage, beyond]) {
+      expect(result.cash_filtered.entry_count).toBe(4)
+      expect(String(result.cash_filtered.net_registered_movements_cents)).toBe('37000')
+    }
+    expect(onePage.cash_entries).toHaveLength(1)
+    expect(beyond.cash_entries).toHaveLength(0)
+  }, 60_000)
+
+  it('no dia do corte vale o saldo gravado; sem abertura ou com outro fuso fica a lacuna', async () => {
+    const cutoffDay = await dashboard({}, clientC, companyC)
+    expect(cutoffDay.finance.cashWindowFlow.outflowsCents).toBe(9_000n)
+    expect(cutoffDay.finance.cashPosition.reconciledCashBalance).toEqual({
+      status: 'available',
+      value: 0n,
+      isConfirmedZero: true,
+    })
+
+    const withoutOpening = await dashboard({}, clientB, companyB)
+    expect(withoutOpening.finance.cashPosition.reconciledCashBalance).toMatchObject({
+      status: 'partial',
+      reason: 'opening_cash_balance_unconfirmed',
+    })
+
+    await pg.query(`update public.companies set timezone = 'America/Manaus' where id = $1`, [companyC])
+    const otherZone = await dashboard({}, clientC, companyC)
+    expect(otherZone.finance.cashPosition.reconciledCashBalance).toEqual({
+      status: 'partial',
+      knownValue: 0n,
+      reason: 'cash_cutoff_reconciliation_unproven',
+    })
   }, 90_000)
 
   it('não grava nada em nenhuma fonte, filtro ou data', async () => {

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { describe, expect, it, vi } from 'vitest'
 
+import { OPENING_CONTRACT_VERSION } from '../migration/openingTypes'
 import { createSupabaseBi04DashboardService } from './index'
 import type { Bi04DashboardQuery } from './index'
 
@@ -268,5 +269,220 @@ describe('BI-04 · leitor do Painel · falhas, sessão e isolamento', () => {
       expect(result).toMatchObject({ ok: false, code: 'validation' })
       expect(fake.rpc).not.toHaveBeenCalled()
     }
+  })
+})
+
+describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
+  /** Resposta crua da MIG-03 com o mínimo que o leitor de abertura exige. */
+  function openingReply({
+    referenceDate,
+    cashCents = 250_000,
+    cashState = 'declared',
+    serverTimezone = 'America/Sao_Paulo',
+    companyId = COMPANY_A,
+  }: {
+    referenceDate: string
+    cashCents?: number
+    cashState?: 'declared' | 'confirmed_zero'
+    serverTimezone?: string
+    companyId?: string
+  }): RpcReply {
+    const bucket = {
+      count: 0,
+      revenueKnownCount: 0,
+      revenueAggregateCents: '0',
+      costKnownCount: 0,
+      costAggregateCents: '0',
+    }
+    const slice = { recordCount: 0, recordIds: [], recordIdsTruncated: false, salesWithoutCandidatesCount: 0 }
+    const zeros = (keys: readonly string[]) => Object.fromEntries(keys.map((key) => [key, 0]))
+    const counters = zeros([
+      'selectedUnits',
+      'createdUnits',
+      'linkedUnits',
+      'keptInReviewUnits',
+      'ignoredUnits',
+      'reservedKeptOrIgnoredUnits',
+      'balances',
+      'balanceItems',
+      'overlapDecisions',
+      'overlapLinked',
+      'overlapPendingValue',
+      'overlapDistinct',
+      'overlapUnreconciled',
+      'straddlingMonths',
+      'unselectedCandidateUnits',
+    ])
+    const nonEffects = zeros([
+      'cashEntries',
+      'financialObligations',
+      'financialSettlements',
+      'sales',
+      'legacyRecords',
+      'reservations',
+      'deposits',
+      'acquisitions',
+      'existingItemsChanged',
+    ])
+    const balances = [
+      { nature: 'cash', amountState: cashState, amountCents: cashCents },
+      { nature: 'receivable', amountState: 'confirmed_zero', amountCents: 0 },
+      { nature: 'payable', amountState: 'confirmed_zero', amountCents: 0 },
+    ].map((balance) => ({
+      ...balance,
+      balanceId: `bal-${balance.nature}`,
+      breakdownItemCount: 0,
+      conferenceNote: null,
+      breakdown: [],
+    }))
+    const header = {
+      openingId: 'open-1',
+      executionId: 'exec-1',
+      defaultsVersion: 'mig-03-initial-defaults.v1',
+      reviewVersion: 'rv-1',
+      referenceDate,
+      cutoffSemantics: 'end_of_day_inclusive',
+      serverTimezone,
+      serverBusinessDate: TODAY,
+      confirmedAt: `${TODAY}T10:00:00Z`,
+    }
+    return {
+      data: {
+        contractVersion: OPENING_CONTRACT_VERSION,
+        companyId,
+        opening: {
+          ...header,
+          sourceKind: 'manual_conference',
+          sourceDescription: 'Abertura sintética',
+          confirmedBy: 'user-1',
+          unselectedCandidateUnitsCount: 0,
+          summary: {
+            lookupCoverage: { stock: 'complete', legacy: 'complete', operational: 'complete' },
+            counters,
+            nonEffects,
+            legacyReviews: [],
+            historyDigest: {
+              operational: bucket,
+              operationalSalesWithAdjustmentsCount: 0,
+              legacyVerifiedNoCandidate: bucket,
+              legacyNotReviewedCount: 0,
+              straddling: { competenceYear: null, competenceMonth: null, ...slice },
+              afterCutoff: slice,
+            },
+          },
+          balances,
+          overlapDecisions: [],
+          straddlingMonths: [],
+          receipt: {
+            ...header,
+            contractVersion: OPENING_CONTRACT_VERSION,
+            companyId,
+            counters,
+            nonEffects,
+            units: [],
+            balances,
+            overlapDecisions: [],
+            straddlingMonths: [],
+          },
+        },
+      },
+      error: null,
+    }
+  }
+
+  function overviewWithNet(net: string, companyId = COMPANY_A): RpcReply {
+    const base = financeOverview(companyId).data as { cash_filtered: Record<string, unknown> }
+    return {
+      data: { ...base, cash_filtered: { ...base.cash_filtered, net_registered_movements_cents: net } },
+      error: null,
+    }
+  }
+
+  type FinanceArgs = { p_date_from: string; p_date_to: string; p_origin: unknown; p_acquisition_id: unknown }
+
+  /** A janela do painel (dezembro) responde 7_000; a leitura pós-corte responde o que o teste pedir. */
+  function fakeWith(opening: RpcReply, postCutoff: RpcReply = overviewWithNet('40000')) {
+    const fake = fakeClient()
+    fake.rpc.mockImplementation(async (fn: string, args: unknown) => {
+      if (fn === 'get_migration_opening_state') return opening
+      if (fn !== 'query_company_financial_overview') return FAILURE
+      return (args as FinanceArgs).p_date_from === '2026-12-01' ? overviewWithNet('7000') : postCutoff
+    })
+    const financeArgs = () =>
+      fake.rpc.mock.calls.filter(([fn]) => fn === 'query_company_financial_overview').map(([, args]) => args as FinanceArgs)
+    return { ...fake, financeArgs }
+  }
+
+  async function dashboard(fake: ReturnType<typeof fakeWith>, overrides: Partial<Bi04DashboardQuery> = {}) {
+    const result = await service(fake.client).queryDashboard(COMPANY_A, query(overrides))
+    if (!result.ok) throw new Error(result.message)
+    return result.data.finance
+  }
+
+  it('lê do dia seguinte ao corte até hoje, sem aquisição nem origem, à parte da janela do painel', async () => {
+    const fake = fakeWith(openingReply({ referenceDate: '2026-11-15' }))
+    const finance = await dashboard(fake, { filters: { acquisitionId: 'acq-1' } })
+
+    expect(fake.financeArgs()).toEqual([
+      expect.objectContaining({ p_date_from: '2026-12-01', p_date_to: TODAY, p_acquisition_id: 'acq-1' }),
+      expect.objectContaining({ p_date_from: '2026-11-16', p_date_to: TODAY, p_acquisition_id: null, p_origin: null }),
+    ])
+    expect(finance.cashWindowFlow.netCashFlowCents).toBe(7_000n)
+    expect(finance.cashPosition.reconciledCashBalance).toEqual({
+      status: 'available',
+      value: 290_000n,
+      isConfirmedZero: false,
+    })
+  })
+
+  it('atravessa a virada de mês e de ano no dia seguinte ao corte', async () => {
+    for (const [referenceDate, from] of [['2026-02-28', '2026-03-01'], ['2025-12-31', '2026-01-01']] as const) {
+      const fake = fakeWith(openingReply({ referenceDate }))
+      await dashboard(fake)
+      expect(fake.financeArgs()[1]?.p_date_from).toBe(from)
+    }
+  })
+
+  it('no dia do corte usa o saldo gravado sem uma segunda leitura', async () => {
+    const fake = fakeWith(openingReply({ referenceDate: TODAY, cashCents: 0, cashState: 'confirmed_zero' }))
+    const finance = await dashboard(fake)
+
+    expect(fake.financeArgs()).toHaveLength(1)
+    expect(finance.cashPosition.reconciledCashBalance).toEqual({ status: 'available', value: 0n, isConfirmedZero: true })
+  })
+
+  it.each([
+    ['data passada', { referenceDate: '2026-11-15' }, { positionDate: '2026-12-01' }],
+    ['fuso diferente do gravado', { referenceDate: '2026-11-15', serverTimezone: 'America/Manaus' }, {}],
+    ['fonte legada', { referenceDate: '2026-11-15' }, { source: 'legacy' as const }],
+  ])('não faz a leitura pós-corte com %s', async (_label, opening, overrides) => {
+    const fake = fakeWith(openingReply(opening))
+    const finance = await dashboard(fake, overrides)
+
+    expect(fake.financeArgs().filter((args) => args.p_date_from !== '2026-12-01')).toEqual([])
+    expect(finance.cashPosition.reconciledCashBalance.status).not.toBe('available')
+  })
+
+  it('mantém a lacuna quando a leitura pós-corte falha', async () => {
+    const fake = fakeWith(openingReply({ referenceDate: '2026-11-15' }), FAILURE)
+    const finance = await dashboard(fake)
+
+    expect(finance.cashWindowFlow.status).toBe('available')
+    expect(finance.cashPosition.reconciledCashBalance).toEqual({
+      status: 'partial',
+      knownValue: 250_000n,
+      reason: 'cash_cutoff_reconciliation_unproven',
+    })
+  })
+
+  it('descarta a consulta se a leitura pós-corte vier de outra empresa ou a sessão expirar', async () => {
+    const foreign = fakeWith(openingReply({ referenceDate: '2026-11-15' }), overviewWithNet('1', 'company-b'))
+    expect(await service(foreign.client).queryDashboard(COMPANY_A, query())).toMatchObject({ ok: false, code: 'unknown' })
+
+    const expired = fakeWith(openingReply({ referenceDate: '2026-11-15' }), EXPIRED)
+    expect(await service(expired.client).queryDashboard(COMPANY_A, query())).toMatchObject({
+      ok: false,
+      code: 'session_expired',
+    })
   })
 })

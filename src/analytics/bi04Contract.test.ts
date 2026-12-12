@@ -878,7 +878,10 @@ describe('BI-04 · Contrato do Painel/Início (valores canônicos, eixos explíc
       reconciledEvidence: {
         operationalReport: bi01,
         snapshotFreshness: 'verified_unchanged',
-        postCutoffCashMovementsNetCents: 20_000n,
+      },
+      postCutoffCash: {
+        window: { startDate: '2026-04-16', endDate: '2026-05-05' },
+        overview: { status: 'loaded', data: makeFinanceOverview() },
       },
     })
 
@@ -2254,5 +2257,124 @@ describe('BI-04 · abertura não lida não é abertura inexistente', () => {
       status: 'partial',
       reason: 'read_failed',
     })
+  })
+})
+
+describe('BI-04 · caixa na posição a partir da abertura confirmada', () => {
+  // Abertura de 2026-04-15 (caixa 500k), posição em 2026-05-05.
+  const AFTER_CUTOFF = { startDate: '2026-04-16', endDate: '2026-05-05' }
+  const BASE_QUERY: Bi04DashboardQuery = {
+    source: 'operational',
+    startMonth: '2026-03',
+    endMonth: '2026-04',
+    cashWindow: { startDate: '2026-04-01', endDate: '2026-04-30' },
+  }
+
+  function movements(net: bigint, over: Partial<FinancialOverview> = {}): FinancialOverview {
+    const base = makeFinanceOverview(over)
+    return { ...base, cashFiltered: { ...base.cashFiltered, netRegisteredMovementsCents: net } }
+  }
+
+  function cash(
+    params: {
+      opening?: OpeningStateSnapshot
+      overview?: FinancialOverview | null
+      window?: { startDate: string; endDate: string }
+      query?: Partial<Bi04DashboardQuery>
+    } = {},
+  ) {
+    const overview = params.overview === undefined ? movements(20_000n) : params.overview
+    return buildBi04DashboardReport({
+      companyId: COMPANY_A,
+      timezone: TZ,
+      businessDate: '2026-05-05',
+      query: { ...BASE_QUERY, ...params.query },
+      finance: { status: 'loaded', data: makeFinanceOverview() },
+      openingState: { status: 'loaded', data: params.opening ?? makePersistedOpening() },
+      ...(overview
+        ? {
+            postCutoffCash: {
+              window: params.window ?? AFTER_CUTOFF,
+              overview: { status: 'loaded' as const, data: overview },
+            },
+          }
+        : {}),
+    }).finance.cashPosition.reconciledCashBalance
+  }
+
+  function openingWithCash(amountCents: number, amountState: 'declared' | 'confirmed_zero'): OpeningStateSnapshot {
+    const balances = makePersistedOpening().persisted!.balances.map((balance) =>
+      balance.nature === 'cash' ? { ...balance, amountCents: c(amountCents), amountState } : balance,
+    )
+    return makePersistedOpening({ balances })
+  }
+
+  const UNPROVEN = { status: 'partial', knownValue: 500_000n, reason: 'cash_cutoff_reconciliation_unproven' }
+
+  it('soma ao saldo gravado só os movimentos lidos do dia seguinte ao corte até a posição', () => {
+    expect(cash()).toEqual({ status: 'available', value: 520_000n, isConfirmedZero: false })
+    expect(cash({ overview: movements(-500_000n) })).toEqual({ status: 'available', value: 0n, isConfirmedZero: false })
+  })
+
+  it('distingue zero confirmado de falta de leitura', () => {
+    const zero = openingWithCash(0, 'confirmed_zero')
+    expect(cash({ opening: zero, overview: movements(0n) })).toEqual({
+      status: 'available',
+      value: 0n,
+      isConfirmedZero: true,
+    })
+    expect(cash({ opening: zero, overview: null })).toEqual({ ...UNPROVEN, knownValue: 0n })
+  })
+
+  it('no próprio dia do corte usa só o saldo gravado, ignorando leitura do dia', () => {
+    const opening = makePersistedOpening({ referenceDate: '2026-05-05' })
+    expect(cash({ opening, overview: null })).toEqual({ status: 'available', value: 500_000n, isConfirmedZero: false })
+    expect(cash({ opening, overview: movements(9_999n), window: { startDate: '2026-05-05', endDate: '2026-05-05' } }))
+      .toEqual({ status: 'available', value: 500_000n, isConfirmedZero: false })
+  })
+
+  it.each([
+    ['período que inclui o dia do corte', { window: { startDate: '2026-04-15', endDate: '2026-05-05' } }],
+    ['período que começa depois do dia seguinte', { window: { startDate: '2026-04-17', endDate: '2026-05-05' } }],
+    ['período que termina antes da posição', { window: { startDate: '2026-04-16', endDate: '2026-05-04' } }],
+    ['leitura de outro dia', { overview: movements(20_000n, { businessDate: '2026-05-06' }) }],
+    ['leitura em outro fuso', { overview: movements(20_000n, { timezone: 'America/Manaus' }) }],
+    ['abertura gravada em outro fuso', { opening: makePersistedOpening({ serverTimezone: 'America/Manaus' }) }],
+    ['falta da leitura própria', { overview: null }],
+  ])('mantém a lacuna com %s', (_label, params) => {
+    expect(cash(params)).toEqual(UNPROVEN)
+  })
+
+  it('não informa caixa antes do corte nem em data passada', () => {
+    expect(cash({ opening: makePersistedOpening({ referenceDate: '2026-05-06' }), overview: null })).toEqual(UNPROVEN)
+    expect(cash({ query: { positionDate: '2026-04-30' } })).toEqual({
+      status: 'unavailable',
+      value: null,
+      reason: 'position_history_not_supported',
+    })
+  })
+
+  it('descarta movimentos de outra empresa', () => {
+    expect(() => cash({ overview: movements(20_000n, { companyId: COMPANY_B }) })).toThrow(Bi04ValidationError)
+  })
+
+  it('não fecha o resultado da empresa enquanto há saldo inicial a receber ou pagar sem baixa', () => {
+    const balances = makePersistedOpening().persisted!.balances.map((balance) =>
+      balance.nature === 'receivable' ? { ...balance, amountCents: c(30_000), amountState: 'declared' as const } : balance,
+    )
+    const report = buildBi04DashboardReport({
+      companyId: COMPANY_A,
+      timezone: TZ,
+      businessDate: '2026-05-05',
+      query: BASE_QUERY,
+      finance: { status: 'loaded', data: makeFinanceOverview() },
+      openingState: { status: 'loaded', data: makePersistedOpening({ balances }) },
+      postCutoffCash: { window: AFTER_CUTOFF, overview: { status: 'loaded', data: movements(20_000n) } },
+    })
+    expect(report.businessPosition.components.cash.status).toBe('available')
+    expect(report.businessPosition.netBusinessPosition.status).toBe('partial')
+    expect(report.businessPosition.coverageGaps.map((gap) => gap.reason)).toContain(
+      'opening_balances_not_linked_to_settlements',
+    )
   })
 })
