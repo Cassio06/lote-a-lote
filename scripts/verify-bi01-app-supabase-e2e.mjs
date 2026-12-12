@@ -182,14 +182,30 @@ async function waitForUrl(url, timeoutMs = 25_000) {
   throw new Error(`Timeout aguardando ${url}`)
 }
 
+function isTransientNavigationEvalError(error) {
+  const message = error instanceof Error ? error.message : String(error)
+  return /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed/i.test(
+    message,
+  )
+}
+
 async function bodyText(cdp) {
-  return cdp.eval(`(document.body?.innerText ?? '').replace(/\\u00a0/g, ' ')`)
+  try {
+    return await cdp.eval(`(document.body?.innerText ?? '').replace(/\\u00a0/g, ' ')`)
+  } catch (error) {
+    if (isTransientNavigationEvalError(error)) return ''
+    throw error
+  }
 }
 
 async function waitForCondition(cdp, expression, description, timeoutMs = 15_000) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
-    if (await cdp.eval(expression)) return
+    try {
+      if (await cdp.eval(expression)) return
+    } catch (error) {
+      if (!isTransientNavigationEvalError(error)) throw error
+    }
     await sleep(120)
   }
   const snippet = (await bodyText(cdp)).slice(0, 1800)
@@ -199,7 +215,7 @@ async function waitForCondition(cdp, expression, description, timeoutMs = 15_000
 async function waitForText(cdp, text, timeoutMs = 15_000) {
   await waitForCondition(
     cdp,
-    `(document.body.innerText || '').replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').includes(${JSON.stringify(text)})`,
+    `Boolean(document.body) && (document.body.innerText || '').replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').includes(${JSON.stringify(text)})`,
     `texto "${text}"`,
     timeoutMs,
   )
@@ -208,29 +224,35 @@ async function waitForText(cdp, text, timeoutMs = 15_000) {
 async function clickButton(cdp, textOrAria, scopeSelector = 'body', { exact = true, timeoutMs = 10_000 } = {}) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
-    const clicked = await cdp.eval(`(() => {
-      const scope = document.querySelector(${JSON.stringify(scopeSelector)}) ?? document.body;
-      const target = ${JSON.stringify(textOrAria)};
-      const buttons = Array.from(scope.querySelectorAll('button')).filter((b) => {
-        if (b.disabled) return false;
-        const r = b.getBoundingClientRect();
-        return r.width > 0 && r.height > 0;
-      });
-      const match = buttons.find((b) => {
-        const label = (b.getAttribute('aria-label') || '').trim();
-        const text = (b.innerText || '').trim().replace(/\\s+/g, ' ');
-        return ${exact ? 'text === target || label === target' : 'text.includes(target) || label.includes(target)'};
-      });
-      if (!match) return false;
-      match.scrollIntoView({ block: 'center', inline: 'center' });
-      match.click();
-      return true;
-    })()`)
+    let clicked = false
+    try {
+      clicked = await cdp.eval(`(() => {
+        const scope = document.querySelector(${JSON.stringify(scopeSelector)}) ?? document.body;
+        if (!scope) return false;
+        const target = ${JSON.stringify(textOrAria)};
+        const buttons = Array.from(scope.querySelectorAll('button')).filter((b) => {
+          if (b.disabled) return false;
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+        const match = buttons.find((b) => {
+          const label = (b.getAttribute('aria-label') || '').trim();
+          const text = (b.innerText || '').trim().replace(/\\s+/g, ' ');
+          return ${exact ? 'text === target || label === target' : 'text.includes(target) || label.includes(target)'};
+        });
+        if (!match) return false;
+        match.scrollIntoView({ block: 'center', inline: 'center' });
+        match.click();
+        return true;
+      })()`)
+    } catch (error) {
+      if (!isTransientNavigationEvalError(error)) throw error
+    }
     if (clicked) return
     await sleep(120)
   }
   const available = await cdp.eval(
-    `Array.from((document.querySelector(${JSON.stringify(scopeSelector)}) ?? document.body).querySelectorAll('button')).map(b => ({ text: (b.innerText || '').trim().slice(0, 40), aria: b.getAttribute('aria-label'), disabled: b.disabled })).slice(0, 40)`,
+    `(() => { const scope = document.querySelector(${JSON.stringify(scopeSelector)}) ?? document.body; return scope ? Array.from(scope.querySelectorAll('button')).map(b => ({ text: (b.innerText || '').trim().slice(0, 40), aria: b.getAttribute('aria-label'), disabled: b.disabled })).slice(0, 40) : []; })()`,
   )
   throw new Error(`Botão não encontrado/habilitado em "${scopeSelector}": "${textOrAria}". Disponíveis: ${JSON.stringify(available).slice(0, 1500)}`)
 }
@@ -401,7 +423,7 @@ async function applyQuery(cdp) {
   await clickButton(cdp, 'Aplicar consulta', 'form[aria-label="Consulta de inteligência"]')
   await waitForCondition(
     cdp,
-    `!document.querySelector('form[aria-label="Consulta de inteligência"] button[type="submit"]')?.disabled && !/Consultando/.test(document.body.innerText)`,
+    `Boolean(document.body) && !document.querySelector('form[aria-label="Consulta de inteligência"] button[type="submit"]')?.disabled && !/Consultando/.test(document.body.innerText ?? '')`,
     'consulta aplicada',
   )
 }
@@ -409,7 +431,7 @@ async function applyQuery(cdp) {
 async function waitSeries(cdp) {
   await waitForCondition(
     cdp,
-    `Boolean(document.querySelector('table tr[data-month-key]')) && !/Consultando|Carregando a inteligência/.test(document.body.innerText)`,
+    `Boolean(document.body) && Boolean(document.querySelector('table tr[data-month-key]')) && !/Consultando|Carregando a inteligência/.test(document.body.innerText ?? '')`,
     'série mensal carregada',
     20_000,
   )
@@ -853,7 +875,7 @@ async function main() {
     const xFilter = lastCall(cdp, 'query_bi01_operational_dataset')
     if (!xFilter.p_acquisition_id) throw new Error('O filtro de aquisição não chegou ao servidor.')
     await clickButton(cdp, 'Limpar filtros', 'form[aria-label="Consulta de inteligência"]')
-    await waitForCondition(cdp, `!document.body.innerText.includes('Só o que é verificável para a aquisição filtrada')`, 'filtro de aquisição removido')
+    await waitForCondition(cdp, `Boolean(document.body) && !(document.body.innerText ?? '').includes('Só o que é verificável para a aquisição filtrada')`, 'filtro de aquisição removido')
 
     // === 8. Fonte legada separada da operacional ===
     await selectSource(cdp, 'legacy')
@@ -878,7 +900,7 @@ async function main() {
     await selectSource(cdp, 'operational')
     await applyQuery(cdp)
     await waitSeries(cdp)
-    await waitForCondition(cdp, `document.body.innerText.includes('Caixa efetivo') && !document.body.innerText.includes('Caixa: não se aplica ao legado')`, 'volta à fonte operacional')
+    await waitForCondition(cdp, `Boolean(document.body) && (document.body.innerText ?? '').includes('Caixa efetivo') && !(document.body.innerText ?? '').includes('Caixa: não se aplica ao legado')`, 'volta à fonte operacional')
 
     // === 9. Atalhos com retorno à consulta (filtro de categoria preservado) ===
     await setFieldByLabel(cdp, 'Categoria', 'GPU')
