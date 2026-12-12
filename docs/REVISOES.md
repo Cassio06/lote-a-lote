@@ -354,6 +354,14 @@ A avaliação inicial alimenta o contador e preserva a sessão por empresa. A jo
 
 A venda e a devolução foram executadas pelas RPCs na preparação da jornada. O navegador conferiu os efeitos na fila, no estoque e no detalhe. O atalho de categoria usa a busca textual existente do Estoque e pode encontrar menções à categoria em outros campos. Unidades temporariamente bloqueadas entram na próxima avaliação. A validação em aparelho físico segue no MVP-01.
 
+## Aceite técnico da BI-03
+
+Aprovada em `acde274ade1de4086be4b6fea9a27981e8f03f54` de `feat/bi-03-integracao`. O CI passou com 1.392 testes unitários, 279 de integração e upgrade, auditoria de permissões, build e jornadas Chromium. A revisão independente confirmou a montagem e o corretivo de foco sem bloqueios. [CI final](https://github.com/Cassio06/hardware-manager/actions/runs/48959512658).
+
+O painel compara lucro, ROI, recuperação do desembolso e cobertura do contratado. A data efetiva de caixa permanece registrada. A liberação comprovada do saldo do sinal determina a primeira data em que ele pode cobrir o investimento e participar do encerramento financeiro. A lacuna de data mantém a pendência. A prova do Supabase cobre CA-09/41/51, parcelamento, retenção, conversão, caixa compartilhado, ausência de custo e custo zero.
+
+A jornada no Chromium, a 320 e 1280 px, abriu fichas de duas empresas, conferiu valores e escopo nas chamadas e restaurou seleção e foco após navegar até a aquisição. A prova de visualização usa lotes em andamento. O ranking de lotes encerrados foi validado na integração de banco. O leitor usa preço anunciado para projeção e mantém caixa compartilhado sem rateio quando não há prova. Validação em aparelho físico segue no MVP-01.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
