@@ -895,16 +895,13 @@ describe('NEG-04 · Ciclos de estoque, devolução para avaliação, custo por c
   })
 
   it('ciclos encadeados: revenda sintética e segunda devolução abrem o ciclo 3 sem apagar o ciclo 2 (transação revertida)', async () => {
-    // A venda por (empresa, unidade, ciclo) pertence à migration de vendas (002000). Aqui a restrição atual de
-    // venda única por unidade é removida somente dentro de uma transação revertida, e a revenda do ciclo 2
+    // A venda por (empresa, unidade, ciclo) vem da migration de vendas (002000). Aqui a revenda do ciclo 2
+    // acontece numa transação revertida, e a revenda do ciclo 2
     // (custo 650 + 40 = 690, lucro 160 sobre R$ 850) é materializada por cópia da venda original.
     const conn = new PgClient({ connectionString: databaseUrl })
     await conn.connect()
     try {
       await conn.query('begin')
-      await conn.query(
-        `alter table public.sale_lines drop constraint sale_lines_company_item_unique_sale_key`,
-      )
       await conn.query(
         `create temp table resale_sale on commit drop as select * from public.sales where id = $1`,
         [sales.main],
@@ -926,7 +923,7 @@ describe('NEG-04 · Ciclos de estoque, devolução para avaliação, custo por c
       )
       await conn.query(
         `update resale_line
-            set id = gen_random_uuid(), sale_id = $1, delivery_date = $2::date,
+            set id = gen_random_uuid(), sale_id = $1, item_cycle_number = 2, delivery_date = $2::date,
                 competence_year = extract(year from $2::date)::integer,
                 competence_month = extract(month from $2::date)::integer,
                 allocated_cost_cents = 65000, direct_cost_cents = 4000, direct_cost_entry_count = 1,

@@ -241,7 +241,7 @@ create table public.sale_adjustments (
       and cost_completeness = 'not_applicable'
     )
   ),
-  constraint sale_adjustments_cost_completeness_check check (
+  constraint sale_adjustments_cost_amounts_check check (
     (
       cost_completeness = 'not_applicable'
       and reintegrated_cost_cents = 0
@@ -1312,11 +1312,11 @@ begin
         inp.expected_item_version,
         inp.orig_cycle_number
       from public.inventory_items i
-      join pg_catalog.unnest(
-        v_return_item_ids,
-        v_return_sale_line_ids,
-        v_return_exp_vers,
-        v_return_orig_cycles
+      join rows from (
+        pg_catalog.unnest(v_return_item_ids),
+        pg_catalog.unnest(v_return_sale_line_ids),
+        pg_catalog.unnest(v_return_exp_vers),
+        pg_catalog.unnest(v_return_orig_cycles)
       ) as inp(item_id, sale_line_id, expected_item_version, orig_cycle_number)
         on inp.item_id = i.id
       where i.company_id = p_company_id
@@ -1352,11 +1352,11 @@ begin
         inp.expected_item_version,
         inp.orig_cycle_number
       from public.inventory_items i
-      join pg_catalog.unnest(
-        v_return_item_ids,
-        v_return_sale_line_ids,
-        v_return_exp_vers,
-        v_return_orig_cycles
+      join rows from (
+        pg_catalog.unnest(v_return_item_ids),
+        pg_catalog.unnest(v_return_sale_line_ids),
+        pg_catalog.unnest(v_return_exp_vers),
+        pg_catalog.unnest(v_return_orig_cycles)
       ) as inp(item_id, sale_line_id, expected_item_version, orig_cycle_number)
         on inp.item_id = i.id
       where i.company_id = p_company_id
@@ -3628,7 +3628,8 @@ begin
             'carried_reservation_deposit_cents', p.carried_reservation_deposit_cents,
             'direct_receipts_gross_cents', p.direct_receipts_gross_cents,
             'direct_receipts_net_cash_cents', p.direct_receipts_net_cash_cents,
-            'total_receivable_settled_cents', p.total_receivable_settled_cents,
+            'total_receivable_settled_cents', p.total_receivable_settled_cents
+          ) || pg_catalog.jsonb_build_object(
             'cancelled_receivable_cents', p.cancelled_receivable_cents,
             'receivable_remaining_cents', p.receivable_remaining_cents,
             'receivable_status', p.receivable_status,
@@ -4312,7 +4313,8 @@ begin
       'profit_cents', v_sale.profit_cents,
       'carried_reservation_deposit_cents', v_sale.carried_reservation_deposit_cents,
       'direct_receipts_gross_cents', v_sale.direct_receipts_gross_cents,
-      'direct_receipts_net_cash_cents', v_sale.direct_receipts_net_cash_cents,
+      'direct_receipts_net_cash_cents', v_sale.direct_receipts_net_cash_cents
+    ) || pg_catalog.jsonb_build_object(
       'total_receivable_settled_cents', v_total_settled,
       'cancelled_receivable_cents', v_sale.cancelled_receivable_cents,
       'receivable_remaining_cents', v_receivable_remaining,
@@ -12562,9 +12564,9 @@ begin
     request_hash,
     request_payload,
     response_payload,
-    status,
     actor_user_id,
-    actor_source
+    actor_source,
+    status
   )
   values (
     p_company_id,
@@ -12572,10 +12574,10 @@ begin
     v_idempotency_key,
     v_tombstone_hash,
     pg_catalog.jsonb_build_object('abandoned', true),
-    null,
-    'abandoned',
+    pg_catalog.jsonb_build_object('status', 'abandoned'),
     v_actor_user_id,
-    'user'
+    'user',
+    'abandoned'
   )
   returning id into v_new_id;
 

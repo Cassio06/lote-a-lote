@@ -165,11 +165,11 @@ describe('NEG-04 · Upgrade aditivo 001800 -> 001900 -> 002000, RLS/grants e rol
       const constraintCheck = await conn.query<{ conname: string }>(
         `select conname from pg_constraint
          where conrelid = 'public.sale_lines'::regclass
-           and conname in ('sale_lines_company_sale_item_key', 'sale_lines_company_item_cycle_key')
+           and conname in ('sale_lines_company_sale_item_key', 'sale_lines_company_item_cycle_unique_sale_key')
          order by conname`,
       )
       expect(constraintCheck.rows.map((r) => r.conname)).toEqual([
-        'sale_lines_company_item_cycle_key',
+        'sale_lines_company_item_cycle_unique_sale_key',
         'sale_lines_company_sale_item_key',
       ])
 
@@ -290,14 +290,14 @@ describe('NEG-04 · Upgrade aditivo 001800 -> 001900 -> 002000, RLS/grants e rol
           p_idempotency_key => 'upg-neg04-adj-1'::text,
           p_sale_id => $2::uuid,
           p_expected_version => 1,
-          p_adjustment_kind => 'total_return'::text,
+          p_adjustment_kind => 'physical_return'::text,
           p_effective_date => ($3::date - 10),
           p_reason => 'Devolução sobre venda legada pré-NEG-04'::text,
           p_lines => jsonb_build_array(
             jsonb_build_object(
               'sale_line_id', $4::uuid,
-              'revenue_reversal_cents', 100000,
-              'returns_item_physically', true,
+              'revenue_adjustment_cents', 100000,
+              'physical_return', true,
               'expected_item_version', 2
             )
           )
