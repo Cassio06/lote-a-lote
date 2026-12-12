@@ -2577,6 +2577,7 @@ export function App({
                 initialItemIds={salesInitialItemIds}
                 initialReservationId={salesInitialReservationId}
                 initialView={salesInitialView}
+                initialQuery={destination?.sale}
                 detailBackLabel={
                   salesReturnOrigin?.kind === 'inteligencia'
                     ? 'Voltar à inteligência'
@@ -2638,6 +2639,7 @@ export function App({
                 companyId={company.companyId}
                 service={financeService}
                 initialObligationId={selectedObligationId}
+                initialQuery={destination?.finance}
                 onOpenAcquisition={handleOpenOriginAcquisitionFromFinance}
                 onOpenInventoryItem={handleOpenOriginInventoryItemFromFinance}
                 onOpenReservation={handleOpenReservationFromFinance}
@@ -2653,6 +2655,8 @@ export function App({
                 timezone={company.timezone}
                 service={analyticsService}
                 rankingsService={rankingsService}
+                initialRankingsQuery={destination?.rankings?.query}
+                initialRankingMetric={destination?.rankings?.metric}
                 performanceService={performanceService}
                 initialPerformanceView={performanceView?.scopeKey === analyticsScope ? performanceView : undefined}
                 openPerformanceOnMount={openPerformanceOnMount}
@@ -2676,6 +2680,7 @@ export function App({
                 companyId={company.companyId}
                 confirmationService={migrationConfirmationService ?? undefined}
                 openingService={migrationOpeningService ?? undefined}
+                initialStep={destination?.opening}
                 onSessionExpired={handleSessionExpired}
                 onPendingMarkerChanged={handleMigrationPendingMarkerChanged}
                 parseBrowserMigrationBatch={
