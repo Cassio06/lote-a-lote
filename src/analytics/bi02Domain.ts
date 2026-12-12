@@ -8,12 +8,16 @@ import {
   BI02_CONTRACT_VERSION,
   BI02_DEFAULT_MIN_SAMPLE,
   BI02_PENDING_CLASSIFICATION_GROUP_KEY,
+  BI02_PROFIT_BASES,
   type Bi02AverageProfit,
   type Bi02ConfirmedAlias,
+  type Bi02CoverageEvidence,
+  type Bi02CoverageSummary,
   type Bi02CostBasisCounts,
   type Bi02Eligibility,
   type Bi02Evidence,
   type Bi02Exclusion,
+  type Bi02AdjustmentAccounting,
   type Bi02Filters,
   type Bi02GroupAnalytics,
   type Bi02GroupBy,
@@ -24,6 +28,8 @@ import {
   type Bi02OperationalSaleFact,
   type Bi02OriginalDescription,
   type Bi02ProfitabilityExclusionReason,
+  type Bi02PriorSaleAdjustments,
+  type Bi02ProfitCoverage,
   type Bi02ProfitabilityMetrics,
   type Bi02RankedEntry,
   type Bi02Ranking,
@@ -368,6 +374,7 @@ interface GroupAccumulator {
   readonly descriptions: Map<string, { text: string; source: ConcreteAnalyticsDataSource; count: number }>
   readonly sources: Set<ConcreteAnalyticsDataSource>
   returnsOfPriorWindowSales: number
+  readonly priorAdjustments: Array<{ ref: string; revenue: bigint; impact: bigint | null }>
   readonly cohort: CohortAccumulator
 }
 
@@ -392,6 +399,7 @@ function createAccumulator(group: ResolvedBi02Group): GroupAccumulator {
     descriptions: new Map(),
     sources: new Set(),
     returnsOfPriorWindowSales: 0,
+    priorAdjustments: [],
     cohort: {
       aptAtStart: new Set(),
       entered: new Set(),
@@ -669,6 +677,65 @@ function belowMinimumSampled<T>(sample: Bi02SampleInfo): Bi02SampledMetric<T> {
 }
 
 // =============================================================================
+// Cobertura do recorte: sem evidência, nenhum total sai completo por omissão
+// =============================================================================
+
+/** Interpreta a evidência de cobertura; ausente ou `missing` equivale a não verificada. */
+export function resolveBi02Coverage(evidence: Bi02CoverageEvidence | undefined): Bi02CoverageSummary {
+  if (evidence === undefined) {
+    return { declared: 'not_provided', verified: false, reason: 'missing_period_coverage_evidence' }
+  }
+  if (evidence.declared === 'complete') {
+    return { declared: 'complete', verified: true, reason: null }
+  }
+  return {
+    declared: evidence.declared,
+    verified: false,
+    reason: evidence.declared === 'partial' ? 'partial_period_coverage' : 'missing_period_coverage_evidence',
+  }
+}
+
+function coverTotal<T>(
+  metric: Bi02Metric<T>,
+  coverage: Bi02CoverageSummary,
+  knownRecords: number,
+): Bi02Metric<T> {
+  if (coverage.verified || coverage.reason === null || metric.status !== 'available') return metric
+  return {
+    status: 'partial',
+    knownValue: metric.value,
+    knownRecordCount: knownRecords,
+    unavailableRecordCount: 0,
+    reason: coverage.reason,
+  }
+}
+
+/** Média sem cobertura verificada vira parcial; mantém o valor conhecido e a amostra. */
+function coverAverage<T>(
+  metric: Bi02SampledMetric<T>,
+  coverage: Bi02CoverageSummary,
+): Bi02SampledMetric<T> {
+  if (coverage.verified || coverage.reason === null || metric.status !== 'available') return metric
+  return {
+    status: 'partial',
+    knownValue: metric.value,
+    knownRecordCount: metric.sample.eligible,
+    unavailableRecordCount: 0,
+    reason: coverage.reason,
+    sample: metric.sample,
+  }
+}
+
+/** Percentual sem cobertura verificada fica indisponível, como na BI-01. */
+function coverPercent<T>(
+  metric: Bi02SampledMetric<T>,
+  coverage: Bi02CoverageSummary,
+): Bi02SampledMetric<T> {
+  if (coverage.verified || coverage.reason === null || metric.status !== 'available') return metric
+  return { status: 'unavailable', value: null, reason: coverage.reason, sample: metric.sample }
+}
+
+// =============================================================================
 // Volume
 // =============================================================================
 
@@ -723,6 +790,7 @@ function buildVolume(
 function buildTurnover(
   acc: GroupAccumulator,
   scope: Bi02ScopeSnapshot,
+  coverage: Bi02CoverageSummary,
 ): Bi02TurnoverMetrics {
   const observed: number[] = []
   const exclusionEntries: Array<{ reason: Bi02TurnoverExclusionReason; ref: string; units: number }> = []
@@ -766,8 +834,8 @@ function buildTurnover(
   return {
     definition: 'entry_to_effective_sale_days',
     observedDays: observed,
-    meanDays,
-    medianDays,
+    meanDays: coverAverage(meanDays, coverage),
+    medianDays: coverAverage(medianDays, coverage),
     evidence: buildEvidence(scope, acc.group.key, [...acc.sources], refs, eligibility),
   }
 }
@@ -808,9 +876,31 @@ function sumMetric(
   }
 }
 
+/** Combina uma soma conhecida com registros desconhecidos sem converter lacuna em zero. */
+function combineProfit(
+  knownValue: bigint,
+  knownRecords: number,
+  unknownRecords: number,
+  emptyReason: Bi02UnavailableReason | null,
+): Bi02Metric<bigint> {
+  if (emptyReason !== null) {
+    return { status: 'unavailable', value: null, reason: emptyReason }
+  }
+  if (unknownRecords === 0) return { status: 'available', value: knownValue }
+  if (knownRecords === 0) return { status: 'unavailable', value: null, reason: 'cost_unknown' }
+  return {
+    status: 'partial',
+    knownValue,
+    knownRecordCount: knownRecords,
+    unavailableRecordCount: unknownRecords,
+    reason: 'incomplete_cost_coverage',
+  }
+}
+
 function buildProfitability(
   acc: GroupAccumulator,
   scope: Bi02ScopeSnapshot,
+  coverage: Bi02CoverageSummary,
 ): Bi02ProfitabilityMetrics {
   const net = acc.contributions.filter((item) => !item.returned)
   const returned = acc.contributions.filter((item) => item.returned)
@@ -849,8 +939,6 @@ function buildProfitability(
       ? { status: 'available', value: 0n }
       : sumMetric(returned, (item) => item.profit, 'no_data', 'cost_unknown')
 
-  // Lucro total realizado atribuível: unidades líquidas + resíduo das devolvidas.
-  const everyUnitKnown = unknownNetUnits === 0 && returnedResidualProfitCents.status === 'available'
   const returnedKnownProfit =
     returnedResidualProfitCents.status === 'available'
       ? returnedResidualProfitCents.value
@@ -865,22 +953,52 @@ function buildProfitability(
     (sum, item) => sum + (item.profit === null ? 0 : item.units),
     0,
   )
-  let totalProfitCents: Bi02Metric<bigint>
-  if (acc.contributions.length === 0) {
-    totalProfitCents = { status: 'unavailable', value: null, reason: 'no_sales_in_period' }
-  } else if (everyUnitKnown) {
-    totalProfitCents = { status: 'available', value: knownNetProfit + returnedKnownProfit }
-  } else if (knownNetUnits + returnedKnownUnits === 0) {
-    totalProfitCents = { status: 'unavailable', value: null, reason: 'cost_unknown' }
-  } else {
-    totalProfitCents = {
-      status: 'partial',
-      knownValue: knownNetProfit + returnedKnownProfit,
-      knownRecordCount: knownNetUnits + returnedKnownUnits,
-      unavailableRecordCount: unknownNetUnits + returnedUnknownUnits,
-      reason: 'incomplete_cost_coverage',
+
+  // Base 1 · coorte de vendas do recorte: unidades líquidas + resíduo das devolvidas.
+  const cohortKnownProfit = knownNetProfit + returnedKnownProfit
+  const cohortKnownRecords = knownNetUnits + returnedKnownUnits
+  const cohortUnknownRecords = unknownNetUnits + returnedUnknownUnits
+  const salesCohortProfitCents = combineProfit(
+    cohortKnownProfit,
+    cohortKnownRecords,
+    cohortUnknownRecords,
+    acc.contributions.length === 0 ? 'no_sales_in_period' : null,
+  )
+
+  // Base 2 · competência: ajustes efetivos no recorte sobre vendas anteriores, no grupo da venda.
+  let priorKnownImpact = 0n
+  let priorKnownLines = 0
+  let priorUnknownLines = 0
+  let priorRevenueAdjustment = 0n
+  for (const entry of acc.priorAdjustments) {
+    priorRevenueAdjustment += entry.revenue
+    if (entry.impact === null) {
+      priorUnknownLines += 1
+    } else {
+      priorKnownImpact += entry.impact
+      priorKnownLines += 1
     }
   }
+  const priorSaleAdjustments: Bi02PriorSaleAdjustments = {
+    definition: 'adjustments_effective_in_window_on_sales_before_window',
+    lineCount: acc.priorAdjustments.length,
+    revenueAdjustmentCents: priorRevenueAdjustment,
+    profitImpactCents:
+      acc.priorAdjustments.length === 0
+        ? { status: 'available', value: 0n }
+        : combineProfit(priorKnownImpact, priorKnownLines, priorUnknownLines, null),
+    refs: sortedUnique(acc.priorAdjustments.map((entry) => entry.ref)),
+  }
+
+  const totalProfitCents =
+    acc.contributions.length === 0 && acc.priorAdjustments.length === 0
+      ? ({ status: 'unavailable', value: null, reason: 'no_sales_in_period' } as Bi02Metric<bigint>)
+      : combineProfit(
+          cohortKnownProfit + priorKnownImpact,
+          cohortKnownRecords + priorKnownLines,
+          cohortUnknownRecords + priorUnknownLines,
+          null,
+        )
 
   const sample = sampleInfo(knownNetUnits, unknownNetUnits, minimum)
 
@@ -964,16 +1082,30 @@ function buildProfitability(
   const eligibility = buildEligibility(knownNetUnits, exclusions)
 
   return {
+    bases: BI02_PROFIT_BASES,
     netUnits,
     costBasisCounts: costBasisCounts as Bi02CostBasisCounts,
-    recognizedRevenueCents,
-    cashReceivedCents,
+    recognizedRevenueCents: coverTotal(recognizedRevenueCents, coverage, netUnits),
+    cashReceivedCents: coverTotal(cashReceivedCents, coverage, netUnits),
     knownCostCents: knownNetCost,
-    totalProfitCents,
+    totalProfitCents: coverTotal(
+      totalProfitCents,
+      coverage,
+      cohortKnownRecords + priorKnownLines,
+    ),
+    salesCohortProfitCents: coverTotal(salesCohortProfitCents, coverage, cohortKnownRecords),
+    priorSaleAdjustments: {
+      ...priorSaleAdjustments,
+      profitImpactCents: coverTotal(
+        priorSaleAdjustments.profitImpactCents,
+        coverage,
+        priorKnownLines,
+      ),
+    },
     returnedResidualProfitCents,
-    averageProfitPerUnit,
-    marginPercent,
-    roiPercent,
+    averageProfitPerUnit: coverAverage(averageProfitPerUnit, coverage),
+    marginPercent: coverPercent(marginPercent, coverage),
+    roiPercent: coverPercent(roiPercent, coverage),
     negativeProfit: { unitCount: negativeCount, sumCents: negativeSum },
     evidence: buildEvidence(scope, acc.group.key, [...acc.sources], refs, eligibility),
   }
@@ -988,6 +1120,7 @@ function buildSellThrough(
   scope: Bi02ScopeSnapshot,
   cohortEvidence: Bi02OperationalDataset['cohort'] | undefined,
   isLegacy: boolean,
+  coverage: Bi02CoverageSummary,
 ): Bi02SellThroughMetrics {
   const cohort = acc.cohort
   const aptAtStart = cohort.aptAtStart.size
@@ -1040,7 +1173,7 @@ function buildSellThrough(
     soldFromCohort: sold,
     returnedFromCohort: cohort.numeratorReturned.size,
     nonSaleExits: cohort.nonSaleExits.size,
-    ratePercent,
+    ratePercent: coverPercent(ratePercent, coverage),
     numeratorExclusions: summarizeExclusions(cohort.numeratorExclusions),
     evidence: buildEvidence(
       scope,
@@ -1070,6 +1203,7 @@ function compareValues(a: bigint | number, b: bigint | number): number {
 }
 
 function buildRanking(
+  coverage: Bi02CoverageSummary,
   metric: Bi02RankingMetric,
   direction: 'descending' | 'ascending',
   tiebreakers: readonly string[],
@@ -1110,6 +1244,7 @@ function buildRanking(
   }
   return {
     metric,
+    coverage,
     direction,
     tiebreakers: [...tiebreakers, 'group_key_ascending'],
     ranked,
@@ -1121,7 +1256,10 @@ function secondaryDirection(label: string | undefined): number {
   return label !== undefined && label.endsWith('_ascending') ? 1 : -1
 }
 
-function rankGroups(groups: readonly Bi02GroupAnalytics[]): Readonly<Record<Bi02RankingMetric, Bi02Ranking>> {
+function rankGroups(
+  groups: readonly Bi02GroupAnalytics[],
+  coverage: Bi02CoverageSummary,
+): Readonly<Record<Bi02RankingMetric, Bi02Ranking>> {
   const unavailableUnranked = (
     group: Bi02GroupAnalytics,
     metric: Bi02SampledMetric<unknown> | Bi02Metric<unknown>,
@@ -1236,8 +1374,9 @@ function rankGroups(groups: readonly Bi02GroupAnalytics[]): Readonly<Record<Bi02
   }
 
   return {
-    volume: buildRanking('volume', 'descending', ['gross_units_descending'], volumeCandidates, volumeUnranked),
+    volume: buildRanking(coverage, 'volume', 'descending', ['gross_units_descending'], volumeCandidates, volumeUnranked),
     turnover: buildRanking(
+      coverage,
       'turnover',
       'ascending',
       ['mean_days_ascending', 'sample_size_descending'],
@@ -1245,6 +1384,7 @@ function rankGroups(groups: readonly Bi02GroupAnalytics[]): Readonly<Record<Bi02
       turnoverUnranked,
     ),
     sell_through: buildRanking(
+      coverage,
       'sell_through',
       'descending',
       ['cohort_size_descending'],
@@ -1252,6 +1392,7 @@ function rankGroups(groups: readonly Bi02GroupAnalytics[]): Readonly<Record<Bi02
       sellUnranked,
     ),
     total_profit: buildRanking(
+      coverage,
       'total_profit',
       'descending',
       ['net_units_descending'],
@@ -1259,14 +1400,15 @@ function rankGroups(groups: readonly Bi02GroupAnalytics[]): Readonly<Record<Bi02
       profitUnranked,
     ),
     average_profit_per_unit: buildRanking(
+      coverage,
       'average_profit_per_unit',
       'descending',
       ['total_profit_descending'],
       averageCandidates,
       averageUnranked,
     ),
-    margin: buildRanking('margin', 'descending', ['total_profit_descending'], marginCandidates, marginUnranked),
-    roi: buildRanking('roi', 'descending', ['total_profit_descending'], roiCandidates, roiUnranked),
+    margin: buildRanking(coverage, 'margin', 'descending', ['total_profit_descending'], marginCandidates, marginUnranked),
+    roi: buildRanking(coverage, 'roi', 'descending', ['total_profit_descending'], roiCandidates, roiUnranked),
   }
 }
 
@@ -1280,6 +1422,7 @@ function finalizeGroups(
   groupBy: Bi02GroupBy,
   cohortEvidence: Bi02OperationalDataset['cohort'] | undefined,
   isLegacy: boolean,
+  coverage: Bi02CoverageSummary,
 ): Bi02GroupAnalytics[] {
   return [...accumulators.values()]
     .sort((a, b) => compareCodepoint(a.group.key, b.group.key))
@@ -1288,6 +1431,7 @@ function finalizeGroups(
         (a, b) => compareCodepoint(a.source, b.source) || compareCodepoint(a.text, b.text),
       )
       return {
+        coverage,
         groupKey: acc.group.key,
         groupLabel: acc.group.label,
         groupBy,
@@ -1295,9 +1439,9 @@ function finalizeGroups(
         sources: ([...acc.sources] as ConcreteAnalyticsDataSource[]).sort(compareCodepoint),
         originalDescriptions,
         volume: buildVolume(acc, scope),
-        turnover: buildTurnover(acc, scope),
-        profitability: buildProfitability(acc, scope),
-        sellThrough: buildSellThrough(acc, scope, cohortEvidence, isLegacy),
+        turnover: buildTurnover(acc, scope, coverage),
+        profitability: buildProfitability(acc, scope, coverage),
+        sellThrough: buildSellThrough(acc, scope, cohortEvidence, isLegacy, coverage),
       }
     })
 }
@@ -1333,7 +1477,11 @@ function addOperational(
   startDay: number,
   endDay: number,
   accumulators: Map<string, GroupAccumulator>,
-): { accounting: Omit<Bi02ScopeAccounting, 'legacyRecordsConsidered'>; unattributed: Bi02UnattributedAdjustments } {
+): {
+  accounting: Omit<Bi02ScopeAccounting, 'legacyRecordsConsidered'>
+  unattributed: Bi02UnattributedAdjustments
+  adjustments: Bi02AdjustmentAccounting
+} {
   const groupBy = scope.groupBy
   const filters = scope.filters
   const dayOf = (iso: string, label: string): number => parseBi02IsoDay(iso, label)
@@ -1341,9 +1489,16 @@ function addOperational(
   let outsideWindow = 0
   let filteredOut = 0
   const inWindow: Bi02OperationalSaleFact[] = []
-  const outOfWindow: Bi02OperationalSaleFact[] = []
+  // Situação de cada linha de venda frente à consulta, para atribuir ajustes sem ambiguidade.
+  type LineStatus = 'kept' | 'prior' | 'future' | 'filtered' | 'duplicate'
+  const lineStatus = new Map<string, LineStatus>()
+  const factByLine = new Map<string, Bi02OperationalSaleFact>()
 
   for (const fact of dataset.saleFacts) {
+    if (factByLine.has(fact.unit.saleLineId)) {
+      throw new RangeError(`Linha de venda ${fact.unit.saleLineId} repetida no conjunto de fatos.`)
+    }
+    factByLine.set(fact.unit.saleLineId, fact)
     assertSameCompany(dataset.companyId, fact.companyId, `Venda ${fact.unit.saleLineId}`)
     assertCycle(fact.unit.itemCycleNumber, `Venda ${fact.unit.saleLineId}`)
     if (
@@ -1360,11 +1515,15 @@ function addOperational(
       passesSalesChannelFilter(fact.unit.salesChannel, filters.salesChannel)
     if (saleDay < startDay || saleDay > endDay) {
       outsideWindow += 1
-      if (passes) outOfWindow.push(fact)
+      lineStatus.set(
+        fact.unit.saleLineId,
+        !passes ? 'filtered' : saleDay < startDay ? 'prior' : 'future',
+      )
       continue
     }
     if (!passes) {
       filteredOut += 1
+      lineStatus.set(fact.unit.saleLineId, 'filtered')
       continue
     }
     inWindow.push(fact)
@@ -1382,6 +1541,7 @@ function addOperational(
     const key = cycleKey(dataset.companyId, fact.unit.itemId, fact.unit.itemCycleNumber)
     const acc = getAccumulator(accumulators, resolveBi02Group(fact.taxonomy, groupBy))
     if (seenCycles.has(key)) {
+      lineStatus.set(fact.unit.saleLineId, 'duplicate')
       acc.volumeExclusions.push({
         reason: 'duplicate_cycle_identity',
         ref: fact.unit.saleLineId,
@@ -1390,42 +1550,83 @@ function addOperational(
       continue
     }
     seenCycles.add(key)
+    lineStatus.set(fact.unit.saleLineId, 'kept')
     kept.push(fact)
   }
 
-  // Ajustes NEG-04 efetivos até o fim do recorte, atribuídos por linha de venda.
-  const keptLineIds = new Set(kept.map((fact) => fact.unit.saleLineId))
-  const outLineIds = new Set(outOfWindow.map((fact) => fact.unit.saleLineId))
-  const knownLineIds = new Set(dataset.saleFacts.map((fact) => fact.unit.saleLineId))
+  // Ajustes NEG-04: somente os efetivos dentro do recorte entram, uma única vez, atribuídos
+  // por linha ao grupo da venda original quando ela é comprovada (competência da BI-01).
   const linesByLine = new Map<string, AdjustmentLineWithRecord[]>()
   const priorReturnLineIds = new Set<string>()
   const unattributedRefs: string[] = []
   let unattributedKnownImpact = 0n
   let unattributedUnknown = 0
+  const adjustmentIds = new Set<string>()
+  const inWindowAdjustmentIds = new Set<string>()
+  const outsideAdjustmentIds = new Set<string>()
+  const seenAdjustmentItems = new Set<string>()
+  const adjustmentAccounting = {
+    linesOnWindowSales: 0,
+    linesOnPriorSales: 0,
+    linesIgnoredFilteredOut: 0,
+    linesIgnoredOnExcludedSales: 0,
+    duplicateLinesIgnored: 0,
+  }
+  const addUnattributed = (ref: string, impact: number | null): void => {
+    unattributedRefs.push(ref)
+    if (impact === null) unattributedUnknown += 1
+    else unattributedKnownImpact += BigInt(impact)
+  }
 
   for (const adjustment of dataset.adjustments ?? []) {
+    adjustmentIds.add(adjustment.adjustmentId)
     const effectiveDay = dayOf(adjustment.effectiveDate, `Ajuste ${adjustment.adjustmentId}`)
-    if (effectiveDay > endDay) continue
+    if (effectiveDay < startDay || effectiveDay > endDay) {
+      outsideAdjustmentIds.add(adjustment.adjustmentId)
+      continue
+    }
+    inWindowAdjustmentIds.add(adjustment.adjustmentId)
     const lines = adjustment.lines ?? []
     if (lines.length === 0) {
-      unattributedRefs.push(adjustment.adjustmentId)
-      if (adjustment.profitImpactCents === null) unattributedUnknown += 1
-      else unattributedKnownImpact += BigInt(adjustment.profitImpactCents)
+      const itemKey = `${adjustment.adjustmentId}|`
+      if (seenAdjustmentItems.has(itemKey)) {
+        adjustmentAccounting.duplicateLinesIgnored += 1
+        continue
+      }
+      seenAdjustmentItems.add(itemKey)
+      addUnattributed(adjustment.adjustmentId, adjustment.profitImpactCents)
       continue
     }
     for (const line of lines) {
-      if (keptLineIds.has(line.saleLineId)) {
+      const itemKey = `${adjustment.adjustmentId}|${line.saleLineId}`
+      if (seenAdjustmentItems.has(itemKey)) {
+        adjustmentAccounting.duplicateLinesIgnored += 1
+        continue
+      }
+      seenAdjustmentItems.add(itemKey)
+      const status = lineStatus.get(line.saleLineId)
+      if (status === undefined) {
+        addUnattributed(`${adjustment.adjustmentId}:${line.saleLineId}`, line.profitImpactCents)
+      } else if (status === 'kept') {
         const bucket = linesByLine.get(line.saleLineId) ?? []
         bucket.push({ adjustmentId: adjustment.adjustmentId, effectiveDate: adjustment.effectiveDate, line })
         linesByLine.set(line.saleLineId, bucket)
-      } else if (outLineIds.has(line.saleLineId)) {
-        if (line.physicalReturn && effectiveDay >= startDay) {
-          priorReturnLineIds.add(line.saleLineId)
-        }
-      } else if (!knownLineIds.has(line.saleLineId)) {
-        unattributedRefs.push(`${adjustment.adjustmentId}:${line.saleLineId}`)
-        if (line.profitImpactCents === null) unattributedUnknown += 1
-        else unattributedKnownImpact += BigInt(line.profitImpactCents)
+        adjustmentAccounting.linesOnWindowSales += 1
+      } else if (status === 'prior') {
+        const fact = factByLine.get(line.saleLineId) as Bi02OperationalSaleFact
+        const acc = getAccumulator(accumulators, resolveBi02Group(fact.taxonomy, groupBy))
+        acc.sources.add('operational')
+        acc.priorAdjustments.push({
+          ref: `${adjustment.adjustmentId}:${line.saleLineId}`,
+          revenue: BigInt(line.revenueAdjustmentCents),
+          impact: line.profitImpactCents === null ? null : BigInt(line.profitImpactCents),
+        })
+        if (line.physicalReturn) priorReturnLineIds.add(line.saleLineId)
+        adjustmentAccounting.linesOnPriorSales += 1
+      } else if (status === 'filtered') {
+        adjustmentAccounting.linesIgnoredFilteredOut += 1
+      } else {
+        adjustmentAccounting.linesIgnoredOnExcludedSales += 1
       }
     }
   }
@@ -1441,10 +1642,9 @@ function addOperational(
     acc.contributions.push(contribution)
     addDescription(acc, fact.taxonomy.originalTitle, 'operational')
   }
-  for (const fact of outOfWindow) {
-    if (priorReturnLineIds.has(fact.unit.saleLineId)) {
-      getAccumulator(accumulators, resolveBi02Group(fact.taxonomy, groupBy)).returnsOfPriorWindowSales += 1
-    }
+  for (const lineId of [...priorReturnLineIds].sort(compareCodepoint)) {
+    const fact = factByLine.get(lineId) as Bi02OperationalSaleFact
+    getAccumulator(accumulators, resolveBi02Group(fact.taxonomy, groupBy)).returnsOfPriorWindowSales += 1
   }
 
   // Movimentos que nunca viram venda: aparecem como exclusão do volume.
@@ -1543,7 +1743,15 @@ function addOperational(
       filteredOut,
       inScope: inWindow.length,
     },
+    adjustments: {
+      adjustmentsReceived: adjustmentIds.size,
+      effectiveInWindow: inWindowAdjustmentIds.size,
+      effectiveOutsideWindow: outsideAdjustmentIds.size,
+      ...adjustmentAccounting,
+      unattributedItems: unattributedRefs.length,
+    },
     unattributed: {
+      definition: 'adjustments_effective_in_window_without_provable_sale_line',
       count: unattributedRefs.length,
       knownProfitImpactCents: unattributedKnownImpact,
       unknownImpactCount: unattributedUnknown,
@@ -1632,7 +1840,19 @@ export function buildBi02Rankings(params: BuildBi02RankingsParams): Bi02Rankings
     filteredOut: 0,
     inScope: 0,
   }
+  let adjustments: Bi02AdjustmentAccounting = {
+    adjustmentsReceived: 0,
+    effectiveInWindow: 0,
+    effectiveOutsideWindow: 0,
+    linesOnWindowSales: 0,
+    linesOnPriorSales: 0,
+    unattributedItems: 0,
+    linesIgnoredFilteredOut: 0,
+    linesIgnoredOnExcludedSales: 0,
+    duplicateLinesIgnored: 0,
+  }
   let unattributed: Bi02UnattributedAdjustments = {
+    definition: 'adjustments_effective_in_window_without_provable_sale_line',
     count: 0,
     knownProfitImpactCents: 0n,
     unknownImpactCount: 0,
@@ -1654,6 +1874,7 @@ export function buildBi02Rankings(params: BuildBi02RankingsParams): Bi02Rankings
     const added = addOperational(params.operational, scope, validated.startDay, validated.endDay, accumulators)
     accounting = added.accounting
     unattributed = added.unattributed
+    adjustments = added.adjustments
   } else {
     if (params.legacy === undefined) {
       throw new Bi02QueryValidationError(
@@ -1672,22 +1893,48 @@ export function buildBi02Rankings(params: BuildBi02RankingsParams): Bi02Rankings
     )
   }
 
+  const coverage = resolveBi02Coverage(
+    isLegacy ? params.legacy?.coverage : params.operational?.coverage,
+  )
   const groups = finalizeGroups(
     accumulators,
     scope,
     scope.groupBy,
     params.operational?.cohort,
     isLegacy,
+    coverage,
   )
+  const narrowFilterActive =
+    scope.filters.category !== null ||
+    scope.filters.brand !== null ||
+    scope.filters.condition !== 'all' ||
+    scope.filters.salesChannel !== 'all'
+  const profitCoverage: Bi02ProfitCoverage = {
+    status: unattributed.count === 0 ? 'fully_attributed' : 'partial_unattributed_adjustments',
+    unattributedProfitImpactCents: coverTotal(
+      combineProfit(
+        unattributed.knownProfitImpactCents,
+        unattributed.count - unattributed.unknownImpactCount,
+        unattributed.unknownImpactCount,
+        null,
+      ),
+      coverage,
+      unattributed.count - unattributed.unknownImpactCount,
+    ),
+    narrowFilterActive,
+    adjustments,
+  }
   const report: Bi02RankingsReport = {
     available: true,
+    coverage,
     contractVersion: BI02_CONTRACT_VERSION,
     scope,
     groups,
-    rankings: rankGroups(groups),
+    rankings: rankGroups(groups, coverage),
     sampleFilterEffect: computeSampleFilterEffect(groups, scope.minSample),
     scopeAccounting: { ...accounting, legacyRecordsConsidered },
     unattributedAdjustments: unattributed,
+    profitCoverage,
   }
   return report
 }

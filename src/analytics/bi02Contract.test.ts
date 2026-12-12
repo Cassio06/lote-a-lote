@@ -208,7 +208,13 @@ function makeCohortEvent(
 function operational(
   parts: Partial<Omit<Bi02OperationalDataset, 'companyId' | 'timezone'>>,
 ): Bi02OperationalDataset {
-  return { companyId: COMPANY, timezone: 'America/Sao_Paulo', saleFacts: [], ...parts }
+  return {
+    companyId: COMPANY,
+    timezone: 'America/Sao_Paulo',
+    saleFacts: [],
+    coverage: { declared: 'complete' },
+    ...parts,
+  }
 }
 
 function query(overrides: Partial<Bi02RankingQuery> = {}): Bi02RankingQuery {
@@ -270,7 +276,7 @@ function legacyDataset(
   alias: Bi02ConfirmedAlias | null = null,
 ): Bi02LegacyDataset {
   const sales: Bi02LegacySaleFact[] = records.map((record) => ({ record, alias }))
-  return { companyId: COMPANY, timezone: 'America/Sao_Paulo', sales }
+  return { companyId: COMPANY, timezone: 'America/Sao_Paulo', sales, coverage: { declared: 'complete' } }
 }
 
 // =============================================================================
@@ -445,7 +451,7 @@ describe('BI-02 · CA-38 volume por unidade e ciclo', () => {
     expect(volume.tiebreakers).toEqual(['gross_units_descending', 'group_key_ascending'])
   })
 
-  it('devolução de venda anterior ao recorte é informada sem reduzir o volume do recorte', () => {
+  it('devolução de venda anterior não altera o volume do recorte, mas entra no lucro por competência', () => {
     const prior = makeFact({ line: 'L-old', item: 'I-old', date: '2026-02-10', revenue: 100_000, cost: 60_000 })
     const current = makeFact({ line: 'L-new', item: 'I-new', date: '2026-03-10' })
     const result = report(
@@ -456,6 +462,24 @@ describe('BI-02 · CA-38 volume por unidade e ciclo', () => {
     expect(gpu.volume.netUnits).toBe(1)
     expect(gpu.volume.returnsOfPriorWindowSales).toBe(1)
     expect(result.scopeAccounting).toMatchObject({ saleFactsConsidered: 2, outsideWindow: 1, inScope: 1 })
+    // Médias e razões seguem a coorte de vendas do recorte (1 unidade, lucro de 40.000)...
+    expect(gpu.profitability.salesCohortProfitCents).toEqual({ status: 'available', value: 40_000n })
+    expect(gpu.profitability.averageProfitPerUnit).toMatchObject({ status: 'below_minimum_sample' })
+    // ...e o lucro por competência reconhece o ajuste efetivo no recorte: 40.000 - 40.000.
+    expect(gpu.profitability.priorSaleAdjustments).toMatchObject({
+      definition: 'adjustments_effective_in_window_on_sales_before_window',
+      lineCount: 1,
+      revenueAdjustmentCents: 100_000n,
+      profitImpactCents: { status: 'available', value: -40_000n },
+      refs: ['ADJ-old:L-old'],
+    })
+    expect(gpu.profitability.totalProfitCents).toEqual({ status: 'available', value: 0n })
+    expect(gpu.profitability.bases).toEqual({
+      salesCohort: 'sales_effective_in_window_net_of_adjustments_effective_in_window',
+      competence: 'salesCohort_plus_adjustments_effective_in_window_on_prior_sales',
+    })
+    expect(result.profitCoverage.status).toBe('fully_attributed')
+    expect(result.profitCoverage.adjustments).toMatchObject({ linesOnPriorSales: 1, linesOnWindowSales: 0 })
   })
 
   it('devolução depois do fim do recorte não retira a venda do volume', () => {
@@ -473,10 +497,21 @@ describe('BI-02 · CA-38 volume por unidade e ciclo', () => {
     }
     const result = report(operational({ saleFacts: [fact], adjustments: [orphan] }))
     expect(result.unattributedAdjustments).toEqual({
+      definition: 'adjustments_effective_in_window_without_provable_sale_line',
       count: 1,
       knownProfitImpactCents: -2_000n,
       unknownImpactCount: 0,
       refs: ['ADJ-orphan'],
+    })
+    expect(result.profitCoverage).toMatchObject({
+      status: 'partial_unattributed_adjustments',
+      unattributedProfitImpactCents: { status: 'available', value: -2_000n },
+      narrowFilterActive: false,
+    })
+    // A parcela sem grupo não é somada a nenhum grupo.
+    expect(groupOf(result, 'category:GPU').profitability.totalProfitCents).toEqual({
+      status: 'available',
+      value: 40_000n,
     })
     expect(groupOf(result, 'category:GPU').volume.returnedUnits).toBe(0)
   })
@@ -1243,5 +1278,307 @@ describe('BI-02 · classificação determinística, empates e proveniência', ()
     expect(group.profitability.totalProfitCents).toMatchObject({ status: 'partial', unavailableRecordCount: 1 })
     expect(group.profitability.returnedResidualProfitCents).toMatchObject({ status: 'unavailable' })
     expect(group.profitability.evidence.eligibility.exclusions.map((item) => item.reason)).toContain('physical_return_reversed')
+  })
+})
+
+describe('BI-02 · ajustes por competência: venda em um mês, ajuste no seguinte', () => {
+  const FEB = { startDate: '2026-02-01', endDate: '2026-02-28' } as const
+  const MAR = { startDate: '2026-03-01', endDate: '2026-03-31' } as const
+  const BOTH = { startDate: '2026-02-01', endDate: '2026-03-31' } as const
+
+  // Venda de GPU em fevereiro (lucro 40.000) devolvida integralmente em março (impacto -40.000),
+  // mais uma venda de CPU em março para ter coorte no recorte de março.
+  const sold = makeFact({ line: 'FEB-1', item: 'I-feb', date: '2026-02-20', revenue: 100_000, cost: 60_000 })
+  const march = makeFact({ line: 'MAR-1', item: 'I-mar', date: '2026-03-12', category: 'CPU', revenue: 80_000, cost: 50_000 })
+  const dataset = operational({
+    saleFacts: [sold, march],
+    adjustments: [makeReturn('ADJ-FEB-RET', sold, '2026-03-10')],
+  })
+
+  it('janela de fevereiro: a venda conta e o ajuste de março fica de fora (sem lacuna)', () => {
+    const result = report(dataset, FEB)
+    const gpu = groupOf(result, 'category:GPU')
+    expect(gpu.volume).toMatchObject({ grossUnits: 1, returnedUnits: 0, netUnits: 1 })
+    expect(gpu.profitability.totalProfitCents).toEqual({ status: 'available', value: 40_000n })
+    expect(result.unattributedAdjustments.count).toBe(0)
+    expect(result.profitCoverage.adjustments).toMatchObject({
+      adjustmentsReceived: 1,
+      effectiveInWindow: 0,
+      effectiveOutsideWindow: 1,
+    })
+  })
+
+  it('janela de março: o ajuste vai ao grupo da venda original, sem alterar o volume de março', () => {
+    const result = report(dataset, MAR)
+    const gpu = groupOf(result, 'category:GPU')
+    expect(gpu.volume).toMatchObject({ grossUnits: 0, netUnits: 0, returnsOfPriorWindowSales: 1 })
+    expect(gpu.profitability.salesCohortProfitCents).toEqual({
+      status: 'unavailable',
+      value: null,
+      reason: 'no_sales_in_period',
+    })
+    expect(gpu.profitability.priorSaleAdjustments.profitImpactCents).toEqual({ status: 'available', value: -40_000n })
+    expect(gpu.profitability.totalProfitCents).toEqual({ status: 'available', value: -40_000n })
+    // O grupo da venda de março (CPU) não recebe o ajuste de GPU.
+    expect(groupOf(result, 'category:CPU').profitability.totalProfitCents).toEqual({
+      status: 'available',
+      value: 30_000n,
+    })
+    // Prejuízo por competência é válido e aparece no ranking de lucro total.
+    const ranking = result.rankings.total_profit.ranked
+    expect(ranking.map((entry) => [entry.groupKey, entry.sortValue])).toEqual([
+      ['category:CPU', '30000'],
+      ['category:GPU', '-40000'],
+    ])
+    expect(result.rankings.volume.unranked).toContainEqual({ groupKey: 'category:GPU', reason: 'no_sales_in_period' })
+  })
+
+  it('janela que cobre os dois meses: devolução da coorte reduz o volume e o ajuste não é contado duas vezes', () => {
+    const result = report(dataset, BOTH)
+    const gpu = groupOf(result, 'category:GPU')
+    expect(gpu.volume).toMatchObject({ grossUnits: 1, returnedUnits: 1, netUnits: 0, returnsOfPriorWindowSales: 0 })
+    expect(gpu.profitability.priorSaleAdjustments.lineCount).toBe(0)
+    expect(gpu.profitability.returnedResidualProfitCents).toEqual({ status: 'available', value: 0n })
+    expect(gpu.profitability.totalProfitCents).toEqual({ status: 'available', value: 0n })
+    expect(result.profitCoverage.adjustments).toMatchObject({ linesOnWindowSales: 1, linesOnPriorSales: 0 })
+  })
+
+  it('os totais dos recortes consecutivos reconciliam com o recorte combinado', () => {
+    const profitOf = (query: Partial<Bi02RankingQuery>): bigint => {
+      const total = report(dataset, { ...query, groupBy: 'condition' }).groups.reduce((sum, group) => {
+        const metric = group.profitability.totalProfitCents
+        return sum + (metric.status === 'available' ? metric.value : 0n)
+      }, 0n)
+      return total
+    }
+    expect(profitOf(FEB) + profitOf(MAR)).toBe(profitOf(BOTH))
+    expect(profitOf(BOTH)).toBe(30_000n)
+  })
+
+  it('caixa não se mistura com o ajuste de competência', () => {
+    const withCash = operational({
+      saleFacts: [{ ...sold, cashReceivedCents: cents(100_000) }, { ...march, cashReceivedCents: cents(20_000) }],
+      adjustments: [makeReturn('ADJ-FEB-RET', sold, '2026-03-10')],
+    })
+    const gpu = groupOf(report(withCash, MAR), 'category:GPU').profitability
+    // Nenhuma venda de GPU no recorte: sem caixa atribuível e sem efeito do ajuste no caixa.
+    expect(gpu.cashReceivedCents).toMatchObject({ status: 'unavailable' })
+    expect(gpu.totalProfitCents).toEqual({ status: 'available', value: -40_000n })
+    const cpu = groupOf(report(withCash, MAR), 'category:CPU').profitability
+    expect(cpu.cashReceivedCents).toEqual({ status: 'available', value: 20_000n })
+  })
+
+  it('ajuste sobre venda anterior com custo desconhecido deixa o total parcial, sem inventar zero', () => {
+    const unknownPrior = makeFact({ line: 'FEB-U', item: 'I-febu', date: '2026-02-20', cost: null })
+    const adjustment: OperationalSaleAdjustmentRecord = {
+      adjustmentId: 'ADJ-U',
+      saleId: unknownPrior.unit.saleId,
+      adjustmentKind: 'post_sale_discount',
+      effectiveDate: '2026-03-05',
+      competenceYear: 2026,
+      competenceMonth: 3,
+      revenueAdjustmentCents: cents(5_000),
+      cancelledReceivableCents: cents(0),
+      costCompleteness: 'unknown',
+      reintegratedCostCents: null,
+      profitImpactCents: null,
+      reason: 'Desconto sobre venda sem custo',
+      lines: [
+        {
+          saleLineId: 'FEB-U',
+          itemId: 'I-febu',
+          physicalReturn: false,
+          revenueAdjustmentCents: cents(5_000),
+          reintegratedCostCents: null,
+          profitImpactCents: null,
+        },
+      ],
+    }
+    const result = report(operational({ saleFacts: [unknownPrior, march], adjustments: [adjustment] }), MAR)
+    const gpu = groupOf(result, 'category:GPU').profitability
+    expect(gpu.priorSaleAdjustments.profitImpactCents).toMatchObject({ status: 'unavailable', reason: 'cost_unknown' })
+    expect(gpu.totalProfitCents).toMatchObject({ status: 'unavailable', reason: 'cost_unknown' })
+  })
+
+  it('ajuste sem linha só entra nas lacunas quando efetivo dentro do recorte', () => {
+    const orphan = (id: string, date: string, impact: number | null): OperationalSaleAdjustmentRecord => ({
+      ...makeReturn(id, sold, date),
+      lines: undefined,
+      profitImpactCents: impact === null ? null : signed(impact),
+    })
+    const withOrphans = operational({
+      saleFacts: [march],
+      adjustments: [
+        orphan('ORPH-BEFORE', '2026-02-27', -1_000), // antes do recorte de março
+        orphan('ORPH-IN', '2026-03-15', -2_000),
+        orphan('ORPH-IN-UNKNOWN', '2026-03-16', null),
+        orphan('ORPH-AFTER', '2026-04-02', -4_000), // depois do recorte
+      ],
+    })
+    const result = report(withOrphans, MAR)
+    expect(result.unattributedAdjustments).toMatchObject({
+      count: 2,
+      knownProfitImpactCents: -2_000n,
+      unknownImpactCount: 1,
+      refs: ['ORPH-IN', 'ORPH-IN-UNKNOWN'],
+    })
+    expect(result.profitCoverage).toMatchObject({
+      status: 'partial_unattributed_adjustments',
+      unattributedProfitImpactCents: {
+        status: 'partial',
+        knownValue: -2_000n,
+        knownRecordCount: 1,
+        unavailableRecordCount: 1,
+      },
+      adjustments: { adjustmentsReceived: 4, effectiveInWindow: 2, effectiveOutsideWindow: 2, unattributedItems: 2 },
+    })
+    // Os mesmos ajustes caem inteiros na lacuna do recorte em que são efetivos, nunca em dois.
+    const april = report(withOrphans, { startDate: '2026-04-01', endDate: '2026-04-30' })
+    expect(april.unattributedAdjustments.refs).toEqual(['ORPH-AFTER'])
+    const february = report(withOrphans, FEB)
+    expect(february.unattributedAdjustments.refs).toEqual(['ORPH-BEFORE'])
+  })
+
+  it('linha desconhecida entra na lacuna uma única vez, mesmo repetida na entrada', () => {
+    const base = makeReturn('ADJ-GHOST', sold, '2026-03-10')
+    const ghost: OperationalSaleAdjustmentRecord = {
+      ...base,
+      lines: base.lines?.map((line) => ({ ...line, saleLineId: 'L-nao-existe' })),
+    }
+    const result = report(operational({ saleFacts: [march], adjustments: [ghost, ghost] }), MAR)
+    expect(result.unattributedAdjustments).toMatchObject({ count: 1, refs: ['ADJ-GHOST:L-nao-existe'] })
+    expect(result.profitCoverage.adjustments.duplicateLinesIgnored).toBe(1)
+    expect(result.profitCoverage.adjustments.adjustmentsReceived).toBe(1)
+  })
+
+  it('linha de venda filtrada ou posterior ao recorte é descartada com contagem, sem lacuna', () => {
+    const filteredPrior = makeFact({ line: 'FEB-CPU', item: 'I-febcpu', date: '2026-02-20', category: 'CPU' })
+    const later = makeFact({ line: 'APR-1', item: 'I-apr', date: '2026-04-10' })
+    const result = report(
+      operational({
+        saleFacts: [sold, filteredPrior, later, march],
+        adjustments: [
+          makeReturn('ADJ-GPU', sold, '2026-03-10'),
+          makeReturn('ADJ-CPU', filteredPrior, '2026-03-11'),
+          makeReturn('ADJ-APR', later, '2026-03-12'), // data efetiva anterior à venda: dado incoerente
+        ],
+      }),
+      { ...MAR, filters: { category: 'GPU' } },
+    )
+    expect(result.profitCoverage.adjustments).toMatchObject({
+      linesOnPriorSales: 1,
+      linesIgnoredFilteredOut: 1,
+      linesIgnoredOnExcludedSales: 1,
+      unattributedItems: 0,
+    })
+    expect(result.profitCoverage.narrowFilterActive).toBe(true)
+    expect(result.groups.map((group) => group.groupKey)).toEqual(['category:GPU'])
+  })
+
+  it('rejeita linha de venda repetida no conjunto de fatos', () => {
+    expect(() => report(operational({ saleFacts: [sold, sold] }))).toThrow(/repetida/)
+  })
+})
+
+describe('BI-02 · cobertura do recorte: sem evidência, nenhum total sai completo', () => {
+  const facts = [1, 2, 3].map((n) =>
+    makeFact({ line: `CV${n}`, item: `I-cv${n}`, revenue: 100_000, cost: 60_000 }, { entryDays: n }),
+  )
+  const cohortEvents = facts.map((fact) =>
+    makeCohortEvent(`EV-${fact.unit.itemId}`, 'apt_at_start', fact.unit.itemId, '2026-03-01'),
+  )
+  const base = operational({
+    saleFacts: facts,
+    cohort: { start: 'proven', entries: 'proven', states: 'proven', events: cohortEvents },
+  })
+
+  it('com cobertura completa declarada os totais e razões ficam disponíveis (controle)', () => {
+    const result = report(base)
+    const group = groupOf(result, 'category:GPU')
+    expect(result.coverage).toEqual({ declared: 'complete', verified: true, reason: null })
+    expect(group.profitability.totalProfitCents).toEqual({ status: 'available', value: 120_000n })
+    expect(group.profitability.marginPercent.status).toBe('available')
+    expect(group.sellThrough.ratePercent).toMatchObject({ status: 'available', value: 100 })
+  })
+
+  it.each([
+    ['ausente', undefined, 'not_provided', 'missing_period_coverage_evidence'],
+    ['declarada como missing', { declared: 'missing' as const }, 'missing', 'missing_period_coverage_evidence'],
+    ['declarada como partial', { declared: 'partial' as const }, 'partial', 'partial_period_coverage'],
+  ])('cobertura %s: totais parciais, razões e taxa indisponíveis, nada fora do ranking financeiro', (_label, coverage, declared, reason) => {
+    const dataset: Bi02OperationalDataset = { ...base, coverage }
+    const result = report(dataset)
+    const group = groupOf(result, 'category:GPU')
+    expect(result.coverage).toEqual({ declared, verified: false, reason })
+    expect(group.coverage).toEqual(result.coverage)
+    expect(group.profitability.totalProfitCents).toMatchObject({
+      status: 'partial',
+      knownValue: 120_000n,
+      knownRecordCount: 3,
+      unavailableRecordCount: 0,
+      reason,
+    })
+    expect(group.profitability.recognizedRevenueCents).toMatchObject({ status: 'partial', knownValue: 300_000n, reason })
+    expect(group.profitability.salesCohortProfitCents).toMatchObject({ status: 'partial', reason })
+    expect(group.profitability.averageProfitPerUnit).toMatchObject({ status: 'partial', reason })
+    expect(group.profitability.marginPercent).toMatchObject({ status: 'unavailable', reason })
+    expect(group.profitability.roiPercent).toMatchObject({ status: 'unavailable', reason })
+    expect(group.turnover.meanDays).toMatchObject({ status: 'partial', knownValue: 2, reason })
+    expect(group.turnover.medianDays).toMatchObject({ status: 'partial', knownValue: 2, reason })
+    expect(group.sellThrough.ratePercent).toMatchObject({ status: 'unavailable', reason })
+    // Quantidades continuam visíveis, mas os rankings carregam a cobertura e não ranqueiam parciais.
+    expect(group.volume.netUnits).toBe(3)
+    expect(result.rankings.volume.coverage.verified).toBe(false)
+    expect(result.rankings.total_profit.ranked).toEqual([])
+    expect(result.rankings.total_profit.unranked).toEqual([
+      { groupKey: 'category:GPU', reason: 'partial_result_not_comparable' },
+    ])
+    expect(result.rankings.margin.unranked).toEqual([{ groupKey: 'category:GPU', reason }])
+  })
+
+  it('o ajuste de venda anterior também não gera total completo sem cobertura', () => {
+    const prior = makeFact({ line: 'PR-1', item: 'I-pr1', date: '2026-02-10' })
+    const dataset: Bi02OperationalDataset = {
+      ...base,
+      coverage: undefined,
+      saleFacts: [...facts, prior],
+      adjustments: [makeReturn('ADJ-PR', prior, '2026-03-15')],
+    }
+    const group = groupOf(report(dataset), 'category:GPU')
+    expect(group.profitability.priorSaleAdjustments.profitImpactCents).toMatchObject({
+      status: 'partial',
+      knownValue: -40_000n,
+      reason: 'missing_period_coverage_evidence',
+    })
+    expect(group.profitability.totalProfitCents).toMatchObject({ status: 'partial', knownValue: 80_000n })
+  })
+
+  it('custo desconhecido mantém o motivo de custo mesmo sem cobertura (mais específico)', () => {
+    const dataset: Bi02OperationalDataset = {
+      ...base,
+      coverage: undefined,
+      saleFacts: [...facts, makeFact({ line: 'CV4', item: 'I-cv4', cost: null })],
+    }
+    expect(groupOf(report(dataset), 'category:GPU').profitability.totalProfitCents).toMatchObject({
+      status: 'partial',
+      reason: 'incomplete_cost_coverage',
+    })
+  })
+
+  it('legado sem evidência de cobertura também não produz totais completos', () => {
+    const records = [legacyRecord('LC-1'), legacyRecord('LC-2'), legacyRecord('LC-3')]
+    const response = buildBi02Rankings({
+      companyId: COMPANY,
+      query: query({ source: 'legacy' }),
+      legacy: { ...legacyDataset(records), coverage: undefined },
+    })
+    if (!response.available) throw new Error('indisponível')
+    const group = groupOf(response, BI02_PENDING_CLASSIFICATION_GROUP_KEY)
+    expect(response.coverage).toMatchObject({ declared: 'not_provided', verified: false })
+    expect(group.profitability.totalProfitCents).toMatchObject({
+      status: 'partial',
+      reason: 'missing_period_coverage_evidence',
+    })
+    expect(group.profitability.marginPercent).toMatchObject({ status: 'unavailable' })
   })
 })

@@ -8,6 +8,7 @@ import type { SaleChannel } from '../domain/sales'
 import type {
   AnalyticsResult,
   ConcreteAnalyticsDataSource,
+  DeclaredPeriodCoverage,
   LegacyMonthlySaleRecord,
   MetricUnavailableReason,
   OperationalSaleAdjustmentRecord,
@@ -245,6 +246,28 @@ export type Bi02Metric<T> =
     }
 
 // =============================================================================
+// Evidência de cobertura do recorte (RF-11 §3.11.4 · CA-42)
+// =============================================================================
+
+/**
+ * Evidência explícita de que o conjunto de fatos entregue cobre o recorte inteiro (por exemplo,
+ * derivada dos fechamentos mensais da BI-01). Sem ela, nenhum total sai como completo.
+ */
+export interface Bi02CoverageEvidence {
+  readonly declared: DeclaredPeriodCoverage
+  readonly note?: string | null
+}
+
+export interface Bi02CoverageSummary {
+  /** `not_provided` quando o backend não enviou a evidência (tratado como ausente). */
+  readonly declared: DeclaredPeriodCoverage | 'not_provided'
+  /** Somente `true` com cobertura `complete` declarada. */
+  readonly verified: boolean
+  /** Motivo aplicado às métricas quando a cobertura não está verificada. */
+  readonly reason: 'missing_period_coverage_evidence' | 'partial_period_coverage' | null
+}
+
+// =============================================================================
 // Taxonomia e variantes de hardware
 // =============================================================================
 
@@ -383,6 +406,8 @@ export interface Bi02OperationalDataset {
   readonly adjustments?: readonly OperationalSaleAdjustmentRecord[]
   readonly movements?: readonly Bi02NonSaleMovementFact[]
   readonly cohort?: Bi02CohortEvidence
+  /** Evidência de cobertura do recorte; ausente equivale a cobertura não verificada. */
+  readonly coverage?: Bi02CoverageEvidence
 }
 
 export interface Bi02LegacySaleFact {
@@ -395,6 +420,8 @@ export interface Bi02LegacyDataset {
   readonly companyId: string
   readonly timezone: string
   readonly sales: readonly Bi02LegacySaleFact[]
+  /** Evidência de cobertura do recorte; ausente equivale a cobertura não verificada. */
+  readonly coverage?: Bi02CoverageEvidence
 }
 
 // =============================================================================
@@ -423,7 +450,11 @@ export interface Bi02VolumeMetrics {
     readonly operationalUnits: number
     readonly legacyUnits: number
   }
-  /** Devoluções efetivas no recorte de vendas anteriores ao recorte (informativo). */
+  /**
+   * Vendas anteriores ao recorte com devolução física efetiva dentro dele. Não alteram o volume
+   * da coorte de vendas do recorte, mas o impacto financeiro entra no lucro total por competência
+   * (`profitability.priorSaleAdjustments`).
+   */
   readonly returnsOfPriorWindowSales: number
   readonly evidence: Bi02Evidence<Bi02VolumeExclusionReason>
 }
@@ -470,7 +501,28 @@ export interface Bi02AverageProfit {
   readonly basis: { readonly totalProfitCents: AggregateMoneyCents; readonly units: number }
 }
 
+/**
+ * Ajustes NEG-04 efetivos dentro do recorte sobre vendas anteriores ao recorte, atribuídos ao
+ * grupo da venda original quando a linha da venda é comprovada. Entram no lucro total por
+ * competência e nunca no volume, no giro, nas médias, na margem ou no ROI da coorte de vendas.
+ */
+export interface Bi02PriorSaleAdjustments {
+  readonly definition: 'adjustments_effective_in_window_on_sales_before_window'
+  readonly lineCount: number
+  readonly revenueAdjustmentCents: AggregateMoneyCents
+  readonly profitImpactCents: Bi02Metric<AggregateMoneyCents>
+  /** Referências `ajuste:linha`, ordenadas. */
+  readonly refs: readonly string[]
+}
+
+export const BI02_PROFIT_BASES = {
+  salesCohort: 'sales_effective_in_window_net_of_adjustments_effective_in_window',
+  competence: 'salesCohort_plus_adjustments_effective_in_window_on_prior_sales',
+} as const
+
 export interface Bi02ProfitabilityMetrics {
+  /** Bases distintas: coorte de vendas (médias, margem, ROI) e competência (lucro total). */
+  readonly bases: typeof BI02_PROFIT_BASES
   /** Unidades líquidas (não devolvidas) que compõem a base de médias e razões. */
   readonly netUnits: number
   readonly costBasisCounts: Bi02CostBasisCounts
@@ -480,8 +532,15 @@ export interface Bi02ProfitabilityMetrics {
   readonly cashReceivedCents: Bi02Metric<AggregateMoneyCents>
   /** Custo pertinente das unidades líquidas com custo conhecido. */
   readonly knownCostCents: AggregateMoneyCents
-  /** Lucro realizado atribuível, incluindo o resíduo de unidades devolvidas. */
+  /**
+   * Lucro por competência: coorte de vendas do recorte (líquida dos ajustes efetivos no recorte,
+   * com o resíduo das devolvidas) mais os ajustes efetivos no recorte sobre vendas anteriores.
+   */
   readonly totalProfitCents: Bi02Metric<AggregateMoneyCents>
+  /** Parcela do lucro total vinda da coorte de vendas do recorte (inclui o resíduo das devolvidas). */
+  readonly salesCohortProfitCents: Bi02Metric<AggregateMoneyCents>
+  /** Parcela do lucro total vinda de ajustes sobre vendas anteriores ao recorte. */
+  readonly priorSaleAdjustments: Bi02PriorSaleAdjustments
   /** Resíduo de lucro de unidades devolvidas (ex.: taxa retida), já contido no total. */
   readonly returnedResidualProfitCents: Bi02Metric<AggregateMoneyCents>
   readonly averageProfitPerUnit: Bi02SampledMetric<Bi02AverageProfit>
@@ -519,6 +578,7 @@ export interface Bi02SellThroughMetrics {
 }
 
 export interface Bi02GroupAnalytics {
+  readonly coverage: Bi02CoverageSummary
   readonly groupKey: string
   readonly groupLabel: string
   readonly groupBy: Bi02GroupBy
@@ -557,6 +617,7 @@ export interface Bi02UnrankedEntry {
 
 export interface Bi02Ranking {
   readonly metric: Bi02RankingMetric
+  readonly coverage: Bi02CoverageSummary
   readonly direction: 'descending' | 'ascending'
   /** Cadeia determinística de desempate, da primeira à última. */
   readonly tiebreakers: readonly string[]
@@ -582,15 +643,46 @@ export interface Bi02ScopeAccounting {
   readonly legacyRecordsConsidered: number
 }
 
+/**
+ * Ajustes efetivos dentro do recorte cuja linha de venda não pôde ser provada. Pertencem à
+ * empresa, não a um grupo, e nunca são somados aos grupos nem contados duas vezes.
+ */
 export interface Bi02UnattributedAdjustments {
+  readonly definition: 'adjustments_effective_in_window_without_provable_sale_line'
   readonly count: number
   readonly knownProfitImpactCents: AggregateMoneyCents
   readonly unknownImpactCount: number
   readonly refs: readonly string[]
 }
 
+export interface Bi02AdjustmentAccounting {
+  /** Ajustes distintos recebidos (por identificador). */
+  readonly adjustmentsReceived: number
+  readonly effectiveInWindow: number
+  readonly effectiveOutsideWindow: number
+  /** Linhas efetivas no recorte aplicadas à coorte de vendas do recorte. */
+  readonly linesOnWindowSales: number
+  /** Linhas efetivas no recorte aplicadas ao grupo de vendas anteriores ao recorte. */
+  readonly linesOnPriorSales: number
+  /** Itens sem venda comprovada (ajuste sem linha ou linha desconhecida). */
+  readonly unattributedItems: number
+  readonly linesIgnoredFilteredOut: number
+  readonly linesIgnoredOnExcludedSales: number
+  readonly duplicateLinesIgnored: number
+}
+
+export interface Bi02ProfitCoverage {
+  readonly status: 'fully_attributed' | 'partial_unattributed_adjustments'
+  /** Parcela sem grupo, em centavos (conhecida) com contagem do que é desconhecido. */
+  readonly unattributedProfitImpactCents: Bi02Metric<AggregateMoneyCents>
+  /** Com filtros estreitos, ajustes sem linha não podem ser atribuídos a um recorte filtrado. */
+  readonly narrowFilterActive: boolean
+  readonly adjustments: Bi02AdjustmentAccounting
+}
+
 export interface Bi02RankingsReport {
   readonly available: true
+  readonly coverage: Bi02CoverageSummary
   readonly contractVersion: typeof BI02_CONTRACT_VERSION
   readonly scope: Bi02ScopeSnapshot
   readonly groups: readonly Bi02GroupAnalytics[]
@@ -599,6 +691,7 @@ export interface Bi02RankingsReport {
   readonly scopeAccounting: Bi02ScopeAccounting
   /** Ajustes que não puderam ser atribuídos a uma unidade (ficam fora dos grupos). */
   readonly unattributedAdjustments: Bi02UnattributedAdjustments
+  readonly profitCoverage: Bi02ProfitCoverage
 }
 
 export interface Bi02ReconciledRankingsUnavailable {
