@@ -354,3 +354,5 @@ export {
   type StockSuggestionLookup,
   type StoredOpeningCommandSnapshot,
 } from './openingDomain'
+
+export { createSupabaseMigrationOpeningReviewService } from './supabaseMigrationOpeningReviewService'

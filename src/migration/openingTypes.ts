@@ -203,6 +203,11 @@ export interface OpeningLimits {
   readonly maxAfterCutoffRecordIds: number
   /** Teto de pares candidatos exibidos por linha legada. Precisa ser <= o teto de reconhecimento. */
   readonly maxOverlapPairsPerLegacyRecord: number
+  /**
+   * Teto de linhas legadas com candidatos listadas por revisão. As que passam do teto contam
+   * como não revisadas e rebaixam a cobertura da fonte legada para `partial_bounded`.
+   */
+  readonly maxOverlapLegacyReviews: number
   readonly maxUnitCostCents: number
   readonly maxBalanceCents: bigint
 }
@@ -220,6 +225,7 @@ export const OPENING_LIMITS: OpeningLimits = {
   maxStraddlingRecordIds: 200,
   maxAfterCutoffRecordIds: 50,
   maxOverlapPairsPerLegacyRecord: 20,
+  maxOverlapLegacyReviews: 500,
   maxUnitCostCents: 100_000_000_000,
   maxBalanceCents: 100_000_000_000_000n,
 } as const
@@ -494,9 +500,17 @@ export interface OpeningHistoryBucket {
 export interface OpeningHistoryDigest {
   /** Todas as vendas operacionais da empresa. */
   readonly operational: OpeningHistoryBucket
+  /**
+   * Vendas operacionais com ajuste pós-venda (NEG-04). Os agregados usam o valor cobrado na
+   * entrega e não descontam esses ajustes. Ausente quando a fonte não informa.
+   */
+  readonly operationalSalesWithAdjustmentsCount?: number
   /** Vendas legadas antes do corte, sem candidatos, com busca completa. */
   readonly legacyVerifiedNoCandidate: OpeningHistoryBucket
-  /** Vendas legadas sem candidatos cuja busca não é verificável (cobertura ou competência). */
+  /**
+   * Vendas legadas antes do corte sem busca verificável: cobertura, competência desconhecida
+   * ou candidatos fora do recorte de `legacyReviews`.
+   */
   readonly legacyNotReviewedCount: number
   readonly straddling: {
     readonly competenceYear: number | null
@@ -505,7 +519,7 @@ export interface OpeningHistoryDigest {
     readonly recordCount: number
     readonly recordIds: readonly string[]
     readonly recordIdsTruncated: boolean
-    /** Vendas legadas do mês atravessado SEM candidatos (as com candidatos estão em reviews). */
+    /** Vendas legadas do mês atravessado fora de `legacyReviews`. */
     readonly salesWithoutCandidatesCount: number
   }
   readonly afterCutoff: {
@@ -518,7 +532,7 @@ export interface OpeningHistoryDigest {
 
 /**
  * Digest e impressões digitais dos registros lidos. A impressão digital é o SHA-256 das
- * linhas canônicas em ordem de id: qualquer mudança em qualquer registro (valor, versão
+ * impressões por linha em ordem de id: qualquer mudança em qualquer registro (valor, versão
  * de mapeamento, hash do arquivo) altera a versão da revisão sem trazer o histórico.
  */
 export interface OpeningHistoryContext {
