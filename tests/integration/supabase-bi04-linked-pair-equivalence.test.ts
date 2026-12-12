@@ -51,6 +51,12 @@ const readMonth = async (month: number) =>
 const blockersOf = async (legacy: string, sale: string): Promise<readonly BlockerCode[]> =>
   (await pairOf(client, scope.company, legacy, sale)).blockers
 
+const readEquivalentCount = async (openingId: string) =>
+  (await client.query<{ count: string }>(
+    'select equivalent_count::text as count from internal.compute_bi04_equal_linked_sales($1, $2, 2026, 3)',
+    [scope.company, openingId],
+  )).rows[0]!.count
+
 /** Um par legado/venda com valores dados e a decisão `link_same_fact`, confirmado numa abertura. */
 async function linkedPair(
   spec: { revenue?: number; cost?: number; saleRevenue?: number; saleCost?: number | null; label?: string; month?: number } = {},
@@ -127,6 +133,37 @@ describe('BI-04 · vínculos 1:1 · par equivalente', () => {
 })
 
 describe('BI-04 · vínculos 1:1 · o que bloqueia a equivalência', () => {
+  it.each(['operacional', 'legado'] as const)(
+    'candidato %s acrescentado depois da abertura apenas pelo título bloqueia na leitura viva',
+    async (source) => {
+      const { opening, month } = await linkedPair({ label: 'Placa de vídeo equivalente' })
+      expect(await readEquivalentCount(opening.openingId)).toBe('1')
+
+      if (source === 'operacional') {
+        await seedOperationalSales(client, scope.company, [
+          { titles: ['PLACA DE VIDEO EQUIVALENTE revisada'], month, revenue: 75_000, cost: 25_000 },
+        ])
+      } else {
+        await seedLegacyBackdated(client, scope, [
+          { label: 'PLACA DE VIDEO EQUIVALENTE revisada', month, revenue: 75_000, cost: 25_000 },
+        ])
+      }
+
+      expect(await readEquivalentCount(opening.openingId)).toBe('0')
+      expect(await readMonth(month)).toEqual({ status: 'blocked', reason: 'history_proof_unverified' })
+    },
+  )
+
+  it('venda restaurada com contador de ajuste mas sem evento não é equivalente', async () => {
+    const { sale, opening, month } = await linkedPair()
+    expect(await readEquivalentCount(opening.openingId)).toBe('1')
+    await client.query('set local session_replication_role = replica')
+    await client.query('update public.sales set adjusted_revenue_total_cents = 1000 where id = $1', [sale])
+
+    expect(await readEquivalentCount(opening.openingId)).toBe('0')
+    expect(await readMonth(month)).toEqual({ status: 'blocked', reason: 'linked_values_pending' })
+  })
+
   it('receita divergente fica selada como pendente e o oráculo bloqueia', async () => {
     const { legacy, sale, month } = await linkedPair({ revenue: 90_000, saleRevenue: 80_000, label: 'Fonte divergente' })
     const sealed = (await client.query('select state, values_diverge from public.opening_overlap_decisions where company_id = $1', [scope.company])).rows

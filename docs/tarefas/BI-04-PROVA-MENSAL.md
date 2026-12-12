@@ -286,3 +286,7 @@ A migração `20261212170000` conta uma única vez vínculos 1:1 com receita e c
 operacionais, cabeçalho coerente e custo conhecido. Verifica a cardinalidade nas duas pontas contra candidatos
 vivos e decisões seladas. Uma segunda candidata mantém o mês bloqueado mesmo quando marcada como distinta.
 Custo indefinido, encargos, ajustes ou recuperação de encargo no par também impedem a deduplicação.
+
+A migração `20261212180000` normaliza os títulos uma vez por competência e reaproveita o conjunto nas duas
+checagens de candidatos. Contadores de ajuste, devolução, cancelamento ou recuperação no cabeçalho também
+bloqueiam o vínculo quando faltam os eventos correspondentes em uma restauração.
