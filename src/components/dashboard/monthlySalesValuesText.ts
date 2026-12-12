@@ -1,6 +1,5 @@
 import {
   BI04_SOURCE_UNAVAILABLE_LABELS,
-  type Bi04MonthlySalesBlockReason,
   type Bi04MonthlySalesValues,
 } from '../../analytics'
 import { plural } from './dashboardModel'
@@ -11,16 +10,6 @@ export const MONTHLY_SALES_VALUES_SCOPE_BADGE = 'Só vendas · antes do corte'
 /** Vale para todo estado: a apuração é por mês, só de vendas, e nunca entra em total. */
 export const MONTHLY_SALES_VALUES_SCOPE_NOTE =
   'Cada mês é apurado sozinho, só com vendas inteiras anteriores ao corte. Não inclui despesas, patrimônio nem caixa, não soma meses e não altera os totais do consolidado.'
-
-export const MONTHLY_SALES_VALUES_BLOCK_LABELS: Record<Bi04MonthlySalesBlockReason, string> = {
-  month_outside_attested_window: 'Fora da janela atestada na abertura',
-  overlap_unresolved: 'Sobreposição entre legado e aplicativo sem decisão',
-  linked_values_pending: 'Vínculo entre as fontes sem equivalência comprovada',
-  operational_value_basis_pending: 'Ajuste, encargo ou descarte aguarda decisão da base de valores',
-  incomplete_cost_or_revenue: 'Custo ou receita incompleto',
-}
-
-export const MONTHLY_SALES_VALUES_NO_DATA_LABEL = 'Sem vendas nem registros no mês'
 
 export interface MonthlySalesValuesStatusText {
   readonly tone: 'neutral' | 'attention'

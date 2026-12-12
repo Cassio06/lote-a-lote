@@ -23,6 +23,8 @@ import {
   FIXTURE_BUSINESS_DATE,
   FIXTURE_COMPANY_ID,
   FIXTURE_USER_ID,
+  MONTHLY_HISTORY_SCOPE,
+  monthlySalesValues,
   openingState,
   reservationTotals,
   salesTotals,
@@ -356,6 +358,68 @@ describe('Exportação do Painel · zero, parcial e indisponível', () => {
 })
 
 describe('Exportação do Painel · consolidado, fotografias e texto seguro', () => {
+  it('leva a apuração pré-corte por mês ao JSON e ao CSV sem mudar os totais', () => {
+    const query = { ...DEFAULT_QUERY, source: 'reconciled' as const, startMonth: '2026-01', endMonth: '2026-03' } as const
+    const opening = { openingState: { status: 'loaded' as const, data: openingState() } }
+    const before = buildBi04ExportDocument(report(opening, query))
+    const doc = buildBi04ExportDocument(report({
+      ...opening,
+      monthlySalesValues: monthlySalesValues({
+        ...MONTHLY_HISTORY_SCOPE,
+        status: 'ready',
+        months: [
+          {
+            competenceKey: '2026-01',
+            status: 'candidate',
+            netRevenueCents: '9007199254740993',
+            recognizedCostCents: '9007199254744993',
+            salesProfitCents: '-4000',
+          },
+          { competenceKey: '2026-02', status: 'no_data' },
+          { competenceKey: '2026-03', status: 'blocked', reason: 'linked_values_pending' },
+        ],
+      }),
+    }, query))
+    const prefix = 'reconciled_monthly_sales_'
+    const exported = doc.rows.filter((entry) => entry.metricKey.startsWith(prefix))
+
+    expect(doc.rows.filter((entry) => !entry.metricKey.startsWith(prefix))).toEqual(before.rows)
+    expect(exported.filter((entry) => entry.valueKind === 'money_cents').map((entry) => [entry.dimensionKey, entry.rawValue]))
+      .toEqual([['2026-01', '9007199254740993'], ['2026-01', '9007199254744993'], ['2026-01', '-4000']])
+    expect(row(doc, `${prefix}month_status`, '2026-02')).toMatchObject({
+      rawValue: 'no_data', formattedValue: 'Sem vendas nem registros no mês',
+    })
+    expect(row(doc, `${prefix}month_status`, '2026-03')).toMatchObject({
+      rawValue: 'blocked', reasonCode: 'linked_values_pending',
+      reasonLabel: 'Vínculo entre as fontes sem equivalência comprovada',
+    })
+    const json = JSON.parse(serializeBi04ExportToJson(doc)) as Bi04ExportDocument
+    expect(json.rows.filter((entry) => entry.metricKey.startsWith(prefix))).toEqual(exported)
+    const lines = parseCsv(serializeBi04ExportToCsv(doc).content)
+    const header = lines.find((line) => line.includes('metric_key'))!
+    for (const entry of exported.filter((item) => item.valueKind === 'money_cents')) {
+      const csvRow = lines.find((line) => line[header.indexOf('metric_key')] === entry.metricKey)!
+      expect(csvRow[header.indexOf('raw_value')]).toBe(entry.rawValue)
+    }
+  })
+
+  it('inclui só o aviso exportado quando a prova mensal não está verificada', () => {
+    const shown = report({
+      openingState: { status: 'loaded', data: openingState() },
+      monthlySalesValues: monthlySalesValues({ companyId: FIXTURE_COMPANY_ID, status: 'proof_unverified' }),
+    }, { ...DEFAULT_QUERY, source: 'reconciled' })
+    const exported = buildBi04ExportDocument(shown).rows.filter((entry) => entry.metricKey.startsWith('reconciled_monthly_sales_'))
+    expect(exported).toEqual([expect.objectContaining({
+      metricKey: 'reconciled_monthly_sales_window_status', rawValue: 'proof_unverified',
+      formattedValue: 'A prova da base mensal não está verificada',
+    })])
+    for (const source of ['operational', 'legacy'] as const) {
+      expect(buildBi04ExportDocument({ ...shown, source }).rows.some(
+        (entry) => entry.metricKey.startsWith('reconciled_monthly_sales_'),
+      )).toBe(false)
+    }
+  })
+
   it('leva o consolidado exibido, com as lacunas, apenas quando ele é a fonte', () => {
     const shown = report({ openingState: { status: 'loaded', data: openingState() } }, { ...DEFAULT_QUERY, source: 'reconciled' })
     const doc = buildBi04ExportDocument(shown)

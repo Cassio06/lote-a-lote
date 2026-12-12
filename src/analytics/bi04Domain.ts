@@ -116,7 +116,12 @@ import {
   type Bi04TurnoverSummary,
 } from './bi04Types'
 import { evaluateBi04MonthlyHistoryIntegrity } from './bi04MonthlyHistoryEvidence'
-import { evaluateBi04MonthlySalesValues } from './bi04MonthlySalesValues'
+import {
+  BI04_MONTHLY_SALES_BLOCK_LABELS,
+  BI04_MONTHLY_SALES_NO_DATA_LABEL,
+  evaluateBi04MonthlySalesValues,
+  type Bi04MonthlySalesValues,
+} from './bi04MonthlySalesValues'
 
 // =============================================================================
 // Validação, eixos temporais e escopo de filtros
@@ -4170,6 +4175,59 @@ function addReconciledRows(report: Bi04DashboardReport, add: AddBi04Row): void {
   row('reconciled_intersection_status', 'Situação da interseção comprovada', 'text', textExportFields(status, BI04_EXPORT_INTERSECTION_LABELS[status], status))
   for (const gap of reconciled.blockingGaps) {
     row('reconciled_blocking_gap', 'Lacuna do consolidado', 'text', textExportFields(gap.code, gap.message, status), gap.code)
+  }
+  if (reconciled.monthlySalesValues) addMonthlySalesValuesRows(reconciled.monthlySalesValues, add)
+}
+
+/** Exporta a apuração tal como exibida, mantendo cada mês fora dos totais do período. */
+function addMonthlySalesValuesRows(values: Bi04MonthlySalesValues, add: AddBi04Row): void {
+  const period = `${values.fromMonth}..${values.toMonth}`
+  const row = (
+    metric: string,
+    label: string,
+    dimension: string,
+    valueKind: Bi04ExportRow['valueKind'],
+    fields: Bi04ExportFields,
+  ) => add({
+    section: 'reconciled_status',
+    metricKey: `reconciled_monthly_sales_${metric}`,
+    label,
+    dimensionKey: dimension,
+    temporalScope: dimension,
+    valueKind,
+    fields,
+    source: 'reconciled',
+    originRef: `mig03:monthly_sales_values:${dimension}`,
+  })
+
+  const windowLabels = {
+    ready: 'Apuração mensal consultada',
+    proof_unverified: 'A prova da base mensal não está verificada',
+    read_unavailable: 'Não foi possível apurar as vendas mensais agora',
+  }
+  row('window_status', 'Apuração mensal de vendas antes do corte', period, 'text', {
+    ...textExportFields(values.status, windowLabels[values.status], values.status),
+    reasonCode: values.unreadableReason,
+    reasonLabel: values.unreadableReason === 'inconsistent_response'
+      ? 'Resposta incoerente do servidor'
+      : exportReasonLabel(values.unreadableReason),
+  })
+  if (values.status !== 'ready') return
+
+  for (const month of values.months) {
+    const dimension = month.competenceKey
+    const monthLabel = month.status === 'candidate'
+      ? 'Mês apurado'
+      : month.status === 'no_data' ? BI04_MONTHLY_SALES_NO_DATA_LABEL : BI04_MONTHLY_SALES_BLOCK_LABELS[month.reason]
+    row('month_status', 'Situação da apuração do mês', dimension, 'text', {
+      ...textExportFields(month.status, monthLabel, month.status),
+      ...(month.status === 'blocked' ? { reasonCode: month.reason, reasonLabel: monthLabel } : {}),
+    })
+    if (month.status !== 'candidate') continue
+
+    row('net_revenue', 'Receita líquida de vendas antes do corte', dimension, 'money_cents', centsExportFields(month.netRevenueCents, null))
+    row('recognized_cost', 'Custo reconhecido de vendas antes do corte', dimension, 'money_cents', centsExportFields(month.recognizedCostCents, null))
+    row('profit', 'Lucro de vendas antes do corte', dimension, 'money_cents', centsExportFields(month.salesProfitCents, null))
   }
 }
 

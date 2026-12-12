@@ -39,6 +39,7 @@ Todos os valores monetários preservam centavos exatos em `AggregateMoneyCents` 
 ## 2. Contrato de exportação (`buildBi04ExportDocument`, CSV e JSON)
 
 - **Fonte única:** a exportação recebe exclusivamente o `Bi04DashboardReport` já filtrado e nunca recalcula totais sobre fatos brutos (reconciliação garantida por construção, CA-42).
+- Na fonte conciliada, CSV e JSON levam as situações e os motivos da apuração de vendas pré-corte. Receita, custo e lucro saem em centavos exatos apenas nos meses apurados e ficam fora dos totais do período.
 - **Cabeçalho de escopo:** inclui `schemaVersion`, `contractVersion`, `exportedAt`, `companyId`, `source`, `temporalAxes` (posição, competência e janela de caixa), `filters` e `countsByValueState`.
 - **Estados distintos (`Bi04ExportValueState`):**
   - `available` — valor completo (incluindo prejuízo negativo válido, ex.: `rawValue: "-40000"`).

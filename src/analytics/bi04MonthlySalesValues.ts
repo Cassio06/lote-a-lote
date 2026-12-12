@@ -4,8 +4,8 @@
  * Adapta a resposta de `public.query_opening_monthly_sales_values(p_company_id, p_from_month, p_to_month)`
  * para um cartão do "Consolidado conciliado". Este módulo NÃO soma meses, NÃO libera mês no consolidado,
  * NÃO promove `snapshotFreshness`, NÃO alimenta `byMonth` e NÃO mistura lucro após despesas, patrimônio,
- * recordes, fechamento ou exportação: cada mês é mostrado sozinho, com o valor que o servidor apurou ou
- * com o motivo de não haver valor. Qualquer dúvida degrada só este cartão.
+ * recordes ou fechamento. Cada mês vai para o cartão e para a exportação com o valor apurado pelo
+ * servidor ou com o motivo de não haver valor.
  *
  * Forma esperada:
  *   - `{ companyId, status: 'proof_unverified' }`;
@@ -37,6 +37,16 @@ export const BI04_MONTHLY_SALES_BLOCK_REASONS = [
 ] as const
 
 export type Bi04MonthlySalesBlockReason = (typeof BI04_MONTHLY_SALES_BLOCK_REASONS)[number]
+
+export const BI04_MONTHLY_SALES_BLOCK_LABELS: Record<Bi04MonthlySalesBlockReason, string> = {
+  month_outside_attested_window: 'Fora da janela atestada na abertura',
+  overlap_unresolved: 'Sobreposição entre legado e aplicativo sem decisão',
+  linked_values_pending: 'Vínculo entre as fontes sem equivalência comprovada',
+  operational_value_basis_pending: 'Ajuste, encargo ou descarte aguarda decisão da base de valores',
+  incomplete_cost_or_revenue: 'Custo ou receita incompleto',
+}
+
+export const BI04_MONTHLY_SALES_NO_DATA_LABEL = 'Sem vendas nem registros no mês'
 
 // -----------------------------------------------------------------------------
 // Leitura validada da RPC

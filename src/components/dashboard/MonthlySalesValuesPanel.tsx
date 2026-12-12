@@ -1,11 +1,14 @@
-import type { Bi04MonthlySalesValues, Bi04MonthlySalesValuesMonthRead } from '../../analytics'
+import {
+  BI04_MONTHLY_SALES_BLOCK_LABELS,
+  BI04_MONTHLY_SALES_NO_DATA_LABEL,
+  type Bi04MonthlySalesValues,
+  type Bi04MonthlySalesValuesMonthRead,
+} from '../../analytics'
 import { formatBrlCents } from '../../domain/acquisitions'
 import { monthLabel } from '../analytics/analyticsModel'
 import { Notice } from '../analytics/analyticsUi'
 import { BADGE, MUTED, TILE } from './dashboardUi'
 import {
-  MONTHLY_SALES_VALUES_BLOCK_LABELS,
-  MONTHLY_SALES_VALUES_NO_DATA_LABEL,
   MONTHLY_SALES_VALUES_SCOPE_BADGE,
   MONTHLY_SALES_VALUES_SCOPE_NOTE,
   MONTHLY_SALES_VALUES_TITLE,
@@ -40,7 +43,7 @@ function MonthRow({ month }: { readonly month: Bi04MonthlySalesValuesMonthRead }
         <MonthFigures month={month} />
       ) : (
         <span className={MUTED}>
-          {month.status === 'no_data' ? MONTHLY_SALES_VALUES_NO_DATA_LABEL : MONTHLY_SALES_VALUES_BLOCK_LABELS[month.reason]}
+          {month.status === 'no_data' ? BI04_MONTHLY_SALES_NO_DATA_LABEL : BI04_MONTHLY_SALES_BLOCK_LABELS[month.reason]}
         </span>
       )}
     </li>
