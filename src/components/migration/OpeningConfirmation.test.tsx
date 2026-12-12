@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   OPENING_CONTRACT_VERSION,
+  OPENING_LEGACY_CONTRACT_VERSION,
   clearAllPendingOpeningCommandMarkers,
   loadPendingOpeningCommandMarker,
   parseBrowserMigrationBatch,
@@ -13,6 +14,7 @@ import {
   type OpeningCommandAbandonResult,
   type OpeningCommandCheckResult,
   type OpeningErrorCode,
+  type OpeningServerValidationContext,
   type OpeningServiceResult,
   type OpeningStateSnapshot,
   type PersistedOpeningState,
@@ -20,7 +22,7 @@ import {
 import { MigrationSection } from './MigrationSection'
 import { stockCsvFile } from './migrationTestFixtures'
 import * as openingModel from './openingModel'
-import { createFakeOpeningService, emptyOpeningState } from './openingTestService'
+import { OPENING_SERVER_CONTEXT, createFakeOpeningService, emptyOpeningState, type FakeOpeningService } from './openingTestService'
 import { resetAllPendingMigrationControllers } from './pendingMigrationController'
 import { resetAllPendingOpeningControllers } from './pendingOpeningController'
 
@@ -109,6 +111,8 @@ function buildPersistedState(receipt: ConfirmOpeningResult): PersistedOpeningSta
   return {
     openingId: receipt.openingId,
     executionId: receipt.executionId,
+    contractVersion: receipt.contractVersion,
+    cashCutoffEvidence: receipt.cashCutoffEvidence ?? null,
     defaultsVersion: receipt.defaultsVersion,
     referenceDate: receipt.referenceDate,
     cutoffSemantics: receipt.cutoffSemantics,
@@ -155,6 +159,10 @@ interface FakeWriteOpeningService extends MigrationOpeningService {
   nextAbandonResult: OpeningServiceResult<OpeningCommandAbandonResult> | null
   holdNextConfirm(): { release: () => void }
   storedReceipts: Map<string, ConfirmOpeningResult>
+  /** Fake de leitura usado na conferência: permite trocar `context` entre conferências. */
+  readonly base: FakeOpeningService
+  /** Sobrepõe campos do próximo recibo gravado (ex.: versão v3 ou evidência de caixa). */
+  receiptOverrides: Partial<ConfirmOpeningResult>
 }
 
 function createFakeOpeningWriteService(): FakeWriteOpeningService {
@@ -170,6 +178,8 @@ function createFakeOpeningWriteService(): FakeWriteOpeningService {
 
   const service: FakeWriteOpeningService = {
     calls,
+    base,
+    receiptOverrides: {},
     storedReceipts,
     stateSnapshot: emptyOpeningState(),
     nextConfirmError: null,
@@ -203,7 +213,7 @@ function createFakeOpeningWriteService(): FakeWriteOpeningService {
       if (existing) {
         return { ok: true, data: { ...existing, replayed: true } }
       }
-      const receipt = buildReceipt(input)
+      const receipt = buildReceipt(input, service.receiptOverrides)
       storedReceipts.set(input.idempotencyKey, receipt)
       const persisted = buildPersistedState(receipt)
       service.stateSnapshot = {
@@ -656,5 +666,224 @@ describe('MIG-03 · confirmação da abertura no App', () => {
     await waitFor(() => expect(service.calls.check).toEqual([{ companyId: 'comp-1', key }]))
     expect(service.calls.confirm).toHaveLength(0)
     expect(loadPendingOpeningCommandMarker('user-1', 'comp-1')?.idempotencyKey).toBe(key)
+  })
+})
+
+const CASH_CUTOFF_CONTEXT: NonNullable<OpeningServerValidationContext['cashCutoffContext']> = {
+  referenceDate: '2026-12-10',
+  cutoffSemantics: 'end_of_day_inclusive',
+  entryCount: 3,
+  inflowsCents: 125050n,
+  outflowsCents: 0n,
+}
+
+function withCashContext(
+  service: FakeWriteOpeningService,
+  cashCutoffContext: OpeningServerValidationContext['cashCutoffContext'] = CASH_CUTOFF_CONTEXT,
+) {
+  service.base.context = { ...OPENING_SERVER_CONTEXT, cashCutoffContext }
+}
+
+const CASH_EVIDENCE: NonNullable<ConfirmOpeningResult['cashCutoffEvidence']> = {
+  contractVersion: 'bi04-opening-cash-proof.v1',
+  referenceDate: '2026-12-10',
+  cutoffSemantics: 'end_of_day_inclusive',
+  serverTimezone: 'America/Sao_Paulo',
+  boundReviewVersion: `${'a'.repeat(64)}.${'b'.repeat(64)}`,
+  cutoffEntryCount: 3,
+  cutoffInflowsCents: 125050n,
+  cutoffOutflowsCents: 0n,
+}
+
+const ACK_NAME = /Entendo o efeito e quero confirmar esta abertura/
+
+async function confirmReviewedOpening(user: User) {
+  await user.click(screen.getByRole('checkbox', { name: ACK_NAME }))
+  await user.click(screen.getByRole('button', { name: 'Confirmar abertura' }))
+  const reportHeading = await screen.findByRole('heading', { name: 'Recibo da abertura confirmada' })
+  return within(reportHeading.closest('section')!)
+}
+
+describe('MIG-03 v4 · caixa até o corte na conferência e no recibo', () => {
+  it('mostra o contexto do caixa na conferência, separado do saldo declarado, e o associa à ciência', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    withCashContext(service)
+    await prepareAndReviewValidOpening(user, service)
+
+    const region = screen.getByRole('region', { name: 'Lançamentos de caixa até o corte' })
+    expect(within(region).getByText('Data de referência (fim do dia, inclusive)').nextElementSibling).toHaveTextContent('2026-12-10')
+    expect(within(region).getByText('Lançamentos até o corte').nextElementSibling).toHaveTextContent('3')
+    expect(within(region).getByText('Entradas registradas').nextElementSibling).toHaveTextContent('R$ 1.250,50')
+    // Zero explícito, nunca vazio nem traço.
+    expect(within(region).getByText('Saídas registradas').nextElementSibling).toHaveTextContent('R$ 0,00')
+    expect(region).toHaveTextContent('separados do saldo declarado e não indicam lucro')
+    expect(within(region).queryByText(/^Lucro/i)).toBeNull()
+    // O saldo declarado (R$ 2.500,00) não aparece misturado ao resumo do caixa.
+    expect(region).not.toHaveTextContent('2.500,00')
+
+    // A ciência existente passa a cobrir o resumo do caixa.
+    const ack = screen.getByRole('checkbox', { name: ACK_NAME })
+    expect(ack).toHaveAccessibleDescription(/inclui o resumo do caixa até o corte/)
+    expect(document.body).toHaveTextContent('3 lançamentos de caixa, entradas R$ 1.250,50 e saídas R$ 0,00')
+    expect(screen.getAllByRole('checkbox', { name: /Entendo/ })).toHaveLength(1)
+  })
+
+  it('mostra zero lançamentos de forma explícita', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    withCashContext(service, { ...CASH_CUTOFF_CONTEXT, entryCount: 0, inflowsCents: 0n, outflowsCents: 0n })
+    await prepareAndReviewValidOpening(user, service)
+
+    const region = screen.getByRole('region', { name: 'Lançamentos de caixa até o corte' })
+    expect(within(region).getByText('Lançamentos até o corte').nextElementSibling).toHaveTextContent('0')
+    expect(within(region).getByText('Entradas registradas').nextElementSibling).toHaveTextContent('R$ 0,00')
+    expect(region).toHaveTextContent('Nenhum lançamento de caixa registrado no app até o corte')
+    expect(document.body).toHaveTextContent('0 lançamentos de caixa, entradas R$ 0,00 e saídas R$ 0,00')
+  })
+
+  it('sem contexto de caixa não cria região, etapa nem trava nova', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    await prepareAndReviewValidOpening(user, service)
+
+    expect(screen.queryByRole('region', { name: 'Lançamentos de caixa até o corte' })).toBeNull()
+    const ack = screen.getByRole('checkbox', { name: ACK_NAME })
+    expect(ack).toHaveAccessibleDescription('A ciência vale só para esta conferência. Alterar qualquer campo a desfaz.')
+    await user.click(ack)
+    expect(screen.getByRole('button', { name: 'Confirmar abertura' })).toBeEnabled()
+  })
+
+  it('refazer a conferência atualiza o resumo e remove a ciência', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    withCashContext(service)
+    await prepareAndReviewValidOpening(user, service)
+    await user.click(screen.getByRole('checkbox', { name: ACK_NAME }))
+
+    withCashContext(service, { ...CASH_CUTOFF_CONTEXT, entryCount: 4, inflowsCents: 130050n })
+    await user.type(screen.getByLabelText('Descrição da fonte conferida'), ' revisada')
+    await waitFor(() => expect(screen.getByText(/A conferência não vale mais/)).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: 'Confirmar abertura' })).toBeNull()
+    expect(
+      within(screen.getByRole('region', { name: 'Lançamentos de caixa até o corte' })).getByText('Resumo da conferência anterior.', {
+        exact: false,
+      }),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Conferir de novo' }))
+    await waitFor(() => expect(screen.queryByText(/Conferindo a abertura/)).toBeNull())
+    const region = screen.getByRole('region', { name: 'Lançamentos de caixa até o corte' })
+    expect(within(region).getByText('Lançamentos até o corte').nextElementSibling).toHaveTextContent('4')
+    expect(within(region).getByText('Entradas registradas').nextElementSibling).toHaveTextContent('R$ 1.300,50')
+    expect(screen.getByRole('checkbox', { name: ACK_NAME })).not.toBeChecked()
+  })
+
+  it('conflito de revisão remove a ciência e pede nova conferência', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    withCashContext(service)
+    await prepareAndReviewValidOpening(user, service)
+
+    await user.click(screen.getByRole('checkbox', { name: ACK_NAME }))
+    service.nextConfirmError = { code: 'concurrent_conflict_detected', message: 'O contexto da revisão mudou.' }
+    await user.click(screen.getByRole('button', { name: 'Confirmar abertura' }))
+
+    await waitFor(() => expect(service.calls.confirm).toHaveLength(1))
+    expect(await screen.findByText(/A conferência não vale mais/)).toBeInTheDocument()
+    expect(screen.getByText(/o caixa até o corte pode ter mudado/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Confirmar abertura' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: ACK_NAME })).toBeNull()
+
+    // Nova conferência volta com ciência desmarcada e confirma pelo mesmo caminho idempotente.
+    await user.click(screen.getByRole('button', { name: 'Conferir de novo' }))
+    await waitFor(() => expect(screen.queryByText(/Conferindo a abertura/)).toBeNull())
+    expect(screen.getByRole('checkbox', { name: ACK_NAME })).not.toBeChecked()
+    const report = await confirmReviewedOpening(user)
+    expect(report.getByText('Evidência de caixa da abertura')).toBeInTheDocument()
+    expect(service.calls.confirm).toHaveLength(2)
+    expect(service.calls.confirm[1]!.idempotencyKey).not.toBe(service.calls.confirm[0]!.idempotencyKey)
+  })
+
+  it('recibo v4 exibe a evidência selada com centavos exatos e zero explícito', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    withCashContext(service)
+    service.receiptOverrides = { cashCutoffEvidence: CASH_EVIDENCE }
+    await prepareAndReviewValidOpening(user, service)
+    const report = await confirmReviewedOpening(user)
+
+    const evidence = report.getByRole('region', { name: 'Evidência de caixa da abertura' })
+    expect(within(evidence).getByText('Lançamentos até o corte').nextElementSibling).toHaveTextContent('3')
+    expect(within(evidence).getByText('Entradas registradas').nextElementSibling).toHaveTextContent('R$ 1.250,50')
+    expect(within(evidence).getByText('Saídas registradas').nextElementSibling).toHaveTextContent('R$ 0,00')
+    expect(evidence).toHaveTextContent('America/Sao_Paulo')
+    expect(evidence).toHaveTextContent('aaaaaaaaaaaa')
+    expect(evidence).not.toHaveTextContent('sem prova de cobertura')
+
+    // A releitura da abertura vigente mostra a mesma evidência.
+    const current = await screen.findByRole('region', { name: 'Abertura vigente' })
+    await waitFor(() => expect(within(current).getByRole('region', { name: 'Evidência de caixa da abertura' })).toBeInTheDocument())
+  })
+
+  it('recibo v4 sem evidência informa a ausência, sem acusar saldo parcial legado', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    await prepareAndReviewValidOpening(user, service)
+    const report = await confirmReviewedOpening(user)
+
+    const evidence = report.getByRole('region', { name: 'Evidência de caixa da abertura' })
+    expect(evidence).toHaveTextContent('Sem evidência')
+    expect(evidence).not.toHaveTextContent('Saldo de caixa parcial')
+  })
+
+  it('recibo legado v3 com caixa indica saldo parcial sem prova e mantém o recibo rastreável', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    service.receiptOverrides = { contractVersion: OPENING_LEGACY_CONTRACT_VERSION, cashCutoffEvidence: null }
+    await prepareAndReviewValidOpening(user, service)
+    const report = await confirmReviewedOpening(user)
+
+    const evidence = report.getByRole('region', { name: 'Evidência de caixa da abertura' })
+    expect(evidence).toHaveTextContent('Saldo de caixa parcial, sem prova de cobertura')
+    expect(evidence).toHaveTextContent('continuam válidos e consultáveis')
+    // Recibo, saldos e identificadores seguem visíveis.
+    expect(report.getByText(/Abertura confirmada:/)).toBeInTheDocument()
+    expect(report.getByText(/Zero confirmado/)).toBeInTheDocument()
+
+    const current = await screen.findByRole('region', { name: 'Abertura vigente' })
+    await waitFor(() =>
+      expect(within(current).getByRole('region', { name: 'Evidência de caixa da abertura' })).toHaveTextContent(
+        'Saldo de caixa parcial',
+      ),
+    )
+  })
+
+  it('reconsulta de abertura v3 já gravada, sem passar pela confirmação, mostra o saldo parcial', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    service.receiptOverrides = { contractVersion: OPENING_LEGACY_CONTRACT_VERSION, cashCutoffEvidence: null }
+    const rendered = await prepareAndReviewValidOpening(user, service)
+    await confirmReviewedOpening(user)
+    rendered.unmount()
+    resetAllPendingOpeningControllers()
+
+    render(
+      <MigrationSection
+        userId="user-1"
+        companyId="comp-1"
+        parseBrowserMigrationBatch={parseBrowserMigrationBatch}
+        openingService={service}
+      />,
+    )
+    await user.upload(screen.getByLabelText('Selecionar arquivos XLSX ou CSV'), [stockCsvFile()])
+    await user.click(await screen.findByRole('button', { name: /Avançar para o mapeamento/ }))
+    await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+    await screen.findByRole('region', { name: /Prévia da aba/ })
+    await user.click(screen.getByRole('button', { name: '5. Abertura' }))
+
+    const current = await screen.findByRole('region', { name: 'Abertura vigente' })
+    const evidence = await within(current).findByRole('region', { name: 'Evidência de caixa da abertura' })
+    expect(evidence).toHaveTextContent('Saldo de caixa parcial, sem prova de cobertura')
   })
 })

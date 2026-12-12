@@ -3,6 +3,8 @@ import type { OpeningUnitEvaluation } from '../../migration'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ChevronLeftIcon, ChevronRightIcon, SearchIcon } from '../Icons'
 import { Notice, Stat } from './migrationUi'
+import { CashCutoffReview } from './OpeningCashCutoff'
+import { describeCashCutoff } from './openingCashCutoffText'
 import { OpeningBalancesPanel } from './OpeningBalancesPanel'
 import { OpeningReceiptBody } from './OpeningConfirmationReport'
 import { OpenDecisions, OpeningEffectSummaryView, PendingItemsList } from './OpeningEffectSummary'
@@ -471,6 +473,7 @@ export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview
               batchErrors={result.batchErrors}
               stale={stale}
             />
+            <CashCutoffReview context={result.cashCutoffContext} stale={stale} />
           </div>
         ) : null}
 
@@ -485,12 +488,23 @@ export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview
               </strong>{' '}
               na data de referência <strong>{draft.referenceDate}</strong>. Não cria lançamentos de caixa, obrigações
               financeiras, vendas, reservas, aquisições fictícias nem altera itens existentes.
+              {result.cashCutoffContext ? (
+                <>
+                  {' '}
+                  Ao confirmar, você reconhece que o app já tinha <strong>{describeCashCutoff(result.cashCutoffContext)}</strong>{' '}
+                  até o fim de {result.cashCutoffContext.referenceDate}, separados do saldo de caixa declarado.
+                </>
+              ) : null}
             </p>
             <CheckField
               id={`${uid}-opening-ack`}
               checked={session.acknowledged}
               onChange={session.setAcknowledged}
-              hint="A ciência vale só para esta conferência. Alterar qualquer campo a desfaz."
+              hint={
+                result.cashCutoffContext
+                  ? 'A ciência vale só para esta conferência e inclui o resumo do caixa até o corte. Alterar qualquer campo, ou um lançamento de caixa até o corte mudar, desfaz a ciência e pede nova conferência.'
+                  : 'A ciência vale só para esta conferência. Alterar qualquer campo a desfaz.'
+              }
             >
               Entendo o efeito e quero confirmar esta abertura
             </CheckField>
