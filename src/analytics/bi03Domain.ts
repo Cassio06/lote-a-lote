@@ -39,6 +39,8 @@ import {
   type Bi03RealizedView,
   type Bi03ScopeSnapshot,
   type Bi03RecoveryView,
+  type Bi03PaidCoverageTransition,
+  type Bi03PaidPrincipalRecovery,
   type Bi03ReservationRecord,
   type Bi03ReservationStatus,
   type Bi03TimelinePoint,
@@ -65,7 +67,7 @@ export const BI03_PENDING_POLICIES: readonly Bi03PendingPolicy[] = [
   {
     decisionId: 'D-22',
     summary:
-      'Recuperação definitiva: primeira cobertura do valor contratado pela recuperação líquida atribuível, sem sinais devolvíveis; a perda posterior é registrada. Aguarda confirmação de Cássio.',
+      'Recuperação do desembolso: primeira data em que a recuperação líquida atribuível cobre o principal efetivamente pago até aquela data. A cobertura do contratado é uma referência separada e é a base do ranking de prazo. Sinais devolvíveis ficam fora e perdas posteriores são registradas.',
   },
 ]
 
@@ -100,6 +102,11 @@ function metricAvailable<T>(value: T): Bi03Metric<T> {
 
 function metricUnavailable<T>(reason: Bi03GapReason): Bi03Metric<T> {
   return { status: 'unavailable', value: null, reason }
+}
+
+/** Sem lacuna o valor é completo; com lacuna é apenas o conhecido. */
+function metricQualified<T>(value: T, reason: Bi03GapReason | null): Bi03Metric<T> {
+  return reason === null ? metricAvailable(value) : { status: 'partial', knownValue: value, reason }
 }
 
 // =============================================================================
@@ -502,7 +509,7 @@ export function classifyBi03CashEntries(dataset: Bi03Dataset, asOfDate: string):
 }
 
 // =============================================================================
-// Linha do tempo: principal pago, saldo, recuperação líquida e cobertura do contratado
+// Linha do tempo: principal pago, saldo, recuperação líquida e as duas coberturas
 // =============================================================================
 
 export interface Bi03DatedAmount {
@@ -517,12 +524,20 @@ export function evaluateBi03CapitalTimeline(params: {
   readonly principalPayments: readonly Bi03DatedAmount[]
   /** Efeitos líquidos na recuperação (entradas positivas; devoluções e despesas negativas). */
   readonly recoveryEffects: readonly Bi03DatedAmount[]
+  /** Contraprestação sem prova: a base paga não representa o desembolso e não é avaliada. */
+  readonly disbursementUnproven?: boolean
 }): {
   readonly timeline: readonly Bi03TimelinePoint[]
   readonly coverageHistory: readonly Bi03CoverageTransition[]
   readonly firstCoveredDate: string | null
   readonly currentlyCovered: boolean | null
   readonly coverageLostAfterFirst: boolean
+  readonly paidPrincipal: {
+    readonly coverageHistory: readonly Bi03PaidCoverageTransition[]
+    readonly firstCoveredDate: string | null
+    readonly currentlyCovered: boolean | null
+    readonly coverageLostAfterFirst: boolean
+  }
 } {
   const dates = sortedUnique([
     ...params.principalPayments.map((event) => event.date),
@@ -535,6 +550,9 @@ export function evaluateBi03CapitalTimeline(params: {
   let covered = false
   const timeline: Bi03TimelinePoint[] = []
   const history: Bi03CoverageTransition[] = []
+  let paidCovered = false
+  let paidProvable = false
+  const paidHistory: Bi03PaidCoverageTransition[] = []
   for (const date of dates) {
     for (const event of params.principalPayments) if (event.date === date) paid += event.amountCents
     for (const event of params.recoveryEffects) if (event.date === date) net += event.amountCents
@@ -542,6 +560,12 @@ export function evaluateBi03CapitalTimeline(params: {
     if (provable && nowCovered !== covered) {
       history.push({ date, covered: nowCovered, netRecoveryCents: net })
       covered = nowCovered
+    }
+    paidProvable = !params.disbursementUnproven && paid > ZERO
+    const nowPaidCovered = paidProvable && net >= paid
+    if (nowPaidCovered !== paidCovered) {
+      paidHistory.push({ date, covered: nowPaidCovered, netRecoveryCents: net, principalPaidCents: paid })
+      paidCovered = nowPaidCovered
     }
     const remainingPrincipal =
       params.principalOriginalCents === null
@@ -556,9 +580,12 @@ export function evaluateBi03CapitalTimeline(params: {
       netRecoveryCents: net,
       remainingToCoverCents: provable ? (contracted > net ? contracted - net : ZERO) : null,
       covered: provable ? nowCovered : null,
+      remainingToCoverPrincipalPaidCents: paidProvable ? (paid > net ? paid - net : ZERO) : null,
+      coveredPrincipalPaid: paidProvable ? nowPaidCovered : null,
     })
   }
   const first = history.find((transition) => transition.covered)
+  const firstPaid = paidHistory.find((transition) => transition.covered)
   return {
     timeline,
     coverageHistory: history,
@@ -566,6 +593,14 @@ export function evaluateBi03CapitalTimeline(params: {
     currentlyCovered: provable ? covered : null,
     coverageLostAfterFirst:
       first !== undefined && history.some((transition) => !transition.covered && transition.date > first.date),
+    paidPrincipal: {
+      coverageHistory: paidHistory,
+      firstCoveredDate: firstPaid?.date ?? null,
+      currentlyCovered: paidProvable ? paidCovered : null,
+      coverageLostAfterFirst:
+        firstPaid !== undefined &&
+        paidHistory.some((transition) => !transition.covered && transition.date > firstPaid.date),
+    },
   }
 }
 
@@ -962,11 +997,13 @@ export function buildBi03AcquisitionPerformance(
       .reduce((sum, entry) => sum + entry.amountCents, ZERO)
     const attributionIncomplete = unattributedForLot.length > 0
 
+    const disbursementUnproven = consideration.status === 'insufficient'
     const timeline = evaluateBi03CapitalTimeline({
       contractedComparableCents: contracted.status === 'available' ? contracted.value : null,
       principalOriginalCents: principalOriginal,
       principalPayments,
       recoveryEffects,
+      disbursementUnproven,
     })
 
     // Sinais devolvíveis (reservas), por reserva
@@ -1025,14 +1062,17 @@ export function buildBi03AcquisitionPerformance(
     }
     // Sem obrigação registrada (ou com obrigação menor que o contratado) não há prova de quitação.
     const cashContracted = acquisition.contractedAmountCents
+    let principalPaymentUnproven = false
     if (cashContracted === null) {
       if (consideration.kind !== 'items') {
+        principalPaymentUnproven = true
         pending.push({ kind: 'principal_payment_unproven', amountCents: null, refs: [lotId] })
       }
     } else {
       const registered = principalOriginal ?? ZERO
       const contractedCash = cents(cashContracted, 'Valor contratado')
       if (contractedCash > registered) {
+        principalPaymentUnproven = true
         pending.push({ kind: 'principal_payment_unproven', amountCents: contractedCash - registered, refs: [lotId] })
       }
     }
@@ -1109,7 +1149,18 @@ export function buildBi03AcquisitionPerformance(
             ? 'financially_closed'
             : 'physically_closed_financially_open'
 
-    // Métricas de recuperação
+    // Métricas de recuperação. Caixa ou principal incompletos deixam o valor apenas conhecido.
+    const readReason = datasetCompleteness === 'complete' ? null : ('dataset_completeness_unproven' as const)
+    const cashReason = readReason ?? (attributionIncomplete ? ('cash_attribution_incomplete' as const) : null)
+    // Baixa ausente (obrigação não registrada ou caixa de principal sem baixa) subestima o pago.
+    const principalCashWithoutSettlement = lotEntries.some(
+      (entry) => entry.role === 'principal_payment' && !settlementCashIds.has(entry.cashEntryId),
+    )
+    const principalReason =
+      readReason ??
+      (principalPaymentUnproven || principalCashWithoutSettlement ? ('principal_payment_unproven' as const) : null)
+    const paidBasisReason = cashReason ?? principalReason
+
     const covered = timeline.firstCoveredDate
     let firstCoveredDate: Bi03Metric<string>
     let recoveryDays: Bi03Metric<number>
@@ -1123,20 +1174,33 @@ export function buildBi03AcquisitionPerformance(
       firstCoveredDate = metricUnavailable('not_yet_covered')
       recoveryDays = metricUnavailable('not_yet_covered')
     } else {
-      const days = computeBi02DaysBetween(acquisition.competenceDate, covered)
-      if (attributionIncomplete) {
-        firstCoveredDate = { status: 'partial', knownValue: covered, reason: 'cash_attribution_incomplete' }
-        recoveryDays = { status: 'partial', knownValue: days, reason: 'cash_attribution_incomplete' }
-      } else {
-        firstCoveredDate = metricAvailable(covered)
-        recoveryDays = metricAvailable(days)
-      }
+      firstCoveredDate = metricQualified(covered, cashReason)
+      recoveryDays = metricQualified(computeBi02DaysBetween(acquisition.competenceDate, covered), cashReason)
+    }
+
+    const paidCovered = timeline.paidPrincipal.firstCoveredDate
+    const paidUnavailableReason: Bi03GapReason | null = disbursementUnproven
+      ? 'consideration_value_not_attributed'
+      : principalPaid <= ZERO
+        ? 'no_principal_paid'
+        : null
+    const paidMissingReason = paidUnavailableReason ?? 'principal_paid_not_covered'
+    const paidPrincipal: Bi03PaidPrincipalRecovery = {
+      firstCoveredDate:
+        paidCovered === null ? metricUnavailable(paidMissingReason) : metricQualified(paidCovered, paidBasisReason),
+      recoveryDays:
+        paidCovered === null
+          ? metricUnavailable(paidMissingReason)
+          : metricQualified(computeBi02DaysBetween(acquisition.competenceDate, paidCovered), paidBasisReason),
+      currentlyCovered: timeline.paidPrincipal.currentlyCovered,
+      coverageLostAfterFirst: timeline.paidPrincipal.coverageLostAfterFirst,
+      coverageHistory: timeline.paidPrincipal.coverageHistory,
     }
 
     const percentOverPaid: Bi03Metric<number> =
-      principalPaid > ZERO
-        ? metricAvailable(computeAggregateRatioPercent(netRecovery, principalPaid)!)
-        : metricUnavailable('no_principal_paid')
+      paidUnavailableReason === null
+        ? metricQualified(computeAggregateRatioPercent(netRecovery, principalPaid)!, paidBasisReason)
+        : metricUnavailable(paidUnavailableReason)
     let progressOverContracted: Bi03Metric<number>
     let surplusOrShortfall: Bi03Metric<AggregateMoneyCents>
     if (contracted.status !== 'available') {
@@ -1144,18 +1208,21 @@ export function buildBi03AcquisitionPerformance(
       surplusOrShortfall = metricUnavailable(contracted.reason)
     } else if (contracted.value === ZERO) {
       progressOverContracted = metricUnavailable('zero_contracted_capital')
-      surplusOrShortfall = metricAvailable(netRecovery)
+      surplusOrShortfall = metricQualified(netRecovery, cashReason)
     } else {
-      progressOverContracted = metricAvailable(computeAggregateRatioPercent(netRecovery, contracted.value)!)
-      surplusOrShortfall = metricAvailable(netRecovery - contracted.value)
+      progressOverContracted = metricQualified(computeAggregateRatioPercent(netRecovery, contracted.value)!, cashReason)
+      surplusOrShortfall = metricQualified(netRecovery - contracted.value, cashReason)
     }
 
     const principalRemaining: Bi03Metric<AggregateMoneyCents> =
       principalOriginal === null
         ? metricUnavailable('no_principal_obligation_recorded')
-        : metricAvailable(principalOriginal > principalPaid ? principalOriginal - principalPaid : ZERO)
+        : metricQualified(principalOriginal > principalPaid ? principalOriginal - principalPaid : ZERO, principalReason)
 
     const recovery: Bi03RecoveryView = {
+      cashIncompleteReason: cashReason,
+      principalIncompleteReason: principalReason,
+      paidPrincipal,
       contractedComparableCents: contracted,
       principalPaidCents: principalPaid,
       principalRemainingCents: principalRemaining,
@@ -1361,7 +1428,7 @@ const RANKING_BASIS: Record<Bi03RankingMetric, string> = {
   realizedProfit: 'Lucro realizado acumulado por competência (BI-01), lotes financeiramente encerrados com custo completo',
   knownRoi: 'ROI conhecido: lucro realizado sobre custo reconhecido completo e positivo, lotes financeiramente encerrados',
   recoveryDays:
-    'Dias da aquisição até a primeira cobertura do valor contratado pela recuperação líquida atribuível, sem sinais devolvíveis',
+    'Cobertura do contratado: dias da aquisição até a primeira vez em que a recuperação líquida atribuível alcança o capital contratado, sem sinais devolvíveis. Não é o prazo de recuperação do principal pago',
   closureDays: 'Dias da aquisição até o encerramento financeiro (última saída, baixa ou movimento atribuído)',
 }
 
@@ -1406,6 +1473,7 @@ export function rankBi03Lots(
     metric,
     direction,
     basis: RANKING_BASIS[metric],
+    coverageBasis: metric === 'recoveryDays' ? 'contracted_capital' : null,
     tieBreak: 'shared_rank_then_acquisition_id_codepoint',
     ranked,
     excluded: excluded.sort((a, b) => compareCodepoint(a.acquisitionId, b.acquisitionId)),

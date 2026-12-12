@@ -43,6 +43,9 @@ export type Bi03GapReason =
   | 'zero_contracted_capital'
   | 'no_principal_paid'
   | 'not_yet_covered'
+  | 'principal_paid_not_covered'
+  | 'principal_payment_unproven'
+  | 'dataset_completeness_unproven'
   | 'cash_attribution_incomplete'
   | 'shared_cash_without_proven_attribution'
   | 'proven_attribution_does_not_match_entry'
@@ -67,8 +70,11 @@ export const BI03_GAP_REASON_LABELS: Record<Bi03GapReason, string> = {
   zero_contracted_capital: 'Capital contratado zero: cobertura e progresso indisponíveis',
   no_principal_paid: 'Nenhum principal pago até a data de referência',
   not_yet_covered: 'O valor contratado ainda não foi coberto pela recuperação líquida',
+  principal_paid_not_covered: 'O principal pago ainda não foi coberto pela recuperação líquida',
+  principal_payment_unproven: 'Há principal sem pagamento comprovado: o valor considera só as baixas registradas',
+  dataset_completeness_unproven: 'Leitura incompleta ou sem declaração de completude: valor apenas conhecido',
   cash_attribution_incomplete:
-    'Há caixa de venda compartilhada sem atribuição comprovada: a data de recuperação é parcial',
+    'Há caixa de venda compartilhada sem atribuição comprovada: o valor considera só o caixa atribuído',
   shared_cash_without_proven_attribution:
     'Venda ou reserva com vários lotes sem divisão comprovada do caixa',
   proven_attribution_does_not_match_entry: 'A divisão comprovada não fecha com o valor do lançamento',
@@ -312,15 +318,41 @@ export interface Bi03TimelinePoint {
   /** Saldo das obrigações de principal na data; `null` quando a aquisição não tem obrigação registrada. */
   readonly principalRemainingCents: AggregateMoneyCents | null
   readonly netRecoveryCents: AggregateMoneyCents
-  /** `null` quando o contratado comparável não está provado. */
+  /** Base: capital contratado comparável. `null` quando ele não está provado. */
   readonly remainingToCoverCents: AggregateMoneyCents | null
+  /** Base: capital contratado comparável. */
   readonly covered: boolean | null
+  /** Base: principal pago acumulado até a data. `null` sem principal pago positivo ou sem desembolso provado. */
+  readonly remainingToCoverPrincipalPaidCents: AggregateMoneyCents | null
+  /** Base: principal pago acumulado até a data, no saldo do fim do dia. */
+  readonly coveredPrincipalPaid: boolean | null
 }
 
 export interface Bi03CoverageTransition {
   readonly date: string
   readonly covered: boolean
   readonly netRecoveryCents: AggregateMoneyCents
+}
+
+export interface Bi03PaidCoverageTransition extends Bi03CoverageTransition {
+  /** Principal pago acumulado na data da transição. */
+  readonly principalPaidCents: AggregateMoneyCents
+}
+
+/**
+ * Recuperação do desembolso (§4.3, D-22). Base de todos os campos: principal em dinheiro
+ * efetivamente pago até cada data (baixas de `acquisition_supplier`), no saldo do fim do dia.
+ * Frete de entrada e itens dados como contraprestação não entram na base.
+ */
+export interface Bi03PaidPrincipalRecovery {
+  /** Primeira data com principal pago positivo e recuperação líquida atribuível que o cobre. */
+  readonly firstCoveredDate: Bi03Metric<string>
+  /** Dias da aquisição até `firstCoveredDate`. */
+  readonly recoveryDays: Bi03Metric<number>
+  readonly currentlyCovered: boolean | null
+  readonly coverageLostAfterFirst: boolean
+  /** Cruzamentos e perdas, por nova parcela paga ou saída de caixa atribuível. */
+  readonly coverageHistory: readonly Bi03PaidCoverageTransition[]
 }
 
 export interface Bi03ReturnableSignals {
@@ -331,7 +363,16 @@ export interface Bi03ReturnableSignals {
   readonly reservationIds: readonly string[]
 }
 
+/**
+ * Os campos sem estado próprio (`principalPaidCents`, `netRecoveryCents`, entradas, saídas,
+ * `currentlyCovered`, históricos e linha do tempo) são valores conhecidos; `cashIncompleteReason`
+ * e `principalIncompleteReason` dizem quando não são completos.
+ */
 export interface Bi03RecoveryView {
+  readonly cashIncompleteReason: 'dataset_completeness_unproven' | 'cash_attribution_incomplete' | null
+  readonly principalIncompleteReason: 'dataset_completeness_unproven' | 'principal_payment_unproven' | null
+  /** Recuperação do desembolso efetivo, base principal pago. */
+  readonly paidPrincipal: Bi03PaidPrincipalRecovery
   readonly contractedComparableCents: Bi03Metric<AggregateMoneyCents>
   readonly principalPaidCents: AggregateMoneyCents
   readonly principalRemainingCents: Bi03Metric<AggregateMoneyCents>
@@ -342,13 +383,21 @@ export interface Bi03RecoveryView {
   readonly inflowsCents: AggregateMoneyCents
   readonly refundsCents: AggregateMoneyCents
   readonly attributableExpensesCents: AggregateMoneyCents
+  /** Base: principal pago até a data de referência. */
   readonly recoveryOverPrincipalPaidPercent: Bi03Metric<number>
+  /** Base: capital contratado comparável. */
   readonly progressOverContractedPercent: Bi03Metric<number>
+  /** Base: capital contratado comparável. */
   readonly surplusOrShortfallCents: Bi03Metric<AggregateMoneyCents>
+  /** Primeira cobertura do capital contratado comparável; não é recuperação do desembolso. */
   readonly firstCoveredDate: Bi03Metric<string>
+  /** Dias até a primeira cobertura do contratado; base do ranking de prazo. */
   readonly recoveryDays: Bi03Metric<number>
+  /** Base: capital contratado comparável. */
   readonly currentlyCovered: boolean | null
+  /** Base: capital contratado comparável. */
   readonly coverageLostAfterFirst: boolean
+  /** Base: capital contratado comparável. */
   readonly coverageHistory: readonly Bi03CoverageTransition[]
   readonly timeline: readonly Bi03TimelinePoint[]
   readonly attributedCashEntryIds: readonly string[]
@@ -480,17 +529,18 @@ export const BI03_EXCLUSION_REASON_LABELS: Record<Bi03ExclusionReason, string> =
   not_financially_closed: 'Lote ainda não encerrado financeiramente: fica na visão em andamento',
   unattributed_result_event: 'Ajuste ou recuperação de venda mista sem atribuição ao lote',
   no_realized_result: 'Lote sem venda reconhecida para a métrica',
-  zero_contracted_capital: 'Capital contratado zero: prazo de recuperação indisponível',
+  zero_contracted_capital: 'Capital contratado zero: prazo de cobertura do contratado indisponível',
   closure_date_unproven: 'Data de encerramento sem prova',
   physical_state_unproven: 'Estado físico do lote sem prova',
   consideration_value_not_attributed: 'Cobertura insuficiente: contraprestação em itens sem valor atribuído',
   cost_incomplete: 'Custo incompleto ou pendente: lucro e ROI não são definitivos',
   zero_cost_denominator: 'Custo zero confirmado: ROI indisponível por denominador zero',
   non_positive_cost_denominator: 'Custo reconhecido não positivo: ROI indisponível',
-  contracted_capital_unproven: 'Capital contratado não comprovado: prazo de recuperação indisponível',
-  recovery_not_covered: 'O valor contratado não foi coberto: sem data de recuperação',
+  contracted_capital_unproven: 'Capital contratado não comprovado: prazo de cobertura indisponível',
+  recovery_not_covered: 'O valor contratado não foi coberto: sem prazo de cobertura',
   recovery_coverage_lost: 'A cobertura do contratado foi perdida depois do primeiro cruzamento',
-  recovery_cash_attribution_incomplete: 'Caixa compartilhado sem atribuição comprovada: prazo não definitivo',
+  recovery_cash_attribution_incomplete:
+    'Caixa compartilhado sem atribuição comprovada: prazo de cobertura não definitivo',
 }
 
 export type Bi03RankingValue = AggregateMoneyCents | number
@@ -515,6 +565,8 @@ export interface Bi03Ranking {
   readonly direction: 'descending' | 'ascending'
   /** Base declarada do valor ordenado. */
   readonly basis: string
+  /** Capital que define o prazo ordenado; `null` nas métricas que não dependem de cobertura. */
+  readonly coverageBasis: 'contracted_capital' | null
   /** Critério explícito e determinístico de empate. */
   readonly tieBreak: 'shared_rank_then_acquisition_id_codepoint'
   readonly ranked: readonly Bi03RankingEntry[]

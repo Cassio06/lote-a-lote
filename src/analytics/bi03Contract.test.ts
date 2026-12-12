@@ -664,6 +664,117 @@ describe('BI-03 · obrigação parcelada e devolução que reduz a cobertura', (
     expect(available<bigint>(lot.recovery.surplusOrShortfallCents)).toBe(-10_000n)
   })
 
+  it('separa a data de recuperação do principal pago da data de cobertura do contratado', () => {
+    const lot = lotOf(buildBi03AcquisitionPerformance(dataset(installments(false), '2026-03-05')), 'P')
+    const paid = lot.recovery.paidPrincipal
+    expect(available<string>(paid.firstCoveredDate)).toBe('2026-01-20')
+    expect(available<number>(paid.recoveryDays)).toBe(15)
+    expect(available<string>(lot.recovery.firstCoveredDate)).toBe('2026-02-20')
+    expect(available<number>(lot.recovery.recoveryDays)).toBe(46)
+    // A parcela de 12/02 derruba a cobertura do pago; o caixa seguinte a recupera.
+    expect(paid.coverageHistory.map((t) => [t.date, t.covered, t.principalPaidCents, t.netRecoveryCents])).toEqual([
+      ['2026-01-20', true, 40_000n, 60_000n],
+      ['2026-02-12', false, 70_000n, 60_000n],
+      ['2026-02-20', true, 70_000n, 110_000n],
+    ])
+    expect(paid.coverageLostAfterFirst).toBe(true)
+    expect(paid.currentlyCovered).toBe(true)
+    // A parcela entra só na base paga: a recuperação líquida não muda no dia do pagamento.
+    expect(
+      lot.recovery.timeline.map((p) => [p.date, p.netRecoveryCents, p.coveredPrincipalPaid, p.remainingToCoverPrincipalPaidCents]),
+    ).toEqual([
+      ['2026-01-10', 0n, false, 40_000n],
+      ['2026-01-20', 60_000n, true, 0n],
+      ['2026-02-12', 60_000n, false, 10_000n],
+      ['2026-02-20', 110_000n, true, 0n],
+      ['2026-03-01', 90_000n, true, 0n],
+    ])
+    expect(lot.recovery.netRecoveryCents).toBe(90_000n)
+  })
+
+  it('nova parcela depois da devolução faz perder a cobertura do pago', () => {
+    const lot = lotOf(buildBi03AcquisitionPerformance(dataset(installments(true), '2026-03-15')), 'P')
+    expect(lot.recovery.paidPrincipal.coverageHistory.at(-1)).toEqual({
+      date: '2026-03-10',
+      covered: false,
+      principalPaidCents: 100_000n,
+      netRecoveryCents: 90_000n,
+    })
+    expect(lot.recovery.paidPrincipal.currentlyCovered).toBe(false)
+    expect(available<string>(lot.recovery.paidPrincipal.firstCoveredDate)).toBe('2026-01-20')
+  })
+
+  it('devolução atribuível derruba a cobertura do pago e é contada uma única vez', () => {
+    const parts = merge(simpleLot('D', { cost: 100_000, revenue: 120_000, saleDate: '2026-02-10' }), {
+      cash: [cash({ id: 'cash-d-refund', date: '2026-03-01', origin: 'sale_refund', amount: 30_000, sale: 'sale-D' })],
+    })
+    const lot = lotOf(buildBi03AcquisitionPerformance(dataset(parts)), 'D')
+    expect(lot.recovery.netRecoveryCents).toBe(90_000n)
+    expect(lot.recovery.paidPrincipal.coverageHistory.map((t) => [t.date, t.covered])).toEqual([
+      ['2026-02-10', true],
+      ['2026-03-01', false],
+    ])
+    expect(lot.recovery.paidPrincipal.coverageLostAfterFirst).toBe(true)
+  })
+
+  it('avalia o saldo do fim do dia: pagamento e recebimento na mesma data', () => {
+    const result = evaluateBi03CapitalTimeline({
+      contractedComparableCents: 100_000n,
+      principalOriginalCents: 100_000n,
+      principalPayments: [{ date: '2026-01-05', amountCents: 50_000n }],
+      recoveryEffects: [
+        { date: '2026-01-05', amountCents: 60_000n },
+        { date: '2026-01-05', amountCents: -20_000n },
+      ],
+    })
+    expect(result.paidPrincipal.firstCoveredDate).toBeNull()
+    expect(result.paidPrincipal.coverageHistory).toEqual([])
+  })
+
+  it('principal pago zero não produz data, mesmo com o contratado já coberto', () => {
+    const parts = simpleLot('N', { cost: 100_000, revenue: 120_000, saleDate: '2026-02-01', paid: false })
+    const lot = lotOf(buildBi03AcquisitionPerformance(dataset(parts)), 'N')
+    expect(available<string>(lot.recovery.firstCoveredDate)).toBe('2026-02-01')
+    for (const metric of [lot.recovery.paidPrincipal.firstCoveredDate, lot.recovery.paidPrincipal.recoveryDays]) {
+      expect(metric).toEqual({ status: 'unavailable', value: null, reason: 'no_principal_paid' })
+    }
+    expect(lot.recovery.paidPrincipal.currentlyCovered).toBeNull()
+    expect(lot.recovery.paidPrincipal.coverageHistory).toEqual([])
+    expect(lot.recovery.timeline.map((p) => p.coveredPrincipalPaid)).toEqual([null])
+  })
+
+  it('pago ainda não coberto tem motivo próprio, distinto do contratado', () => {
+    const parts = simpleLot('Q', { cost: 100_000, revenue: 80_000, saleDate: '2026-02-01' })
+    const lot = lotOf(buildBi03AcquisitionPerformance(dataset(parts)), 'Q')
+    expect(lot.recovery.paidPrincipal.firstCoveredDate).toMatchObject({ reason: 'principal_paid_not_covered' })
+    expect(lot.recovery.firstCoveredDate).toMatchObject({ reason: 'not_yet_covered' })
+  })
+
+  it('principal sem baixa comprovada deixa o saldo e a base paga apenas conhecidos', () => {
+    const base = simpleLot('U', { contracted: 100_000, cost: 100_000, revenue: 150_000, saleDate: '2026-02-10' })
+    const parts = { ...base, obligations: [principal('U', 40_000, [{ date: ACQUISITION_DATE, amount: 40_000 }])] }
+    const lot = lotOf(buildBi03AcquisitionPerformance(dataset(parts)), 'U')
+    expect(lot.recovery.principalIncompleteReason).toBe('principal_payment_unproven')
+    for (const metric of [
+      lot.recovery.principalRemainingCents,
+      lot.recovery.recoveryOverPrincipalPaidPercent,
+      lot.recovery.paidPrincipal.firstCoveredDate,
+      lot.recovery.paidPrincipal.recoveryDays,
+    ]) {
+      expect(metric).toMatchObject({ status: 'partial', reason: 'principal_payment_unproven' })
+    }
+    // A base contratada não depende das baixas.
+    expect(available<string>(lot.recovery.firstCoveredDate)).toBe('2026-02-10')
+    expect(available<number>(lot.recovery.progressOverContractedPercent)).toBe(150)
+  })
+
+  it('o ranking de prazo declara a base contratada', () => {
+    const report = buildBi03AcquisitionPerformance(dataset(installments(false), '2026-03-05'))
+    expect(report.rankings.recoveryDays.coverageBasis).toBe('contracted_capital')
+    expect(report.rankings.recoveryDays.basis).toContain('Cobertura do contratado')
+    expect(report.rankings.closureDays.coverageBasis).toBeNull()
+  })
+
   it('lote encerrado que perdeu a cobertura sai do ranking de prazo, mas o histórico permanece', () => {
     const report = buildBi03AcquisitionPerformance(dataset(installments(true), '2026-03-15'))
     const lot = lotOf(report, 'P')
@@ -771,6 +882,21 @@ describe('BI-03 · kit misto e atribuição de caixa', () => {
       { acquisitionId: 'K2', reason: 'recovery_not_covered' },
     ])
     expect(report.rankings.realizedProfit.ranked.map((e) => e.acquisitionId)).toEqual(['K1', 'K2'])
+  })
+
+  it('com caixa sem atribuição, percentuais, saldos e as duas datas ficam parciais', () => {
+    const lot = lotOf(buildBi03AcquisitionPerformance(dataset(kit())), 'K1')
+    expect(lot.recovery.cashIncompleteReason).toBe('cash_attribution_incomplete')
+    for (const metric of [
+      lot.recovery.recoveryOverPrincipalPaidPercent,
+      lot.recovery.progressOverContractedPercent,
+      lot.recovery.surplusOrShortfallCents,
+      lot.recovery.firstCoveredDate,
+      lot.recovery.paidPrincipal.firstCoveredDate,
+      lot.recovery.paidPrincipal.recoveryDays,
+    ]) {
+      expect(metric).toMatchObject({ status: 'partial', reason: 'cash_attribution_incomplete' })
+    }
   })
 
   it('divisão comprovada que fecha com o lançamento atribui cada parte uma única vez', () => {
@@ -1032,6 +1158,19 @@ describe('BI-03 · custo pendente, custo zero e contraprestação em itens', () 
     expect(report.rankings.recoveryDays.excluded).toEqual([{ acquisitionId: 'Z1', reason: 'zero_contracted_capital' }])
   })
 
+  it('contraprestação sem prova não produz data sobre o principal pago', () => {
+    const mixed: Bi03Consideration = {
+      kind: 'mixed',
+      items: [{ description: 'Placa sem avaliação', attributedValueCents: null, valueSource: null, evidenceRef: null }],
+    }
+    const parts = simpleLot('X', { cost: 100_000, revenue: 150_000, saleDate: '2026-02-10', consideration: mixed })
+    const lot = lotOf(buildBi03AcquisitionPerformance(dataset(parts)), 'X')
+    for (const metric of [lot.recovery.paidPrincipal.firstCoveredDate, lot.recovery.recoveryOverPrincipalPaidPercent]) {
+      expect(metric).toMatchObject({ status: 'unavailable', reason: 'consideration_value_not_attributed' })
+    }
+    expect(lot.recovery.paidPrincipal.currentlyCovered).toBeNull()
+  })
+
   it('contraprestação em itens sem valor atribuído mostra cobertura insuficiente e sai de todos os rankings', () => {
     const noValue: Bi03Consideration = {
       kind: 'items',
@@ -1129,6 +1268,22 @@ describe('BI-03 · projeção, descarte e estados sem prova', () => {
     expect(report.rankings.realizedProfit.ranked).toMatchObject([{ acquisitionId: 'H', value: -100_000n }])
     expect(report.rankings.recoveryDays.excluded).toEqual([{ acquisitionId: 'H', reason: 'recovery_not_covered' }])
     expect(report.rankings.knownRoi.excluded).toEqual([{ acquisitionId: 'H', reason: 'no_realized_result' }])
+  })
+
+  it('leitura incompleta mantém percentuais, saldos e datas como apenas conhecidos', () => {
+    const complete = dataset(simpleLot('L', { cost: 100_000, revenue: 150_000, saleDate: '2026-02-10' }))
+    const lot = lotOf(buildBi03AcquisitionPerformance({ ...complete, readCompleteness: 'partial' }), 'L')
+    for (const metric of [
+      lot.recovery.principalRemainingCents,
+      lot.recovery.recoveryOverPrincipalPaidPercent,
+      lot.recovery.progressOverContractedPercent,
+      lot.recovery.surplusOrShortfallCents,
+      lot.recovery.firstCoveredDate,
+      lot.recovery.recoveryDays,
+      lot.recovery.paidPrincipal.firstCoveredDate,
+    ]) {
+      expect(metric).toMatchObject({ status: 'partial', reason: 'dataset_completeness_unproven' })
+    }
   })
 
   it('leitura parcial ou sem declaração não encerra nem ranqueia lote', () => {
