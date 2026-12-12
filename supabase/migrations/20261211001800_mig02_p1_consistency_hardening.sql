@@ -3954,5 +3954,3 @@ revoke all on function public.confirm_migration_batch(uuid, text, text, boolean,
   from public, anon, authenticated;
 grant execute on function public.confirm_migration_batch(uuid, text, text, boolean, jsonb, jsonb, jsonb, integer)
   to authenticated;
-
-
