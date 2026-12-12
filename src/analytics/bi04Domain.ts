@@ -130,7 +130,7 @@ function lastDayOfMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate()
 }
 
-function monthToDateRange(startMonth: CompetenceMonthKey, endMonth: CompetenceMonthKey): {
+export function resolveBi04CompetenceWindow(startMonth: CompetenceMonthKey, endMonth: CompetenceMonthKey): {
   readonly startDate: string
   readonly endDate: string
 } {
@@ -249,7 +249,7 @@ export function resolveBi04TemporalAxes(params: {
   }
 }
 
-function normalizeFilters(raw: Bi04DashboardQuery['filters']): Bi04NormalizedFilters {
+export function normalizeBi04Filters(raw: Bi04DashboardQuery['filters']): Bi04NormalizedFilters {
   const minSample = raw?.minSample ?? BI02_DEFAULT_MIN_SAMPLE
   if (!Number.isInteger(minSample) || minSample < 1) {
     throw new Bi04ValidationError(
@@ -293,7 +293,7 @@ function buildFilterScope(
   }
 }
 
-function getUnsupportedLegacyPanelFilters(
+export function getBi04UnsupportedLegacyFilters(
   source: AnalyticsDataSource,
   filters: Bi04NormalizedFilters,
   temporal: Bi04TemporalAxes,
@@ -651,7 +651,7 @@ function buildResultSection(params: {
     omittedFilters: filterScope.ignoredFilters,
   }
 
-  const unsupportedLegacy = getUnsupportedLegacyPanelFilters(source, filters, temporal)
+  const unsupportedLegacy = getBi04UnsupportedLegacyFilters(source, filters, temporal)
   if (unsupportedLegacy.length > 0) {
     return {
       status: 'unavailable',
@@ -842,7 +842,7 @@ function buildBi02Section(params: {
   readonly bi02?: Bi04SourceInput<Bi02RankingsResponse>
 }): Bi04Bi02PanelSection {
   const { source, temporal, filters, activeFilterKeys, groupBy, metric } = params
-  const expectedWindow = monthToDateRange(
+  const expectedWindow = resolveBi04CompetenceWindow(
     temporal.competencePeriod.startMonth,
     temporal.competencePeriod.endMonth,
   )
@@ -882,7 +882,7 @@ function buildBi02Section(params: {
     omittedFilters: filterScope.ignoredFilters,
   }
 
-  const unsupportedLegacy = getUnsupportedLegacyPanelFilters(source, filters, temporal)
+  const unsupportedLegacy = getBi04UnsupportedLegacyFilters(source, filters, temporal)
   if (unsupportedLegacy.length > 0) {
     return {
       status: 'unavailable',
@@ -1204,6 +1204,10 @@ function buildFinanceSection(params: {
   readonly salesTotals?: Bi04SourceInput<SaleTotalsSummary>
   readonly reservationTotals?: Bi04SourceInput<ReservationTotalsSummary>
   readonly persistedOpening: PersistedOpeningState | null
+  /** Motivo quando o estado da abertura não pôde ser lido (diferente de não haver abertura). */
+  readonly openingUnavailableReason: Bi04SourceUnavailableReason | null
+  /** `false` quando a data pedida não é a de hoje: os leitores só informam a posição atual. */
+  readonly currentPosition: boolean
   readonly postCutoffCashMovementsNetCents?: AggregateMoneyCents | null
 }): Bi04FinanceSection {
   const { source, temporal, filters, activeFilterKeys, persistedOpening } = params
@@ -1360,18 +1364,35 @@ function buildFinanceSection(params: {
         unattributedCash,
       }
 
-  const registeredMovementsNetCents = financeLoaded
-    ? financeLoaded.cashCompany.netRegisteredMovementsCents
-    : null
+  // O fluxo da janela vale para qualquer data; saldos e compromissos só descrevem o dia de hoje.
+  const historical = !params.currentPosition
+  const financeNow =
+    !historical && financeLoaded && financeLoaded.businessDate === temporal.positionDate ? financeLoaded : null
+  const salesNow = historical ? null : salesLoaded
+  const reservationsNow = historical ? null : reservationsLoaded
+  const positionReason = (input: Bi04SourceInput<unknown> | undefined): Bi04SourceUnavailableReason => {
+    if (historical) return 'position_history_not_supported'
+    if (input?.status === 'unavailable') return input.reason
+    return input?.status === 'loaded' ? 'scope_mismatch' : 'source_unavailable'
+  }
+
+  const registeredMovementsNetCents = financeNow ? financeNow.cashCompany.netRegisteredMovementsCents : null
 
   let reconciledCashBalance: Bi04PositionMetric<AggregateMoneyCents>
-  if (openingCashBalance && params.postCutoffCashMovementsNetCents !== undefined && params.postCutoffCashMovementsNetCents !== null) {
+  if (
+    openingCashBalance &&
+    openingCashBalance.referenceDate <= temporal.positionDate &&
+    params.postCutoffCashMovementsNetCents !== undefined &&
+    params.postCutoffCashMovementsNetCents !== null
+  ) {
     const total = openingCashBalance.amountCents + params.postCutoffCashMovementsNetCents
     reconciledCashBalance = {
       status: 'available',
       value: total,
       isConfirmedZero: total === 0n && openingCashBalance.amountState === 'confirmed_zero',
     }
+  } else if (historical) {
+    reconciledCashBalance = { status: 'unavailable', value: null, reason: 'position_history_not_supported' }
   } else if (openingCashBalance) {
     reconciledCashBalance = {
       status: 'partial',
@@ -1382,68 +1403,45 @@ function buildFinanceSection(params: {
     reconciledCashBalance = {
       status: 'partial',
       knownValue: registeredMovementsNetCents,
-      reason: 'opening_cash_balance_unconfirmed',
+      reason: params.openingUnavailableReason ?? 'opening_cash_balance_unconfirmed',
     }
   } else {
-    reconciledCashBalance = {
-      status: 'unavailable',
-      value: null,
-      reason: params.finance?.status === 'unavailable' ? params.finance.reason : 'source_unavailable',
-    }
+    reconciledCashBalance = { status: 'unavailable', value: null, reason: positionReason(params.finance) }
   }
 
-  const payablesRemaining: Bi04PositionMetric<AggregateMoneyCents> = financeLoaded
+  const payablesRemaining: Bi04PositionMetric<AggregateMoneyCents> = financeNow
     ? {
         status: 'available',
-        value: financeLoaded.obligationsSummary.totalExpectedRemainingCents,
-        isConfirmedZero: financeLoaded.obligationsSummary.totalExpectedRemainingCents === 0n,
+        value: financeNow.obligationsSummary.totalExpectedRemainingCents,
+        isConfirmedZero: financeNow.obligationsSummary.totalExpectedRemainingCents === 0n,
       }
-    : {
-        status: 'unavailable',
-        value: null,
-        reason: params.finance?.status === 'unavailable' ? params.finance.reason : 'source_unavailable',
-      }
+    : { status: 'unavailable', value: null, reason: positionReason(params.finance) }
 
-  const saleChargesOpen: Bi04PositionMetric<AggregateMoneyCents> = salesLoaded
+  const saleChargesOpen: Bi04PositionMetric<AggregateMoneyCents> = salesNow
     ? {
         status: 'available',
-        value: salesLoaded.chargeRemainingTotalCents,
-        isConfirmedZero: salesLoaded.chargeRemainingTotalCents === 0n,
+        value: salesNow.chargeRemainingTotalCents,
+        isConfirmedZero: salesNow.chargeRemainingTotalCents === 0n,
       }
-    : {
-        status: 'unavailable',
-        value: null,
-        reason: params.salesTotals?.status === 'unavailable' ? params.salesTotals.reason : 'source_unavailable',
-      }
+    : { status: 'unavailable', value: null, reason: positionReason(params.salesTotals) }
 
-  const receivablesRemaining: Bi04PositionMetric<AggregateMoneyCents> = salesLoaded
+  const receivablesRemaining: Bi04PositionMetric<AggregateMoneyCents> = salesNow
     ? {
         status: 'available',
-        value: salesLoaded.receivableRemainingTotalCents,
-        isConfirmedZero: salesLoaded.receivableRemainingTotalCents === 0n,
+        value: salesNow.receivableRemainingTotalCents,
+        isConfirmedZero: salesNow.receivableRemainingTotalCents === 0n,
       }
-    : {
-        status: 'unavailable',
-        value: null,
-        reason: params.salesTotals?.status === 'unavailable' ? params.salesTotals.reason : 'source_unavailable',
-      }
+    : { status: 'unavailable', value: null, reason: positionReason(params.salesTotals) }
 
-  const refundableReservationDeposits: Bi04PositionMetric<AggregateMoneyCents> = reservationsLoaded
+  const refundableReservationDeposits: Bi04PositionMetric<AggregateMoneyCents> = reservationsNow
     ? {
         status: 'available',
-        value: reservationsLoaded.openNetReceivedTotalCents,
-        isConfirmedZero: reservationsLoaded.openNetReceivedTotalCents === 0n,
+        value: reservationsNow.openNetReceivedTotalCents,
+        isConfirmedZero: reservationsNow.openNetReceivedTotalCents === 0n,
       }
-    : {
-        status: 'unavailable',
-        value: null,
-        reason:
-          params.reservationTotals?.status === 'unavailable'
-            ? params.reservationTotals.reason
-            : 'source_unavailable',
-      }
+    : { status: 'unavailable', value: null, reason: positionReason(params.reservationTotals) }
 
-  const loadedCount = [financeLoaded, salesLoaded, reservationsLoaded].filter(Boolean).length
+  const loadedCount = [financeLoaded, salesNow, reservationsNow].filter(Boolean).length
   const sectionStatus: Bi04FinanceSection['status'] =
     loadedCount === 0
       ? 'unavailable'
@@ -1469,24 +1467,22 @@ function buildFinanceSection(params: {
       temporalAxis: 'position_date',
       positionDate: temporal.positionDate,
       payablesRemaining,
-      payablesOverdueCents: financeLoaded ? financeLoaded.obligationsSummary.overdueRemainingCents : null,
-      payablesOpenCount: financeLoaded
-        ? financeLoaded.obligationsSummary.openCount + financeLoaded.obligationsSummary.partiallyPaidCount
+      payablesOverdueCents: financeNow ? financeNow.obligationsSummary.overdueRemainingCents : null,
+      payablesOpenCount: financeNow
+        ? financeNow.obligationsSummary.openCount + financeNow.obligationsSummary.partiallyPaidCount
         : null,
-      payablesOverdueCount: financeLoaded ? financeLoaded.obligationsSummary.overdueCount : null,
-      unlinkedDirectCostsTotal: financeLoaded ? (financeLoaded.unlinkedDirectCostsTotal ?? null) : null,
+      payablesOverdueCount: financeNow ? financeNow.obligationsSummary.overdueCount : null,
+      unlinkedDirectCostsTotal: financeNow ? (financeNow.unlinkedDirectCostsTotal ?? null) : null,
       saleChargesOpen,
-      saleChargesPendingCount: salesLoaded ? salesLoaded.pendingChargeCount : null,
+      saleChargesPendingCount: salesNow ? salesNow.pendingChargeCount : null,
       receivablesRemaining,
-      receivablesOpenCount: salesLoaded
-        ? salesLoaded.openReceivableCount + salesLoaded.partiallyReceivedCount
-        : null,
-      receivablesOverdueCount: salesLoaded ? salesLoaded.overdueReceivableCount : null,
+      receivablesOpenCount: salesNow ? salesNow.openReceivableCount + salesNow.partiallyReceivedCount : null,
+      receivablesOverdueCount: salesNow ? salesNow.overdueReceivableCount : null,
       refundableReservationDeposits,
-      openReservationCount: reservationsLoaded ? reservationsLoaded.openCount : null,
-      expiredPendingReservationCount: reservationsLoaded ? reservationsLoaded.expiredPendingCount : null,
-      reservationAgreedRemainingForecastCents: reservationsLoaded
-        ? reservationsLoaded.openRemainingTotalCents
+      openReservationCount: reservationsNow ? reservationsNow.openCount : null,
+      expiredPendingReservationCount: reservationsNow ? reservationsNow.expiredPendingCount : null,
+      reservationAgreedRemainingForecastCents: reservationsNow
+        ? reservationsNow.openRemainingTotalCents
         : null,
       openingReceivablesSnapshot,
       openingPayablesSnapshot,
@@ -1507,6 +1503,7 @@ function buildStockAndAlertsSection(params: {
   readonly inventoryTotals?: Bi04SourceInput<InventoryTotals>
   readonly alertsReport?: Bi04SourceInput<StockAgingReport>
   readonly alertsCounts?: Bi04SourceInput<StockAlertListCounts>
+  readonly currentPosition: boolean
 }): Bi04StockAndAlertsSection {
   const { temporal, filters, activeFilterKeys } = params
   const filterScope = buildFilterScope(
@@ -1549,12 +1546,16 @@ function buildStockAndAlertsSection(params: {
     },
   }
 
-  const report = params.alertsReport?.status === 'loaded' ? params.alertsReport.data : null
-  if (report) {
-    assertSameCompany(params.companyId, report.companyId, 'ALT-01')
+  const loadedReport = params.alertsReport?.status === 'loaded' ? params.alertsReport.data : null
+  if (loadedReport) {
+    assertSameCompany(params.companyId, loadedReport.companyId, 'ALT-01')
   }
-  const counts = params.alertsCounts?.status === 'loaded' ? params.alertsCounts.data : null
-  const invTotals = params.inventoryTotals?.status === 'loaded' ? params.inventoryTotals.data : null
+  // Estoque e alertas só descrevem o dia de hoje; relatório de outra data não vale pela pedida.
+  const historical = !params.currentPosition
+  const report = !historical && loadedReport?.businessDate === temporal.positionDate ? loadedReport : null
+  const counts = !historical && params.alertsCounts?.status === 'loaded' ? params.alertsCounts.data : null
+  const invTotals =
+    !historical && params.inventoryTotals?.status === 'loaded' ? params.inventoryTotals.data : null
 
   const loadedPieces = [report, counts, invTotals].filter(Boolean).length
   const status: Bi04StockAndAlertsSection['status'] =
@@ -1567,15 +1568,19 @@ function buildStockAndAlertsSection(params: {
   return {
     status,
     unavailableReason:
-      status === 'unavailable'
-        ? (params.alertsReport?.status === 'unavailable'
-            ? params.alertsReport.reason
-            : params.inventoryTotals?.status === 'unavailable'
-              ? params.inventoryTotals.reason
-              : 'source_unavailable')
-        : null,
+      status !== 'unavailable'
+        ? null
+        : historical
+          ? 'position_history_not_supported'
+          : loadedReport && !report
+            ? 'scope_mismatch'
+            : params.alertsReport?.status === 'unavailable'
+              ? params.alertsReport.reason
+              : params.inventoryTotals?.status === 'unavailable'
+                ? params.inventoryTotals.reason
+                : 'source_unavailable',
     temporalAxis: 'position_date',
-    positionDate: report?.businessDate ?? temporal.positionDate,
+    positionDate: temporal.positionDate,
     filterScope,
     physicalUnitCount: invTotals?.physical ?? report?.allPhysical.itemCount ?? null,
     availableUnitCount: invTotals?.available ?? report?.allPhysical.countsByStatus.available ?? null,
@@ -1612,6 +1617,8 @@ export function evaluateBi04ReconciledIntersection(params: {
   readonly temporal: Bi04TemporalAxes
   readonly filters: Bi04NormalizedFilters
   readonly persistedOpening: PersistedOpeningState | null
+  /** O estado da abertura não pôde ser lido: nada se conclui sobre haver ou não abertura. */
+  readonly openingStateUnavailable?: boolean
   readonly reconciledEvidence?: Bi04ReconciledEvidenceInput
 }): Bi04ReconciledSection {
   const { companyId, temporal, filters, persistedOpening, reconciledEvidence } = params
@@ -1647,14 +1654,24 @@ export function evaluateBi04ReconciledIntersection(params: {
   }
 
   if (!persistedOpening) {
-    pushGap({
-      code: 'no_confirmed_mig03_opening',
-      category: 'mig03_persistence',
-      blocksCalculation: true,
-      decisionIds: ['D-11', 'D-18', 'MIG03-CUTOFF-REAL'],
-      message:
-        'Não há abertura confirmada em public.company_openings (MIG-03). Operacional e legado seguem apenas separados.',
-    })
+    const openingGap: Bi04ConsolidationGap = params.openingStateUnavailable
+      ? {
+          code: 'mig03_opening_state_unavailable',
+          category: 'coverage_incomplete',
+          blocksCalculation: true,
+          decisionIds: [],
+          message:
+            'Não foi possível ler o estado da abertura (MIG-03); nada se conclui sobre haver abertura confirmada.',
+        }
+      : {
+          code: 'no_confirmed_mig03_opening',
+          category: 'mig03_persistence',
+          blocksCalculation: true,
+          decisionIds: ['D-11', 'D-18', 'MIG03-CUTOFF-REAL'],
+          message:
+            'Não há abertura confirmada em public.company_openings (MIG-03). Operacional e legado seguem apenas separados.',
+        }
+    pushGap(openingGap)
     return {
       hasConfirmedOpening: false,
       persistedProof: null,
@@ -1677,7 +1694,7 @@ export function evaluateBi04ReconciledIntersection(params: {
         netRevenue: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
         recognizedCost: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
         realizedProfit: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-        blockingReasons: ['no_confirmed_mig03_opening'],
+        blockingReasons: [openingGap.code],
       })),
       calculableMonthCount: 0,
       excludedMonthCount: months.length,
@@ -1830,6 +1847,9 @@ export function evaluateBi04ReconciledIntersection(params: {
   const proofByMonth = new Map<CompetenceMonthKey, Bi04ReconciledMonthProofInput>(
     (reconciledEvidence?.byMonth ?? []).map((p) => [p.competenceKey, p]),
   )
+  const presenceByMonth = new Map(
+    (reconciledEvidence?.legacyPresenceByMonth ?? []).map((p) => [p.competenceKey, p]),
+  )
 
   if (operationalNarrowFilters.length > 0) {
     pushGap({
@@ -1882,15 +1902,36 @@ export function evaluateBi04ReconciledIntersection(params: {
 
     // Zona 3: estritamente posterior ao mês de corte (universo operacional BI-01)
     if (cmp > 0) {
-      const afterCutoffLegacyCount = monthProof?.afterCutoffLegacyCount ?? 0
+      const presence = presenceByMonth.get(key) ?? null
+      const afterCutoffLegacyCount = Math.max(
+        presence?.legacyRecordCount ?? 0,
+        monthProof?.afterCutoffLegacyCount ?? 0,
+      )
+      // Desconhecido não é zero: o mês só entra com a ausência de legado comprovada nele.
+      const absenceProven = presence ? presence.readCompleteness === 'complete' : monthProof !== null
+      let blockedBy: Bi04ConsolidationGapCode | null = null
       if (afterCutoffLegacyCount > 0) {
+        blockedBy = 'mig03_legacy_records_after_cutoff'
         pushGap({
-          code: 'mig03_legacy_records_after_cutoff',
+          code: blockedBy,
           category: 'coverage_incomplete',
           blocksCalculation: true,
           decisionIds: ['D-11', 'D-18'],
           message: `Há ${afterCutoffLegacyCount} registro(s) legado(s) em ${key}, após o corte ${persistedOpening.referenceDate}; mês bloqueado para evitar duplicação.`,
         })
+      } else if (!absenceProven) {
+        blockedBy = 'mig03_after_cutoff_absence_unproven'
+        pushGap({
+          code: blockedBy,
+          category: 'reader_missing',
+          blocksCalculation: true,
+          decisionIds: ['D-11', 'D-18'],
+          message: `Sem leitura completa que comprove a ausência de registros legados nas competências posteriores ao corte ${persistedOpening.referenceDate}.`,
+        })
+      } else if (operationalNarrowFilters.length > 0) {
+        blockedBy = 'unsupported_operational_filters_for_legacy'
+      }
+      if (blockedBy !== null) {
         evaluatedMonths.push({
           competenceKey: key,
           zone: 'after_cutoff',
@@ -1907,7 +1948,7 @@ export function evaluateBi04ReconciledIntersection(params: {
           netRevenue: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
           recognizedCost: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
           realizedProfit: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
-          blockingReasons: ['mig03_legacy_records_after_cutoff'],
+          blockingReasons: [blockedBy],
         })
         continue
       }
@@ -2490,7 +2531,7 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
     businessDate: inputs.businessDate,
     query: inputs.query,
   })
-  const filters = normalizeFilters(inputs.query.filters)
+  const filters = normalizeBi04Filters(inputs.query.filters)
   const activeFilterKeys = getActiveFilterKeys(filters)
 
   const openingSnapshot = inputs.openingState?.status === 'loaded' ? inputs.openingState.data : null
@@ -2498,6 +2539,9 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
   if (persistedOpening) {
     assertSameCompany(inputs.companyId, persistedOpening.receipt.companyId, 'MIG-03')
   }
+
+  const currentPosition = temporalAxes.positionDate === inputs.businessDate
+  const openingUnavailableReason = inputs.openingState?.status === 'unavailable' ? inputs.openingState.reason : null
 
   const result = buildResultSection({
     companyId: inputs.companyId,
@@ -2538,6 +2582,8 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
     salesTotals: inputs.salesTotals,
     reservationTotals: inputs.reservationTotals,
     persistedOpening,
+    openingUnavailableReason,
+    currentPosition,
     postCutoffCashMovementsNetCents: inputs.reconciledEvidence?.postCutoffCashMovementsNetCents,
   })
 
@@ -2549,6 +2595,7 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
     inventoryTotals: inputs.inventoryTotals,
     alertsReport: inputs.alertsReport,
     alertsCounts: inputs.alertsCounts,
+    currentPosition,
   })
 
   const reconciled = evaluateBi04ReconciledIntersection({
@@ -2556,6 +2603,7 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
     temporal: temporalAxes,
     filters,
     persistedOpening,
+    openingStateUnavailable: openingUnavailableReason !== null,
     reconciledEvidence: inputs.reconciledEvidence,
   })
 

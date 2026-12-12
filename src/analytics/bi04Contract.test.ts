@@ -23,6 +23,8 @@ import {
   serializeBi04ExportToJson,
   type Bi02OperationalDataset,
   type Bi03Dataset,
+  type Bi04ReconciledEvidenceInput,
+  normalizeBi04Filters,
   type Bi04DashboardQuery,
   type Bi04HistoricalEquitySnapshot,
   type OperationalAnalyticsDataset,
@@ -1318,6 +1320,7 @@ describe('BI-04 · Consolidado conciliado sobre provas persistidas pela MIG-03 (
       reconciledEvidence: {
         operationalReport: opBi01,
         snapshotFreshness: 'verified_unchanged',
+        legacyPresenceByMonth: [{ competenceKey: '2026-05', readCompleteness: 'complete', legacyRecordCount: 0 }],
         byMonth: [
           {
             // Em 2026-03: operacional BI-01 já tem venda de 100k / custo 60k / lucro 40k.
@@ -1513,6 +1516,7 @@ describe('BI-04 · Consolidado conciliado sobre provas persistidas pela MIG-03 (
       reconciledEvidence: {
         operationalReport: opBi01,
         snapshotFreshness: 'verified_unchanged',
+        legacyPresenceByMonth: [{ competenceKey: '2026-05', readCompleteness: 'complete', legacyRecordCount: 0 }],
         byMonth: [
           {
             // 1 linha legada com custo desconhecido (receita 50k, custo conhecido 0, lucro conhecido 0)
@@ -2055,6 +2059,7 @@ describe('BI-04 · Exportação coerente com o resultado filtrado e segurança d
       reconciledEvidence: {
         operationalReport: opBi01,
         snapshotFreshness: 'verified_unchanged',
+        legacyPresenceByMonth: [{ competenceKey: '2026-05', readCompleteness: 'complete', legacyRecordCount: 0 }],
         byMonth: [
           {
             competenceKey: '2026-03',
@@ -2096,5 +2101,158 @@ describe('BI-04 · Exportação coerente com o resultado filtrado e segurança d
     expect(aprRec.label).toContain('Competência atravessada')
     expect(totalRec.valueState).toBe('partial')
     expect(totalRec.rawValue).toBe('125000')
+  })
+})
+
+describe('BI-04 · mês pós-corte só entra com a ausência de legado comprovada', () => {
+  const evaluate = (evidence: Partial<Bi04ReconciledEvidenceInput>) => {
+    const operationalReport = buildOperationalMonthlyAnalytics(makeOperationalBi01Dataset(), {
+      source: 'operational',
+      startMonth: '2026-05',
+      endMonth: '2026-05',
+    })
+    const section = evaluateBi04ReconciledIntersection({
+      companyId: COMPANY_A,
+      temporal: {
+        positionDate: '2026-05-05',
+        timezone: TZ,
+        competencePeriod: { startMonth: '2026-05', endMonth: '2026-05', focusMonth: '2026-05' },
+        cashWindow: { startDate: '2026-05-01', endDate: '2026-05-05', basis: 'effective_cash_date' },
+      },
+      filters: normalizeBi04Filters(undefined),
+      persistedOpening: makePersistedOpening().persisted,
+      reconciledEvidence: { operationalReport, snapshotFreshness: 'stale_or_unverified', ...evidence },
+    })
+    return { section, may: section.months[0]! }
+  }
+  const presence = (readCompleteness: 'complete' | 'partial', legacyRecordCount: number) => ({
+    legacyPresenceByMonth: [{ competenceKey: '2026-05' as const, readCompleteness, legacyRecordCount }],
+  })
+
+  it.each([
+    ['sem evidência alguma', {}],
+    ['sem a competência na leitura', { legacyPresenceByMonth: [] }],
+    ['com leitura incompleta', presence('partial', 0)],
+  ])('%s: bloqueado, sem tratar o desconhecido como zero', (_label, evidence) => {
+    const { section, may } = evaluate(evidence)
+    expect(may).toMatchObject({
+      zone: 'after_cutoff',
+      status: 'blocked_by_overlap_or_coverage',
+      includedInTotals: false,
+      blockingReasons: ['mig03_after_cutoff_absence_unproven'],
+    })
+    expect(may.realizedProfit).toMatchObject({ status: 'unavailable', value: null })
+    expect(section.intersectionStatus).toBe('blocked')
+    expect(section.periodTotals).toBeNull()
+  })
+
+  it('leitura completa sem legado admite o mês; com legado, mantém bloqueado', () => {
+    const proven = evaluate(presence('complete', 0))
+    expect(proven.may.status).toBe('operational_post_cutoff')
+    expect(proven.section.intersectionStatus).toBe('post_cutoff_operational_only')
+
+    const present = evaluate(presence('complete', 2))
+    expect(present.may).toMatchObject({
+      includedInTotals: false,
+      excludedAfterCutoffLegacyCount: 2,
+      blockingReasons: ['mig03_legacy_records_after_cutoff'],
+    })
+  })
+})
+
+describe('BI-04 · leitor de posição atual não vale como histórico', () => {
+  const build = (positionDate: string | null) =>
+    buildBi04DashboardReport({
+      companyId: COMPANY_A,
+      timezone: TZ,
+      businessDate: '2026-05-05',
+      query: {
+        source: 'operational',
+        startMonth: '2026-03',
+        endMonth: '2026-05',
+        cashWindow: { startDate: '2026-03-01', endDate: '2026-03-31' },
+        positionDate,
+      },
+      finance: { status: 'loaded', data: makeFinanceOverview() },
+      salesTotals: { status: 'loaded', data: makeSalesTotals() },
+      reservationTotals: { status: 'loaded', data: makeReservationTotals() },
+      inventoryTotals: { status: 'loaded', data: makeInventoryTotals() },
+      alertsReport: { status: 'loaded', data: makeAlertsData().report },
+      alertsCounts: { status: 'loaded', data: makeAlertsData().counts },
+    })
+
+  it('data passada bloqueia saldos, compromissos, estoque e alertas e mantém o fluxo da janela', () => {
+    const report = build('2026-03-31')
+    const gap = { status: 'unavailable', value: null, reason: 'position_history_not_supported' }
+    expect(report.finance.cashWindowFlow.status).toBe('available')
+    expect(report.finance.cashPosition.registeredMovementsNetCents).toBeNull()
+    for (const metric of [
+      report.finance.cashPosition.reconciledCashBalance,
+      report.finance.commitments.payablesRemaining,
+      report.finance.commitments.receivablesRemaining,
+      report.finance.commitments.saleChargesOpen,
+      report.finance.commitments.refundableReservationDeposits,
+    ]) {
+      expect(metric).toEqual(gap)
+    }
+    expect(report.finance.commitments.openReservationCount).toBeNull()
+    expect(report.stockAndAlerts).toMatchObject({
+      status: 'unavailable',
+      unavailableReason: 'position_history_not_supported',
+      positionDate: '2026-03-31',
+      physicalUnitCount: null,
+      costCapital: null,
+      alerts: null,
+    })
+    expect(report.businessPosition.netBusinessPosition.status).toBe('unavailable')
+    const rows = buildBi04ExportDocument(report).rows.filter(
+      (row) => row.section === 'stock_and_alerts' || row.section === 'business_position',
+    )
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.every((row) => row.valueState === 'unavailable' && row.rawValue === null)).toBe(true)
+  })
+
+  it('a data de hoje usa os leitores e um relatório de outro dia não vale por ela', () => {
+    expect(build(null).finance.commitments.payablesRemaining.status).toBe('available')
+    expect(build('2026-05-05').stockAndAlerts.costCapital).not.toBeNull()
+
+    const stale = buildBi04DashboardReport({
+      companyId: COMPANY_A,
+      timezone: TZ,
+      businessDate: '2026-05-05',
+      query: {
+        source: 'operational',
+        startMonth: '2026-05',
+        endMonth: '2026-05',
+        cashWindow: { startDate: '2026-05-01', endDate: '2026-05-05' },
+      },
+      finance: { status: 'loaded', data: makeFinanceOverview({ businessDate: '2026-05-04' }) },
+      alertsReport: { status: 'loaded', data: { ...makeAlertsData().report, businessDate: '2026-05-04' } },
+    })
+    expect(stale.finance.commitments.payablesRemaining).toMatchObject({ reason: 'scope_mismatch' })
+    expect(stale.stockAndAlerts).toMatchObject({ status: 'unavailable', unavailableReason: 'scope_mismatch' })
+  })
+})
+
+describe('BI-04 · abertura não lida não é abertura inexistente', () => {
+  it('declara a falha de leitura no consolidado e no caixa', () => {
+    const report = buildBi04DashboardReport({
+      companyId: COMPANY_A,
+      timezone: TZ,
+      businessDate: '2026-05-05',
+      query: {
+        source: 'reconciled',
+        startMonth: '2026-05',
+        endMonth: '2026-05',
+        cashWindow: { startDate: '2026-05-01', endDate: '2026-05-05' },
+      },
+      finance: { status: 'loaded', data: makeFinanceOverview() },
+      openingState: { status: 'unavailable', reason: 'read_failed' },
+    })
+    expect(report.reconciled.blockingGaps.map((gap) => gap.code)).toEqual(['mig03_opening_state_unavailable'])
+    expect(report.finance.cashPosition.reconciledCashBalance).toMatchObject({
+      status: 'partial',
+      reason: 'read_failed',
+    })
   })
 })

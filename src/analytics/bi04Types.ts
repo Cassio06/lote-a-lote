@@ -71,7 +71,8 @@ import type {
  *
  * Limites deste checkpoint:
  * - Somente tipos e funções puras reutilizando os módulos de domínio existentes.
- * - Sem dashboard/UI, migrations, adaptador Supabase, alterações em `App.tsx` ou dados reais.
+ * - Sem dashboard/UI, migrations, alterações em `App.tsx` ou dados reais. O leitor que compõe
+ *   as fontes fica em `supabaseBi04DashboardService.ts`.
  */
 
 export const BI04_CONTRACT_VERSION = 'bi-04-contract.v1' as const
@@ -204,6 +205,7 @@ export type Bi04SourceUnavailableReason =
   | 'unsupported_filter_for_source'
   | 'scope_mismatch'
   | 'permission_denied'
+  | 'position_history_not_supported'
 
 export const BI04_SOURCE_UNAVAILABLE_LABELS: Record<Bi04SourceUnavailableReason, string> = {
   source_unavailable: 'Fonte indisponível nesta consulta',
@@ -213,6 +215,8 @@ export const BI04_SOURCE_UNAVAILABLE_LABELS: Record<Bi04SourceUnavailableReason,
   unsupported_filter_for_source: 'Filtro ativo não suportado pela fonte selecionada',
   scope_mismatch: 'Resposta da fonte não corresponde ao recorte solicitado',
   permission_denied: 'Sem permissão para consultar esta fonte',
+  position_history_not_supported:
+    'A fonte só informa a posição atual; não há posição histórica para a data pedida',
 }
 
 export type Bi04SourceInput<T> =
@@ -259,6 +263,16 @@ export interface Bi04ReconciledMonthProofInput {
   readonly afterCutoffLegacyCount: number
 }
 
+/**
+ * Presença de registros legados numa competência, lida ao vivo. Só prova ausência quando a leitura
+ * da competência é completa.
+ */
+export interface Bi04LegacyPresenceProof {
+  readonly competenceKey: CompetenceMonthKey
+  readonly readCompleteness: 'complete' | 'partial'
+  readonly legacyRecordCount: number
+}
+
 export interface Bi04ReconciledEvidenceInput {
   readonly operationalReport?: OperationalMonthlyAnalyticsReport | null
   readonly legacyReport?: LegacyMonthlyAnalyticsReport | null
@@ -271,6 +285,11 @@ export interface Bi04ReconciledEvidenceInput {
   readonly postCutoffCashMovementsNetCents?: AggregateMoneyCents | null
   /** Evidência mensal explícita por competência (necessária porque `historyDigest` é global). */
   readonly byMonth?: readonly Bi04ReconciledMonthProofInput[]
+  /**
+   * Prova por competência usada nos meses posteriores ao corte. Sem ela (ou sem a evidência mensal
+   * completa em `byMonth`), o mês pós-corte fica bloqueado: desconhecido não é zero.
+   */
+  readonly legacyPresenceByMonth?: readonly Bi04LegacyPresenceProof[]
 }
 
 export type Bi04EquitySnapshotScope =
@@ -659,6 +678,8 @@ export type Bi04ConsolidationGapCode =
   | 'mig03_straddling_month_excluded'
   | 'mig03_unresolved_or_divergent_overlap'
   | 'mig03_legacy_records_after_cutoff'
+  | 'mig03_after_cutoff_absence_unproven'
+  | 'mig03_opening_state_unavailable'
   | 'mig03_legacy_expenses_unreconciled'
   | 'unsupported_operational_filters_for_legacy'
   | 'decision_mig03_cutoff_real_open'
