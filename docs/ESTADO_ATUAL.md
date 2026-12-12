@@ -19,7 +19,7 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em execução | MIG-03 · Conciliação e abertura | Backend somente leitura `ccc4989`, CI `48927744226` verde. Frontend `cc308bc` com base de entrega explícita. Integração parcial `d5a15e4`, CI `48927541615` verde. Antigravity liga serviço, corrige o fuso legado e testa o App com Supabase. Gravação, data de corte e saldos reais dependem das decisões de abertura. [Preparação](tarefas/MIG-03-PREPARACAO.md). |
+| Em execução | MIG-03 · Conciliação e abertura | Prévia de leitura aprovada em `29278d0`, CI `48929889279` verde e 101 testes focados reexecutados. Antigravity prepara a efetivação com fixtures sintéticas em nova worktree. Data de corte e saldos reais ficam para o ensaio privado. [Parecer](REVISOES.md#aceite-técnico-da-prévia-mig-03) · [Preparação](tarefas/MIG-03-PREPARACAO.md). |
 | Em execução | BI-01 · Métricas mensais | Corretivo `05af3e2` com 16 testes focados reexecutados. Antigravity prepara o backend somente leitura e Claude Sonnet 5.5 High implementa a interface sobre o contrato, em worktrees separadas. Visão conciliada depende da abertura efetivada. [Preparação](tarefas/BI-01-PREPARACAO.md) · [Revisão](REVISOES.md#revisão-do-contrato-bi-01). |
 | Aceite de Cássio | NEG-04 · Estornos, devoluções e descarte | Aceite técnico em `c17427e`, CI `48921112637` verde. Validação física e integração estável pendentes. [Parecer](REVISOES.md#aceite-técnico-da-neg-04). |
 | Aceite de Cássio | MIG-02 · Confirmação de histórico | Aceite técnico em `4a059bd`, CI `48909851771` verde. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-mig-02). |

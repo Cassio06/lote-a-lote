@@ -276,6 +276,12 @@ Parecer aprovado tecnicamente. O E2E da NEG-04 passa por devolução, cancelamen
 
 O Codex confirmou `265fca05d54fe8f7e0a22f69f9b8161efab3efa8` em `origin/feat/mig-03`, conferiu o diff e reexecutou 62 testes focados. A implementação de gravação aguarda três correções no contrato. O hash de revisão precisa abranger o contexto que altera a prévia. O vínculo de estoque deve distinguir a unidade existente dos dados da planilha e seus efeitos. A conciliação precisa sinalizar cobertura incompleta e oferecer ação quando o conjunto de candidatos superar o limite. O Claude Backend recebeu os cenários de regressão. Corte e valores reais seguem pendentes.
 
+## Aceite técnico da prévia MIG-03
+
+Aceitei a prévia integrada no SHA `29278d0` de `feat/mig-03-integracao`. Reexecutei 101 testes do App, da interface, do contrato e do serviço. Confirmei no CI `48929889279` a auditoria de grants, o teste HTTP com Auth e PostgREST, 109 testes de integração e o E2E com Chromium e Supabase em 320 e 1280 px. A revisão cobriu o fuso legado, a consulta do estado só ao entrar na etapa 5, o isolamento quando usuário ou empresa muda e o tratamento de custo indisponível, parcial ou zero.
+
+O aceite é da leitura integrada. A gravação com as validações de servidor e o ensaio privado ainda são necessários para concluir o marco MIG-03. A prévia mostra valores na entrega e a presença de ajustes pós-venda, com custo conhecido separado de lacunas.
+
 ## Revisão do contrato BI-01
 
 No SHA `0af6216` de `feat/bi-01`, os 12 testes focados passaram na reexecução do Codex. A revisão por diff identificou três pontos a resolver antes da integração.

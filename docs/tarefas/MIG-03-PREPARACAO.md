@@ -2,6 +2,17 @@
 
 A MIG-02 registra o histórico em tabelas separadas. Esta etapa prepara o estoque físico existente, os saldos de abertura e a evidência de sobreposição entre fontes. A base de implementação será o SHA aprovado de NEG-04. Referências RF-10 §3.10.4, CA-29, CA-31 e CA-43.
 
+## Continuação da abertura após a prévia
+
+A prévia integrada em `29278d0` é a base de trabalho da próxima etapa. Durante a autonomia delegada por Cássio, defini os padrões abaixo para desenvolver e testar a primeira versão da efetivação com dados sintéticos.
+
+- A data de referência representa o fim do dia no fuso da empresa, com corte inclusivo. Um mês que contém o corte permanece separado até conciliação, sem inferir dia para o legado mensal.
+- A primeira versão tem uma abertura por empresa, com recibo auditável. Uma correção posterior exige evento compensatório próprio.
+- Caixa, a receber e a pagar exigem conferência independente. A versão inicial tem um caixa por empresa, sem saldo negativo de abertura. Zero depende de confirmação. O detalhamento a receber e a pagar é opcional e precisa fechar exatamente com o total.
+- Unidade reservada permanece em revisão. O vínculo de uma peça existente preserva os valores cadastrados. O vínculo entre venda legada e operacional é de um para um. Divergência fica pendente e as duas fontes continuam disponíveis.
+
+Estes padrões guiam o código em branch de desenvolvimento. O ensaio privado exige os valores efetivos dos saldos e a data real de corte, fornecidos por Cássio.
+
 ## Fronteiras
 
 - **Corte.** A abertura tem data de referência, escopo da empresa, fonte e responsável. Competência mensal basta para o histórico, mas não permite atribuir uma operação a um lado de uma data de corte no meio do mês. Períodos cruzados ficam pendentes até conciliação explícita.
