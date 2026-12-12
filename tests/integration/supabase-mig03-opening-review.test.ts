@@ -512,6 +512,40 @@ describe('BI-04 · Entradas da prova mensal', () => {
   })
 })
 
+describe('BI-04 · Captura mensal anterior ao corte', () => {
+  async function capture(referenceDate: string) {
+    const { rows } = await client.query<{
+      evidence: { sourceMonthsDigest: string; months: readonly { competenceKey: string }[] }
+    }>('select internal.compute_bi04_review_monthly_inputs($1, $2::date) as evidence', [company, referenceDate])
+    return rows[0]!.evidence
+  }
+
+  it('inclui meses completos e lacunas internas e só muda com fatos da empresa no recorte', async () => {
+    expect(await capture('2026-12-15')).toEqual({ status: 'empty' })
+    await seedLegacy([{ label: 'Agosto', month: 8 }])
+    await seedSales([{ titles: ['Outubro'], date: '2026-10-05' }])
+    const before = await capture('2026-11-15')
+    expect(before).toMatchObject({ status: 'available', windowFromMonth: '2026-08' })
+    expect(before.months.map((month) => month.competenceKey)).toEqual(['2026-08', '2026-09', '2026-10'])
+    expect(before.months[1]).toMatchObject({ operational: { activityFactCount: 0 }, legacy: { activityFactCount: 0 } })
+    expect(before.sourceMonthsDigest).toMatch(/^[a-f0-9]{64}$/)
+
+    await seedLegacy([{ label: 'Mês atravessado', month: 11 }])
+    await seedSales([{ titles: ['Outra empresa'], date: '2026-10-12' }], otherCompany)
+    expect(await capture('2026-11-15')).toEqual(before)
+    expect((await capture('2026-11-30')).months.at(-1)?.competenceKey).toBe('2026-11')
+    await seedLegacy([{ label: 'Retroativo', month: 9 }])
+    expect((await capture('2026-11-15')).sourceMonthsDigest).not.toBe(before.sourceMonthsDigest)
+  })
+
+  it('bloqueia uma janela com fatos anteriores ao limite de 120 meses', async () => {
+    await seedLegacy([{ label: 'Fato anterior ao limite', year: 2016, month: 11 }])
+    expect(await capture('2026-11-30')).toEqual({
+      status: 'unavailable', reason: 'rows_before_attested_window', rowsBeforeWindow: { operational: 0, legacy: 1 },
+    })
+  })
+})
+
 describe('MIG-03 · autorização e forma do pedido', () => {
   it('exige sessão e owner ativo antes de validar ou ler qualquer dado', async () => {
     const invalid = { ...review(), inesperado: true } as ReviewOpeningInput

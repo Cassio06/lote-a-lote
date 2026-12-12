@@ -44,6 +44,13 @@ Enquanto a BI-01 calcula totais junto com o fingerprint, o SQLSTATE 22003 devolv
 O mês fica sem prova nesse caso. A função é interna, sem permissão de execução para clientes. A persistência
 e a vinculação à revisão seguem no desenho abaixo.
 
+A migração `20261212110000` captura as fontes dos meses completos anteriores ao corte em um snapshot.
+Ela começa no primeiro mês com atividade ou entradas de pareamento e inclui os meses vazios entre esse
+mês e o limite do corte. O teto acompanha as 120 competências da BI-01. Fatos anteriores à janela ou uma
+fonte ilegível retornam `unavailable`. O `sourceMonthsDigest` vincula a empresa, a data de corte e o
+conteúdo mensal. Ele é a parte de fontes da prova e ainda precisa ser ligado à revisão e complementado
+pelos vínculos selados na confirmação.
+
 1. **Evidência selada**, na transação de `confirm_migration_opening` (já sob a trava exclusiva
    `opening_inputs_lock_key`), no padrão de `opening_cash_coverage_evidence`: tabela append-only, selada com
    `assert_opening_child_in_opening_transaction`, RLS + FORCE RLS, `unique (company_id, opening_id, competence_year, competence_month)`.
