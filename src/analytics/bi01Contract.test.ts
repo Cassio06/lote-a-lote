@@ -1294,8 +1294,8 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
     })
   })
 
-  describe('D-19 em aberto, precisão em BigInt e validação de consulta', () => {
-    it('mantém despesas gerais separadas do lucro realizado e preserva políticas pendentes de D-19', () => {
+  describe('D-19, precisão em BigInt e validação de consulta', () => {
+    it('mantém despesas gerais separadas do lucro realizado e informa o mínimo ajustável dos rankings', () => {
       const report = buildOperationalMonthlyAnalytics(
         {
           companyId: SYNTHETIC_COMPANY_ID,
@@ -1349,8 +1349,8 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
         reason: 'general_expenses_coverage_unattested',
       })
       expect(report.pendingPolicies).toEqual(BI01_PENDING_POLICIES_SNAPSHOT)
-      expect(report.pendingPolicies.rankingDefaultMinSamplePolicy).toBe('deferred_to_bi02_d19')
-      expect(report.pendingPolicies.rankingDefaultMinSampleThreshold).toBeNull()
+      expect(report.pendingPolicies.rankingDefaultMinSamplePolicy).toBe('bi02_adjustable')
+      expect(report.pendingPolicies.rankingDefaultMinSampleThreshold).toBe(3)
     })
 
     it('calcula percentuais ponderados em BigInt acima de MAX_SAFE_INTEGER e valida consultas', () => {

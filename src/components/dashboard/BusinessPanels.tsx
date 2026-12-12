@@ -34,25 +34,34 @@ const GAP_LABELS: Record<Bi04BusinessPositionGap['component'], string> = {
   open_sale_charges: 'Encargos de venda em aberto',
   refundable_reservation_deposits: 'Sinais devolvíveis',
   opening_receivables_payables_link: 'Saldos de abertura',
-  liquidation_estimate: 'Estimativa de liquidação',
+  single_snapshot: 'Posição líquida',
 }
 
-/** Posição empresarial D-23: proposta, uma única base de estoque e lacunas sempre à vista. */
+/** Posição empresarial D-23: uma única base de estoque e lacunas sempre à vista. */
 export function BusinessPositionPanel({ position }: { readonly position: Bi04BusinessPositionSection }) {
-  const net = positionFigure(position.netBusinessPosition)
+  const net = position.netBusinessPosition
   const { receivables, payables, note } = position.separateOpeningSnapshots
-  const history = position.historicalSnapshots
   return (
     <Card
       id="hm-dash-position"
       title="Posição empresarial"
       description={`Em ${formatDay(position.positionDate)}: estoque a custo, sem bens pessoais.`}
-      actions={<span className={`${BADGE} hm-badge-attention`}>Proposta D-23, aguarda aprovação</span>}
+      actions={net.status !== 'available' && <span className={`${BADGE} hm-badge-attention`}>Total incompleto</span>}
     >
-      <div>
-        <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">Posição líquida</p>
-        <FigureValue figure={net} size="large" />
-      </div>
+      {net.status === 'available' ? (
+        <div>
+          <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">Posição líquida</p>
+          <FigureValue figure={positionFigure(net)} size="large" />
+        </div>
+      ) : (
+        <ul aria-label="Motivos do total incompleto" className="flex list-disc flex-col gap-1 pl-5">
+          {position.coverageGaps.map((gap) => (
+            <li key={gap.component} className={MUTED}>
+              <strong>{GAP_LABELS[gap.component]}</strong> — {gap.message}
+            </li>
+          ))}
+        </ul>
+      )}
       <dl className="grid min-w-0 grid-cols-1 gap-2 min-[360px]:grid-cols-2 lg:grid-cols-3">
         {COMPONENT_LABELS.map(([key, label]) => (
           <Fact key={key} label={label} figure={positionFigure(position.components[key])} />
@@ -73,34 +82,7 @@ export function BusinessPositionPanel({ position }: { readonly position: Bi04Bus
           <p className={MUTED}>{note}</p>
         </div>
       ) : null}
-      {position.coverageGaps.length > 0 ? (
-        <details>
-          <summary className={SUMMARY}>O que falta comprovar ({position.coverageGaps.length})</summary>
-          <ul className="flex list-disc flex-col gap-1 pl-5">
-            {position.coverageGaps.map((gap) => (
-              <li key={`${gap.component}-${gap.reason}`} className={MUTED}>
-                <strong>{GAP_LABELS[gap.component]}:</strong> {gap.message}
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
-      {history.status === 'available' && history.snapshots.length > 0 ? (
-        <ul aria-label="Fotografias históricas, separadas da posição atual" className="flex flex-col gap-2">
-          {history.snapshots.map((snapshot) => (
-            <li key={snapshot.snapshotId} className={TILE}>
-              <span className="text-xs font-semibold text-[var(--hm-text-secondary)]">
-                Fotografia de {formatDay(snapshot.snapshotDate)} · {snapshot.basis}
-              </span>
-              <span className="text-sm font-bold tabular-nums text-[var(--hm-text)]">{formatBrlCents(snapshot.businessSubtotalCents)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className={MUTED}>
-          {history.status === 'unavailable' ? 'Fotografias históricas indisponíveis nesta consulta.' : 'Fotografias patrimoniais históricas ainda não adotadas.'}
-        </p>
-      )}
+      <p className={MUTED}>Fotografias patrimoniais históricas após o MVP.</p>
     </Card>
   )
 }

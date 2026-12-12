@@ -437,6 +437,33 @@ async function waitSeries(cdp) {
   )
 }
 
+async function verifyPosition(cdp, expectedCents) {
+  const selector = 'section[aria-labelledby="hm-dash-position"]'
+  await waitForText(cdp, 'Posição empresarial')
+  for (const width of [320, 1280]) {
+    await setViewport(cdp, width, width === 320 ? 680 : 900, width === 320)
+    await waitForCondition(cdp, `window.innerWidth === ${width}`, 'largura do Painel')
+    await assertNoClipping(cdp, selector, `Posição empresarial (${width}px)`)
+    const { text, net, components } = await cdp.eval(`(() => {
+      const card = document.querySelector(${JSON.stringify(selector)});
+      const label = [...card.querySelectorAll('p')].find(el => el.innerText === 'Posição líquida');
+      return {
+        text: card.innerText,
+        net: label?.nextElementSibling?.innerText ?? null,
+        components: card.querySelector('dl').querySelectorAll('dt').length,
+      };
+    })()`)
+    if (components !== 6 || !text.includes('após o MVP')) throw new Error(`Posição incompleta na tela de ${width}px`)
+    if (expectedCents === null) {
+      if (net !== null || !text.includes('Total incompleto') || !text.includes('saldo inicial do caixa')) {
+        throw new Error(`Posição sem abertura deve explicar a lacuna e omitir o total em ${width}px`)
+      }
+    } else if (net?.replace(NBSP, ' ') !== brl(expectedCents) || text.includes('Total incompleto')) {
+      throw new Error(`Posição em ${width}px esperada ${brl(expectedCents)}, exibida ${net}`)
+    }
+  }
+}
+
 async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashEnd }) {
   await waitForText(cdp, 'Abrir inteligência')
   const layout = await assertLayout(cdp, 'Painel (320px)', { mobileNav: true })
@@ -675,6 +702,28 @@ function rpcData(res, label) {
   if (res.error) throw new Error(`${label}: ${res.error.message}`)
   const row = Array.isArray(res.data) ? res.data[0] : res.data
   return row?.response_payload ?? row
+}
+
+async function seedOpening(client, companyId, referenceDate, runId) {
+  const review = {
+    companyId,
+    cutoff: { referenceDate, sourceKind: 'manual_conference', sourceDescription: 'Abertura sintética BI-04' },
+    auditFiles: [], stockUnits: [], unselectedCandidateUnitsCount: 0,
+    balances: ['cash', 'receivable', 'payable'].map((nature) => ({
+      nature,
+      amount: nature === 'cash' ? { kind: 'declared', cents: 500_000 } : { kind: 'confirmed_zero', confirmedByUser: true },
+      conferredByUser: true, conferenceNote: null, breakdown: null,
+    })),
+    overlapDecisions: [], straddlingMonthDecisions: [],
+  }
+  const args = { p_company_id: companyId, p_review: review }
+  const preview = rpcData(await client.rpc('review_migration_opening', args), 'Revisão da abertura BI-04')
+  rpcData(await client.rpc('confirm_migration_opening', {
+    ...args,
+    p_idempotency_key: `bi04-opening-${runId}`,
+    p_expected_review_version: `${preview.contentHash}.${preview.reviewContextHash}`,
+    p_user_confirmed_effect: true,
+  }), 'Confirmação da abertura BI-04')
 }
 
 async function createAcquisition(client, companyId, runId, { key, title, type = 'single_item', date, contracted, mode = 'manual', items }) {
@@ -937,6 +986,7 @@ async function main() {
     // === 3. Semeadura da Empresa B (fuso Pacific/Kiritimati; dados próprios) ===
     const authB = await signedClient(supabaseUrl, publishableKey, B.email, password)
     const [b0, b1, b2, b3] = [0, 1, 2, 3].map((n) => b.m(n))
+    await seedOpening(authB, B.id, isoDay(b.m(5), 1), runId)
     const acqB = await createAcquisition(authB, B.id, runId, {
       key: 'b', title: 'Compra Exclusiva da Empresa B', date: isoDay(b3, 5), contracted: 50_000,
       items: [{ category: 'SSD', title: 'Peça Exclusiva Empresa B', condition: 'used', allocated_cost_cents: 50_000, listed_price_cents: 90_000 }],
@@ -999,6 +1049,7 @@ async function main() {
 
     // === 5. Login A, janela inicial no fuso da empresa e separação operacional ===
     await login(cdp, A.email, password, A.name)
+    await verifyPosition(cdp, null)
     const sidebar = 'aside[aria-label="Navegação lateral do aplicativo"]'
     await clickButton(cdp, 'Inteligência', sidebar)
     await waitForText(cdp, 'Série mensal')
@@ -1220,6 +1271,8 @@ async function main() {
     const browserDateB = await cdp.eval(`new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())`)
     if (browserDateB === b.today) throw new Error('O fuso forçado do navegador deveria dar uma data diferente da data da empresa B.')
     await login(cdp, B.email, password, B.name)
+    // Caixa inicial 500.000 + recebimento 90.000. Peça vendida, sem obrigações registradas.
+    await verifyPosition(cdp, 590_000)
     await clickButton(cdp, 'Inteligência', sidebar)
     await waitForText(cdp, 'Série mensal')
     await waitSeries(cdp)

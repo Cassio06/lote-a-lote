@@ -120,7 +120,7 @@ const positionStock = {
 function positionReply(overrides: Record<string, unknown> = {}): RpcReply {
   return {
     data: {
-      contractVersion: 'bi04-position-components.v1',
+      contractVersion: 'bi04-position-components.v2',
       singleSnapshot: true,
       companyId: COMPANY_A,
       positionDate: TODAY,
@@ -144,7 +144,6 @@ function positionReply(overrides: Record<string, unknown> = {}): RpcReply {
       saleCharges: { remainingCents: '0' },
       refundableReservationDeposits: { netReceivedCents: '5000' },
       openingBalances: { receivable: null, payable: null, notLinkedToSettlements: false },
-      d23: { approvalPending: true, netTotal: null },
       ...overrides,
     },
     error: null,
@@ -171,7 +170,6 @@ describe('BI-04 · posição empresarial em uma fotografia', () => {
       refundableReservationDeposits: { status: 'available', value: 5_000n, isConfirmedZero: false },
     })
     expect(result.data.businessPosition.netBusinessPosition.status).toBe('partial')
-    expect(result.data.businessPosition.d23ApprovalPending).toBe(true)
     expect(result.data.finance.cashWindowFlow.netCashFlowCents).toBe(0n)
   })
 
@@ -655,7 +653,7 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
     })
   })
 
-  it('abertura v4 com evidência selada usa snapshot único sem chamadas redundantes e respeita D-CAIXA-02', async () => {
+  function sealedOpening() {
     const v4Opening = openingReply({ referenceDate: '2026-11-15', cashCents: 50_000, cashState: 'declared' })
     const openingObj = (v4Opening.data as { opening: Record<string, unknown> }).opening
     const evidence = {
@@ -707,6 +705,53 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
       error: null,
     })
 
+    return { v4Opening, makeProofReply }
+  }
+
+  function withPosition(overrides: Record<string, unknown> = {}) {
+    const { v4Opening, makeProofReply } = sealedOpening()
+    const proof = makeProofReply().data as { opening: unknown }
+    return fakeClient({
+      get_migration_opening_state: v4Opening,
+      [POSITION_RPC]: positionReply({
+        opening: proof.opening,
+        cash: { proof },
+        physicalStock: {
+          ...positionStock, knownCostItemCount: 2, unknownCostItemCount: 0,
+          coverageStatus: 'complete', knownCostSubtotalCents: '100000',
+        },
+        ...overrides,
+      }),
+    })
+  }
+
+  it('aceita a fotografia v2 com os seis componentes e zero declarado nos encargos', async () => {
+    const result = await service(withPosition().client).queryDashboard(COMPANY_A, query())
+    if (!result.ok) throw new Error(result.message)
+    expect(result.data.businessPosition.netBusinessPosition).toEqual({ status: 'available', value: 114_500n, isConfirmedZero: false })
+  })
+
+  it.each([
+    { contractVersion: 'bi04-position-components.v1' },
+    { contractVersion: 'bi04-position-components.v99' },
+    { singleSnapshot: false },
+    { cash: null },
+    { physicalStock: null },
+    { operationalReceivables: null },
+    { payables: null },
+    { saleCharges: null },
+    { refundableReservationDeposits: null },
+  ])('recusa fotografia inválida ou componente ausente %o', async (overrides) => {
+    const fake = withPosition(overrides)
+    const result = await service(fake.client).queryDashboard(COMPANY_A, query())
+    if (!result.ok) throw new Error(result.message)
+    expect(result.data.businessPosition.netBusinessPosition.value).toBeNull()
+    expect(result.data.businessPosition.components.operationalReceivables.status).toBe('unavailable')
+  })
+
+  it('abertura v4 com evidência selada usa snapshot único sem chamadas redundantes e respeita D-CAIXA-02', async () => {
+    const { v4Opening, makeProofReply } = sealedOpening()
+
     // 1. Saldo não zero (50_000) + saída compensatória (-50_000) = 0 disponível, mas isConfirmedZero: false!
     const fake = fakeClient()
     fake.rpc.mockImplementation(async (fn: string) => {
@@ -727,7 +772,6 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
       value: 0n,
       isConfirmedZero: false,
     })
-    expect(report.data.businessPosition.d23ApprovalPending).toBe(true)
 
     // A fotografia patrimonial reaproveita a mesma prova sem outra chamada de caixa.
     const atomic = fakeClient({

@@ -94,7 +94,7 @@ describe('Painel · situação, ações e atalhos', () => {
     expect(onNavigate).toHaveBeenLastCalledWith(expect.objectContaining({ targetSection: 'vendas', targetView: 'new_sale' }))
   })
 
-  it('separa lucro, caixa, custo e preço anunciado e marca a posição D-23 como proposta', async () => {
+  it('separa lucro, caixa, custo e preço anunciado e explica o total incompleto', async () => {
     renderPanel()
     await ready()
     const report = createFixtureDashboardReport(DEFAULT_QUERY)
@@ -111,7 +111,11 @@ describe('Painel · situação, ações e atalhos', () => {
     expect(plain(stock)).toContain('Estimativa confirmada de liquidação ainda não modelada')
 
     const position = card('Posição empresarial')
-    expect(within(position).getByText('Proposta D-23, aguarda aprovação')).toBeVisible()
+    expect(within(position).getByText('Total incompleto')).toBeVisible()
+    expect(within(position).queryByText('Posição líquida')).toBeNull()
+    expect(within(position).getByRole('list', { name: 'Motivos do total incompleto' })).toHaveTextContent('saldo inicial')
+    expect(within(position).getByText(/Fotografias patrimoniais históricas após o MVP/)).toBeVisible()
+    expect(within(position).queryByRole('button')).toBeNull()
     // Sem saldo de abertura o caixa é parcial, então a posição líquida não sai como completa.
     expect(within(position).getAllByText('parcial').length).toBeGreaterThan(0)
   })
@@ -172,7 +176,7 @@ describe('Painel · estados dos valores', () => {
     expect(plain(within(situation).getByText('A receber de vendas').closest('div')!)).toContain(brl(45_000n))
     expect(card('Para hoje').textContent).toContain('Não verificado nesta consulta: alertas de estoque, contas a pagar.')
     expect(plain(card('Caixa e compromissos'))).toContain('Fluxo de caixa indisponível: Falha ao consultar a fonte.')
-    expect(card('Posição empresarial').textContent).toContain('Contas a pagar: Falha ao consultar a fonte')
+    expect(card('Posição empresarial').textContent).toContain('Contas a pagar — Falha ao consultar a fonte')
   })
 
   it('distingue zero confirmado de indisponível', async () => {

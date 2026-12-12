@@ -17,7 +17,7 @@
  *   5. D-CAIXA-02 e guardas D-23: zero confirmado da abertura + líquido pós-corte zero ->
  *      `available` com `isConfirmedZero: true`; abertura declarada não zero + saída compensatória
  *      -> `available` com `value: 0n` e `isConfirmedZero: false`; saldo inicial a receber > 0 mantém
- *      `netBusinessPosition` parcial e `d23ApprovalPending: true`.
+ *      `netBusinessPosition` parcial, sem líquido.
  *   6. Upgrade v3 -> v4 sem backfill presumido: repetição idempotente v3 (`replayed: true`),
  *      reconciliação F5 (`checkOpeningCommandResult`), `getOpeningState` pós-relogin (`session_expired`),
  *      recusa de backfill (42501), `P0409` em payload divergente e permanência estrita em `partial`.
@@ -759,8 +759,7 @@ describe('BI-04 / MIG-03 · prova técnica e banco v4 (Opção D, D-CAIXA-01 e D
       value: 0n,
       isConfirmedZero: true,
     })
-    // Guardas D-23 preservados: `d23ApprovalPending` true e a receber inicial > 0 mantém patrimônio parcial!
-    expect(reportZ1.businessPosition.d23ApprovalPending).toBe(true)
+    // O saldo a receber inicial sem baixa mantém a posição incompleta.
     expect(reportZ1.businessPosition.netBusinessPosition).toMatchObject({
       status: 'partial',
       reason: 'opening_balances_not_linked_to_settlements',
