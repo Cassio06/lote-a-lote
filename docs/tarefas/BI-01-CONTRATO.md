@@ -1,0 +1,106 @@
+# BI-01 · Contrato tipado e domínio puro de métricas mensais
+
+Base técnica aprovada: `c17427e` (`feat/neg-04`, que já incorpora `MIG-02`). Branch de trabalho: `feat/bi-01`.
+Referências: `origin/docs/equipe-frontend:docs/tarefas/BI-01-PREPARACAO.md` (sem merge), `DOCUMENTO_MESTRE.md` (RF-11, seção 4.5, CA-36, CA-37, CA-43, CA-45, CA-50) e `docs/DECISOES.md` (D-04, D-05, D-06, D-14, D-19, D-22).
+
+Este primeiro checkpoint compilável da BI-01 entrega exclusivamente:
+- `src/analytics/types.ts` — contrato tipado de consulta (`MonthlyAnalyticsQuery`, `AnalyticsService`), séries separadas de competência e caixa, cobertura e fechamento explícitos, recordes com empate, origem por unidade e aquisição, guarda da visão conciliada indisponível até MIG-03 e políticas abertas de D-19.
+- `src/analytics/domain.ts` — funções puras determinísticas em centavos exatos (`MoneyCents`, `SignedMoneyCents`, `AggregateMoneyCents` em `bigint`), reaproveitando os tipos e cálculos da NEG-04 (`src/domain/sales.ts`, `src/finance/types.ts`) sem criar segunda regra para estornos ou descartes.
+- `src/analytics/index.ts` — barril público do módulo para consumo futuro pelo backend Supabase e pela interface React (Claude Code).
+- `src/analytics/bi01Contract.test.ts` — suíte de testes unitários com dados 100% sintéticos cobrindo CA-50, CA-36, CA-37, CA-45, fronteiras de CA-43, fechamento explícito e políticas abertas de D-19.
+
+Fora de escopo neste checkpoint: migrations SQL, RPCs de banco, `src/App.tsx`, componentes de frontend (`src/components/**`), dados reais, deploy e integração em `main`.
+
+---
+
+## 1. Contrato de consulta e fontes separadas (`AnalyticsService`)
+
+Versão do contrato: `bi-01-contract.v1` (`BI01_CONTRACT_VERSION`).
+
+| Elemento | Contrato | Garantias |
+| --- | --- | --- |
+| Serviço | `AnalyticsService.queryMonthlyMetrics(companyId, query)` | Escopo isolado por `companyId`; retorna `AnalyticsResult<MonthlyAnalyticsResponse>`. |
+| Consulta | `MonthlyAnalyticsQuery` | `source` (`'operational' \| 'legacy' \| 'reconciled'`), intervalo `startMonth..endMonth` (`YYYY-MM`, máximo de `120` meses), filtros opcionais (`acquisitionId`, `category`, `condition`, `salesChannel`) e flags de projeção (`includeCashSeries`, `includeAcquisitionRollups`, `includeUnitOrigins`). |
+| Operacional | `OperationalMonthlyAnalyticsReport` (`source: 'operational'`) | Agrega exclusivamente fatos operacionais do app (vendas, ajustes NEG-04, recuperações de encargo, descartes e caixa efetivo), sem mesclar registros legados. |
+| Legado | `LegacyMonthlyAnalyticsReport` (`source: 'legacy'`) | Agrega exclusivamente registros confirmados da MIG-02 (`legacy_sales_records` e `legacy_period_expenses` separadas), preservando `LegacyDatePrecision` (`exact_date` vs `month_only`), `dailyGranularityAvailable` e `cashSeries.status = 'not_applicable_legacy_no_cash'`. |
+| Conciliado | `ReconciledMonthlyAnalyticsUnavailable` (`source: 'reconciled'`) | Tipado explicitamente como `available: false`, `status: 'unavailable_pending_mig03'`, `series: null`, `recordSummary: null`, `cashSeries: null`, expondo apenas diagnósticos não somados de sobreposição (`overlappingCompetenceKeys`, `potentialOverlapDiagnostics`) até a entrega de corte e vínculos verificados pela MIG-03. |
+
+---
+
+## 2. Separação de competência vs caixa e reaproveitamento da NEG-04
+
+- **Competência gerencial (`competenceSeries`):**
+  - Vendas operacionais entram no mês de `deliveryDate` (entrega/saída confirmada no fuso da empresa), validado com `extractSaleCompetence` (`src/domain/sales.ts`).
+  - Cada unidade física por ciclo `(itemId, itemCycleNumber)` tem custo atribuído uma única vez; duplicidade do mesmo ciclo é rejeitada explicitamente, enquanto revendas em ciclos posteriores (`itemCycleNumber >= 2`, NEG-04) são aceitas normalmente.
+  - **Reaproveitamento direto da NEG-04 (D-14 / CA-36):** estornos, devoluções físicas, abatimentos e cancelamentos de saldo reutilizam `computeSaleAdjustmentPreview` (`buildOperationalAdjustmentViaNeg04Preview`) e os contratos `SaleAdjustmentItem`, `ManagerialChargeRecoveryEntry`, `ManagerialDisposalLossItem` e `ManagerialMonthlyResultSlice`. O ajuste entra na competência de `effectiveDate` sem reescrever a venda original; taxas e fretes efetivos seguem como encargo até recuperação documentada (`OperationalChargeRecoveryRecord`); descartes aplicam perda gerencial no mês de `disposalDate` com `cashImpactCents: 0`.
+  - A função `reconcileMonthlyPointWithNeg04Slice` comprova reconciliação centavo a centavo com `public.query_company_managerial_result` da NEG-04.
+- **Caixa efetivo (`cashSeries`):**
+  - Construído exclusivamente a partir de movimentos reais de caixa (`OperationalCashEntryRecord`) pela `effectiveDate`, separados em entradas, saídas, saldo líquido e totais exatos `byOrigin` (`CashEntryOrigin`), validando a direção canônica por origem.
+  - Sinais de reserva (`reservation_receipt`), recebimentos posteriores (`sale_receipt`), reembolsos (`sale_refund`) e pagamentos de compra (`acquisition_supplier`) alteram exclusivamente `cashSeries` em suas datas reais e nunca redistribuem o lucro gerencial por competência (CA-36 / CA-50).
+- **Origem por unidade e acumulado por aquisição (`unitOrigins`, `acquisitionRollups` · CA-50):**
+  - Cada linha vendida preserva `saleId`, `saleLineId`, `itemId`, `sku`, `itemCycleNumber`, `originAcquisitionId`, `originAcquisitionTitle`, `originAcquisitionCompetenceDate`, `originExchangeId` e `costOrigin`.
+  - `buildAcquisitionOriginRollups` agrega o lucro mensal e o acumulado da aquisição (ex.: março R$ 500 + abril R$ 1.000 = R$ 1.500 no mesmo PC) mantendo o caixa atribuído em campos próprios e sinalizando `capitalRecoveryPolicy: 'deferred_to_bi03_d22'`.
+
+---
+
+## 3. Fechamento explícito, cobertura, custo indisponível vs zero e recordes
+
+- **Fechamento explícito (`ExplicitPeriodClosingState` · CA-37 · D-19):**
+  - O estado de fechamento (`'closed' | 'open_partial' | 'unconfirmed'`) é sempre consumido como dado de entrada explícito.
+  - Meses passados sem registro explícito de fechamento permanecem `'unconfirmed'` — o domínio nunca infere fechamento pelo calendário.
+  - Meses sem registros e sem confirmação expressa de zero de atividade recebem `coverageStatus: 'no_data'` e métricas `unavailable ('no_data')` — ausência nunca vira `R$ 0,00`.
+  - Zero de atividade só aparece como `{ status: 'available', value: 0n }` quando houver fechamento explícito com `zeroActivityVerified: true` e `declaredCoverage: 'complete'` (`coverageStatus: 'zero_activity_confirmed'`).
+- **Custo indisponível vs zero confirmado vs resultado negativo (CA-45):**
+  - `UnitCostBasisState` distingue explicitamente `'known_positive'`, `'confirmed_zero'` e `'unknown'` (`null`).
+  - No legado (MIG-02), custo `0` sem `unitCostZeroConfirmed: true` é tratado como `'unknown'`.
+  - Custo zero confirmado permite apurar lucro e margem, mantendo `roiPercent` como `{ status: 'unavailable', value: null, reason: 'zero_confirmed_cost_denominator' }` (nunca `0%` nem `Infinity`).
+  - Prejuízos válidos permanecem visíveis (`hasNegativeProfit` / `hasNegativeRealizedResult` com valores negativos exatos em centavos).
+  - Meses com mistura de custos conhecidos e desconhecidos expõem `coverageStatus: 'partial_cost'` (ou `'partial_period_and_cost'`), `realizedProfit.status = 'partial'` com contagens explícitas (`knownRecordCount`, `unavailableRecordCount`) e percentuais indisponíveis (`incomplete_cost_coverage`).
+- **Recordes e empates (`evaluateMonthlyProfitRecord` · CA-37):**
+  - Elegíveis ao recorde fechado: apenas meses com `closingStatus === 'closed'` e cobertura completa ou zero verificado (`recordEligibility.eligible === true`).
+  - Empates retornam `status: 'tied'`, `isTie: true` e todos os meses vencedores em `tiedMonths` (ordem cronológica determinística).
+  - Meses parciais com lucro superior ao recorde fechado ficam fora de `tiedMonths` e são destacados separadamente em `partialHighlights` com `exceedsClosedRecord: true` e delta exato em centavos.
+- **Comparação entre frações de mês (`comparePartialMonthFractions` · CA-37 / CA-43):**
+  - Só disponível quando ambos os meses possuem granularidade diária (`exact_date`). Qualquer registro `month_only` (como linhas mensais legadas da MIG-02) retorna `unavailable ('daily_granularity_unavailable')`, sem fabricar datas.
+
+---
+
+## 4. Políticas mantidas abertas (D-19 e integração futura com MIG-03)
+
+`BI01_PENDING_POLICIES_SNAPSHOT` registra explicitamente o que permanece aberto sem congelar fórmulas:
+
+| Tema em aberto | Referência | Estado no contrato |
+| --- | --- | --- |
+| Visão consolidada conciliada (corte e resolução de sobreposição) | MIG-03 · D-11 / D-18 | `reconciledViewPolicy: 'unavailable_pending_mig03'`; `source: 'reconciled'` retorna `available: false` e `series: null`. |
+| Resultado após despesas gerais e política de fechamento após despesas gerais | D-19 | Despesas gerais ficam em referência separada (`recordedGeneralExpensesReferenceCents` / `legacyRecordedExpensesCents`); `resultAfterGeneralExpenses` retorna `{ status: 'unavailable', value: null, reason: 'pending_d19_policy' }`. |
+| Limiar padrão de amostra mínima para rankings (médias e percentuais) | D-19 (BI-02) | `rankingDefaultMinSamplePolicy: 'pending_d19_approval'`; `rankingDefaultMinSampleThreshold: null`. |
+| Política definitiva de recuperação de capital (parcelas e trocas) | D-22 (BI-03) | `capitalRecoveryDefinitivePolicy: 'deferred_to_bi03_d22'`. |
+
+---
+
+## 5. Divisão de responsabilidades e próximos passos
+
+- **Antigravity (próximo passo após backend da MIG-03):**
+  - Integrar a evidência verificada de corte e vínculos de sobreposição da MIG-03 ao contrato da visão conciliada (`source: 'reconciled'`).
+  - Implementar migrations/RPCs somente leitura da BI-01 e o adaptador Supabase `AnalyticsService`, consumindo o estado explícito de fechamento mensal quando a política D-19 for aprovada.
+- **Claude Code (quando a interface da BI-01 for liberada):**
+  - Consumir exclusivamente `src/analytics/index.ts` (`AnalyticsService`, `MonthlyAnalyticsQuery`, `MonthlyAnalyticsResponse` e rótulos exportados), sem recalcular fórmulas financeiras nos componentes visuais.
+
+---
+
+## 6. Verificações executadas neste checkpoint
+
+- `npm run typecheck` (`tsc -b --noEmit`): verde, sem erros.
+- `npm run lint` (`eslint .`): verde, sem erros nem avisos.
+- `npx vitest run src/analytics/bi01Contract.test.ts`: 12/12 testes sintéticos passando (CA-50, CA-36 + reconciliação NEG-04, CA-37 com empate/parcial/lacuna/fechamento explícito, CA-45 com custo desconhecido/zero confirmado/prejuízo, CA-43 com separação operacional/legado/visão conciliada indisponível e guarda de granularidade diária, D-19 em aberto e precisão em `BigInt`).
+- `npm test` (`vitest run`): 51 arquivos, 689/689 testes passando sem regressões.
+- `npm run build` (`vite build`): build compilável verde (224 módulos).
+
+---
+
+## 7. Lacunas registradas neste checkpoint
+
+1. **Sem persistência/RPCs de banco:** este checkpoint entrega apenas contrato tipado, domínio puro e testes unitários sintéticos; consultas SQL no Supabase e integração no `App.tsx` ficam para a etapa integrada após MIG-03.
+2. **Visão conciliada (`source: 'reconciled'`):** permanece indisponível por desenho até o backend da MIG-03 fornecer data de corte verificada e vínculos de deduplicação operacional/legado.
+3. **Políticas pendentes de D-19:** procedimento formal de fechamento mensal após despesas gerais, dedução de despesas gerais no resultado gerencial líquido e limiar padrão de amostra mínima para rankings aguardam decisão de Cássio.
+4. **Filtros por canal/categoria/condição em legado:** `LegacyMonthlySaleRecord` da MIG-02 ainda não possui taxonomia normalizada de categoria/condição/canal operacional (mapeamento/aliases previstos na BI-02).
