@@ -1933,7 +1933,7 @@ export function evaluateBi04ReconciledIntersection(params: {
       blocksCalculation: true,
       decisionIds: ['MIG03-REOPENING'],
       message:
-        'company_openings não persiste fingerprint vivo das fontes após confirmed_at; sem prova de integridade pós-abertura, meses pré-corte ficam bloqueados.',
+        'Para incluir o pré-corte nos totais, a consulta precisa validar a prova mensal junto com os valores das fontes e dos vínculos.',
     })
   }
 
@@ -2114,7 +2114,7 @@ export function evaluateBi04ReconciledIntersection(params: {
         blocksCalculation: true,
         decisionIds: ['D-11', 'D-18'],
         message:
-          'summary.historyDigest da MIG-03 é agregado global da empresa sem quebra mensal; falta leitor mensal que cruze opening_overlap_decisions com BI-01.',
+          'A apuração mensal ainda precisa ligar os valores da BI-01 aos vínculos confirmados na abertura.',
       })
       monthReasons.push('mig03_history_digest_not_monthly')
     } else {
