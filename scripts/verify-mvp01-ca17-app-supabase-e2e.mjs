@@ -28,11 +28,19 @@
  * 7. Sessão expirada no meio do uso: a resposta de `query_company_inventory` é substituída (CDP Fetch) por
  *    401 PGRST301 "JWT expired"; o app fecha o acesso, mostra o aviso de sessão expirada, remove os dados da
  *    empresa da tela, não envia gravação e, ao entrar de novo, volta à lista da empresa.
+ * 8. Recuperação de preço com resposta perdida (desktop, item de controle): o POST de
+ *    `change_inventory_item_listed_price` chega ao servidor, mas a resposta é derrubada via CDP
+ *    (`Fetch.failRequest` ConnectionReset, só a 1ª). A tela mostra "Resultado incerto após perda da resposta"
+ *    (sem sucesso nem falha definitiva); o banco tem 1 `internal.command_executions` e 1 evento de preço novo;
+ *    `Page.reload` recupera o resultado só por `get_idempotent_command_result` (1 consulta, 0 novo POST de
+ *    gravação), exibe o preço novo com a mensagem de recuperação e remove o marcador de pendência (guardado em
+ *    `sessionStorage`); uma 2ª recarga não consulta nem grava de novo e o banco segue com 1 execução e 1 evento.
  *
  * Limites declarados:
  * - Usa viewport móvel emulado no Chromium headless (390x844); não substitui aceite físico em
  *   aparelho real (ex.: Galaxy S25 Ultra).
  * - Cobre a recuperação reativa de leitura do Estoque (lista e ficha) sem push em tempo real.
+ * - A perda da resposta de preço é simulada no navegador (CDP); o servidor realmente grava antes da queda.
  * - A expiração é simulada na resposta HTTP (o token real continua válido no servidor); não prova o
  *   ciclo de renovação do refresh token, que fica para o aceite em aparelho.
  *
@@ -439,6 +447,24 @@ async function updateItemPriceInDesktopUi(cdp, newPriceInputText, expectedFormat
     })()`,
     `preço anunciado atual confirmado no desktop como ${expectedFormattedPrice}`,
   )
+}
+
+async function reloadPage(cdp) {
+  const loaded = new Promise((resolveLoad, rejectLoad) => {
+    const timer = setTimeout(() => {
+      cdp.listeners.delete('Page.loadEventFired')
+      rejectLoad(new Error(`[${cdp.label}] Timeout aguardando Page.loadEventFired após Page.reload.`))
+    }, 20_000)
+    cdp.listeners.set('Page.loadEventFired', [
+      () => {
+        clearTimeout(timer)
+        cdp.listeners.delete('Page.loadEventFired')
+        resolveLoad()
+      },
+    ])
+  })
+  await cdp.send('Page.reload', { ignoreCache: false })
+  await loaded
 }
 
 async function main() {
@@ -970,10 +996,208 @@ async function main() {
       `Depois de entrar de novo a tela deve voltar limpa à empresa B: ${reloginText.slice(0, 600)}`,
     )
 
-    // Valida zero erros inesperados de console/runtime em ambas as sessões.
+    // === 8. Cenário 6: recuperação de preço com resposta perdida (servidor grava, navegador perde a resposta) ===
+    // Sessão desktop (Empresa A) no item de controle A2: o POST de change_inventory_item_listed_price chega ao
+    // servidor, mas a resposta é derrubada via CDP (ConnectionReset). O app deve mostrar resultado incerto, e a
+    // recarga deve recuperar o resultado só por consulta (get_idempotent_command_result), sem novo POST de gravação.
+    const LOST_PRICE_CENTS = 261_000
+    const LOST_PRICE_TEXT = 'R$ 2.610,00'
+    const PRICE_COMMAND = 'change_inventory_item_listed_price'
+    const RECOVERY_BANNER =
+      'Alteração de preço anterior recuperada após recarga: já havia sido confirmada no banco (sem duplicação).'
+    // O app guarda o marcador em sessionStorage (sobrevive à recarga); localStorage é conferido por garantia.
+    const pendingMarkerExpr = `(() => {
+      const keys = [];
+      for (const storage of [window.sessionStorage, window.localStorage]) {
+        for (let i = 0; i < storage.length; i += 1) {
+          const key = storage.key(i);
+          if (key && key.startsWith('hm:est02:pending-price-change:')) keys.push(key);
+        }
+      }
+      return keys;
+    })()`
+
+    await clickButton(desktop.cdp, 'Voltar ao estoque', 'main')
+    await waitForText(desktop.cdp, itemA2.title)
+    await clickButton(desktop.cdp, `Ver detalhe de ${itemA2.title} (${itemA2.sku})`, 'main')
+    await waitForText(desktop.cdp, 'Alterar preço anunciado')
+    const dbBeforeLost = (
+      await pgClient.query(
+        `select listed_price_cents::int as price, version from public.inventory_items where id = $1`,
+        [itemA2.id],
+      )
+    ).rows[0]
     assert(
-      desktop.cdp.errors.length === 0,
-      `Erros inesperados na sessão desktop: ${desktop.cdp.errors.join(' | ')}`,
+      dbBeforeLost.price === itemA2.price && dbBeforeLost.price !== LOST_PRICE_CENTS,
+      `Preço inicial do item de controle A2 inesperado no banco: ${dbBeforeLost.price}`,
+    )
+
+    const lostRpcStart = desktop.cdp.rpcCalls.length
+    const lostResponses = []
+    desktop.cdp.listeners.set('Fetch.requestPaused', [
+      (params) => {
+        if (params.request?.method === 'POST' && lostResponses.length === 0) {
+          lostResponses.push(params.requestId)
+          void desktop.cdp
+            .send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'ConnectionReset' })
+            .catch(() => {})
+          return
+        }
+        void desktop.cdp.send('Fetch.continueResponse', { requestId: params.requestId }).catch(() => {})
+      },
+    ])
+    await desktop.cdp.send('Fetch.enable', {
+      patterns: [{ urlPattern: `*/rest/v1/rpc/${PRICE_COMMAND}*`, requestStage: 'Response' }],
+    })
+
+    await clickButton(desktop.cdp, 'Alterar preço anunciado', 'main')
+    await setFieldByLabel(desktop.cdp, 'Novo preço anunciado', '2610,00', { exact: false })
+    await clickButton(desktop.cdp, 'Revisar alteração', 'main')
+    await clickButton(desktop.cdp, 'Confirmar alteração de preço', 'main')
+    await waitForText(desktop.cdp, 'Resultado incerto após perda da resposta')
+    await waitForText(desktop.cdp, 'Verificar se já foi confirmada')
+    await desktop.cdp.send('Fetch.disable')
+    desktop.cdp.listeners.delete('Fetch.requestPaused')
+
+    assert(
+      lostResponses.length === 1,
+      `Esperava derrubar exatamente 1 resposta de ${PRICE_COMMAND}, derrubou ${lostResponses.length}.`,
+    )
+    const uncertainText = await bodyText(desktop.cdp)
+    assert(
+      !uncertainText.includes('Preço anunciado atualizado de') &&
+        !uncertainText.includes('Não foi possível concluir a alteração') &&
+        !uncertainText.includes('Conflito de concorrência detectado'),
+      `Com a resposta perdida a tela não pode declarar sucesso nem falha definitiva: ${uncertainText.slice(0, 600)}`,
+    )
+    assert(
+      uncertainText.includes('Reenviar mesma confirmação') &&
+        uncertainText.includes('Cancelar tentativa anterior no servidor'),
+      'A tela deve oferecer reenvio da mesma confirmação, verificação e cancelamento da tentativa incerta.',
+    )
+
+    const lostWrites = desktop.cdp.rpcCalls.slice(lostRpcStart).filter((call) => call.rpc === PRICE_COMMAND)
+    assert(lostWrites.length === 1, `Esperava 1 POST de ${PRICE_COMMAND} até aqui, obtido ${lostWrites.length}.`)
+    const lostKey = lostWrites[0].body?.p_idempotency_key
+    assert(typeof lostKey === 'string' && lostKey.length > 0, 'POST derrubado sem p_idempotency_key.')
+    assert(
+      lostWrites[0].body?.p_new_listed_price_cents === LOST_PRICE_CENTS,
+      `POST derrubado com preço inesperado: ${JSON.stringify(lostWrites[0].body)}`,
+    )
+    const markersAfterLoss = await desktop.cdp.eval(pendingMarkerExpr)
+    assert(
+      markersAfterLoss.length === 1,
+      `O marcador de pendência de preço deveria existir após a perda da resposta: ${JSON.stringify(markersAfterLoss)}`,
+    )
+
+    // O servidor gravou: um único registro de comando e um único evento com o preço novo.
+    const lostDb = async () => {
+      const executions = await pgClient.query(
+        `select id, status from internal.command_executions
+          where company_id = $1 and command_type = $2 and idempotency_key = $3`,
+        [A.id, PRICE_COMMAND, lostKey],
+      )
+      const events = await pgClient.query(
+        `select id from public.inventory_item_events
+          where company_id = $1 and item_id = $2
+            and details ->> 'action' = 'listed_price_change'
+            and (details ->> 'new_listed_price_cents')::int = $3`,
+        [A.id, itemA2.id, LOST_PRICE_CENTS],
+      )
+      const item = (
+        await pgClient.query(
+          `select listed_price_cents::int as price, version from public.inventory_items where id = $1`,
+          [itemA2.id],
+        )
+      ).rows[0]
+      return { executions: executions.rows, events: events.rows, item }
+    }
+    const dbLost = await lostDb()
+    assert(
+      dbLost.executions.length === 1 && dbLost.executions[0].status === 'completed',
+      `Esperava 1 command_execution concluída para a chave perdida: ${JSON.stringify(dbLost.executions)}`,
+    )
+    assert(
+      dbLost.events.length === 1 &&
+        dbLost.item.price === LOST_PRICE_CENTS &&
+        dbLost.item.version === dbBeforeLost.version + 1,
+      `Servidor deveria ter gravado o preço novo uma única vez: ${JSON.stringify({ events: dbLost.events.length, item: dbLost.item, before: dbBeforeLost })}`,
+    )
+
+    // Recarga: o app recupera o resultado só por consulta, sem repetir a gravação.
+    const recoveryStart = desktop.cdp.rpcCalls.length
+    await reloadPage(desktop.cdp)
+    await waitForText(desktop.cdp, RECOVERY_BANNER)
+    await waitForText(desktop.cdp, LOST_PRICE_TEXT)
+    await sleep(600)
+    const recoveryCalls = desktop.cdp.rpcCalls.slice(recoveryStart)
+    const recoveryChecks = recoveryCalls.filter(
+      (call) => call.rpc === 'get_idempotent_command_result' && call.body?.p_command_type === PRICE_COMMAND,
+    )
+    assert(
+      recoveryChecks.length === 1 &&
+        recoveryChecks[0].body?.p_idempotency_key === lostKey &&
+        recoveryChecks[0].body?.p_company_id === A.id,
+      `Esperava 1 consulta de recuperação com a chave perdida: ${JSON.stringify(recoveryChecks.map((c) => c.body))}`,
+    )
+    assert(
+      recoveryCalls.filter((call) => call.rpc === PRICE_COMMAND).length === 0,
+      `A recuperação não pode enviar novo POST de ${PRICE_COMMAND}.`,
+    )
+    const recoveredText = await bodyText(desktop.cdp)
+    assert(
+      !recoveredText.includes('Resultado incerto após perda da resposta') &&
+        !recoveredText.includes('Alteração de preço anterior com resultado incerto'),
+      'Depois da recuperação a tela não deve manter o estado incerto.',
+    )
+    const markersAfterRecovery = await desktop.cdp.eval(pendingMarkerExpr)
+    assert(
+      markersAfterRecovery.length === 0,
+      `O marcador de pendência deveria ser removido após a recuperação: ${JSON.stringify(markersAfterRecovery)}`,
+    )
+    const dbRecovered = await lostDb()
+    assert(
+      dbRecovered.executions.length === 1 &&
+        dbRecovered.events.length === 1 &&
+        dbRecovered.item.price === LOST_PRICE_CENTS &&
+        dbRecovered.item.version === dbLost.item.version,
+      `A recuperação não pode gravar de novo: ${JSON.stringify({ executions: dbRecovered.executions.length, events: dbRecovered.events.length, item: dbRecovered.item })}`,
+    )
+
+    // Segunda recarga: sem marcador, nada de nova consulta de recuperação nem de nova gravação.
+    const secondReloadStart = desktop.cdp.rpcCalls.length
+    await reloadPage(desktop.cdp)
+    await waitForText(desktop.cdp, 'Sair')
+    await sleep(1_500)
+    const secondReloadCalls = desktop.cdp.rpcCalls
+      .slice(secondReloadStart)
+      .filter((call) => call.rpc === PRICE_COMMAND || call.rpc === 'get_idempotent_command_result')
+    assert(
+      secondReloadCalls.length === 0,
+      `Nova recarga não pode consultar recuperação nem gravar: ${JSON.stringify(secondReloadCalls.map((c) => c.rpc))}`,
+    )
+    assert(
+      !(await bodyText(desktop.cdp)).includes(RECOVERY_BANNER),
+      'A mensagem de recuperação não deve reaparecer na segunda recarga.',
+    )
+    const dbSecond = await lostDb()
+    assert(
+      dbSecond.executions.length === 1 &&
+        dbSecond.events.length === 1 &&
+        dbSecond.item.price === LOST_PRICE_CENTS &&
+        dbSecond.item.version === dbLost.item.version,
+      `Segunda recarga não pode alterar o banco: ${JSON.stringify(dbSecond)}`,
+    )
+
+    // Valida zero erros inesperados de console/runtime em ambas as sessões.
+    // Na sessão desktop só é descontada a queda provocada da resposta de preço (ConnectionReset do Cenário 6).
+    const lostResponseLogs = desktop.cdp.errors.filter(
+      (entry) => entry.includes('ERR_CONNECTION_RESET') && entry.includes(`/rpc/${PRICE_COMMAND}`),
+    )
+    const unexpectedDesktopErrors = desktop.cdp.errors.filter((entry) => !lostResponseLogs.includes(entry))
+    assert(
+      lostResponseLogs.length === lostResponses.length && unexpectedDesktopErrors.length === 0,
+      `Erros inesperados na sessão desktop (queda provocada=${lostResponseLogs.length}/${lostResponses.length}): ${unexpectedDesktopErrors.join(' | ')}`,
     )
     // O Chromium registra no console as respostas de erro PROVOCADAS de propósito: 1 conflito de versão (HTTP 500
     // do RPC de preço) e as respostas 401 simuladas da consulta de estoque. Só elas são descontadas; qualquer outro
@@ -1019,8 +1243,20 @@ async function main() {
           mobileWriteRpcCount: mobile.cdp.countRpc('change_inventory_item_listed_price'),
           desktopWriteRpcCount: desktop.cdp.countRpc('change_inventory_item_listed_price'),
           companyBScopedQueries: companyBRpcs.length,
-          consoleErrors: { desktop: desktop.cdp.errors.length, mobile: unexpectedMobileErrors.length },
-          provokedErrorLogsDiscounted: { versionConflict: conflictLogs.length, expiredSession: expiryLogs.length },
+          consoleErrors: { desktop: unexpectedDesktopErrors.length, mobile: unexpectedMobileErrors.length },
+          provokedErrorLogsDiscounted: {
+            versionConflict: conflictLogs.length,
+            expiredSession: expiryLogs.length,
+            lostPriceResponse: lostResponseLogs.length,
+          },
+          desktopLostPriceResponseRecovered: {
+            newPriceCents: LOST_PRICE_CENTS,
+            commandExecutions: dbSecond.executions.length,
+            priceEvents: dbSecond.events.length,
+            recoveryChecksAfterFirstReload: recoveryChecks.length,
+            extraWritesAfterReload: 0,
+            recoveryChecksAfterSecondReload: secondReloadCalls.length,
+          },
           limits: [
             'Viewport móvel emulado no Chromium headless (390x844); não substitui aceite físico em dispositivo real.',
             'Recuperação reativa de leitura em foco/visibilidade/reconexão no Estoque, sem push Realtime nem polling.',
