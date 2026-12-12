@@ -30,8 +30,8 @@ Cobertura E2E do CA-17 (`scripts/verify-mvp01-ca17-app-supabase-e2e.mjs`): recon
 
 ## Bloqueado por decisão de Cássio
 
-- **BI-04:** D-11/D-18 (sobreposição e despesas legadas) e D-23 (fórmula da posição líquida).
+- **BI-04:** D-11, D-17, D-18 e D-23 foram aprovadas em 12/12/2026 (ver `docs/DECISOES.md`), e o fechamento do Painel está liberado para implementação.
 - **MIG-05:** conferência do acervo real, data de corte e saldos de abertura.
 - **MVP-01:** aceite físico no Galaxy S25 Ultra, PC e notebook.
-- **MVP-02:** D-13 (retenção, RTO/RPO, hosting, HTTPS e orçamento).
-- **F0-02:** aprovações formais da arquitetura, do núcleo financeiro e do fluxo Git.
+- **MVP-02:** a D-13 foi aprovada com custo zero (Free, backup próprio no R2 e RTO de 4 h). Falta a autorização de deploy e de conexão das contas na execução.
+- **F0-02:** aceito em 12/12/2026. A D-20 foi aprovada: PR único para a `main` com CI verde, revisão do Claude e autorização de Cássio.
