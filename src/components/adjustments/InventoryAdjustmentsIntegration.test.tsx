@@ -3,7 +3,10 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseMoneyCents } from '../../domain/contracts'
 import { DEFAULT_INVENTORY_QUERY } from '../../domain/inventory'
-import { loadPendingDisposalMarker } from './pendingDisposalStorage'
+import {
+  PENDING_DISPOSAL_STORAGE_PREFIX,
+  loadPendingDisposalMarker,
+} from './pendingDisposalStorage'
 import type { InventoryService, RecordDisposalInput } from '../../inventory/types'
 import { InventorySection } from '../inventory/InventorySection'
 import { resetAllDisposalCommandControllers } from './disposalCommandController'
@@ -115,6 +118,9 @@ describe('Peça devolvida e descarte montados no detalhe da unidade', () => {
   })
 
   it('resposta incerta: mantém o marcador opaco e reenvia a MESMA tentativa pela mesma chave', async () => {
+    vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValue(
+      '00000000-4500-4000-8000-000000000450',
+    )
     const user = userEvent.setup()
     const service = createDisposalService(() => inventoryDetail())
     service.recordDisposal.mockResolvedValueOnce({ ok: false, code: 'network', message: 'Falha de rede.' })
@@ -124,14 +130,29 @@ describe('Peça devolvida e descarte montados no detalhe da unidade', () => {
 
     const pending = await screen.findByRole('heading', { name: 'Confirmação pendente' })
     expect(pending).toHaveFocus()
+    const sentKey = (service.recordDisposal.mock.calls[0]![0] as RecordDisposalInput).idempotencyKey
+    expect(sentKey).toContain('450')
+
+    const storageKey = `${PENDING_DISPOSAL_STORAGE_PREFIX}:user-1:comp-1`
+    expect(window.sessionStorage.length).toBe(1)
+    expect(window.sessionStorage.key(0)).toBe(storageKey)
+    const rawStored = window.sessionStorage.getItem(storageKey)
+    expect(rawStored).not.toBeNull()
+    const parsedRaw = JSON.parse(rawStored!) as Record<string, unknown>
+    expect(parsedRaw).toEqual({
+      commandType: 'record_inventory_disposal',
+      idempotencyKey: sentKey,
+      itemId: 'item-1',
+      startedAt: expect.any(String),
+    })
+    expect(Object.keys(parsedRaw).sort()).toEqual(['commandType', 'idempotencyKey', 'itemId', 'startedAt'])
+
     const marker = loadPendingDisposalMarker('user-1', 'comp-1')
-    expect(marker).toMatchObject({ commandType: 'record_inventory_disposal', itemId: 'item-1' })
-    expect(Object.keys(marker!).sort()).toEqual(['commandType', 'idempotencyKey', 'itemId', 'startedAt'])
-    expect(JSON.stringify(window.sessionStorage)).not.toMatch(/irreparable|450|R\$/)
+    expect(marker).toEqual(parsedRaw)
 
     await user.click(screen.getByRole('button', { name: /Reenviar/ }))
     await waitFor(() => expect(service.recordDisposal).toHaveBeenCalledTimes(2))
-    expect((service.recordDisposal.mock.calls[1]![0] as RecordDisposalInput).idempotencyKey).toBe(marker!.idempotencyKey)
+    expect((service.recordDisposal.mock.calls[1]![0] as RecordDisposalInput).idempotencyKey).toBe(sentKey)
     await waitFor(() => expect(loadPendingDisposalMarker('user-1', 'comp-1')).toBeNull())
     expect(await screen.findByText(/já estava gravado e foi recuperado sem duplicação|Descarte registrado/)).toBeInTheDocument()
   })
