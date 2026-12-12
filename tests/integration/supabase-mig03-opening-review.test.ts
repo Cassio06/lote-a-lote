@@ -425,14 +425,20 @@ beforeEach(async () => {
 afterEach(() => client.query('rollback'))
 
 describe('BI-04 · Entradas da prova mensal', () => {
-  async function readSource(companyId: string, source: 'operational' | 'legacy') {
+  async function readSource(companyId: string, source: 'operational' | 'legacy', month = 10) {
     const { rows } = await client.query<{
-      combined: { status: string; activityFingerprint?: string; activityFactCount?: number }
+      combined: {
+        status: string
+        activityFingerprint: string
+        pairingInputsFingerprint: string
+        combinedFingerprint: string
+        activityFactCount: number
+      }
       original: string
     }>(
-      `select internal.compute_bi04_monthly_source_evidence($1, $2, 2026, 10) as combined,
-              internal.compute_bi01_period_evidence($1, $2, 2026, 10) ->> 'activity_fingerprint' as original`,
-      [companyId, source],
+      `select internal.compute_bi04_monthly_source_evidence($1, $2, 2026, $3) as combined,
+              internal.compute_bi01_period_evidence($1, $2, 2026, $3) ->> 'activity_fingerprint' as original`,
+      [companyId, source, month],
     )
     return rows[0]!
   }
@@ -444,7 +450,11 @@ describe('BI-04 · Entradas da prova mensal', () => {
     const legacyBefore = await readSource(company, 'legacy')
     for (const evidence of [operationalBefore, legacyBefore]) {
       expect(evidence.combined).toMatchObject({
-        status: 'available', activityFactCount: 1, activityFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+        status: 'available',
+        activityFactCount: 1,
+        activityFingerprint: evidence.original,
+        pairingInputsFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+        combinedFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
       })
     }
     await seedSales([{ titles: ['Outra empresa'], date: '2026-10-12' }], otherCompany)
@@ -462,8 +472,30 @@ describe('BI-04 · Entradas da prova mensal', () => {
     for (const [before, after] of [[operationalBefore, operationalAfter], [legacyBefore, legacyAfter]] as const) {
       expect(after.original).toBe(before.original)
       expect(after.combined.activityFactCount).toBe(before.combined.activityFactCount)
-      expect(after.combined.activityFingerprint).not.toBe(before.combined.activityFingerprint)
+      expect(after.combined.activityFingerprint).toBe(before.combined.activityFingerprint)
+      expect(after.combined.pairingInputsFingerprint).not.toBe(before.combined.pairingInputsFingerprint)
+      expect(after.combined.combinedFingerprint).not.toBe(before.combined.combinedFingerprint)
     }
+  })
+
+  it('inclui no pareamento ajustes da venda feitos em outra competência', async () => {
+    const [sale] = await seedSales([{ titles: ['GPU'], date: '2026-10-12' }])
+    const october = await readSource(company, 'operational')
+    const november = await readSource(company, 'operational', 11)
+    await client.query(
+      `insert into public.sale_adjustments (company_id, sale_id, adjustment_kind, effective_date, competence_year,
+         competence_month, reason, affected_line_count, revenue_adjustment_cents, cost_completeness,
+         reintegrated_cost_cents, profit_impact_cents, actor_source, command_execution_id)
+       values ($1, $2, 'post_sale_discount', '2026-11-02', 2026, 11, 'Ajuste sintético', 1, 500, 'not_applicable', 0, -500,
+         'system', gen_random_uuid())`,
+      [company, sale],
+    )
+    const octoberAfter = await readSource(company, 'operational')
+    const novemberAfter = await readSource(company, 'operational', 11)
+    expect(octoberAfter.combined.activityFingerprint).toBe(october.combined.activityFingerprint)
+    expect(octoberAfter.combined.pairingInputsFingerprint).not.toBe(october.combined.pairingInputsFingerprint)
+    expect(novemberAfter.combined.activityFingerprint).not.toBe(november.combined.activityFingerprint)
+    expect(novemberAfter.combined.pairingInputsFingerprint).toBe(november.combined.pairingInputsFingerprint)
   })
 
   it('fica indisponível quando a soma da BI-01 excede bigint e mantém a função privada', async () => {

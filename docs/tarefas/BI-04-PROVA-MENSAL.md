@@ -1,8 +1,9 @@
 # BI-04 · Prova mensal da conciliação anterior ao corte (CA-43)
 
-Investigação e contrato executável. Nada aqui altera migration, leitor, tipo publicado, App ou UI.
+Investigação, contrato executável e primeira função SQL interna. Este checkpoint mantém o leitor,
+os tipos públicos e a interface fora da prova mensal.
 O módulo puro é `src/analytics/bi04MonthlyReconciliationProof.ts`, provado por
-`bi04MonthlyReconciliationProof.test.ts` (46 casos, fixtures sintéticas; contrato `bi04-monthly-reconciliation-proof.v2`). A SQL é implementada depois.
+`bi04MonthlyReconciliationProof.test.ts` (46 casos, fixtures sintéticas; contrato `bi04-monthly-reconciliation-proof.v2`).
 
 ## 1. Conclusão
 
@@ -36,6 +37,12 @@ valores e datas, ordenado por `id`) muda. O teste mostra um caso em que contagem
 mês é bloqueado.
 
 ## 3. Mapa exato para a SQL
+
+A migração `20261212090000` implementa `internal.compute_bi04_monthly_source_evidence` para uma empresa,
+fonte e competência. Ela entrega os três fingerprints da seção 3.1 e a contagem de fatos sob um snapshot.
+Enquanto a BI-01 calcula totais junto com o fingerprint, o SQLSTATE 22003 devolve apenas `numeric_overflow`.
+O mês fica sem prova nesse caso. A função é interna, sem permissão de execução para clientes. A persistência
+e a vinculação à revisão seguem no desenho abaixo.
 
 1. **Evidência selada**, na transação de `confirm_migration_opening` (já sob a trava exclusiva
    `opening_inputs_lock_key`), no padrão de `opening_cash_coverage_evidence`: tabela append-only, selada com
