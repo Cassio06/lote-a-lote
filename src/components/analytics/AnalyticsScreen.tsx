@@ -5,17 +5,38 @@
  * está aberta e uma consulta restaurada (`initialQuery`) tem prioridade sobre ela.
  */
 import { useState } from 'react'
-import type { Bi02AnalyticsService, Bi03AnalyticsService } from '../../analytics'
+import type {
+  Bi02AnalyticsService,
+  Bi02RankingMetric,
+  Bi02RankingQuery,
+  Bi03AnalyticsService,
+} from '../../analytics'
+import { loadPendingPeriodClosingCommandMarker } from '../../analytics/pendingPeriodClosingCommandStorage'
 import { resolveCompanyBusinessDate } from '../../app/businessDate'
 import { AnalyticsSection, type AnalyticsSectionProps } from './AnalyticsSection'
 import { Bi03AcquisitionPerformancePanel, type Bi03PerformanceViewState } from './acquisition-performance'
+import { hasPeriodClosingWriteSupport } from './pendingPeriodClosingController'
 import { Bi02RankingsPanel } from './rankings'
+
+const FALLBACK_SESSION_USER_SCOPE = '__session__'
+
+function hasPendingMonthlyClosingFlow(
+  service: AnalyticsSectionProps['service'],
+  userId: string | undefined,
+  companyId: string,
+): boolean {
+  if (!service || !hasPeriodClosingWriteSupport(service)) return false
+  const effectiveUserId = userId?.trim() || FALLBACK_SESSION_USER_SCOPE
+  return loadPendingPeriodClosingCommandMarker(effectiveUserId, companyId) !== null
+}
 
 export interface AnalyticsScreenProps extends Omit<AnalyticsSectionProps, 'businessDate'> {
   /** Fuso cadastrado da empresa (`companies.timezone`). */
   readonly timezone: string
   readonly rankingsService?: Bi02AnalyticsService | null
   readonly performanceService?: Bi03AnalyticsService | null
+  readonly initialRankingsQuery?: Bi02RankingQuery
+  readonly initialRankingMetric?: Bi02RankingMetric
   readonly initialPerformanceView?: Bi03PerformanceViewState
   readonly openPerformanceOnMount?: boolean
   readonly onPerformanceViewChange?: (view: Bi03PerformanceViewState) => void
@@ -26,6 +47,8 @@ export function AnalyticsScreen({
   timezone,
   rankingsService,
   performanceService,
+  initialRankingsQuery,
+  initialRankingMetric,
   initialPerformanceView,
   openPerformanceOnMount = false,
   onPerformanceViewChange,
@@ -33,13 +56,22 @@ export function AnalyticsScreen({
   ...props
 }: AnalyticsScreenProps) {
   const [businessDate] = useState(() => resolveCompanyBusinessDate(timezone))
-  const [view, setView] = useState<'monthly' | 'rankings' | 'performance'>(
-    openPerformanceOnMount ? 'performance' : 'monthly',
-  )
-  const [rankingsVisited, setRankingsVisited] = useState(false)
-  const [performanceVisited, setPerformanceVisited] = useState(openPerformanceOnMount)
-
   const performanceUserId = performanceService ? props.userId : undefined
+  const initialView: 'monthly' | 'rankings' | 'performance' = hasPendingMonthlyClosingFlow(
+    props.service,
+    props.userId,
+    props.companyId,
+  )
+    ? 'monthly'
+    : openPerformanceOnMount && performanceUserId !== undefined
+      ? 'performance'
+      : initialRankingsQuery !== undefined && rankingsService != null
+        ? 'rankings'
+        : 'monthly'
+  const [view, setView] = useState<'monthly' | 'rankings' | 'performance'>(initialView)
+  const [rankingsVisited, setRankingsVisited] = useState(initialView === 'rankings')
+  const [performanceVisited, setPerformanceVisited] = useState(initialView === 'performance')
+
   if (!rankingsService && !performanceUserId) return <AnalyticsSection {...props} businessDate={businessDate} />
 
   const rankingsOpen = view === 'rankings' && rankingsService != null
@@ -91,6 +123,8 @@ export function AnalyticsScreen({
             companyId={props.companyId}
             service={rankingsService}
             businessDate={businessDate}
+            initialQuery={initialRankingsQuery}
+            initialMetric={initialRankingMetric}
             categoryOptions={props.categoryOptions}
             onSessionExpired={props.onSessionExpired}
           />

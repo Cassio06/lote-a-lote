@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseMoneyCents } from '../../domain/contracts'
+import { DEFAULT_FINANCE_QUERY, type FinanceQuery } from '../../domain/finance'
 import {
   loadPendingFinanceCommandMarker,
   savePendingFinanceCommandMarker,
@@ -961,5 +962,117 @@ describe('FIN-01 · resultado incerto após recarga', () => {
       limit: 25,
       offset: 0,
     })
+  })
+})
+
+describe('BI-04 · entrada por initialQuery no FinanceSection', () => {
+  it('aplica initialQuery no intervalo de caixa e situação, repassa ao serviço e permite limpar o recorte', async () => {
+    const user = userEvent.setup()
+    const queryManagerialResult = vi.fn<NonNullable<FinanceService['queryManagerialResult']>>(
+      async () => ({
+        ok: true,
+        data: {
+          companyId: 'comp-1',
+          businessDate: '2026-12-11',
+          timezone: 'America/Sao_Paulo',
+          dateFrom: '2026-12-01',
+          dateTo: '2026-12-11',
+          summary: {
+            salesNetRevenueCents: 0n,
+            salesKnownCostCents: 0n,
+            salesKnownProfitCents: 0n,
+            salesCompleteCostCount: 0,
+            salesIncompleteCostCount: 0,
+            adjustmentsRevenueImpactCents: 0n,
+            adjustmentsReintegratedCostCents: 0n,
+            adjustmentsKnownProfitImpactCents: 0n,
+            adjustmentsCompleteCount: 0,
+            adjustmentsIncompleteCostCount: 0,
+            chargeRecoveriesTotalCents: 0n,
+            disposalCount: 0,
+            disposalKnownCostCount: 0,
+            disposalUnknownCostCount: 0,
+            disposalKnownLossCents: 0n,
+            disposalProfitImpactCents: 0n,
+            disposalLossCoverage: 'none',
+            netKnownManagerialResultCents: 0n,
+            hasIncompleteCostCoverage: false,
+          },
+          byMonth: [],
+          disposals: [],
+          adjustments: [],
+          chargeRecoveries: [],
+        },
+      }),
+    )
+    const service = {
+      ...createService(),
+      queryManagerialResult,
+    }
+    const initialQuery: FinanceQuery = {
+      dateFrom: '2026-12-01',
+      dateTo: '2026-12-11',
+      origin: 'all',
+      obligationStatus: 'open_or_partial',
+    }
+
+    renderSection(service, { initialQuery })
+
+    await waitFor(() => expect(service.queryOverview).toHaveBeenCalledWith('comp-1', initialQuery))
+    expect(screen.getByLabelText('Caixa de')).toHaveValue('2026-12-01')
+    expect(screen.getByLabelText('Caixa até')).toHaveValue('2026-12-11')
+    expect(screen.getByLabelText('Situação da obrigação')).toHaveValue('open_or_partial')
+    expect(
+      screen.getByText(/Recorte: caixa de 01\/12\/2026 a 11\/12\/2026 · origem todas · situação com saldo em aberto/i),
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(queryManagerialResult).toHaveBeenCalledWith('comp-1', {
+        dateFrom: '2026-12-01',
+        dateTo: '2026-12-11',
+      }),
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Limpar recorte' }))
+    await waitFor(() =>
+      expect(service.queryOverview).toHaveBeenLastCalledWith('comp-1', DEFAULT_FINANCE_QUERY),
+    )
+  })
+
+  it('atualiza o recorte ao receber nova initialQuery e preserva marcador pendente', async () => {
+    seedMarker('ob-1', 'fin01-pay-bi04')
+    const service = createService()
+    const firstQuery: FinanceQuery = {
+      ...DEFAULT_FINANCE_QUERY,
+      dateFrom: '2026-11-01',
+      dateTo: '2026-11-30',
+    }
+    const secondQuery: FinanceQuery = {
+      ...DEFAULT_FINANCE_QUERY,
+      dateFrom: '2026-12-01',
+      dateTo: '2026-12-11',
+    }
+
+    const { rerender, onSessionExpired, onPendingMarkerChanged } = renderSection(service, {
+      initialQuery: firstQuery,
+    })
+
+    await waitFor(() => expect(service.queryOverview).toHaveBeenCalledWith('comp-1', firstQuery))
+    expect(screen.getByRole('region', { name: /Confirmação pendente/ })).toBeInTheDocument()
+
+    rerender(
+      <FinanceSection
+        userId="user-1"
+        companyId="comp-1"
+        service={service}
+        initialQuery={secondQuery}
+        onSessionExpired={onSessionExpired}
+        onPendingMarkerChanged={onPendingMarkerChanged}
+      />,
+    )
+
+    await waitFor(() => expect(service.queryOverview).toHaveBeenLastCalledWith('comp-1', secondQuery))
+    expect(screen.getByLabelText('Caixa de')).toHaveValue('2026-12-01')
+    expect(screen.getByRole('region', { name: /Confirmação pendente/ })).toBeInTheDocument()
+    expect(loadPendingFinanceCommandMarker('user-1', 'comp-1')?.idempotencyKey).toBe('fin01-pay-bi04')
   })
 })

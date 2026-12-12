@@ -624,4 +624,37 @@ describe('MIG-03 · confirmação da abertura no App', () => {
     expect(service.calls.check).toEqual([{ companyId: 'comp-1', key: sentKey }])
     expect(loadPendingOpeningCommandMarker('user-1', 'comp-1')).toBeNull()
   })
+
+  it('com initialStep="opening" preserva o reconciliador pendente sem reenviar automaticamente', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    const key = 'mig03-open-bi04-pending'
+    savePendingOpeningCommandMarker('user-1', 'comp-1', {
+      commandType: 'confirm_opening',
+      idempotencyKey: key,
+      reviewVersion: 'rev-pending-bi04',
+      startedAt: '2026-12-11T14:00:00.000Z',
+    })
+
+    render(
+      <MigrationSection
+        userId="user-1"
+        companyId="comp-1"
+        parseBrowserMigrationBatch={parseBrowserMigrationBatch}
+        openingService={service}
+        initialStep="opening"
+      />,
+    )
+
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Preparar a abertura (estoque e saldos)' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Confirmação da abertura pendente' })).toBeInTheDocument()
+    expect(service.calls.confirm).toHaveLength(0)
+
+    await user.click(screen.getByRole('button', { name: 'Verificar abertura no servidor' }))
+    await waitFor(() => expect(service.calls.check).toEqual([{ companyId: 'comp-1', key }]))
+    expect(service.calls.confirm).toHaveLength(0)
+    expect(loadPendingOpeningCommandMarker('user-1', 'comp-1')?.idempotencyKey).toBe(key)
+  })
 })

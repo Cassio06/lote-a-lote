@@ -34,6 +34,21 @@ type SalesSectionShellProps = SalesSectionProps & {
   readonly inventoryService?: ItemVersionSource | null
 }
 
+function serializeSaleListQuery(query?: SaleListQuery): string {
+  if (!query) return ''
+  return [
+    query.receivableStatus,
+    query.originKind,
+    query.chargeStatus,
+    query.costCompleteness,
+    query.dateFrom,
+    query.dateTo,
+    query.search,
+    String(query.page),
+    String(query.limit),
+  ].join('|')
+}
+
 export function SalesSection({ service, ...props }: SalesSectionShellProps) {
   if (!service) {
     return (
@@ -50,6 +65,7 @@ export function SalesSection({ service, ...props }: SalesSectionShellProps) {
     props.initialReservationId ?? '',
     props.initialView ?? '',
     props.initialItemIds?.join(',') ?? '',
+    serializeSaleListQuery(props.initialQuery),
   ].join(':')
   return <SalesWorkspace key={key} service={service} {...props} />
 }
@@ -83,6 +99,7 @@ function SalesWorkspace({
   initialItemIds,
   initialReservationId = null,
   initialView,
+  initialQuery,
   detailBackLabel,
   onDetailBackOverride,
   onOpenInventoryItem,
@@ -111,7 +128,7 @@ function SalesWorkspace({
     initialViewFor({ initialSaleId, initialReservationId, initialView, initialItemIds }),
   )
   const [returnFocusId, setReturnFocusId] = useState<string | null>(null)
-  const [query, setQuery] = useState<SaleListQuery>(DEFAULT_SALE_LIST_QUERY)
+  const [query, setQuery] = useState<SaleListQuery>(() => initialQuery ?? DEFAULT_SALE_LIST_QUERY)
   const [seenConfirmed, setSeenConfirmed] = useState(snapshot.confirmed)
   const [businessDate, setBusinessDate] = useState<string | null>(null)
   const [timezone, setTimezone] = useState<string | null>(null)

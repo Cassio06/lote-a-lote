@@ -14,6 +14,8 @@ export interface FinanceSectionProps {
   readonly companyId: string
   readonly service: FinanceService | null
   readonly initialObligationId?: string | null
+  /** Recorte inicial opcional (intervalo de caixa, origem e situação da obrigação). */
+  readonly initialQuery?: FinanceQuery
   readonly onOpenAcquisition?: (acquisitionId: string) => void
   readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenReservation?: (reservationId: string) => void
@@ -21,6 +23,11 @@ export interface FinanceSectionProps {
   readonly onOpenExchange?: (exchangeId: string) => void
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void
+}
+
+function serializeFinanceQuery(query?: FinanceQuery): string {
+  if (!query) return ''
+  return [query.dateFrom, query.dateTo, query.origin, query.obligationStatus].join('|')
 }
 
 export function FinanceSection({ service, ...props }: FinanceSectionProps) {
@@ -34,7 +41,7 @@ export function FinanceSection({ service, ...props }: FinanceSectionProps) {
   // A troca de usuário, empresa ou destino inicial descarta todo o estado da seção.
   return (
     <FinanceWorkspace
-      key={`${props.userId}:${props.companyId}:${props.initialObligationId ?? ''}`}
+      key={`${props.userId}:${props.companyId}:${props.initialObligationId ?? ''}:${serializeFinanceQuery(props.initialQuery)}`}
       service={service}
       {...props}
     />
@@ -46,6 +53,7 @@ function FinanceWorkspace({
   companyId,
   service,
   initialObligationId = null,
+  initialQuery,
   onOpenAcquisition,
   onOpenInventoryItem,
   onOpenReservation,
@@ -62,7 +70,7 @@ function FinanceWorkspace({
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const [selectedId, setSelectedId] = useState<string | null>(initialObligationId)
   const [returnFocusId, setReturnFocusId] = useState<string | null>(null)
-  const [query, setQuery] = useState<FinanceQuery>(DEFAULT_FINANCE_QUERY)
+  const [query, setQuery] = useState<FinanceQuery>(() => initialQuery ?? DEFAULT_FINANCE_QUERY)
 
   useEffect(() => {
     controller.setHandlers({ onSessionExpired, onPendingMarkerChanged })
