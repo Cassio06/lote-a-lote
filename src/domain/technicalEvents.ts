@@ -47,6 +47,8 @@ export interface ItemCostEntryRecord {
   readonly actor_source: ActorSource
   readonly command_execution_id: string | null
   readonly recorded_at: string
+  /** Ciclo da unidade em que o gasto foi lançado (NEG-04). Ausente em dados anteriores: ciclo 1. */
+  readonly cycle_number?: number
 }
 
 export const TECHNICAL_RECORD_KIND_LABELS: Record<TechnicalRecordKind, string> = {
@@ -193,6 +195,72 @@ export function describeTotalUnitCost(
     note: `Compra ${formatBrlCents(allocatedCostCents)} + diretos ${formatBrlCents(directCostCents)}`,
     tone: 'normal',
   }
+}
+
+/**
+ * Custo do ciclo vigente (NEG-04). No ciclo 1 vale a regra anterior (custo atribuído + diretos). A partir do
+ * ciclo 2 a base é o custo total congelado da venda de origem e só entram gastos diretos do ciclo corrente.
+ * Base desconhecida mantém o total indisponível mesmo com gastos diretos registrados.
+ */
+export function describeCycleUnitCost(
+  costState: CostState,
+  cycleNumber: number,
+  allocatedCostCents: MoneyCents | null,
+  cycleBaseCostCents: MoneyCents | null,
+  directCostCents: MoneyCents | null,
+  totalCostCents: MoneyCents | null,
+): TotalUnitCostDescription {
+  if (cycleNumber <= 1) {
+    return describeTotalUnitCost(costState, allocatedCostCents, directCostCents, totalCostCents)
+  }
+  if (cycleBaseCostCents === null || totalCostCents === null) {
+    const base = 'Custo do ciclo anterior desconhecido'
+    return {
+      available: false,
+      value: 'Indisponível',
+      note:
+        directCostCents !== null
+          ? `${base} · gastos deste ciclo (${formatBrlCents(directCostCents)}) registrados à parte`
+          : base,
+      tone: 'attention',
+    }
+  }
+  if (directCostCents === null) {
+    return {
+      available: true,
+      value: formatBrlCents(totalCostCents),
+      note: 'Custo da venda anterior preservado como base, sem gastos neste ciclo',
+      tone: 'normal',
+    }
+  }
+  return {
+    available: true,
+    value: formatBrlCents(totalCostCents),
+    note: `Base do ciclo anterior ${formatBrlCents(cycleBaseCostCents)} + gastos deste ciclo ${formatBrlCents(directCostCents)}`,
+    tone: 'normal',
+  }
+}
+
+/**
+ * Após devolução (ciclo 2 em diante) a unidade só passa a disponível por inspeção ou conclusão de
+ * manutenção com resultado aprovado. A regra vale para qualquer situação diferente de disponível.
+ */
+export function requiresApprovedEvaluation(
+  cycleNumber: number,
+  currentStatus: ItemOperationalStatus,
+  targetStatus: TechnicalTargetStatus | null,
+): boolean {
+  return cycleNumber > 1 && targetStatus === 'available' && currentStatus !== 'available'
+}
+
+export function isApprovedEvaluation(
+  recordKind: TechnicalRecordKind,
+  inspectionResult: InspectionResult | null,
+): boolean {
+  return (
+    (recordKind === 'inspection' || recordKind === 'maintenance_complete') &&
+    inspectionResult === 'approved'
+  )
 }
 
 export type ParseOptionalDirectCostResult =

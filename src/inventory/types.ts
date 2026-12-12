@@ -81,6 +81,15 @@ export interface InventoryListItem {
   readonly directCostCents?: MoneyCents | null
   readonly directCostEntryCount?: number
   readonly totalCostCents?: MoneyCents | null
+  /**
+   * Ciclo vigente da unidade (NEG-04). Ausente em respostas anteriores à migration 001900, o que equivale
+   * ao ciclo 1. `allocatedCostCents` continua sendo o custo original da unidade; para ciclos posteriores
+   * o custo do ciclo é `cycleBaseCostCents` (custo total da venda de origem) mais `directCostCents`.
+   */
+  readonly cycleNumber?: number
+  readonly cycleEntryDate?: string | null
+  readonly cycleBaseCostCents?: MoneyCents | null
+  readonly cycleOriginSaleId?: string | null
   readonly isPhysical: boolean
   readonly isAvailable: boolean
   readonly ageState: AgeState
@@ -115,11 +124,75 @@ export interface InventoryOriginOption {
   readonly competenceDate: string
 }
 
+export type CycleBaseCostState = 'known' | 'unknown'
+
+export type CycleBaseCostOrigin =
+  | 'acquisition_allocation'
+  | 'acquisition_plus_direct_costs'
+  | 'direct_costs_without_base'
+  | 'unknown'
+
+/**
+ * Base histórica de um ciclo a partir do 2 (NEG-04). O ciclo 1 é implícito e usa os dados da própria
+ * unidade. O custo base congela o custo total da linha da venda de origem e nunca muda.
+ */
+export interface InventoryCycleRecord {
+  readonly id: string
+  readonly cycleNumber: number
+  readonly entryDate: string
+  readonly originSaleId: string
+  readonly baseCostState: CycleBaseCostState
+  readonly baseCostCents: MoneyCents | null
+  readonly baseAllocatedCostCents: MoneyCents | null
+  readonly baseDirectCostCents: MoneyCents
+  readonly baseDirectCostEntryCount: number
+  readonly baseCostOrigin: CycleBaseCostOrigin
+  readonly previousItemVersion: number
+  readonly actorUserId: string
+  readonly recordedAt: string
+}
+
+export type DisposalReasonCode =
+  | 'irreparable_defect'
+  | 'physical_damage'
+  | 'obsolete'
+  | 'lost_or_theft'
+  | 'other'
+
+export type DisposalLossState = 'recognized' | 'unavailable'
+
+/** Fato de descarte (D-14): perda gerencial do ciclo, sempre sem movimento de caixa. */
+export interface InventoryDisposalRecord {
+  readonly id: string
+  readonly itemId: string
+  readonly cycleNumber: number
+  readonly disposalDate: string
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly reasonCode: DisposalReasonCode
+  readonly reasonNote: string | null
+  readonly previousStatus: ItemOperationalStatus
+  readonly costState: CycleBaseCostState
+  readonly baseCostCents: MoneyCents | null
+  readonly directCostCents: MoneyCents
+  readonly directCostEntryCount: number
+  readonly managementLossCents: MoneyCents | null
+  readonly lossState: DisposalLossState
+  readonly cashMovementCents: 0
+  readonly eventId: string
+  readonly actorUserId: string
+  readonly recordedAt: string
+}
+
 export interface InventoryItemDetail {
   readonly row: InventoryListItem
   readonly origin: AcquisitionRecord | null
   readonly events: readonly InventoryItemEventRecord[]
   readonly costEntries?: readonly ItemCostEntryRecord[]
+  /** Ciclos 2 em diante, do mais recente ao mais antigo. Vazio para unidade que nunca foi devolvida. */
+  readonly cycles?: readonly InventoryCycleRecord[]
+  /** Descarte registrado da unidade, quando existir. */
+  readonly disposal?: InventoryDisposalRecord | null
   readonly businessDate: string
   readonly timezone: string
 }
@@ -134,6 +207,7 @@ export type InventoryErrorCode =
   | 'version_conflict'
   | 'status_locked'
   | 'unchanged_price'
+  | 'evaluation_required'
   | 'network'
   | 'unknown'
 
@@ -211,6 +285,9 @@ export interface RecordTechnicalEventResult {
   readonly allocatedCostCents: MoneyCents | null
   readonly directCostTotalCents: MoneyCents | null
   readonly totalCostCents: MoneyCents | null
+  /** Ciclo ao qual o evento e o custo direto pertencem. Ausente em respostas anteriores à NEG-04 (ciclo 1). */
+  readonly cycleNumber?: number
+  readonly cycleBaseCostCents?: MoneyCents | null
   readonly previousStatus: ItemOperationalStatus
   readonly newStatus: ItemOperationalStatus
   readonly previousCondition: ItemCondition
@@ -230,6 +307,55 @@ export type TechnicalEventReconciliation =
 export type TechnicalEventAbandonment =
   | { readonly outcome: 'abandoned' }
   | { readonly outcome: 'completed'; readonly result: RecordTechnicalEventResult }
+
+export interface RecordDisposalInput {
+  readonly companyId: string
+  readonly idempotencyKey: string
+  readonly itemId: string
+  readonly expectedVersion: number
+  readonly disposalDate: string
+  readonly reasonCode: DisposalReasonCode
+  /** Obrigatória quando o motivo é `other`. Até 240 caracteres. */
+  readonly reasonNote?: string | null
+}
+
+export interface RecordDisposalResult {
+  readonly replayed: boolean
+  readonly executionId: string
+  readonly itemId: string
+  readonly sku: string
+  readonly cycleNumber: number
+  readonly eventId: string
+  readonly disposalId: string
+  readonly disposalDate: string
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly reasonCode: DisposalReasonCode
+  readonly reasonNote: string | null
+  readonly previousStatus: ItemOperationalStatus
+  readonly newStatus: 'discarded'
+  readonly previousVersion: number
+  readonly version: number
+  readonly costState: CycleBaseCostState
+  readonly baseCostCents: MoneyCents | null
+  readonly directCostCents: MoneyCents
+  readonly directCostEntryCount: number
+  /** Nulo quando o custo base é desconhecido: a perda fica indisponível, nunca zero. */
+  readonly managementLossCents: MoneyCents | null
+  readonly lossState: DisposalLossState
+  readonly cashMovementCents: 0
+  readonly recordedAt: string
+}
+
+export type DisposalReconciliation =
+  | { readonly status: 'in_progress' }
+  | { readonly status: 'not_found' }
+  | { readonly status: 'abandoned' }
+  | { readonly status: 'completed'; readonly result: RecordDisposalResult }
+
+export type DisposalAbandonment =
+  | { readonly outcome: 'abandoned' }
+  | { readonly outcome: 'completed'; readonly result: RecordDisposalResult }
 
 export interface InventoryService {
   queryInventory(
@@ -259,4 +385,14 @@ export interface InventoryService {
     companyId: string,
     idempotencyKey: string,
   ): Promise<InventoryResult<TechnicalEventAbandonment>>
+  recordDisposal?(input: RecordDisposalInput): Promise<InventoryResult<RecordDisposalResult>>
+  /** Depende de `record_inventory_disposal` constar nas funções de reconciliação (migration 002000). */
+  checkDisposal?(
+    companyId: string,
+    idempotencyKey: string,
+  ): Promise<InventoryResult<DisposalReconciliation>>
+  abandonDisposal?(
+    companyId: string,
+    idempotencyKey: string,
+  ): Promise<InventoryResult<DisposalAbandonment>>
 }

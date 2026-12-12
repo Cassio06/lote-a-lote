@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { parseMoneyCents, type InventoryItemEventRecord } from './contracts'
 import {
+  describeCycleUnitCost,
   describeDirectCosts,
   describeTotalUnitCost,
   extractTrackedDefects,
+  isApprovedEvaluation,
   isEligibleForTechnicalWorkflow,
   parseOptionalDirectCostInput,
   parseOptionalDurationMinutes,
   parseOptionalTemperatureCelsius,
+  requiresApprovedEvaluation,
 } from './technicalEvents'
 
 function makeEvent(overrides: Partial<InventoryItemEventRecord>): InventoryItemEventRecord {
@@ -167,5 +170,85 @@ describe('domain/technicalEvents — regras puras da EST-03 (RF-03 / D-05 / CA-0
     expect(defects[0]?.updates).toHaveLength(2)
     expect(defects[0]?.updates[0]?.action).toBe('reclassified')
     expect(defects[0]?.updates[1]?.action).toBe('resolved')
+  })
+})
+
+describe('domain/technicalEvents — custo e disponibilidade por ciclo (NEG-04)', () => {
+  it('ciclo 1 mantém a descrição anterior de custo total', () => {
+    const cycleOne = describeCycleUnitCost(
+      'declared',
+      1,
+      parseMoneyCents(60000),
+      parseMoneyCents(60000),
+      parseMoneyCents(5000),
+      parseMoneyCents(65000),
+    )
+    expect(cycleOne).toEqual(
+      describeTotalUnitCost(
+        'declared',
+        parseMoneyCents(60000),
+        parseMoneyCents(5000),
+        parseMoneyCents(65000),
+      ),
+    )
+  })
+
+  it('ciclo 2 soma a base preservada da venda com os gastos do ciclo (650 + 40 = 690)', () => {
+    const description = describeCycleUnitCost(
+      'declared',
+      2,
+      parseMoneyCents(65000),
+      parseMoneyCents(65000),
+      parseMoneyCents(4000),
+      parseMoneyCents(69000),
+    )
+    expect(description.available).toBe(true)
+    expect(description.value).toContain('690,00')
+    expect(description.note).toContain('650,00')
+    expect(description.note).toContain('40,00')
+  })
+
+  it('ciclo 2 sem gastos novos preserva a base e com base desconhecida o total fica indisponível', () => {
+    const withoutSpend = describeCycleUnitCost(
+      'declared',
+      2,
+      parseMoneyCents(65000),
+      parseMoneyCents(65000),
+      null,
+      parseMoneyCents(65000),
+    )
+    expect(withoutSpend.available).toBe(true)
+    expect(withoutSpend.value).toContain('650,00')
+
+    const zeroBase = describeCycleUnitCost(
+      'declared',
+      2,
+      parseMoneyCents(0),
+      parseMoneyCents(0),
+      null,
+      parseMoneyCents(0),
+    )
+    expect(zeroBase.available).toBe(true)
+    expect(zeroBase.value).toContain('0,00')
+
+    const unknown = describeCycleUnitCost('unknown', 2, null, null, parseMoneyCents(4000), null)
+    expect(unknown).toMatchObject({ available: false, value: 'Indisponível', tone: 'attention' })
+    expect(unknown.note).toContain('40,00')
+  })
+
+  it('exige avaliação aprovada para ficar disponível somente após devolução', () => {
+    expect(requiresApprovedEvaluation(2, 'returned_for_inspection', 'available')).toBe(true)
+    expect(requiresApprovedEvaluation(3, 'in_maintenance', 'available')).toBe(true)
+    expect(requiresApprovedEvaluation(2, 'available', 'available')).toBe(false)
+    expect(requiresApprovedEvaluation(2, 'returned_for_inspection', 'in_maintenance')).toBe(false)
+    expect(requiresApprovedEvaluation(2, 'returned_for_inspection', null)).toBe(false)
+    expect(requiresApprovedEvaluation(1, 'pending_inspection', 'available')).toBe(false)
+
+    expect(isApprovedEvaluation('inspection', 'approved')).toBe(true)
+    expect(isApprovedEvaluation('maintenance_complete', 'approved')).toBe(true)
+    expect(isApprovedEvaluation('inspection', 'rejected')).toBe(false)
+    expect(isApprovedEvaluation('inspection', null)).toBe(false)
+    expect(isApprovedEvaluation('defect_reported', 'approved')).toBe(false)
+    expect(isApprovedEvaluation('maintenance_start', 'approved')).toBe(false)
   })
 })
