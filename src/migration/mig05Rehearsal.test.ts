@@ -1,9 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import {
+  buildMigrationPreviewReportFile,
   buildSheetPreview,
+  createInitialSheetSelection,
   detectSheetProfile,
   parseLocalMigrationBatch,
+  toggleRowSelection,
   type LocalFilePayload,
   type PreparedSheetPreview,
 } from './index'
@@ -271,5 +274,124 @@ describe('MIG-05 ensaio sintético da prévia (parser real)', () => {
     const model = corpus.files.find((file) => file.kind === 'empty_model')!
     const preview = previews.get(model.fileName)!
     expect(preview.salesRows).toHaveLength(0)
+  })
+
+  it('exporta a conferência por aba, com seleção atual, origem e centavos exatos', async () => {
+    const { corpus, previews, profiles, hashes } = await previewCorpus()
+    const model = corpus.files.find((file) => file.kind === 'empty_model')!
+    const monthly = corpus.files.filter((file) => file.kind === 'monthly')
+    const emptySheet = {
+      fileName: model.fileName,
+      contentSha256: hashes.get(model.fileName)!,
+      sheetName: model.sheetName,
+      sheetIndex: 0,
+      layoutKind: profiles.get(model.fileName)!.layoutKind,
+    }
+    const rejectedFile = { fileName: 'rejeitado.xlsx', contentSha256: null, reasonCode: 'parse_failed' }
+    const file = buildMigrationPreviewReportFile({
+      sheets: [
+        ...monthly.map(({ fileName }) => {
+          const preview = previews.get(fileName)!
+          return { status: 'prepared' as const, preview, selection: createInitialSheetSelection(preview) }
+        }),
+        { status: 'skipped', ...emptySheet, reason: 'empty_sheet' },
+        { status: 'failed', ...emptySheet, sheetName: 'Falhou', sheetIndex: 1, reason: 'preview_failed' },
+      ],
+      rejectedFiles: [rejectedFile],
+    })
+    expect(file).toMatchObject({
+      filename: 'relatorio-previa-migracao.json',
+      mimeType: 'application/json;charset=utf-8',
+    })
+    const report = JSON.parse(file.content)
+    expect(report).toMatchObject({
+      schemaVersion: 'migration-preview-report.v1',
+      effect: 'preview_only',
+      rejectedFiles: [rejectedFile],
+      sheets: expect.arrayContaining([
+        { status: 'skipped', ...emptySheet, reason: 'empty_sheet' },
+        { status: 'failed', ...emptySheet, sheetName: 'Falhou', sheetIndex: 1, reason: 'preview_failed' },
+      ]),
+    })
+    expect(report.sheets).toHaveLength(monthly.length + 2)
+    let selectedCost = 0n
+    let selectedRevenue = 0n
+    let selectedCount = 0
+    for (const [index, source] of monthly.entries()) {
+      const sheet = report.sheets[index]
+      expect(sheet).toMatchObject({
+        status: 'prepared',
+        fileName: source.fileName,
+        sheetName: source.sheetName,
+        contentSha256: hashes.get(source.fileName),
+        headerRowNumber: source.headerRow,
+        mappingVersion: previews.get(source.fileName)!.mappingVersion,
+        totals: {
+          sheetControlTotalCostCents: String(source.informedTotalCostCents),
+          sheetControlTotalRevenueCents: String(source.informedTotalRevenueCents),
+        },
+      })
+      expect(sheet.salesRows).toHaveLength(source.rows.length)
+      expect(sheet.expenseRows).toEqual(source.expenseRows.map(({ rowNumber, cents }) => expect.objectContaining({
+        rowNumber, informedAmountCents: String(cents),
+      })))
+      expect(sheet.controlRows).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: 'total', rowNumber: source.totalRow }),
+      ]))
+      for (const [rowIndex, expected] of source.rows.entries()) {
+        const row = sheet.salesRows[rowIndex]
+        expect(row).toMatchObject({
+          rowNumber: expected.rowNumber,
+          selected: expected.expectedComplete && !expected.expectedPending,
+          pending: expected.expectedPending,
+          isExplicitZeroCost: expected.isExplicitZeroCost,
+          calculatedTotalCostCents: expected.expectedCalculatedCostCents?.toString() ?? null,
+          calculatedTotalRevenueCents: expected.expectedCalculatedRevenueCents?.toString() ?? null,
+        })
+        if (expected.typedTotalCostDivergenceCents !== 0) {
+          expect(row.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'total_cost_divergence' })]))
+        }
+      }
+      selectedCount += sheet.selection.selectedRowsCount
+      selectedCost += BigInt(sheet.selection.cost.subtotalCents ?? 0)
+      selectedRevenue += BigInt(sheet.selection.revenue.subtotalCents ?? 0)
+    }
+    expect(selectedCount).toBe(corpus.summary.readyCount)
+    expect(selectedCost).toBe(BigInt(corpus.summary.readyCalculatedCostCents))
+    expect(selectedRevenue).toBe(BigInt(corpus.summary.readyCalculatedRevenueCents))
+    expect(file.content).not.toMatch(/"(rawProductName|rawSummaryText|previewText|stableOriginKey|fileId|sheetKey|note)"/)
+  })
+
+  it('preserva zero declarado, falta de valor e a confirmação somente local da seleção', async () => {
+    const { previews } = await previewCorpus()
+    const reports = Array.from(previews.values()).flatMap((preview) => {
+      const zeroRow = preview.salesRows.find((row) => row.isExplicitZeroCost && row.calculatedTotalCostCents === 0)
+      const missingRow = preview.salesRows.find((row) => row.calculatedTotalCostCents === null && row.hasPendingReview)
+      return [zeroRow, missingRow].flatMap((row) => row ? [{
+        status: 'prepared' as const,
+        preview,
+        selection: toggleRowSelection(preview, {
+          sheetKey: preview.sheetKey,
+          selectedRowIds: [],
+          confirmedPendingRowIds: [],
+        }, row.id),
+      }] : [])
+    })
+    const file = buildMigrationPreviewReportFile({ sheets: reports, rejectedFiles: [] })
+    const { sheets } = JSON.parse(file.content)
+    expect(sheets).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        selection: expect.objectContaining({ cost: { subtotalCents: '0', knownRows: 1, totalRows: 1 } }),
+      }),
+      expect.objectContaining({
+        selection: expect.objectContaining({
+          selectedPendingRowsCount: 1,
+          cost: { subtotalCents: null, knownRows: 0, totalRows: 1 },
+        }),
+        salesRows: expect.arrayContaining([expect.objectContaining({
+          selected: true, pending: true, pendingSelectionAcknowledged: true,
+        })]),
+      }),
+    ]))
   })
 })
