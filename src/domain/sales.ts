@@ -39,9 +39,13 @@ export type SaleOriginKind = 'direct' | 'reservation_conversion'
 
 export type SaleOriginFilter = 'all' | SaleOriginKind
 
-export type SaleReceivableStatus = 'open' | 'partially_received' | 'received'
+export type SaleReceivableStatus = 'open' | 'partially_received' | 'received' | 'cancelled'
 
-export type SaleReceivableFilter = 'all' | 'open_or_partial' | SaleReceivableStatus | 'overdue'
+export type SaleReceivableFilter =
+  | 'all'
+  | 'open_or_partial'
+  | SaleReceivableStatus
+  | 'overdue'
 
 export type SaleChargeKind = 'sale_fee' | 'seller_freight'
 
@@ -51,7 +55,33 @@ export type SaleChargeSettlementSummaryStatus = 'none' | SaleChargeStatus
 
 export type SaleChargeFilter = 'all' | 'pending' | 'settled' | 'none'
 
-export type SaleInstallmentStatus = 'pending' | 'partially_received' | 'received' | 'overdue'
+export type SaleInstallmentStatus =
+  | 'pending'
+  | 'partially_received'
+  | 'received'
+  | 'overdue'
+  | 'cancelled'
+
+export type SaleAdjustmentKind =
+  | 'physical_return'
+  | 'post_sale_discount'
+  | 'receivable_cancellation'
+
+export type SaleAdjustmentCostCompleteness =
+  | 'complete'
+  | 'partial'
+  | 'unknown'
+  | 'not_applicable'
+
+export type SaleAdjustmentLineCostState = 'known' | 'unknown' | 'not_applicable'
+
+export type SaleAdjustmentSummaryStatus =
+  | 'none'
+  | 'partial_return'
+  | 'full_return'
+  | 'adjusted_no_return'
+
+export type SaleRefundSourceKind = 'sale_receipt' | 'carried_reservation_payment'
 
 export type SaleLineCostState = 'known' | 'unknown'
 
@@ -81,7 +111,12 @@ export type SaleChannel =
  * Novas origens tipadas para evolução aditiva da trilha central `public.cash_entries`
  * (reaproveitando `FIN-01` e `NEG-01`, sem tabela paralela de caixa).
  */
-export type SaleCashOrigin = 'sale_receipt' | 'sale_fee_settlement' | 'sale_freight_settlement'
+export type SaleCashOrigin =
+  | 'sale_receipt'
+  | 'sale_fee_settlement'
+  | 'sale_freight_settlement'
+  | 'sale_refund'
+  | 'sale_charge_recovery'
 
 export type ReservationSaleIneligibilityReason =
   | 'expired_pending'
@@ -107,6 +142,7 @@ export const SALE_RECEIVABLE_STATUS_LABELS: Record<SaleReceivableStatus, string>
   open: 'A receber',
   partially_received: 'Parcialmente recebida',
   received: 'Recebida integralmente',
+  cancelled: 'Saldo cancelado',
 }
 
 export const SALE_RECEIVABLE_FILTER_LABELS: Record<SaleReceivableFilter, string> = {
@@ -115,6 +151,7 @@ export const SALE_RECEIVABLE_FILTER_LABELS: Record<SaleReceivableFilter, string>
   open: 'A receber',
   partially_received: 'Parcialmente recebidas',
   received: 'Recebidas integralmente',
+  cancelled: 'Com saldo cancelado',
   overdue: 'Com parcela vencida',
 }
 
@@ -148,6 +185,35 @@ export const SALE_INSTALLMENT_STATUS_LABELS: Record<SaleInstallmentStatus, strin
   partially_received: 'Parcialmente recebida',
   received: 'Recebida',
   overdue: 'Vencida',
+  cancelled: 'Cancelada',
+}
+
+export const SALE_ADJUSTMENT_KIND_LABELS: Record<SaleAdjustmentKind, string> = {
+  physical_return: 'Devolução física com ajuste gerencial',
+  post_sale_discount: 'Desconto / abatimento posterior',
+  receivable_cancellation: 'Cancelamento de saldo a receber',
+}
+
+export const SALE_ADJUSTMENT_COST_COMPLETENESS_LABELS: Record<
+  SaleAdjustmentCostCompleteness,
+  string
+> = {
+  complete: 'Custo reintegrado completo',
+  partial: 'Custo parcialmente conhecido — impacto no lucro indisponível',
+  unknown: 'Custo desconhecido — impacto no lucro indisponível',
+  not_applicable: 'Sem retorno físico (custo inalterado)',
+}
+
+export const SALE_ADJUSTMENT_SUMMARY_STATUS_LABELS: Record<SaleAdjustmentSummaryStatus, string> = {
+  none: 'Sem ajustes pós-venda',
+  partial_return: 'Devolução parcial',
+  full_return: 'Devolução integral',
+  adjusted_no_return: 'Ajustada sem retorno físico',
+}
+
+export const SALE_REFUND_SOURCE_KIND_LABELS: Record<SaleRefundSourceKind, string> = {
+  sale_receipt: 'Recebimento direto da venda',
+  carried_reservation_payment: 'Sinal reaproveitado de reserva',
 }
 
 export const SALE_COST_COMPLETENESS_LABELS: Record<SaleCostCompleteness, string> = {
@@ -200,6 +266,8 @@ export const SALE_CASH_ORIGIN_LABELS: Record<SaleCashOrigin, string> = {
   sale_receipt: 'Recebimento líquido de venda',
   sale_fee_settlement: 'Liquidação de taxa de venda',
   sale_freight_settlement: 'Liquidação de frete de venda',
+  sale_refund: 'Reembolso efetivo de venda',
+  sale_charge_recovery: 'Recuperação documentada de encargo de venda',
 }
 
 export const RESERVATION_SALE_INELIGIBILITY_LABELS: Record<
@@ -792,19 +860,523 @@ export function evaluateReservationConversionDeposit(
 export function deriveSaleReceivableStatus(
   chargedAmountCents: MoneyCents,
   totalReceivableSettledCents: MoneyCents,
+  cancelledReceivableCents: MoneyCents = parseMoneyCents(0),
 ): SaleReceivableStatus {
   const charged = parseMoneyCents(chargedAmountCents)
   const settled = parseMoneyCents(totalReceivableSettledCents)
-  if (settled > charged) {
-    throw new RangeError('O total liquidado do recebível não pode superar o valor cobrado.')
+  const cancelled = parseMoneyCents(cancelledReceivableCents)
+  const settledPlusCancelled = BigInt(settled) + BigInt(cancelled)
+  if (settledPlusCancelled > BigInt(charged)) {
+    throw new RangeError(
+      'A soma do valor liquidado com o saldo cancelado não pode superar o valor cobrado.',
+    )
   }
-  if (settled === 0) {
+  const effectiveTarget = BigInt(charged) - BigInt(cancelled)
+  if (effectiveTarget === 0n) {
+    return 'cancelled'
+  }
+  if (BigInt(settled) === 0n) {
     return 'open'
   }
-  if (settled === charged) {
+  if (BigInt(settled) === effectiveTarget) {
     return 'received'
   }
   return 'partially_received'
+}
+
+export interface SaleReceivableState {
+  readonly totalReceivableSettledCents: MoneyCents
+  readonly cancelledReceivableCents: MoneyCents
+  readonly receivableRemainingCents: MoneyCents
+  readonly receivableStatus: SaleReceivableStatus
+}
+
+/**
+ * Calcula o estado consolidado do recebível da venda respeitando sinais reaproveitados,
+ * recebimentos diretos brutos e cancelamentos compensatórios de saldo (sem gerar caixa).
+ */
+export function computeSaleReceivableState(input: {
+  readonly chargedAmountCents: MoneyCents
+  readonly carriedReservationDepositCents: MoneyCents
+  readonly directReceiptsGrossCents: MoneyCents
+  readonly cancelledReceivableCents?: MoneyCents
+}): SaleReceivableState {
+  const charged = parseMoneyCents(input.chargedAmountCents)
+  const carried = parseMoneyCents(input.carriedReservationDepositCents)
+  const directGross = parseMoneyCents(input.directReceiptsGrossCents)
+  const cancelled = parseMoneyCents(input.cancelledReceivableCents ?? 0)
+
+  const settledBig = BigInt(carried) + BigInt(directGross)
+  const totalCommitted = settledBig + BigInt(cancelled)
+  if (totalCommitted > BigInt(charged)) {
+    throw new RangeError(
+      'A soma de sinal, recebimentos e saldo cancelado supera o valor cobrado da venda.',
+    )
+  }
+
+  const totalReceivableSettledCents = parseMoneyCents(Number(settledBig))
+  const receivableRemainingCents = parseMoneyCents(Number(BigInt(charged) - totalCommitted))
+  const receivableStatus = deriveSaleReceivableStatus(
+    charged,
+    totalReceivableSettledCents,
+    cancelled,
+  )
+
+  return {
+    totalReceivableSettledCents,
+    cancelledReceivableCents: cancelled,
+    receivableRemainingCents,
+    receivableStatus,
+  }
+}
+
+export function deriveSaleAdjustmentSummaryStatus(input: {
+  readonly itemCount: number
+  readonly returnedItemCount: number
+  readonly adjustedRevenueTotalCents: MoneyCents
+}): SaleAdjustmentSummaryStatus {
+  const itemCount = Math.max(0, Math.trunc(input.itemCount))
+  const returnedItemCount = Math.max(0, Math.trunc(input.returnedItemCount))
+  const adjustedRevenue = parseMoneyCents(input.adjustedRevenueTotalCents)
+
+  if (returnedItemCount > 0) {
+    return itemCount > 0 && returnedItemCount >= itemCount ? 'full_return' : 'partial_return'
+  }
+  if (adjustedRevenue > 0) {
+    return 'adjusted_no_return'
+  }
+  return 'none'
+}
+
+export interface SaleAdjustmentPreviewLineInput {
+  readonly saleLineId: string
+  readonly itemId: string
+  readonly originalChargedAmountCents: MoneyCents
+  readonly alreadyAdjustedRevenueCents: MoneyCents
+  readonly alreadyPhysicallyReturned: boolean
+  readonly originalTotalCostCents: MoneyCents | null
+  readonly physicalReturn: boolean
+  readonly revenueAdjustmentCents: MoneyCents
+}
+
+export interface SaleAdjustmentPreviewLineBreakdown {
+  readonly saleLineId: string
+  readonly itemId: string
+  readonly physicalReturn: boolean
+  readonly revenueAdjustmentCents: MoneyCents
+  readonly costState: SaleAdjustmentLineCostState
+  readonly reintegratedCostCents: MoneyCents | null
+  readonly profitImpactCents: SignedMoneyCents | null
+  readonly remainingAdjustableRevenueAfterCents: MoneyCents
+}
+
+export interface SaleAdjustmentPreviewBreakdown {
+  readonly adjustmentKind: SaleAdjustmentKind
+  readonly effectiveDate: string
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly affectedLineCount: number
+  readonly returnedItemCount: number
+  readonly revenueAdjustmentCents: MoneyCents
+  readonly cancelledReceivableCents: MoneyCents
+  readonly costCompleteness: SaleAdjustmentCostCompleteness
+  readonly reintegratedCostCents: MoneyCents | null
+  readonly profitImpactCents: SignedMoneyCents | null
+  readonly receivableRemainingBeforeCents: MoneyCents
+  readonly receivableRemainingAfterCents: MoneyCents
+  readonly receivableStatusAfter: SaleReceivableStatus
+  readonly refundableExcessDeltaCents: MoneyCents
+  readonly cashImpactCents: MoneyCents
+  readonly lines: readonly SaleAdjustmentPreviewLineBreakdown[]
+}
+
+/**
+ * Calcula a prévia autoritativa de um ajuste gerencial pós-venda (D-14 / CA-16 / CA-36):
+ * - A competência do ajuste pertence ao mês de `effectiveDate` (nunca reescreve o mês da venda).
+ * - Cancelar saldo a receber reduz o recebível sem gerar lançamento de caixa (`cashImpactCents = 0`).
+ * - Na devolução física, reintegra o custo total original da linha (`null` permanece `null`,
+ *   tornando `profitImpactCents` indisponível quando parcial ou desconhecido).
+ * - Encargos efetivos (taxa/frete) NÃO são revertidos automaticamente: a contra-receita incide
+ *   sobre `chargedAmountCents`, preservando o encargo como custo até recuperação documentada.
+ */
+export function computeSaleAdjustmentPreview(input: {
+  readonly adjustmentKind: SaleAdjustmentKind
+  readonly effectiveDate: string
+  readonly saleChargedAmountCents: MoneyCents
+  readonly totalReceivableSettledCents: MoneyCents
+  readonly priorCancelledReceivableCents: MoneyCents
+  readonly priorAdjustedRevenueTotalCents: MoneyCents
+  readonly cancelReceivableCents?: MoneyCents | null
+  readonly lines: readonly SaleAdjustmentPreviewLineInput[]
+}): SaleAdjustmentPreviewBreakdown {
+  if (input.lines.length < 1) {
+    throw new RangeError('Informe ao menos uma linha original da venda para o ajuste.')
+  }
+
+  const { competenceYear, competenceMonth } = extractSaleCompetence(input.effectiveDate)
+  const saleCharged = parseMoneyCents(input.saleChargedAmountCents)
+  const totalSettled = parseMoneyCents(input.totalReceivableSettledCents)
+  const priorCancelled = parseMoneyCents(input.priorCancelledReceivableCents)
+  const priorAdjusted = parseMoneyCents(input.priorAdjustedRevenueTotalCents)
+
+  const receivableBeforeBig = BigInt(saleCharged) - BigInt(totalSettled) - BigInt(priorCancelled)
+  if (receivableBeforeBig < 0n) {
+    throw new RangeError('Estado inválido do recebível antes do ajuste.')
+  }
+  const receivableRemainingBeforeCents = parseMoneyCents(Number(receivableBeforeBig))
+
+  const seenLineIds = new Set<string>()
+  let returnedItemCount = 0
+  let knownReturnCostCount = 0
+  let unknownReturnCostCount = 0
+  let revenueAdjustmentSumBig = 0n
+  let knownReintegratedCostSumBig = 0n
+
+  const breakdownLines: SaleAdjustmentPreviewLineBreakdown[] = input.lines.map((line, index) => {
+    if (seenLineIds.has(line.saleLineId)) {
+      throw new RangeError(`Linha original duplicada no ajuste (índice ${index + 1}).`)
+    }
+    seenLineIds.add(line.saleLineId)
+
+    const origCharged = parseMoneyCents(line.originalChargedAmountCents)
+    const alreadyAdj = parseMoneyCents(line.alreadyAdjustedRevenueCents)
+    if (alreadyAdj > origCharged) {
+      throw new RangeError(`Ajuste acumulado inválido na linha ${index + 1}.`)
+    }
+    const remainingAdjustable = parseMoneyCents(origCharged - alreadyAdj)
+    const revAdj = parseMoneyCents(line.revenueAdjustmentCents)
+    if (revAdj > remainingAdjustable) {
+      throw new RangeError(
+        `O ajuste de receita na linha ${index + 1} supera o valor cobrado ainda ajustável.`,
+      )
+    }
+
+    if (line.physicalReturn) {
+      if (input.adjustmentKind !== 'physical_return') {
+        throw new RangeError(
+          'Retorno físico de unidade só é permitido em ajustes do tipo devolução física.',
+        )
+      }
+      if (line.alreadyPhysicallyReturned) {
+        throw new RangeError(`A unidade da linha ${index + 1} já foi devolvida anteriormente.`)
+      }
+      returnedItemCount += 1
+      revenueAdjustmentSumBig += BigInt(revAdj)
+
+      if (line.originalTotalCostCents === null) {
+        unknownReturnCostCount += 1
+        return {
+          saleLineId: line.saleLineId,
+          itemId: line.itemId,
+          physicalReturn: true,
+          revenueAdjustmentCents: revAdj,
+          costState: 'unknown',
+          reintegratedCostCents: null,
+          profitImpactCents: null,
+          remainingAdjustableRevenueAfterCents: parseMoneyCents(remainingAdjustable - revAdj),
+        }
+      }
+
+      const reintegratedCost = parseMoneyCents(line.originalTotalCostCents)
+      knownReturnCostCount += 1
+      knownReintegratedCostSumBig += BigInt(reintegratedCost)
+      const profitImpact = toSignedMoneyCents(
+        BigInt(reintegratedCost) - BigInt(revAdj),
+        'Impacto gerencial da linha devolvida',
+      )
+
+      return {
+        saleLineId: line.saleLineId,
+        itemId: line.itemId,
+        physicalReturn: true,
+        revenueAdjustmentCents: revAdj,
+        costState: 'known',
+        reintegratedCostCents: reintegratedCost,
+        profitImpactCents: profitImpact,
+        remainingAdjustableRevenueAfterCents: parseMoneyCents(remainingAdjustable - revAdj),
+      }
+    }
+
+    if (revAdj <= 0) {
+      throw new RangeError(
+        `Linha ${index + 1} sem retorno físico exige ajuste de receita maior que zero.`,
+      )
+    }
+
+    revenueAdjustmentSumBig += BigInt(revAdj)
+    const profitImpact = toSignedMoneyCents(
+      -BigInt(revAdj),
+      'Impacto gerencial do abatimento na linha',
+    )
+
+    return {
+      saleLineId: line.saleLineId,
+      itemId: line.itemId,
+      physicalReturn: false,
+      revenueAdjustmentCents: revAdj,
+      costState: 'not_applicable',
+      reintegratedCostCents: parseMoneyCents(0),
+      profitImpactCents: profitImpact,
+      remainingAdjustableRevenueAfterCents: parseMoneyCents(remainingAdjustable - revAdj),
+    }
+  })
+
+  if (input.adjustmentKind === 'physical_return' && returnedItemCount < 1) {
+    throw new RangeError('Devolução física exige ao menos uma unidade marcada para retorno.')
+  }
+  if (input.adjustmentKind !== 'physical_return' && returnedItemCount > 0) {
+    throw new RangeError('Ajuste sem devolução física não pode retornar unidades ao estoque.')
+  }
+
+  if (revenueAdjustmentSumBig > BigInt(MAX_SAFE_CENTS)) {
+    throw new RangeError('O valor total de ajuste excede a faixa inteira segura.')
+  }
+  const revenueAdjustmentCents = parseMoneyCents(Number(revenueAdjustmentSumBig))
+  if (input.adjustmentKind !== 'physical_return' && revenueAdjustmentCents <= 0) {
+    throw new RangeError('Informe valor de ajuste maior que zero.')
+  }
+
+  const effectiveChargedAfterBig =
+    BigInt(saleCharged) - (BigInt(priorAdjusted) + revenueAdjustmentSumBig)
+  if (effectiveChargedAfterBig < 0n) {
+    throw new RangeError('O ajuste acumulado de receita supera o valor cobrado da venda.')
+  }
+
+  const maxLegitimateReceivableAfterBig =
+    effectiveChargedAfterBig > BigInt(totalSettled)
+      ? effectiveChargedAfterBig - BigInt(totalSettled)
+      : 0n
+  const minRequiredCancelBig =
+    receivableBeforeBig > maxLegitimateReceivableAfterBig
+      ? receivableBeforeBig - maxLegitimateReceivableAfterBig
+      : 0n
+  const maxAllowedCancelBig =
+    revenueAdjustmentSumBig < receivableBeforeBig ? revenueAdjustmentSumBig : receivableBeforeBig
+
+  let cancelledReceivableBig: bigint
+  if (input.adjustmentKind === 'receivable_cancellation') {
+    if (revenueAdjustmentSumBig > receivableBeforeBig) {
+      throw new RangeError(
+        'O cancelamento de saldo supera o saldo ainda a receber desta venda.',
+      )
+    }
+    if (
+      input.cancelReceivableCents !== undefined &&
+      input.cancelReceivableCents !== null &&
+      BigInt(parseMoneyCents(input.cancelReceivableCents)) !== revenueAdjustmentSumBig
+    ) {
+      throw new RangeError(
+        'No cancelamento de saldo, o valor cancelado deve coincidir com o ajuste das linhas.',
+      )
+    }
+    cancelledReceivableBig = revenueAdjustmentSumBig
+  } else if (input.cancelReceivableCents !== undefined && input.cancelReceivableCents !== null) {
+    cancelledReceivableBig = BigInt(parseMoneyCents(input.cancelReceivableCents))
+    if (cancelledReceivableBig > maxAllowedCancelBig) {
+      throw new RangeError(
+        'O cancelamento de saldo não pode superar nem o saldo em aberto nem o valor ajustado.',
+      )
+    }
+    if (cancelledReceivableBig < minRequiredCancelBig) {
+      throw new RangeError(
+        'O cancelamento de saldo precisa cobrir a redução que deixaria o saldo acima do novo valor líquido da venda.',
+      )
+    }
+  } else {
+    cancelledReceivableBig = maxAllowedCancelBig
+  }
+
+  const cancelledReceivableCents = parseMoneyCents(Number(cancelledReceivableBig))
+  const newCancelledTotalCents = parseMoneyCents(Number(BigInt(priorCancelled) + cancelledReceivableBig))
+  const receivableRemainingAfterCents = parseMoneyCents(
+    Number(receivableBeforeBig - cancelledReceivableBig),
+  )
+  const receivableStatusAfter = deriveSaleReceivableStatus(
+    saleCharged,
+    totalSettled,
+    newCancelledTotalCents,
+  )
+
+  let costCompleteness: SaleAdjustmentCostCompleteness
+  let reintegratedCostCents: MoneyCents | null
+  let profitImpactCents: SignedMoneyCents | null
+
+  if (returnedItemCount === 0) {
+    costCompleteness = 'not_applicable'
+    reintegratedCostCents = parseMoneyCents(0)
+    profitImpactCents = toSignedMoneyCents(
+      -revenueAdjustmentSumBig,
+      'Impacto gerencial do ajuste sem devolução',
+    )
+  } else if (unknownReturnCostCount === 0) {
+    costCompleteness = 'complete'
+    if (knownReintegratedCostSumBig > BigInt(MAX_SAFE_CENTS)) {
+      throw new RangeError('O custo reintegrado excede a faixa inteira segura.')
+    }
+    reintegratedCostCents = parseMoneyCents(Number(knownReintegratedCostSumBig))
+    profitImpactCents = toSignedMoneyCents(
+      knownReintegratedCostSumBig - revenueAdjustmentSumBig,
+      'Impacto gerencial da devolução',
+    )
+  } else if (knownReturnCostCount === 0) {
+    costCompleteness = 'unknown'
+    reintegratedCostCents = null
+    profitImpactCents = null
+  } else {
+    costCompleteness = 'partial'
+    reintegratedCostCents = null
+    profitImpactCents = null
+  }
+
+  const refundableExcessDeltaCents = parseMoneyCents(
+    Number(revenueAdjustmentSumBig - cancelledReceivableBig),
+  )
+
+  return {
+    adjustmentKind: input.adjustmentKind,
+    effectiveDate: input.effectiveDate,
+    competenceYear,
+    competenceMonth,
+    affectedLineCount: breakdownLines.length,
+    returnedItemCount,
+    revenueAdjustmentCents,
+    cancelledReceivableCents,
+    costCompleteness,
+    reintegratedCostCents,
+    profitImpactCents,
+    receivableRemainingBeforeCents,
+    receivableRemainingAfterCents,
+    receivableStatusAfter,
+    refundableExcessDeltaCents,
+    cashImpactCents: parseMoneyCents(0),
+    lines: breakdownLines,
+  }
+}
+
+export interface SaleRefundPreviewBreakdown {
+  readonly sourceKind: SaleRefundSourceKind
+  readonly amountCents: MoneyCents
+  readonly sourceCapCents: MoneyCents
+  readonly sourceRefundedBeforeCents: MoneyCents
+  readonly sourceRefundedAfterCents: MoneyCents
+  readonly sourceRefundableRemainingAfterCents: MoneyCents
+  readonly saleCustomerPaidGrossCents: MoneyCents
+  readonly saleRefundedBeforeCents: MoneyCents
+  readonly saleRefundedAfterCents: MoneyCents
+  readonly saleRefundableRemainingAfterCents: MoneyCents
+  readonly cashOutflowCents: MoneyCents
+}
+
+/**
+ * Valida o teto cumulativo por origem e por venda para um reembolso efetivo (D-14 / CA-36).
+ * A base do teto é sempre o valor bruto efetivamente pago pelo cliente naquela origem
+ * (incluindo sinal líquido reaproveitado de reserva convertida), nunca o líquido pós-taxa.
+ */
+export function computeSaleRefundPreview(input: {
+  readonly sourceKind: SaleRefundSourceKind
+  readonly amountCents: MoneyCents
+  readonly sourceCapCents: MoneyCents
+  readonly sourceAlreadyRefundedCents: MoneyCents
+  readonly saleCustomerPaidGrossCents: MoneyCents
+  readonly saleAlreadyRefundedCents: MoneyCents
+}): SaleRefundPreviewBreakdown {
+  const amount = parseMoneyCents(input.amountCents)
+  const sourceCap = parseMoneyCents(input.sourceCapCents)
+  const sourcePrior = parseMoneyCents(input.sourceAlreadyRefundedCents)
+  const salePaid = parseMoneyCents(input.saleCustomerPaidGrossCents)
+  const salePrior = parseMoneyCents(input.saleAlreadyRefundedCents)
+
+  if (amount <= 0) {
+    throw new RangeError('O valor do reembolso deve ser maior que zero.')
+  }
+  if (sourcePrior > sourceCap) {
+    throw new RangeError('O histórico de reembolsos da origem supera seu teto bruto.')
+  }
+  const sourceRemainingBefore = sourceCap - sourcePrior
+  if (amount > sourceRemainingBefore) {
+    throw new RangeError(
+      'O reembolso supera o saldo ainda reembolsável desta origem de pagamento.',
+    )
+  }
+  if (salePrior > salePaid) {
+    throw new RangeError('O histórico de reembolsos da venda supera o total pago pelo cliente.')
+  }
+  const saleRemainingBefore = salePaid - salePrior
+  if (amount > saleRemainingBefore) {
+    throw new RangeError(
+      'O reembolso supera o total efetivamente pago pelo cliente nesta venda.',
+    )
+  }
+
+  return {
+    sourceKind: input.sourceKind,
+    amountCents: amount,
+    sourceCapCents: sourceCap,
+    sourceRefundedBeforeCents: sourcePrior,
+    sourceRefundedAfterCents: parseMoneyCents(sourcePrior + amount),
+    sourceRefundableRemainingAfterCents: parseMoneyCents(sourceRemainingBefore - amount),
+    saleCustomerPaidGrossCents: salePaid,
+    saleRefundedBeforeCents: salePrior,
+    saleRefundedAfterCents: parseMoneyCents(salePrior + amount),
+    saleRefundableRemainingAfterCents: parseMoneyCents(saleRemainingBefore - amount),
+    cashOutflowCents: amount,
+  }
+}
+
+export interface SaleChargeRecoveryPreviewBreakdown {
+  readonly chargeKind: SaleChargeKind
+  readonly amountCents: MoneyCents
+  readonly effectiveSettledCents: MoneyCents
+  readonly alreadyRecoveredCents: MoneyCents
+  readonly recoveredAfterCents: MoneyCents
+  readonly recoverableRemainingAfterCents: MoneyCents
+  readonly cashInflowCents: MoneyCents
+}
+
+/**
+ * Valida a recuperação explícita e documentada de uma taxa ou frete efetivamente suportado
+ * (retido na fonte ou pago em separado), sem presumir devolução automática.
+ */
+export function computeSaleChargeRecoveryPreview(input: {
+  readonly chargeKind: SaleChargeKind
+  readonly amountCents: MoneyCents
+  readonly withheldAmountCents: MoneyCents
+  readonly paidSeparatelyCents: MoneyCents
+  readonly alreadyRecoveredCents: MoneyCents
+}): SaleChargeRecoveryPreviewBreakdown {
+  const amount = parseMoneyCents(input.amountCents)
+  const withheld = parseMoneyCents(input.withheldAmountCents)
+  const paidSep = parseMoneyCents(input.paidSeparatelyCents)
+  const priorRecovered = parseMoneyCents(input.alreadyRecoveredCents)
+
+  if (amount <= 0) {
+    throw new RangeError('O valor da recuperação de encargo deve ser maior que zero.')
+  }
+
+  const effectiveSettledBig = BigInt(withheld) + BigInt(paidSep)
+  if (effectiveSettledBig > BigInt(MAX_SAFE_CENTS)) {
+    throw new RangeError('Total liquidado do encargo excede a faixa segura.')
+  }
+  const effectiveSettledCents = parseMoneyCents(Number(effectiveSettledBig))
+  if (priorRecovered > effectiveSettledCents) {
+    throw new RangeError('Recuperação acumulada excede o encargo efetivamente liquidado.')
+  }
+  const remainingBefore = effectiveSettledCents - priorRecovered
+  if (amount > remainingBefore) {
+    throw new RangeError(
+      'A recuperação informada supera o valor efetivamente pago ou retido ainda recuperável deste encargo.',
+    )
+  }
+
+  return {
+    chargeKind: input.chargeKind,
+    amountCents: amount,
+    effectiveSettledCents,
+    alreadyRecoveredCents: priorRecovered,
+    recoveredAfterCents: parseMoneyCents(priorRecovered + amount),
+    recoverableRemainingAfterCents: parseMoneyCents(remainingBefore - amount),
+    cashInflowCents: amount,
+  }
 }
 
 export function deriveSaleChargeStatus(

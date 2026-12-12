@@ -6,9 +6,16 @@ import type {
   FinancialObligationOrigin,
   FinancialObligationStatus,
   FreightMode,
+  ManagerialLossCoverage,
   PaymentMethod,
   ReconciliationStatus,
 } from '../domain/finance'
+import type {
+  SaleAdjustmentCostCompleteness,
+  SaleAdjustmentKind,
+  SaleChargeKind,
+  SignedMoneyCents,
+} from '../domain/sales'
 import type { PreSaleCostOrigin } from '../domain/technicalEvents'
 
 export type FinanceCommandType = 'create_financial_obligation' | 'record_financial_settlement'
@@ -104,6 +111,8 @@ export interface CashEntrySummary {
   readonly originSaleId?: string | null
   readonly saleReceiptId?: string | null
   readonly saleChargeSettlementId?: string | null
+  readonly saleRefundId?: string | null
+  readonly saleChargeRecoveryId?: string | null
   readonly originExchangeId?: string | null
   readonly exchangeBootSettlementId?: string | null
   readonly effectiveDate: string
@@ -168,6 +177,8 @@ export interface CashFilteredTotals extends CashSummaryTotals {
     readonly sale_receipt?: AggregateMoneyCents
     readonly sale_fee_settlement?: AggregateMoneyCents
     readonly sale_freight_settlement?: AggregateMoneyCents
+    readonly sale_refund?: AggregateMoneyCents
+    readonly sale_charge_recovery?: AggregateMoneyCents
     readonly exchange_boot_receipt?: AggregateMoneyCents
   }
 }
@@ -314,6 +325,121 @@ export type AbandonedFinanceCommand =
       readonly result: RecordSettlementResult
     }
 
+export interface ManagerialResultQuery {
+  readonly dateFrom?: string
+  readonly dateTo?: string
+}
+
+/**
+ * Perda gerencial de descarte (D-14), estritamente separada do caixa (`cashImpactCents = 0`).
+ * Quando o custo remanescente é desconhecido (`null`), `managerialLossCents` permanece `null`.
+ */
+export interface ManagerialDisposalLossItem {
+  readonly eventId: string
+  readonly itemId: string
+  readonly sku: string
+  readonly title: string
+  readonly cycleNumber: number
+  readonly disposalDate: string
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly reason: string
+  readonly costState: 'known' | 'unknown'
+  readonly remainingCostCents: MoneyCents | null
+  readonly managerialLossCents: MoneyCents | null
+  readonly cashImpactCents: MoneyCents
+  readonly recordedAt: string
+}
+
+export interface ManagerialSaleAdjustmentEntry {
+  readonly adjustmentId: string
+  readonly saleId: string
+  readonly adjustmentKind: SaleAdjustmentKind
+  readonly effectiveDate: string
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly revenueAdjustmentCents: MoneyCents
+  readonly cancelledReceivableCents: MoneyCents
+  readonly costCompleteness: SaleAdjustmentCostCompleteness
+  readonly reintegratedCostCents: MoneyCents | null
+  readonly profitImpactCents: SignedMoneyCents | null
+  readonly reason: string
+  readonly recordedAt: string
+}
+
+export interface ManagerialChargeRecoveryEntry {
+  readonly recoveryId: string
+  readonly saleId: string
+  readonly chargeId: string
+  readonly chargeKind: SaleChargeKind
+  readonly effectiveDate: string
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly amountCents: MoneyCents
+  readonly reason: string
+  readonly creditReference: string | null
+  readonly recordedAt: string
+}
+
+export interface ManagerialMonthlyResultSlice {
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly salesNetRevenueCents: AggregateMoneyCents
+  readonly salesKnownProfitCents: AggregateMoneyCents
+  readonly salesIncompleteCostCount: number
+  readonly adjustmentsRevenueImpactCents: AggregateMoneyCents
+  readonly adjustmentsReintegratedCostCents: AggregateMoneyCents
+  readonly adjustmentsKnownProfitImpactCents: AggregateMoneyCents
+  readonly adjustmentsIncompleteCostCount: number
+  readonly chargeRecoveriesTotalCents: AggregateMoneyCents
+  readonly disposalCount: number
+  readonly disposalKnownCostCount: number
+  readonly disposalUnknownCostCount: number
+  readonly disposalKnownLossCents: AggregateMoneyCents
+  readonly netKnownManagerialResultCents: AggregateMoneyCents
+  readonly hasIncompleteCostCoverage: boolean
+}
+
+export interface ManagerialResultSummary {
+  readonly salesNetRevenueCents: AggregateMoneyCents
+  readonly salesKnownCostCents: AggregateMoneyCents
+  readonly salesKnownProfitCents: AggregateMoneyCents
+  readonly salesCompleteCostCount: number
+  readonly salesIncompleteCostCount: number
+  readonly adjustmentsRevenueImpactCents: AggregateMoneyCents
+  readonly adjustmentsReintegratedCostCents: AggregateMoneyCents
+  readonly adjustmentsKnownProfitImpactCents: AggregateMoneyCents
+  readonly adjustmentsCompleteCount: number
+  readonly adjustmentsIncompleteCostCount: number
+  readonly chargeRecoveriesTotalCents: AggregateMoneyCents
+  readonly disposalCount: number
+  readonly disposalKnownCostCount: number
+  readonly disposalUnknownCostCount: number
+  readonly disposalKnownLossCents: AggregateMoneyCents
+  readonly disposalProfitImpactCents: AggregateMoneyCents
+  readonly disposalLossCoverage: ManagerialLossCoverage
+  readonly netKnownManagerialResultCents: AggregateMoneyCents
+  readonly hasIncompleteCostCoverage: boolean
+}
+
+/**
+ * Relatório gerencial por competência (NEG-04 / D-14), separando explicitamente
+ * vendas originais, ajustes compensatórios, recuperações documentadas de encargo
+ * e perdas gerenciais de descarte (zero efeito de caixa).
+ */
+export interface CompanyManagerialResultReport {
+  readonly companyId: string
+  readonly businessDate: string
+  readonly timezone: string
+  readonly dateFrom: string | null
+  readonly dateTo: string | null
+  readonly summary: ManagerialResultSummary
+  readonly byMonth: readonly ManagerialMonthlyResultSlice[]
+  readonly disposals: readonly ManagerialDisposalLossItem[]
+  readonly adjustments: readonly ManagerialSaleAdjustmentEntry[]
+  readonly chargeRecoveries: readonly ManagerialChargeRecoveryEntry[]
+}
+
 export interface FinanceService {
   queryOverview(
     companyId: string,
@@ -323,6 +449,10 @@ export interface FinanceService {
     companyId: string,
     query?: UnlinkedDirectCostsQuery,
   ): Promise<FinanceResult<UnlinkedDirectCostsPage>>
+  queryManagerialResult?(
+    companyId: string,
+    query?: ManagerialResultQuery,
+  ): Promise<FinanceResult<CompanyManagerialResultReport>>
   getObligationDetail(
     companyId: string,
     obligationId: string,

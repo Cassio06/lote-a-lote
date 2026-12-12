@@ -58,6 +58,8 @@ import type {
   ExchangeLineageChainSummary,
   ExchangeLineageEdge,
   ExchangeLineageNode,
+  ExchangeLineagePostSaleCashEvent,
+  ExchangeLineagePostSaleCashEventKind,
   ExchangeListPage,
   ExchangeMonthlyProfitSlice,
   ExchangeOriginAllocationSnapshot,
@@ -684,6 +686,7 @@ function parseReceivedLineItem(raw: Record<string, unknown>): ExchangeReceivedLi
     initialOperationalStatus: raw.initial_operational_status as ExchangeReceivedInitialStatus,
     currentOperationalStatus: raw.current_operational_status as ItemOperationalStatus,
     currentItemVersion: Number(raw.current_item_version ?? 1),
+    currentCycleNumber: Number(raw.current_cycle_number ?? 1),
     tradedInEventId: String(raw.traded_in_event_id),
     originAcquisitionId: (raw.origin_acquisition_id as string | null) ?? null,
     originAcquisitionTitle: (raw.origin_acquisition_title as string | null) ?? null,
@@ -758,6 +761,14 @@ function parseDownstreamResale(raw: Record<string, unknown>): ExchangeDownstream
     saleLineId: String(raw.sale_line_id),
     receivedItemId: String(raw.received_item_id),
     receivedItemSku: String(raw.received_item_sku),
+    itemCycleNumber: Number(raw.item_cycle_number ?? 1),
+    returnedInAdjustmentId: (raw.returned_in_adjustment_id as string | null) ?? null,
+    adjustedRevenueCents: parseMoneyCents(
+      (raw.adjusted_revenue_cents as number | string | undefined) ?? 0,
+    ),
+    adjustmentProfitImpactCents: parseOptionalSignedMoneyCents(
+      raw.adjustment_profit_impact_cents as number | string | null | undefined,
+    ),
     deliveryDate: String(raw.delivery_date),
     competenceYear: Number(raw.competence_year),
     competenceMonth: Number(raw.competence_month),
@@ -789,6 +800,7 @@ function parseLineageNode(raw: Record<string, unknown>): ExchangeLineageNode {
     category: String(raw.category),
     condition: raw.condition as ItemCondition,
     operationalStatus: raw.operational_status as ItemOperationalStatus,
+    currentCycleNumber: Number(raw.current_cycle_number ?? 1),
     chainDepth: Number(raw.chain_depth ?? 0),
     entryDate: (raw.entry_date as string | null) ?? null,
     originAcquisitionId: (raw.origin_acquisition_id as string | null) ?? null,
@@ -835,6 +847,26 @@ function parseLineageCashEvent(raw: Record<string, unknown>): ExchangeLineageCas
   return {
     cashEntryId: String(raw.cash_entry_id),
     kind: raw.kind as ExchangeLineageCashEventKind,
+    entryDirection: raw.entry_direction === 'outflow' ? 'outflow' : 'inflow',
+    sourceId: String(raw.source_id),
+    relatedItemIds: relatedIds.map((id) => String(id)),
+    attributionScope: raw.attribution_scope as ExchangeLineageCashEventScope,
+    effectiveDate: String(raw.effective_date),
+    amountCents: parseMoneyCents(raw.amount_cents as number | string),
+    paymentMethod: (raw.payment_method as PaymentMethod | null) ?? null,
+    reconciliationStatus: (raw.reconciliation_status as ReconciliationStatus) ?? 'unreconciled',
+  }
+}
+
+function parseLineagePostSaleCashEvent(
+  raw: Record<string, unknown>,
+): ExchangeLineagePostSaleCashEvent {
+  const relatedIds = Array.isArray(raw.related_item_ids) ? raw.related_item_ids : []
+  const kind = raw.kind as ExchangeLineagePostSaleCashEventKind
+  return {
+    cashEntryId: String(raw.cash_entry_id),
+    kind,
+    entryDirection: kind === 'sale_refund' ? 'outflow' : 'inflow',
     sourceId: String(raw.source_id),
     relatedItemIds: relatedIds.map((id) => String(id)),
     attributionScope: raw.attribution_scope as ExchangeLineageCashEventScope,
@@ -878,13 +910,22 @@ function parseLineageSummary(raw: Record<string, unknown>): ExchangeLineageChain
     ),
     totalSaleCashCollectedCents: parseAggregateMoneyCents(
       (raw.total_sale_cash_collected_cents as string | number | bigint | undefined) ?? 0,
+      { allowNegative: true },
     ),
     sharedKitSaleCashCollectedCents: parseAggregateMoneyCents(
       (raw.shared_kit_sale_cash_collected_cents as string | number | bigint | undefined) ?? 0,
+      { allowNegative: true },
     ),
     hasSharedKitSaleCashEvents: Boolean(raw.has_shared_kit_sale_cash_events),
     totalCashCollectedCents: parseAggregateMoneyCents(
       (raw.total_cash_collected_cents as string | number | bigint | undefined) ?? 0,
+      { allowNegative: true },
+    ),
+    totalSaleCashRefundedCents: parseAggregateMoneyCents(
+      (raw.total_sale_cash_refunded_cents as string | number | bigint | undefined) ?? 0,
+    ),
+    totalSaleChargeRecoveredCents: parseAggregateMoneyCents(
+      (raw.total_sale_charge_recovered_cents as string | number | bigint | undefined) ?? 0,
     ),
     currentInStockCarriedCostTotalCents: parseAggregateMoneyCents(
       (raw.current_in_stock_carried_cost_total_cents as string | number | bigint | undefined) ?? 0,
@@ -905,6 +946,9 @@ function parseLineageChain(raw: Record<string, unknown>): ExchangeLineageChain {
   const rawNodes = Array.isArray(raw.nodes) ? raw.nodes : []
   const rawEdges = Array.isArray(raw.edges) ? raw.edges : []
   const rawCashEvents = Array.isArray(raw.cash_events) ? raw.cash_events : []
+  const rawPostSaleCashEvents = Array.isArray(raw.post_sale_cash_events)
+    ? raw.post_sale_cash_events
+    : []
   return {
     companyId: String(raw.company_id),
     businessDate: String(raw.business_date),
@@ -916,6 +960,9 @@ function parseLineageChain(raw: Record<string, unknown>): ExchangeLineageChain {
     edges: rawEdges.map((edge) => parseLineageEdge(edge as Record<string, unknown>)),
     cashEvents: rawCashEvents.map((event) =>
       parseLineageCashEvent(event as Record<string, unknown>),
+    ),
+    postSaleCashEvents: rawPostSaleCashEvents.map((event) =>
+      parseLineagePostSaleCashEvent(event as Record<string, unknown>),
     ),
     summary: parseLineageSummary((raw.summary ?? {}) as Record<string, unknown>),
   }

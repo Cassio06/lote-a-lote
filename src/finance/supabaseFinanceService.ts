@@ -13,14 +13,21 @@ import type {
   FinancialObligationOrigin,
   FinancialObligationStatus,
   FreightMode,
+  ManagerialLossCoverage,
   PaymentMethod,
   ReconciliationStatus,
 } from '../domain/finance'
+import type {
+  SaleAdjustmentCostCompleteness,
+  SaleAdjustmentKind,
+  SaleChargeKind,
+} from '../domain/sales'
 import type { PreSaleCostOrigin } from '../domain/technicalEvents'
 import type {
   AbandonedFinanceCommand,
   AcquisitionCoverageSummary,
   CashEntrySummary,
+  CompanyManagerialResultReport,
   CreateObligationInput,
   CreateObligationResult,
   FinanceCommandType,
@@ -31,6 +38,11 @@ import type {
   FinancialObligationSummary,
   FinancialOverview,
   FinancialSettlementItem,
+  ManagerialChargeRecoveryEntry,
+  ManagerialDisposalLossItem,
+  ManagerialMonthlyResultSlice,
+  ManagerialResultQuery,
+  ManagerialSaleAdjustmentEntry,
   ReconciledFinanceCommand,
   RecordSettlementInput,
   RecordSettlementResult,
@@ -104,6 +116,8 @@ interface RawCashEntryRow {
   readonly origin_sale_id?: string | null
   readonly sale_receipt_id?: string | null
   readonly sale_charge_settlement_id?: string | null
+  readonly sale_refund_id?: string | null
+  readonly sale_charge_recovery_id?: string | null
   readonly origin_exchange_id?: string | null
   readonly exchange_boot_settlement_id?: string | null
   readonly effective_date: string
@@ -175,6 +189,8 @@ interface RawOverviewPayload {
       readonly sale_receipt?: number | string
       readonly sale_fee_settlement?: number | string
       readonly sale_freight_settlement?: number | string
+      readonly sale_refund?: number | string
+      readonly sale_charge_recovery?: number | string
       readonly exchange_boot_receipt?: number | string
     }
   }
@@ -295,6 +311,8 @@ function normalizeCashEntryRow(row: RawCashEntryRow): CashEntrySummary {
     originSaleId: row.origin_sale_id ?? null,
     saleReceiptId: row.sale_receipt_id ?? null,
     saleChargeSettlementId: row.sale_charge_settlement_id ?? null,
+    saleRefundId: row.sale_refund_id ?? null,
+    saleChargeRecoveryId: row.sale_charge_recovery_id ?? null,
     originExchangeId: row.origin_exchange_id ?? null,
     exchangeBootSettlementId: row.exchange_boot_settlement_id ?? null,
     effectiveDate: row.effective_date,
@@ -685,6 +703,12 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
                 sale_freight_settlement: parseAggregateMoneyCents(
                   payload.cash_filtered.by_origin.sale_freight_settlement ?? 0,
                 ),
+                sale_refund: parseAggregateMoneyCents(
+                  payload.cash_filtered.by_origin.sale_refund ?? 0,
+                ),
+                sale_charge_recovery: parseAggregateMoneyCents(
+                  payload.cash_filtered.by_origin.sale_charge_recovery ?? 0,
+                ),
                 exchange_boot_receipt: parseAggregateMoneyCents(
                   payload.cash_filtered.by_origin.exchange_boot_receipt ?? 0,
                 ),
@@ -767,6 +791,219 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         return mapSupabaseFinanceError(
           { message: err instanceof Error ? err.message : String(err) },
           'Não foi possível consultar os custos diretos elegíveis desta empresa.',
+        )
+      }
+    },
+
+    async queryManagerialResult(
+      companyId: string,
+      query?: ManagerialResultQuery,
+    ): Promise<FinanceResult<CompanyManagerialResultReport>> {
+      try {
+        const { data, error } = await client.rpc('query_company_managerial_result', {
+          p_company_id: companyId,
+          p_date_from: query?.dateFrom?.trim() ? query.dateFrom.trim() : null,
+          p_date_to: query?.dateTo?.trim() ? query.dateTo.trim() : null,
+        })
+
+        if (error) {
+          return mapSupabaseFinanceError(
+            error,
+            'Não foi possível carregar o relatório gerencial desta empresa.',
+          )
+        }
+
+        const raw = data as Record<string, unknown> | null
+        if (!raw || !raw.summary) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message: 'Resposta incompleta ao consultar o relatório gerencial.',
+          }
+        }
+
+        const s = raw.summary as Record<string, unknown>
+        const rawMonths = Array.isArray(raw.by_month) ? raw.by_month : []
+        const rawDisposals = Array.isArray(raw.disposals) ? raw.disposals : []
+        const rawAdjustments = Array.isArray(raw.adjustments) ? raw.adjustments : []
+        const rawRecoveries = Array.isArray(raw.charge_recoveries) ? raw.charge_recoveries : []
+
+        const byMonth: ManagerialMonthlyResultSlice[] = rawMonths.map((entry) => {
+          const m = entry as Record<string, unknown>
+          return {
+            competenceYear: Number(m.competence_year),
+            competenceMonth: Number(m.competence_month),
+            salesNetRevenueCents: parseAggregateMoneyCents(
+              (m.sales_net_revenue_cents as string | number | bigint) ?? 0,
+              { allowNegative: true },
+            ),
+            salesKnownProfitCents: parseAggregateMoneyCents(
+              (m.sales_known_profit_cents as string | number | bigint) ?? 0,
+              { allowNegative: true },
+            ),
+            salesIncompleteCostCount: Number(m.sales_incomplete_cost_count ?? 0),
+            adjustmentsRevenueImpactCents: parseAggregateMoneyCents(
+              (m.adjustments_revenue_impact_cents as string | number | bigint) ?? 0,
+              { allowNegative: true },
+            ),
+            adjustmentsReintegratedCostCents: parseAggregateMoneyCents(
+              (m.adjustments_reintegrated_cost_cents as string | number | bigint) ?? 0,
+            ),
+            adjustmentsKnownProfitImpactCents: parseAggregateMoneyCents(
+              (m.adjustments_known_profit_impact_cents as string | number | bigint) ?? 0,
+              { allowNegative: true },
+            ),
+            adjustmentsIncompleteCostCount: Number(m.adjustments_incomplete_cost_count ?? 0),
+            chargeRecoveriesTotalCents: parseAggregateMoneyCents(
+              (m.charge_recoveries_total_cents as string | number | bigint) ?? 0,
+            ),
+            disposalCount: Number(m.disposal_count ?? 0),
+            disposalKnownCostCount: Number(m.disposal_known_cost_count ?? 0),
+            disposalUnknownCostCount: Number(m.disposal_unknown_cost_count ?? 0),
+            disposalKnownLossCents: parseAggregateMoneyCents(
+              (m.disposal_known_loss_cents as string | number | bigint) ?? 0,
+            ),
+            netKnownManagerialResultCents: parseAggregateMoneyCents(
+              (m.net_known_managerial_result_cents as string | number | bigint) ?? 0,
+              { allowNegative: true },
+            ),
+            hasIncompleteCostCoverage: Boolean(m.has_incomplete_cost_coverage),
+          }
+        })
+
+        const disposals: ManagerialDisposalLossItem[] = rawDisposals.map((entry) => {
+          const d = entry as Record<string, unknown>
+          return {
+            eventId: String(d.event_id),
+            itemId: String(d.item_id),
+            sku: String(d.sku),
+            title: String(d.title),
+            cycleNumber: Number(d.cycle_number ?? 1),
+            disposalDate: String(d.disposal_date),
+            competenceYear: Number(d.competence_year),
+            competenceMonth: Number(d.competence_month),
+            reason: String(d.reason ?? ''),
+            costState: d.cost_state === 'known' ? 'known' : 'unknown',
+            remainingCostCents: parseOptionalMoneyCents(
+              d.remaining_cost_cents as number | string | null | undefined,
+            ),
+            managerialLossCents: parseOptionalMoneyCents(
+              d.managerial_loss_cents as number | string | null | undefined,
+            ),
+            cashImpactCents: parseMoneyCents(0),
+            recordedAt: String(d.recorded_at),
+          }
+        })
+
+        const adjustments: ManagerialSaleAdjustmentEntry[] = rawAdjustments.map((entry) => {
+          const a = entry as Record<string, unknown>
+          return {
+            adjustmentId: String(a.adjustment_id),
+            saleId: String(a.sale_id),
+            adjustmentKind: a.adjustment_kind as SaleAdjustmentKind,
+            effectiveDate: String(a.effective_date),
+            competenceYear: Number(a.competence_year),
+            competenceMonth: Number(a.competence_month),
+            revenueAdjustmentCents: parseMoneyCents(a.revenue_adjustment_cents as number | string),
+            cancelledReceivableCents: parseMoneyCents(
+              a.cancelled_receivable_cents as number | string,
+            ),
+            costCompleteness: a.cost_completeness as SaleAdjustmentCostCompleteness,
+            reintegratedCostCents: parseOptionalMoneyCents(
+              a.reintegrated_cost_cents as number | string | null | undefined,
+            ),
+            profitImpactCents: parseOptionalMoneyCents(
+              a.profit_impact_cents as number | string | null | undefined,
+              { allowNegative: true },
+            ),
+            reason: String(a.reason),
+            recordedAt: String(a.recorded_at),
+          }
+        })
+
+        const chargeRecoveries: ManagerialChargeRecoveryEntry[] = rawRecoveries.map((entry) => {
+          const r = entry as Record<string, unknown>
+          return {
+            recoveryId: String(r.recovery_id),
+            saleId: String(r.sale_id),
+            chargeId: String(r.charge_id),
+            chargeKind: r.charge_kind as SaleChargeKind,
+            effectiveDate: String(r.effective_date),
+            competenceYear: Number(r.competence_year),
+            competenceMonth: Number(r.competence_month),
+            amountCents: parseMoneyCents(r.amount_cents as number | string),
+            reason: String(r.reason),
+            creditReference: (r.credit_reference as string | null) ?? null,
+            recordedAt: String(r.recorded_at),
+          }
+        })
+
+        return {
+          ok: true,
+          data: {
+            companyId: String(raw.company_id),
+            businessDate: String(raw.business_date),
+            timezone: String(raw.timezone),
+            dateFrom: (raw.date_from as string | null) ?? null,
+            dateTo: (raw.date_to as string | null) ?? null,
+            summary: {
+              salesNetRevenueCents: parseAggregateMoneyCents(
+                (s.sales_net_revenue_cents as string | number | bigint) ?? 0,
+                { allowNegative: true },
+              ),
+              salesKnownCostCents: parseAggregateMoneyCents(
+                (s.sales_known_cost_cents as string | number | bigint) ?? 0,
+              ),
+              salesKnownProfitCents: parseAggregateMoneyCents(
+                (s.sales_known_profit_cents as string | number | bigint) ?? 0,
+                { allowNegative: true },
+              ),
+              salesCompleteCostCount: Number(s.sales_complete_cost_count ?? 0),
+              salesIncompleteCostCount: Number(s.sales_incomplete_cost_count ?? 0),
+              adjustmentsRevenueImpactCents: parseAggregateMoneyCents(
+                (s.adjustments_revenue_impact_cents as string | number | bigint) ?? 0,
+                { allowNegative: true },
+              ),
+              adjustmentsReintegratedCostCents: parseAggregateMoneyCents(
+                (s.adjustments_reintegrated_cost_cents as string | number | bigint) ?? 0,
+              ),
+              adjustmentsKnownProfitImpactCents: parseAggregateMoneyCents(
+                (s.adjustments_known_profit_impact_cents as string | number | bigint) ?? 0,
+                { allowNegative: true },
+              ),
+              adjustmentsCompleteCount: Number(s.adjustments_complete_count ?? 0),
+              adjustmentsIncompleteCostCount: Number(s.adjustments_incomplete_cost_count ?? 0),
+              chargeRecoveriesTotalCents: parseAggregateMoneyCents(
+                (s.charge_recoveries_total_cents as string | number | bigint) ?? 0,
+              ),
+              disposalCount: Number(s.disposal_count ?? 0),
+              disposalKnownCostCount: Number(s.disposal_known_cost_count ?? 0),
+              disposalUnknownCostCount: Number(s.disposal_unknown_cost_count ?? 0),
+              disposalKnownLossCents: parseAggregateMoneyCents(
+                (s.disposal_known_loss_cents as string | number | bigint) ?? 0,
+              ),
+              disposalProfitImpactCents: parseAggregateMoneyCents(
+                (s.disposal_profit_impact_cents as string | number | bigint) ?? 0,
+                { allowNegative: true },
+              ),
+              disposalLossCoverage:
+                (s.disposal_loss_coverage as ManagerialLossCoverage | undefined) ?? 'none',
+              netKnownManagerialResultCents: parseAggregateMoneyCents(
+                (s.net_known_managerial_result_cents as string | number | bigint) ?? 0,
+                { allowNegative: true },
+              ),
+              hasIncompleteCostCoverage: Boolean(s.has_incomplete_cost_coverage),
+            },
+            byMonth,
+            disposals,
+            adjustments,
+            chargeRecoveries,
+          },
+        }
+      } catch (err) {
+        return mapSupabaseFinanceError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível carregar o relatório gerencial desta empresa.',
         )
       }
     },

@@ -2,10 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { parseMoneyCents } from './contracts'
 import {
   allocateSaleAmountDeterministically,
+  computeSaleAdjustmentPreview,
+  computeSaleChargeRecoveryPreview,
   computeSaleFinancialBreakdown,
   computeSaleMarginPercent,
   computeSaleReceiptBreakdown,
+  computeSaleReceivableState,
+  computeSaleRefundPreview,
   computeSaleRoiPercent,
+  deriveSaleAdjustmentSummaryStatus,
   deriveSaleChargeStatus,
   deriveSaleReceivableStatus,
   evaluateReservationConversionDeposit,
@@ -347,5 +352,239 @@ describe('NEG-02 · Domínio de vendas, conversão, rateio, retenção e recebí
     }
     expect(directInput.originKind).toBe('direct')
     expect(conversionInput.reservationId).toBe('res-1')
+  })
+})
+
+describe('NEG-04 · Domínio de estornos, devoluções, cancelamento de saldo, reembolsos e recuperação de encargos (D-14 / CA-16 / CA-36)', () => {
+  it('reproduz D-14 exemplo 1: venda em março (R$ 1.200 / custo R$ 800) e estorno com devolução em abril -> ajuste de -R$ 400 na competência de abril', () => {
+    const marchSale = computeSaleFinancialBreakdown({
+      items: [
+        {
+          itemId: 'gpu-d14',
+          grossAmountCents: cents(120000),
+          allocatedCostCents: cents(80000),
+          directCostCents: cents(0),
+        },
+      ],
+    })
+    expect(marchSale.profitCents).toBe(signedCents(40000))
+
+    const aprilAdjustment = computeSaleAdjustmentPreview({
+      adjustmentKind: 'physical_return',
+      effectiveDate: '2026-04-12',
+      saleChargedAmountCents: cents(120000),
+      totalReceivableSettledCents: cents(120000),
+      priorCancelledReceivableCents: cents(0),
+      priorAdjustedRevenueTotalCents: cents(0),
+      lines: [
+        {
+          saleLineId: 'line-1',
+          itemId: 'gpu-d14',
+          originalChargedAmountCents: cents(120000),
+          alreadyAdjustedRevenueCents: cents(0),
+          alreadyPhysicallyReturned: false,
+          originalTotalCostCents: cents(80000),
+          physicalReturn: true,
+          revenueAdjustmentCents: cents(120000),
+        },
+      ],
+    })
+
+    expect(aprilAdjustment.competenceYear).toBe(2026)
+    expect(aprilAdjustment.competenceMonth).toBe(4)
+    expect(aprilAdjustment.revenueAdjustmentCents).toBe(cents(120000))
+    expect(aprilAdjustment.reintegratedCostCents).toBe(cents(80000))
+    expect(aprilAdjustment.profitImpactCents).toBe(signedCents(-40000))
+    expect(aprilAdjustment.costCompleteness).toBe('complete')
+    expect(aprilAdjustment.cancelledReceivableCents).toBe(cents(0))
+    expect(aprilAdjustment.cashImpactCents).toBe(cents(0))
+    expect(aprilAdjustment.refundableExcessDeltaCents).toBe(cents(120000))
+  })
+
+  it('reproduz CA-36 / D-14 exemplo 2: venda R$ 1.000, sinal R$ 200, recebimento bruto R$ 300 com taxa R$ 50, cancelamento R$ 500 sem caixa e reembolsos por origem preservando taxa efetiva', () => {
+    const adjustment = computeSaleAdjustmentPreview({
+      adjustmentKind: 'physical_return',
+      effectiveDate: '2026-04-05',
+      saleChargedAmountCents: cents(100000),
+      totalReceivableSettledCents: cents(50000),
+      priorCancelledReceivableCents: cents(0),
+      priorAdjustedRevenueTotalCents: cents(0),
+      lines: [
+        {
+          saleLineId: 'line-ca36',
+          itemId: 'item-ca36',
+          originalChargedAmountCents: cents(100000),
+          alreadyAdjustedRevenueCents: cents(0),
+          alreadyPhysicallyReturned: false,
+          originalTotalCostCents: cents(70000),
+          physicalReturn: true,
+          revenueAdjustmentCents: cents(100000),
+        },
+      ],
+    })
+
+    // Venda original teve charged 1000, fee 50 (netRevenue 950), cost 700 -> lucro março +250.
+    // Estorno reverte charged (-1000) e reintegra custo (+700) -> abril -300. Acumulado = -50 (taxa efetiva!).
+    expect(adjustment.cancelledReceivableCents).toBe(cents(50000))
+    expect(adjustment.receivableRemainingAfterCents).toBe(cents(0))
+    expect(adjustment.receivableStatusAfter).toBe('received')
+    expect(adjustment.profitImpactCents).toBe(signedCents(-30000))
+    expect(adjustment.cashImpactCents).toBe(cents(0))
+
+    // Reembolso 1: R$ 200 no sinal reaproveitado da reserva
+    const refundDeposit = computeSaleRefundPreview({
+      sourceKind: 'carried_reservation_payment',
+      amountCents: cents(20000),
+      sourceCapCents: cents(20000),
+      sourceAlreadyRefundedCents: cents(0),
+      saleCustomerPaidGrossCents: cents(50000),
+      saleAlreadyRefundedCents: cents(0),
+    })
+    expect(refundDeposit.sourceRefundableRemainingAfterCents).toBe(cents(0))
+    expect(refundDeposit.saleRefundableRemainingAfterCents).toBe(cents(30000))
+
+    // Reembolso 2: R$ 300 no recebimento bruto da venda (base bruta 300, não líquida 250!)
+    const refundReceipt = computeSaleRefundPreview({
+      sourceKind: 'sale_receipt',
+      amountCents: cents(30000),
+      sourceCapCents: cents(30000),
+      sourceAlreadyRefundedCents: cents(0),
+      saleCustomerPaidGrossCents: cents(50000),
+      saleAlreadyRefundedCents: cents(20000),
+    })
+    expect(refundReceipt.sourceRefundableRemainingAfterCents).toBe(cents(0))
+    expect(refundReceipt.saleRefundableRemainingAfterCents).toBe(cents(0))
+
+    // Bloqueia 1 centavo acima do teto da origem
+    expect(() =>
+      computeSaleRefundPreview({
+        sourceKind: 'sale_receipt',
+        amountCents: cents(1),
+        sourceCapCents: cents(30000),
+        sourceAlreadyRefundedCents: cents(30000),
+        saleCustomerPaidGrossCents: cents(50000),
+        saleAlreadyRefundedCents: cents(50000),
+      }),
+    ).toThrow(RangeError)
+
+    // Recuperação explícita e documentada da taxa de R$ 50
+    const recovery = computeSaleChargeRecoveryPreview({
+      chargeKind: 'sale_fee',
+      amountCents: cents(5000),
+      withheldAmountCents: cents(5000),
+      paidSeparatelyCents: cents(0),
+      alreadyRecoveredCents: cents(0),
+    })
+    expect(recovery.recoverableRemainingAfterCents).toBe(cents(0))
+    expect(recovery.cashInflowCents).toBe(cents(5000))
+
+    expect(() =>
+      computeSaleChargeRecoveryPreview({
+        chargeKind: 'sale_fee',
+        amountCents: cents(5001),
+        withheldAmountCents: cents(5000),
+        paidSeparatelyCents: cents(0),
+        alreadyRecoveredCents: cents(0),
+      }),
+    ).toThrow(RangeError)
+  })
+
+  it('trata kit parcial CA-16, custo nulo/zero, desconto posterior e cancelamento integral de saldo', () => {
+    // Kit: item A (custo conhecido 0) + item B (custo desconhecido null) devolvidos juntos -> parcial
+    const partialCostKit = computeSaleAdjustmentPreview({
+      adjustmentKind: 'physical_return',
+      effectiveDate: '2026-04-20',
+      saleChargedAmountCents: cents(160000),
+      totalReceivableSettledCents: cents(30000),
+      priorCancelledReceivableCents: cents(0),
+      priorAdjustedRevenueTotalCents: cents(0),
+      lines: [
+        {
+          saleLineId: 'line-a',
+          itemId: 'item-a',
+          originalChargedAmountCents: cents(120000),
+          alreadyAdjustedRevenueCents: cents(0),
+          alreadyPhysicallyReturned: false,
+          originalTotalCostCents: cents(0),
+          physicalReturn: true,
+          revenueAdjustmentCents: cents(120000),
+        },
+        {
+          saleLineId: 'line-b',
+          itemId: 'item-b',
+          originalChargedAmountCents: cents(40000),
+          alreadyAdjustedRevenueCents: cents(0),
+          alreadyPhysicallyReturned: false,
+          originalTotalCostCents: null,
+          physicalReturn: true,
+          revenueAdjustmentCents: cents(40000),
+        },
+      ],
+    })
+    expect(partialCostKit.costCompleteness).toBe('partial')
+    expect(partialCostKit.reintegratedCostCents).toBeNull()
+    expect(partialCostKit.profitImpactCents).toBeNull()
+    expect(partialCostKit.lines[0]?.reintegratedCostCents).toBe(cents(0))
+    expect(partialCostKit.lines[0]?.profitImpactCents).toBe(signedCents(-120000))
+    expect(partialCostKit.lines[1]?.reintegratedCostCents).toBeNull()
+    expect(partialCostKit.lines[1]?.profitImpactCents).toBeNull()
+
+    // Desconto posterior sem retorno físico
+    const discount = computeSaleAdjustmentPreview({
+      adjustmentKind: 'post_sale_discount',
+      effectiveDate: '2026-04-21',
+      saleChargedAmountCents: cents(100000),
+      totalReceivableSettledCents: cents(100000),
+      priorCancelledReceivableCents: cents(0),
+      priorAdjustedRevenueTotalCents: cents(0),
+      lines: [
+        {
+          saleLineId: 'line-1',
+          itemId: 'item-1',
+          originalChargedAmountCents: cents(100000),
+          alreadyAdjustedRevenueCents: cents(0),
+          alreadyPhysicallyReturned: false,
+          originalTotalCostCents: null,
+          physicalReturn: false,
+          revenueAdjustmentCents: cents(15000),
+        },
+      ],
+    })
+    expect(discount.costCompleteness).toBe('not_applicable')
+    expect(discount.reintegratedCostCents).toBe(cents(0))
+    expect(discount.profitImpactCents).toBe(signedCents(-15000))
+    expect(discount.refundableExcessDeltaCents).toBe(cents(15000))
+
+    // Cancelamento integral de saldo sem pagamento prévio -> receivableStatus = 'cancelled'
+    const cancelled = computeSaleReceivableState({
+      chargedAmountCents: cents(100000),
+      carriedReservationDepositCents: cents(0),
+      directReceiptsGrossCents: cents(0),
+      cancelledReceivableCents: cents(100000),
+    })
+    expect(cancelled.receivableRemainingCents).toBe(cents(0))
+    expect(cancelled.receivableStatus).toBe('cancelled')
+
+    expect(
+      deriveSaleAdjustmentSummaryStatus({
+        itemCount: 2,
+        returnedItemCount: 1,
+        adjustedRevenueTotalCents: cents(120000),
+      }),
+    ).toBe('partial_return')
+    expect(
+      deriveSaleAdjustmentSummaryStatus({
+        itemCount: 2,
+        returnedItemCount: 2,
+        adjustedRevenueTotalCents: cents(160000),
+      }),
+    ).toBe('full_return')
+    expect(
+      deriveSaleAdjustmentSummaryStatus({
+        itemCount: 2,
+        returnedItemCount: 0,
+        adjustedRevenueTotalCents: cents(15000),
+      }),
+    ).toBe('adjusted_no_return')
   })
 })

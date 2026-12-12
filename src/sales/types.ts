@@ -17,6 +17,10 @@ import type {
 import type { ReservationPaymentKind } from '../domain/reservations'
 import type {
   ReservationSaleIneligibilityReason,
+  SaleAdjustmentCostCompleteness,
+  SaleAdjustmentKind,
+  SaleAdjustmentLineCostState,
+  SaleAdjustmentSummaryStatus,
   SaleChannel,
   SaleChargeKind,
   SaleChargeSettlementSummaryStatus,
@@ -28,6 +32,7 @@ import type {
   SaleListQuery,
   SaleOriginKind,
   SaleReceivableStatus,
+  SaleRefundSourceKind,
   SaleStatus,
   SignedMoneyCents,
 } from '../domain/sales'
@@ -47,6 +52,13 @@ export type SaleCommandType =
   | 'record_sale_receipt'
   | 'record_sale_charge_settlement'
 
+export type SaleAdjustmentCommandType =
+  | 'record_sale_adjustment'
+  | 'record_sale_refund'
+  | 'record_sale_charge_recovery'
+
+export type AnySaleCommandType = SaleCommandType | SaleAdjustmentCommandType
+
 export type SaleErrorCode =
   | 'session_expired'
   | 'forbidden'
@@ -58,6 +70,9 @@ export type SaleErrorCode =
   | 'deposit_exceeds_sale_charged'
   | 'overpayment'
   | 'charge_overpayment'
+  | 'line_already_returned'
+  | 'refund_exceeds_source_cap'
+  | 'charge_recovery_exceeds_settled'
   | 'version_conflict'
   | 'idempotency_conflict'
   | 'command_abandoned'
@@ -130,6 +145,18 @@ export interface SaleLineItem {
   readonly deliveryDate: string
   readonly competenceYear: number
   readonly competenceMonth: number
+  /** Ciclo da unidade física vendido nesta linha (padrão `1` para vendas anteriores à NEG-04). */
+  readonly itemCycleNumber?: number
+  /** ID do ajuste que reintegrou fisicamente esta linha, quando devolvida. */
+  readonly returnedInAdjustmentId?: string | null
+  /** Data efetiva confirmada da devolução física desta linha, quando devolvida. */
+  readonly returnedEffectiveDate?: string | null
+  /** Novo ciclo aberto no estoque ao devolver esta linha (`itemCycleNumber + 1`). */
+  readonly openedCycleNumber?: number | null
+  /** Soma acumulada de contra-receita (estornos/descontos) já vinculada a esta linha original. */
+  readonly adjustedRevenueTotalCents?: MoneyCents
+  /** Valor cobrado ainda disponível para ajuste/estorno nesta linha (`charged - adjusted`). */
+  readonly remainingAdjustableRevenueCents?: MoneyCents
 }
 
 /**
@@ -153,6 +180,8 @@ export interface SaleConversionSourceSummary {
  * conservando `cashEntryId` e `effectiveDate` originais sem duplicar caixa.
  */
 export interface SaleCarriedReservationPayment {
+  /** ID do vínculo em `public.sale_carried_reservation_payments` (referência de reembolso). */
+  readonly id?: string
   readonly reservationPaymentId: string
   readonly reservationId: string
   readonly cashEntryId: string
@@ -161,6 +190,10 @@ export interface SaleCarriedReservationPayment {
   readonly originalAmountCents: MoneyCents
   readonly refundedAmountCents: MoneyCents
   readonly netAppliedCents: MoneyCents
+  /** Total já reembolsado na fase de venda (NEG-04) contra este sinal reaproveitado. */
+  readonly saleRefundedAmountCents?: MoneyCents
+  /** Saldo ainda reembolsável na venda (`netAppliedCents - saleRefundedAmountCents`). */
+  readonly saleRefundableRemainingCents?: MoneyCents
   readonly paymentMethod: PaymentMethod | null
   readonly reconciliationStatus: ReconciliationStatus
   readonly notes: string | null
@@ -203,6 +236,10 @@ export interface SaleReceiptItem {
   readonly withheldFreightCents: MoneyCents
   readonly withheldFreightChargeId: string | null
   readonly netCashInflowCents: MoneyCents
+  /** Total já reembolsado ao cliente contra este recebimento (teto = `grossAmountCents`). */
+  readonly refundedAmountCents?: MoneyCents
+  /** Saldo bruto ainda reembolsável neste recebimento (`grossAmountCents - refundedAmountCents`). */
+  readonly refundableRemainingCents?: MoneyCents
   readonly effectiveDate: string
   readonly paymentMethod: PaymentMethod | null
   readonly reconciliationStatus: ReconciliationStatus
@@ -231,6 +268,10 @@ export interface SaleChargeSummary {
   readonly status: SaleChargeStatus
   readonly isOverdue: boolean
   readonly settlementCount: number
+  /** Valor efetivamente recuperado mediante crédito documentado (NEG-04 / D-14). */
+  readonly recoveredAmountCents?: MoneyCents
+  /** Saldo ainda elegível para recuperação documentada (`settledAmountCents - recoveredAmountCents`). */
+  readonly recoverableRemainingCents?: MoneyCents
 }
 
 /**
@@ -247,6 +288,109 @@ export interface SaleChargeSettlementItem {
   readonly effectiveDate: string
   readonly paymentMethod: PaymentMethod | null
   readonly reconciliationStatus: ReconciliationStatus
+  readonly notes: string | null
+  readonly actorUserId: string | null
+  readonly actorSource: ActorSource
+  readonly recordedAt: string
+}
+
+/**
+ * Linha compensatória de um ajuste pós-venda, preservando referência exata à linha
+ * original da venda (`saleLineId`), ciclo vendido, eventual ciclo aberto na devolução
+ * física e impacto gerencial na competência da data efetiva (D-14 / CA-16 / CA-36).
+ */
+export interface SaleAdjustmentLineItem {
+  readonly id: string
+  readonly adjustmentId: string
+  readonly saleId: string
+  readonly saleLineId: string
+  readonly itemId: string
+  readonly sku: string
+  readonly title: string
+  readonly originalItemCycleNumber: number
+  readonly physicalReturn: boolean
+  readonly openedCycleNumber: number | null
+  readonly itemVersionBeforeReturn: number | null
+  readonly itemVersionAfterReturn: number | null
+  readonly revenueAdjustmentCents: MoneyCents
+  readonly costState: SaleAdjustmentLineCostState
+  readonly reintegratedCostCents: MoneyCents | null
+  readonly profitImpactCents: SignedMoneyCents | null
+  readonly effectiveDate: string
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly recordedAt: string
+}
+
+/**
+ * Evento compensatório append-only de ajuste pós-venda (devolução física, desconto
+ * posterior ou cancelamento de saldo a receber), sem reescrever a venda original.
+ */
+export interface SaleAdjustmentItem {
+  readonly id: string
+  readonly saleId: string
+  readonly adjustmentKind: SaleAdjustmentKind
+  readonly effectiveDate: string
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly reason: string
+  readonly notes: string | null
+  readonly affectedLineCount: number
+  readonly returnedItemCount: number
+  readonly revenueAdjustmentCents: MoneyCents
+  readonly cancelledReceivableCents: MoneyCents
+  readonly costCompleteness: SaleAdjustmentCostCompleteness
+  readonly reintegratedCostCents: MoneyCents | null
+  readonly profitImpactCents: SignedMoneyCents | null
+  readonly actorUserId: string | null
+  readonly actorSource: ActorSource
+  readonly recordedAt: string
+  readonly lines: readonly SaleAdjustmentLineItem[]
+}
+
+/**
+ * Reembolso efetivo ao cliente em data real de caixa (`cash_entries.entry_origin = 'sale_refund'`),
+ * referenciado explicitamente ao recebimento direto da venda ou ao sinal reaproveitado da reserva.
+ */
+export interface SaleRefundItem {
+  readonly id: string
+  readonly saleId: string
+  readonly saleAdjustmentId: string | null
+  readonly sourceKind: SaleRefundSourceKind
+  readonly saleReceiptId: string | null
+  readonly carriedReservationPaymentId: string | null
+  readonly originReservationPaymentId: string | null
+  readonly cashEntryId: string
+  readonly amountCents: MoneyCents
+  readonly effectiveDate: string
+  readonly paymentMethod: PaymentMethod | null
+  readonly reconciliationStatus: ReconciliationStatus
+  readonly reason: string
+  readonly notes: string | null
+  readonly actorUserId: string | null
+  readonly actorSource: ActorSource
+  readonly recordedAt: string
+}
+
+/**
+ * Recuperação explícita e documentada de taxa ou frete efetivamente suportado na venda
+ * (`cash_entries.entry_origin = 'sale_charge_recovery'`), nunca presumida automaticamente.
+ */
+export interface SaleChargeRecoveryItem {
+  readonly id: string
+  readonly saleId: string
+  readonly saleAdjustmentId: string | null
+  readonly chargeId: string
+  readonly chargeKind: SaleChargeKind
+  readonly cashEntryId: string
+  readonly amountCents: MoneyCents
+  readonly effectiveDate: string
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly paymentMethod: PaymentMethod | null
+  readonly reconciliationStatus: ReconciliationStatus
+  readonly reason: string
+  readonly creditReference: string | null
   readonly notes: string | null
   readonly actorUserId: string | null
   readonly actorSource: ActorSource
@@ -290,15 +434,31 @@ export interface SaleSummary {
   readonly directReceiptsNetCashCents: MoneyCents
   /** `carriedReservationDepositCents + directReceiptsGrossCents`. */
   readonly totalReceivableSettledCents: MoneyCents
+  /** Saldo a receber cancelado sem movimento de caixa por eventos compensatórios (NEG-04). */
+  readonly cancelledReceivableCents?: MoneyCents
   readonly receivableRemainingCents: MoneyCents
   readonly receivableStatus: SaleReceivableStatus
+  /** Contra-receita acumulada em eventos de ajuste pós-venda (sem reescrever `chargedAmountCents`). */
+  readonly adjustedRevenueTotalCents?: MoneyCents
+  /** Valor cobrado efetivo após ajustes (`chargedAmountCents - adjustedRevenueTotalCents`). */
+  readonly effectiveChargedAmountCents?: MoneyCents
+  /** Total efetivamente reembolsado ao cliente em caixa (`sale_refund`). */
+  readonly refundedAmountTotalCents?: MoneyCents
+  /** Teto bruto ainda reembolsável ao cliente (`totalReceivableSettledCents - refundedAmountTotalCents`). */
+  readonly refundableRemainingTotalCents?: MoneyCents
+  /** Total de encargos recuperados mediante crédito explícito documentado. */
+  readonly chargeRecoveredTotalCents?: MoneyCents
+  readonly returnedItemCount?: number
+  readonly adjustmentCount?: number
+  readonly refundCount?: number
+  readonly adjustmentStatus?: SaleAdjustmentSummaryStatus
   readonly chargesWithheldTotalCents: MoneyCents
   readonly chargesPaidSeparatelyTotalCents: MoneyCents
   readonly chargesRemainingTotalCents: MoneyCents
   readonly chargeSettlementStatus: SaleChargeSettlementSummaryStatus
   /** Entradas líquidas acumuladas (`carriedReservationDepositCents + directReceiptsNetCashCents`). */
   readonly totalCashCollectedCents: MoneyCents
-  /** Efeito líquido real no caixa (`totalCashCollectedCents - chargesPaidSeparatelyTotalCents`). */
+  /** Efeito líquido real no caixa (`totalCashCollected - chargesPaidSep - refunded + chargeRecovered`). */
   readonly netCashEffectCents: SignedMoneyCents
   readonly itemCount: number
   readonly itemSkus: readonly string[]
@@ -336,6 +496,10 @@ export interface SaleTotalsSummary {
   readonly knownProfitTotalCents: AggregateMoneyCents
   readonly receivableRemainingTotalCents: AggregateMoneyCents
   readonly chargeRemainingTotalCents: AggregateMoneyCents
+  readonly cancelledReceivableTotalCents?: AggregateMoneyCents
+  readonly adjustedRevenueTotalCents?: AggregateMoneyCents
+  readonly refundedTotalCents?: AggregateMoneyCents
+  readonly chargeRecoveredTotalCents?: AggregateMoneyCents
 }
 
 export interface SaleListPage {
@@ -361,6 +525,9 @@ export interface SaleDetail {
   readonly receipts: readonly SaleReceiptItem[]
   readonly charges: readonly SaleChargeSummary[]
   readonly chargeSettlements: readonly SaleChargeSettlementItem[]
+  readonly adjustments?: readonly SaleAdjustmentItem[]
+  readonly refunds?: readonly SaleRefundItem[]
+  readonly chargeRecoveries?: readonly SaleChargeRecoveryItem[]
 }
 
 /**
@@ -596,6 +763,10 @@ export interface RecordSaleReceiptResult {
   readonly withheldFeeCents: MoneyCents
   readonly withheldFreightCents: MoneyCents
   readonly netCashInflowCents: MoneyCents
+  /** Total já reembolsado ao cliente contra este recebimento (teto = `grossAmountCents`). */
+  readonly refundedAmountCents?: MoneyCents
+  /** Saldo bruto ainda reembolsável neste recebimento (`grossAmountCents - refundedAmountCents`). */
+  readonly refundableRemainingCents?: MoneyCents
   readonly effectiveDate: string
   readonly paymentMethod: PaymentMethod | null
   readonly totalReceivableSettledCents: MoneyCents
@@ -642,6 +813,156 @@ export interface RecordSaleChargeSettlementResult {
   readonly recordedAt: string
 }
 
+export interface RecordSaleAdjustmentLineInput {
+  readonly saleLineId: string
+  readonly physicalReturn: boolean
+  /** Obrigatório quando `physicalReturn === true` (trava otimista na unidade devolvida). */
+  readonly expectedItemVersion?: number | null
+  /** Contra-receita atribuída a esta linha original (em centavos >= 0). */
+  readonly revenueAdjustmentCents: MoneyCents
+}
+
+export interface RecordSaleAdjustmentInput {
+  readonly companyId: string
+  readonly idempotencyKey: string
+  readonly saleId: string
+  /** Trava otimista na versão atual da venda. */
+  readonly expectedVersion: number
+  readonly adjustmentKind: SaleAdjustmentKind
+  /** Data efetiva confirmada do estorno/devolução/cancelamento (define a competência do ajuste). */
+  readonly effectiveDate: string
+  readonly reason: string
+  readonly notes?: string | null
+  /**
+   * Parcela do saldo a receber a cancelar sem movimento de caixa.
+   * Quando omitida em `physical_return` ou `post_sale_discount`, o servidor aplica
+   * `min(revenueAdjustmentTotal, receivableRemainingBefore)`.
+   */
+  readonly cancelReceivableCents?: MoneyCents | null
+  readonly lines: readonly RecordSaleAdjustmentLineInput[]
+}
+
+export interface ReturnedSaleItemCycleReceipt {
+  readonly saleLineId: string
+  readonly itemId: string
+  readonly previousCycleNumber: number
+  readonly openedCycleNumber: number
+  readonly itemVersionAfterReturn: number
+}
+
+export interface RecordSaleAdjustmentResult {
+  readonly replayed: boolean
+  readonly executionId: string
+  readonly adjustmentId: string
+  readonly saleId: string
+  readonly adjustmentKind: SaleAdjustmentKind
+  readonly effectiveDate: string
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly affectedLineCount: number
+  readonly returnedItemCount: number
+  readonly revenueAdjustmentCents: MoneyCents
+  readonly cancelledReceivableCents: MoneyCents
+  readonly costCompleteness: SaleAdjustmentCostCompleteness
+  readonly reintegratedCostCents: MoneyCents | null
+  readonly profitImpactCents: SignedMoneyCents | null
+  readonly returnedItems: readonly ReturnedSaleItemCycleReceipt[]
+  readonly receivableRemainingCents: MoneyCents
+  readonly receivableStatus: SaleReceivableStatus
+  readonly cancelledReceivableTotalCents: MoneyCents
+  readonly adjustedRevenueTotalCents: MoneyCents
+  readonly refundableRemainingTotalCents: MoneyCents
+  readonly adjustmentStatus: SaleAdjustmentSummaryStatus
+  readonly previousVersion: number
+  readonly version: number
+  readonly recordedAt: string
+}
+
+export interface RecordSaleRefundInput {
+  readonly companyId: string
+  readonly idempotencyKey: string
+  readonly saleId: string
+  readonly expectedVersion: number
+  readonly sourceKind: SaleRefundSourceKind
+  /** Obrigatório quando `sourceKind === 'sale_receipt'`. */
+  readonly saleReceiptId?: string | null
+  /** Obrigatório quando `sourceKind === 'carried_reservation_payment'`. */
+  readonly carriedReservationPaymentId?: string | null
+  /** Vínculo opcional ao ajuste pós-venda que motivou este reembolso. */
+  readonly saleAdjustmentId?: string | null
+  /** Saída real em dinheiro devolvida ao cliente (respeita teto bruto da origem). */
+  readonly amountCents: MoneyCents
+  /** Data efetiva da saída de caixa (ISO `YYYY-MM-DD`). */
+  readonly effectiveDate: string
+  readonly reason: string
+  readonly paymentMethod?: PaymentMethod | null
+  readonly notes?: string | null
+}
+
+export interface RecordSaleRefundResult {
+  readonly replayed: boolean
+  readonly executionId: string
+  readonly refundId: string
+  readonly cashEntryId: string
+  readonly saleId: string
+  readonly saleAdjustmentId: string | null
+  readonly sourceKind: SaleRefundSourceKind
+  readonly saleReceiptId: string | null
+  readonly carriedReservationPaymentId: string | null
+  readonly originReservationPaymentId: string | null
+  readonly amountCents: MoneyCents
+  readonly effectiveDate: string
+  readonly paymentMethod: PaymentMethod | null
+  readonly reason: string
+  readonly sourceRefundedTotalCents: MoneyCents
+  readonly sourceRefundableRemainingCents: MoneyCents
+  readonly saleRefundedTotalCents: MoneyCents
+  readonly saleRefundableRemainingCents: MoneyCents
+  readonly previousVersion: number
+  readonly version: number
+  readonly recordedAt: string
+}
+
+export interface RecordSaleChargeRecoveryInput {
+  readonly companyId: string
+  readonly idempotencyKey: string
+  readonly saleId: string
+  readonly expectedVersion: number
+  readonly chargeId: string
+  readonly saleAdjustmentId?: string | null
+  readonly amountCents: MoneyCents
+  /** Data efetiva do crédito recuperado no caixa (define também a competência da recuperação). */
+  readonly effectiveDate: string
+  readonly reason: string
+  readonly creditReference?: string | null
+  readonly paymentMethod?: PaymentMethod | null
+  readonly notes?: string | null
+}
+
+export interface RecordSaleChargeRecoveryResult {
+  readonly replayed: boolean
+  readonly executionId: string
+  readonly recoveryId: string
+  readonly cashEntryId: string
+  readonly saleId: string
+  readonly saleAdjustmentId: string | null
+  readonly chargeId: string
+  readonly chargeKind: SaleChargeKind
+  readonly amountCents: MoneyCents
+  readonly effectiveDate: string
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly paymentMethod: PaymentMethod | null
+  readonly reason: string
+  readonly creditReference: string | null
+  readonly chargeRecoveredTotalCents: MoneyCents
+  readonly chargeRecoverableRemainingCents: MoneyCents
+  readonly saleChargeRecoveredTotalCents: MoneyCents
+  readonly previousVersion: number
+  readonly version: number
+  readonly recordedAt: string
+}
+
 export type ReconciledSaleCommand =
   | { readonly status: 'in_progress' }
   | { readonly status: 'not_found' }
@@ -680,6 +1001,69 @@ export type AbandonedSaleCommand =
       readonly result: RecordSaleChargeSettlementResult
     }
 
+export type ReconciledSaleAdjustmentCommand =
+  | { readonly status: 'in_progress' }
+  | { readonly status: 'not_found' }
+  | { readonly status: 'abandoned' }
+  | {
+      readonly status: 'completed'
+      readonly commandType: 'record_sale_adjustment'
+      readonly result: RecordSaleAdjustmentResult
+    }
+  | {
+      readonly status: 'completed'
+      readonly commandType: 'record_sale_refund'
+      readonly result: RecordSaleRefundResult
+    }
+  | {
+      readonly status: 'completed'
+      readonly commandType: 'record_sale_charge_recovery'
+      readonly result: RecordSaleChargeRecoveryResult
+    }
+
+export type AbandonedSaleAdjustmentCommand =
+  | { readonly outcome: 'abandoned' }
+  | {
+      readonly outcome: 'completed'
+      readonly commandType: 'record_sale_adjustment'
+      readonly result: RecordSaleAdjustmentResult
+    }
+  | {
+      readonly outcome: 'completed'
+      readonly commandType: 'record_sale_refund'
+      readonly result: RecordSaleRefundResult
+    }
+  | {
+      readonly outcome: 'completed'
+      readonly commandType: 'record_sale_charge_recovery'
+      readonly result: RecordSaleChargeRecoveryResult
+    }
+
+/**
+ * Recorte explícito das operações pós-venda NEG-04 (ajustes, devolução física,
+ * cancelamento de saldo, reembolso efetivo e recuperação documentada de encargo),
+ * pronto para injeção direta em `src/components/adjustments/**`.
+ */
+export interface SalesAdjustmentOperations {
+  recordAdjustment(
+    input: RecordSaleAdjustmentInput,
+  ): Promise<SaleResult<RecordSaleAdjustmentResult>>
+  recordRefund(input: RecordSaleRefundInput): Promise<SaleResult<RecordSaleRefundResult>>
+  recordChargeRecovery(
+    input: RecordSaleChargeRecoveryInput,
+  ): Promise<SaleResult<RecordSaleChargeRecoveryResult>>
+  checkAdjustmentCommandResult(
+    companyId: string,
+    commandType: SaleAdjustmentCommandType,
+    idempotencyKey: string,
+  ): Promise<SaleResult<ReconciledSaleAdjustmentCommand>>
+  abandonAdjustmentCommand(
+    companyId: string,
+    commandType: SaleAdjustmentCommandType,
+    idempotencyKey: string,
+  ): Promise<SaleResult<AbandonedSaleAdjustmentCommand>>
+}
+
 export interface SalesService {
   listSales(
     companyId: string,
@@ -707,6 +1091,23 @@ export interface SalesService {
   recordChargeSettlement(
     input: RecordSaleChargeSettlementInput,
   ): Promise<SaleResult<RecordSaleChargeSettlementResult>>
+  recordAdjustment?(
+    input: RecordSaleAdjustmentInput,
+  ): Promise<SaleResult<RecordSaleAdjustmentResult>>
+  recordRefund?(input: RecordSaleRefundInput): Promise<SaleResult<RecordSaleRefundResult>>
+  recordChargeRecovery?(
+    input: RecordSaleChargeRecoveryInput,
+  ): Promise<SaleResult<RecordSaleChargeRecoveryResult>>
+  checkAdjustmentCommandResult?(
+    companyId: string,
+    commandType: SaleAdjustmentCommandType,
+    idempotencyKey: string,
+  ): Promise<SaleResult<ReconciledSaleAdjustmentCommand>>
+  abandonAdjustmentCommand?(
+    companyId: string,
+    commandType: SaleAdjustmentCommandType,
+    idempotencyKey: string,
+  ): Promise<SaleResult<AbandonedSaleAdjustmentCommand>>
   checkCommandResult(
     companyId: string,
     commandType: SaleCommandType,

@@ -33,6 +33,15 @@ export type PaymentMethod =
 
 export type ReconciliationStatus = 'unreconciled' | 'reconciled'
 
+export type ManagerialLossCoverage = 'none' | 'complete' | 'partial' | 'unknown'
+
+export const MANAGERIAL_LOSS_COVERAGE_LABELS: Record<ManagerialLossCoverage, string> = {
+  none: 'Sem descartes no período',
+  complete: 'Perda gerencial completa',
+  partial: 'Cobertura parcial (há descartes com custo desconhecido)',
+  unknown: 'Perda indisponível (custo desconhecido)',
+}
+
 export const FREIGHT_MODE_LABELS: Record<FreightMode, string> = {
   not_declared: 'Não informado',
   additional: 'Adicional ao valor contratado',

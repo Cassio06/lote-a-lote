@@ -24,6 +24,10 @@ import {
   MAX_SALE_PAGE_SIZE,
   SALE_PAGE_SIZE,
   type ReservationSaleIneligibilityReason,
+  type SaleAdjustmentCostCompleteness,
+  type SaleAdjustmentKind,
+  type SaleAdjustmentLineCostState,
+  type SaleAdjustmentSummaryStatus,
   type SaleChannel,
   type SaleChargeKind,
   type SaleChargeSettlementSummaryStatus,
@@ -35,6 +39,7 @@ import {
   type SaleListQuery,
   type SaleOriginKind,
   type SaleReceivableStatus,
+  type SaleRefundSourceKind,
   type SaleStatus,
   type SignedMoneyCents,
 } from '../domain/sales'
@@ -52,6 +57,7 @@ import type {
   ReservationSummary,
 } from '../reservations/types'
 import type {
+  AbandonedSaleAdjustmentCommand,
   AbandonedSaleCommand,
   ConfirmSaleInput,
   ConfirmSaleResult,
@@ -62,12 +68,24 @@ import type {
   EligibleSaleReservationSummary,
   EligibleSaleReservationsPage,
   EligibleSaleReservationsQuery,
+  ReconciledSaleAdjustmentCommand,
   ReconciledSaleCommand,
+  RecordSaleAdjustmentInput,
+  RecordSaleAdjustmentResult,
+  RecordSaleChargeRecoveryInput,
+  RecordSaleChargeRecoveryResult,
   RecordSaleChargeSettlementInput,
   RecordSaleChargeSettlementResult,
   RecordSaleReceiptInput,
   RecordSaleReceiptResult,
+  RecordSaleRefundInput,
+  RecordSaleRefundResult,
+  ReturnedSaleItemCycleReceipt,
+  SaleAdjustmentCommandType,
+  SaleAdjustmentItem,
+  SaleAdjustmentLineItem,
   SaleCarriedReservationPayment,
+  SaleChargeRecoveryItem,
   SaleChargeSettlementItem,
   SaleChargeSummary,
   SaleCommandType,
@@ -78,10 +96,12 @@ import type {
   SaleListPage,
   SaleReceiptItem,
   SaleReceivableInstallmentItem,
+  SaleRefundItem,
   SaleResult,
+  SalesAdjustmentOperations,
+  SalesService,
   SaleSummary,
   SaleTotalsSummary,
-  SalesService,
 } from './types'
 
 interface SupabaseErrorLike {
@@ -240,6 +260,34 @@ function mapSupabaseSaleError(
     }
   }
 
+  if (code === 'P0428' || lower.includes('line_already_returned')) {
+    return {
+      ok: false,
+      code: 'line_already_returned',
+      message:
+        'Uma ou mais unidades selecionadas já foram devolvidas fisicamente nesta venda ou não pertencem ao ciclo vendido vigente.',
+      conflictingItemIds: parseConflictingItemIds(error?.details, rawMessage),
+    }
+  }
+
+  if (code === 'P0429' || lower.includes('refund_exceeds_source_cap')) {
+    return {
+      ok: false,
+      code: 'refund_exceeds_source_cap',
+      message:
+        'O reembolso informado supera o teto cumulativo efetivamente pago pelo cliente nesta origem de recebimento ou nesta venda.',
+    }
+  }
+
+  if (code === 'P0430' || lower.includes('charge_recovery_exceeds_settled')) {
+    return {
+      ok: false,
+      code: 'charge_recovery_exceeds_settled',
+      message:
+        'A recuperação informada supera o valor efetivamente retido ou pago ainda recuperável deste encargo.',
+    }
+  }
+
   if (code === 'P0427' || lower.includes('charge_overpayment')) {
     return {
       ok: false,
@@ -301,6 +349,10 @@ function mapSupabaseSaleError(
         'O recebimento sem vínculo excede o saldo ainda não comprometido com previsões em aberto. Selecione uma previsão ou ajuste as previsões.'
     } else if (lower.includes('sum of planned installments exceeds remaining receivable')) {
       friendly = 'A soma das previsões excede o saldo ainda a receber desta venda.'
+    } else if (lower.includes('cannot precede sale delivery_date')) {
+      friendly = 'A data efetiva do ajuste, reembolso ou recuperação não pode ser anterior à data de entrega da venda.'
+    } else if (lower.includes('cannot precede payment source effective_date')) {
+      friendly = 'A data efetiva do reembolso não pode ser anterior à data efetiva do recebimento de origem.'
     }
     return {
       ok: false,
@@ -384,8 +436,32 @@ function parseSaleSummary(raw: Record<string, unknown>): SaleSummary {
     totalReceivableSettledCents: parseMoneyCents(
       raw.total_receivable_settled_cents as number | string,
     ),
+    cancelledReceivableCents: parseMoneyCents(
+      (raw.cancelled_receivable_cents as number | string | undefined) ?? 0,
+    ),
     receivableRemainingCents: parseMoneyCents(raw.receivable_remaining_cents as number | string),
     receivableStatus: raw.receivable_status as SaleReceivableStatus,
+    adjustedRevenueTotalCents: parseMoneyCents(
+      (raw.adjusted_revenue_total_cents as number | string | undefined) ?? 0,
+    ),
+    effectiveChargedAmountCents: parseMoneyCents(
+      (raw.effective_charged_amount_cents as number | string | undefined) ??
+        (raw.charged_amount_cents as number | string),
+    ),
+    refundedAmountTotalCents: parseMoneyCents(
+      (raw.refunded_amount_total_cents as number | string | undefined) ?? 0,
+    ),
+    refundableRemainingTotalCents: parseMoneyCents(
+      (raw.refundable_remaining_total_cents as number | string | undefined) ??
+        (raw.total_receivable_settled_cents as number | string),
+    ),
+    chargeRecoveredTotalCents: parseMoneyCents(
+      (raw.charge_recovered_total_cents as number | string | undefined) ?? 0,
+    ),
+    returnedItemCount: Number(raw.returned_item_count ?? 0),
+    adjustmentCount: Number(raw.adjustment_count ?? 0),
+    refundCount: Number(raw.refund_count ?? 0),
+    adjustmentStatus: (raw.adjustment_status as SaleAdjustmentSummaryStatus | undefined) ?? 'none',
     chargesWithheldTotalCents: parseMoneyCents(
       raw.charges_withheld_total_cents as number | string,
     ),
@@ -447,6 +523,18 @@ function parseSaleTotals(raw: Record<string, unknown>): SaleTotalsSummary {
     chargeRemainingTotalCents: parseAggregateMoneyCents(
       raw.charge_remaining_total_cents as string | number | bigint,
     ),
+    cancelledReceivableTotalCents: parseAggregateMoneyCents(
+      (raw.cancelled_receivable_total_cents as string | number | bigint | undefined) ?? 0,
+    ),
+    adjustedRevenueTotalCents: parseAggregateMoneyCents(
+      (raw.adjusted_revenue_total_cents as string | number | bigint | undefined) ?? 0,
+    ),
+    refundedTotalCents: parseAggregateMoneyCents(
+      (raw.refunded_total_cents as string | number | bigint | undefined) ?? 0,
+    ),
+    chargeRecoveredTotalCents: parseAggregateMoneyCents(
+      (raw.charge_recovered_total_cents as string | number | bigint | undefined) ?? 0,
+    ),
   }
 }
 
@@ -494,6 +582,20 @@ function parseSaleLineItem(raw: Record<string, unknown>): SaleLineItem {
     deliveryDate: String(raw.delivery_date),
     competenceYear: Number(raw.competence_year),
     competenceMonth: Number(raw.competence_month),
+    itemCycleNumber: Number(raw.item_cycle_number ?? 1),
+    returnedInAdjustmentId: (raw.returned_in_adjustment_id as string | null) ?? null,
+    returnedEffectiveDate: (raw.returned_effective_date as string | null) ?? null,
+    openedCycleNumber:
+      raw.opened_cycle_number !== null && raw.opened_cycle_number !== undefined
+        ? Number(raw.opened_cycle_number)
+        : null,
+    adjustedRevenueTotalCents: parseMoneyCents(
+      (raw.adjusted_revenue_total_cents as number | string | undefined) ?? 0,
+    ),
+    remainingAdjustableRevenueCents: parseMoneyCents(
+      (raw.remaining_adjustable_revenue_cents as number | string | undefined) ??
+        (raw.charged_amount_cents as number | string),
+    ),
   }
 }
 
@@ -523,7 +625,12 @@ function parseConversionSource(
 }
 
 function parseCarriedPayment(raw: Record<string, unknown>): SaleCarriedReservationPayment {
+  const netApplied = parseMoneyCents(raw.net_applied_cents as number | string)
+  const saleRefunded = parseMoneyCents(
+    (raw.sale_refunded_amount_cents as number | string | undefined) ?? 0,
+  )
   return {
+    id: raw.id !== undefined && raw.id !== null ? String(raw.id) : undefined,
     reservationPaymentId: String(raw.reservation_payment_id),
     reservationId: String(raw.reservation_id),
     cashEntryId: String(raw.cash_entry_id),
@@ -531,7 +638,12 @@ function parseCarriedPayment(raw: Record<string, unknown>): SaleCarriedReservati
     effectiveDate: String(raw.effective_date),
     originalAmountCents: parseMoneyCents(raw.original_amount_cents as number | string),
     refundedAmountCents: parseMoneyCents(raw.refunded_amount_cents as number | string),
-    netAppliedCents: parseMoneyCents(raw.net_applied_cents as number | string),
+    netAppliedCents: netApplied,
+    saleRefundedAmountCents: saleRefunded,
+    saleRefundableRemainingCents: parseMoneyCents(
+      (raw.sale_refundable_remaining_cents as number | string | undefined) ??
+        Math.max(0, netApplied - saleRefunded),
+    ),
     paymentMethod: (raw.payment_method as PaymentMethod | null) ?? null,
     reconciliationStatus: (raw.reconciliation_status as ReconciliationStatus) ?? 'unreconciled',
     notes: (raw.notes as string | null) ?? null,
@@ -556,17 +668,26 @@ function parseSaleInstallment(raw: Record<string, unknown>): SaleReceivableInsta
 }
 
 function parseSaleReceipt(raw: Record<string, unknown>): SaleReceiptItem {
+  const gross = parseMoneyCents(raw.gross_amount_cents as number | string)
+  const refunded = parseMoneyCents(
+    (raw.refunded_amount_cents as number | string | undefined) ?? 0,
+  )
   return {
     id: String(raw.id),
     saleId: String(raw.sale_id),
     cashEntryId: (raw.cash_entry_id as string | null) ?? null,
     installmentId: (raw.installment_id as string | null) ?? null,
-    grossAmountCents: parseMoneyCents(raw.gross_amount_cents as number | string),
+    grossAmountCents: gross,
     withheldFeeCents: parseMoneyCents(raw.withheld_fee_cents as number | string),
     withheldFeeChargeId: (raw.withheld_fee_charge_id as string | null) ?? null,
     withheldFreightCents: parseMoneyCents(raw.withheld_freight_cents as number | string),
     withheldFreightChargeId: (raw.withheld_freight_charge_id as string | null) ?? null,
     netCashInflowCents: parseMoneyCents(raw.net_cash_inflow_cents as number | string),
+    refundedAmountCents: refunded,
+    refundableRemainingCents: parseMoneyCents(
+      (raw.refundable_remaining_cents as number | string | undefined) ??
+        Math.max(0, gross - refunded),
+    ),
     effectiveDate: String(raw.effective_date),
     paymentMethod: (raw.payment_method as PaymentMethod | null) ?? null,
     reconciliationStatus: (raw.reconciliation_status as ReconciliationStatus) ?? 'unreconciled',
@@ -578,6 +699,10 @@ function parseSaleReceipt(raw: Record<string, unknown>): SaleReceiptItem {
 }
 
 function parseSaleCharge(raw: Record<string, unknown>): SaleChargeSummary {
+  const settled = parseMoneyCents(raw.settled_amount_cents as number | string)
+  const recovered = parseMoneyCents(
+    (raw.recovered_amount_cents as number | string | undefined) ?? 0,
+  )
   return {
     id: String(raw.id),
     saleId: String(raw.sale_id),
@@ -588,11 +713,16 @@ function parseSaleCharge(raw: Record<string, unknown>): SaleChargeSummary {
     originalAmountCents: parseMoneyCents(raw.original_amount_cents as number | string),
     withheldAmountCents: parseMoneyCents(raw.withheld_amount_cents as number | string),
     paidSeparatelyCents: parseMoneyCents(raw.paid_separately_cents as number | string),
-    settledAmountCents: parseMoneyCents(raw.settled_amount_cents as number | string),
+    settledAmountCents: settled,
     remainingAmountCents: parseMoneyCents(raw.remaining_amount_cents as number | string),
     status: raw.status as SaleChargeStatus,
     isOverdue: Boolean(raw.is_overdue),
     settlementCount: Number(raw.settlement_count ?? 0),
+    recoveredAmountCents: recovered,
+    recoverableRemainingCents: parseMoneyCents(
+      (raw.recoverable_remaining_cents as number | string | undefined) ??
+        Math.max(0, settled - recovered),
+    ),
   }
 }
 
@@ -607,6 +737,118 @@ function parseSaleChargeSettlement(raw: Record<string, unknown>): SaleChargeSett
     effectiveDate: String(raw.effective_date),
     paymentMethod: (raw.payment_method as PaymentMethod | null) ?? null,
     reconciliationStatus: (raw.reconciliation_status as ReconciliationStatus) ?? 'unreconciled',
+    notes: (raw.notes as string | null) ?? null,
+    actorUserId: (raw.actor_user_id as string | null) ?? null,
+    actorSource: (raw.actor_source as ActorSource) ?? 'user',
+    recordedAt: String(raw.recorded_at),
+  }
+}
+
+function parseSaleAdjustmentLine(raw: Record<string, unknown>): SaleAdjustmentLineItem {
+  return {
+    id: String(raw.id),
+    adjustmentId: String(raw.adjustment_id),
+    saleId: String(raw.sale_id),
+    saleLineId: String(raw.sale_line_id),
+    itemId: String(raw.item_id),
+    sku: String(raw.sku),
+    title: String(raw.title),
+    originalItemCycleNumber: Number(raw.original_item_cycle_number ?? 1),
+    physicalReturn: Boolean(raw.physical_return),
+    openedCycleNumber:
+      raw.opened_cycle_number !== null && raw.opened_cycle_number !== undefined
+        ? Number(raw.opened_cycle_number)
+        : null,
+    itemVersionBeforeReturn:
+      raw.item_version_before_return !== null && raw.item_version_before_return !== undefined
+        ? Number(raw.item_version_before_return)
+        : null,
+    itemVersionAfterReturn:
+      raw.item_version_after_return !== null && raw.item_version_after_return !== undefined
+        ? Number(raw.item_version_after_return)
+        : null,
+    revenueAdjustmentCents: parseMoneyCents(raw.revenue_adjustment_cents as number | string),
+    costState: raw.cost_state as SaleAdjustmentLineCostState,
+    reintegratedCostCents: parseOptionalMoneyCents(
+      raw.reintegrated_cost_cents as number | string | null | undefined,
+    ),
+    profitImpactCents: parseOptionalSignedMoneyCents(
+      raw.profit_impact_cents as number | string | null | undefined,
+    ),
+    effectiveDate: String(raw.effective_date),
+    competenceYear: Number(raw.competence_year),
+    competenceMonth: Number(raw.competence_month),
+    recordedAt: String(raw.recorded_at),
+  }
+}
+
+function parseSaleAdjustment(raw: Record<string, unknown>): SaleAdjustmentItem {
+  const rawLines = Array.isArray(raw.lines) ? raw.lines : []
+  return {
+    id: String(raw.id),
+    saleId: String(raw.sale_id),
+    adjustmentKind: raw.adjustment_kind as SaleAdjustmentKind,
+    effectiveDate: String(raw.effective_date),
+    competenceYear: Number(raw.competence_year),
+    competenceMonth: Number(raw.competence_month),
+    reason: String(raw.reason),
+    notes: (raw.notes as string | null) ?? null,
+    affectedLineCount: Number(raw.affected_line_count ?? rawLines.length),
+    returnedItemCount: Number(raw.returned_item_count ?? 0),
+    revenueAdjustmentCents: parseMoneyCents(raw.revenue_adjustment_cents as number | string),
+    cancelledReceivableCents: parseMoneyCents(raw.cancelled_receivable_cents as number | string),
+    costCompleteness: raw.cost_completeness as SaleAdjustmentCostCompleteness,
+    reintegratedCostCents: parseOptionalMoneyCents(
+      raw.reintegrated_cost_cents as number | string | null | undefined,
+    ),
+    profitImpactCents: parseOptionalSignedMoneyCents(
+      raw.profit_impact_cents as number | string | null | undefined,
+    ),
+    actorUserId: (raw.actor_user_id as string | null) ?? null,
+    actorSource: (raw.actor_source as ActorSource) ?? 'user',
+    recordedAt: String(raw.recorded_at),
+    lines: rawLines.map((entry) => parseSaleAdjustmentLine(entry as Record<string, unknown>)),
+  }
+}
+
+function parseSaleRefund(raw: Record<string, unknown>): SaleRefundItem {
+  return {
+    id: String(raw.id),
+    saleId: String(raw.sale_id),
+    saleAdjustmentId: (raw.sale_adjustment_id as string | null) ?? null,
+    sourceKind: raw.source_kind as SaleRefundSourceKind,
+    saleReceiptId: (raw.sale_receipt_id as string | null) ?? null,
+    carriedReservationPaymentId: (raw.carried_reservation_payment_id as string | null) ?? null,
+    originReservationPaymentId: (raw.origin_reservation_payment_id as string | null) ?? null,
+    cashEntryId: String(raw.cash_entry_id),
+    amountCents: parseMoneyCents(raw.amount_cents as number | string),
+    effectiveDate: String(raw.effective_date),
+    paymentMethod: (raw.payment_method as PaymentMethod | null) ?? null,
+    reconciliationStatus: (raw.reconciliation_status as ReconciliationStatus) ?? 'unreconciled',
+    reason: String(raw.reason),
+    notes: (raw.notes as string | null) ?? null,
+    actorUserId: (raw.actor_user_id as string | null) ?? null,
+    actorSource: (raw.actor_source as ActorSource) ?? 'user',
+    recordedAt: String(raw.recorded_at),
+  }
+}
+
+function parseSaleChargeRecovery(raw: Record<string, unknown>): SaleChargeRecoveryItem {
+  return {
+    id: String(raw.id),
+    saleId: String(raw.sale_id),
+    saleAdjustmentId: (raw.sale_adjustment_id as string | null) ?? null,
+    chargeId: String(raw.charge_id),
+    chargeKind: raw.charge_kind as SaleChargeKind,
+    cashEntryId: String(raw.cash_entry_id),
+    amountCents: parseMoneyCents(raw.amount_cents as number | string),
+    effectiveDate: String(raw.effective_date),
+    competenceYear: Number(raw.competence_year),
+    competenceMonth: Number(raw.competence_month),
+    paymentMethod: (raw.payment_method as PaymentMethod | null) ?? null,
+    reconciliationStatus: (raw.reconciliation_status as ReconciliationStatus) ?? 'unreconciled',
+    reason: String(raw.reason),
+    creditReference: (raw.credit_reference as string | null) ?? null,
     notes: (raw.notes as string | null) ?? null,
     actorUserId: (raw.actor_user_id as string | null) ?? null,
     actorSource: (raw.actor_source as ActorSource) ?? 'user',
@@ -890,10 +1132,142 @@ function parseRecordChargeSettlementResult(
   }
 }
 
+function parseRecordSaleAdjustmentResult(
+  replayed: boolean,
+  executionId: string,
+  payload: Record<string, unknown>,
+): RecordSaleAdjustmentResult {
+  const rawReturned = Array.isArray(payload.returned_items) ? payload.returned_items : []
+  const returnedItems: ReturnedSaleItemCycleReceipt[] = rawReturned.map((entry) => {
+    const row = entry as Record<string, unknown>
+    return {
+      saleLineId: String(row.sale_line_id),
+      itemId: String(row.item_id),
+      previousCycleNumber: Number(row.previous_cycle_number),
+      openedCycleNumber: Number(row.opened_cycle_number),
+      itemVersionAfterReturn: Number(row.item_version_after_return),
+    }
+  })
+
+  return {
+    replayed,
+    executionId,
+    adjustmentId: String(payload.adjustment_id),
+    saleId: String(payload.sale_id),
+    adjustmentKind: payload.adjustment_kind as SaleAdjustmentKind,
+    effectiveDate: String(payload.effective_date),
+    competenceYear: Number(payload.competence_year),
+    competenceMonth: Number(payload.competence_month),
+    affectedLineCount: Number(payload.affected_line_count ?? 0),
+    returnedItemCount: Number(payload.returned_item_count ?? returnedItems.length),
+    revenueAdjustmentCents: parseMoneyCents(payload.revenue_adjustment_cents as number | string),
+    cancelledReceivableCents: parseMoneyCents(
+      payload.cancelled_receivable_cents as number | string,
+    ),
+    costCompleteness: payload.cost_completeness as SaleAdjustmentCostCompleteness,
+    reintegratedCostCents: parseOptionalMoneyCents(
+      payload.reintegrated_cost_cents as number | string | null | undefined,
+    ),
+    profitImpactCents: parseOptionalSignedMoneyCents(
+      payload.profit_impact_cents as number | string | null | undefined,
+    ),
+    returnedItems,
+    receivableRemainingCents: parseMoneyCents(
+      payload.receivable_remaining_cents as number | string,
+    ),
+    receivableStatus: payload.receivable_status as SaleReceivableStatus,
+    cancelledReceivableTotalCents: parseMoneyCents(
+      payload.cancelled_receivable_total_cents as number | string,
+    ),
+    adjustedRevenueTotalCents: parseMoneyCents(
+      payload.adjusted_revenue_total_cents as number | string,
+    ),
+    refundableRemainingTotalCents: parseMoneyCents(
+      payload.refundable_remaining_total_cents as number | string,
+    ),
+    adjustmentStatus: payload.adjustment_status as SaleAdjustmentSummaryStatus,
+    previousVersion: Number(payload.previous_version),
+    version: Number(payload.version),
+    recordedAt: String(payload.recorded_at),
+  }
+}
+
+function parseRecordSaleRefundResult(
+  replayed: boolean,
+  executionId: string,
+  payload: Record<string, unknown>,
+): RecordSaleRefundResult {
+  return {
+    replayed,
+    executionId,
+    refundId: String(payload.refund_id),
+    cashEntryId: String(payload.cash_entry_id),
+    saleId: String(payload.sale_id),
+    saleAdjustmentId: (payload.sale_adjustment_id as string | null) ?? null,
+    sourceKind: payload.source_kind as SaleRefundSourceKind,
+    saleReceiptId: (payload.sale_receipt_id as string | null) ?? null,
+    carriedReservationPaymentId: (payload.carried_reservation_payment_id as string | null) ?? null,
+    originReservationPaymentId: (payload.origin_reservation_payment_id as string | null) ?? null,
+    amountCents: parseMoneyCents(payload.amount_cents as number | string),
+    effectiveDate: String(payload.effective_date),
+    paymentMethod: (payload.payment_method as PaymentMethod | null) ?? null,
+    reason: String(payload.reason),
+    sourceRefundedTotalCents: parseMoneyCents(
+      payload.source_refunded_total_cents as number | string,
+    ),
+    sourceRefundableRemainingCents: parseMoneyCents(
+      payload.source_refundable_remaining_cents as number | string,
+    ),
+    saleRefundedTotalCents: parseMoneyCents(payload.sale_refunded_total_cents as number | string),
+    saleRefundableRemainingCents: parseMoneyCents(
+      payload.sale_refundable_remaining_cents as number | string,
+    ),
+    previousVersion: Number(payload.previous_version),
+    version: Number(payload.version),
+    recordedAt: String(payload.recorded_at),
+  }
+}
+
+function parseRecordSaleChargeRecoveryResult(
+  replayed: boolean,
+  executionId: string,
+  payload: Record<string, unknown>,
+): RecordSaleChargeRecoveryResult {
+  return {
+    replayed,
+    executionId,
+    recoveryId: String(payload.recovery_id),
+    cashEntryId: String(payload.cash_entry_id),
+    saleId: String(payload.sale_id),
+    saleAdjustmentId: (payload.sale_adjustment_id as string | null) ?? null,
+    chargeId: String(payload.charge_id),
+    chargeKind: payload.charge_kind as SaleChargeKind,
+    amountCents: parseMoneyCents(payload.amount_cents as number | string),
+    effectiveDate: String(payload.effective_date),
+    competenceYear: Number(payload.competence_year),
+    competenceMonth: Number(payload.competence_month),
+    paymentMethod: (payload.payment_method as PaymentMethod | null) ?? null,
+    reason: String(payload.reason),
+    creditReference: (payload.credit_reference as string | null) ?? null,
+    chargeRecoveredTotalCents: parseMoneyCents(
+      payload.charge_recovered_total_cents as number | string,
+    ),
+    chargeRecoverableRemainingCents: parseMoneyCents(
+      payload.charge_recoverable_remaining_cents as number | string,
+    ),
+    saleChargeRecoveredTotalCents: parseMoneyCents(
+      payload.sale_charge_recovered_total_cents as number | string,
+    ),
+    previousVersion: Number(payload.previous_version),
+    version: Number(payload.version),
+    recordedAt: String(payload.recorded_at),
+  }
+}
+
 export function createSupabaseSalesService(
   client: SupabaseClient,
   inventoryServiceOverride?: InventoryService,
-): SalesService {
+): SalesService & SalesAdjustmentOperations {
   const inventoryService = inventoryServiceOverride ?? createSupabaseInventoryService(client)
 
   return {
@@ -992,6 +1366,9 @@ export function createSupabaseSalesService(
         const rawReceipts = Array.isArray(raw.receipts) ? raw.receipts : []
         const rawCharges = Array.isArray(raw.charges) ? raw.charges : []
         const rawSettlements = Array.isArray(raw.charge_settlements) ? raw.charge_settlements : []
+        const rawAdjustments = Array.isArray(raw.adjustments) ? raw.adjustments : []
+        const rawRefunds = Array.isArray(raw.refunds) ? raw.refunds : []
+        const rawRecoveries = Array.isArray(raw.charge_recoveries) ? raw.charge_recoveries : []
 
         return {
           ok: true,
@@ -1015,6 +1392,15 @@ export function createSupabaseSalesService(
             charges: rawCharges.map((entry) => parseSaleCharge(entry as Record<string, unknown>)),
             chargeSettlements: rawSettlements.map((entry) =>
               parseSaleChargeSettlement(entry as Record<string, unknown>),
+            ),
+            adjustments: rawAdjustments.map((entry) =>
+              parseSaleAdjustment(entry as Record<string, unknown>),
+            ),
+            refunds: rawRefunds.map((entry) =>
+              parseSaleRefund(entry as Record<string, unknown>),
+            ),
+            chargeRecoveries: rawRecoveries.map((entry) =>
+              parseSaleChargeRecovery(entry as Record<string, unknown>),
             ),
           },
         }
@@ -1450,6 +1836,172 @@ export function createSupabaseSalesService(
       }
     },
 
+    async recordAdjustment(
+      input: RecordSaleAdjustmentInput,
+    ): Promise<SaleResult<RecordSaleAdjustmentResult>> {
+      try {
+        const rpcLines = input.lines.map((line) => ({
+          sale_line_id: line.saleLineId,
+          physical_return: line.physicalReturn,
+          expected_item_version: line.expectedItemVersion ?? null,
+          revenue_adjustment_cents: line.revenueAdjustmentCents,
+        }))
+
+        const { data, error } = await client
+          .rpc('record_sale_adjustment', {
+            p_company_id: input.companyId,
+            p_idempotency_key: input.idempotencyKey,
+            p_sale_id: input.saleId,
+            p_expected_version: input.expectedVersion,
+            p_adjustment_kind: input.adjustmentKind,
+            p_effective_date: input.effectiveDate,
+            p_reason: input.reason,
+            p_lines: rpcLines,
+            p_cancel_receivable_cents: input.cancelReceivableCents ?? null,
+            p_notes: input.notes ?? null,
+          })
+          .returns<RpcCommandRow[]>()
+
+        if (error) {
+          return mapSupabaseSaleError(
+            error,
+            'A resposta do servidor foi perdida ao registrar o ajuste pós-venda. Verifique o resultado antes de reenviar.',
+          )
+        }
+
+        const row = Array.isArray(data) ? data[0] : (data as unknown as RpcCommandRow | undefined)
+        if (!row || !row.response_payload) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message:
+              'Resposta incompleta ao registrar ajuste pós-venda. Verifique no servidor antes de reenviar.',
+          }
+        }
+
+        return {
+          ok: true,
+          data: parseRecordSaleAdjustmentResult(
+            Boolean(row.replayed),
+            row.execution_id,
+            row.response_payload,
+          ),
+        }
+      } catch (err) {
+        return mapSupabaseSaleError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'A resposta do servidor foi perdida ao registrar o ajuste pós-venda. Verifique no servidor antes de reenviar.',
+        )
+      }
+    },
+
+    async recordRefund(input: RecordSaleRefundInput): Promise<SaleResult<RecordSaleRefundResult>> {
+      try {
+        const { data, error } = await client
+          .rpc('record_sale_refund', {
+            p_company_id: input.companyId,
+            p_idempotency_key: input.idempotencyKey,
+            p_sale_id: input.saleId,
+            p_expected_version: input.expectedVersion,
+            p_source_kind: input.sourceKind,
+            p_sale_receipt_id: input.saleReceiptId ?? null,
+            p_carried_reservation_payment_id: input.carriedReservationPaymentId ?? null,
+            p_sale_adjustment_id: input.saleAdjustmentId ?? null,
+            p_amount_cents: input.amountCents,
+            p_effective_date: input.effectiveDate,
+            p_reason: input.reason,
+            p_payment_method: input.paymentMethod ?? null,
+            p_notes: input.notes ?? null,
+          })
+          .returns<RpcCommandRow[]>()
+
+        if (error) {
+          return mapSupabaseSaleError(
+            error,
+            'A resposta do servidor foi perdida ao registrar o reembolso da venda. Verifique o resultado antes de reenviar.',
+          )
+        }
+
+        const row = Array.isArray(data) ? data[0] : (data as unknown as RpcCommandRow | undefined)
+        if (!row || !row.response_payload) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message:
+              'Resposta incompleta ao registrar reembolso da venda. Verifique no servidor antes de reenviar.',
+          }
+        }
+
+        return {
+          ok: true,
+          data: parseRecordSaleRefundResult(
+            Boolean(row.replayed),
+            row.execution_id,
+            row.response_payload,
+          ),
+        }
+      } catch (err) {
+        return mapSupabaseSaleError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'A resposta do servidor foi perdida ao registrar o reembolso da venda. Verifique no servidor antes de reenviar.',
+        )
+      }
+    },
+
+    async recordChargeRecovery(
+      input: RecordSaleChargeRecoveryInput,
+    ): Promise<SaleResult<RecordSaleChargeRecoveryResult>> {
+      try {
+        const { data, error } = await client
+          .rpc('record_sale_charge_recovery', {
+            p_company_id: input.companyId,
+            p_idempotency_key: input.idempotencyKey,
+            p_sale_id: input.saleId,
+            p_expected_version: input.expectedVersion,
+            p_charge_id: input.chargeId,
+            p_sale_adjustment_id: input.saleAdjustmentId ?? null,
+            p_amount_cents: input.amountCents,
+            p_effective_date: input.effectiveDate,
+            p_reason: input.reason,
+            p_credit_reference: input.creditReference ?? null,
+            p_payment_method: input.paymentMethod ?? null,
+            p_notes: input.notes ?? null,
+          })
+          .returns<RpcCommandRow[]>()
+
+        if (error) {
+          return mapSupabaseSaleError(
+            error,
+            'A resposta do servidor foi perdida ao registrar a recuperação de encargo. Verifique o resultado antes de reenviar.',
+          )
+        }
+
+        const row = Array.isArray(data) ? data[0] : (data as unknown as RpcCommandRow | undefined)
+        if (!row || !row.response_payload) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message:
+              'Resposta incompleta ao registrar recuperação de encargo. Verifique no servidor antes de reenviar.',
+          }
+        }
+
+        return {
+          ok: true,
+          data: parseRecordSaleChargeRecoveryResult(
+            Boolean(row.replayed),
+            row.execution_id,
+            row.response_payload,
+          ),
+        }
+      } catch (err) {
+        return mapSupabaseSaleError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'A resposta do servidor foi perdida ao registrar a recuperação de encargo. Verifique no servidor antes de reenviar.',
+        )
+      }
+    },
+
     async checkCommandResult(
       companyId: string,
       commandType: SaleCommandType,
@@ -1539,6 +2091,99 @@ export function createSupabaseSalesService(
       }
     },
 
+    async checkAdjustmentCommandResult(
+      companyId: string,
+      commandType: SaleAdjustmentCommandType,
+      idempotencyKey: string,
+    ): Promise<SaleResult<ReconciledSaleAdjustmentCommand>> {
+      try {
+        const { data, error } = await client
+          .rpc('get_idempotent_command_result', {
+            p_company_id: companyId,
+            p_command_type: commandType,
+            p_idempotency_key: idempotencyKey,
+          })
+          .returns<RpcReconcileRow[]>()
+
+        if (error) {
+          return mapSupabaseSaleError(
+            error,
+            'Não foi possível verificar o estado da tentativa anterior de ajuste ou reembolso.',
+          )
+        }
+
+        const row = Array.isArray(data)
+          ? data[0]
+          : (data as unknown as RpcReconcileRow | undefined)
+        if (!row) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message: 'Resposta vazia ao reconciliar a tentativa de ajuste pós-venda.',
+          }
+        }
+
+        if (row.command_status === 'in_progress') {
+          return { ok: true, data: { status: 'in_progress' } }
+        }
+        if (row.command_status === 'not_found') {
+          return { ok: true, data: { status: 'not_found' } }
+        }
+        if (row.command_status === 'abandoned') {
+          return { ok: true, data: { status: 'abandoned' } }
+        }
+        if (!row.execution_id || !row.response_payload) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message: 'Recibo incompleto retornado na reconciliação do comando pós-venda.',
+          }
+        }
+
+        if (commandType === 'record_sale_adjustment') {
+          return {
+            ok: true,
+            data: {
+              status: 'completed',
+              commandType,
+              result: parseRecordSaleAdjustmentResult(
+                true,
+                row.execution_id,
+                row.response_payload,
+              ),
+            },
+          }
+        }
+        if (commandType === 'record_sale_refund') {
+          return {
+            ok: true,
+            data: {
+              status: 'completed',
+              commandType,
+              result: parseRecordSaleRefundResult(true, row.execution_id, row.response_payload),
+            },
+          }
+        }
+        return {
+          ok: true,
+          data: {
+            status: 'completed',
+            commandType: 'record_sale_charge_recovery',
+            result: parseRecordSaleChargeRecoveryResult(
+              true,
+              row.execution_id,
+              row.response_payload,
+            ),
+          },
+        }
+      } catch (err) {
+        return mapSupabaseSaleError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível verificar o estado da tentativa anterior de ajuste ou reembolso.',
+        )
+      }
+    },
+
     async abandonCommand(
       companyId: string,
       commandType: SaleCommandType,
@@ -1616,6 +2261,91 @@ export function createSupabaseSalesService(
         return mapSupabaseSaleError(
           { message: err instanceof Error ? err.message : String(err) },
           'Não foi possível cancelar definitivamente a tentativa anterior de venda.',
+        )
+      }
+    },
+
+    async abandonAdjustmentCommand(
+      companyId: string,
+      commandType: SaleAdjustmentCommandType,
+      idempotencyKey: string,
+    ): Promise<SaleResult<AbandonedSaleAdjustmentCommand>> {
+      try {
+        const { data, error } = await client
+          .rpc('abandon_idempotent_command', {
+            p_company_id: companyId,
+            p_command_type: commandType,
+            p_idempotency_key: idempotencyKey,
+          })
+          .returns<RpcAbandonRow[]>()
+
+        if (error) {
+          return mapSupabaseSaleError(
+            error,
+            'Não foi possível cancelar definitivamente a tentativa anterior de ajuste ou reembolso.',
+          )
+        }
+
+        const row = Array.isArray(data) ? data[0] : (data as unknown as RpcAbandonRow | undefined)
+        if (!row) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message: 'Resposta vazia ao abandonar a tentativa pós-venda.',
+          }
+        }
+
+        if (row.outcome === 'abandoned') {
+          return { ok: true, data: { outcome: 'abandoned' } }
+        }
+        if (!row.response_payload) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message: 'Recibo incompleto retornado ao encerrar a tentativa pós-venda.',
+          }
+        }
+
+        if (commandType === 'record_sale_adjustment') {
+          return {
+            ok: true,
+            data: {
+              outcome: 'completed',
+              commandType,
+              result: parseRecordSaleAdjustmentResult(
+                true,
+                row.execution_id,
+                row.response_payload,
+              ),
+            },
+          }
+        }
+        if (commandType === 'record_sale_refund') {
+          return {
+            ok: true,
+            data: {
+              outcome: 'completed',
+              commandType,
+              result: parseRecordSaleRefundResult(true, row.execution_id, row.response_payload),
+            },
+          }
+        }
+        return {
+          ok: true,
+          data: {
+            outcome: 'completed',
+            commandType: 'record_sale_charge_recovery',
+            result: parseRecordSaleChargeRecoveryResult(
+              true,
+              row.execution_id,
+              row.response_payload,
+            ),
+          },
+        }
+      } catch (err) {
+        return mapSupabaseSaleError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível cancelar definitivamente a tentativa anterior de ajuste ou reembolso.',
         )
       }
     },
