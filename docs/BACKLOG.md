@@ -22,7 +22,7 @@ O [estado atual](ESTADO_ATUAL.md) atribui as pendências aos leads e registra a 
 | NEG-01 · P0 | Reservas, sinais, cancelamento, expiração e liberação | EST-02, FIN-01, D-06 | Aprovada tecnicamente em `31a8b3d`. CA-05/07. [Escopo](tarefas/NEG-01.md) · [Parecer](REVISOES.md#aceite-técnico-da-neg-01--11122026). |
 | NEG-02 · P0 | Venda simples e por kit, descontos, taxas, recebíveis e conversão de reserva | EST-03, NEG-01 | Aprovada tecnicamente com observação em `bd43660`, CI `48851340301`. Aceite físico pendente. [Escopo](tarefas/NEG-02.md) · [Parecer](REVISOES.md#reavaliação-da-neg-02--11122026). |
 | NEG-03 · P0 | Trocas encadeadas com várias unidades, linhagem, entrada/saída, volta e despesas | NEG-02, D-07/D-22 | Aprovada tecnicamente em `90f16bd`, CI `48889212605`. CA-09/10/51 no recorte de D-07/D-22 aprovado, com rateio proporcional e revisão manual, volta recebida em sua data efetiva, atomicidade e lucro por revenda. Cenários fora desse recorte continuam condicionados a D-07/D-22. [Parecer](REVISOES.md#aceite-técnico-da-neg-03). |
-| NEG-04 · P0 | Estornos, devoluções, nova avaliação e descarte | NEG-02, NEG-03, D-14 | CA-16/36. Exercitar devolução parcial/integral, reversão auditável, caixa, custo, novo ciclo e perda. |
+| NEG-04 · P0 | Estornos, devoluções, nova avaliação e descarte | NEG-02, NEG-03, D-14 | Aprovada tecnicamente em `c17427e`, CI `48921112637`. CA-16/36. Devolução, reavaliação e revenda por ciclo, ajustes compensatórios, reembolsos, descarte e recuperação. [Parecer](REVISOES.md#aceite-técnico-da-neg-04). |
 
 ## Migração, inteligência comercial e entrega
 

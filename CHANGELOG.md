@@ -2,6 +2,10 @@
 
 ## Em planejamento
 
+### Estornos, devoluções e descarte · 11/12/2026
+
+- NEG-04 recebeu aceite técnico em `feat/neg-04`, SHA `c17427e`. Ajustes pós-venda preservam a venda original. Devoluções abrem um ciclo em avaliação, com custo rastreável. Reembolsos efetivos, recuperação de encargos e perdas por descarte aparecem nos recortes próprios de caixa e resultado gerencial.
+
 ### Confirmação e histórico de importações · 11/12/2026
 
 - MIG-02 recebeu aceite técnico em `feat/mig-02`, SHA `4a059bd`. A confirmação grava apenas os registros legados selecionados, preserva a origem por arquivo, aba e linha, diferencia duplicidade e similaridade e permite consultar lotes após recarga. Os testes integrados confirmaram que a operação não gera lançamentos de caixa nem estoque. A conciliação e a abertura ficam para MIG-03.

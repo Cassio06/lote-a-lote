@@ -266,6 +266,12 @@ SHA `4a059bdce045fc2bfab4408636f6baec7e720255` em `origin/feat/mig-02`. O Codex 
 
 Aceite técnico para o recorte de histórico legado confirmado. Os testes de integração cobrem origens cruzadas, concorrência, upgrade com dados sintéticos válidos e mais de 200 candidatos. Um banco de testes anterior à migração 001800 com origens cruzadas já duplicadas exige conciliação antes de aplicar o upgrade. A validação física, o ensaio com arquivos reais e as políticas abertas de D-11/D-18 seguem em etapas próprias.
 
+## Aceite técnico da NEG-04
+
+O SHA `c17427e013163c5535042f735625ffa670d5f475` está publicado em `origin/feat/neg-04`. O Codex confirmou a referência remota, o diff limpo e 50 testes focados de App, ajustes, Estoque e Financeiro. O [CI 48921112637](https://github.com/Cassio06/hardware-manager/actions/runs/48921112637) concluiu com sucesso. O incremento cobre 677 testes unitários, 92 testes em Supabase e sete E2Es Chromium. A revisão confirmou a conexão do estoque às ações de devolução, a limpeza dos marcadores por sessão, a trilha de reembolsos e recuperações em Trocas e a separação do resultado gerencial e do caixa.
+
+Parecer aprovado tecnicamente. O E2E da NEG-04 passa por devolução, cancelamento, reembolso, recuperação de encargo e descarte. Avaliação e revenda foram exercitadas por RPC e conferidas no banco e no App. A perda de resposta com F5 foi exercitada no reembolso. O descarte foi reconciliado sem recarga. Os reembolsos e recuperações da interface são lançados diretamente na venda, com vínculo à origem do pagamento ou encargo, sem apontar para um ajuste isolado. A validação física dos fluxos e a integração à `main` permanecem pendentes.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
