@@ -852,11 +852,14 @@ async function main() {
 
     // === 3. Login Empresa A, Tema Escuro e fluxo mobile 320px ===
     await loginInBrowser(cdp, emailA, password, companyNameA)
+    await clickButtonByText(cdp, 'Ajustar aparência', 'main', true)
+    await waitForText(cdp, 'Preferência selecionada')
     await clickButtonByText(cdp, 'Escuro', '[aria-label*="Selecionar tema"]', true)
     const themeDark = await cdp.eval(`document.documentElement.dataset.theme`)
     if (themeDark !== 'dark') {
       throw new Error(`Tema escuro não aplicado antes da abertura: ${themeDark}`)
     }
+    await clickButtonByText(cdp, 'Início', 'aside[aria-label="Navegação lateral do aplicativo"]', true)
 
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 320,
