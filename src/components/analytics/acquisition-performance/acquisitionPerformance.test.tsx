@@ -247,6 +247,26 @@ describe('BI-03 · desempenho das aquisições', () => {
       await second.user.click(screen.getByRole('button', { name: 'Abrir aquisição' }))
       expect(onOpenAcquisition).toHaveBeenCalledExactlyOnceWith(LOTS.trade)
     })
+
+    it('distingue a data do caixa da liberação do sinal na ficha', async () => {
+      const service = createFixtureBi03Service({
+        reservations: [{
+          reservationId: 'reserva-1',
+          status: 'cancelled',
+          retentionConfirmed: true,
+          releaseDate: '2026-05-12',
+          itemIds: ['zero-2'],
+        }],
+      })
+      const { user } = renderPanel({}, service)
+      await loaded()
+      await user.click(screen.getByRole('tab', { name: /^Em andamento/ }))
+      const detail = await openFicha(user, 'Lote com custo pendente')
+      const entries = within(detail).getByRole('list', { name: 'Lançamentos de caixa da aquisição' })
+      const signal = entries.querySelector('[data-cash="cx-sinal"]')
+      expect(signal).toHaveTextContent('02/05/2026')
+      expect(signal).toHaveTextContent('Disponível para recuperação a partir de 12/05/2026')
+    })
   })
 
   it('mantém os lotes em andamento com a projeção em área própria, fora do realizado', async () => {

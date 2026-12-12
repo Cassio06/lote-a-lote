@@ -144,6 +144,9 @@ function CashEntry({ entry, acquisitionId }: { readonly entry: Bi03ClassifiedCas
       <p>
         {CASH_ENTRY_ORIGIN_LABELS[entry.origin] ?? entry.origin} · {cashRoleLabel(entry.role)} · {cashStatusLabel(entry)}
       </p>
+      {entry.releaseDate !== null && entry.releaseDate > entry.effectiveDate ? (
+        <p>Disponível para recuperação a partir de {formatDate(entry.releaseDate)}.</p>
+      ) : null}
       <p>
         Lançamento <ShortRef id={entry.cashEntryId} />
         {entry.sourceId ? (
@@ -267,6 +270,11 @@ export function LotDetail({ lot, report, headingRef, onClose, onOpenAcquisition 
           <Stat label="Sinal de reserva sem decisão" note="Reservas encerradas: fora da recuperação">
             <Figure display={describeKnownAmount(recovery.returnableSignals.unresolvedAfterClosureCents, readReason)} />
           </Stat>
+          {recovery.unreleasedReservationCash.cashEntryIds.length > 0 ? (
+            <Stat label="Saldo do sinal sem data de liberação comprovada" note="Fora da recuperação elegível">
+              <Figure display={describeKnownAmount(recovery.unreleasedReservationCash.netCents, cashReason)} />
+            </Stat>
+          ) : null}
         </dl>
       </Block>
 
