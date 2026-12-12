@@ -205,6 +205,10 @@ Regras (cada uma tem caso em `tests/integration/supabase-bi04-monthly-overlap-ev
 
 - `verifiedNoCandidate` só com cobertura `complete` do legado e do operacional e registro fora de `legacyReviews`;
   caso contrário `notReviewed`. `summary` sem cobertura nunca prova ausência.
+- `summary.legacyReviews` precisa ser um array genuíno de objetos com `legacyRecordId` UUID em texto. Ausente, nulo,
+  objeto, texto ou com qualquer entrada malformada, a fonte é recusada: todos os registros ficam `notReviewed`,
+  `diagnostics.reviewSourceWellFormed = false` e nada vira `verifiedNoCandidate`, `linked` ou `distinct`. Só o array
+  genuinamente vazio com cobertura completa prova ausência. O `legacyRecordId` é comparado sem diferenciar maiúsculas.
 - Registro importado em ou depois de `confirmed_at`: `notReviewed`.
 - Entrada de revisão duplicada, malformada ou truncada (`candidates_truncated`, `partial_bounded`, contagem inexata, mais
   de 20 candidatos), `states` que não fecha com a contagem ou com as decisões persistidas, e decisão sem entrada de
@@ -230,3 +234,7 @@ Limites:
 - Sem `unreadableMonths`: a função não soma valores, então não tem estouro numérico; erro de leitura aborta a chamada.
 - A prova SQL usa `session_replication_role = replica` só dentro de transação sintética que termina em ROLLBACK; ela
   não exercita os guards de gravação (cobertos nos testes da MIG-03).
+- Stack da prova: fora do GitHub Actions o teste sobe a própria stack descartável e nunca lê `DATABASE_URL`. No GitHub
+  Actions (`GITHUB_ACTIONS=true`) reutiliza a stack do job, só se `DATABASE_URL` for loopback e o contêiner
+  `supabase_db_<project_id de supabase/config.jsonc>` estiver em execução, com o rótulo do projeto e publicando essa
+  porta; falhando qualquer checagem, o teste aborta. Nenhum workflow foi alterado.

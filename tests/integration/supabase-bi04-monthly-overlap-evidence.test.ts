@@ -3,10 +3,14 @@
  * (migration 20261212100000), com dados 100% sintéticos.
  *
  * Isolamento deliberado:
- *   - sobe a PRÓPRIA stack descartável (`supabase start` num diretório temporário, projeto
- *     `hm-bi04ov-<run>`, portas livres, só o Postgres é usado) e a derruba no fim;
- *   - NÃO lê DATABASE_URL, SUPABASE_URL nem chaves do ambiente: não há como apontá-lo para outra
- *     instância, e recusa qualquer porta que não tenha sido alocada por esta execução;
+ *   - FORA do GitHub Actions: sobe a PRÓPRIA stack descartável (`supabase start` num diretório
+ *     temporário, projeto `hm-bi04ov-<run>`, portas livres, só o Postgres é usado) e a derruba no
+ *     fim. Nesse modo NÃO lê DATABASE_URL, SUPABASE_URL nem chaves do ambiente: não há como
+ *     apontá-lo para outra instância, e recusa qualquer porta que não tenha sido alocada por ela;
+ *   - NO GitHub Actions (`GITHUB_ACTIONS=true`): reutiliza a stack que o job já iniciou, só se
+ *     `DATABASE_URL` for loopback e o contêiner `supabase_db_<project_id de supabase/config.jsonc>`
+ *     existir, tiver o rótulo do projeto e publicar exatamente essa porta (mesma checagem usada na
+ *     stack própria). Nada é iniciado nem parado nesse modo; só há transações sintéticas revertidas;
  *   - cada caso roda em UMA transação sintética com `set local session_replication_role = replica`
  *     (só ali os gatilhos e FKs ficam fora) e termina sempre em ROLLBACK: nada persiste e nenhum
  *     guard é desabilitado fora da transação.
@@ -52,10 +56,65 @@ async function freePorts(count: number): Promise<number[]> {
 
 const runId = randomBytes(4).toString('hex')
 const projectId = `hm-bi04ov-${runId}`
+const inCi = process.env.GITHUB_ACTIONS === 'true'
 let workdir = ''
 let started = false
 let dbPort = 0
 let pg: PgClient
+
+interface ContainerInfo {
+  readonly labels: Record<string, string>
+  readonly running: boolean
+  readonly publishedPorts: readonly number[]
+}
+
+function inspectContainer(name: string): ContainerInfo | null {
+  const res = run('docker', ['inspect', name])
+  if (res.status !== 0) return null
+  const info = JSON.parse(res.stdout)[0] as {
+    Config?: { Labels?: Record<string, string> }
+    State?: { Running?: boolean }
+    NetworkSettings?: { Ports?: Record<string, Array<{ HostPort: string }> | null> }
+  }
+  return {
+    labels: info.Config?.Labels ?? {},
+    running: info.State?.Running === true,
+    publishedPorts: Object.values(info.NetworkSettings?.Ports ?? {})
+      .flat()
+      .filter((binding): binding is { HostPort: string } => Boolean(binding))
+      .map((binding) => Number(binding.HostPort)),
+  }
+}
+
+/** Recusa qualquer alvo que não seja, comprovadamente, o Postgres do projeto Supabase esperado, em loopback. */
+function assertStackIdentity(
+  databaseUrl: string,
+  expectedProjectId: string,
+  inspect: (name: string) => ContainerInfo | null = inspectContainer,
+): void {
+  const url = new URL(databaseUrl)
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
+    throw new Error('Alvo recusado: só loopback é aceito.')
+  }
+  const port = Number(url.port)
+  if (!Number.isInteger(port) || port <= 0) throw new Error('Alvo recusado: porta ausente.')
+  const info = inspect(`supabase_db_${expectedProjectId}`)
+  if (!info) throw new Error('Alvo recusado: contêiner do projeto esperado não encontrado.')
+  if (!info.running) throw new Error('Alvo recusado: contêiner do projeto esperado não está em execução.')
+  if (info.labels['com.supabase.cli.project'] !== expectedProjectId) {
+    throw new Error('Alvo recusado: contêiner sem o rótulo do projeto esperado.')
+  }
+  if (!info.publishedPorts.includes(port)) {
+    throw new Error('Alvo recusado: a porta não é a publicada pelo contêiner do projeto esperado.')
+  }
+}
+
+async function ciProjectId(): Promise<string> {
+  const config = await readFile(join(REPO_DIR, 'supabase', 'config.jsonc'), 'utf8')
+  const match = /"project_id":\s*"([^"]+)"/.exec(config)
+  if (!match) throw new Error('project_id ausente em supabase/config.jsonc.')
+  return match[1]!
+}
 
 async function writeProject(dir: string, ports: number[]): Promise<void> {
   const config = (await readFile(join(REPO_DIR, 'supabase', 'config.jsonc'), 'utf8')).replace(/\r\n/g, '\n')
@@ -91,7 +150,17 @@ async function connectWhenReady(port: number): Promise<PgClient> {
 
 beforeAll(async () => {
   if (run('docker', ['info', '--format', '{{.ServerVersion}}']).status !== 0) {
-    throw new Error('Docker indisponível: a prova SQL exige uma stack descartável própria.')
+    throw new Error('Docker indisponível: a prova SQL precisa validar o contêiner do Postgres.')
+  }
+  if (inCi) {
+    // Reuso restrito ao job do GitHub Actions: stack já iniciada pelo workflow, validada acima.
+    const databaseUrl = process.env.DATABASE_URL?.trim()
+    if (!databaseUrl) throw new Error('GITHUB_ACTIONS sem DATABASE_URL: nada a reutilizar.')
+    assertStackIdentity(databaseUrl, await ciProjectId())
+    pg = new PgClient({ connectionString: databaseUrl })
+    pg.on('error', () => {})
+    await pg.connect()
+    return
   }
   // Ordem das portas = ordem em config.jsonc: api, db, shadow, pooler, studio, smtp, inspector, analytics.
   const ports = await freePorts(8)
@@ -109,14 +178,14 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await pg?.end().catch(() => {})
-  if (started) {
+  if (!inCi && started) {
     run('npx', ['supabase', 'stop', '--workdir', workdir, '--project-id', projectId, '--no-backup'])
     const leftovers = run('docker', ['ps', '-aq', '--filter', `label=com.supabase.cli.project=${projectId}`]).stdout
       .split(/\s+/)
       .filter(Boolean)
     if (leftovers.length) run('docker', ['rm', '-f', '-v', ...leftovers])
   }
-  if (workdir) await rm(workdir, { recursive: true, force: true })
+  if (!inCi && workdir) await rm(workdir, { recursive: true, force: true })
 }, 300_000)
 
 // -----------------------------------------------------------------------------
@@ -152,9 +221,18 @@ async function synthetic<T>(work: (q: Query) => Promise<T>): Promise<T> {
 
 async function addOpening(
   q: Query,
-  o: { id: string; company: string; reviews: unknown[]; coverage?: unknown; confirmedAt?: string },
+  o: {
+    id: string
+    company: string
+    reviews: unknown
+    coverage?: unknown
+    confirmedAt?: string
+    /** Substitui `legacyReviews` pelo valor bruto (ou o remove com `undefined` explícito em `omitReviews`). */
+    omitReviews?: boolean
+  },
 ): Promise<void> {
-  const summary: Record<string, unknown> = { legacyReviews: o.reviews }
+  const summary: Record<string, unknown> = {}
+  if (!o.omitReviews) summary.legacyReviews = o.reviews
   if (o.coverage !== undefined) summary.lookupCoverage = o.coverage
   else summary.lookupCoverage = { stock: 'complete', legacy: 'complete', operational: 'complete' }
   await q(
@@ -251,7 +329,12 @@ interface Evidence {
     linkedCrossMonth: number
   }
   coverage: { legacy: string | null; operational: string | null }
-  diagnostics: { multiPairPocketCount: number; recordsAfterConfirmationCount: number; structuralAmbiguityCount: number }
+  diagnostics: {
+    reviewSourceWellFormed: boolean
+    multiPairPocketCount: number
+    recordsAfterConfirmationCount: number
+    structuralAmbiguityCount: number
+  }
 }
 
 async function evidence(q: Query, company: string, opening: string, year: number, month: number): Promise<Evidence> {
@@ -276,6 +359,18 @@ const sumOutcomes = (e: Evidence): number => {
 // -----------------------------------------------------------------------------
 
 describe('internal.compute_bi04_monthly_overlap_evidence', () => {
+  describe.skipIf(inCi)('identidade do alvo (mesma checagem usada no reuso do CI)', () => {
+    it('aceita só o contêiner do projeto esperado, em loopback e na porta publicada', () => {
+      const url = `postgresql://postgres:x@127.0.0.1:${dbPort}/postgres`
+      expect(() => assertStackIdentity(url, projectId)).not.toThrow()
+      expect(() => assertStackIdentity(url.replace('127.0.0.1', 'db.exemplo.invalid'), projectId)).toThrow(/loopback/)
+      expect(() => assertStackIdentity(url.replace(`:${dbPort}`, `:${dbPort + 1}`), projectId)).toThrow(/porta/)
+      expect(() => assertStackIdentity(url, 'hm-bi04ov-outro')).toThrow(/não encontrado/)
+      expect(() => assertStackIdentity(url, projectId, () => ({ labels: {}, running: true, publishedPorts: [dbPort] }))).toThrow(/rótulo/)
+      expect(() => assertStackIdentity(url, projectId, () => ({ labels: { 'com.supabase.cli.project': projectId }, running: false, publishedPorts: [dbPort] }))).toThrow(/execução/)
+    })
+  })
+
   describe('assinatura, privilégios e recusas', () => {
     it('é STABLE, SECURITY INVOKER, retorna jsonb e não tem EXECUTE para clientes', async () => {
       const meta = await pg.query(
@@ -537,6 +632,94 @@ describe('internal.compute_bi04_monthly_overlap_evidence', () => {
     })
   })
 
+  describe('fonte da revisão malformada nunca prova ausência nem promove', () => {
+    const malformedSources: Array<[string, { reviews?: unknown; omitReviews?: boolean }]> = [
+      ['legacyReviews ausente', { omitReviews: true }],
+      ['legacyReviews nulo', { reviews: null }],
+      ['legacyReviews objeto', { reviews: { legacyRecordId: uid(300) } }],
+      ['legacyReviews texto', { reviews: 'nenhuma' }],
+      ['legacyReviews número', { reviews: 0 }],
+      ['entrada não-objeto', { reviews: ['x'] }],
+      ['entrada nula', { reviews: [null] }],
+      ['entrada sem legacyRecordId', { reviews: [{ coverage: 'complete' }] }],
+      ['legacyRecordId inválido', { reviews: [{ legacyRecordId: 'nao-e-uuid' }] }],
+      ['legacyRecordId numérico', { reviews: [{ legacyRecordId: 7 }] }],
+    ]
+
+    it.each(malformedSources)('%s: nenhum registro vira verifiedNoCandidate; tudo notReviewed', async (_label, source) => {
+      const e = await synthetic(async (q) => {
+        await addLegacy(q, { id: uid(300), company: COMPANY_A, year: 2026, month: 2 })
+        await addLegacy(q, { id: uid(301), company: COMPANY_A, year: 2026, month: 2 })
+        await addOpening(q, { id: OPENING_A, company: COMPANY_A, reviews: source.reviews, omitReviews: source.omitReviews })
+        return evidence(q, COMPANY_A, OPENING_A, 2026, 2)
+      })
+      expect(e.coverage).toEqual({ legacy: 'complete', operational: 'complete' })
+      expect(e.linkCounts).toMatchObject({ verifiedNoCandidate: 0, linked: 0, distinct: 0, notReviewed: 2 })
+      expect(sumOutcomes(e)).toBe(e.legacyRecordCount)
+      expect(e.diagnostics.reviewSourceWellFormed).toBe(false)
+      expect(e.diagnostics.structuralAmbiguityCount).toBe(2)
+    })
+
+    it('fonte malformada não promove linked/distinct mesmo com decisões e entradas coerentes ao lado', async () => {
+      const e = await synthetic(async (q) => {
+        await addLegacy(q, { id: uid(310), company: COMPANY_A, year: 2026, month: 2 })
+        await addSale(q, { id: uid(311), company: COMPANY_A, year: 2026, month: 2 })
+        await addDecision(q, { company: COMPANY_A, opening: OPENING_A, legacy: uid(310), sale: uid(311), state: 'linked' })
+        await addLegacy(q, { id: uid(312), company: COMPANY_A, year: 2026, month: 2 })
+        // Entrada coerente para 310 e 312 convive com uma entrada malformada: a fonte inteira é recusada.
+        await addOpening(q, {
+          id: OPENING_A,
+          company: COMPANY_A,
+          reviews: [review(uid(310), ['linked']), review(uid(312), ['distinct']), 'lixo'],
+        })
+        return evidence(q, COMPANY_A, OPENING_A, 2026, 2)
+      })
+      expect(e.linkCounts).toMatchObject({ linked: 0, distinct: 0, unreconciled: 0, verifiedNoCandidate: 0, notReviewed: 2 })
+      expect(e.diagnostics.reviewSourceWellFormed).toBe(false)
+    })
+
+    it('controle: array genuinamente vazio com cobertura completa continua provando ausência', async () => {
+      const e = await synthetic(async (q) => {
+        await addLegacy(q, { id: uid(320), company: COMPANY_A, year: 2026, month: 2 })
+        await addOpening(q, { id: OPENING_A, company: COMPANY_A, reviews: [] })
+        return evidence(q, COMPANY_A, OPENING_A, 2026, 2)
+      })
+      expect(e.linkCounts).toMatchObject({ verifiedNoCandidate: 1, notReviewed: 0 })
+      expect(e.diagnostics.reviewSourceWellFormed).toBe(true)
+      expect(e.diagnostics.structuralAmbiguityCount).toBe(0)
+    })
+
+    it('array vazio com cobertura parcial segue sem provar ausência', async () => {
+      const e = await synthetic(async (q) => {
+        await addLegacy(q, { id: uid(321), company: COMPANY_A, year: 2026, month: 2 })
+        await addOpening(q, {
+          id: OPENING_A,
+          company: COMPANY_A,
+          reviews: [],
+          coverage: { stock: 'complete', legacy: 'partial_bounded', operational: 'complete' },
+        })
+        return evidence(q, COMPANY_A, OPENING_A, 2026, 2)
+      })
+      expect(e.linkCounts).toMatchObject({ verifiedNoCandidate: 0, notReviewed: 1 })
+      expect(e.diagnostics.reviewSourceWellFormed).toBe(true)
+    })
+
+    it('legacyRecordId em maiúsculas ainda casa com o registro (sem virar entrada perdida)', async () => {
+      const e = await synthetic(async (q) => {
+        await addLegacy(q, { id: uid(330), company: COMPANY_A, year: 2026, month: 2 })
+        await addSale(q, { id: uid(331), company: COMPANY_A, year: 2026, month: 2 })
+        await addDecision(q, { company: COMPANY_A, opening: OPENING_A, legacy: uid(330), sale: uid(331), state: 'distinct' })
+        await addOpening(q, {
+          id: OPENING_A,
+          company: COMPANY_A,
+          reviews: [review(uid(330).toUpperCase(), ['distinct'])],
+        })
+        return evidence(q, COMPANY_A, OPENING_A, 2026, 2)
+      })
+      expect(e.linkCounts).toMatchObject({ distinct: 1, notReviewed: 0 })
+    })
+  })
+
   describe('vínculo entre competências', () => {
     it('vínculo linked cruzando mês é contado nos dois meses e o registro continua linked no mês legado', async () => {
       const { feb, mar, jan } = await synthetic(async (q) => {
@@ -671,11 +854,21 @@ describe('internal.compute_bi04_monthly_overlap_evidence', () => {
     })
 
     it('a transação sintética termina em rollback: nada persiste', async () => {
-      const left = await pg.query(
-        `select (select count(*) from public.company_openings) as o, (select count(*) from public.legacy_sales_records) as l,
-                (select count(*) from public.sales) as s, (select count(*) from public.opening_overlap_decisions) as d`,
-      )
-      expect(Object.values(left.rows[0]!).map(Number)).toEqual([0, 0, 0, 0])
+      const count = async (): Promise<number[]> => {
+        const res = await pg.query(
+          `select (select count(*) from public.company_openings) as o, (select count(*) from public.legacy_sales_records) as l,
+                  (select count(*) from public.sales) as s, (select count(*) from public.opening_overlap_decisions) as d`,
+        )
+        return Object.values(res.rows[0]!).map(Number)
+      }
+      const before = await count()
+      await synthetic(async (q) => {
+        await addLegacy(q, { id: uid(180), company: COMPANY_A, year: 2026, month: 2 })
+        await addSale(q, { id: uid(280), company: COMPANY_A, year: 2026, month: 2 })
+        await addOpening(q, { id: OPENING_A, company: COMPANY_A, reviews: [] })
+        expect((await q('select count(*) as n from public.company_openings where id = $1', [OPENING_A])).rows[0]!.n).toBe('1')
+      })
+      expect(await count()).toEqual(before)
     })
   })
 })
