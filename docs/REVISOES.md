@@ -280,7 +280,7 @@ O Codex confirmou `265fca05d54fe8f7e0a22f69f9b8161efab3efa8` em `origin/feat/mig
 
 Aceitei a prévia integrada no SHA `29278d0` de `feat/mig-03-integracao`. Reexecutei 101 testes do App, da interface, do contrato e do serviço. Confirmei no CI `48929889279` a auditoria de grants, o teste HTTP com Auth e PostgREST, 109 testes de integração e o E2E com Chromium e Supabase em 320 e 1280 px. A revisão cobriu o fuso legado, a consulta do estado só ao entrar na etapa 5, o isolamento quando usuário ou empresa muda e o tratamento de custo indisponível, parcial ou zero.
 
-O aceite é da leitura integrada. A gravação com as validações de servidor e o ensaio privado ainda são necessários para concluir o marco MIG-03. A prévia mostra valores na entrega e a presença de ajustes pós-venda, com custo conhecido separado de lacunas.
+O aceite é da leitura integrada. A conclusão do marco MIG-03 depende de validar a gravação no servidor. O ensaio privado pertence à MIG-05. A prévia mostra valores na entrega e a presença de ajustes pós-venda, com custo conhecido separado de lacunas.
 
 ## Revisão do contrato BI-01
 
