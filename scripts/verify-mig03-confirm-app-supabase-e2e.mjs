@@ -24,6 +24,10 @@
  *   O Painel conciliado mostra os dois subtotais separados, sem soma, e os dois pares como pendentes de conferência;
  *   nada é reconciliado nem deduzido, e o banco não muda. Operacional, legado e consulta filtrada não mostram o cartão
  *   nem chamam a RPC; a Empresa B aparece sem despesas e nunca vê as da A; a RPC recusa terceiros e anônimo.
+ * - Exportação CSV e JSON do Painel conciliado (BI-04): a Blob entregue ao navegador é interceptada localmente (nada vai
+ *   para o disco). Na Empresa A, a apuração mensal de vendas do mês elegível sai com os mesmos centavos exatos da tela e da
+ *   API, no escopo só vendas antes do corte, igual em CSV e JSON, sem nenhuma consulta nova ao exportar. Depois da venda
+ *   legada retroativa e do F5, o arquivo traz só o diagnóstico (prova não verificada), sem dinheiro para aquele mês.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -202,6 +206,86 @@ async function seedPrecutoffExpenses(pgClient, { companyId, ownerId, batch, mont
     return { legacyId, obligations }
   } finally {
     await pgClient.query('set session_replication_role = origin')
+  }
+}
+
+const DOWNLOAD_HOOK = `(() => {
+  if (window.__hmDownloadHook) return;
+  window.__hmDownloadHook = true;
+  window.__hmDownloads = [];
+  const blobs = new Map();
+  const create = URL.createObjectURL.bind(URL);
+  URL.createObjectURL = (blob) => { const url = create(blob); blobs.set(url, blob); return url; };
+  const click = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {
+    const blob = this.download ? blobs.get(this.href) : null;
+    if (!blob) return click.call(this);
+    const filename = this.download;
+    blob.arrayBuffer().then((buffer) => {
+      const bytes = new Uint8Array(buffer);
+      window.__hmDownloads.push({
+        filename,
+        type: blob.type,
+        bom: bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf,
+        text: new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes),
+      });
+    });
+  };
+})()`
+const SALES_METRIC_PREFIX = 'reconciled_monthly_sales_'
+
+/** CSV do Painel (delimitador ";", aspas RFC 4180): metadados `meta:*` e linhas com os nomes de coluna do cabeçalho. */
+function parseExportCsv(text) {
+  const records = []
+  let record = []
+  let cell = ''
+  let quoted = false
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]
+    if (quoted) {
+      if (char === '"' && text[index + 1] === '"') { cell += '"'; index += 1 } else if (char === '"') quoted = false
+      else cell += char
+    } else if (char === '"') quoted = true
+    else if (char === ';') { record.push(cell); cell = '' } else if (char === '\r' && text[index + 1] === '\n') {
+      record.push(cell); records.push(record); record = []; cell = ''; index += 1
+    } else cell += char
+  }
+  record.push(cell)
+  records.push(record)
+  const headerIndex = records.findIndex((fields) => fields[0] === 'section' && fields[1] === 'metric_key')
+  if (headerIndex < 0) throw new Error('CSV exportado sem cabeçalho')
+  const header = records[headerIndex]
+  const meta = Object.fromEntries(records.slice(0, headerIndex).map(([key, value]) => [key.replace(/^meta:/, ''), value]))
+  const rows = records.slice(headerIndex + 1).filter((fields) => fields.length === header.length).map((fields) => {
+    const item = Object.fromEntries(header.map((name, position) => [name, fields[position]]))
+    return {
+      metricKey: item.metric_key,
+      dimensionKey: item.dimension_key,
+      source: item.source,
+      valueState: item.value_state,
+      valueKind: item.value_kind,
+      rawValue: item.raw_value === '' ? null : item.raw_value,
+      formattedValue: item.formatted_value.replace(/\u00a0/g, ' '),
+      reasonCode: item.reason_code === '' ? null : item.reason_code,
+    }
+  })
+  return { meta, rows }
+}
+
+function parseExportJson(text) {
+  const doc = JSON.parse(text)
+  return {
+    meta: doc.metadata,
+    rows: doc.rows.map((item) => ({
+      metricKey: item.metricKey,
+      dimensionKey: item.dimensionKey,
+      source: item.source,
+      valueState: item.valueState,
+      valueKind: item.valueKind,
+      rawValue: item.rawValue,
+      formattedValue: item.formattedValue.replace(/\u00a0/g, ' '),
+      reasonCode: item.reasonCode,
+    })),
   }
 }
 
@@ -1174,6 +1258,52 @@ function verifyExpensesCardWithRent(card, seededMonth, label) {
   if (problems.length > 0) throw new Error(`Cartão de despesas inesperado (${label}; ${problems.join(', ')}): ${JSON.stringify(card)}`)
 }
 
+/** Lê o que a pessoa vê na apuração mensal do mês, para comparar com o arquivo. */
+async function readMonthlySalesFigures(cdp, month) {
+  return cdp.eval(`(() => {
+    const clean = (value) => (value ?? '').replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
+    const root = document.querySelector('#hm-dash-monthly-sales-values');
+    const row = [...root.querySelectorAll('li[data-month-status="candidate"]')]
+      .find((item) => clean(item.firstElementChild?.textContent) === ${JSON.stringify(competenceLabel(month))});
+    return Object.fromEntries([...row?.querySelectorAll('dt') ?? []]
+      .map((label) => [clean(label.textContent), clean(label.nextElementSibling?.textContent)]));
+  })()`)
+}
+
+/** Clica em Exportar CSV/JSON, espera a Blob interceptada e confere que a exportação não consultou o servidor. */
+async function downloadExport(cdp, label, kind) {
+  const before = (await cdp.eval('window.__hmDownloads.length')) ?? 0
+  const requestsBefore = cdp.apiRequests.length
+  await clickButton(cdp, kind === 'csv' ? 'Exportar CSV' : 'Exportar JSON', 'main', true)
+  await waitForCondition(cdp, `window.__hmDownloads.length === ${before + 1}`, `arquivo ${kind.toUpperCase()} (${label})`)
+  await settle(800)
+  if (cdp.apiRequests.length !== requestsBefore) {
+    throw new Error(`${label}: exportar ${kind.toUpperCase()} não podia consultar o servidor: ${JSON.stringify(cdp.apiRequests.slice(requestsBefore))}`)
+  }
+  const file = await cdp.eval(`window.__hmDownloads[${before}]`)
+  const expectedType = kind === 'csv' ? 'text/csv;charset=utf-8' : 'application/json;charset=utf-8'
+  if (file.type !== expectedType || !/^painel-reconciled-posicao-\d{4}-\d{2}-\d{2}\.(csv|json)$/.test(file.filename) ||
+    !file.filename.endsWith(`.${kind}`) || file.bom !== (kind === 'csv')) {
+    throw new Error(`${label}: arquivo ${kind.toUpperCase()} fora do formato: ${JSON.stringify({ ...file, text: undefined })}`)
+  }
+  return kind === 'csv' ? { ...parseExportCsv(file.text.replace(/^\uFEFF/, '')), file } : { ...parseExportJson(file.text), file }
+}
+
+/** Exporta CSV e JSON e exige a mesma apuração mensal nos dois, da empresa e da fonte conciliada logada. */
+async function exportMonthlySales(cdp, label, companyId) {
+  const csv = await downloadExport(cdp, label, 'csv')
+  const json = await downloadExport(cdp, label, 'json')
+  if (csv.meta.company_id !== companyId || !csv.meta.source.startsWith('reconciled') ||
+    json.meta.companyId !== companyId || json.meta.source !== 'reconciled') {
+    throw new Error(`${label}: metadados do arquivo fora da empresa ou da fonte: ${JSON.stringify({ csv: csv.meta, json: json.meta })}`)
+  }
+  const salesRows = (parsed) => parsed.rows.filter((row) => row.metricKey.startsWith(SALES_METRIC_PREFIX))
+  if (JSON.stringify(salesRows(csv)) !== JSON.stringify(salesRows(json))) {
+    throw new Error(`${label}: CSV e JSON divergem na apuração mensal: csv=${JSON.stringify(salesRows(csv))} json=${JSON.stringify(salesRows(json))}`)
+  }
+  return { rows: salesRows(json), files: [csv.file.filename, json.file.filename] }
+}
+
 async function settle(ms = 600) {
   await sleep(ms)
 }
@@ -1318,6 +1448,7 @@ async function main() {
     cdp.positionCalls = []
     cdp.cashProofCalls = []
     cdp.expenseCalls = []
+    cdp.apiRequests = []
     const positionCallsById = new Map()
     cdp.on('Network.requestWillBeSent', async (params) => {
       try {
@@ -1378,6 +1509,13 @@ async function main() {
         cdp.errors.push(`Falha ao registrar a consulta das despesas: ${error instanceof Error ? error.message : error}`)
       }
     })
+    cdp.on('Network.requestWillBeSent', (params) => {
+      const url = params.request?.url ?? ''
+      if (url.startsWith(supabaseUrl)) cdp.apiRequests.push(`${params.request.method} ${url.slice(supabaseUrl.length).split('?')[0]}`)
+    })
+    // Intercepta localmente a Blob dos downloads (e vale também depois de F5): nada é gravado em disco.
+    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: DOWNLOAD_HOOK })
+    await cdp.eval(DOWNLOAD_HOOK)
     const reviewRequestIds = new Set()
     cdp.on('Network.requestWillBeSent', async (params) => {
       try {
@@ -1688,6 +1826,27 @@ async function main() {
     verifyExpensesCardWithRent(expensesCardA, monthly.windowFromMonth, 'Empresa A, conciliado')
     const expenseCallsA = cdp.expenseCalls.length
     assertExpenseRequests(cdp.expenseCalls, [companyAId], 'Painel conciliado da Empresa A')
+    // Exportação (Empresa A, apuração disponível): os mesmos centavos exatos da tela e da API, escopo só vendas antes do corte.
+    const shownSales = await readMonthlySalesFigures(cdp, monthly.windowFromMonth)
+    const exportedReady = await exportMonthlySales(cdp, 'Empresa A, apuração disponível', companyAId)
+    const monthRows = exportedReady.rows.filter((row) => row.dimensionKey === monthly.windowFromMonth)
+    const byMetric = Object.fromEntries(monthRows.map((row) => [row.metricKey.slice(SALES_METRIC_PREFIX.length), row]))
+    const moneyRows = exportedReady.rows.filter((row) => row.valueKind === 'money_cents')
+    const windowRow = exportedReady.rows.find((row) => row.metricKey === `${SALES_METRIC_PREFIX}window_status`)
+    const scopeRow = exportedReady.rows.find((row) => row.metricKey === `${SALES_METRIC_PREFIX}scope`)
+    const exactFromApi = { net_revenue: values.netRevenueCents, recognized_cost: values.recognizedCostCents, profit: values.salesProfitCents }
+    const shownByMetric = { net_revenue: 'Receita líquida', recognized_cost: 'Custo reconhecido', profit: 'Lucro de vendas' }
+    if (
+      windowRow?.rawValue !== 'ready' || windowRow.valueState !== 'available' ||
+      scopeRow?.rawValue !== 'pre_cutoff_sales_only' || scopeRow.valueState !== 'available' ||
+      !scopeRow.formattedValue.startsWith('Cada mês é apurado sozinho, só com vendas em meses inteiros anteriores ao corte.') ||
+      !scopeRow.formattedValue.includes('Não inclui despesas, patrimônio nem caixa') ||
+      byMetric.month_status?.rawValue !== 'candidate' ||
+      moneyRows.length !== 3 || moneyRows.some((row) => row.dimensionKey !== monthly.windowFromMonth || row.valueState !== 'available' || row.source !== 'reconciled') ||
+      Object.entries(exactFromApi).some(([metric, cents]) => byMetric[metric]?.rawValue !== cents || byMetric[metric].formattedValue !== shownSales[shownByMetric[metric]])
+    ) {
+      throw new Error(`Apuração exportada difere da tela e da API: arquivo=${JSON.stringify(exportedReady.rows)} tela=${JSON.stringify(shownSales)} api=${JSON.stringify(exactFromApi)}`)
+    }
     const positionCallsAfterReconciledA = cdp.positionCalls.length
     await selectDashboardSource(cdp, 'Operações do aplicativo')
     await waitForPositionCalls(cdp, positionCallsAfterReconciledA + 1, 'Painel operacional da Empresa A (de volta)')
@@ -1953,6 +2112,20 @@ async function main() {
     if (JSON.stringify(await waitForExpensesCard(cdp, 'Empresa A, depois do F5')) !== JSON.stringify(expensesCardA)) {
       throw new Error('O cartão de despesas mudou depois do F5')
     }
+    // Exportação depois da venda retroativa e do F5: diagnóstico sem dinheiro para aquele mês.
+    const exportedBlocked = await exportMonthlySales(cdp, 'Empresa A, depois da venda retroativa e do F5', companyAId)
+    const blockedWindow = exportedBlocked.rows.find((row) => row.metricKey === `${SALES_METRIC_PREFIX}window_status`)
+    const blockedScope = exportedBlocked.rows.find((row) => row.metricKey === `${SALES_METRIC_PREFIX}scope`)
+    if (
+      exportedBlocked.rows.length !== 2 ||
+      blockedWindow?.valueState !== 'unavailable' || blockedWindow.rawValue !== null || !blockedWindow.reasonCode ||
+      blockedWindow.formattedValue !== 'A prova da base mensal não está verificada' ||
+      blockedScope?.rawValue !== 'pre_cutoff_sales_only' ||
+      exportedBlocked.rows.some((row) => row.valueKind === 'money_cents' || row.dimensionKey === monthly.windowFromMonth) ||
+      exportedBlocked.rows.some((row) => ['150000', '100000', '50000'].includes(row.rawValue ?? ''))
+    ) {
+      throw new Error(`Arquivo após a venda retroativa deveria trazer só o diagnóstico, sem dinheiro do mês: ${JSON.stringify(exportedBlocked.rows)}`)
+    }
     // Filtro de registro no conciliado: sem cartão e sem consulta; ao limpar, o cartão e a mesma leitura voltam.
     const expenseCallsBeforeFilter = cdp.expenseCalls.length
     const positionCallsBeforeExpenseFilter = cdp.positionCalls.length
@@ -2035,6 +2208,16 @@ async function main() {
             evidenceRequests: cdp.evidenceRequests.length,
           },
           monthlySales: { exactCentsInApiAndDashboard: true, blockedAfterRetroactiveEntry: true, crossCompanyRejected: true },
+          exportedMonthlySales: {
+            interceptedBlobCsvAndJson: true,
+            sameExactCentsAsScreenAndApi: true,
+            preCutoffSalesOnlyScope: true,
+            csvEqualsJson: true,
+            noRequestWhileExporting: true,
+            afterRetroactiveSaleAndF5DiagnosticOnlyWithoutMoney: true,
+            files: [...exportedReady.files, ...exportedBlocked.files],
+            netRevenueCents: exactFromApi.net_revenue,
+          },
           precutoffExpenses: {
             month: monthly.windowFromMonth,
             separateSourceSubtotals: true,
