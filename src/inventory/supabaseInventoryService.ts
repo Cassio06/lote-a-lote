@@ -18,6 +18,14 @@ import {
   type ChangeListedPriceInput,
   type ChangeListedPriceResult,
   type CostState,
+  type CycleBaseCostOrigin,
+  type CycleBaseCostState,
+  type DisposalAbandonment,
+  type DisposalLossState,
+  type DisposalReasonCode,
+  type DisposalReconciliation,
+  type InventoryCycleRecord,
+  type InventoryDisposalRecord,
   type InventoryErrorCode,
   type InventoryItemDetail,
   type InventoryListItem,
@@ -29,6 +37,8 @@ import {
   type InventoryTotals,
   type PriceChangeAbandonment,
   type PriceChangeReconciliation,
+  type RecordDisposalInput,
+  type RecordDisposalResult,
   type RecordTechnicalEventInput,
   type RecordTechnicalEventResult,
   type TechnicalEventAbandonment,
@@ -40,6 +50,7 @@ const COST_ENTRIES_PAGE_SIZE = 500
 const ORIGIN_OPTIONS_PAGE_SIZE = 500
 const PRICE_CHANGE_COMMAND_TYPE = 'change_inventory_item_listed_price'
 const TECHNICAL_EVENT_COMMAND_TYPE = 'record_inventory_item_technical_event'
+const DISPOSAL_COMMAND_TYPE = 'record_inventory_disposal'
 
 interface RawAcquisitionRow
   extends Omit<AcquisitionRecord, 'contracted_amount_cents' | 'direct_freight_cents'> {
@@ -70,6 +81,47 @@ export interface RawQueryInventoryRow
   readonly is_available: boolean
   readonly age_state: AgeState
   readonly age_days: number | string | null
+  readonly current_cycle_number?: number | string | null
+  readonly cycle_entry_date?: string | null
+  readonly cycle_base_cost_cents?: number | string | null
+  readonly cycle_origin_sale_id?: string | null
+}
+
+interface RawInventoryCycleRow {
+  readonly id: string
+  readonly cycle_number: number | string
+  readonly entry_date: string
+  readonly origin_sale_id: string
+  readonly base_cost_state: CycleBaseCostState
+  readonly base_cost_cents: number | string | null
+  readonly base_allocated_cost_cents: number | string | null
+  readonly base_direct_cost_cents: number | string
+  readonly base_direct_cost_entry_count: number | string
+  readonly base_cost_origin: CycleBaseCostOrigin
+  readonly previous_item_version: number | string
+  readonly actor_user_id: string
+  readonly recorded_at: string
+}
+
+interface RawInventoryDisposalRow {
+  readonly id: string
+  readonly item_id: string
+  readonly cycle_number: number | string
+  readonly disposal_date: string
+  readonly competence_year: number | string
+  readonly competence_month: number | string
+  readonly reason_code: DisposalReasonCode
+  readonly reason_note: string | null
+  readonly previous_status: ItemOperationalStatus
+  readonly cost_state: CycleBaseCostState
+  readonly base_cost_cents: number | string | null
+  readonly direct_cost_cents: number | string
+  readonly direct_cost_entry_count: number | string
+  readonly management_loss_cents: number | string | null
+  readonly loss_state: DisposalLossState
+  readonly event_id: string
+  readonly actor_user_id: string
+  readonly recorded_at: string
 }
 
 interface RawItemCostEntryRow extends Omit<ItemCostEntryRecord, 'amount_cents'> {
@@ -203,6 +255,16 @@ export function normalizeInventoryListItem(row: RawQueryInventoryRow): Inventory
       ? parseOptionalMoneyCents(row.total_cost_cents)
       : item.allocated_cost_cents
 
+  const cycleFields =
+    row.current_cycle_number !== undefined && row.current_cycle_number !== null
+      ? {
+          cycleNumber: Number(row.current_cycle_number),
+          cycleEntryDate: row.cycle_entry_date ?? null,
+          cycleBaseCostCents: parseOptionalMoneyCents(row.cycle_base_cost_cents),
+          cycleOriginSaleId: row.cycle_origin_sale_id ?? null,
+        }
+      : {}
+
   return {
     item,
     origin,
@@ -210,6 +272,7 @@ export function normalizeInventoryListItem(row: RawQueryInventoryRow): Inventory
     directCostCents,
     directCostEntryCount,
     totalCostCents,
+    ...cycleFields,
     isPhysical: Boolean(row.is_physical),
     isAvailable: Boolean(row.is_available),
     ageState: row.age_state,
@@ -221,6 +284,83 @@ function normalizeCostEntryRow(row: RawItemCostEntryRow): ItemCostEntryRecord {
   return {
     ...row,
     amount_cents: parseMoneyCents(row.amount_cents),
+  }
+}
+
+function normalizeCycleRow(row: RawInventoryCycleRow): InventoryCycleRecord {
+  return {
+    id: row.id,
+    cycleNumber: Number(row.cycle_number),
+    entryDate: row.entry_date,
+    originSaleId: row.origin_sale_id,
+    baseCostState: row.base_cost_state,
+    baseCostCents: parseOptionalMoneyCents(row.base_cost_cents),
+    baseAllocatedCostCents: parseOptionalMoneyCents(row.base_allocated_cost_cents),
+    baseDirectCostCents: parseMoneyCents(row.base_direct_cost_cents),
+    baseDirectCostEntryCount: Number(row.base_direct_cost_entry_count),
+    baseCostOrigin: row.base_cost_origin,
+    previousItemVersion: Number(row.previous_item_version),
+    actorUserId: row.actor_user_id,
+    recordedAt: row.recorded_at,
+  }
+}
+
+function normalizeDisposalRow(row: RawInventoryDisposalRow): InventoryDisposalRecord {
+  return {
+    id: row.id,
+    itemId: row.item_id,
+    cycleNumber: Number(row.cycle_number),
+    disposalDate: row.disposal_date,
+    competenceYear: Number(row.competence_year),
+    competenceMonth: Number(row.competence_month),
+    reasonCode: row.reason_code,
+    reasonNote: row.reason_note,
+    previousStatus: row.previous_status,
+    costState: row.cost_state,
+    baseCostCents: parseOptionalMoneyCents(row.base_cost_cents),
+    directCostCents: parseMoneyCents(row.direct_cost_cents),
+    directCostEntryCount: Number(row.direct_cost_entry_count),
+    managementLossCents: parseOptionalMoneyCents(row.management_loss_cents),
+    lossState: row.loss_state,
+    cashMovementCents: 0,
+    eventId: row.event_id,
+    actorUserId: row.actor_user_id,
+    recordedAt: row.recorded_at,
+  }
+}
+
+function parseDisposalPayload(
+  replayed: boolean,
+  executionId: string,
+  payload: Record<string, unknown>,
+): RecordDisposalResult {
+  return {
+    replayed,
+    executionId,
+    itemId: String(payload.item_id),
+    sku: String(payload.sku),
+    cycleNumber: Number(payload.cycle_number),
+    eventId: String(payload.event_id),
+    disposalId: String(payload.disposal_id),
+    disposalDate: String(payload.disposal_date),
+    competenceYear: Number(payload.competence_year),
+    competenceMonth: Number(payload.competence_month),
+    reasonCode: payload.reason_code as DisposalReasonCode,
+    reasonNote: payload.reason_note ? String(payload.reason_note) : null,
+    previousStatus: payload.previous_status as ItemOperationalStatus,
+    newStatus: 'discarded',
+    previousVersion: Number(payload.previous_version),
+    version: Number(payload.version),
+    costState: payload.cost_state as CycleBaseCostState,
+    baseCostCents: parseOptionalMoneyCents(payload.base_cost_cents as number | string | null | undefined),
+    directCostCents: parseMoneyCents(payload.direct_cost_cents as number | string),
+    directCostEntryCount: Number(payload.direct_cost_entry_count),
+    managementLossCents: parseOptionalMoneyCents(
+      payload.management_loss_cents as number | string | null | undefined,
+    ),
+    lossState: payload.loss_state as DisposalLossState,
+    cashMovementCents: 0,
+    recordedAt: String(payload.recorded_at),
   }
 }
 
@@ -250,6 +390,14 @@ function parseTechnicalEventPayload(
     totalCostCents: parseOptionalMoneyCents(
       payload.total_cost_cents as number | string | null | undefined,
     ),
+    ...(payload.cycle_number !== undefined && payload.cycle_number !== null
+      ? {
+          cycleNumber: Number(payload.cycle_number),
+          cycleBaseCostCents: parseOptionalMoneyCents(
+            payload.cycle_base_cost_cents as number | string | null | undefined,
+          ),
+        }
+      : {}),
     previousStatus: payload.previous_status as ItemOperationalStatus,
     newStatus: payload.new_status as ItemOperationalStatus,
     previousCondition: payload.previous_condition as ItemCondition,
@@ -385,6 +533,40 @@ function mapSupabaseInventoryError(
           'Inspeção, avaria e manutenção pré-venda não são permitidas para unidade reservada, vendida, trocada ou descartada.',
       }
     }
+    if (message.includes('disposal is not permitted for unit in status')) {
+      return {
+        ok: false,
+        code: 'status_locked',
+        message:
+          'Só é possível descartar uma unidade em posse da empresa e sem reserva ativa. Unidades vendidas, trocadas ou já descartadas ficam fora do descarte.',
+      }
+    }
+    if (message.includes('returned unit requires an explicit approved evaluation')) {
+      return {
+        ok: false,
+        code: 'evaluation_required',
+        message:
+          'Uma unidade devolvida só fica disponível após uma avaliação aprovada. Registre a inspeção ou a conclusão da manutenção com resultado aprovado.',
+      }
+    }
+    if (
+      message.includes('disposal_date cannot precede') ||
+      message.includes('disposal_date cannot be before')
+    ) {
+      return {
+        ok: false,
+        code: 'validation',
+        message:
+          'A data do descarte não pode estar no futuro, ser anterior a 01/01/1970 nem anterior à entrada do ciclo atual da unidade.',
+      }
+    }
+    if (message.includes('reason_note is required') || message.includes('invalid reason_code')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'Informe um motivo válido e, em "Outro motivo", descreva o que aconteceu.',
+      }
+    }
     if (message.includes('unit is already in_maintenance')) {
       return {
         ok: false,
@@ -473,7 +655,7 @@ export function createSupabaseInventoryService(
       const { data, error } = await client
         .from('inventory_item_events')
         .select(
-          'id, company_id, item_id, acquisition_id, event_type, previous_status, new_status, business_date, recorded_at, actor_user_id, actor_source, command_execution_id, summary, details',
+          'id, company_id, item_id, acquisition_id, event_type, previous_status, new_status, business_date, recorded_at, actor_user_id, actor_source, command_execution_id, summary, details, cycle_number',
         )
         .eq('company_id', companyId)
         .eq('item_id', itemId)
@@ -511,7 +693,7 @@ export function createSupabaseInventoryService(
       const { data, error } = await client
         .from('item_cost_entries')
         .select(
-          'id, company_id, item_id, source_event_id, cost_origin, currency_code, amount_cents, business_date, description, actor_user_id, actor_source, command_execution_id, recorded_at',
+          'id, company_id, item_id, source_event_id, cost_origin, currency_code, amount_cents, business_date, description, actor_user_id, actor_source, command_execution_id, recorded_at, cycle_number',
         )
         .eq('company_id', companyId)
         .eq('item_id', itemId)
@@ -537,6 +719,54 @@ export function createSupabaseInventoryService(
     }
 
     return { ok: true, data: collected }
+  }
+
+  async function fetchItemCycles(
+    companyId: string,
+    itemId: string,
+  ): Promise<InventoryResult<readonly InventoryCycleRecord[]>> {
+    const { data, error } = await client
+      .from('inventory_item_cycles')
+      .select(
+        'id, cycle_number, entry_date, origin_sale_id, base_cost_state, base_cost_cents, base_allocated_cost_cents, base_direct_cost_cents, base_direct_cost_entry_count, base_cost_origin, previous_item_version, actor_user_id, recorded_at',
+      )
+      .eq('company_id', companyId)
+      .eq('item_id', itemId)
+      .order('cycle_number', { ascending: false })
+      .returns<RawInventoryCycleRow[]>()
+
+    if (error) {
+      return mapSupabaseInventoryError(
+        error,
+        'Não foi possível carregar os ciclos desta unidade.',
+      )
+    }
+    return { ok: true, data: (data ?? []).map(normalizeCycleRow) }
+  }
+
+  async function fetchItemDisposal(
+    companyId: string,
+    itemId: string,
+  ): Promise<InventoryResult<InventoryDisposalRecord | null>> {
+    const { data, error } = await client
+      .from('inventory_item_disposals')
+      .select(
+        'id, item_id, cycle_number, disposal_date, competence_year, competence_month, reason_code, reason_note, previous_status, cost_state, base_cost_cents, direct_cost_cents, direct_cost_entry_count, management_loss_cents, loss_state, event_id, actor_user_id, recorded_at',
+      )
+      .eq('company_id', companyId)
+      .eq('item_id', itemId)
+      .order('cycle_number', { ascending: false })
+      .limit(1)
+      .returns<RawInventoryDisposalRow[]>()
+
+    if (error) {
+      return mapSupabaseInventoryError(
+        error,
+        'Não foi possível carregar o descarte desta unidade.',
+      )
+    }
+    const row = data?.[0]
+    return { ok: true, data: row ? normalizeDisposalRow(row) : null }
   }
 
   return {
@@ -671,7 +901,7 @@ export function createSupabaseInventoryService(
       itemId: string,
     ): Promise<InventoryResult<InventoryItemDetail>> {
       try {
-        const [queryRes, eventsRes, costEntriesRes] = await Promise.all([
+        const [queryRes, eventsRes, costEntriesRes, cyclesRes, disposalRes] = await Promise.all([
           client.rpc('query_company_inventory', {
             p_company_id: companyId,
             p_item_id: itemId,
@@ -680,6 +910,8 @@ export function createSupabaseInventoryService(
           }),
           fetchAllItemEvents(companyId, itemId),
           fetchAllItemCostEntries(companyId, itemId),
+          fetchItemCycles(companyId, itemId),
+          fetchItemDisposal(companyId, itemId),
         ])
 
         if (queryRes.error) {
@@ -705,6 +937,14 @@ export function createSupabaseInventoryService(
 
         if (!costEntriesRes.ok) {
           return costEntriesRes
+        }
+
+        if (!cyclesRes.ok) {
+          return cyclesRes
+        }
+
+        if (!disposalRes.ok) {
+          return disposalRes
         }
 
         const row = normalizeInventoryListItem(rawRow)
@@ -740,6 +980,8 @@ export function createSupabaseInventoryService(
             origin,
             events: eventsRes.data,
             costEntries: costEntriesRes.data,
+            cycles: cyclesRes.data,
+            disposal: disposalRes.data,
             businessDate: String(payload.business_date),
             timezone: String(payload.timezone),
           },
@@ -1050,6 +1292,155 @@ export function createSupabaseInventoryService(
         return mapSupabaseInventoryError(
           { message: err instanceof Error ? err.message : String(err) },
           'Não foi possível cancelar o registro técnico anterior no servidor. A trava foi mantida para evitar duplicação.',
+        )
+      }
+    },
+
+    async recordDisposal(
+      input: RecordDisposalInput,
+    ): Promise<InventoryResult<RecordDisposalResult>> {
+      try {
+        const { data, error } = await client
+          .rpc('record_inventory_disposal', {
+            p_company_id: input.companyId,
+            p_idempotency_key: input.idempotencyKey,
+            p_item_id: input.itemId,
+            p_expected_version: input.expectedVersion,
+            p_disposal_date: input.disposalDate,
+            p_reason_code: input.reasonCode,
+            p_reason_note: input.reasonNote ?? null,
+          })
+          .returns<RpcCommandRow[]>()
+
+        if (error) {
+          return mapSupabaseInventoryError(
+            error,
+            'A resposta do servidor não pôde ser confirmada ao registrar o descarte. Verifique o resultado ou reenvie a mesma confirmação antes de editar.',
+          )
+        }
+
+        const row = Array.isArray(data) ? data[0] : (data as unknown as RpcCommandRow | undefined)
+        if (!row || !row.response_payload) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message:
+              'Resposta incompleta ao registrar o descarte. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
+          }
+        }
+
+        return {
+          ok: true,
+          data: parseDisposalPayload(Boolean(row.replayed), row.execution_id, row.response_payload),
+        }
+      } catch (err) {
+        return mapSupabaseInventoryError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'A resposta do servidor foi perdida ao registrar o descarte. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
+        )
+      }
+    },
+
+    async checkDisposal(
+      companyId: string,
+      idempotencyKey: string,
+    ): Promise<InventoryResult<DisposalReconciliation>> {
+      try {
+        const { data, error } = await client
+          .rpc('get_idempotent_command_result', {
+            p_company_id: companyId,
+            p_command_type: DISPOSAL_COMMAND_TYPE,
+            p_idempotency_key: idempotencyKey,
+          })
+          .returns<RpcReconcileRow[]>()
+
+        if (error) {
+          return mapSupabaseInventoryError(
+            error,
+            'Não foi possível verificar se o descarte anterior foi gravado no banco.',
+          )
+        }
+
+        const row = Array.isArray(data)
+          ? data[0]
+          : (data as unknown as RpcReconcileRow | undefined)
+
+        if (!row || row.command_status === 'not_found') {
+          return { ok: true, data: { status: 'not_found' } }
+        }
+        if (row.command_status === 'in_progress') {
+          return { ok: true, data: { status: 'in_progress' } }
+        }
+        if (row.command_status === 'abandoned') {
+          return { ok: true, data: { status: 'abandoned' } }
+        }
+        if (!row.found || !row.execution_id || !row.response_payload) {
+          return { ok: true, data: { status: 'not_found' } }
+        }
+
+        return {
+          ok: true,
+          data: {
+            status: 'completed',
+            result: parseDisposalPayload(true, row.execution_id, row.response_payload),
+          },
+        }
+      } catch (err) {
+        return mapSupabaseInventoryError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível verificar se o descarte anterior foi gravado no banco.',
+        )
+      }
+    },
+
+    async abandonDisposal(
+      companyId: string,
+      idempotencyKey: string,
+    ): Promise<InventoryResult<DisposalAbandonment>> {
+      try {
+        const { data, error } = await client
+          .rpc('abandon_idempotent_command', {
+            p_company_id: companyId,
+            p_command_type: DISPOSAL_COMMAND_TYPE,
+            p_idempotency_key: idempotencyKey,
+          })
+          .returns<RpcAbandonRow[]>()
+
+        if (error) {
+          return mapSupabaseInventoryError(
+            error,
+            'Não foi possível cancelar o descarte anterior no servidor. A trava foi mantida para evitar duplicação.',
+          )
+        }
+
+        const row = Array.isArray(data)
+          ? data[0]
+          : (data as unknown as RpcAbandonRow | undefined)
+
+        if (!row) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message:
+              'Resposta incompleta ao cancelar a tentativa anterior. A trava foi mantida para evitar duplicação.',
+          }
+        }
+
+        if (row.outcome === 'completed' && row.execution_id && row.response_payload) {
+          return {
+            ok: true,
+            data: {
+              outcome: 'completed',
+              result: parseDisposalPayload(true, row.execution_id, row.response_payload),
+            },
+          }
+        }
+
+        return { ok: true, data: { outcome: 'abandoned' } }
+      } catch (err) {
+        return mapSupabaseInventoryError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'Não foi possível cancelar o descarte anterior no servidor. A trava foi mantida para evitar duplicação.',
         )
       }
     },

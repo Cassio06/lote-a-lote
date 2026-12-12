@@ -8,14 +8,18 @@ import {
   describeActor,
   describeAge,
   describeCost,
+  describeCycleLabel,
+  describeDisposalLoss,
   describeListedPrice,
   extractPriceHistory,
   formatPriceDelta,
   isAvailableStatus,
+  isDisposableStatus,
   isExitedStatus,
   isPhysicalStatus,
   parseAgeBoundInput,
   splitEventsIntoCycles,
+  validateDisposalInput,
   validateListedPriceInput,
 } from './inventory'
 
@@ -284,5 +288,103 @@ describe('domain/inventory — regras puras da EST-02', () => {
     )
     expect(describeActor(null, 'system', 'user-1')).toBe('Sistema')
     expect(describeActor(null, 'migration', 'user-1')).toBe('Migração')
+  })
+})
+
+describe('domain/inventory — ciclos e descarte (NEG-04)', () => {
+  it('agrupa eventos pelo ciclo do servidor sem misturar saídas anteriores ao ciclo vigente', () => {
+    const events = [
+      makeEvent({ id: 'e1', event_type: 'acquired', recorded_at: '2026-12-01T10:00:00Z' }),
+      makeEvent({ id: 'e2', event_type: 'sold', recorded_at: '2026-12-02T10:00:00Z' }),
+      makeEvent({ id: 'e3', event_type: 'returned', recorded_at: '2026-12-05T10:00:00Z' }),
+      makeEvent({ id: 'e4', event_type: 'sold', recorded_at: '2026-12-07T10:00:00Z' }),
+      makeEvent({ id: 'e5', event_type: 'returned', recorded_at: '2026-12-09T10:00:00Z' }),
+    ].map((event, index) => ({ ...event, cycle_number: [1, 1, 2, 2, 3][index] }))
+
+    const cycles = splitEventsIntoCycles(events)
+    expect(cycles.map((cycle) => cycle.number)).toEqual([1, 2, 3])
+    expect(cycles.map((cycle) => cycle.isCurrent)).toEqual([false, false, true])
+    expect(cycles[0]!.events.map((event) => event.id)).toEqual(['e2', 'e1'])
+    expect(cycles[1]!.events.map((event) => event.id)).toEqual(['e4', 'e3'])
+    expect(cycles[2]!.events.map((event) => event.id)).toEqual(['e5'])
+  })
+
+  it('usa o evento returned como fallback quando algum evento não traz o ciclo', () => {
+    const events = [
+      { ...makeEvent({ id: 'e1', recorded_at: '2026-12-01T10:00:00Z' }), cycle_number: 1 },
+      makeEvent({ id: 'e2', event_type: 'returned', recorded_at: '2026-12-05T10:00:00Z' }),
+    ]
+    const cycles = splitEventsIntoCycles(events)
+    expect(cycles.map((cycle) => cycle.number)).toEqual([1, 2])
+  })
+
+  it('rotula ciclos e permite descartar somente unidades em posse e sem reserva', () => {
+    expect(describeCycleLabel(1)).toBe('Ciclo 1 · compra original')
+    expect(describeCycleLabel(3)).toBe('Ciclo 3 · devolução e revenda')
+    for (const status of [
+      'pending_inspection',
+      'available',
+      'in_maintenance',
+      'returned_for_inspection',
+    ] as const) {
+      expect(isDisposableStatus(status)).toBe(true)
+    }
+    for (const status of ['reserved', 'sold', 'traded', 'discarded'] as const) {
+      expect(isDisposableStatus(status)).toBe(false)
+    }
+  })
+
+  it('valida motivo, observação e data do descarte como o servidor', () => {
+    const base = {
+      reasonCode: 'physical_damage',
+      reasonNote: '  Queda no transporte ',
+      disposalDate: '2026-12-10',
+      today: '2026-12-11',
+      cycleEntryDate: '2026-12-05',
+    }
+    expect(validateDisposalInput(base)).toEqual({
+      ok: true,
+      reasonCode: 'physical_damage',
+      reasonNote: 'Queda no transporte',
+    })
+    expect(validateDisposalInput({ ...base, reasonNote: '   ' })).toMatchObject({
+      ok: true,
+      reasonNote: null,
+    })
+    expect(validateDisposalInput({ ...base, reasonCode: 'x' })).toMatchObject({ ok: false })
+    expect(validateDisposalInput({ ...base, reasonCode: 'other', reasonNote: ' ' })).toMatchObject({
+      ok: false,
+    })
+    expect(validateDisposalInput({ ...base, reasonNote: 'a'.repeat(241) })).toMatchObject({
+      ok: false,
+    })
+    expect(validateDisposalInput({ ...base, disposalDate: '' })).toMatchObject({ ok: false })
+    expect(validateDisposalInput({ ...base, disposalDate: '1969-12-31' })).toMatchObject({
+      ok: false,
+    })
+    expect(validateDisposalInput({ ...base, disposalDate: '2026-12-12' })).toMatchObject({
+      ok: false,
+    })
+    expect(validateDisposalInput({ ...base, disposalDate: '2026-12-04' })).toMatchObject({
+      ok: false,
+    })
+    expect(validateDisposalInput({ ...base, cycleEntryDate: null, disposalDate: '2026-12-04' })).toMatchObject({
+      ok: true,
+    })
+  })
+
+  it('descreve a perda gerencial: valor, zero apurado e indisponível para custo desconhecido', () => {
+    const known = describeDisposalLoss('recognized', parseMoneyCents(69000), 'known')
+    expect(known).toMatchObject({ available: true, tone: 'normal' })
+    expect(known.value).toContain('690,00')
+    expect(known.note).toContain('sem lançamento de caixa')
+
+    const zero = describeDisposalLoss('recognized', parseMoneyCents(0), 'known')
+    expect(zero.available).toBe(true)
+    expect(zero.note).toContain('Zero apurado')
+
+    const unknown = describeDisposalLoss('unavailable', null, 'unknown')
+    expect(unknown).toMatchObject({ available: false, value: 'Indisponível', tone: 'attention' })
+    expect(unknown.note).toContain('sem lançamento de caixa')
   })
 })
