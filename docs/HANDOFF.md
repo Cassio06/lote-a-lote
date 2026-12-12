@@ -9,13 +9,14 @@
 - `docs/handoff-claude` em `a5b8714` (sobre `bba6c00`): governança do Claude.
 - `test/mvp01-recuperacao-preco` em `e3b8f90` (sobre `a5b8714`). Cenário 8 do CA-17: resposta perdida na alteração de preço, recuperada só por consulta, com 1 execução e 1 evento no banco e marcador em `sessionStorage` removido. Local: tsc, eslint, vitest src (1832) e build verdes. CA-17 completo verde 2× em Supabase descartável. CI [49014248998](https://github.com/Cassio06/hardware-manager/actions/runs/49014248998) verde em `cb0ae52`.
 - `test/mvp01-ca46-retorno-painel` (sobre `343b05a`, CI 49015368939 verde): CA-46 em 320 px, a volta do ranking ao Painel preserva a competência, o lucro do recorte e a consulta ao servidor, e foca `#conteudo-principal`. O E2E BI-01 passou verde em Supabase descartável; tsc, eslint, vitest src (1832) e build verdes. CI [49018346532](https://github.com/Cassio06/hardware-manager/actions/runs/49018346532) verde em `71d194a`.
+- `test/mvp01-jornada-compra-troca-venda` em `e3a23de` (sobre `1bcfef5`): novo E2E `verify-mvp01-jornada` (no CI após o CA-17), em 320 px e só pela interface. Compra de R$ 1.000 em M1 (mês anterior), triagem pela ficha técnica, troca 1:1 com volta de R$ 300 em D1, venda da recebida por R$ 900 em M2 (mês atual) e Painel M2 + GPU com ranking e volta (CA-46). Constantes independentes conferidas no banco: linhagem, custo 1.000 reconhecido uma vez (700 carregado), caixa por data efetiva (−1.000, +300 em D1, +900) e lucro de 200 só em M2, também no RPC e na tela. Verde em Supabase descartável; tsc, eslint, vitest src (1832) e build verdes. CI a confirmar.
 - 20 de 25 marcos obrigatórios com aceite técnico.
 
 ## Frente ativa: MVP-01
 
 Cobertura E2E do CA-17 (`scripts/verify-mvp01-ca17-app-supabase-e2e.mjs`): reconsulta entre sessões, offline e reconexão, resposta segurada, conflito de versão e sessão expirada. CA-20 (venda em 320, 390 e 1280 px) está em `verify-neg02`. A recuperação após resposta perdida está provada em troca (`verify-neg03`, CA-10) e reserva (`verify-neg01`).
 
-Última tarefa: [MVP-01-CA46-RETORNO-PAINEL](tarefas/MVP-01-CA46-RETORNO-PAINEL.md). Antes dela: [MVP-01-RECUPERACAO-PRECO](tarefas/MVP-01-RECUPERACAO-PRECO.md), entregue em `e3b8f90`. Limite do CA-46: o app foca o conteúdo principal ao voltar, mas não restaura a rolagem nem o cartão de origem. Avaliar com Cássio se isso deve virar requisito. Limites: a queda é simulada via CDP, o teste roda em Chromium headless, e o contrato citava `localStorage`, mas o app usa `sessionStorage`.
+Última tarefa: [MVP-01-JORNADA-COMPRA-TROCA-VENDA](tarefas/MVP-01-JORNADA-COMPRA-TROCA-VENDA.md). Antes: [MVP-01-CA46-RETORNO-PAINEL](tarefas/MVP-01-CA46-RETORNO-PAINEL.md) e [MVP-01-RECUPERACAO-PRECO](tarefas/MVP-01-RECUPERACAO-PRECO.md), entregue em `e3b8f90`. Limite do CA-46: o app foca o conteúdo principal ao voltar, mas não restaura a rolagem nem o cartão de origem. Avaliar com Cássio se isso deve virar requisito. Limites: a queda é simulada via CDP, o teste roda em Chromium headless, e o contrato citava `localStorage`, mas o app usa `sessionStorage`.
 
 ## Próximos passos
 
