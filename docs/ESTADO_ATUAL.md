@@ -19,7 +19,8 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em execução | MIG-03 · Conciliação e abertura | Contrato v3 e busca interna de estoque em `4779863` com CI `48925508548` verde. A tela de prévia do Claude está no checkpoint local `dbbac45`. Claude Backend implementa a consulta no Supabase em `feat/mig-03` e Antigravity Neon High prepara a integração e o E2E em worktree separada. Gravação, data de corte e saldos reais dependem das decisões de abertura. [Preparação](tarefas/MIG-03-PREPARACAO.md). |
+| Em execução | MIG-03 · Conciliação e abertura | Backend somente leitura `ccc4989`, CI `48927744226` verde. Frontend `cc308bc` com base de entrega explícita. Integração parcial `d5a15e4`, CI `48927541615` verde. Antigravity liga serviço, corrige o fuso legado e testa o App com Supabase. Gravação, data de corte e saldos reais dependem das decisões de abertura. [Preparação](tarefas/MIG-03-PREPARACAO.md). |
+| Em execução | BI-01 · Métricas mensais | Contrato `0af6216` publicado em `feat/bi-01`. Antigravity corrige cobertura de fechamento, atribuição de caixa e filtros. [Preparação](tarefas/BI-01-PREPARACAO.md) · [Revisão](REVISOES.md#revisão-do-contrato-bi-01). |
 | Aceite de Cássio | NEG-04 · Estornos, devoluções e descarte | Aceite técnico em `c17427e`, CI `48921112637` verde. Validação física e integração estável pendentes. [Parecer](REVISOES.md#aceite-técnico-da-neg-04). |
 | Aceite de Cássio | MIG-02 · Confirmação de histórico | Aceite técnico em `4a059bd`, CI `48909851771` verde. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-mig-02). |
 | Aceite de Cássio | MIG-01 · Preparação de planilhas | Aceite técnico em `4fe471c`. Validação física pendente. A efetivação do histórico e o ensaio privado seguem MIG-02/03/05. |

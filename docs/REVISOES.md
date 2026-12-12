@@ -276,6 +276,16 @@ Parecer aprovado tecnicamente. O E2E da NEG-04 passa por devolução, cancelamen
 
 O Codex confirmou `265fca05d54fe8f7e0a22f69f9b8161efab3efa8` em `origin/feat/mig-03`, conferiu o diff e reexecutou 62 testes focados. A implementação de gravação aguarda três correções no contrato. O hash de revisão precisa abranger o contexto que altera a prévia. O vínculo de estoque deve distinguir a unidade existente dos dados da planilha e seus efeitos. A conciliação precisa sinalizar cobertura incompleta e oferecer ação quando o conjunto de candidatos superar o limite. O Claude Backend recebeu os cenários de regressão. Corte e valores reais seguem pendentes.
 
+## Revisão do contrato BI-01
+
+No SHA `0af6216` de `feat/bi-01`, os 12 testes focados passaram na reexecução do Codex. A revisão por diff identificou três pontos a resolver antes da integração.
+
+- Fechamento com atividade e cobertura declarada ausente pode aparecer como completo e entrar no recorde. A elegibilidade precisa exigir cobertura explicitamente completa ou zero de atividade verificado.
+- Atribuição de caixa pelo conjunto de linhas filtradas pode tratar um kit de dois lotes como pertencente a um único lote. Use as linhas autorizadas do fato inteiro e mantenha a parcela sem atribuição verificável separada. A recuperação de encargo do kit precisa respeitar a mesma fronteira.
+- A série legada ignora filtros sem taxonomia correspondente. O contrato precisa rejeitar esses filtros ou deixar o recorte explícito. Para o caixa operacional, indique quais filtros puderam ser aplicados e represente a consulta omitida sem zeros.
+
+O Antigravity retomou os três pontos em `ctx_3cf8fa3bdf31`. O contrato e a integração da BI-01 aguardam a reavaliação do corretivo.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
