@@ -3,6 +3,7 @@ import { parseMoneyCents, type MoneyCents } from '../domain/contracts'
 import type { SignedMoneyCents } from '../domain/sales'
 import type { ManagerialMonthlyResultSlice } from '../finance/types'
 import {
+  AnalyticsQueryValidationError,
   BI01_CONTRACT_VERSION,
   BI01_PENDING_POLICIES_SNAPSHOT,
   areMonthlyAnalyticsQueriesEqual,
@@ -282,6 +283,15 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
       expect(rollup.capitalRecoveryPolicy).toBe('deferred_to_bi03_d22')
 
       // Série de caixa estritamente separada, obedecendo datas efetivas (fev saída, mai/jun entradas)
+      expect(report.cashSeries.status).toBe('available')
+      if (report.cashSeries.status !== 'available') {
+        throw new Error('Esperava cashSeries available.')
+      }
+      expect(report.cashSeries.cashWindow).toEqual({
+        kind: 'query_period',
+        startMonth: '2026-02',
+        endMonth: '2026-06',
+      })
       const cashByKey = new Map(report.cashSeries.byMonth.map((c) => [c.competenceKey, c]))
       expect(cashByKey.get('2026-02')!.outflowsCents).toBe(2500_00n)
       expect(cashByKey.get('2026-02')!.inflowsCents).toBe(0n)
@@ -290,9 +300,27 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
       expect(cashByKey.get('2026-05')!.inflowsCents).toBe(1500_00n)
       expect(cashByKey.get('2026-06')!.inflowsCents).toBe(2500_00n)
       expect(report.cashSeries.totalNetCashFlowCents).toBe(1500_00n)
-      expect(rollup.attributedCashInflowsCents).toBe(4000_00n)
-      expect(rollup.attributedCashOutflowsCents).toBe(2500_00n)
-      expect(rollup.attributedNetCashCents).toBe(1500_00n)
+      expect(rollup.attributedCash).toEqual({
+        status: 'available',
+        cashWindow: {
+          kind: 'query_period',
+          startMonth: '2026-02',
+          endMonth: '2026-06',
+        },
+        inflowsCents: 4000_00n,
+        outflowsCents: 2500_00n,
+        netCashCents: 1500_00n,
+        cashEntryIds: [
+          'cash-buy-pc',
+          'cash-rcpt-apr-sale',
+          'cash-rcpt-mar-sale',
+          'cash-repair-gpu',
+        ],
+        unattributedMixedSaleCashInflowsCents: 0n,
+        unattributedMixedSaleCashOutflowsCents: 0n,
+        unattributedMixedSaleCashEntryIds: [],
+        capitalRecoveryPolicy: 'deferred_to_bi03_d22',
+      })
     })
 
     it('impede dupla contagem de custo para o mesmo ciclo da unidade, permitindo ciclo 2 após devolução (NEG-04)', () => {
@@ -475,6 +503,35 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
             },
           ],
           cashEntries,
+          periodClosings: [
+            {
+              competenceYear: 2026,
+              competenceMonth: 3,
+              source: 'operational',
+              closingStatus: 'closed',
+              declaredCoverage: 'complete',
+              closedAt: '2026-04-01T12:00:00Z',
+              zeroActivityVerified: false,
+            },
+            {
+              competenceYear: 2026,
+              competenceMonth: 4,
+              source: 'operational',
+              closingStatus: 'closed',
+              declaredCoverage: 'complete',
+              closedAt: '2026-05-01T12:00:00Z',
+              zeroActivityVerified: false,
+            },
+            {
+              competenceYear: 2026,
+              competenceMonth: 5,
+              source: 'operational',
+              closingStatus: 'unconfirmed',
+              declaredCoverage: 'complete',
+              closedAt: null,
+              zeroActivityVerified: false,
+            },
+          ],
         },
         { source: 'operational', startMonth: '2026-02', endMonth: '2026-05' },
       )
@@ -540,6 +597,10 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
       })
 
       // Caixa separado: fev +500, abr +500 - 1100 = -600, mai +100 -> líquido total = 0
+      expect(report.cashSeries.status).toBe('available')
+      if (report.cashSeries.status !== 'available') {
+        throw new Error('Esperava cashSeries available.')
+      }
       const cashByKey = new Map(report.cashSeries.byMonth.map((c) => [c.competenceKey, c]))
       expect(cashByKey.get('2026-02')!.netCashFlowCents).toBe(500_00n)
       expect(cashByKey.get('2026-03')!.entryCount).toBe(0)
@@ -603,6 +664,26 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
             }),
           ],
           disposals,
+          periodClosings: [
+            {
+              competenceYear: 2026,
+              competenceMonth: 3,
+              source: 'operational',
+              closingStatus: 'closed',
+              declaredCoverage: 'complete',
+              closedAt: '2026-04-01T12:00:00Z',
+              zeroActivityVerified: false,
+            },
+            {
+              competenceYear: 2026,
+              competenceMonth: 4,
+              source: 'operational',
+              closingStatus: 'closed',
+              declaredCoverage: 'complete',
+              closedAt: '2026-05-01T12:00:00Z',
+              zeroActivityVerified: false,
+            },
+          ],
         },
         { source: 'operational', startMonth: '2026-03', endMonth: '2026-04' },
       )
@@ -623,7 +704,10 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
         value: null,
         reason: 'cost_unknown',
       })
-      expect(report.cashSeries.totalEntryCount).toBe(0)
+      expect(report.cashSeries.status).toBe('available')
+      if (report.cashSeries.status === 'available') {
+        expect(report.cashSeries.totalEntryCount).toBe(0)
+      }
     })
   })
 
@@ -728,13 +812,20 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
       expect(mar.realizedProfit).toEqual({ status: 'unavailable', value: null, reason: 'no_data' })
       expect(mar.recordEligibility).toEqual({
         eligible: false,
-        exclusionReasons: ['not_closed', 'no_data'],
+        exclusionReasons: ['not_closed', 'missing_coverage_evidence', 'no_data'],
       })
 
       // Abril parcial aparece separado em partialHighlights com flag exceedsClosedRecord = true
       const apr = report.competenceSeries[3]!
       expect(apr.closingStatus).toBe('open_partial')
       expect(apr.coverageStatus).toBe('partial_period')
+      expect(apr.realizedProfit).toEqual({
+        status: 'partial',
+        knownValue: 1200_00n,
+        knownRecordCount: 1,
+        unavailableRecordCount: 0,
+        reason: 'partial_period_coverage',
+      })
       expect(apr.recordEligibility.eligible).toBe(false)
       expect(report.recordSummary.partialHighlights).toHaveLength(1)
       expect(report.recordSummary.partialHighlights[0]!).toMatchObject({
@@ -931,13 +1022,25 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
         exclusionReasons: ['incomplete_cost_coverage'],
       })
 
-      // Mês contendo somente venda com custo zero confirmado -> lucro disponível, ROI indisponível por denominador zero
+      // Mês contendo somente venda com custo zero confirmado (com cobertura completa declarada) -> lucro disponível, ROI indisponível por denominador zero
+      const completeMarchClosing: readonly ExplicitPeriodClosingState[] = [
+        {
+          competenceYear: 2026,
+          competenceMonth: 3,
+          source: 'operational',
+          closingStatus: 'closed',
+          declaredCoverage: 'complete',
+          closedAt: '2026-04-01T12:00:00Z',
+          zeroActivityVerified: false,
+        },
+      ]
       const zeroOnlyReport = buildOperationalMonthlyAnalytics(
         {
           companyId: SYNTHETIC_COMPANY_ID,
           businessDate: '2026-04-05',
           timezone: 'America/Sao_Paulo',
           saleUnits: [zeroCostUnit],
+          periodClosings: completeMarchClosing,
         },
         { source: 'operational', startMonth: '2026-03', endMonth: '2026-03' },
       )
@@ -951,13 +1054,14 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
         reason: 'zero_confirmed_cost_denominator',
       })
 
-      // Mês contendo somente venda com prejuízo -> prejuízo negativo visível
+      // Mês contendo somente venda com prejuízo (com cobertura completa declarada) -> prejuízo negativo visível
       const negOnlyReport = buildOperationalMonthlyAnalytics(
         {
           companyId: SYNTHETIC_COMPANY_ID,
           businessDate: '2026-04-05',
           timezone: 'America/Sao_Paulo',
           saleUnits: [negativeUnit],
+          periodClosings: completeMarchClosing,
         },
         { source: 'operational', startMonth: '2026-03', endMonth: '2026-03' },
       )
@@ -1035,6 +1139,17 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
               resolvedAmountCents: cents(150_00),
               zeroConfirmed: false,
               cashImpactStatus: 'not_paid_not_cash',
+            },
+          ],
+          periodClosings: [
+            {
+              competenceYear: 2026,
+              competenceMonth: 3,
+              source: 'legacy',
+              closingStatus: 'closed',
+              declaredCoverage: 'complete',
+              closedAt: '2026-04-01T12:00:00Z',
+              zeroActivityVerified: false,
             },
           ],
         },
@@ -1203,6 +1318,17 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
               competenceMonth: 3,
               amountCents: cents(250_00),
               description: 'Despesa geral sintética de março',
+            },
+          ],
+          periodClosings: [
+            {
+              competenceYear: 2026,
+              competenceMonth: 3,
+              source: 'operational',
+              closingStatus: 'closed',
+              declaredCoverage: 'complete',
+              closedAt: '2026-04-01T12:00:00Z',
+              zeroActivityVerified: false,
             },
           ],
         },
@@ -1438,6 +1564,7 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
       })
 
       // Filtro por acq-a isola somente a linha de acq-a no ajuste multi-aquisição (não vaza os -R$ 300 de acq-b)
+      // e NÃO atribui 100% da recuperação de encargo da venda mista (sale-mixed-1) a acq-a!
       const filtered = buildOperationalMonthlyAnalytics(
         {
           companyId: SYNTHETIC_COMPANY_ID,
@@ -1448,6 +1575,26 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
           chargeRecoveries: [recFromNeg04],
           disposals: [dispFromNeg04],
           cashEntries: [cashFromFinance],
+          periodClosings: [
+            {
+              competenceYear: 2026,
+              competenceMonth: 3,
+              source: 'operational',
+              closingStatus: 'unconfirmed',
+              declaredCoverage: 'complete',
+              closedAt: null,
+              zeroActivityVerified: false,
+            },
+            {
+              competenceYear: 2026,
+              competenceMonth: 4,
+              source: 'operational',
+              closingStatus: 'unconfirmed',
+              declaredCoverage: 'complete',
+              closedAt: null,
+              zeroActivityVerified: false,
+            },
+          ],
         },
         {
           source: 'operational',
@@ -1461,14 +1608,25 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
         status: 'available',
         value: 150_00n,
       })
-      // Abril filtrado por acq-a: ajuste linha A (-150) + recuperação (20) - descarte A (250) = -380
+      // Abril filtrado por acq-a: ajuste linha A (-150) - descarte A (250) = -400; recuperação de R$ 20 da venda mista fica na empresa
       expect(filtered.competenceSeries[1]!.adjustmentsKnownProfitImpactCents).toBe(-150_00n)
+      expect(filtered.competenceSeries[1]!.chargeRecoveriesTotalCents).toBe(0n)
       expect(filtered.competenceSeries[1]!.disposalKnownLossCents).toBe(250_00n)
       expect(filtered.competenceSeries[1]!.realizedProfit).toEqual({
         status: 'available',
-        value: -380_00n,
+        value: -400_00n,
       })
-      expect(filtered.cashSeries.totalOutflowsCents).toBe(250_00n)
+      expect(filtered.sliceAttributionGaps).toMatchObject({
+        hasGaps: true,
+        unattributedChargeRecoveryCount: 1,
+        unattributedChargeRecoveriesCents: 20_00n,
+        unattributedChargeRecoveryIds: ['rec-direct-1'],
+        companyTotalChargeRecoveriesCents: 20_00n,
+      })
+      expect(filtered.cashSeries.status).toBe('available')
+      if (filtered.cashSeries.status === 'available') {
+        expect(filtered.cashSeries.totalOutflowsCents).toBe(250_00n)
+      }
 
       // Sem meses fechados, recorde fica indisponível (nunca usa mês aberto)
       expect(filtered.recordSummary.status).toBe('unavailable')
@@ -1518,6 +1676,772 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
           { source: 'operational', startMonth: '2026-03', endMonth: '2026-03' },
         ),
       ).toThrow(/closedAt válido/)
+    })
+  })
+
+  describe('Regressão Codex 1 · Fechamento e cobertura explícita (operacional e legado)', () => {
+    it('impede recorde e totais completos quando closed possui declaredCoverage=missing em operacional e legado', () => {
+      const opReport = buildOperationalMonthlyAnalytics(
+        {
+          companyId: SYNTHETIC_COMPANY_ID,
+          businessDate: '2026-06-15',
+          timezone: 'America/Sao_Paulo',
+          saleUnits: [
+            // Jan: closed + declaredCoverage='missing' -> NÃO pode virar complete nem vencer recorde!
+            makeUnit({
+              saleId: 's-op-jan',
+              saleLineId: 'l-op-jan',
+              itemId: 'i-op-jan',
+              deliveryDate: '2026-01-10',
+              competenceYear: 2026,
+              competenceMonth: 1,
+              grossAmountCents: cents(3000_00),
+              allocatedCostCents: cents(1500_00),
+              profitCents: signedCents(1500_00),
+            }),
+            // Fev: open_partial + declaredCoverage='partial' -> parcial
+            makeUnit({
+              saleId: 's-op-feb',
+              saleLineId: 'l-op-feb',
+              itemId: 'i-op-feb',
+              deliveryDate: '2026-02-12',
+              competenceYear: 2026,
+              competenceMonth: 2,
+              grossAmountCents: cents(2000_00),
+              allocatedCostCents: cents(1000_00),
+              profitCents: signedCents(1000_00),
+            }),
+            // Mar: closed + declaredCoverage='complete' -> único elegível ao recorde (R$ 600)
+            makeUnit({
+              saleId: 's-op-mar',
+              saleLineId: 'l-op-mar',
+              itemId: 'i-op-mar',
+              deliveryDate: '2026-03-15',
+              competenceYear: 2026,
+              competenceMonth: 3,
+              grossAmountCents: cents(1600_00),
+              allocatedCostCents: cents(1000_00),
+              profitCents: signedCents(600_00),
+            }),
+          ],
+          generalExpensesReference: [
+            // Abr: mês com despesa geral registrada e SEM venda, sem zero verificado
+            {
+              obligationId: 'exp-op-apr',
+              competenceDate: '2026-04-05',
+              competenceYear: 2026,
+              competenceMonth: 4,
+              amountCents: cents(300_00),
+              description: 'Aluguel sintético abril',
+            },
+            // Mai: mês com despesa geral registrada e SEM venda, COM zero verificado e cobertura completa
+            {
+              obligationId: 'exp-op-may',
+              competenceDate: '2026-05-05',
+              competenceYear: 2026,
+              competenceMonth: 5,
+              amountCents: cents(300_00),
+              description: 'Aluguel sintético maio',
+            },
+          ],
+          periodClosings: [
+            {
+              competenceYear: 2026,
+              competenceMonth: 1,
+              source: 'operational',
+              closingStatus: 'closed',
+              declaredCoverage: 'missing',
+              closedAt: '2026-02-01T10:00:00Z',
+              zeroActivityVerified: false,
+            },
+            {
+              competenceYear: 2026,
+              competenceMonth: 2,
+              source: 'operational',
+              closingStatus: 'open_partial',
+              declaredCoverage: 'partial',
+              closedAt: null,
+              zeroActivityVerified: false,
+            },
+            {
+              competenceYear: 2026,
+              competenceMonth: 3,
+              source: 'operational',
+              closingStatus: 'closed',
+              declaredCoverage: 'complete',
+              closedAt: '2026-04-01T10:00:00Z',
+              zeroActivityVerified: false,
+            },
+            {
+              competenceYear: 2026,
+              competenceMonth: 4,
+              source: 'operational',
+              closingStatus: 'closed',
+              declaredCoverage: 'missing',
+              closedAt: '2026-05-01T10:00:00Z',
+              zeroActivityVerified: false,
+            },
+            {
+              competenceYear: 2026,
+              competenceMonth: 5,
+              source: 'operational',
+              closingStatus: 'closed',
+              declaredCoverage: 'complete',
+              closedAt: '2026-06-01T10:00:00Z',
+              zeroActivityVerified: true,
+            },
+          ],
+        },
+        { source: 'operational', startMonth: '2026-01', endMonth: '2026-05' },
+      )
+
+      const [opJan, opFeb, opMar, opApr, opMay] = opReport.competenceSeries
+
+      // Jan (closed + declaredCoverage=missing): cobertura não verificada, totais parciais e fora de recorde
+      expect(opJan!.closingStatus).toBe('closed')
+      expect(opJan!.coverageStatus).toBe('unverified_coverage')
+      expect(opJan!.recordEligibility).toEqual({
+        eligible: false,
+        exclusionReasons: ['missing_coverage_evidence'],
+      })
+      expect(opJan!.netRevenue).toMatchObject({
+        status: 'partial',
+        knownValue: 3000_00n,
+        reason: 'missing_period_coverage_evidence',
+      })
+      expect(opJan!.realizedProfit).toMatchObject({
+        status: 'partial',
+        knownValue: 1500_00n,
+        reason: 'missing_period_coverage_evidence',
+      })
+      expect(opJan!.marginPercent).toEqual({
+        status: 'unavailable',
+        value: null,
+        reason: 'missing_period_coverage_evidence',
+      })
+
+      // Fev (partial): totais parciais com partial_period_coverage e fora de recorde
+      expect(opFeb!.coverageStatus).toBe('partial_period')
+      expect(opFeb!.realizedProfit).toMatchObject({
+        status: 'partial',
+        knownValue: 1000_00n,
+        reason: 'partial_period_coverage',
+      })
+      expect(opFeb!.recordEligibility.eligible).toBe(false)
+
+      // Mar (closed + complete): completo e único vencedor do recorde (R$ 600, nunca superado por jan/fev!)
+      expect(opMar!.coverageStatus).toBe('complete')
+      expect(opMar!.realizedProfit).toEqual({ status: 'available', value: 600_00n })
+      expect(opMar!.recordEligibility.eligible).toBe(true)
+
+      // Abr (despesa geral sem venda e cobertura ausente): não fabrica lucro zero, preserva referência de despesa
+      expect(opApr!.coverageStatus).toBe('no_data')
+      expect(opApr!.realizedProfit).toEqual({ status: 'unavailable', value: null, reason: 'no_data' })
+      expect(opApr!.recordedGeneralExpensesReferenceCents).toBe(300_00n)
+      expect(opApr!.resultAfterGeneralExpenses).toEqual({
+        status: 'unavailable',
+        value: null,
+        reason: 'pending_d19_policy',
+      })
+      expect(opApr!.recordEligibility.eligible).toBe(false)
+
+      // Mai (despesa geral sem venda e zero verificado): zero confirmado em lucro de vendas, despesa separada
+      expect(opMay!.coverageStatus).toBe('zero_activity_confirmed')
+      expect(opMay!.realizedProfit).toEqual({ status: 'available', value: 0n })
+      expect(opMay!.recordedGeneralExpensesReferenceCents).toBe(300_00n)
+      expect(opMay!.resultAfterGeneralExpenses).toEqual({
+        status: 'unavailable',
+        value: null,
+        reason: 'pending_d19_policy',
+      })
+      expect(opMay!.recordEligibility.eligible).toBe(true)
+
+      // Recorde fechado: apenas mar (R$ 600) e mai (R$ 0) elegíveis -> mar vence
+      expect(opReport.recordSummary.status).toBe('single_winner')
+      expect(opReport.recordSummary.recordProfitCents).toBe(600_00n)
+      expect(opReport.recordSummary.tiedMonths.map((m) => m.competenceKey)).toEqual(['2026-03'])
+
+      // Mesma matriz na fonte LEGADA (MIG-02)
+      const makeLegacyRow = (
+        id: string,
+        rowNumber: number,
+        month: number,
+        cost: number,
+        rev: number,
+      ): LegacyMonthlySaleRecord => ({
+        legacyRecordId: id,
+        batchId: 'batch-cov-1',
+        canonicalOriginKey: `${SYNTHETIC_COMPANY_ID}::${SYNTHETIC_SHA256}::s0::r${rowNumber}`,
+        fileName: 'historico-cov.xlsx',
+        sheetName: '2026',
+        sheetIndex: 0,
+        rowNumber,
+        contentSha256: SYNTHETIC_SHA256,
+        productName: `Item Legado ${id}`,
+        normalizedProductName: `item legado ${id}`,
+        competence: {
+          precision: 'month_only',
+          businessDate: null,
+          competenceYear: 2026,
+          competenceMonth: month,
+        },
+        quantity: 1,
+        unitCostCents: cents(cost),
+        unitSalePriceCents: cents(rev),
+        totalCostCents: cents(cost),
+        totalRevenueCents: cents(rev),
+        unitCostZeroConfirmed: false,
+        unitSalePriceZeroConfirmed: false,
+      })
+
+      const legReport = buildLegacyMonthlyAnalytics(
+        {
+          companyId: SYNTHETIC_COMPANY_ID,
+          businessDate: '2026-06-15',
+          timezone: 'America/Sao_Paulo',
+          sales: [
+            makeLegacyRow('leg-jan', 1, 1, 1000_00, 2500_00), // lucro 1500, mas declaredCoverage=missing
+            makeLegacyRow('leg-feb', 2, 2, 1000_00, 1900_00), // lucro 900, declaredCoverage=partial
+            makeLegacyRow('leg-mar', 3, 3, 1000_00, 1500_00), // lucro 500, closed + complete
+          ],
+          expenses: [
+            // Abr: despesa legada sem venda e cobertura ausente
+            {
+              legacyExpenseId: 'leg-exp-apr',
+              batchId: 'batch-cov-1',
+              canonicalOriginKey: `${SYNTHETIC_COMPANY_ID}::${SYNTHETIC_SHA256}::s0::r10`,
+              label: 'Taxa legada abril',
+              competence: {
+                precision: 'month_only',
+                businessDate: null,
+                competenceYear: 2026,
+                competenceMonth: 4,
+              },
+              resolvedAmountCents: cents(120_00),
+              zeroConfirmed: false,
+              cashImpactStatus: 'not_paid_not_cash',
+            },
+            // Mai: despesa legada sem venda e zero verificado
+            {
+              legacyExpenseId: 'leg-exp-may',
+              batchId: 'batch-cov-1',
+              canonicalOriginKey: `${SYNTHETIC_COMPANY_ID}::${SYNTHETIC_SHA256}::s0::r11`,
+              label: 'Taxa legada maio',
+              competence: {
+                precision: 'month_only',
+                businessDate: null,
+                competenceYear: 2026,
+                competenceMonth: 5,
+              },
+              resolvedAmountCents: cents(120_00),
+              zeroConfirmed: false,
+              cashImpactStatus: 'not_paid_not_cash',
+            },
+          ],
+          periodClosings: [
+            {
+              competenceYear: 2026,
+              competenceMonth: 1,
+              source: 'legacy',
+              closingStatus: 'closed',
+              declaredCoverage: 'missing',
+              closedAt: '2026-02-01T10:00:00Z',
+              zeroActivityVerified: false,
+            },
+            {
+              competenceYear: 2026,
+              competenceMonth: 2,
+              source: 'legacy',
+              closingStatus: 'closed',
+              declaredCoverage: 'partial',
+              closedAt: '2026-03-01T10:00:00Z',
+              zeroActivityVerified: false,
+            },
+            {
+              competenceYear: 2026,
+              competenceMonth: 3,
+              source: 'legacy',
+              closingStatus: 'closed',
+              declaredCoverage: 'complete',
+              closedAt: '2026-04-01T10:00:00Z',
+              zeroActivityVerified: false,
+            },
+            {
+              competenceYear: 2026,
+              competenceMonth: 5,
+              source: 'legacy',
+              closingStatus: 'closed',
+              declaredCoverage: 'complete',
+              closedAt: '2026-06-01T10:00:00Z',
+              zeroActivityVerified: true,
+            },
+          ],
+        },
+        { source: 'legacy', startMonth: '2026-01', endMonth: '2026-05' },
+      )
+
+      const [legJan, legFeb, legMar, legApr, legMay] = legReport.competenceSeries
+      expect(legJan!.coverageStatus).toBe('unverified_coverage')
+      expect(legJan!.recordEligibility).toEqual({
+        eligible: false,
+        exclusionReasons: ['missing_coverage_evidence'],
+      })
+      expect(legJan!.realizedProfit).toMatchObject({
+        status: 'partial',
+        knownValue: 1500_00n,
+        reason: 'missing_period_coverage_evidence',
+      })
+
+      expect(legFeb!.coverageStatus).toBe('partial_period')
+      expect(legFeb!.recordEligibility).toEqual({
+        eligible: false,
+        exclusionReasons: ['partial_period'],
+      })
+      expect(legFeb!.realizedProfit).toMatchObject({
+        status: 'partial',
+        knownValue: 900_00n,
+        reason: 'partial_period_coverage',
+      })
+
+      expect(legMar!.coverageStatus).toBe('complete')
+      expect(legMar!.realizedProfit).toEqual({ status: 'available', value: 500_00n })
+
+      expect(legApr!.coverageStatus).toBe('no_data')
+      expect(legApr!.realizedProfit).toEqual({ status: 'unavailable', value: null, reason: 'no_data' })
+      expect(legApr!.legacyRecordedExpensesCents).toBe(120_00n)
+
+      expect(legMay!.coverageStatus).toBe('zero_activity_confirmed')
+      expect(legMay!.realizedProfit).toEqual({ status: 'available', value: 0n })
+      expect(legMay!.legacyRecordedExpensesCents).toBe(120_00n)
+
+      expect(legReport.recordSummary.status).toBe('single_winner')
+      expect(legReport.recordSummary.recordProfitCents).toBe(500_00n)
+      expect(legReport.recordSummary.tiedMonths.map((m) => m.competenceKey)).toEqual(['2026-03'])
+    })
+  })
+
+  describe('Regressão Codex 2 · Atribuição de kit misto, compra única, caixa posterior, origem explícita e janela', () => {
+    it('nunca atribui 100% de recebimento ou recuperação de kit misto A+B a um único lote e expõe lacunas + janela de caixa', () => {
+      // Kit misto (venda sale-kit-ab em março): 1 unidade do lote A + 1 unidade do lote B
+      const kitUnitA = makeUnit({
+        saleId: 'sale-kit-ab',
+        saleLineId: 'line-kit-a',
+        itemId: 'item-kit-a',
+        category: 'GPU',
+        deliveryDate: '2026-03-10',
+        competenceYear: 2026,
+        competenceMonth: 3,
+        originAcquisitionId: 'acq-a',
+        originAcquisitionTitle: 'Lote A',
+        grossAmountCents: cents(1200_00),
+        feeAmountCents: cents(60_00),
+        netRevenueAmountCents: signedCents(1140_00),
+        allocatedCostCents: cents(800_00),
+        profitCents: signedCents(340_00),
+      })
+      const kitUnitB = makeUnit({
+        saleId: 'sale-kit-ab',
+        saleLineId: 'line-kit-b',
+        itemId: 'item-kit-b',
+        category: 'CPU',
+        deliveryDate: '2026-03-10',
+        competenceYear: 2026,
+        competenceMonth: 3,
+        originAcquisitionId: 'acq-b',
+        originAcquisitionTitle: 'Lote B',
+        grossAmountCents: cents(800_00),
+        feeAmountCents: cents(40_00),
+        netRevenueAmountCents: signedCents(760_00),
+        allocatedCostCents: cents(500_00),
+        profitCents: signedCents(260_00),
+      })
+
+      // Compra única (venda sale-single-a em março): todas as linhas pertencem exclusivamente ao lote A
+      const singleUnitA = makeUnit({
+        saleId: 'sale-single-a',
+        saleLineId: 'line-single-a',
+        itemId: 'item-single-a',
+        category: 'GPU',
+        deliveryDate: '2026-03-18',
+        competenceYear: 2026,
+        competenceMonth: 3,
+        originAcquisitionId: 'acq-a',
+        originAcquisitionTitle: 'Lote A',
+        grossAmountCents: cents(1500_00),
+        allocatedCostCents: cents(1000_00),
+        profitCents: signedCents(500_00),
+      })
+
+      const cashEntries: readonly OperationalCashEntryRecord[] = [
+        // 1. Recebimento do kit misto A+B em maio SEM originAcquisitionId explícito -> NÃO atribuível só a A ou só a B
+        {
+          cashEntryId: 'cash-kit-ab-may',
+          effectiveDate: '2026-05-10',
+          direction: 'inflow',
+          origin: 'sale_receipt',
+          amountCents: cents(2000_00),
+          originSaleId: 'sale-kit-ab',
+          originAcquisitionId: null,
+        },
+        // 2. Recebimento posterior (em maio) da venda exclusiva do lote A (vendida em março!) -> verificavelmente atribuível a acq-a
+        {
+          cashEntryId: 'cash-single-a-may',
+          effectiveDate: '2026-05-15',
+          direction: 'inflow',
+          origin: 'sale_receipt',
+          amountCents: cents(1500_00),
+          originSaleId: 'sale-single-a',
+          originAcquisitionId: null,
+        },
+        // 3. Pagamento com origem explícita em acq-a em maio
+        {
+          cashEntryId: 'cash-explicit-a-may',
+          effectiveDate: '2026-05-20',
+          direction: 'outflow',
+          origin: 'acquisition_supplier',
+          amountCents: cents(400_00),
+          originAcquisitionId: 'acq-a',
+        },
+      ]
+
+      const chargeRecoveries = [
+        // Recuperação inteira de R$ 100 da venda mista A+B em abril -> NÃO pode ser duplicada em A e em B!
+        {
+          recoveryId: 'rec-kit-ab',
+          saleId: 'sale-kit-ab',
+          chargeId: 'chg-kit-ab',
+          chargeKind: 'sale_fee' as const,
+          effectiveDate: '2026-04-05',
+          competenceYear: 2026,
+          competenceMonth: 4,
+          amountCents: cents(100_00),
+          reason: 'Crédito de taxa do kit misto',
+        },
+        // Recuperação com origem explícita em acq-a em abril -> atribuída diretamente a acq-a
+        {
+          recoveryId: 'rec-explicit-a',
+          saleId: 'sale-single-a',
+          chargeId: 'chg-single-a',
+          chargeKind: 'sale_fee' as const,
+          originAcquisitionId: 'acq-a',
+          effectiveDate: '2026-04-12',
+          competenceYear: 2026,
+          competenceMonth: 4,
+          amountCents: cents(50_00),
+          reason: 'Crédito de taxa da venda exclusiva A',
+        },
+      ]
+
+      const dataset = {
+        companyId: SYNTHETIC_COMPANY_ID,
+        businessDate: '2026-05-25',
+        timezone: 'America/Sao_Paulo',
+        saleUnits: [kitUnitA, kitUnitB, singleUnitA],
+        chargeRecoveries,
+        cashEntries,
+        periodClosings: [
+          {
+            competenceYear: 2026,
+            competenceMonth: 3,
+            source: 'operational' as const,
+            closingStatus: 'closed' as const,
+            declaredCoverage: 'complete' as const,
+            closedAt: '2026-04-01T10:00:00Z',
+            zeroActivityVerified: false,
+          },
+          {
+            competenceYear: 2026,
+            competenceMonth: 4,
+            source: 'operational' as const,
+            closingStatus: 'closed' as const,
+            declaredCoverage: 'complete' as const,
+            closedAt: '2026-05-01T10:00:00Z',
+            zeroActivityVerified: false,
+          },
+        ],
+      }
+
+      // (a) Filtro por acq-a na janela mar..mai:
+      const sliceA = buildOperationalMonthlyAnalytics(dataset, {
+        source: 'operational',
+        startMonth: '2026-03',
+        endMonth: '2026-05',
+        acquisitionId: 'acq-a',
+      })
+
+      // Abril de acq-a recebe apenas rec-explicit-a (R$ 50), NÃO recebe rec-kit-ab (R$ 100)!
+      const aprA = sliceA.competenceSeries[1]!
+      expect(aprA.chargeRecoveriesTotalCents).toBe(50_00n)
+      expect(aprA.originRefs.chargeRecoveryIds).toEqual(['rec-explicit-a'])
+
+      // Lacunas de atribuição expostas e valor preservado no total da empresa (R$ 150 = 100 + 50)
+      expect(sliceA.sliceAttributionGaps).toMatchObject({
+        hasGaps: true,
+        unattributedChargeRecoveryCount: 1,
+        unattributedChargeRecoveriesCents: 100_00n,
+        unattributedChargeRecoveryIds: ['rec-kit-ab'],
+        companyTotalChargeRecoveriesCents: 150_00n,
+        unattributedCashEntryCount: 1,
+        unattributedCashInflowsCents: 2000_00n,
+        unattributedCashEntryIds: ['cash-kit-ab-may'],
+      })
+
+      // Caixa de acq-a em mar..mai: entrada R$ 1.500 (venda exclusiva) + saída R$ 400 (origem explícita); kit misto R$ 2.000 fora do lote e mantido no total da empresa (R$ 3.500)
+      expect(sliceA.cashSeries.status).toBe('available')
+      if (sliceA.cashSeries.status === 'available') {
+        expect(sliceA.cashSeries.cashWindow).toEqual({
+          kind: 'query_period',
+          startMonth: '2026-03',
+          endMonth: '2026-05',
+        })
+        expect(sliceA.cashSeries.totalInflowsCents).toBe(1500_00n)
+        expect(sliceA.cashSeries.totalOutflowsCents).toBe(400_00n)
+        expect(sliceA.cashSeries.companyCashWindowTotals.inflowsCents).toBe(3500_00n)
+        expect(sliceA.cashSeries.unattributedCash).toEqual({
+          hasUnattributedEntries: true,
+          entryCount: 1,
+          inflowsCents: 2000_00n,
+          outflowsCents: 0n,
+          cashEntryIds: ['cash-kit-ab-may'],
+          reason: 'mixed_sale_or_unverifiable_attribution_kept_at_company_level',
+        })
+      }
+
+      // Rollup de acq-a informa janela de caixa e lacunas de kit misto sem inflar totais atribuídos
+      const rollupA = sliceA.acquisitionRollups[0]!
+      expect(rollupA.totalChargeRecoveriesCents).toBe(50_00n)
+      expect(rollupA.unattributedMixedSaleChargeRecoveriesCents).toBe(100_00n)
+      expect(rollupA.unattributedMixedSaleChargeRecoveryIds).toEqual(['rec-kit-ab'])
+      expect(rollupA.attributedCash).toEqual({
+        status: 'available',
+        cashWindow: { kind: 'query_period', startMonth: '2026-03', endMonth: '2026-05' },
+        inflowsCents: 1500_00n,
+        outflowsCents: 400_00n,
+        netCashCents: 1100_00n,
+        cashEntryIds: ['cash-explicit-a-may', 'cash-single-a-may'],
+        unattributedMixedSaleCashInflowsCents: 2000_00n,
+        unattributedMixedSaleCashOutflowsCents: 0n,
+        unattributedMixedSaleCashEntryIds: ['cash-kit-ab-may'],
+        capitalRecoveryPolicy: 'deferred_to_bi03_d22',
+      })
+
+      // (b) Filtro por acq-b: também NÃO recebe rec-kit-ab nem cash-kit-ab-may (zero dupla contagem!)
+      const sliceB = buildOperationalMonthlyAnalytics(dataset, {
+        source: 'operational',
+        startMonth: '2026-03',
+        endMonth: '2026-05',
+        acquisitionId: 'acq-b',
+      })
+      expect(sliceB.competenceSeries[1]!.chargeRecoveriesTotalCents).toBe(0n)
+      expect(sliceB.sliceAttributionGaps.unattributedChargeRecoveryIds).toEqual(['rec-kit-ab'])
+      expect(sliceB.sliceAttributionGaps.unattributedCashEntryIds).toEqual(['cash-kit-ab-may'])
+
+      // (c) Consulta SOMENTE da competência de caixa posterior (2026-05..2026-05) com venda original em março (fora da janela):
+      // usa o conjunto completo de linhas para validar que sale-single-a é exclusiva de acq-a e sale-kit-ab é mista!
+      const mayOnlyA = buildOperationalMonthlyAnalytics(dataset, {
+        source: 'operational',
+        startMonth: '2026-05',
+        endMonth: '2026-05',
+        acquisitionId: 'acq-a',
+      })
+      expect(mayOnlyA.cashSeries.status).toBe('available')
+      if (mayOnlyA.cashSeries.status === 'available') {
+        expect(mayOnlyA.cashSeries.cashWindow).toEqual({
+          kind: 'query_period',
+          startMonth: '2026-05',
+          endMonth: '2026-05',
+        })
+        expect(mayOnlyA.cashSeries.totalInflowsCents).toBe(1500_00n)
+        expect(mayOnlyA.cashSeries.totalOutflowsCents).toBe(400_00n)
+        expect(mayOnlyA.cashSeries.unattributedCash.cashEntryIds).toEqual(['cash-kit-ab-may'])
+      }
+
+      // (d) Consulta somente de mar..abr: rollup declara janela mar..abr (sem incluir caixa de maio!)
+      const marAprA = buildOperationalMonthlyAnalytics(dataset, {
+        source: 'operational',
+        startMonth: '2026-03',
+        endMonth: '2026-04',
+        acquisitionId: 'acq-a',
+      })
+      expect(marAprA.acquisitionRollups[0]!.attributedCash).toMatchObject({
+        status: 'available',
+        cashWindow: { kind: 'query_period', startMonth: '2026-03', endMonth: '2026-04' },
+        inflowsCents: 0n,
+        outflowsCents: 0n,
+      })
+    })
+  })
+
+  describe('Regressão Codex 3 · Filtros indisponíveis no legado, escopo do caixa e includeCashSeries=false', () => {
+    it('rejeita filtros operacionais na fonte legada com erro tipado em vez de devolver total global', () => {
+      const queriesWithUnsupportedFilters = [
+        {
+          source: 'legacy' as const,
+          startMonth: '2026-03' as const,
+          endMonth: '2026-03' as const,
+          acquisitionId: 'acq-1',
+          expectedField: 'acquisitionId',
+        },
+        {
+          source: 'legacy' as const,
+          startMonth: '2026-03' as const,
+          endMonth: '2026-03' as const,
+          category: 'GPU',
+          expectedField: 'category',
+        },
+        {
+          source: 'legacy' as const,
+          startMonth: '2026-03' as const,
+          endMonth: '2026-03' as const,
+          condition: 'used' as const,
+          expectedField: 'condition',
+        },
+        {
+          source: 'legacy' as const,
+          startMonth: '2026-03' as const,
+          endMonth: '2026-03' as const,
+          salesChannel: 'whatsapp' as const,
+          expectedField: 'salesChannel',
+        },
+      ]
+
+      for (const item of queriesWithUnsupportedFilters) {
+        const validation = validateMonthlyAnalyticsQuery(item)
+        expect(validation.ok).toBe(false)
+        if (!validation.ok) {
+          expect(validation.code).toBe('unsupported_filter_for_source')
+          expect(validation.unsupportedFilters).toEqual([item.expectedField])
+        }
+
+        let caught: unknown = null
+        try {
+          buildLegacyMonthlyAnalytics(
+            {
+              companyId: SYNTHETIC_COMPANY_ID,
+              businessDate: '2026-04-15',
+              timezone: 'America/Sao_Paulo',
+              sales: [],
+            },
+            item,
+          )
+        } catch (err) {
+          caught = err
+        }
+        expect(caught).toBeInstanceOf(AnalyticsQueryValidationError)
+        const typedErr = caught as AnalyticsQueryValidationError
+        expect(typedErr.code).toBe('unsupported_filter_for_source')
+        expect(typedErr.unsupportedFilters).toEqual([item.expectedField])
+      }
+    })
+
+    it('declara filterScope explícito no caixa sob filtros de categoria/condição/canal e retorna omitted_by_query quando includeCashSeries=false', () => {
+      const unit = makeUnit({
+        saleId: 's-scope-1',
+        saleLineId: 'l-scope-1',
+        itemId: 'i-scope-1',
+        category: 'GPU',
+        condition: 'used',
+        salesChannel: 'mercado_livre',
+        originAcquisitionId: 'acq-scope',
+        deliveryDate: '2026-03-10',
+        competenceYear: 2026,
+        competenceMonth: 3,
+      })
+
+      const cashEntry: OperationalCashEntryRecord = {
+        cashEntryId: 'ce-scope-1',
+        effectiveDate: '2026-03-12',
+        direction: 'inflow',
+        origin: 'sale_receipt',
+        amountCents: cents(1500_00),
+        originSaleId: 's-scope-1',
+      }
+
+      // 1. Filtros por unidade sem acquisitionId -> cashSeries declara escopo company_wide_ignoring_unsupported_unit_filters
+      const byUnitFilters = buildOperationalMonthlyAnalytics(
+        {
+          companyId: SYNTHETIC_COMPANY_ID,
+          businessDate: '2026-04-05',
+          timezone: 'America/Sao_Paulo',
+          saleUnits: [unit],
+          cashEntries: [cashEntry],
+        },
+        {
+          source: 'operational',
+          startMonth: '2026-03',
+          endMonth: '2026-03',
+          category: 'GPU',
+          condition: 'used',
+          salesChannel: 'mercado_livre',
+        },
+      )
+
+      expect(byUnitFilters.cashSeries.status).toBe('available')
+      if (byUnitFilters.cashSeries.status === 'available') {
+        expect(byUnitFilters.cashSeries.filterScope).toMatchObject({
+          scopeKind: 'company_wide_ignoring_unsupported_unit_filters',
+          appliedAcquisitionId: null,
+          unsupportedActiveFilters: ['category', 'condition', 'salesChannel'],
+        })
+      }
+
+      // 2. acquisitionId + category -> cashSeries declara acquisition_verifiable_ignoring_unsupported_unit_filters
+      const byAcqAndCategory = buildOperationalMonthlyAnalytics(
+        {
+          companyId: SYNTHETIC_COMPANY_ID,
+          businessDate: '2026-04-05',
+          timezone: 'America/Sao_Paulo',
+          saleUnits: [unit],
+          cashEntries: [cashEntry],
+        },
+        {
+          source: 'operational',
+          startMonth: '2026-03',
+          endMonth: '2026-03',
+          acquisitionId: 'acq-scope',
+          category: 'GPU',
+        },
+      )
+
+      expect(byAcqAndCategory.cashSeries.status).toBe('available')
+      if (byAcqAndCategory.cashSeries.status === 'available') {
+        expect(byAcqAndCategory.cashSeries.filterScope).toMatchObject({
+          scopeKind: 'acquisition_verifiable_ignoring_unsupported_unit_filters',
+          appliedAcquisitionId: 'acq-scope',
+          unsupportedActiveFilters: ['category'],
+        })
+      }
+
+      // 3. includeCashSeries=false -> estado omitido explícito (nunca status='available' com zeros fabricados!)
+      const cashOmitted = buildOperationalMonthlyAnalytics(
+        {
+          companyId: SYNTHETIC_COMPANY_ID,
+          businessDate: '2026-04-05',
+          timezone: 'America/Sao_Paulo',
+          saleUnits: [unit],
+          cashEntries: [cashEntry],
+        },
+        {
+          source: 'operational',
+          startMonth: '2026-03',
+          endMonth: '2026-03',
+          includeCashSeries: false,
+        },
+      )
+
+      expect(cashOmitted.cashSeries).toEqual({
+        status: 'omitted_by_query',
+        reason: 'excluded_by_query_option',
+        currencyCode: 'BRL',
+        cashWindow: null,
+        byMonth: null,
+      })
+      expect(cashOmitted.acquisitionRollups[0]!.attributedCash).toEqual({
+        status: 'omitted_by_query',
+        reason: 'excluded_by_query_option',
+        cashWindow: null,
+        capitalRecoveryPolicy: 'deferred_to_bi03_d22',
+      })
     })
   })
 })

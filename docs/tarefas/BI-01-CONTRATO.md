@@ -20,9 +20,9 @@ Versão do contrato: `bi-01-contract.v1` (`BI01_CONTRACT_VERSION`).
 | Elemento | Contrato | Garantias |
 | --- | --- | --- |
 | Serviço | `AnalyticsService.queryMonthlyMetrics(companyId, query)` | Escopo isolado por `companyId`; retorna `AnalyticsResult<MonthlyAnalyticsResponse>`. |
-| Consulta | `MonthlyAnalyticsQuery` | `source` (`'operational' \| 'legacy' \| 'reconciled'`), intervalo `startMonth..endMonth` (`YYYY-MM`, máximo de `120` meses), filtros opcionais (`acquisitionId`, `category`, `condition`, `salesChannel`) e flags de projeção (`includeCashSeries`, `includeAcquisitionRollups`, `includeUnitOrigins`). |
-| Operacional | `OperationalMonthlyAnalyticsReport` (`source: 'operational'`) | Agrega exclusivamente fatos operacionais do app (vendas, ajustes NEG-04, recuperações de encargo, descartes e caixa efetivo), sem mesclar registros legados. |
-| Legado | `LegacyMonthlyAnalyticsReport` (`source: 'legacy'`) | Agrega exclusivamente registros confirmados da MIG-02 (`legacy_sales_records` e `legacy_period_expenses` separadas), preservando `LegacyDatePrecision` (`exact_date` vs `month_only`), `dailyGranularityAvailable` e `cashSeries.status = 'not_applicable_legacy_no_cash'`. |
+| Consulta | `MonthlyAnalyticsQuery` | `source` (`'operational' \| 'legacy' \| 'reconciled'`), intervalo `startMonth..endMonth` (`YYYY-MM`, máximo de `120` meses), filtros opcionais (`acquisitionId`, `category`, `condition`, `salesChannel`) e flags de projeção (`includeCashSeries`, `includeAcquisitionRollups`, `includeUnitOrigins`). Em `source: 'legacy'`, filtros operacionais indisponíveis (`acquisitionId`, `category`, `condition`, `salesChannel`) sofrem rejeição tipada (`AnalyticsQueryValidationError` / `code: 'unsupported_filter_for_source'`) em vez de devolver o total global legado. |
+| Operacional | `OperationalMonthlyAnalyticsReport` (`source: 'operational'`) | Agrega exclusivamente fatos operacionais do app (vendas, ajustes NEG-04, recuperações de encargo, descartes e caixa efetivo), sem mesclar registros legados. Expõe `sliceAttributionGaps` para fatos de vendas mistas mantidos no nível da empresa e `cashSeries` discriminado (`MonthlyCashSeries \| OmittedMonthlyCashSeries`). |
+| Legado | `LegacyMonthlyAnalyticsReport` (`source: 'legacy'`) | Agrega exclusivamente registros confirmados da MIG-02 (`legacy_sales_records` e `legacy_period_expenses` separadas), preservando `LegacyDatePrecision` (`exact_date` vs `month_only`), `dailyGranularityAvailable`, `cashSeries.status = 'not_applicable_legacy_no_cash'` e rejeição tipada para filtros operacionais indisponíveis. |
 | Conciliado | `ReconciledMonthlyAnalyticsUnavailable` (`source: 'reconciled'`) | Tipado explicitamente como `available: false`, `status: 'unavailable_pending_mig03'`, `series: null`, `recordSummary: null`, `cashSeries: null`, expondo apenas diagnósticos não somados de sobreposição (`overlappingCompetenceKeys`, `potentialOverlapDiagnostics`) até a entrega de corte e vínculos verificados pela MIG-03. |
 
 ---
@@ -34,22 +34,28 @@ Versão do contrato: `bi-01-contract.v1` (`BI01_CONTRACT_VERSION`).
   - Cada unidade física por ciclo `(itemId, itemCycleNumber)` tem custo atribuído uma única vez; duplicidade do mesmo ciclo é rejeitada explicitamente, enquanto revendas em ciclos posteriores (`itemCycleNumber >= 2`, NEG-04) são aceitas normalmente.
   - **Reaproveitamento direto da NEG-04 (D-14 / CA-36):** estornos, devoluções físicas, abatimentos e cancelamentos de saldo reutilizam `computeSaleAdjustmentPreview` (`buildOperationalAdjustmentViaNeg04Preview`) e os contratos `SaleAdjustmentItem`, `ManagerialChargeRecoveryEntry`, `ManagerialDisposalLossItem` e `ManagerialMonthlyResultSlice`. O ajuste entra na competência de `effectiveDate` sem reescrever a venda original; taxas e fretes efetivos seguem como encargo até recuperação documentada (`OperationalChargeRecoveryRecord`); descartes aplicam perda gerencial no mês de `disposalDate` com `cashImpactCents: 0`.
   - A função `reconcileMonthlyPointWithNeg04Slice` comprova reconciliação centavo a centavo com `public.query_company_managerial_result` da NEG-04.
-- **Caixa efetivo (`cashSeries`):**
+- **Caixa efetivo (`cashSeries` · `OperationalCashSeriesResult`):**
+  - Quando `includeCashSeries === false`, retorna `{ status: 'omitted_by_query', reason: 'excluded_by_query_option', cashWindow: null, byMonth: null }` — nunca `status: 'available'` com zeros fabricados.
+  - Quando incluída (`status: 'available'`), informa explicitamente `cashWindow` (`query_period` com `startMonth..endMonth`), `filterScope` (`CashSeriesFilterScope`, declarando quando filtros por `category`/`condition`/`salesChannel` não se aplicam ao caixa), `companyCashWindowTotals` e `unattributedCash`.
   - Construído exclusivamente a partir de movimentos reais de caixa (`OperationalCashEntryRecord`) pela `effectiveDate`, separados em entradas, saídas, saldo líquido e totais exatos `byOrigin` (`CashEntryOrigin`), validando a direção canônica por origem.
   - Sinais de reserva (`reservation_receipt`), recebimentos posteriores (`sale_receipt`), reembolsos (`sale_refund`) e pagamentos de compra (`acquisition_supplier`) alteram exclusivamente `cashSeries` em suas datas reais e nunca redistribuem o lucro gerencial por competência (CA-36 / CA-50).
-- **Origem por unidade e acumulado por aquisição (`unitOrigins`, `acquisitionRollups` · CA-50):**
+- **Atribuição verificável de kits mistos, origem por unidade e acumulado por aquisição (`unitOrigins`, `acquisitionRollups`, `sliceAttributionGaps` · CA-50):**
+  - A atribuição de recebimentos sem `originAcquisitionId` explícito, recuperações de encargo e ajustes sem detalhamento por linha é sempre validada contra o **conjunto completo e autorizado de linhas da venda** (`allSaleUnitsForAttribution`, sem corte prévio por período/lote/categoria), funcionando mesmo quando a venda original ocorreu em competência anterior à janela de caixa consultada.
+  - Em vendas mistas (ex.: kit combinando lotes A + B), recebimentos sem origem explícita e recuperações de encargo da venda inteira **nunca** são atribuídos 100% a um lote nem duplicados em mais de um subtotal; permanecem no nível da empresa e têm sua lacuna exposta em `sliceAttributionGaps`, `cashSeries.unattributedCash` e nos campos `unattributedMixedSale*` de `AcquisitionOriginRollup`.
   - Cada linha vendida preserva `saleId`, `saleLineId`, `itemId`, `sku`, `itemCycleNumber`, `originAcquisitionId`, `originAcquisitionTitle`, `originAcquisitionCompetenceDate`, `originExchangeId` e `costOrigin`.
-  - `buildAcquisitionOriginRollups` agrega o lucro mensal e o acumulado da aquisição (ex.: março R$ 500 + abril R$ 1.000 = R$ 1.500 no mesmo PC) mantendo o caixa atribuído em campos próprios e sinalizando `capitalRecoveryPolicy: 'deferred_to_bi03_d22'`.
+  - `buildAcquisitionOriginRollups` agrega o lucro mensal e o acumulado da aquisição (ex.: março R$ 500 + abril R$ 1.000 = R$ 1.500 no mesmo PC) mantendo o caixa atribuído em `attributedCash` (`AcquisitionAttributedCashSummary`) com `cashWindow` explícita (ou `omitted_by_query` quando `includeCashSeries === false`) e sinalizando `capitalRecoveryPolicy: 'deferred_to_bi03_d22'`.
 
 ---
 
 ## 3. Fechamento explícito, cobertura, custo indisponível vs zero e recordes
 
-- **Fechamento explícito (`ExplicitPeriodClosingState` · CA-37 · D-19):**
-  - O estado de fechamento (`'closed' | 'open_partial' | 'unconfirmed'`) é sempre consumido como dado de entrada explícito.
+- **Fechamento e cobertura explícitos (`ExplicitPeriodClosingState` · CA-37 · D-19):**
+  - Tanto o estado de fechamento (`'closed' | 'open_partial' | 'unconfirmed'`) quanto a evidência de cobertura (`declaredCoverage: 'complete' | 'partial' | 'missing'`) são consumidos exclusivamente como dados explícitos em ambas as fontes (`operational` e `legacy`).
   - Meses passados sem registro explícito de fechamento permanecem `'unconfirmed'` — o domínio nunca infere fechamento pelo calendário.
-  - Meses sem registros e sem confirmação expressa de zero de atividade recebem `coverageStatus: 'no_data'` e métricas `unavailable ('no_data')` — ausência nunca vira `R$ 0,00`.
-  - Zero de atividade só aparece como `{ status: 'available', value: 0n }` quando houver fechamento explícito com `zeroActivityVerified: true` e `declaredCoverage: 'complete'` (`coverageStatus: 'zero_activity_confirmed'`).
+  - **Guarda de ausência de evidência de cobertura:** mesmo que `closingStatus === 'closed'` e o custo das vendas registradas seja conhecido, `declaredCoverage: 'missing'` produz `coverageStatus: 'unverified_coverage'`, impede elegibilidade ao recorde (`exclusionReasons` inclui `'missing_coverage_evidence'`) e impede apresentar totais como completos (os totais ficam `status: 'partial'` com `reason: 'missing_period_coverage_evidence'` e percentuais ficam `unavailable`).
+  - Meses parciais (`open_partial` ou `declaredCoverage: 'partial'`) também mantêm totais como `status: 'partial'` (`partial_period_coverage`) e fora do recorde fechado.
+  - Meses sem vendas — inclusive quando há despesas gerais ou legadas registradas — sem confirmação expressa de zero de atividade recebem `coverageStatus: 'no_data'` e `realizedProfit: unavailable ('no_data')`, preservando a referência separada de despesas sem fabricar `R$ 0,00`.
+  - Zero de atividade só aparece como `{ status: 'available', value: 0n }` quando houver fechamento explícito com `closingStatus === 'closed'`, `declaredCoverage === 'complete'` e `zeroActivityVerified === true` (`coverageStatus: 'zero_activity_confirmed'`).
 - **Custo indisponível vs zero confirmado vs resultado negativo (CA-45):**
   - `UnitCostBasisState` distingue explicitamente `'known_positive'`, `'confirmed_zero'` e `'unknown'` (`null`).
   - No legado (MIG-02), custo `0` sem `unitCostZeroConfirmed: true` é tratado como `'unknown'`.
@@ -92,8 +98,8 @@ Versão do contrato: `bi-01-contract.v1` (`BI01_CONTRACT_VERSION`).
 
 - `npm run typecheck` (`tsc -b --noEmit`): verde, sem erros.
 - `npm run lint` (`eslint .`): verde, sem erros nem avisos.
-- `npx vitest run src/analytics/bi01Contract.test.ts`: 12/12 testes sintéticos passando (CA-50, CA-36 + reconciliação NEG-04, CA-37 com empate/parcial/lacuna/fechamento explícito, CA-45 com custo desconhecido/zero confirmado/prejuízo, CA-43 com separação operacional/legado/visão conciliada indisponível e guarda de granularidade diária, D-19 em aberto e precisão em `BigInt`).
-- `npm test` (`vitest run`): 51 arquivos, 689/689 testes passando sem regressões.
+- `npx vitest run src/analytics/bi01Contract.test.ts`: 16/16 testes sintéticos passando (CA-50, CA-36 + reconciliação NEG-04, CA-37 com empate/parcial/lacuna/fechamento explícito, CA-45 com custo desconhecido/zero confirmado/prejuízo, CA-43 com separação operacional/legado/visão conciliada indisponível e guarda de granularidade diária, D-19 em aberto, precisão em `BigInt`, regressões de fechamento/cobertura ausente em operacional e legado, kit misto A+B com caixa posterior/origem explícita/janela declarada e rejeição tipada de filtros no legado + `filterScope` do caixa + `includeCashSeries=false` omitido).
+- `npm test` (`vitest run`): 51 arquivos, 693/693 testes passando sem regressões.
 - `npm run build` (`vite build`): build compilável verde (224 módulos).
 
 ---

@@ -89,6 +89,7 @@ export type PeriodCoverageStatus =
   | 'partial_period'
   | 'partial_cost'
   | 'partial_period_and_cost'
+  | 'unverified_coverage'
   | 'zero_activity_confirmed'
   | 'no_data'
 
@@ -97,6 +98,7 @@ export const PERIOD_COVERAGE_STATUS_LABELS: Record<PeriodCoverageStatus, string>
   partial_period: 'Cobertura parcial (período em andamento)',
   partial_cost: 'Cobertura parcial (custo desconhecido em parte dos registros)',
   partial_period_and_cost: 'Cobertura parcial (período em andamento e custo incompleto)',
+  unverified_coverage: 'Cobertura não verificada (ausência de evidência explícita de cobertura)',
   zero_activity_confirmed: 'Sem vendas confirmadas no período (zero verificado)',
   no_data: 'Sem cobertura / sem registros no período',
 }
@@ -121,6 +123,8 @@ export type MetricUnavailableReason =
   | 'no_sales_in_period'
   | 'cost_unknown'
   | 'incomplete_cost_coverage'
+  | 'missing_period_coverage_evidence'
+  | 'partial_period_coverage'
   | 'zero_confirmed_cost_denominator'
   | 'non_positive_cost_denominator'
   | 'non_positive_revenue_denominator'
@@ -135,6 +139,9 @@ export const METRIC_UNAVAILABLE_REASON_LABELS: Record<MetricUnavailableReason, s
   no_sales_in_period: 'Sem vendas no período',
   cost_unknown: 'Custo não apurado / pendente',
   incomplete_cost_coverage: 'Cobertura de custo incompleta no período',
+  missing_period_coverage_evidence:
+    'Sem evidência explícita de cobertura do período (totais parciais / fora de recorde)',
+  partial_period_coverage: 'Período parcial / em andamento (totais parciais / fora de recorde)',
   zero_confirmed_cost_denominator: 'Custo zero confirmado (ROI indisponível por denominador zero)',
   non_positive_cost_denominator: 'Custo líquido reconhecido não positivo (ROI indisponível)',
   non_positive_revenue_denominator: 'Receita líquida não positiva (margem indisponível)',
@@ -228,10 +235,24 @@ export interface MonthlyAnalyticsQuery {
   readonly includeUnitOrigins?: boolean
 }
 
+export type UnsupportedLegacyFilterField =
+  | 'acquisitionId'
+  | 'category'
+  | 'condition'
+  | 'salesChannel'
+
+export type UnsupportedCashFilterDimension = 'category' | 'condition' | 'salesChannel'
+
+export type AnalyticsQueryValidationErrorCode =
+  | 'invalid_source'
+  | 'invalid_month_range'
+  | 'unsupported_filter_for_source'
+
 export type AnalyticsErrorCode =
   | 'session_expired'
   | 'forbidden'
   | 'validation'
+  | 'unsupported_filter_for_source'
   | 'not_found'
   | 'network'
   | 'unknown'
@@ -327,6 +348,7 @@ export interface OperationalChargeRecoveryRecord {
   readonly saleId: string
   readonly chargeId: string
   readonly chargeKind: SaleChargeKind
+  readonly originAcquisitionId?: string | null
   readonly effectiveDate: string
   readonly competenceYear: number
   readonly competenceMonth: number
@@ -505,14 +527,16 @@ export interface OperationalMonthOriginRefs {
   readonly generalExpenseObligationIds: readonly string[]
 }
 
+export type RecordExclusionReason =
+  | 'not_closed'
+  | 'partial_period'
+  | 'missing_coverage_evidence'
+  | 'incomplete_cost_coverage'
+  | 'no_data'
+
 export interface RecordEligibilityEvaluation {
   readonly eligible: boolean
-  readonly exclusionReasons: readonly (
-    | 'not_closed'
-    | 'partial_period'
-    | 'incomplete_cost_coverage'
-    | 'no_data'
-  )[]
+  readonly exclusionReasons: readonly RecordExclusionReason[]
 }
 
 export interface OperationalMonthlyCompetencePoint {
@@ -622,15 +646,70 @@ export interface MonthlyCashPoint {
   readonly cashEntryIds: readonly string[]
 }
 
+export type CashWindowDeclaration =
+  | {
+      readonly kind: 'query_period'
+      readonly startMonth: CompetenceMonthKey
+      readonly endMonth: CompetenceMonthKey
+    }
+  | {
+      readonly kind: 'unbounded_dataset'
+      readonly startMonth: null
+      readonly endMonth: null
+    }
+
+export interface CashSeriesFilterScope {
+  readonly scopeKind:
+    | 'company_wide'
+    | 'acquisition_verifiable_only'
+    | 'company_wide_ignoring_unsupported_unit_filters'
+    | 'acquisition_verifiable_ignoring_unsupported_unit_filters'
+  readonly appliedAcquisitionId: string | null
+  readonly unsupportedActiveFilters: readonly UnsupportedCashFilterDimension[]
+  readonly note: string
+}
+
+export interface CompanyCashWindowTotals {
+  readonly entryCount: number
+  readonly inflowsCents: AggregateMoneyCents
+  readonly outflowsCents: AggregateMoneyCents
+  readonly netCashFlowCents: AggregateMoneyCents
+}
+
+export interface CashAttributionGapSummary {
+  readonly hasUnattributedEntries: boolean
+  readonly entryCount: number
+  readonly inflowsCents: AggregateMoneyCents
+  readonly outflowsCents: AggregateMoneyCents
+  readonly cashEntryIds: readonly string[]
+  readonly reason:
+    | 'none'
+    | 'mixed_sale_or_unverifiable_attribution_kept_at_company_level'
+}
+
 export interface MonthlyCashSeries {
   readonly status: 'available'
   readonly currencyCode: CurrencyCode
+  readonly cashWindow: CashWindowDeclaration
+  readonly filterScope: CashSeriesFilterScope
   readonly totalEntryCount: number
   readonly totalInflowsCents: AggregateMoneyCents
   readonly totalOutflowsCents: AggregateMoneyCents
   readonly totalNetCashFlowCents: AggregateMoneyCents
+  readonly companyCashWindowTotals: CompanyCashWindowTotals
+  readonly unattributedCash: CashAttributionGapSummary
   readonly byMonth: readonly MonthlyCashPoint[]
 }
+
+export interface OmittedMonthlyCashSeries {
+  readonly status: 'omitted_by_query'
+  readonly reason: 'excluded_by_query_option'
+  readonly currencyCode: CurrencyCode
+  readonly cashWindow: null
+  readonly byMonth: null
+}
+
+export type OperationalCashSeriesResult = MonthlyCashSeries | OmittedMonthlyCashSeries
 
 export interface LegacyCashSeriesUnavailable {
   readonly status: 'not_applicable_legacy_no_cash'
@@ -653,12 +732,7 @@ export interface MonthlyRecordExclusion {
   readonly competenceMonth: number
   readonly closingStatus: PeriodClosingStatus
   readonly coverageStatus: PeriodCoverageStatus
-  readonly exclusionReasons: readonly (
-    | 'not_closed'
-    | 'partial_period'
-    | 'incomplete_cost_coverage'
-    | 'no_data'
-  )[]
+  readonly exclusionReasons: readonly RecordExclusionReason[]
 }
 
 export interface PartialMonthHighlight {
@@ -703,6 +777,7 @@ export interface AcquisitionMonthlyContribution {
   readonly netRevenueCents: AggregateMoneyCents
   readonly recognizedCost: MetricValue<AggregateMoneyCents>
   readonly adjustmentsProfitImpactCents: AggregateMoneyCents
+  readonly chargeRecoveriesTotalCents: AggregateMoneyCents
   readonly disposalKnownLossCents: AggregateMoneyCents
   readonly realizedProfit: MetricValue<AggregateMoneyCents>
   readonly saleIds: readonly string[]
@@ -710,10 +785,31 @@ export interface AcquisitionMonthlyContribution {
   readonly itemIds: readonly string[]
 }
 
+export type AcquisitionAttributedCashSummary =
+  | {
+      readonly status: 'available'
+      readonly cashWindow: CashWindowDeclaration
+      readonly inflowsCents: AggregateMoneyCents
+      readonly outflowsCents: AggregateMoneyCents
+      readonly netCashCents: AggregateMoneyCents
+      readonly cashEntryIds: readonly string[]
+      readonly unattributedMixedSaleCashInflowsCents: AggregateMoneyCents
+      readonly unattributedMixedSaleCashOutflowsCents: AggregateMoneyCents
+      readonly unattributedMixedSaleCashEntryIds: readonly string[]
+      readonly capitalRecoveryPolicy: 'deferred_to_bi03_d22'
+    }
+  | {
+      readonly status: 'omitted_by_query'
+      readonly reason: 'excluded_by_query_option'
+      readonly cashWindow: null
+      readonly capitalRecoveryPolicy: 'deferred_to_bi03_d22'
+    }
+
 /**
  * Acumulado de resultado gerencial por aquisição de origem (CA-50 · D-06 · RF-11 §3.11.3).
  * Agrega cada unidade vendida uma única vez na competência de entrega, mantendo o caixa
- * atribuído à aquisição estritamente separado e preservando a fronteira da BI-03/D-22.
+ * atribuído à aquisição estritamente separado, com janela declarada e sem rateio inventado
+ * para kits mistos (preservando a fronteira da BI-03/D-22).
  */
 export interface AcquisitionOriginRollup {
   readonly originAcquisitionId: string | null
@@ -728,18 +824,34 @@ export interface AcquisitionOriginRollup {
   readonly totalNetRevenueCents: AggregateMoneyCents
   readonly totalRecognizedCost: MetricValue<AggregateMoneyCents>
   readonly totalAdjustmentsProfitImpactCents: AggregateMoneyCents
+  readonly totalChargeRecoveriesCents: AggregateMoneyCents
   readonly totalDisposalKnownLossCents: AggregateMoneyCents
   readonly accumulatedRealizedProfit: MetricValue<AggregateMoneyCents>
   readonly marginPercent: MetricValue<number>
   readonly roiPercent: MetricValue<number>
   readonly byCompetenceMonth: readonly AcquisitionMonthlyContribution[]
   readonly unitOrigins: readonly UnitOriginDetail[]
-  /** Caixa vinculado diretamente à aquisição (separado de competência; política de recuperação na BI-03). */
-  readonly attributedCashInflowsCents: AggregateMoneyCents
-  readonly attributedCashOutflowsCents: AggregateMoneyCents
-  readonly attributedNetCashCents: AggregateMoneyCents
-  readonly attributedCashEntryIds: readonly string[]
+  /** Recuperações de encargo em vendas mistas (múltiplas aquisições) mantidas no nível da empresa. */
+  readonly unattributedMixedSaleChargeRecoveriesCents: AggregateMoneyCents
+  readonly unattributedMixedSaleChargeRecoveryIds: readonly string[]
+  /** Caixa verificavelmente atribuído à aquisição, com janela explícita ou estado omitido. */
+  readonly attributedCash: AcquisitionAttributedCashSummary
   readonly capitalRecoveryPolicy: 'deferred_to_bi03_d22'
+}
+
+export interface OperationalSliceAttributionGaps {
+  readonly hasGaps: boolean
+  readonly unattributedChargeRecoveryCount: number
+  readonly unattributedChargeRecoveriesCents: AggregateMoneyCents
+  readonly unattributedChargeRecoveryIds: readonly string[]
+  readonly companyTotalChargeRecoveriesCents: AggregateMoneyCents
+  readonly unattributedAdjustmentCount: number
+  readonly unattributedAdjustmentIds: readonly string[]
+  readonly unattributedCashEntryCount: number
+  readonly unattributedCashInflowsCents: AggregateMoneyCents
+  readonly unattributedCashOutflowsCents: AggregateMoneyCents
+  readonly unattributedCashEntryIds: readonly string[]
+  readonly note: string | null
 }
 
 export interface CrossSourceOverlapDiagnostic {
@@ -795,9 +907,10 @@ export interface OperationalMonthlyAnalyticsReport {
   readonly available: true
   readonly competenceSeries: readonly OperationalMonthlyCompetencePoint[]
   readonly recordSummary: MonthlyProfitRecordSummary
-  readonly cashSeries: MonthlyCashSeries
+  readonly cashSeries: OperationalCashSeriesResult
   readonly acquisitionRollups: readonly AcquisitionOriginRollup[]
   readonly unitOrigins: readonly UnitOriginDetail[]
+  readonly sliceAttributionGaps: OperationalSliceAttributionGaps
   readonly pendingPolicies: Bi01PendingPoliciesSummary
 }
 

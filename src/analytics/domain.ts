@@ -28,9 +28,15 @@ import {
   BI01_CONTRACT_VERSION,
   BI01_PENDING_POLICIES_SNAPSHOT,
   MAX_ANALYTICS_MONTH_SPAN,
+  type AcquisitionAttributedCashSummary,
   type AcquisitionMonthlyContribution,
   type AcquisitionOriginRollup,
   type AnalyticsDataSource,
+  type AnalyticsQueryValidationErrorCode,
+  type CashAttributionGapSummary,
+  type CashSeriesFilterScope,
+  type CashWindowDeclaration,
+  type CompanyCashWindowTotals,
   type CompetenceMonthKey,
   type ConcreteAnalyticsDataSource,
   type CrossSourceOverlapDiagnostic,
@@ -49,6 +55,7 @@ import {
   type MonthlyRecordWinner,
   type OperationalAnalyticsDataset,
   type OperationalCashEntryRecord,
+  type OperationalCashSeriesResult,
   type OperationalChargeRecoveryRecord,
   type OperationalDisposalRecord,
   type OperationalGeneralExpenseReferenceRecord,
@@ -56,14 +63,18 @@ import {
   type OperationalMonthlyCompetencePoint,
   type OperationalSaleAdjustmentRecord,
   type OperationalSaleUnitRecord,
+  type OperationalSliceAttributionGaps,
   type PartialMonthFractionComparisonResult,
   type PartialMonthHighlight,
   type PeriodClosingStatus,
   type PeriodCoverageStatus,
   type ReconciledMonthlyAnalyticsUnavailable,
   type RecordEligibilityEvaluation,
+  type RecordExclusionReason,
   type UnitCostBasisState,
   type UnitOriginDetail,
+  type UnsupportedCashFilterDimension,
+  type UnsupportedLegacyFilterField,
 } from './types'
 
 const COMPETENCE_MONTH_KEY_REGEX = /^(\d{4})-(\d{2})$/
@@ -209,9 +220,65 @@ export function areMonthlyAnalyticsQueriesEqual(
   )
 }
 
+export class AnalyticsQueryValidationError extends RangeError {
+  readonly code: AnalyticsQueryValidationErrorCode
+  readonly unsupportedFilters: readonly UnsupportedLegacyFilterField[]
+
+  constructor(
+    code: AnalyticsQueryValidationErrorCode,
+    message: string,
+    unsupportedFilters: readonly UnsupportedLegacyFilterField[] = [],
+  ) {
+    super(message)
+    this.name = 'AnalyticsQueryValidationError'
+    this.code = code
+    this.unsupportedFilters = unsupportedFilters
+  }
+}
+
+export function getActiveUnsupportedLegacyFilters(
+  query: MonthlyAnalyticsQuery,
+): readonly UnsupportedLegacyFilterField[] {
+  const unsupported: UnsupportedLegacyFilterField[] = []
+  if (query.acquisitionId !== undefined && query.acquisitionId !== null && query.acquisitionId.trim() !== '') {
+    unsupported.push('acquisitionId')
+  }
+  if (query.category !== undefined && query.category !== null && query.category.trim() !== '') {
+    unsupported.push('category')
+  }
+  if (query.condition !== undefined && query.condition !== 'all') {
+    unsupported.push('condition')
+  }
+  if (query.salesChannel !== undefined && query.salesChannel !== 'all') {
+    unsupported.push('salesChannel')
+  }
+  return unsupported
+}
+
+export function getActiveUnsupportedCashFilters(
+  query: MonthlyAnalyticsQuery,
+): readonly UnsupportedCashFilterDimension[] {
+  const unsupported: UnsupportedCashFilterDimension[] = []
+  if (query.category !== undefined && query.category !== null && query.category.trim() !== '') {
+    unsupported.push('category')
+  }
+  if (query.condition !== undefined && query.condition !== 'all') {
+    unsupported.push('condition')
+  }
+  if (query.salesChannel !== undefined && query.salesChannel !== 'all') {
+    unsupported.push('salesChannel')
+  }
+  return unsupported
+}
+
 export type ValidateMonthlyAnalyticsQueryResult =
   | { readonly ok: true; readonly months: readonly ParsedCompetenceMonth[] }
-  | { readonly ok: false; readonly error: string }
+  | {
+      readonly ok: false
+      readonly code: AnalyticsQueryValidationErrorCode
+      readonly error: string
+      readonly unsupportedFilters?: readonly UnsupportedLegacyFilterField[]
+    }
 
 export function validateMonthlyAnalyticsQuery(
   query: MonthlyAnalyticsQuery,
@@ -221,7 +288,23 @@ export function validateMonthlyAnalyticsQuery(
     query.source !== 'legacy' &&
     query.source !== 'reconciled'
   ) {
-    return { ok: false, error: `Fonte analítica inválida: "${String(query.source)}".` }
+    return {
+      ok: false,
+      code: 'invalid_source',
+      error: `Fonte analítica inválida: "${String(query.source)}".`,
+    }
+  }
+
+  if (query.source === 'legacy') {
+    const unsupportedFilters = getActiveUnsupportedLegacyFilters(query)
+    if (unsupportedFilters.length > 0) {
+      return {
+        ok: false,
+        code: 'unsupported_filter_for_source',
+        unsupportedFilters,
+        error: `A fonte "legacy" (MIG-02) não suporta filtros operacionais (${unsupportedFilters.join(', ')}). Remova os filtros indisponíveis em vez de ler o total global legado.`,
+      }
+    }
   }
 
   try {
@@ -230,6 +313,7 @@ export function validateMonthlyAnalyticsQuery(
   } catch (err) {
     return {
       ok: false,
+      code: 'invalid_month_range',
       error: err instanceof Error ? err.message : 'Intervalo de competência inválido.',
     }
   }
@@ -754,6 +838,7 @@ function resolveCoverageAndEligibility(params: {
   readonly closingStatus: PeriodClosingStatus
   readonly closedAt: string | null
   readonly coverageStatus: PeriodCoverageStatus
+  readonly hasExplicitCompleteCoverage: boolean
   readonly recordEligibility: RecordEligibilityEvaluation
 } {
   const closingStatus: PeriodClosingStatus = params.explicitClosing?.closingStatus ?? 'unconfirmed'
@@ -761,44 +846,45 @@ function resolveCoverageAndEligibility(params: {
   const declaredCoverage = params.explicitClosing?.declaredCoverage ?? 'missing'
   const zeroActivityVerified = params.explicitClosing?.zeroActivityVerified ?? false
 
+  const isPeriodPartial = closingStatus === 'open_partial' || declaredCoverage === 'partial'
+  const hasMissingCoverageEvidence = declaredCoverage === 'missing' && !isPeriodPartial
+  const hasExplicitCompleteCoverage = declaredCoverage === 'complete' && !isPeriodPartial
+
   let coverageStatus: PeriodCoverageStatus
   if (!params.hasAnyActivity) {
     if (
       closingStatus === 'closed' &&
-      zeroActivityVerified &&
-      declaredCoverage === 'complete'
+      declaredCoverage === 'complete' &&
+      zeroActivityVerified
     ) {
       coverageStatus = 'zero_activity_confirmed'
-    } else if (closingStatus === 'open_partial' && declaredCoverage === 'partial') {
+    } else if (isPeriodPartial) {
       coverageStatus = 'partial_period'
     } else {
       coverageStatus = 'no_data'
     }
+  } else if (hasMissingCoverageEvidence) {
+    coverageStatus = 'unverified_coverage'
+  } else if (isPeriodPartial && params.hasIncompleteCost) {
+    coverageStatus = 'partial_period_and_cost'
+  } else if (isPeriodPartial) {
+    coverageStatus = 'partial_period'
+  } else if (params.hasIncompleteCost) {
+    coverageStatus = 'partial_cost'
   } else {
-    const isPeriodPartial = closingStatus === 'open_partial' || declaredCoverage === 'partial'
-    if (isPeriodPartial && params.hasIncompleteCost) {
-      coverageStatus = 'partial_period_and_cost'
-    } else if (isPeriodPartial) {
-      coverageStatus = 'partial_period'
-    } else if (params.hasIncompleteCost) {
-      coverageStatus = 'partial_cost'
-    } else {
-      coverageStatus = 'complete'
-    }
+    coverageStatus = 'complete'
   }
 
-  const exclusionReasons: (
-    | 'not_closed'
-    | 'partial_period'
-    | 'incomplete_cost_coverage'
-    | 'no_data'
-  )[] = []
+  const exclusionReasons: RecordExclusionReason[] = []
 
   if (closingStatus !== 'closed') {
     exclusionReasons.push('not_closed')
   }
-  if (coverageStatus === 'partial_period' || coverageStatus === 'partial_period_and_cost') {
+  if (isPeriodPartial) {
     exclusionReasons.push('partial_period')
+  }
+  if (declaredCoverage === 'missing') {
+    exclusionReasons.push('missing_coverage_evidence')
   }
   if (params.hasIncompleteCost) {
     exclusionReasons.push('incomplete_cost_coverage')
@@ -811,6 +897,7 @@ function resolveCoverageAndEligibility(params: {
     closingStatus,
     closedAt,
     coverageStatus,
+    hasExplicitCompleteCoverage,
     recordEligibility: {
       eligible: exclusionReasons.length === 0,
       exclusionReasons,
@@ -839,6 +926,85 @@ function deriveDisposalLossCoverage(
   return 'partial'
 }
 
+interface SaleAttributionIndex {
+  readonly unitsBySaleId: ReadonlyMap<string, readonly UnitOriginDetail[]>
+  readonly acqsBySaleId: ReadonlyMap<string, ReadonlySet<string | null>>
+}
+
+function buildSaleAttributionIndex(allUnits: readonly UnitOriginDetail[]): SaleAttributionIndex {
+  const unitsBySaleId = new Map<string, UnitOriginDetail[]>()
+  const acqsBySaleId = new Map<string, Set<string | null>>()
+  for (const unit of allUnits) {
+    const list = unitsBySaleId.get(unit.saleId) ?? []
+    list.push(unit)
+    unitsBySaleId.set(unit.saleId, list)
+    const set = acqsBySaleId.get(unit.saleId) ?? new Set<string | null>()
+    set.add(unit.originAcquisitionId)
+    acqsBySaleId.set(unit.saleId, set)
+  }
+  return { unitsBySaleId, acqsBySaleId }
+}
+
+type SaleAcquisitionAttribution =
+  | { readonly kind: 'exclusive'; readonly acquisitionId: string }
+  | { readonly kind: 'mixed'; readonly acquisitionIds: ReadonlySet<string | null> }
+  | { readonly kind: 'unknown_or_unlinked' }
+
+function resolveExclusiveSaleAcquisition(
+  saleId: string,
+  index: SaleAttributionIndex,
+): SaleAcquisitionAttribution {
+  const acqs = index.acqsBySaleId.get(saleId)
+  if (!acqs || acqs.size === 0) {
+    return { kind: 'unknown_or_unlinked' }
+  }
+  if (acqs.size > 1) {
+    return { kind: 'mixed', acquisitionIds: acqs }
+  }
+  const [onlyAcq] = acqs
+  if (onlyAcq === null || onlyAcq === undefined) {
+    return { kind: 'unknown_or_unlinked' }
+  }
+  return { kind: 'exclusive', acquisitionId: onlyAcq }
+}
+
+function resolveCashSeriesFilterScope(
+  acquisitionId: string | null,
+  unsupportedActiveFilters: readonly UnsupportedCashFilterDimension[],
+): CashSeriesFilterScope {
+  const hasUnsupported = unsupportedActiveFilters.length > 0
+  if (acquisitionId) {
+    if (hasUnsupported) {
+      return {
+        scopeKind: 'acquisition_verifiable_ignoring_unsupported_unit_filters',
+        appliedAcquisitionId: acquisitionId,
+        unsupportedActiveFilters,
+        note: `Série de caixa filtrada apenas por aquisição verificável (${acquisitionId}); filtros por unidade (${unsupportedActiveFilters.join(', ')}) não se aplicam a movimentos de caixa.`,
+      }
+    }
+    return {
+      scopeKind: 'acquisition_verifiable_only',
+      appliedAcquisitionId: acquisitionId,
+      unsupportedActiveFilters: [],
+      note: `Série de caixa restrita a movimentos com origem explícita ou venda exclusiva da aquisição ${acquisitionId}; vendas mistas permanecem no total da empresa.`,
+    }
+  }
+  if (hasUnsupported) {
+    return {
+      scopeKind: 'company_wide_ignoring_unsupported_unit_filters',
+      appliedAcquisitionId: null,
+      unsupportedActiveFilters,
+      note: `Série de caixa exibida no nível da empresa na janela selecionada; filtros por unidade (${unsupportedActiveFilters.join(', ')}) não se aplicam a movimentos de caixa.`,
+    }
+  }
+  return {
+    scopeKind: 'company_wide',
+    appliedAcquisitionId: null,
+    unsupportedActiveFilters: [],
+    note: 'Série de caixa no nível completo da empresa dentro da janela declarada.',
+  }
+}
+
 // =============================================================================
 // Série mensal de caixa efetivo (separada de competência · CA-36 / CA-50)
 // =============================================================================
@@ -848,13 +1014,30 @@ export function buildMonthlyCashSeries(params: {
   readonly cashEntries: readonly OperationalCashEntryRecord[]
   readonly currencyCode?: CurrencyCode
   readonly acquisitionId?: string | null
+  readonly allSaleUnitsForAttribution?: readonly UnitOriginDetail[]
+  readonly unsupportedActiveFilters?: readonly UnsupportedCashFilterDimension[]
 }): MonthlyCashSeries {
+  if (params.months.length === 0) {
+    throw new RangeError('Informe ao menos um mês de competência para a série de caixa.')
+  }
   const currencyCode = params.currencyCode ?? 'BRL'
+  const acquisitionId = params.acquisitionId?.trim() || null
+  const unsupportedActiveFilters = params.unsupportedActiveFilters ?? []
+  const attributionIndex = buildSaleAttributionIndex(params.allSaleUnitsForAttribution ?? [])
   const seenCashIds = new Set<string>()
   const buckets = new Map<CompetenceMonthKey, OperationalCashEntryRecord[]>()
   for (const month of params.months) {
     buckets.set(month.competenceKey, [])
   }
+
+  let companyEntryCount = 0
+  let companyInflowsCents = 0n
+  let companyOutflowsCents = 0n
+
+  let unattributedEntryCount = 0
+  let unattributedInflowsCents = 0n
+  let unattributedOutflowsCents = 0n
+  const unattributedCashEntryIds: string[] = []
 
   for (const entry of params.cashEntries) {
     if (seenCashIds.has(entry.cashEntryId)) {
@@ -869,16 +1052,55 @@ export function buildMonthlyCashSeries(params: {
       )
     }
 
-    parseMoneyCents(entry.amountCents)
-    if (params.acquisitionId && entry.originAcquisitionId !== params.acquisitionId) {
-      continue
-    }
-
+    const amountBig = BigInt(parseMoneyCents(entry.amountCents))
     const { competenceYear, competenceMonth } = extractSaleCompetence(entry.effectiveDate)
     const key = formatCompetenceMonthKey(competenceYear, competenceMonth)
     const bucket = buckets.get(key)
-    if (bucket) {
+    if (!bucket) {
+      continue
+    }
+
+    companyEntryCount += 1
+    if (entry.direction === 'inflow') {
+      companyInflowsCents += amountBig
+    } else {
+      companyOutflowsCents += amountBig
+    }
+
+    if (!acquisitionId) {
       bucket.push(entry)
+      continue
+    }
+
+    // 1. Origem de aquisição explícita no lançamento de caixa
+    if (entry.originAcquisitionId !== undefined && entry.originAcquisitionId !== null) {
+      if (entry.originAcquisitionId === acquisitionId) {
+        bucket.push(entry)
+      }
+      continue
+    }
+
+    // 2. Atribuição exclusiva verificada pelo conjunto completo de linhas da venda (mesmo fora da janela de caixa)
+    if (entry.originSaleId) {
+      const resolution = resolveExclusiveSaleAcquisition(entry.originSaleId, attributionIndex)
+      if (resolution.kind === 'exclusive') {
+        if (resolution.acquisitionId === acquisitionId) {
+          bucket.push(entry)
+        }
+        continue
+      }
+      if (
+        (resolution.kind === 'mixed' && resolution.acquisitionIds.has(acquisitionId)) ||
+        resolution.kind === 'unknown_or_unlinked'
+      ) {
+        unattributedEntryCount += 1
+        if (entry.direction === 'inflow') {
+          unattributedInflowsCents += amountBig
+        } else {
+          unattributedOutflowsCents += amountBig
+        }
+        unattributedCashEntryIds.push(entry.cashEntryId)
+      }
     }
   }
 
@@ -920,13 +1142,42 @@ export function buildMonthlyCashSeries(params: {
     }
   })
 
+  const cashWindow: CashWindowDeclaration = {
+    kind: 'query_period',
+    startMonth: params.months[0]!.competenceKey,
+    endMonth: params.months[params.months.length - 1]!.competenceKey,
+  }
+
+  const companyCashWindowTotals: CompanyCashWindowTotals = {
+    entryCount: companyEntryCount,
+    inflowsCents: companyInflowsCents,
+    outflowsCents: companyOutflowsCents,
+    netCashFlowCents: companyInflowsCents - companyOutflowsCents,
+  }
+
+  const unattributedCash: CashAttributionGapSummary = {
+    hasUnattributedEntries: unattributedEntryCount > 0,
+    entryCount: unattributedEntryCount,
+    inflowsCents: unattributedInflowsCents,
+    outflowsCents: unattributedOutflowsCents,
+    cashEntryIds: uniqueSorted(unattributedCashEntryIds),
+    reason:
+      unattributedEntryCount > 0
+        ? 'mixed_sale_or_unverifiable_attribution_kept_at_company_level'
+        : 'none',
+  }
+
   return {
     status: 'available',
     currencyCode,
+    cashWindow,
+    filterScope: resolveCashSeriesFilterScope(acquisitionId, unsupportedActiveFilters),
     totalEntryCount,
     totalInflowsCents,
     totalOutflowsCents,
     totalNetCashFlowCents: totalInflowsCents - totalOutflowsCents,
+    companyCashWindowTotals,
+    unattributedCash,
     byMonth,
   }
 }
@@ -937,14 +1188,42 @@ export function buildMonthlyCashSeries(params: {
 
 export function buildAcquisitionOriginRollups(params: {
   readonly unitOrigins: readonly UnitOriginDetail[]
+  /**
+   * Conjunto completo e autorizado de linhas vendidas da empresa (sem filtro de período/lote/categoria),
+   * usado para validar se um recebimento ou recuperação de encargo pertence exclusivamente a 1 aquisição.
+   */
+  readonly allSaleUnitsForAttribution?: readonly UnitOriginDetail[]
   readonly adjustments?: readonly OperationalSaleAdjustmentRecord[]
+  readonly chargeRecoveries?: readonly OperationalChargeRecoveryRecord[]
   readonly disposals?: readonly OperationalDisposalRecord[]
   readonly cashEntries?: readonly OperationalCashEntryRecord[]
+  readonly cashWindow?: CashWindowDeclaration | null
+  readonly includeCash?: boolean
   readonly currencyCode?: CurrencyCode
 }): readonly AcquisitionOriginRollup[] {
   const currencyCode = params.currencyCode ?? 'BRL'
+  const includeCash = params.includeCash !== false
+  const resolvedCashWindow: CashWindowDeclaration =
+    params.cashWindow ?? { kind: 'unbounded_dataset', startMonth: null, endMonth: null }
+  const cashWindowMonthKeys =
+    resolvedCashWindow.kind === 'query_period'
+      ? new Set(
+          enumerateCompetenceMonths(
+            resolvedCashWindow.startMonth,
+            resolvedCashWindow.endMonth,
+          ).map((m) => m.competenceKey),
+        )
+      : null
+
+  const fullUnitsForAttribution = params.allSaleUnitsForAttribution ?? params.unitOrigins
+  const attributionIndex = buildSaleAttributionIndex(fullUnitsForAttribution)
+
   const acqBySaleLineId = new Map<string, string | null>()
   const acqByItemId = new Map<string, string | null>()
+  for (const unit of fullUnitsForAttribution) {
+    acqBySaleLineId.set(unit.saleLineId, unit.originAcquisitionId)
+    acqByItemId.set(unit.itemId, unit.originAcquisitionId)
+  }
 
   const groupKeyFor = (acquisitionId: string | null): string => acquisitionId ?? '__unlinked__'
 
@@ -954,10 +1233,16 @@ export function buildAcquisitionOriginRollups(params: {
     originAcquisitionCompetenceDate: string | null
     units: UnitOriginDetail[]
     adjustmentImpactsByMonth: Map<CompetenceMonthKey, { knownProfit: bigint; unknownCount: number }>
+    chargeRecoveriesByMonth: Map<CompetenceMonthKey, bigint>
     disposalLossesByMonth: Map<CompetenceMonthKey, { knownLoss: bigint; unknownCount: number }>
+    unattributedMixedRecoveryCents: bigint
+    unattributedMixedRecoveryIds: Set<string>
     cashInflows: bigint
     cashOutflows: bigint
     cashEntryIds: Set<string>
+    unattributedMixedCashInflows: bigint
+    unattributedMixedCashOutflows: bigint
+    unattributedMixedCashEntryIds: Set<string>
   }
 
   const groups = new Map<string, AcqAccumulator>()
@@ -983,22 +1268,24 @@ export function buildAcquisitionOriginRollups(params: {
       originAcquisitionCompetenceDate: competenceDate,
       units: [],
       adjustmentImpactsByMonth: new Map(),
+      chargeRecoveriesByMonth: new Map(),
       disposalLossesByMonth: new Map(),
+      unattributedMixedRecoveryCents: 0n,
+      unattributedMixedRecoveryIds: new Set(),
       cashInflows: 0n,
       cashOutflows: 0n,
       cashEntryIds: new Set(),
+      unattributedMixedCashInflows: 0n,
+      unattributedMixedCashOutflows: 0n,
+      unattributedMixedCashEntryIds: new Set(),
     }
     groups.set(key, created)
     return created
   }
 
-  const acqSetBySaleId = new Map<string, Set<string | null>>()
   for (const unit of params.unitOrigins) {
     acqBySaleLineId.set(unit.saleLineId, unit.originAcquisitionId)
     acqByItemId.set(unit.itemId, unit.originAcquisitionId)
-    const saleAcqSet = acqSetBySaleId.get(unit.saleId) ?? new Set<string | null>()
-    saleAcqSet.add(unit.originAcquisitionId)
-    acqSetBySaleId.set(unit.saleId, saleAcqSet)
     const group = ensureGroup(
       unit.originAcquisitionId,
       unit.originAcquisitionTitle,
@@ -1033,6 +1320,58 @@ export function buildAcquisitionOriginRollups(params: {
         }
         group.adjustmentImpactsByMonth.set(monthKey, entry)
       }
+    } else {
+      const resolution = resolveExclusiveSaleAcquisition(adj.saleId, attributionIndex)
+      if (resolution.kind === 'exclusive') {
+        const group = groups.get(groupKeyFor(resolution.acquisitionId))
+        if (group) {
+          const entry = group.adjustmentImpactsByMonth.get(monthKey) ?? {
+            knownProfit: 0n,
+            unknownCount: 0,
+          }
+          if (adj.profitImpactCents === null) {
+            entry.unknownCount += 1
+          } else {
+            entry.knownProfit += BigInt(
+              parseMoneyCents(adj.profitImpactCents, { allowNegative: true }),
+            )
+          }
+          group.adjustmentImpactsByMonth.set(monthKey, entry)
+        }
+      }
+    }
+  }
+
+  for (const rec of params.chargeRecoveries ?? []) {
+    const amountBig = BigInt(parseMoneyCents(rec.amountCents))
+    const monthKey = formatCompetenceMonthKey(rec.competenceYear, rec.competenceMonth)
+    if (rec.originAcquisitionId !== undefined && rec.originAcquisitionId !== null) {
+      const group = groups.get(groupKeyFor(rec.originAcquisitionId))
+      if (group) {
+        group.chargeRecoveriesByMonth.set(
+          monthKey,
+          (group.chargeRecoveriesByMonth.get(monthKey) ?? 0n) + amountBig,
+        )
+      }
+      continue
+    }
+    const resolution = resolveExclusiveSaleAcquisition(rec.saleId, attributionIndex)
+    if (resolution.kind === 'exclusive') {
+      const group = groups.get(groupKeyFor(resolution.acquisitionId))
+      if (group) {
+        group.chargeRecoveriesByMonth.set(
+          monthKey,
+          (group.chargeRecoveriesByMonth.get(monthKey) ?? 0n) + amountBig,
+        )
+      }
+    } else if (resolution.kind === 'mixed') {
+      for (const mixedAcqId of resolution.acquisitionIds) {
+        const group = groups.get(groupKeyFor(mixedAcqId))
+        if (group && !group.unattributedMixedRecoveryIds.has(rec.recoveryId)) {
+          group.unattributedMixedRecoveryCents += amountBig
+          group.unattributedMixedRecoveryIds.add(rec.recoveryId)
+        }
+      }
     }
   }
 
@@ -1061,31 +1400,58 @@ export function buildAcquisitionOriginRollups(params: {
     group.disposalLossesByMonth.set(monthKey, entry)
   }
 
-  for (const cashEntry of params.cashEntries ?? []) {
-    let targetAcquisitionId = cashEntry.originAcquisitionId ?? null
-    if (!targetAcquisitionId && cashEntry.originSaleId) {
-      const saleAcqs = acqSetBySaleId.get(cashEntry.originSaleId)
-      if (saleAcqs && saleAcqs.size === 1) {
-        const [onlyAcq] = saleAcqs
-        if (onlyAcq !== null && onlyAcq !== undefined) {
-          targetAcquisitionId = onlyAcq
+  if (includeCash) {
+    for (const cashEntry of params.cashEntries ?? []) {
+      const { competenceYear, competenceMonth } = extractSaleCompetence(cashEntry.effectiveDate)
+      const cashMonthKey = formatCompetenceMonthKey(competenceYear, competenceMonth)
+      if (cashWindowMonthKeys && !cashWindowMonthKeys.has(cashMonthKey)) {
+        continue
+      }
+
+      const amountBig = BigInt(parseMoneyCents(cashEntry.amountCents))
+      if (cashEntry.originAcquisitionId !== undefined && cashEntry.originAcquisitionId !== null) {
+        const group = groups.get(groupKeyFor(cashEntry.originAcquisitionId))
+        if (group) {
+          if (cashEntry.direction === 'inflow') {
+            group.cashInflows += amountBig
+          } else {
+            group.cashOutflows += amountBig
+          }
+          group.cashEntryIds.add(cashEntry.cashEntryId)
+        }
+        continue
+      }
+
+      if (cashEntry.originSaleId) {
+        const resolution = resolveExclusiveSaleAcquisition(
+          cashEntry.originSaleId,
+          attributionIndex,
+        )
+        if (resolution.kind === 'exclusive') {
+          const group = groups.get(groupKeyFor(resolution.acquisitionId))
+          if (group) {
+            if (cashEntry.direction === 'inflow') {
+              group.cashInflows += amountBig
+            } else {
+              group.cashOutflows += amountBig
+            }
+            group.cashEntryIds.add(cashEntry.cashEntryId)
+          }
+        } else if (resolution.kind === 'mixed') {
+          for (const mixedAcqId of resolution.acquisitionIds) {
+            const group = groups.get(groupKeyFor(mixedAcqId))
+            if (group && !group.unattributedMixedCashEntryIds.has(cashEntry.cashEntryId)) {
+              if (cashEntry.direction === 'inflow') {
+                group.unattributedMixedCashInflows += amountBig
+              } else {
+                group.unattributedMixedCashOutflows += amountBig
+              }
+              group.unattributedMixedCashEntryIds.add(cashEntry.cashEntryId)
+            }
+          }
         }
       }
     }
-    if (!targetAcquisitionId) {
-      continue
-    }
-    const group = groups.get(groupKeyFor(targetAcquisitionId))
-    if (!group) {
-      continue
-    }
-    const amountBig = BigInt(parseMoneyCents(cashEntry.amountCents))
-    if (cashEntry.direction === 'inflow') {
-      group.cashInflows += amountBig
-    } else {
-      group.cashOutflows += amountBig
-    }
-    group.cashEntryIds.add(cashEntry.cashEntryId)
   }
 
   const rollups: AcquisitionOriginRollup[] = []
@@ -1096,6 +1462,9 @@ export function buildAcquisitionOriginRollups(params: {
       monthKeys.add(unit.competenceKey)
     }
     for (const key of group.adjustmentImpactsByMonth.keys()) {
+      monthKeys.add(key)
+    }
+    for (const key of group.chargeRecoveriesByMonth.keys()) {
       monthKeys.add(key)
     }
     for (const key of group.disposalLossesByMonth.keys()) {
@@ -1110,6 +1479,7 @@ export function buildAcquisitionOriginRollups(params: {
     let totalKnownCostCents = 0n
     let totalKnownUnitProfitCents = 0n
     let totalAdjustmentsProfitImpactCents = 0n
+    let totalChargeRecoveriesCents = 0n
     let totalDisposalKnownLossCents = 0n
     let totalExtraUnknownFacts = 0
 
@@ -1120,6 +1490,7 @@ export function buildAcquisitionOriginRollups(params: {
         knownProfit: 0n,
         unknownCount: 0,
       }
+      const monthChargeRecoveries = group.chargeRecoveriesByMonth.get(monthKey) ?? 0n
       const dispBucket = group.disposalLossesByMonth.get(monthKey) ?? {
         knownLoss: 0n,
         unknownCount: 0,
@@ -1153,11 +1524,13 @@ export function buildAcquisitionOriginRollups(params: {
       totalKnownCostCents += monthKnownCost
       totalKnownUnitProfitCents += monthKnownUnitProfit
       totalAdjustmentsProfitImpactCents += adjBucket.knownProfit
+      totalChargeRecoveriesCents += monthChargeRecoveries
       totalDisposalKnownLossCents += dispBucket.knownLoss
       totalExtraUnknownFacts += adjBucket.unknownCount + dispBucket.unknownCount
 
       const monthUnknownTotal = monthUnknownUnits + adjBucket.unknownCount + dispBucket.unknownCount
-      const monthKnownNetProfit = monthKnownUnitProfit + adjBucket.knownProfit - dispBucket.knownLoss
+      const monthKnownNetProfit =
+        monthKnownUnitProfit + adjBucket.knownProfit + monthChargeRecoveries - dispBucket.knownLoss
 
       const recognizedCost: MetricValue<AggregateMoneyCents> =
         monthUnknownUnits === 0
@@ -1175,7 +1548,10 @@ export function buildAcquisitionOriginRollups(params: {
       const realizedProfit: MetricValue<AggregateMoneyCents> =
         monthUnknownTotal === 0
           ? { status: 'available', value: monthKnownNetProfit }
-          : monthKnownUnits > 0 || adjBucket.knownProfit !== 0n || dispBucket.knownLoss !== 0n
+          : monthKnownUnits > 0 ||
+              adjBucket.knownProfit !== 0n ||
+              monthChargeRecoveries !== 0n ||
+              dispBucket.knownLoss !== 0n
             ? {
                 status: 'partial',
                 knownValue: monthKnownNetProfit,
@@ -1195,6 +1571,7 @@ export function buildAcquisitionOriginRollups(params: {
         netRevenueCents: monthRevenue,
         recognizedCost,
         adjustmentsProfitImpactCents: adjBucket.knownProfit,
+        chargeRecoveriesTotalCents: monthChargeRecoveries,
         disposalKnownLossCents: dispBucket.knownLoss,
         realizedProfit,
         saleIds: uniqueSorted(monthUnits.map((unit) => unit.saleId)),
@@ -1212,7 +1589,10 @@ export function buildAcquisitionOriginRollups(params: {
           : 'unknown'
 
     const accumulatedKnownProfit =
-      totalKnownUnitProfitCents + totalAdjustmentsProfitImpactCents - totalDisposalKnownLossCents
+      totalKnownUnitProfitCents +
+      totalAdjustmentsProfitImpactCents +
+      totalChargeRecoveriesCents -
+      totalDisposalKnownLossCents
 
     const totalRecognizedCost: MetricValue<AggregateMoneyCents> =
       unknownCostUnitCount === 0
@@ -1251,13 +1631,40 @@ export function buildAcquisitionOriginRollups(params: {
       const r = computeAggregateRatioPercent(accumulatedKnownProfit, totalKnownCostCents)
       roiPercent =
         r === null
-          ? { status: 'unavailable', value: null, reason: 'zero_confirmed_cost_denominator' }
+          ? {
+              status: 'unavailable',
+              value: null,
+              reason:
+                totalKnownCostCents === 0n && confirmedZeroCostUnitCount > 0
+                  ? 'zero_confirmed_cost_denominator'
+                  : 'non_positive_cost_denominator',
+            }
           : { status: 'available', value: r }
     } else {
       const reason = costCoverage === 'partial' ? 'incomplete_cost_coverage' : 'cost_unknown'
       marginPercent = { status: 'unavailable', value: null, reason }
       roiPercent = { status: 'unavailable', value: null, reason }
     }
+
+    const attributedCash: AcquisitionAttributedCashSummary = includeCash
+      ? {
+          status: 'available',
+          cashWindow: resolvedCashWindow,
+          inflowsCents: group.cashInflows,
+          outflowsCents: group.cashOutflows,
+          netCashCents: group.cashInflows - group.cashOutflows,
+          cashEntryIds: uniqueSorted(group.cashEntryIds),
+          unattributedMixedSaleCashInflowsCents: group.unattributedMixedCashInflows,
+          unattributedMixedSaleCashOutflowsCents: group.unattributedMixedCashOutflows,
+          unattributedMixedSaleCashEntryIds: uniqueSorted(group.unattributedMixedCashEntryIds),
+          capitalRecoveryPolicy: 'deferred_to_bi03_d22',
+        }
+      : {
+          status: 'omitted_by_query',
+          reason: 'excluded_by_query_option',
+          cashWindow: null,
+          capitalRecoveryPolicy: 'deferred_to_bi03_d22',
+        }
 
     rollups.push({
       originAcquisitionId: group.originAcquisitionId,
@@ -1272,6 +1679,7 @@ export function buildAcquisitionOriginRollups(params: {
       totalNetRevenueCents,
       totalRecognizedCost,
       totalAdjustmentsProfitImpactCents,
+      totalChargeRecoveriesCents,
       totalDisposalKnownLossCents,
       accumulatedRealizedProfit,
       marginPercent,
@@ -1281,10 +1689,9 @@ export function buildAcquisitionOriginRollups(params: {
         const byDate = a.deliveryDate.localeCompare(b.deliveryDate)
         return byDate !== 0 ? byDate : a.saleLineId.localeCompare(b.saleLineId)
       }),
-      attributedCashInflowsCents: group.cashInflows,
-      attributedCashOutflowsCents: group.cashOutflows,
-      attributedNetCashCents: group.cashInflows - group.cashOutflows,
-      attributedCashEntryIds: uniqueSorted(group.cashEntryIds),
+      unattributedMixedSaleChargeRecoveriesCents: group.unattributedMixedRecoveryCents,
+      unattributedMixedSaleChargeRecoveryIds: uniqueSorted(group.unattributedMixedRecoveryIds),
+      attributedCash,
       capitalRecoveryPolicy: 'deferred_to_bi03_d22',
     })
   }
@@ -1452,7 +1859,11 @@ export function buildOperationalMonthlyAnalytics(
 
   const validation = validateMonthlyAnalyticsQuery(query)
   if (!validation.ok) {
-    throw new RangeError(validation.error)
+    throw new AnalyticsQueryValidationError(
+      validation.code,
+      validation.error,
+      validation.unsupportedFilters ?? [],
+    )
   }
   const months = validation.months
   const monthSet = new Set<CompetenceMonthKey>(months.map((m) => m.competenceKey))
@@ -1517,7 +1928,7 @@ export function buildOperationalMonthlyAnalytics(
     return true
   })
 
-  const allUnitsMatchingFilters = allUnitDetails.filter((unit) => {
+  const unitMatchesNarrowFilter = (unit: UnitOriginDetail): boolean => {
     if (query.acquisitionId && unit.originAcquisitionId !== query.acquisitionId) return false
     if (
       normalizedCategoryFilter &&
@@ -1536,14 +1947,15 @@ export function buildOperationalMonthlyAnalytics(
       return false
     }
     return true
-  })
+  }
 
-  const matchingSaleIds = new Set(matchingUnits.map((u) => u.saleId))
-  const allSaleIdsMatchingFilters = new Set(allUnitsMatchingFilters.map((u) => u.saleId))
+  const allUnitsMatchingFilters = allUnitDetails.filter(unitMatchesNarrowFilter)
+  const fullAttributionIndex = buildSaleAttributionIndex(allUnitDetails)
   const allSaleLineIdsMatchingFilters = new Set(allUnitsMatchingFilters.map((u) => u.saleLineId))
 
   const seenAdjustmentIds = new Set<string>()
   const adjustmentsInScope: OperationalSaleAdjustmentRecord[] = []
+  const unattributedAdjustmentIds: string[] = []
   for (const adj of dataset.adjustments ?? []) {
     if (seenAdjustmentIds.has(adj.adjustmentId)) {
       throw new RangeError(`Ajuste NEG-04 duplicado na consulta: "${adj.adjustmentId}".`)
@@ -1627,15 +2039,36 @@ export function buildOperationalMonthlyAnalytics(
         }
         continue
       }
-      if (!matchingSaleIds.has(adj.saleId) && !allSaleIdsMatchingFilters.has(adj.saleId)) {
+      // Ajuste sem detalhamento por linha: só pode ser atribuído ao recorte quando TODAS as
+      // linhas autorizadas da venda original satisfazem o filtro ativo (nunca em kit misto).
+      const saleLines = fullAttributionIndex.unitsBySaleId.get(adj.saleId)
+      if (!saleLines || saleLines.length === 0) {
+        unattributedAdjustmentIds.push(adj.adjustmentId)
         continue
       }
+      if (saleLines.every(unitMatchesNarrowFilter)) {
+        adjustmentsInScope.push(adj)
+        continue
+      }
+      if (saleLines.some(unitMatchesNarrowFilter)) {
+        unattributedAdjustmentIds.push(adj.adjustmentId)
+      }
+      continue
     }
     adjustmentsInScope.push(adj)
   }
 
   const seenRecoveryIds = new Set<string>()
   const recoveriesInScope: OperationalChargeRecoveryRecord[] = []
+  let companyTotalChargeRecoveriesCents = 0n
+  let unattributedChargeRecoveriesCents = 0n
+  const unattributedChargeRecoveryIds: string[] = []
+  const onlyAcquisitionFilterActive =
+    Boolean(query.acquisitionId) &&
+    !normalizedCategoryFilter &&
+    (!query.condition || query.condition === 'all') &&
+    (!query.salesChannel || query.salesChannel === 'all')
+
   for (const rec of dataset.chargeRecoveries ?? []) {
     if (seenRecoveryIds.has(rec.recoveryId)) {
       throw new RangeError(`Recuperação de encargo duplicada na consulta: "${rec.recoveryId}".`)
@@ -1650,10 +2083,41 @@ export function buildOperationalMonthlyAnalytics(
     if (!monthSet.has(key)) {
       continue
     }
-    if (hasNarrowFilter && !matchingSaleIds.has(rec.saleId) && !allSaleIdsMatchingFilters.has(rec.saleId)) {
+    const recAmountBig = BigInt(parseMoneyCents(rec.amountCents))
+    companyTotalChargeRecoveriesCents += recAmountBig
+
+    if (!hasNarrowFilter) {
+      recoveriesInScope.push(rec)
       continue
     }
-    recoveriesInScope.push(rec)
+
+    if (
+      onlyAcquisitionFilterActive &&
+      rec.originAcquisitionId !== undefined &&
+      rec.originAcquisitionId !== null
+    ) {
+      if (rec.originAcquisitionId === query.acquisitionId) {
+        recoveriesInScope.push(rec)
+      }
+      continue
+    }
+
+    // Valida atribuição exclusiva usando o conjunto completo e autorizado de linhas da venda,
+    // mesmo que a venda original tenha ocorrido em mês anterior fora do recorte de competência.
+    const saleLines = fullAttributionIndex.unitsBySaleId.get(rec.saleId)
+    if (!saleLines || saleLines.length === 0) {
+      unattributedChargeRecoveriesCents += recAmountBig
+      unattributedChargeRecoveryIds.push(rec.recoveryId)
+      continue
+    }
+    if (saleLines.every(unitMatchesNarrowFilter)) {
+      recoveriesInScope.push(rec)
+      continue
+    }
+    if (saleLines.some(unitMatchesNarrowFilter)) {
+      unattributedChargeRecoveriesCents += recAmountBig
+      unattributedChargeRecoveryIds.push(rec.recoveryId)
+    }
   }
 
   const seenDisposalEventIds = new Set<string>()
@@ -1819,12 +2283,17 @@ export function buildOperationalMonthlyAnalytics(
       knownCostDisposalCount
     const hasIncompleteCost = unknownFactsCount > 0
 
-    const { closingStatus, closedAt, coverageStatus, recordEligibility } =
-      resolveCoverageAndEligibility({
-        explicitClosing: closingsByMonth.get(month.competenceKey),
-        hasAnyActivity,
-        hasIncompleteCost,
-      })
+    const {
+      closingStatus,
+      closedAt,
+      coverageStatus,
+      hasExplicitCompleteCoverage,
+      recordEligibility,
+    } = resolveCoverageAndEligibility({
+      explicitClosing: closingsByMonth.get(month.competenceKey),
+      hasAnyActivity,
+      hasIncompleteCost,
+    })
 
     const totalNetRevenueValue = salesNetRevenueCents + adjustmentsRevenueImpactCents
     const totalNetRecognizedCostValue =
@@ -1860,6 +2329,61 @@ export function buildOperationalMonthlyAnalytics(
       realizedProfit = { status: 'unavailable', value: null, reason: 'no_sales_in_period' }
       marginPercent = { status: 'unavailable', value: null, reason: 'no_sales_in_period' }
       roiPercent = { status: 'unavailable', value: null, reason: 'no_sales_in_period' }
+    } else if (!hasExplicitCompleteCoverage) {
+      // Sem evidência explícita de cobertura completa (período parcial ou cobertura ausente):
+      // totais nunca são apresentados como completos (`status: 'available'`).
+      const periodReason =
+        coverageStatus === 'unverified_coverage'
+          ? 'missing_period_coverage_evidence'
+          : 'partial_period_coverage'
+      const revenueFactCount = monthUnits.length + monthAdjustments.length
+      netRevenue = {
+        status: 'partial',
+        knownValue: totalNetRevenueValue,
+        knownRecordCount: revenueFactCount,
+        unavailableRecordCount: 0,
+        reason: periodReason,
+      }
+      if (!hasIncompleteCost) {
+        recognizedCost = {
+          status: 'partial',
+          knownValue: totalNetRecognizedCostValue,
+          knownRecordCount: knownCostUnitCount + knownCostDisposalCount,
+          unavailableRecordCount: 0,
+          reason: periodReason,
+        }
+        realizedProfit = {
+          status: 'partial',
+          knownValue: totalKnownManagerialResult,
+          knownRecordCount: knownFactsCount,
+          unavailableRecordCount: 0,
+          reason: periodReason,
+        }
+        marginPercent = { status: 'unavailable', value: null, reason: periodReason }
+        roiPercent = { status: 'unavailable', value: null, reason: periodReason }
+      } else if (knownFactsCount > 0) {
+        recognizedCost = {
+          status: 'partial',
+          knownValue: totalNetRecognizedCostValue,
+          knownRecordCount: knownCostUnitCount + knownCostDisposalCount,
+          unavailableRecordCount: unknownFactsCount,
+          reason: 'incomplete_cost_coverage',
+        }
+        realizedProfit = {
+          status: 'partial',
+          knownValue: totalKnownManagerialResult,
+          knownRecordCount: knownFactsCount,
+          unavailableRecordCount: unknownFactsCount,
+          reason: 'incomplete_cost_coverage',
+        }
+        marginPercent = { status: 'unavailable', value: null, reason: 'incomplete_cost_coverage' }
+        roiPercent = { status: 'unavailable', value: null, reason: 'incomplete_cost_coverage' }
+      } else {
+        recognizedCost = { status: 'unavailable', value: null, reason: 'cost_unknown' }
+        realizedProfit = { status: 'unavailable', value: null, reason: 'cost_unknown' }
+        marginPercent = { status: 'unavailable', value: null, reason: 'cost_unknown' }
+        roiPercent = { status: 'unavailable', value: null, reason: 'cost_unknown' }
+      }
     } else {
       netRevenue = { status: 'available', value: totalNetRevenueValue }
 
@@ -1989,22 +2513,29 @@ export function buildOperationalMonthlyAnalytics(
 
   const recordSummary = evaluateMonthlyProfitRecord(competenceSeries, 'operational', currencyCode)
 
-  const cashSeries =
+  const queryCashWindow: CashWindowDeclaration = {
+    kind: 'query_period',
+    startMonth: months[0]!.competenceKey,
+    endMonth: months[months.length - 1]!.competenceKey,
+  }
+  const unsupportedCashFilters = getActiveUnsupportedCashFilters(query)
+
+  const cashSeries: OperationalCashSeriesResult =
     query.includeCashSeries === false
       ? {
-          status: 'available' as const,
+          status: 'omitted_by_query',
+          reason: 'excluded_by_query_option',
           currencyCode,
-          totalEntryCount: 0,
-          totalInflowsCents: 0n,
-          totalOutflowsCents: 0n,
-          totalNetCashFlowCents: 0n,
-          byMonth: [],
+          cashWindow: null,
+          byMonth: null,
         }
       : buildMonthlyCashSeries({
           months,
           cashEntries: dataset.cashEntries ?? [],
           currencyCode,
           acquisitionId: query.acquisitionId ?? null,
+          allSaleUnitsForAttribution: allUnitDetails,
+          unsupportedActiveFilters: unsupportedCashFilters,
         })
 
   const acquisitionRollups =
@@ -2012,11 +2543,49 @@ export function buildOperationalMonthlyAnalytics(
       ? []
       : buildAcquisitionOriginRollups({
           unitOrigins: matchingUnits,
+          allSaleUnitsForAttribution: allUnitDetails,
           adjustments: adjustmentsInScope,
+          chargeRecoveries: dataset.chargeRecoveries?.filter((rec) => {
+            const key = formatCompetenceMonthKey(rec.competenceYear, rec.competenceMonth)
+            return monthSet.has(key)
+          }),
           disposals: disposalsInScope,
           cashEntries: dataset.cashEntries ?? [],
+          cashWindow: queryCashWindow,
+          includeCash: query.includeCashSeries !== false,
           currencyCode,
         })
+
+  const unattributedCashCount =
+    cashSeries.status === 'available' ? cashSeries.unattributedCash.entryCount : 0
+  const unattributedCashInflowsCents =
+    cashSeries.status === 'available' ? cashSeries.unattributedCash.inflowsCents : 0n
+  const unattributedCashOutflowsCents =
+    cashSeries.status === 'available' ? cashSeries.unattributedCash.outflowsCents : 0n
+  const unattributedCashEntryIds =
+    cashSeries.status === 'available' ? cashSeries.unattributedCash.cashEntryIds : []
+
+  const hasSliceAttributionGaps =
+    unattributedChargeRecoveryIds.length > 0 ||
+    unattributedAdjustmentIds.length > 0 ||
+    unattributedCashCount > 0
+
+  const sliceAttributionGaps: OperationalSliceAttributionGaps = {
+    hasGaps: hasSliceAttributionGaps,
+    unattributedChargeRecoveryCount: unattributedChargeRecoveryIds.length,
+    unattributedChargeRecoveriesCents,
+    unattributedChargeRecoveryIds: uniqueSorted(unattributedChargeRecoveryIds),
+    companyTotalChargeRecoveriesCents,
+    unattributedAdjustmentCount: unattributedAdjustmentIds.length,
+    unattributedAdjustmentIds: uniqueSorted(unattributedAdjustmentIds),
+    unattributedCashEntryCount: unattributedCashCount,
+    unattributedCashInflowsCents,
+    unattributedCashOutflowsCents,
+    unattributedCashEntryIds,
+    note: hasSliceAttributionGaps
+      ? 'Um ou mais fatos vinculados a vendas mistas ou sem linhas verificáveis não foram rateados artificialmente para o recorte e permanecem no nível da empresa.'
+      : null,
+  }
 
   return {
     contractVersion: BI01_CONTRACT_VERSION,
@@ -2032,6 +2601,7 @@ export function buildOperationalMonthlyAnalytics(
     cashSeries,
     acquisitionRollups,
     unitOrigins: query.includeUnitOrigins === false ? [] : matchingUnits,
+    sliceAttributionGaps,
     pendingPolicies: BI01_PENDING_POLICIES_SNAPSHOT,
   }
 }
@@ -2052,7 +2622,11 @@ export function buildLegacyMonthlyAnalytics(
 
   const validation = validateMonthlyAnalyticsQuery(query)
   if (!validation.ok) {
-    throw new RangeError(validation.error)
+    throw new AnalyticsQueryValidationError(
+      validation.code,
+      validation.error,
+      validation.unsupportedFilters ?? [],
+    )
   }
   const months = validation.months
   const monthSet = new Set<CompetenceMonthKey>(months.map((m) => m.competenceKey))
@@ -2202,12 +2776,17 @@ export function buildLegacyMonthlyAnalytics(
     const hasAnyActivity = monthSales.length > 0
     const hasIncompleteCost = unknownCostRecordCount > 0 || unknownRevenueRecordCount > 0
 
-    const { closingStatus, closedAt, coverageStatus, recordEligibility } =
-      resolveCoverageAndEligibility({
-        explicitClosing: closingsByMonth.get(month.competenceKey),
-        hasAnyActivity,
-        hasIncompleteCost,
-      })
+    const {
+      closingStatus,
+      closedAt,
+      coverageStatus,
+      hasExplicitCompleteCoverage,
+      recordEligibility,
+    } = resolveCoverageAndEligibility({
+      explicitClosing: closingsByMonth.get(month.competenceKey),
+      hasAnyActivity,
+      hasIncompleteCost,
+    })
 
     let revenue: MetricValue<AggregateMoneyCents>
     let recognizedCost: MetricValue<AggregateMoneyCents>
@@ -2233,6 +2812,51 @@ export function buildLegacyMonthlyAnalytics(
       realizedProfit = { status: 'unavailable', value: null, reason: 'no_sales_in_period' }
       marginPercent = { status: 'unavailable', value: null, reason: 'no_sales_in_period' }
       roiPercent = { status: 'unavailable', value: null, reason: 'no_sales_in_period' }
+    } else if (!hasExplicitCompleteCoverage) {
+      const periodReason =
+        coverageStatus === 'unverified_coverage'
+          ? 'missing_period_coverage_evidence'
+          : 'partial_period_coverage'
+
+      revenue =
+        knownRevenueRecordCount > 0
+          ? {
+              status: 'partial',
+              knownValue: knownRevenueCents,
+              knownRecordCount: knownRevenueRecordCount,
+              unavailableRecordCount: unknownRevenueRecordCount,
+              reason: unknownRevenueRecordCount > 0 ? 'incomplete_cost_coverage' : periodReason,
+            }
+          : { status: 'unavailable', value: null, reason: 'no_data' }
+
+      recognizedCost =
+        knownCostRecordCount > 0
+          ? {
+              status: 'partial',
+              knownValue: knownCostCents,
+              knownRecordCount: knownCostRecordCount,
+              unavailableRecordCount: unknownCostRecordCount,
+              reason: unknownCostRecordCount > 0 ? 'incomplete_cost_coverage' : periodReason,
+            }
+          : { status: 'unavailable', value: null, reason: 'cost_unknown' }
+
+      if (knownProfitRecordCount > 0) {
+        const profitReason =
+          unknownProfitRecordCount > 0 ? 'incomplete_cost_coverage' : periodReason
+        realizedProfit = {
+          status: 'partial',
+          knownValue: knownProfitCents,
+          knownRecordCount: knownProfitRecordCount,
+          unavailableRecordCount: unknownProfitRecordCount,
+          reason: profitReason,
+        }
+        marginPercent = { status: 'unavailable', value: null, reason: profitReason }
+        roiPercent = { status: 'unavailable', value: null, reason: profitReason }
+      } else {
+        realizedProfit = { status: 'unavailable', value: null, reason: 'cost_unknown' }
+        marginPercent = { status: 'unavailable', value: null, reason: 'cost_unknown' }
+        roiPercent = { status: 'unavailable', value: null, reason: 'cost_unknown' }
+      }
     } else {
       revenue =
         unknownRevenueRecordCount === 0
@@ -2409,7 +3033,11 @@ export function buildReconciledAnalyticsUnavailable(params: {
 
   const validation = validateMonthlyAnalyticsQuery(params.query)
   if (!validation.ok) {
-    throw new RangeError(validation.error)
+    throw new AnalyticsQueryValidationError(
+      validation.code,
+      validation.error,
+      validation.unsupportedFilters ?? [],
+    )
   }
   const monthSet = new Set<CompetenceMonthKey>(validation.months.map((m) => m.competenceKey))
 
