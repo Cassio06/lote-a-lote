@@ -2,6 +2,12 @@
 
 Prova sintética da parte Postgres do CA-19: "Exportar dados e restaurar backup de teste. Valores, relações e quantidade de registros preservados". Segue o `GUIA_OPERACAO.md` ("Para o aceite de restauração, use ambiente separado, compare contagens, vínculos, amostras de resultados, acesso a arquivos e políticas por empresa"). Fica de fora: backup de objetos (arquivos privados), aceite físico e a decisão D-13 (retenção, periodicidade e objetivos de recuperação).
 
+## Reexecução sobre a versão 515542e
+
+Os ensaios sintéticos passaram com **23/23 no Postgres e 19/19 no Auth**. O Postgres restaurou 51 tabelas, 164 funções, 117 colunas de centavos e 198 chaves estrangeiras sem órfãs. O conteúdo das 13 tabelas semeadas foi idêntico na origem e no destino. O Auth manteve os dois usuários e o isolamento entre empresas com novos logins no destino. Todos os recursos temporários foram encerrados.
+
+As contagens nas seções abaixo referem-se à primeira execução documentada.
+
 Executar: `node scripts/verify-mvp02-restore-rehearsal.mjs` (exige Docker; sem argumentos, sem variáveis de ambiente). Sai com 0 só se as 23 verificações passarem. Não está ligado a nenhum workflow.
 
 ## O que o script faz
