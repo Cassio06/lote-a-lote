@@ -66,6 +66,7 @@ async function openMonthEvidence(user: ReturnType<typeof userEvent.setup>, label
   const row = within(table).getByRole('row', { name: new RegExp(`^${label}`) })
   await user.click(within(row).getByRole('button', { name: new RegExp(`Ver evidências de ${longLabel}`) }))
   const heading = await screen.findByRole('heading', { name: `Evidências de ${longLabel}` })
+  await waitFor(() => expect(heading).toHaveFocus())
   return heading.closest('section')!
 }
 
@@ -792,17 +793,20 @@ describe('BI-01 · conferência, fechamento mensal e resultado após despesas ge
       const maiPanel = await openMonthEvidence(user, 'mai/2026', 'maio de 2026')
       const trigger = within(maiPanel).getByRole('button', { name: 'Conferir fechamento' })
       await user.click(trigger)
-      await screen.findByRole('heading', { name: 'Conferência de fechamento · maio de 2026' })
+      const conferenceHeading = await screen.findByRole('heading', {
+        name: 'Conferência de fechamento · maio de 2026',
+      })
+      await waitFor(() => expect(conferenceHeading).toHaveFocus())
 
       const projection = screen.getByText('Projeção após despesas gerais').closest('div')!
       expect(projection).toHaveTextContent(money(-107000))
 
       // Escape fecha a conferência e devolve o foco ao botão de abertura.
       await user.keyboard('{Escape}')
-      expect(
-        screen.queryByRole('heading', { name: 'Conferência de fechamento · maio de 2026' }),
-      ).not.toBeInTheDocument()
-      await waitFor(() => expect(trigger).toHaveFocus())
+      await waitFor(() => {
+        expect(conferenceHeading).not.toBeInTheDocument()
+        expect(trigger).toHaveFocus()
+      })
 
       // Reabre e confirma com despesas atestadas -> cartão separado exibe -R$ 1.070,00 (resultado negativo).
       await user.click(trigger)

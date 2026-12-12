@@ -42,8 +42,10 @@ async function addFiles(user: User, ...files: File[]) {
 }
 
 async function goToPreview(user: User) {
-  await user.click(screen.getByRole('button', { name: /Avançar para o mapeamento/ }))
-  await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+  const mapping = screen.getByRole('button', { name: /Avançar para o mapeamento/ })
+  await waitFor(() => expect(mapping).toBeEnabled())
+  await user.click(mapping)
+  await user.click(await screen.findByRole('button', { name: 'Gerar prévia em memória' }))
   await screen.findByRole('region', { name: /Prévia da aba/ })
 }
 
