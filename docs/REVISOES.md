@@ -336,6 +336,10 @@ A interface BI-02 em `c99ef2f` passou nos 59 testes focados reexecutados. Em `f4
 
 O CI ALT-01 de `0c7ae1e` passou a integração de banco e parou no E2E NEG-02 ao clicar em um detalhe do Estoque antes de o botão ficar disponível. Em `6ee57f1`, a espera limitada procura o botão visível e habilitado. A prova isolada confirmou um único clique após a chegada do botão. [CI atualizado](https://github.com/Cassio06/hardware-manager/actions/runs/48945646032).
 
+A BI-02 com serviço real foi integrada em `059d3e5`. O leitor `97314ce` verifica a cobertura inicial antes da primeira página, preserva a verificação final e usa a migration `20261212050000`. O merge `0d6d844` aplica a ALT-01 em `20261212040000` e preserva a auditoria dos dois módulos. No banco efêmero conjunto, 31 testes de integração e upgrade passaram. Os 241 testes focados e a jornada BI-01/BI-02 no Chromium passaram em duas empresas, a 320 e 1280 px, sem erro de console. A revisão independente do App em `0d6d844` passou sem bloqueios.
+
+O ajuste `70a213d` mostra o motivo da cobertura por competência e reforça a verificação de datas, escopo e leitura no navegador. Os 48 testes de interface e a checagem dos tipos passaram. O CI atualizado valida a jornada após esse reforço.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |

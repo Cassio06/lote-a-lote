@@ -57,6 +57,10 @@ O resultado após despesas gerais é uma métrica operacional separada. Deduz de
 
 No ranking da BI-02, o lucro total usa a competência dos ajustes. Um ajuste de uma venda anterior entra na data efetiva e no grupo da venda de origem quando a atribuição é comprovada. Volume, giro, lucro médio, margem e ROI usam a coorte de vendas do período e os ajustes dessa coorte dentro do recorte. A interface mostra essas bases e sinaliza os ajustes sem atribuição e os períodos de cobertura incompleta.
 
+A consulta de rankings usa limites iniciais de 1.830 dias e 40 páginas por seção. A tela sinaliza o recorte quando a leitura atinge o limite. A coorte exige histórico verificável por unidade e ciclo. O caixa líquido atribuído usa a data efetiva e só entra no detalhe de vendas com uma única linha atribuível. A cobertura é conferida antes e depois da paginação em requisições separadas.
+
+A [preparação da BI-03](tarefas/BI-03-PREPARACAO.md) registra a aplicação de D-22 para comparação entre principal pago, capital contratado e recuperação líquida em lotes com evidência de origem.
+
 ## Decisão de trabalho para D-08 · 12/12/2026
 
 Os alertas internos de estoque parado começam aos 16, 31 e 46 dias, com limites configuráveis por categoria e deduplicação por unidade, faixa e ciclo. Reservas e manutenções continuam no estoque físico e preservam a idade. Por padrão, esses estados suspendem novos avisos e retiram os alertas já abertos da fila acionável. Os alertas abertos continuam no histórico com o motivo da suspensão. Na volta à disponibilidade, reavalia-se a faixa atual, com a mesma chave de deduplicação. A política da categoria pode incluir reservados ou itens em manutenção. Quando a aplicação volta a verificar após uma pausa, o aviso destaca a faixa atual.
