@@ -375,8 +375,8 @@ function RankingsWorkspace({
 
           <CoveragePanel report={report} groups={groupMap} />
           <p className={SMALL_TEXT}>
-            Os rankings usam <strong>competência</strong> (lucro) e <strong>coorte de vendas</strong> (médias, margem, ROI). O
-            caixa recebido aparece no detalhe, separado, e nunca entra no lucro.
+            Os rankings usam <strong>competência</strong> para o lucro total e <strong>coorte de vendas</strong> para médias,
+            margem e ROI. O caixa líquido atribuído aparece em uma seção própria no detalhe.
           </p>
         </div>
       ) : null}

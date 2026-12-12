@@ -116,7 +116,6 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
   const { volume, turnover, profitability, sellThrough } = group
   const tag = classificationTag(group.classification)
   const prior = profitability.priorSaleAdjustments
-  const cashIsMissing = profitability.cashReceivedCents.status === 'unavailable'
 
   return (
     <div className="flex min-w-0 flex-col gap-5" data-group-detail={group.groupKey}>
@@ -283,7 +282,7 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
         <StatGrid label="Caixa">
           <Stat
             label="Caixa líquido das unidades da coorte"
-            note={cashIsMissing ? undefined : 'O valor inclui somente o caixa que pôde ser atribuído às unidades.'}
+            note="A atribuição exige venda com uma única linha. Consulte o caixa de vendas em kit no Financeiro."
           >
             <MetricText display={describeBi02Money(profitability.cashReceivedCents)} showNote />
           </Stat>

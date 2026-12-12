@@ -4,7 +4,7 @@
  * por escopo e efeito da amostra mínima. Tudo é leitura do contrato; nada é recalculado.
  */
 import { formatBrlCents } from '../../../domain/acquisitions'
-import type { Bi02GroupAnalytics, Bi02RankingsReport } from '../../../analytics'
+import type { Bi02CoverageIntervalBasis, Bi02GroupAnalytics, Bi02RankingsReport } from '../../../analytics'
 import { SMALL_TEXT, shortId } from '../analyticsStyles'
 import { Card, MetricText, Notice, StateBadge, Stat } from '../analyticsUi'
 import { coverageTag, describeBi02Money, describeCoverage, formatCount, unattributedGapMessage } from './rankingsModel'
@@ -12,6 +12,15 @@ import { coverageTag, describeBi02Money, describeCoverage, formatCount, unattrib
 export interface CoveragePanelProps {
   readonly report: Bi02RankingsReport
   readonly groups: ReadonlyMap<string, Bi02GroupAnalytics>
+}
+
+const COVERAGE_BASIS_LABELS: Record<Bi02CoverageIntervalBasis, string> = {
+  closing_valid: 'Fechamento verificado',
+  closing_invalidated_by_retroactive_change: 'Fechamento invalidado por alteração retroativa',
+  no_closing: 'Fechamento pendente',
+  legacy_month_only_without_daily_granularity: 'Histórico com granularidade mensal em intervalo parcial',
+  result_truncated: 'Limite de leitura atingido',
+  changed_during_read: 'Fechamento alterado durante a leitura',
 }
 
 export function CoveragePanel({ report, groups }: CoveragePanelProps) {
@@ -34,6 +43,19 @@ export function CoveragePanel({ report, groups }: CoveragePanelProps) {
         <p className={SMALL_TEXT} data-testid="coverage-description">
           {describeCoverage(report.coverage)}
         </p>
+        {report.coverage.note ? <p className={SMALL_TEXT}>{report.coverage.note}</p> : null}
+        {report.coverage.intervals?.length ? (
+          <details className={SMALL_TEXT}>
+            <summary className="cursor-pointer py-2 font-semibold">Cobertura por competência</summary>
+            <ul className="list-disc space-y-1 pl-5">
+              {report.coverage.intervals.map((interval) => (
+                <li key={interval.competenceKey}>
+                  {interval.competenceKey.split('-').reverse().join('/')} · {COVERAGE_BASIS_LABELS[interval.basis]}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
       </div>
 
       {partial ? (
