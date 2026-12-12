@@ -502,6 +502,9 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
 
     const data = await dashboard()
     expect(data.finance.cashPosition.reconciledCashBalance).toEqual(expected)
+    expect(data.businessPosition.components.cash).toEqual(expected)
+    expect(data.businessPosition.components.operationalReceivables).toMatchObject({ status: 'available' })
+    expect(data.businessPosition.d23ApprovalPending).toBe(true)
     // A janela do painel segue só com o mês corrente.
     expect(data.finance.cashWindowFlow).toMatchObject({ entryCount: 1, netCashFlowCents: 10_000n })
 

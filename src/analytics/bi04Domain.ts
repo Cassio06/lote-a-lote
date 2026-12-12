@@ -98,6 +98,7 @@ import {
   type Bi04LateCashEntryProbe,
   type Bi04PostCutoffCashInput,
   type Bi04PendingDecisionNote,
+  type Bi04PositionComponentsSnapshot,
   type Bi04PeriodRollupSummary,
   type Bi04PositionMetric,
   type Bi04PositionUnavailableReason,
@@ -2456,22 +2457,36 @@ function buildConditionalMig04Snapshots(
   }
 }
 
+function confirmedPositionAmount(value: AggregateMoneyCents): Bi04PositionMetric<AggregateMoneyCents> {
+  return { status: 'available', value, isConfirmedZero: value === 0n }
+}
+
+function cashFromPositionSnapshot(proof: OpeningCashSingleSnapshotRead): Bi04PositionMetric<AggregateMoneyCents> {
+  const cash = evaluateOpeningCashPositionProof(proof)
+  if (cash.status === 'available') return { status: cash.status, value: cash.value, isConfirmedZero: cash.isConfirmedZero }
+  if (cash.status === 'partial') return { status: cash.status, knownValue: cash.knownValue, reason: cash.reason }
+  return { status: cash.status, value: null, reason: cash.reason }
+}
+
 export function buildBi04BusinessPosition(params: {
   readonly positionDate: string
   readonly finance: Bi04FinanceSection
   readonly stockAndAlerts: Bi04StockAndAlertsSection
+  readonly snapshot?: Bi04PositionComponentsSnapshot
   readonly historicalEquitySnapshots?: Bi04SourceInput<readonly Bi04HistoricalEquitySnapshot[]>
 }): Bi04BusinessPositionSection {
-  const { positionDate, finance, stockAndAlerts } = params
-  const cash = finance.cashPosition.reconciledCashBalance
+  const { positionDate, finance, stockAndAlerts, snapshot } = params
+  const cash = snapshot ? cashFromPositionSnapshot(snapshot.cashProof) : finance.cashPosition.reconciledCashBalance
   const stockAtCost = stockCostToPositionMetric(
-    stockAndAlerts.costCapital,
+    snapshot?.stockCost ?? stockAndAlerts.costCapital,
     stockAndAlerts.unavailableReason ?? 'source_unavailable',
   )
-  const operationalReceivables = finance.commitments.receivablesRemaining
-  const operationalPayables = finance.commitments.payablesRemaining
-  const openSaleCharges = finance.commitments.saleChargesOpen
-  const refundableReservationDeposits = finance.commitments.refundableReservationDeposits
+  const operationalReceivables = snapshot
+    ? confirmedPositionAmount(snapshot.receivablesCents) : finance.commitments.receivablesRemaining
+  const operationalPayables = snapshot ? confirmedPositionAmount(snapshot.payablesCents) : finance.commitments.payablesRemaining
+  const openSaleCharges = snapshot ? confirmedPositionAmount(snapshot.saleChargesCents) : finance.commitments.saleChargesOpen
+  const refundableReservationDeposits = snapshot
+    ? confirmedPositionAmount(snapshot.refundableDepositsCents) : finance.commitments.refundableReservationDeposits
 
   const coverageGaps: Bi04BusinessPositionGap[] = []
   const recordGap = (
@@ -2500,7 +2515,8 @@ export function buildBi04BusinessPosition(params: {
     (finance.commitments.openingPayablesSnapshot !== null &&
       finance.commitments.openingPayablesSnapshot.amountCents > 0n)
 
-  if (hasNonZeroUnlinkedOpeningBalances) {
+  const openingBalancesNotLinked = snapshot?.openingBalancesNotLinkedToSettlements ?? hasNonZeroUnlinkedOpeningBalances
+  if (openingBalancesNotLinked) {
     coverageGaps.push({
       component: 'opening_receivables_payables_link',
       reason: 'opening_balances_not_linked_to_settlements',
@@ -2540,10 +2556,10 @@ export function buildBi04BusinessPosition(params: {
   const allCoreAvailable =
     assetMetrics.every((m) => m.status === 'available') &&
     liabilityMetrics.every((m) => m.status === 'available') &&
-    !hasNonZeroUnlinkedOpeningBalances
+    !openingBalancesNotLinked
 
   let netBusinessPosition: Bi04PositionMetric<AggregateMoneyCents>
-  if (allCoreAvailable && knownGrossAssetsSubtotalCents !== null && knownLiabilitiesSubtotalCents !== null) {
+  if (snapshot && allCoreAvailable && knownGrossAssetsSubtotalCents !== null && knownLiabilitiesSubtotalCents !== null) {
     const net = knownGrossAssetsSubtotalCents - knownLiabilitiesSubtotalCents
     netBusinessPosition = {
       status: 'available',
@@ -2555,9 +2571,9 @@ export function buildBi04BusinessPosition(params: {
     netBusinessPosition = {
       status: 'partial',
       knownValue: knownNet,
-      reason: hasNonZeroUnlinkedOpeningBalances
+      reason: openingBalancesNotLinked
         ? 'opening_balances_not_linked_to_settlements'
-        : 'incomplete_position_components',
+        : allCoreAvailable ? 'position_snapshot_unverified' : 'incomplete_position_components',
     }
   } else {
     netBusinessPosition = {
@@ -2733,10 +2749,14 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
       : {}),
   }
 
+  const positionSnapshot = currentPosition && inputs.query.source !== 'legacy' && !activeFilterKeys.some((key) => key !== 'minSample') &&
+    inputs.positionSnapshot?.positionDate === temporalAxes.positionDate ? inputs.positionSnapshot : undefined
+  if (positionSnapshot) assertSameCompany(inputs.companyId, positionSnapshot.companyId, 'Posição empresarial')
   const businessPosition = buildBi04BusinessPosition({
     positionDate: temporalAxes.positionDate,
     finance,
     stockAndAlerts,
+    snapshot: positionSnapshot,
     historicalEquitySnapshots: inputs.historicalEquitySnapshots,
   })
 

@@ -339,6 +339,19 @@ export interface Bi04LateCashEntryProbe {
   readonly found: boolean
 }
 
+/** Componentes empresariais sem filtros, lidos juntos na data de negócio da empresa. */
+export interface Bi04PositionComponentsSnapshot {
+  readonly companyId: string
+  readonly positionDate: string
+  readonly cashProof: OpeningCashSingleSnapshotRead
+  readonly stockCost: MonetaryCoverageAggregate
+  readonly receivablesCents: AggregateMoneyCents
+  readonly payablesCents: AggregateMoneyCents
+  readonly saleChargesCents: AggregateMoneyCents
+  readonly refundableDepositsCents: AggregateMoneyCents
+  readonly openingBalancesNotLinkedToSettlements: boolean
+}
+
 export interface Bi04DashboardInputs {
   readonly companyId: string
   readonly timezone?: string | null
@@ -363,6 +376,7 @@ export interface Bi04DashboardInputs {
    * integralmente o envelope legado (`postCutoffCash` + `lateCashEntry`) como `partial`.
    */
   readonly openingCashPositionProof?: Bi04SourceInput<OpeningCashSingleSnapshotRead>
+  readonly positionSnapshot?: Bi04PositionComponentsSnapshot
   readonly reconciledEvidence?: Bi04ReconciledEvidenceInput
   /**
    * Leitura em snapshot único da prova mensal gravada na abertura
@@ -545,6 +559,7 @@ export type Bi04PositionUnavailableReason =
   | 'liquidation_estimate_not_modeled'
   | 'opening_balances_not_linked_to_settlements'
   | 'incomplete_position_components'
+  | 'position_snapshot_unverified'
 
 export const BI04_POSITION_UNAVAILABLE_LABELS: Record<Bi04PositionUnavailableReason, string> = {
   ...BI04_SOURCE_UNAVAILABLE_LABELS,
@@ -564,6 +579,7 @@ export const BI04_POSITION_UNAVAILABLE_LABELS: Record<Bi04PositionUnavailableRea
   opening_balances_not_linked_to_settlements:
     'Saldos iniciais a receber/a pagar (MIG-03) não têm vínculo de liquidação posterior; mantidos separados',
   incomplete_position_components: 'Um ou mais componentes da posição empresarial estão parciais ou indisponíveis',
+  position_snapshot_unverified: 'Os componentes da posição foram consultados em momentos diferentes',
 }
 
 export type Bi04PositionMetric<T> =

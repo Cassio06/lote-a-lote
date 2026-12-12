@@ -512,6 +512,10 @@ describe('BI-04 · fotografia da posição · atomicidade com gravação concorr
     await admin.query('rollback')
     expect(before.error).toBeNull()
 
+    const [{ rows: [readerBackend] }, { rows: [writerBackend] }] = await Promise.all([
+      reader.query<{ pid: number }>('select pg_catalog.pg_backend_pid() as pid'),
+      writer.query<{ pid: number }>('select pg_catalog.pg_backend_pid() as pid'),
+    ])
     // O escritor trava `sales` (leitores bloqueiam), grava em TODAS as fontes e só então libera.
     await writer.query('begin')
     await writer.query('set local session_replication_role = replica')
@@ -522,10 +526,13 @@ describe('BI-04 · fotografia da posição · atomicidade com gravação concorr
       p_company_id: scope.company,
       p_position_date: date,
     })
-    // Dá tempo para a leitura iniciar o snapshot e ficar presa na trava.
-    await new Promise((resolve) => setTimeout(resolve, 1_000))
-
     try {
+      await expect.poll(async () => {
+        const blocked = await admin.query<{ blockers: number[] }>(
+          'select pg_catalog.pg_blocking_pids($1) as blockers', [readerBackend!.pid],
+        )
+        return blocked.rows[0]!.blockers
+      }, { timeout: 5_000 }).toContain(writerBackend!.pid)
       await seedStock(writer, scope.company, [{ status: 'available', cost: 777_000 }])
       await seedSales(writer, scope, [{ charged: 900_000 }])
       await seedObligations(writer, scope, [{ original: 600_000, status: 'open', due: null }])

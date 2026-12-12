@@ -102,9 +102,112 @@ function financeOverview(companyId: string): RpcReply {
 }
 
 const NO_OPENING: RpcReply = {
-  data: { contractVersion: 'mig-03-opening.v1', companyId: COMPANY_A, opening: null },
+  data: { contractVersion: OPENING_CONTRACT_VERSION, companyId: COMPANY_A, opening: null },
   error: null,
 }
+
+const POSITION_RPC = 'query_bi04_position_components'
+const positionStock = {
+  scope: 'all_physical',
+  itemCount: 2,
+  knownCostItemCount: 1,
+  unknownCostItemCount: 1,
+  declaredZeroCostItemCount: 0,
+  knownCostSubtotalCents: '9007199254740993',
+  coverageStatus: 'partial',
+}
+
+function positionReply(overrides: Record<string, unknown> = {}): RpcReply {
+  return {
+    data: {
+      contractVersion: 'bi04-position-components.v1',
+      singleSnapshot: true,
+      companyId: COMPANY_A,
+      positionDate: TODAY,
+      businessDate: TODAY,
+      currentTimezone: 'America/Sao_Paulo',
+      scope: 'company_unfiltered_current_position',
+      opening: null,
+      cash: { proof: {
+        contractVersion: BI04_OPENING_CASH_PROOF_CONTRACT_VERSION,
+        singleSnapshot: true,
+        companyId: COMPANY_A,
+        currentTimezone: 'America/Sao_Paulo',
+        serverBusinessDate: TODAY,
+        requestedPositionDate: TODAY,
+        opening: null,
+        registeredCompanyNetCents: '17500',
+      } },
+      physicalStock: positionStock,
+      operationalReceivables: { remainingCents: '32000' },
+      payables: { remainingCents: '12500' },
+      saleCharges: { remainingCents: '0' },
+      refundableReservationDeposits: { netReceivedCents: '5000' },
+      openingBalances: { receivable: null, payable: null, notLinkedToSettlements: false },
+      d23: { approvalPending: true, netTotal: null },
+      ...overrides,
+    },
+    error: null,
+  }
+}
+
+describe('BI-04 · posição empresarial em uma fotografia', () => {
+  it('lê componentes exatos e preserva o fluxo da janela financeira', async () => {
+    const fake = fakeClient({
+      get_migration_opening_state: NO_OPENING,
+      query_company_financial_overview: financeOverview(COMPANY_A),
+      [POSITION_RPC]: positionReply(),
+    })
+    const result = await service(fake.client).queryDashboard(COMPANY_A, query({ filters: { minSample: 7 } }))
+    if (!result.ok) throw new Error(result.message)
+
+    expect(fake.rpc).toHaveBeenCalledWith(POSITION_RPC, { p_company_id: COMPANY_A, p_position_date: TODAY })
+    expect(result.data.businessPosition.components).toEqual({
+      cash: { status: 'partial', knownValue: 17_500n, reason: 'opening_cash_balance_unconfirmed' },
+      stockAtCost: { status: 'partial', knownValue: 9_007_199_254_740_993n, reason: 'stock_cost_coverage_incomplete' },
+      operationalReceivables: { status: 'available', value: 32_000n, isConfirmedZero: false },
+      operationalPayables: { status: 'available', value: 12_500n, isConfirmedZero: false },
+      openSaleCharges: { status: 'available', value: 0n, isConfirmedZero: true },
+      refundableReservationDeposits: { status: 'available', value: 5_000n, isConfirmedZero: false },
+    })
+    expect(result.data.businessPosition.netBusinessPosition.status).toBe('partial')
+    expect(result.data.businessPosition.d23ApprovalPending).toBe(true)
+    expect(result.data.finance.cashWindowFlow.netCashFlowCents).toBe(0n)
+  })
+
+  it.each([
+    ['legado', { source: 'legacy' }],
+    ['histórico', { positionDate: '2026-12-11' }],
+    ['filtrado', { filters: { category: 'GPU' } }],
+  ] as const)('não consulta a fotografia para recorte %s', async (_caption, overrides) => {
+    const fake = fakeClient({ get_migration_opening_state: NO_OPENING, [POSITION_RPC]: positionReply() })
+    await service(fake.client).queryDashboard(COMPANY_A, query(overrides))
+    expect(fake.called()).not.toContain(POSITION_RPC)
+  })
+
+  it('recusa empresa alheia e propaga sessão expirada', async () => {
+    const fake = fakeClient({
+      get_migration_opening_state: NO_OPENING,
+      [POSITION_RPC]: positionReply({ companyId: 'company-b' }),
+    })
+    expect(await service(fake.client).queryDashboard(COMPANY_A, query())).toMatchObject({ ok: false, code: 'unknown' })
+    const expired = fakeClient({ get_migration_opening_state: NO_OPENING, [POSITION_RPC]: EXPIRED })
+    expect(await service(expired.client).queryDashboard(COMPANY_A, query())).toMatchObject({ ok: false, code: 'session_expired' })
+  })
+
+  it.each([
+    { ...positionStock, knownCostSubtotalCents: Number(positionStock.knownCostSubtotalCents) },
+    { ...positionStock, knownCostItemCount: 0, unknownCostItemCount: 2, knownCostSubtotalCents: '0', coverageStatus: 'unavailable' },
+  ])('rejeita subtotal numérico inexato ou incompatível com a cobertura', async (physicalStock) => {
+    const fake = fakeClient({
+      get_migration_opening_state: NO_OPENING,
+      [POSITION_RPC]: positionReply({ physicalStock }),
+    })
+    const result = await service(fake.client).queryDashboard(COMPANY_A, query())
+    if (!result.ok) throw new Error(result.message)
+    expect(result.data.businessPosition.components.operationalReceivables.status).toBe('unavailable')
+  })
+})
 
 describe('BI-04 · leitor do Painel · o que é consultado', () => {
   it('interrompe o início das leituras do relatório se a aba sair durante a consulta de abertura', async () => {
@@ -625,6 +728,25 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
       isConfirmedZero: false,
     })
     expect(report.data.businessPosition.d23ApprovalPending).toBe(true)
+
+    // A fotografia patrimonial reaproveita a mesma prova sem outra chamada de caixa.
+    const atomic = fakeClient({
+      get_migration_opening_state: v4Opening,
+      query_company_financial_overview: overviewWithNet('7000'),
+      [POSITION_RPC]: positionReply({
+        opening: (makeProofReply().data as { opening: unknown }).opening,
+        cash: { proof: makeProofReply().data },
+        openingBalances: { notLinkedToSettlements: false },
+      }),
+    })
+    const atomicReport = await service(atomic.client).queryDashboard(COMPANY_A, query())
+    if (!atomicReport.ok) throw new Error(atomicReport.message)
+    expect(atomic.called()).not.toContain('query_opening_cash_position')
+    expect(atomicReport.data.businessPosition.components.cash).toEqual(report.data.finance.cashPosition.reconciledCashBalance)
+    expect(atomicReport.data.businessPosition.netBusinessPosition).toMatchObject({
+      status: 'partial',
+      reason: 'incomplete_position_components',
+    })
 
     // 2. Downgrade/ausência de evidência na resposta mantém partial (nunca promove).
     fake.rpc.mockImplementation(async (fn: string) => {

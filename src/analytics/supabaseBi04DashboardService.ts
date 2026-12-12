@@ -10,6 +10,7 @@ import { parseAggregateMoneyCents } from '../domain/contracts'
 import { DEFAULT_INVENTORY_QUERY } from '../domain/inventory'
 import { createSupabaseFinanceService } from '../finance/supabaseFinanceService'
 import { createSupabaseInventoryService } from '../inventory/supabaseInventoryService'
+import type { PersistedOpeningState } from '../migration/openingTypes'
 import { createSupabaseMigrationOpeningReviewService } from '../migration/supabaseMigrationOpeningReviewService'
 import { createSupabaseReservationsService } from '../reservations/supabaseReservationsService'
 import { createSupabaseSalesService } from '../sales/supabaseSalesService'
@@ -49,6 +50,7 @@ import type {
   Bi04LateCashEntryProbe,
   Bi04LegacyPresenceProof,
   Bi04NormalizedFilters,
+  Bi04PositionComponentsSnapshot,
   Bi04ReconciledEvidenceInput,
   Bi04SourceInput,
   Bi04SourceUnavailableReason,
@@ -311,6 +313,105 @@ function parseOpeningCashPositionPayload(raw: unknown): OpeningCashSingleSnapsho
   }
 }
 
+const BI04_POSITION_COMPONENTS_RPC = 'query_bi04_position_components'
+
+type PositionOpeningHeader = Pick<
+  PersistedOpeningState,
+  'openingId' | 'referenceDate' | 'reviewVersion' | 'serverTimezone'
+>
+type PositionComponentsRead = Bi04PositionComponentsSnapshot & {
+  readonly opening: PositionOpeningHeader | null
+}
+
+function parsePositionStock(raw: unknown): Bi04PositionComponentsSnapshot['stockCost'] | null {
+  if (!isRecord(raw) || raw.scope !== 'all_physical') return null
+  const itemCount = asNonNegativeInt(raw.itemCount)
+  const knownItemCount = asNonNegativeInt(raw.knownCostItemCount)
+  const unknownItemCount = asNonNegativeInt(raw.unknownCostItemCount)
+  const declaredZeroItemCount = asNonNegativeInt(raw.declaredZeroCostItemCount)
+  const knownSubtotalCents = parsePositionCents(raw.knownCostSubtotalCents)
+  if (
+    itemCount === null || knownItemCount === null || unknownItemCount === null ||
+    itemCount - knownItemCount !== unknownItemCount ||
+    declaredZeroItemCount === null || declaredZeroItemCount > knownItemCount
+  ) return null
+
+  const coverageStatus = itemCount === 0 ? 'empty'
+    : knownItemCount === 0 ? 'unavailable'
+    : unknownItemCount === 0 ? 'complete' : 'partial'
+  if (raw.coverageStatus !== coverageStatus) return null
+  if (coverageStatus === 'unavailable' ? raw.knownCostSubtotalCents !== null : knownSubtotalCents === null) return null
+  if (knownSubtotalCents !== null && (knownSubtotalCents === 0n) !== (knownItemCount === declaredZeroItemCount)) return null
+  return {
+    itemCount, knownItemCount, unknownItemCount, declaredZeroItemCount, coverageStatus,
+    coverageBasisPoints: itemCount === 0 ? null : Math.round((knownItemCount / itemCount) * 10_000),
+    completeTotalCents: coverageStatus === 'complete' || coverageStatus === 'empty' ? knownSubtotalCents : null,
+    knownSubtotalCents,
+  }
+}
+
+function parsePositionCents(raw: unknown) {
+  return typeof raw === 'string' && /^\d+$/.test(raw) ? parseCentsOrNull(raw) : null
+}
+
+function parsePositionComponentsPayload(raw: unknown): PositionComponentsRead | null {
+  if (!isRecord(raw) || raw.contractVersion !== 'bi04-position-components.v1' || raw.singleSnapshot !== true) return null
+  if (raw.scope !== 'company_unfiltered_current_position' || !isRecord(raw.d23) ||
+    raw.d23.approvalPending !== true || raw.d23.netTotal !== null) return null
+  const companyId = asNonEmptyString(raw.companyId)
+  const positionDate = asNonEmptyString(raw.positionDate)
+  const cashProof = isRecord(raw.cash) ? parseOpeningCashPositionPayload(raw.cash.proof) : null
+  if (!companyId || !positionDate || raw.businessDate !== positionDate || !cashProof ||
+    !cashProof.singleSnapshotGuaranteed || cashProof.serverBusinessDate !== positionDate ||
+    cashProof.requestedPositionDate !== positionDate || cashProof.currentTimezone !== raw.currentTimezone) return null
+
+  let opening: PositionOpeningHeader | null = null
+  if (raw.opening !== null) {
+    if (!isRecord(raw.opening) || raw.opening.cutoffSemantics !== 'end_of_day_inclusive') return null
+    const openingId = asNonEmptyString(raw.opening.openingId)
+    const referenceDate = asNonEmptyString(raw.opening.referenceDate)
+    const reviewVersion = asNonEmptyString(raw.opening.reviewVersion)
+    const serverTimezone = asNonEmptyString(raw.opening.serverTimezone)
+    if (!openingId || !referenceDate || !reviewVersion || !serverTimezone) return null
+    opening = { openingId, referenceDate, reviewVersion, serverTimezone }
+  }
+  const openingBalances = raw.openingBalances
+  if (!isRecord(openingBalances) || typeof openingBalances.notLinkedToSettlements !== 'boolean') return null
+  const stockCost = parsePositionStock(raw.physicalStock)
+  if (!isRecord(raw.operationalReceivables) || !isRecord(raw.payables) ||
+    !isRecord(raw.saleCharges) || !isRecord(raw.refundableReservationDeposits)) return null
+  const receivablesCents = parsePositionCents(raw.operationalReceivables.remainingCents)
+  const payablesCents = parsePositionCents(raw.payables.remainingCents)
+  const saleChargesCents = parsePositionCents(raw.saleCharges.remainingCents)
+  const refundableDepositsCents = parsePositionCents(raw.refundableReservationDeposits.netReceivedCents)
+  if (!stockCost || receivablesCents === null || payablesCents === null ||
+    saleChargesCents === null || refundableDepositsCents === null) return null
+  return {
+    companyId, positionDate, opening, cashProof, stockCost,
+    receivablesCents, payablesCents, saleChargesCents, refundableDepositsCents,
+    openingBalancesNotLinkedToSettlements: openingBalances.notLinkedToSettlements,
+  }
+}
+
+function matchesPositionOpening(snapshot: PositionComponentsRead, persisted: PersistedOpeningState | null): boolean {
+  const { opening, cashProof } = snapshot
+  if (!persisted) return opening === null && cashProof.opening === null && !snapshot.openingBalancesNotLinkedToSettlements
+  if (!opening || opening.openingId !== persisted.openingId || opening.referenceDate !== persisted.referenceDate ||
+    opening.reviewVersion !== persisted.reviewVersion || opening.serverTimezone !== persisted.serverTimezone) return false
+
+  const cashBalance = persisted.balances.find((balance) => balance.nature === 'cash')
+  const cashHeader = cashProof.opening
+  if (cashBalance
+    ? !cashHeader || cashHeader.openingId !== opening.openingId || cashHeader.referenceDate !== opening.referenceDate ||
+      cashHeader.reviewVersion !== opening.reviewVersion || cashHeader.serverTimezone !== opening.serverTimezone ||
+      cashHeader.openingCashAmountState !== cashBalance.amountState || cashHeader.openingCashBalanceCents !== BigInt(cashBalance.amountCents)
+    : cashHeader !== null) return false
+
+  return snapshot.openingBalancesNotLinkedToSettlements === persisted.balances.some(
+    (balance) => balance.nature !== 'cash' && balance.amountCents > 0,
+  )
+}
+
 export function createSupabaseBi04DashboardService(
   client: SupabaseClient,
   options: SupabaseBi04ServiceOptions = {},
@@ -362,6 +463,18 @@ export function createSupabaseBi04DashboardService(
       return { ok: false, code: 'unknown', message: 'Resposta de prova de caixa da abertura inválida.' }
     }
     return { ok: true, data: parsed }
+  }
+
+  async function readPositionComponents(companyId: string, positionDate: string): Promise<SourceResult<PositionComponentsRead>> {
+    const { data, error } = await client.rpc(BI04_POSITION_COMPONENTS_RPC, {
+      p_company_id: companyId,
+      p_position_date: positionDate,
+    })
+    if (error) return mapSupabaseAnalyticsError(error)
+    const parsed = parsePositionComponentsPayload(data)
+    return parsed
+      ? { ok: true, data: parsed }
+      : { ok: false, code: 'unknown', message: 'Resposta dos componentes da posição empresarial inválida.' }
   }
 
   /**
@@ -611,13 +724,26 @@ export function createSupabaseBi04DashboardService(
               (overview) => overview.companyId,
             )
 
-      // Caixa da posição:
-      // - Abertura v4 com evidência selada (`cashCutoffEvidence !== null`): uma única RPC em
-      //   snapshot MVCC (`query_opening_cash_position`), evitando chamadas redundantes de FIN-01
-      //   pós-corte e procura `recorded_at`.
-      // - Abertura v3 sem evidência: preserva o envelope legado (`FIN-01 pós-corte` + procura
-      //   por `recorded_at`) mantendo o resultado sempre `partial`.
       const persistedOpening = openingState.status === 'loaded' ? openingState.data.persisted : null
+      const positionSnapshotRequest =
+        source !== 'legacy' && current && !hasRecordFilters(filters) && openingState.status === 'loaded'
+          ? read(() => readPositionComponents(companyId, temporal.positionDate), (snapshot) =>
+              [
+                snapshot.companyId,
+                snapshot.cashProof.companyId,
+                snapshot.cashProof.opening?.companyId,
+                snapshot.cashProof.attestedEvidence?.companyId,
+              ].find((id) => id !== undefined && id !== companyId),
+            ).then((input) => {
+              if (input.status !== 'loaded') return undefined
+              const { data } = input
+              return data.positionDate === temporal.positionDate && data.cashProof.currentTimezone === temporal.timezone &&
+                matchesPositionOpening(data, persistedOpening) ? data : undefined
+            })
+          : Promise.resolve(undefined)
+
+      // Na v4, reaproveita o caixa da posição completa. Se indisponível, preserva a prova específica.
+      // A abertura v3 mantém a sondagem de retroativos e o caixa parcial no cartão financeiro.
       const cutoffScope =
         source === 'legacy'
           ? null
@@ -626,9 +752,12 @@ export function createSupabaseBi04DashboardService(
         Boolean(cutoffScope && persistedOpening && persistedOpening.cashCutoffEvidence)
       const openingCashProofRequest =
         useSingleSnapshotProof && persistedOpening
-          ? read(
-              () => readOpeningCashPosition(companyId, temporal.positionDate),
-              (snapshot) => snapshot.companyId,
+          ? positionSnapshotRequest.then((snapshot) => snapshot
+              ? { status: 'loaded' as const, data: snapshot.cashProof }
+              : read(
+                  () => readOpeningCashPosition(companyId, temporal.positionDate),
+                  (cashProof) => cashProof.companyId,
+                ),
             )
           : Promise.resolve(undefined)
       const lateEntryRequest =
@@ -705,6 +834,7 @@ export function createSupabaseBi04DashboardService(
         openingCashProofInput,
         monthlyHistoryInput,
         monthlySalesValuesInput,
+        positionSnapshot,
       ] = await Promise.all([
         bi01Request,
         legacyProofRequest,
@@ -720,6 +850,7 @@ export function createSupabaseBi04DashboardService(
         openingCashProofRequest,
         monthlyHistoryRequest,
         monthlySalesValuesRequest,
+        positionSnapshotRequest,
       ])
 
       if (signal?.aborted) return CANCELLED
@@ -803,6 +934,7 @@ export function createSupabaseBi04DashboardService(
               : {}),
             lateCashEntry: lateEntryInput,
             ...(openingCashProofInput ? { openingCashPositionProof: openingCashProofInput } : {}),
+            ...(positionSnapshot ? { positionSnapshot } : {}),
             ...(monthlyHistoryInput ? { monthlyHistoryEvidence: monthlyHistoryInput } : {}),
             ...(monthlySalesValuesInput ? { monthlySalesValues: monthlySalesValuesInput } : {}),
             reconciledEvidence,

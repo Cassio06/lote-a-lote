@@ -185,6 +185,8 @@ O domínio só calcula valores consolidados (receita, custo conhecido e lucro ge
 
 Limites: a fotografia não calcula o líquido nem decide cobertura completa; isso segue no domínio puro, depois da aprovação de D-23. Não há recebíveis em atraso porque o cálculo por parcela dos leitores originais não foi replicado. Lançamentos de caixa com data futura entram em `cash.proof.registeredCompanyNetCents`, como na prova de abertura.
 
+O Painel usa os seis componentes no cartão **Posição empresarial** para o dia de negócio, na fonte operacional ou conciliada, quando não há filtros de registro. Confere empresa, data, fuso e abertura antes de exibir os valores e reaproveita o caixa da prova v4 no cartão financeiro. Os compromissos e fluxos das demais seções continuam com os recortes próprios. Na falta de uma fotografia verificada, a posição líquida proposta fica no máximo parcial. Os saldos iniciais sem vínculo de baixa seguem fora da soma.
+
 Prova: `tests/integration/supabase-bi04-position-components.test.ts` (paridade contra `query_company_financial_overview`, `query_company_sales`, `query_company_reservations`, `query_stock_aging_report` e `query_opening_cash_position`; custo ausente × zero; fuso; acesso A/B e membro revogado; data histórica; atomicidade com gravação concorrente confirmada).
 
 ---
