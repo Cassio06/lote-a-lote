@@ -114,6 +114,39 @@ describe('BI-03 · adaptador Supabase', () => {
     ])
   })
 
+  it('leva a data de liberação do sinal retido ao domínio sem mudar a data do lançamento', async () => {
+    const { client } = clientReturning(
+      payload({
+        reservations: [
+          {
+            reservation_id: 'r1',
+            status: 'cancelled',
+            retention_confirmed: true,
+            release_date: '2026-03-15',
+            item_ids: ['i1'],
+          },
+        ],
+        cash_entries: [
+          {
+            cash_entry_id: 'c1',
+            effective_date: '2026-02-01',
+            direction: 'inflow',
+            origin: 'reservation_receipt',
+            amount_cents: '6000',
+            origin_reservation_id: 'r1',
+          },
+        ],
+      }),
+    )
+    const result = await createSupabaseBi03AnalyticsService(client).queryPerformance(COMPANY)
+    if (!result.ok) throw new Error(result.message)
+    expect(result.data.cashEntries[0]).toMatchObject({ effectiveDate: '2026-02-01', releaseDate: '2026-03-15' })
+    expect(result.data.lots[0]!.recovery.timeline.at(-1)).toMatchObject({
+      date: '2026-03-15',
+      netRecoveryCents: 6_000n,
+    })
+  })
+
   it('descarta resposta de outra empresa ou sem uma das coleções', async () => {
     for (const data of [payload({ company_id: OTHER }), payload({ commitments: undefined }), null]) {
       const { client } = clientReturning(data)

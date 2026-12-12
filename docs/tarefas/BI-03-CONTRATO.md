@@ -31,13 +31,19 @@ Partes exportadas para prova e reuso: `classifyBi03CashEntries`, `evaluateBi03Ca
 
 **Capital.** Contratado comparável = dinheiro contratado + valor atribuído e com fonte dos itens dados. Item sem valor ou sem fonte torna a cobertura insuficiente (`consideration_value_not_attributed`). Principal pago = baixas das obrigações `acquisition_supplier`; o saldo aparece à parte.
 
-**Recuperação líquida** = recebimentos atribuíveis (venda, volta, recuperação de encargo, sinal de reserva convertida) − devoluções − despesas atribuíveis (taxa e frete de venda, custo direto). Cada `cashEntryId` entra uma vez; duplicata divergente é ignorada e reportada.
+**Recuperação líquida** = recebimentos atribuíveis (venda, volta, recuperação de encargo, sinal de reserva convertida ou retido, a partir da liberação) − devoluções − despesas atribuíveis (taxa e frete de venda, custo direto). Cada `cashEntryId` entra uma vez; duplicata divergente é ignorada e reportada.
 
 **Atribuição de caixa.** Exclusiva (todas as linhas da venda ou reserva são do mesmo lote) ou divisão comprovada que fecha com o lançamento (`provenCashAttributions`). Caso contrário fica em `unattributedCash`, sem rateio; datas, percentuais e saldo de cobertura dos lotes envolvidos ficam `partial`, e eles saem do ranking de prazo.
 
 **Sinais devolvíveis** (reserva aberta, ou encerrada sem decisão) ficam fora da recuperação e impedem o encerramento financeiro.
 
-**Duas coberturas (D-22).** As duas usam a mesma linha do tempo, a recuperação líquida atribuível e o saldo do fim do dia (data efetiva). Só a base muda.
+**Liberação do sinal (D-22).** O sinal convertido ou retido era devolvível até a conversão ou a confirmação da retenção. Na recuperação, cada lançamento da reserva conta na maior data entre a sua data efetiva e a liberação (`releaseDate`: `converted_at` ou `retention_confirmed_at` no fuso da empresa). Recebimentos e devoluções anteriores se compensam no saldo liberado, sem lançamento novo; os posteriores ficam na própria data. `effectiveDate`, papéis e caixa auditável não mudam, e `cashEntries[].releaseDate` registra a prova.
+
+Sem data comprovada (ausente ou posterior à referência), o saldo não entra em `netRecoveryCents`: aparece em `recovery.unreleasedReservationCash`, segue em `calculation.cashEntryIds` e `cashIncompleteReason` vira `reservation_release_unproven`. Cruzamento obtido sem o sinal fica `partial`; sem cruzamento, data e prazo ficam `unavailable` com essa causa. O lote sai do ranking de prazo (`recovery_release_date_unproven`).
+
+A liberação não altera o encerramento: `closedDate` e o prazo de encerramento continuam pela data efetiva dos lançamentos e podem anteceder a liberação.
+
+**Duas coberturas (D-22).** As duas usam a mesma linha do tempo, a recuperação líquida atribuível e o saldo do fim do dia (data efetiva; no sinal de reserva, a data liberada). Só a base muda.
 
 | Campo em `recovery` | Base | Significado |
 | --- | --- | --- |
@@ -51,13 +57,13 @@ Partes exportadas para prova e reuso: `classifyBi03CashEntries`, `evaluateBi03Ca
 
 A parcela paga entra só na base; não é subtraída da recuperação líquida. Sem principal pago positivo não há data (`no_principal_paid`); pago ainda não coberto usa `principal_paid_not_covered`. Contraprestação sem valor provado deixa a base paga e o percentual `unavailable` (`consideration_value_not_attributed`). A base paga é dinheiro efetivamente desembolsado: frete de entrada e itens dados não entram. Itens dados com valor comprovado entram na referência contratada.
 
-**Estado dos valores.** `cashIncompleteReason` (leitura incompleta ou caixa sem atribuição) e `principalIncompleteReason` (leitura incompleta, contratado sem obrigação que o cubra, ou caixa de principal sem baixa) deixam `partial` as métricas afetadas. Os campos sem estado próprio (pago, líquido, entradas, saídas, booleanos, históricos, linha do tempo) são valores conhecidos e devem ser qualificados por esses dois campos.
+**Estado dos valores.** `cashIncompleteReason` (leitura incompleta, caixa sem atribuição, sinal sem data de liberação ou custo direto sem prova) e `principalIncompleteReason` (leitura incompleta, contratado sem obrigação que o cubra, ou caixa de principal sem baixa) deixam `partial` as métricas afetadas. Os campos sem estado próprio (pago, líquido, entradas, saídas, booleanos, históricos, linha do tempo) são valores conhecidos e devem ser qualificados por esses dois campos.
 
 Sem cruzamento observado e com lacuna, data e prazo ficam `unavailable` com a causa da lacuna (nunca `not_yet_covered` ou `principal_paid_not_covered`), `currentlyCovered` é `null` e `coverageHistoryStatus` é `partial`. Com cruzamento observado, a data conhecida continua `partial`.
 
 **Leitura incompleta.** Lucro realizado e série mensal aparecem `partial` e o ROI fica `unavailable`, ambos com `missing_period_coverage_evidence`; `realized.incompleteReason` qualifica unidades e receitas. O contratado comparável e a projeção em estoque ficam `partial`, e o resultado projetado fica `unavailable`.
 
-**Compromissos e retenção.** Custo direto sem obrigação, frete `additional` sem obrigação e encargo de venda em aberto entram em `commitments` e impedem o encerramento financeiro. O custo direto sem prova também deixa `partial` o que foi coberto (`expense_payment_unproven`); a ausência de cruzamento continua válida, pois um pagamento não registrado só reduziria a recuperação. Sinal retido com confirmação explícita deixa de ser devolvível e entra na recuperação líquida.
+**Compromissos e retenção.** Custo direto sem obrigação, frete `additional` sem obrigação e encargo de venda em aberto entram em `commitments` e impedem o encerramento financeiro. O custo direto sem prova também deixa `partial` o que foi coberto (`expense_payment_unproven`); a ausência de cruzamento continua válida, pois um pagamento não registrado só reduziria a recuperação. Sinal retido com confirmação explícita deixa de ser devolvível e entra na recuperação líquida a partir da data da confirmação.
 
 **Encerramento.** Físico: nenhuma unidade ou descendente em estoque. Financeiro: físico e sem obrigação, recebível, sinal ou quitação sem prova. Sem obrigação que cubra o contratado, há `principal_payment_unproven`.
 
@@ -69,9 +75,9 @@ Sem cruzamento observado e com lacuna, data e prazo ficam `unavailable` com a ca
 
 ## 4. Provas
 
-`src/analytics/bi03Contract.test.ts`: CA-09 (R$ 855,56 e R$ 119,44; caixa R$ 2.250,00 antes da última venda; R$ 975,00 ao fechar), CA-51, CA-41, recebimento tardio, parcelada com perda de cobertura, venda a prazo, custo pendente e zero, kit misto, sinais, contraprestação em itens, descarte, leitura parcial e validações. D-22: datas diferentes para pago e contratado em compra parcelada, perda por nova parcela e por devolução, saída contada uma vez, saldo do fim do dia, principal zero e estados parciais.
+`src/analytics/bi03Contract.test.ts`: CA-09 (R$ 855,56 e R$ 119,44; caixa R$ 2.250,00 antes da última venda; R$ 975,00 ao fechar), CA-51, CA-41, recebimento tardio, parcelada com perda de cobertura, venda a prazo, custo pendente e zero, kit misto, sinais, contraprestação em itens, descarte, leitura parcial e validações. D-22: datas diferentes para pago e contratado em compra parcelada, perda por nova parcela e por devolução, saída contada uma vez, saldo do fim do dia, principal zero e estados parciais. Liberação do sinal: retenção com devolução anterior, conversão sem duplicação, efeito posterior, data ausente ou futura e exclusão do ranking.
 
-`tests/integration/supabase-bi03-performance.test.ts` repete CA-09/41/51, parcelamento, kit misto, custo ausente e zero, compromissos, retenção, descarte, isolamento, truncamento e caixa ausente sobre os comandos reais em Supabase efêmero.
+`tests/integration/supabase-bi03-performance.test.ts` repete CA-09/41/51, parcelamento, kit misto, custo ausente e zero, compromissos, retenção e conversão com liberação posterior ao sinal, descarte, isolamento, truncamento e caixa ausente sobre os comandos reais em Supabase efêmero.
 
 ## 5. Leitor e adaptador
 
@@ -105,3 +111,4 @@ Sem cruzamento observado e com lacuna, data e prazo ficam `unavailable` com a ca
 2. Com leitura incompleta, datas, percentuais, saldos, lucro realizado, série mensal, contratado e projeção ficam `partial`; ROI e resultado projetado ficam `unavailable`.
 3. Saldo de principal menor que o contratado sem obrigação registrada fica `partial`.
 4. Sem cruzamento observado sob lacuna, data e prazo devolvem a causa da lacuna.
+5. Sinal convertido ou retido sem data de liberação fica fora da recuperação e qualifica o lote (`reservation_release_unproven`).

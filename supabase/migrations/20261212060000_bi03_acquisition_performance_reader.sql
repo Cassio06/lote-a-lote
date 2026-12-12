@@ -532,6 +532,14 @@ begin
         'reservation_id', r.id,
         'status', r.status,
         'retention_confirmed', (r.retained_amount_cents > 0 and r.retention_confirmed_at is not null),
+        -- Data de negócio em que o sinal deixou de ser devolvível, no fuso da empresa.
+        'release_date', pg_catalog.to_char(
+          (case
+            when r.status = 'converted' then r.converted_at
+            when r.retained_amount_cents > 0 then r.retention_confirmed_at
+          end at time zone v_timezone)::date,
+          'YYYY-MM-DD'
+        ),
         'item_ids', coalesce(
           (
             select pg_catalog.jsonb_agg(ri.item_id order by ri.item_id)

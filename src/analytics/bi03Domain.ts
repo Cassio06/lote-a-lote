@@ -67,7 +67,7 @@ export const BI03_PENDING_POLICIES: readonly Bi03PendingPolicy[] = [
   {
     decisionId: 'D-22',
     summary:
-      'Recuperação do desembolso: primeira data em que a recuperação líquida atribuível cobre o principal efetivamente pago até aquela data. A cobertura do contratado é uma referência separada e é a base do ranking de prazo. Sinais devolvíveis ficam fora e perdas posteriores são registradas.',
+      'Recuperação do desembolso: primeira data em que a recuperação líquida atribuível cobre o principal efetivamente pago até aquela data. A cobertura do contratado é uma referência separada e é a base do ranking de prazo. Sinais devolvíveis ficam fora; o sinal convertido ou retido entra a partir da data comprovada da liberação. Perdas posteriores são registradas.',
   },
 ]
 
@@ -326,6 +326,7 @@ export function classifyBi03CashEntries(dataset: Bi03Dataset, asOfDate: string):
         reason,
         sourceId: null,
         reservationStatus: null,
+        releaseDate: null,
       })
     }
 
@@ -351,6 +352,7 @@ export function classifyBi03CashEntries(dataset: Bi03Dataset, asOfDate: string):
     let role: Bi03CashRole
     let sourceId: string | null = null
     let reservationStatus: Bi03ReservationStatus | null = null
+    let releaseDate: string | null = null
     let lotSet: LotSet
 
     const single = (lot: string | null): LotSet =>
@@ -411,6 +413,12 @@ export function classifyBi03CashEntries(dataset: Bi03Dataset, asOfDate: string):
         const isReceipt = entry.origin === 'reservation_receipt'
         if (reservation?.status === 'converted' || reservation?.retentionConfirmed === true) {
           role = isReceipt ? 'recovery_inflow' : 'recovery_outflow'
+          const release = reservation.releaseDate ?? null
+          if (release !== null) {
+            day(release, `Reserva ${reservation.reservationId}`)
+            // Liberação posterior à referência não prova nada sobre o saldo naquela data.
+            if (release <= asOfDate) releaseDate = release
+          }
         } else {
           role = isReceipt ? 'returnable_signal_in' : 'returnable_signal_out'
         }
@@ -445,6 +453,7 @@ export function classifyBi03CashEntries(dataset: Bi03Dataset, asOfDate: string):
         reason,
         sourceId,
         reservationStatus,
+        releaseDate,
       })
     }
     const attributed = (attribution: 'exclusive' | 'proven_split', parts: readonly Bi03CashPart[]): void => {
@@ -458,6 +467,7 @@ export function classifyBi03CashEntries(dataset: Bi03Dataset, asOfDate: string):
         reason: null,
         sourceId,
         reservationStatus,
+        releaseDate,
       })
     }
 
@@ -1002,20 +1012,34 @@ export function buildBi03AcquisitionPerformance(
     let refunds = ZERO
     let expenses = ZERO
     const attributedCashIds: string[] = []
+    const unreleasedCashIds: string[] = []
+    let unreleasedNet = ZERO
+    const recoveryEntryDates: string[] = []
     for (const entry of lotEntries) {
-      const amount = partOf(entry)
-      if (entry.role === 'recovery_inflow') {
-        inflows += amount
-        recoveryEffects.push({ date: entry.effectiveDate, amountCents: amount })
-      } else if (entry.role === 'recovery_outflow') {
-        refunds += amount
-        recoveryEffects.push({ date: entry.effectiveDate, amountCents: -amount })
-      } else if (entry.role === 'attributable_expense') {
-        expenses += amount
-        recoveryEffects.push({ date: entry.effectiveDate, amountCents: -amount })
-      } else {
+      if (
+        entry.role !== 'recovery_inflow' &&
+        entry.role !== 'recovery_outflow' &&
+        entry.role !== 'attributable_expense'
+      ) {
         continue
       }
+      const amount = partOf(entry)
+      const signed = entry.role === 'recovery_inflow' ? amount : -amount
+      recoveryEntryDates.push(entry.effectiveDate)
+      const reservationCash = entry.origin === 'reservation_receipt' || entry.origin === 'reservation_refund'
+      if (reservationCash && entry.releaseDate === null) {
+        unreleasedCashIds.push(entry.cashEntryId)
+        unreleasedNet += signed
+        continue
+      }
+      // O sinal só recupera a partir da liberação: antes dela ainda era devolvível. O lançamento
+      // mantém a data efetiva.
+      const date =
+        entry.releaseDate !== null && entry.releaseDate > entry.effectiveDate ? entry.releaseDate : entry.effectiveDate
+      recoveryEffects.push({ date, amountCents: signed })
+      if (entry.role === 'recovery_inflow') inflows += amount
+      else if (entry.role === 'recovery_outflow') refunds += amount
+      else expenses += amount
       attributedCashIds.push(entry.cashEntryId)
     }
     const netRecovery = inflows - refunds - expenses
@@ -1191,7 +1215,7 @@ export function buildBi03AcquisitionPerformance(
       ...[...principalObligations, ...otherObligations].flatMap((obligation) =>
         settlementsUntil(obligation).map((settlement) => settlement.settlementDate),
       ),
-      ...recoveryEffects.map((event) => event.date),
+      ...recoveryEntryDates,
       ...unattributedForLot.map((entry) => entry.effectiveDate),
       ...[...signalGroups.values()].flatMap((entries) => entries.map((entry) => entry.effectiveDate)),
     ]
@@ -1210,7 +1234,10 @@ export function buildBi03AcquisitionPerformance(
 
     // Métricas de recuperação. Caixa ou principal incompletos deixam o valor apenas conhecido.
     const readReason = datasetCompleteness === 'complete' ? null : ('dataset_completeness_unproven' as const)
-    const cashReason = readReason ?? (attributionIncomplete ? ('cash_attribution_incomplete' as const) : null)
+    const cashReason =
+      readReason ??
+      (attributionIncomplete ? ('cash_attribution_incomplete' as const) : null) ??
+      (unreleasedCashIds.length > 0 ? ('reservation_release_unproven' as const) : null)
     // Baixa ausente (obrigação não registrada ou caixa de principal sem baixa) subestima o pago.
     const principalCashWithoutSettlement = lotEntries.some(
       (entry) => entry.role === 'principal_payment' && !settlementCashIds.has(entry.cashEntryId),
@@ -1317,6 +1344,7 @@ export function buildBi03AcquisitionPerformance(
       coverageHistoryStatus: coveredCashReason === null ? 'complete' : 'partial',
       timeline: timeline.timeline,
       attributedCashEntryIds: sortedUnique(attributedCashIds),
+      unreleasedReservationCash: { cashEntryIds: sortedUnique(unreleasedCashIds), netCents: unreleasedNet },
       unattributedCash: {
         cashEntryIds: sortedUnique(unattributedForLot.map((entry) => entry.cashEntryId)),
         inflowsCents: unattributedInflows,
@@ -1368,7 +1396,11 @@ export function buildBi03AcquisitionPerformance(
       ),
       calculation: {
         itemIds: sortedUnique(lotItems.map((item) => item.itemId)),
-        cashEntryIds: sortedUnique([...attributedCashIds, ...unattributedForLot.map((entry) => entry.cashEntryId)]),
+        cashEntryIds: sortedUnique([
+          ...attributedCashIds,
+          ...unreleasedCashIds,
+          ...unattributedForLot.map((entry) => entry.cashEntryId),
+        ]),
         settlementIds: sortedUnique(
           [...principalObligations, ...otherObligations].flatMap((obligation) =>
             settlementsUntil(obligation).map((settlement) => settlement.settlementId),
@@ -1478,6 +1510,9 @@ export function resolveBi03Exclusion(
     return 'cost_incomplete'
   }
   const first = lot.recovery.firstCoveredDate
+  if (first.status !== 'available' && first.reason === 'reservation_release_unproven') {
+    return 'recovery_release_date_unproven'
+  }
   if (first.status === 'partial') return 'recovery_cash_attribution_incomplete'
   if (first.status === 'unavailable') {
     if (first.reason === 'not_yet_covered') return 'recovery_not_covered'
