@@ -27,6 +27,8 @@ import {
   type InventoryCycleRecord,
   type InventoryDisposalRecord,
   type InventoryErrorCode,
+  type InventoryExport,
+  type InventoryExportItem,
   type InventoryItemDetail,
   type InventoryListItem,
   type InventoryOriginOption,
@@ -166,6 +168,61 @@ interface RpcAbandonRow {
   readonly outcome: 'completed' | 'abandoned'
   readonly execution_id: string | null
   readonly response_payload: Record<string, unknown> | null
+}
+
+interface RawExportInventoryItem {
+  readonly id: string
+  readonly sku: string
+  readonly category: string
+  readonly title: string
+  readonly brand: string | null
+  readonly model: string | null
+  readonly serial_number: string | null
+  readonly condition: ItemCondition
+  readonly operational_status: ItemOperationalStatus
+  readonly cycle_entry_date: string | null
+  readonly current_cycle_number: number | string
+  readonly origin_title: string | null
+  readonly origin_type: AcquisitionType | null
+  readonly allocated_cost_cents: number | string | null
+  readonly cost_state: CostState
+  readonly listed_price_cents: number | string | null
+  readonly age_days: number | string | null
+  readonly age_state: AgeState
+}
+
+interface RawExportInventoryPayload {
+  readonly status: string
+  readonly company_id: string
+  readonly business_date: string
+  readonly timezone: string
+  readonly sort: string
+  readonly total: number | string
+  readonly max_rows: number | string
+  readonly items: readonly RawExportInventoryItem[]
+}
+
+function normalizeExportItem(row: RawExportInventoryItem): InventoryExportItem {
+  return {
+    id: row.id,
+    sku: row.sku,
+    category: row.category,
+    title: row.title,
+    brand: row.brand,
+    model: row.model,
+    serialNumber: row.serial_number,
+    condition: row.condition,
+    operationalStatus: row.operational_status,
+    cycleEntryDate: row.cycle_entry_date,
+    cycleNumber: Number(row.current_cycle_number),
+    originTitle: row.origin_title,
+    originType: row.origin_type,
+    allocatedCostCents: parseOptionalMoneyCents(row.allocated_cost_cents),
+    costState: row.cost_state,
+    listedPriceCents: parseOptionalMoneyCents(row.listed_price_cents),
+    ageDays: row.age_days === null || row.age_days === undefined ? null : Number(row.age_days),
+    ageState: row.age_state,
+  }
 }
 
 interface SupabaseErrorLike {
@@ -848,6 +905,63 @@ export function createSupabaseInventoryService(
         return mapSupabaseInventoryError(
           { message: err instanceof Error ? err.message : String(err) },
           'Não foi possível consultar o estoque desta empresa.',
+        )
+      }
+    },
+
+    async exportInventory(
+      companyId: string,
+      query: InventoryQuery,
+    ): Promise<InventoryResult<InventoryExport>> {
+      const failure = 'Não foi possível exportar o estoque desta empresa.'
+      try {
+        const originAcquisitionId =
+          query.origin !== 'all' && query.origin !== 'none' ? query.origin : null
+        const { data, error } = await client.rpc('export_company_inventory', {
+          p_company_id: companyId,
+          p_category: query.category?.trim() || null,
+          p_search: query.search.trim() || null,
+          p_origin_acquisition_id: originAcquisitionId,
+          p_origin_missing: query.origin === 'none',
+          p_condition: query.condition === 'all' ? null : query.condition,
+          p_status: query.status === 'all' ? null : query.status,
+          p_age_mode: query.ageMode,
+          p_age_min_days: query.ageMode === 'range' ? query.ageMinDays : null,
+          p_age_max_days: query.ageMode === 'range' ? query.ageMaxDays : null,
+          p_price_mode: query.priceMode,
+          p_price_min_cents: query.priceMode === 'range' ? query.priceMinCents : null,
+          p_price_max_cents: query.priceMode === 'range' ? query.priceMaxCents : null,
+          p_sort: query.sort,
+        })
+        if (error) {
+          return mapSupabaseInventoryError(error, failure)
+        }
+        const payload = data as RawExportInventoryPayload | null
+        if (
+          !payload ||
+          typeof payload !== 'object' ||
+          (payload.status !== 'ok' && payload.status !== 'too_large') ||
+          !Array.isArray(payload.items)
+        ) {
+          return { ok: false, code: 'unknown', message: failure }
+        }
+        return {
+          ok: true,
+          data: {
+            status: payload.status,
+            companyId: String(payload.company_id),
+            businessDate: String(payload.business_date),
+            timezone: String(payload.timezone),
+            sort: String(payload.sort),
+            total: Number(payload.total),
+            maxRows: Number(payload.max_rows),
+            items: payload.items.map(normalizeExportItem),
+          },
+        }
+      } catch (err) {
+        return mapSupabaseInventoryError(
+          { message: err instanceof Error ? err.message : String(err) },
+          failure,
         )
       }
     },

@@ -119,6 +119,40 @@ export interface InventoryPage {
   readonly pageCount: number
 }
 
+/** Linha da exportação do estoque: só campos que a lista e a ficha do Estoque já expõem. */
+export interface InventoryExportItem {
+  readonly id: string
+  readonly sku: string
+  readonly category: string
+  readonly title: string
+  readonly brand: string | null
+  readonly model: string | null
+  readonly serialNumber: string | null
+  readonly condition: ItemCondition
+  readonly operationalStatus: ItemOperationalStatus
+  readonly cycleEntryDate: string | null
+  readonly cycleNumber: number
+  readonly originTitle: string | null
+  readonly originType: AcquisitionType | null
+  readonly allocatedCostCents: MoneyCents | null
+  readonly costState: CostState
+  readonly listedPriceCents: MoneyCents | null
+  readonly ageDays: number | null
+  readonly ageState: AgeState
+}
+
+/** Fotografia única do recorte filtrado; `too_large` nunca traz itens. */
+export interface InventoryExport {
+  readonly status: 'ok' | 'too_large'
+  readonly companyId: string
+  readonly businessDate: string
+  readonly timezone: string
+  readonly sort: string
+  readonly total: number
+  readonly maxRows: number
+  readonly items: readonly InventoryExportItem[]
+}
+
 export interface InventoryOriginOption {
   readonly id: string
   readonly title: string
@@ -366,6 +400,8 @@ export interface InventoryService {
     limit?: number,
   ): Promise<InventoryResult<InventoryPage>>
   listOriginOptions(companyId: string): Promise<InventoryResult<readonly InventoryOriginOption[]>>
+  /** Exporta, sem paginar e sem escrever, o recorte aplicado (filtros e ordenação; ignora a página). */
+  exportInventory?(companyId: string, query: InventoryQuery): Promise<InventoryResult<InventoryExport>>
   getItemDetail(companyId: string, itemId: string): Promise<InventoryResult<InventoryItemDetail>>
   changeListedPrice(input: ChangeListedPriceInput): Promise<InventoryResult<ChangeListedPriceResult>>
   checkPriceChange(

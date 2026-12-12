@@ -16,6 +16,8 @@ import {
   describeListedPrice,
   parseAgeBoundInput,
 } from '../../domain/inventory'
+import { downloadFile } from '../../app/downloadFile'
+import { buildInventoryCsv } from '../../inventory/inventoryCsv'
 import { countInventoryFilters, inventoryQueriesEqual, queryCategory, withInventoryCategory } from './inventoryCategoryScope'
 import type { ItemCondition } from '../../domain/contracts'
 import {
@@ -130,6 +132,16 @@ function queryToDraft(query: InventoryQuery): FilterDraft {
 
 const RECOVERY_COALESCE_WINDOW_MS = 250
 
+type ExportRaw =
+  | { readonly status: 'idle' }
+  | { readonly status: 'loading'; readonly scope: string; readonly query: InventoryQuery }
+  | {
+      readonly status: 'done' | 'blocked' | 'error'
+      readonly message: string
+      readonly scope: string
+      readonly query: InventoryQuery
+    }
+
 export function InventorySection({
   userId,
   companyId,
@@ -168,6 +180,11 @@ export function InventorySection({
       : { status: 'error', message: 'Serviço de estoque não está disponível neste ambiente.' },
   )
   const [reloadToken, setReloadToken] = useState(0)
+  const [exportRaw, setExportRaw] = useState<ExportRaw>({ status: 'idle' })
+  const latestExportScopeRef = useRef<{ readonly scope: string; readonly query: InventoryQuery }>({
+    scope: activeScope,
+    query,
+  })
   const queryInFlightRef = useRef(false)
   const queryInFlightSourceRef = useRef<'standard' | 'recovery' | null>(null)
   const pendingRecoveryRef = useRef(false)
@@ -246,6 +263,67 @@ export function InventorySection({
     setListState({ status: 'loading' })
     setReloadToken((prev) => prev + 1)
   }, [service])
+
+  // Troca de empresa, usuário ou consulta aplicada descarta uma exportação em andamento ou concluída.
+  useEffect(() => {
+    latestExportScopeRef.current = { scope: activeScope, query }
+  }, [activeScope, query])
+  const exportState: ExportRaw =
+    exportRaw.status !== 'idle' && exportRaw.scope === activeScope && exportRaw.query === query
+      ? exportRaw
+      : { status: 'idle' }
+
+  const exportInventory = service?.exportInventory
+  const handleExportCsv = useCallback(async () => {
+    if (!service || !exportInventory) return
+    const origin = { scope: activeScope, query }
+    const isCurrent = () =>
+      latestExportScopeRef.current.scope === origin.scope &&
+      latestExportScopeRef.current.query === origin.query
+    setExportRaw({ status: 'loading', ...origin })
+    const res = await exportInventory.call(service, companyId, query)
+    if (!isCurrent()) return
+    if (!res.ok) {
+      if (res.code === 'session_expired') {
+        onSessionExpired()
+        return
+      }
+      setExportRaw({
+        status: 'error',
+        message: 'Não foi possível exportar o estoque agora. Tente novamente em instantes.',
+        ...origin,
+      })
+      return
+    }
+    const csv = buildInventoryCsv(res.data)
+    if (!csv.ok) {
+      setExportRaw(
+        csv.reason === 'too_large'
+          ? {
+              status: 'blocked',
+              message: `O recorte tem ${csv.total} itens; refine os filtros para exportar até ${csv.maxRows}.`,
+              ...origin,
+            }
+          : {
+              status: 'error',
+              message: 'A exportação veio incompleta e nada foi baixado. Tente novamente.',
+              ...origin,
+            },
+      )
+      return
+    }
+    try {
+      downloadFile(csv.file)
+    } catch {
+      setExportRaw({ status: 'error', message: 'Não foi possível gerar o arquivo para download.', ...origin })
+      return
+    }
+    setExportRaw({
+      status: 'done',
+      message: `${csv.file.rowCount} ${csv.file.rowCount === 1 ? 'item exportado' : 'itens exportados'} em ${csv.file.filename}.`,
+      ...origin,
+    })
+  }, [activeScope, companyId, exportInventory, onSessionExpired, query, service])
 
   const requestRecoveryReload = useCallback(() => {
     if (!service || selectedItemId !== null) {
@@ -812,16 +890,47 @@ export function InventorySection({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={triggerReload}
-            disabled={scopedListState.status === 'loading'}
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
-          >
-            <RefreshIcon className="h-4 w-4 shrink-0" />
-            <span>Atualizar</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {exportInventory ? (
+              <button
+                type="button"
+                onClick={() => void handleExportCsv()}
+                disabled={exportState.status === 'loading' || scopedListState.status === 'loading'}
+                aria-busy={exportState.status === 'loading'}
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+              >
+                <span>{exportState.status === 'loading' ? 'Exportando...' : 'Exportar CSV'}</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={triggerReload}
+              disabled={scopedListState.status === 'loading'}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshIcon className="h-4 w-4 shrink-0" />
+              <span>Atualizar</span>
+            </button>
+          </div>
         </div>
+        {exportState.status === 'blocked' || exportState.status === 'error' ? (
+          <p
+            role="alert"
+            data-testid="inventory-export-message"
+            className="hm-badge-attention rounded-lg px-3 py-2 text-xs sm:text-sm"
+          >
+            {exportState.message}
+          </p>
+        ) : null}
+        {exportState.status === 'done' ? (
+          <p
+            role="status"
+            data-testid="inventory-export-message"
+            className="text-xs text-[var(--hm-text-secondary)] sm:text-sm"
+          >
+            {exportState.message}
+          </p>
+        ) : null}
 
         {/* Totais com escopo explícito (filtrado vs empresa) e sinalização de campos ausentes */}
         {pageData ? (
