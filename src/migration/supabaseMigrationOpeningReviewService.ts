@@ -9,11 +9,13 @@ import {
 import { buildOpeningConsolidatedPreview, buildReviewOpeningResult } from './openingDomain'
 import {
   OPENING_CONTRACT_VERSION,
+  OPENING_LEGACY_CONTRACT_VERSION,
   type ConfirmOpeningInput,
   type ConfirmOpeningResult,
   type ExistingStockUnitSummary,
   type MigrationOpeningReviewService,
   type MigrationOpeningService,
+  type OpeningCashCutoffContext,
   type OpeningCommandAbandonResult,
   type OpeningCommandCheckResult,
   type OpeningCommandType,
@@ -22,11 +24,13 @@ import {
   type OpeningLookupCoverageDeclaration,
   type OpeningOverlapPairState,
   type OpeningPendingItem,
+  type OpeningPersistedContractVersion,
   type OpeningReceiptCounters,
   type OpeningReceiptNonEffects,
   type OpeningSourceKind,
   type OpeningStraddlingMonthStatus,
   type OpeningUnitOutcome,
+  type PersistedOpeningCashCutoffEvidence,
   type PersistedOpeningState,
   type OpeningCountKind,
   type OpeningErrorCode,
@@ -260,6 +264,62 @@ function parseServerContext(value: unknown): OpeningServerValidationContext {
       legacyReviews: list(overlap.legacyReviews, 'overlapDetection.legacyReviews', parseLegacyReview),
     },
     historyContext: parseHistoryContext(raw.historyContext),
+    cashCutoffContext: parseCashCutoffContext(raw.cashCutoffContext),
+  }
+}
+
+const ACCEPTED_PERSISTED_VERSIONS: readonly OpeningPersistedContractVersion[] = [
+  OPENING_LEGACY_CONTRACT_VERSION,
+  OPENING_CONTRACT_VERSION,
+]
+
+function parseCashCutoffContext(value: unknown): OpeningCashCutoffContext | null {
+  if (value === null || value === undefined) {
+    return null
+  }
+  const raw = record(value, 'cashCutoffContext')
+  return {
+    referenceDate: text(raw.referenceDate, 'cashCutoffContext.referenceDate'),
+    cutoffSemantics: oneOf(
+      raw.cutoffSemantics,
+      ['end_of_day_inclusive'] as const,
+      'cashCutoffContext.cutoffSemantics',
+    ),
+    entryCount: count(raw.entryCount, 'cashCutoffContext.entryCount'),
+    inflowsCents: parseAggregateMoneyCents(text(raw.inflowsCents, 'cashCutoffContext.inflowsCents')),
+    outflowsCents: parseAggregateMoneyCents(text(raw.outflowsCents, 'cashCutoffContext.outflowsCents')),
+  }
+}
+
+function parsePersistedCashCutoffEvidence(
+  value: unknown,
+  path: string,
+): PersistedOpeningCashCutoffEvidence | null {
+  if (value === null || value === undefined) {
+    return null
+  }
+  const raw = record(value, path)
+  const companyId = raw.companyId === undefined ? undefined : optionalText(raw.companyId, `${path}.companyId`)
+  const openingId = raw.openingId === undefined ? undefined : optionalText(raw.openingId, `${path}.openingId`)
+  return {
+    contractVersion: oneOf(
+      raw.contractVersion,
+      ['bi04-opening-cash-proof.v1'] as const,
+      `${path}.contractVersion`,
+    ),
+    ...(companyId ? { companyId } : {}),
+    ...(openingId ? { openingId } : {}),
+    referenceDate: text(raw.referenceDate, `${path}.referenceDate`),
+    cutoffSemantics: oneOf(
+      raw.cutoffSemantics,
+      ['end_of_day_inclusive'] as const,
+      `${path}.cutoffSemantics`,
+    ),
+    serverTimezone: text(raw.serverTimezone, `${path}.serverTimezone`),
+    boundReviewVersion: text(raw.boundReviewVersion, `${path}.boundReviewVersion`),
+    cutoffEntryCount: count(raw.cutoffEntryCount, `${path}.cutoffEntryCount`),
+    cutoffInflowsCents: parseAggregateMoneyCents(text(raw.cutoffInflowsCents, `${path}.cutoffInflowsCents`)),
+    cutoffOutflowsCents: parseAggregateMoneyCents(text(raw.cutoffOutflowsCents, `${path}.cutoffOutflowsCents`)),
   }
 }
 
@@ -267,6 +327,16 @@ function requireContractVersion(raw: JsonRecord): void {
   if (raw.contractVersion !== OPENING_CONTRACT_VERSION) {
     throw new InvalidOpeningResponseError('Versão de contrato diferente entre aplicativo e servidor.')
   }
+}
+
+function requirePersistedContractVersion(raw: JsonRecord): OpeningPersistedContractVersion {
+  if (
+    typeof raw.contractVersion === 'string' &&
+    (ACCEPTED_PERSISTED_VERSIONS as readonly string[]).includes(raw.contractVersion)
+  ) {
+    return raw.contractVersion as OpeningPersistedContractVersion
+  }
+  throw new InvalidOpeningResponseError('Versão de contrato diferente entre aplicativo e servidor.')
 }
 
 // ---------------------------------------------------------------------------
@@ -322,9 +392,13 @@ function parseNonEffects(value: unknown, path: string): OpeningReceiptNonEffects
 
 function parseReceipt(value: unknown, replayed: boolean): ConfirmOpeningResult {
   const raw = record(value, 'recibo')
-  requireContractVersion(raw)
+  const contractVersion = requirePersistedContractVersion(raw)
+  const cashCutoffEvidence = parsePersistedCashCutoffEvidence(
+    raw.cashCutoffEvidence,
+    'recibo.cashCutoffEvidence',
+  )
   return {
-    contractVersion: OPENING_CONTRACT_VERSION,
+    contractVersion,
     defaultsVersion: text(raw.defaultsVersion, 'recibo.defaultsVersion'),
     openingId: text(raw.openingId, 'recibo.openingId'),
     executionId: text(raw.executionId, 'recibo.executionId'),
@@ -336,6 +410,7 @@ function parseReceipt(value: unknown, replayed: boolean): ConfirmOpeningResult {
     serverTimezone: text(raw.serverTimezone, 'recibo.serverTimezone'),
     serverBusinessDate: text(raw.serverBusinessDate, 'recibo.serverBusinessDate'),
     confirmedAt: text(raw.confirmedAt, 'recibo.confirmedAt'),
+    ...(cashCutoffEvidence !== null ? { cashCutoffEvidence } : {}),
     counters: parseCounters(raw.counters, 'recibo.counters'),
     nonEffects: parseNonEffects(raw.nonEffects, 'recibo.nonEffects'),
     units: list(raw.units, 'recibo.units', (item, path) => {
@@ -398,7 +473,17 @@ function parsePersistedOpening(value: unknown): PersistedOpeningState {
     legacy: oneOf(coverage.legacy, COVERAGES, 'lookupCoverage.legacy'),
     operational: oneOf(coverage.operational, COVERAGES, 'lookupCoverage.operational'),
   }
+  const receipt = parseReceipt(raw.receipt, false)
+  const openingVersion: OpeningPersistedContractVersion =
+    raw.contractVersion === undefined
+      ? receipt.contractVersion
+      : requirePersistedContractVersion({ contractVersion: raw.contractVersion })
+  const cashCutoffEvidence = parsePersistedCashCutoffEvidence(
+    raw.cashCutoffEvidence,
+    'abertura.cashCutoffEvidence',
+  )
   return {
+    contractVersion: openingVersion,
     openingId: text(raw.openingId, 'abertura.openingId'),
     executionId: text(raw.executionId, 'abertura.executionId'),
     defaultsVersion: text(raw.defaultsVersion, 'abertura.defaultsVersion'),
@@ -412,6 +497,7 @@ function parsePersistedOpening(value: unknown): PersistedOpeningState {
     confirmedAt: text(raw.confirmedAt, 'abertura.confirmedAt'),
     reviewVersion: text(raw.reviewVersion, 'abertura.reviewVersion'),
     unselectedCandidateUnitsCount: count(raw.unselectedCandidateUnitsCount, 'abertura.unselectedCandidateUnitsCount'),
+    cashCutoffEvidence,
     counters: parseCounters(summary.counters, 'abertura.summary.counters'),
     nonEffects: parseNonEffects(summary.nonEffects, 'abertura.summary.nonEffects'),
     historyDigest: parseHistoryDigest(summary.historyDigest),
@@ -455,7 +541,7 @@ function parsePersistedOpening(value: unknown): PersistedOpeningState {
         legacyRecordCount: count(month.legacyRecordCount, `${path}.legacyRecordCount`),
       }
     }),
-    receipt: parseReceipt(raw.receipt, false),
+    receipt,
   }
 }
 
@@ -820,7 +906,7 @@ export function createSupabaseMigrationOpeningService(supabase: SupabaseClient):
           return mapOpeningError(error, fallback)
         }
         const raw = record(data, 'estado')
-        requireContractVersion(raw)
+        requirePersistedContractVersion(raw)
         if (raw.companyId !== companyId) {
           throw new InvalidOpeningResponseError('Estado de abertura de outra empresa.')
         }

@@ -23,6 +23,7 @@ import type {
 } from '../migration/openingTypes'
 import type { ReservationTotalsSummary } from '../reservations/types'
 import type { SaleTotalsSummary } from '../sales/types'
+import type { OpeningCashSingleSnapshotRead } from './bi04OpeningCashProof'
 import type {
   Bi02CoverageSummary,
   Bi02GroupBy,
@@ -354,6 +355,12 @@ export interface Bi04DashboardInputs {
   readonly openingState?: Bi04SourceInput<OpeningStateSnapshot>
   readonly postCutoffCash?: Bi04PostCutoffCashInput
   readonly lateCashEntry?: Bi04SourceInput<Bi04LateCashEntryProbe>
+  /**
+   * Leitura em snapshot MVCC único (`public.query_opening_cash_position`) para aberturas v4
+   * com evidência selada de cobertura de caixa até o corte (Opção D). Quando ausente, preserva
+   * integralmente o envelope legado (`postCutoffCash` + `lateCashEntry`) como `partial`.
+   */
+  readonly openingCashPositionProof?: Bi04SourceInput<OpeningCashSingleSnapshotRead>
   readonly reconciledEvidence?: Bi04ReconciledEvidenceInput
   readonly historicalEquitySnapshots?: Bi04SourceInput<readonly Bi04HistoricalEquitySnapshot[]>
 }

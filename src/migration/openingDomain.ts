@@ -2021,6 +2021,7 @@ export function evaluateOpeningReview(
     batchErrors: allErrors.filter((error) => error.subjectKind === 'batch'),
     consolidatedPreview: consolidated,
     historyDigest,
+    cashCutoffContext: context.cashCutoffContext ?? null,
     effectSummary: {
       referenceDate,
       stock,
@@ -2262,6 +2263,15 @@ export async function computeOpeningReviewContextHash(
     detectionCriteriaVersion: OPENING_DETECTION_CRITERIA_VERSION,
     serverBusinessDate: context.serverBusinessDate ?? null,
     serverTimezone: context.serverTimezone ?? null,
+    cashCutoffContext: context.cashCutoffContext
+      ? {
+          referenceDate: context.cashCutoffContext.referenceDate,
+          cutoffSemantics: context.cashCutoffContext.cutoffSemantics,
+          entryCount: context.cashCutoffContext.entryCount,
+          inflowsCents: context.cashCutoffContext.inflowsCents.toString(),
+          outflowsCents: context.cashCutoffContext.outflowsCents.toString(),
+        }
+      : null,
     existingOpening: context.existingOpening
       ? {
           openingId: context.existingOpening.openingId,

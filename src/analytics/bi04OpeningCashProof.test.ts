@@ -344,6 +344,73 @@ describe('BI-04 · prova técnica de cobertura do caixa de abertura (alternativa
     })
   })
 
+  it('D-CAIXA-02: distingue zero confirmado da abertura com líquido pós-corte zero de saldo não zero zerado por movimento compensatório', () => {
+    // Caso 1: abertura explicitamente zero confirmado (`confirmed_zero`, 0) + líquido pós-corte 0 -> isConfirmedZero: true.
+    const confirmedZeroAfterCutoff = evaluateOpeningCashPositionProof(
+      makeSnapshot({
+        opening: {
+          openingId: OPENING_ID,
+          companyId: COMPANY_A,
+          referenceDate: REFERENCE_DATE,
+          cutoffSemantics: 'end_of_day_inclusive',
+          serverTimezone: TIMEZONE,
+          reviewVersion: REVIEW_VERSION,
+          openingCashBalanceCents: 0n,
+          openingCashAmountState: 'confirmed_zero',
+        },
+        postCutoffLedger: {
+          windowStartDate: '2026-12-11',
+          windowEndDate: POSITION_DATE,
+          entryCount: 0,
+          inflowsCents: 0n,
+          outflowsCents: 0n,
+          netCents: 0n,
+        },
+      }),
+    )
+    expect(confirmedZeroAfterCutoff).toEqual({
+      status: 'available',
+      value: 0n,
+      isConfirmedZero: true,
+      openingCashCents: 0n,
+      postCutoffNetCents: 0n,
+      verifiedCutoffEntryCount: 1,
+    })
+
+    // Caso 2: abertura não zero (`declared`, R$ 500,00) + saída compensatória pós-corte (-R$ 500,00)
+    // resulta em zero numérico disponível, mas NÃO é `isConfirmedZero` da abertura.
+    const compensatoryZero = evaluateOpeningCashPositionProof(
+      makeSnapshot({
+        opening: {
+          openingId: OPENING_ID,
+          companyId: COMPANY_A,
+          referenceDate: REFERENCE_DATE,
+          cutoffSemantics: 'end_of_day_inclusive',
+          serverTimezone: TIMEZONE,
+          reviewVersion: REVIEW_VERSION,
+          openingCashBalanceCents: 50_000n,
+          openingCashAmountState: 'declared',
+        },
+        postCutoffLedger: {
+          windowStartDate: '2026-12-11',
+          windowEndDate: POSITION_DATE,
+          entryCount: 1,
+          inflowsCents: 0n,
+          outflowsCents: 50_000n,
+          netCents: -50_000n,
+        },
+      }),
+    )
+    expect(compensatoryZero).toEqual({
+      status: 'available',
+      value: 0n,
+      isConfirmedZero: false,
+      openingCashCents: 50_000n,
+      postCutoffNetCents: -50_000n,
+      verifiedCutoffEntryCount: 1,
+    })
+  })
+
   it('detecta entradas e saídas que se anulam (net = 0) graças à monotonicidade estrita da contagem e das somas brutas', () => {
     // Dois lançamentos retroativos (+R$ 500 e -R$ 500) deixam o saldo líquido até o corte inalterado,
     // mas a contagem sobe de 1 para 3 e as somas brutas crescem — impossível esconder.

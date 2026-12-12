@@ -1,8 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { describe, expect, it, vi } from 'vitest'
 
-import { OPENING_CONTRACT_VERSION } from '../migration/openingTypes'
-import { createSupabaseBi04DashboardService } from './index'
+import { OPENING_CONTRACT_VERSION, OPENING_LEGACY_CONTRACT_VERSION } from '../migration/openingTypes'
+import { BI04_OPENING_CASH_PROOF_CONTRACT_VERSION, createSupabaseBi04DashboardService } from './index'
 import type { Bi04DashboardQuery } from './index'
 
 const COMPANY_A = 'company-a'
@@ -550,5 +550,126 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
       ok: false,
       code: 'session_expired',
     })
+  })
+
+  it('abertura v4 com evidência selada usa snapshot único sem chamadas redundantes e respeita D-CAIXA-02', async () => {
+    const v4Opening = openingReply({ referenceDate: '2026-11-15', cashCents: 50_000, cashState: 'declared' })
+    const openingObj = (v4Opening.data as { opening: Record<string, unknown> }).opening
+    const evidence = {
+      contractVersion: BI04_OPENING_CASH_PROOF_CONTRACT_VERSION,
+      companyId: COMPANY_A,
+      openingId: 'open-1',
+      referenceDate: '2026-11-15',
+      cutoffSemantics: 'end_of_day_inclusive',
+      serverTimezone: 'America/Sao_Paulo',
+      boundReviewVersion: 'rv-1',
+      cutoffEntryCount: 1,
+      cutoffInflowsCents: '0',
+      cutoffOutflowsCents: '11000',
+    }
+    openingObj.cashCutoffEvidence = evidence
+
+    const makeProofReply = (overrides: Record<string, unknown> = {}): RpcReply => ({
+      data: {
+        contractVersion: BI04_OPENING_CASH_PROOF_CONTRACT_VERSION,
+        singleSnapshot: true,
+        companyId: COMPANY_A,
+        currentTimezone: 'America/Sao_Paulo',
+        serverBusinessDate: TODAY,
+        requestedPositionDate: TODAY,
+        opening: {
+          openingId: 'open-1',
+          companyId: COMPANY_A,
+          contractVersion: OPENING_CONTRACT_VERSION,
+          referenceDate: '2026-11-15',
+          cutoffSemantics: 'end_of_day_inclusive',
+          serverTimezone: 'America/Sao_Paulo',
+          reviewVersion: 'rv-1',
+          openingCashBalanceCents: '50000',
+          openingCashAmountState: 'declared',
+        },
+        attestedEvidence: evidence,
+        liveCutoffLedger: { entryCount: 1, inflowsCents: '0', outflowsCents: '11000' },
+        postCutoffLedger: {
+          windowStartDate: '2026-11-16',
+          windowEndDate: TODAY,
+          entryCount: 1,
+          inflowsCents: '0',
+          outflowsCents: '50000',
+          netCents: '-50000',
+        },
+        registeredCompanyNetCents: '-61000',
+        ...overrides,
+      },
+      error: null,
+    })
+
+    // 1. Saldo não zero (50_000) + saída compensatória (-50_000) = 0 disponível, mas isConfirmedZero: false!
+    const fake = fakeClient()
+    fake.rpc.mockImplementation(async (fn: string) => {
+      if (fn === 'get_migration_opening_state') return v4Opening
+      if (fn === 'query_company_financial_overview') return overviewWithNet('7000')
+      if (fn === 'query_opening_cash_position') return makeProofReply()
+      return FAILURE
+    })
+    const report = await service(fake.client).queryDashboard(COMPANY_A, query())
+    if (!report.ok) throw new Error(report.message)
+
+    // Sem chamadas redundantes: FIN-01 só para a janela do painel (1x), zero procura recorded_at.
+    expect(fake.called().filter((fn) => fn === 'query_opening_cash_position')).toHaveLength(1)
+    expect(fake.called().filter((fn) => fn === 'query_company_financial_overview')).toHaveLength(1)
+    expect(fake.lateCash.calls).toEqual([])
+    expect(report.data.finance.cashPosition.reconciledCashBalance).toEqual({
+      status: 'available',
+      value: 0n,
+      isConfirmedZero: false,
+    })
+    expect(report.data.businessPosition.d23ApprovalPending).toBe(true)
+
+    // 2. Downgrade/ausência de evidência na resposta mantém partial (nunca promove).
+    fake.rpc.mockImplementation(async (fn: string) => {
+      if (fn === 'get_migration_opening_state') return v4Opening
+      if (fn === 'query_company_financial_overview') return overviewWithNet('7000')
+      if (fn === 'query_opening_cash_position') return makeProofReply({ attestedEvidence: null })
+      return FAILURE
+    })
+    const downgraded = await service(fake.client).queryDashboard(COMPANY_A, query())
+    if (!downgraded.ok) throw new Error(downgraded.message)
+    expect(downgraded.data.finance.cashPosition.reconciledCashBalance).toEqual({
+      status: 'partial',
+      knownValue: 0n,
+      reason: 'cash_cutoff_coverage_unproven',
+    })
+
+    // 3. Outra empresa ou sessão expirada na RPC de prova falha fechado.
+    fake.rpc.mockImplementation(async (fn: string) => {
+      if (fn === 'get_migration_opening_state') return v4Opening
+      if (fn === 'query_opening_cash_position') return makeProofReply({ companyId: 'company-b' })
+      return FAILURE
+    })
+    expect(await service(fake.client).queryDashboard(COMPANY_A, query())).toMatchObject({
+      ok: false,
+      code: 'unknown',
+    })
+
+    fake.rpc.mockImplementation(async (fn: string) => {
+      if (fn === 'get_migration_opening_state') return v4Opening
+      if (fn === 'query_opening_cash_position') return EXPIRED
+      return FAILURE
+    })
+    expect(await service(fake.client).queryDashboard(COMPANY_A, query())).toMatchObject({
+      ok: false,
+      code: 'session_expired',
+    })
+
+    // 4. Abertura v3 sem evidência preserva envelope legado (partial, sem chamar query_opening_cash_position).
+    const v3Opening = openingReply({ referenceDate: '2026-11-15' })
+    ;(v3Opening.data as Record<string, unknown>).contractVersion = OPENING_LEGACY_CONTRACT_VERSION
+    const v3Receipt = (v3Opening.data as { opening: { receipt: Record<string, unknown> } }).opening.receipt
+    v3Receipt.contractVersion = OPENING_LEGACY_CONTRACT_VERSION
+    const fakeV3 = fakeWith(v3Opening)
+    const finV3 = await dashboard(fakeV3)
+    expect(fakeV3.called()).not.toContain('query_opening_cash_position')
+    expect(finV3.cashPosition.reconciledCashBalance).toEqual(balance(290_000n))
   })
 })

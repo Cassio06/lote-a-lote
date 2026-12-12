@@ -6,6 +6,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { createSupabaseStockAlertsService } from '../alerts/supabaseStockAlertsService'
+import { parseAggregateMoneyCents } from '../domain/contracts'
 import { DEFAULT_INVENTORY_QUERY } from '../domain/inventory'
 import { createSupabaseFinanceService } from '../finance/supabaseFinanceService'
 import { createSupabaseInventoryService } from '../inventory/supabaseInventoryService'
@@ -20,6 +21,14 @@ import {
   resolveBi04PostCutoffCashScope,
   resolveBi04TemporalAxes,
 } from './bi04Domain'
+import {
+  BI04_OPENING_CASH_PROOF_CONTRACT_VERSION,
+  type OpeningCashCutoffEvidence,
+  type OpeningCashCutoffLedgerAggregate,
+  type OpeningCashPostCutoffLedgerAggregate,
+  type OpeningCashSingleSnapshotRead,
+  type OpeningCashSnapshotOpeningHeader,
+} from './bi04OpeningCashProof'
 import type {
   Bi04DashboardQuery,
   Bi04DashboardReport,
@@ -117,6 +126,178 @@ function hasRecordFilters(filters: Bi04NormalizedFilters): boolean {
   )
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function asNonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
+}
+
+function asNonNegativeInt(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value >= 0 ? value : null
+  }
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    const parsed = Number(value.trim())
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null
+  }
+  return null
+}
+
+function parseCentsOrNull(value: unknown, allowNegative = false) {
+  if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'bigint') {
+    return null
+  }
+  try {
+    return parseAggregateMoneyCents(value, { allowNegative })
+  } catch {
+    return null
+  }
+}
+
+function parseOpeningCashPositionPayload(raw: unknown): OpeningCashSingleSnapshotRead | null {
+  if (!isRecord(raw)) return null
+  if (raw.contractVersion !== BI04_OPENING_CASH_PROOF_CONTRACT_VERSION) return null
+  if (typeof raw.singleSnapshot !== 'boolean') return null
+
+  const companyId = asNonEmptyString(raw.companyId)
+  const currentTimezone = asNonEmptyString(raw.currentTimezone)
+  const serverBusinessDate = asNonEmptyString(raw.serverBusinessDate)
+  const requestedPositionDate = asNonEmptyString(raw.requestedPositionDate)
+  const registeredCompanyNetCents =
+    raw.registeredCompanyNetCents === null
+      ? null
+      : parseCentsOrNull(raw.registeredCompanyNetCents, true)
+  if (
+    !companyId ||
+    !currentTimezone ||
+    !serverBusinessDate ||
+    !requestedPositionDate ||
+    (raw.registeredCompanyNetCents !== null && registeredCompanyNetCents === null)
+  ) {
+    return null
+  }
+
+  let opening: OpeningCashSnapshotOpeningHeader | null = null
+  if (raw.opening !== null && raw.opening !== undefined) {
+    if (!isRecord(raw.opening)) return null
+    const openingId = asNonEmptyString(raw.opening.openingId)
+    const openingCompanyId = asNonEmptyString(raw.opening.companyId)
+    const referenceDate = asNonEmptyString(raw.opening.referenceDate)
+    const serverTimezone = asNonEmptyString(raw.opening.serverTimezone)
+    const reviewVersion = asNonEmptyString(raw.opening.reviewVersion)
+    const openingCashBalanceCents = parseCentsOrNull(raw.opening.openingCashBalanceCents, false)
+    const openingCashAmountState = raw.opening.openingCashAmountState
+    if (
+      !openingId ||
+      !openingCompanyId ||
+      !referenceDate ||
+      raw.opening.cutoffSemantics !== 'end_of_day_inclusive' ||
+      !serverTimezone ||
+      !reviewVersion ||
+      openingCashBalanceCents === null ||
+      (openingCashAmountState !== 'declared' && openingCashAmountState !== 'confirmed_zero')
+    ) {
+      return null
+    }
+    opening = {
+      openingId,
+      companyId: openingCompanyId,
+      referenceDate,
+      cutoffSemantics: 'end_of_day_inclusive',
+      serverTimezone,
+      reviewVersion,
+      openingCashBalanceCents,
+      openingCashAmountState,
+    }
+  }
+
+  let attestedEvidence: OpeningCashCutoffEvidence | null = null
+  if (raw.attestedEvidence !== null && raw.attestedEvidence !== undefined) {
+    if (!isRecord(raw.attestedEvidence)) return null
+    const evCompanyId = asNonEmptyString(raw.attestedEvidence.companyId)
+    const evOpeningId = asNonEmptyString(raw.attestedEvidence.openingId)
+    const evReferenceDate = asNonEmptyString(raw.attestedEvidence.referenceDate)
+    const evTimezone = asNonEmptyString(raw.attestedEvidence.serverTimezone)
+    const boundReviewVersion = asNonEmptyString(raw.attestedEvidence.boundReviewVersion)
+    const cutoffEntryCount = asNonNegativeInt(raw.attestedEvidence.cutoffEntryCount)
+    const cutoffInflowsCents = parseCentsOrNull(raw.attestedEvidence.cutoffInflowsCents, false)
+    const cutoffOutflowsCents = parseCentsOrNull(raw.attestedEvidence.cutoffOutflowsCents, false)
+    if (
+      raw.attestedEvidence.contractVersion !== BI04_OPENING_CASH_PROOF_CONTRACT_VERSION ||
+      !evCompanyId ||
+      !evOpeningId ||
+      !evReferenceDate ||
+      raw.attestedEvidence.cutoffSemantics !== 'end_of_day_inclusive' ||
+      !evTimezone ||
+      !boundReviewVersion ||
+      cutoffEntryCount === null ||
+      cutoffInflowsCents === null ||
+      cutoffOutflowsCents === null
+    ) {
+      return null
+    }
+    attestedEvidence = {
+      contractVersion: BI04_OPENING_CASH_PROOF_CONTRACT_VERSION,
+      companyId: evCompanyId,
+      openingId: evOpeningId,
+      referenceDate: evReferenceDate,
+      cutoffSemantics: 'end_of_day_inclusive',
+      serverTimezone: evTimezone,
+      boundReviewVersion,
+      cutoffEntryCount,
+      cutoffInflowsCents,
+      cutoffOutflowsCents,
+    }
+  }
+
+  let liveCutoffLedger: OpeningCashCutoffLedgerAggregate | null = null
+  if (raw.liveCutoffLedger !== null && raw.liveCutoffLedger !== undefined) {
+    if (!isRecord(raw.liveCutoffLedger)) return null
+    const entryCount = asNonNegativeInt(raw.liveCutoffLedger.entryCount)
+    const inflowsCents = parseCentsOrNull(raw.liveCutoffLedger.inflowsCents, false)
+    const outflowsCents = parseCentsOrNull(raw.liveCutoffLedger.outflowsCents, false)
+    if (entryCount === null || inflowsCents === null || outflowsCents === null) return null
+    liveCutoffLedger = { entryCount, inflowsCents, outflowsCents }
+  }
+
+  let postCutoffLedger: OpeningCashPostCutoffLedgerAggregate | null = null
+  if (raw.postCutoffLedger !== null && raw.postCutoffLedger !== undefined) {
+    if (!isRecord(raw.postCutoffLedger)) return null
+    const windowStartDate = asNonEmptyString(raw.postCutoffLedger.windowStartDate)
+    const windowEndDate = asNonEmptyString(raw.postCutoffLedger.windowEndDate)
+    const entryCount = asNonNegativeInt(raw.postCutoffLedger.entryCount)
+    const inflowsCents = parseCentsOrNull(raw.postCutoffLedger.inflowsCents, false)
+    const outflowsCents = parseCentsOrNull(raw.postCutoffLedger.outflowsCents, false)
+    const netCents = parseCentsOrNull(raw.postCutoffLedger.netCents, true)
+    if (
+      !windowStartDate ||
+      !windowEndDate ||
+      entryCount === null ||
+      inflowsCents === null ||
+      outflowsCents === null ||
+      netCents === null
+    ) {
+      return null
+    }
+    postCutoffLedger = { windowStartDate, windowEndDate, entryCount, inflowsCents, outflowsCents, netCents }
+  }
+
+  return {
+    companyId,
+    currentTimezone,
+    serverBusinessDate,
+    requestedPositionDate,
+    singleSnapshotGuaranteed: raw.singleSnapshot,
+    opening,
+    attestedEvidence,
+    liveCutoffLedger,
+    postCutoffLedger,
+    registeredCompanyNetCents,
+  }
+}
+
 export function createSupabaseBi04DashboardService(
   client: SupabaseClient,
   options: SupabaseBi04ServiceOptions = {},
@@ -148,6 +329,26 @@ export function createSupabaseBi04DashboardService(
     } catch (error) {
       return mapSupabaseAnalyticsError({ message: error instanceof Error ? error.message : String(error) })
     }
+  }
+
+  /**
+   * Leitura em snapshot MVCC único (`public.query_opening_cash_position`) que revalida a
+   * cobertura do razão até o corte junto com a soma estritamente posterior ao corte.
+   */
+  async function readOpeningCashPosition(
+    companyId: string,
+    positionDate: string,
+  ): Promise<SourceResult<OpeningCashSingleSnapshotRead>> {
+    const { data, error } = await client.rpc('query_opening_cash_position', {
+      p_company_id: companyId,
+      p_position_date: positionDate,
+    })
+    if (error) return mapSupabaseAnalyticsError(error)
+    const parsed = parseOpeningCashPositionPayload(data)
+    if (!parsed) {
+      return { ok: false, code: 'unknown', message: 'Resposta de prova de caixa da abertura inválida.' }
+    }
+    return { ok: true, data: parsed }
   }
 
   /**
@@ -336,21 +537,35 @@ export function createSupabaseBi04DashboardService(
               (overview) => overview.companyId,
             )
 
-      // Caixa da posição: movimentos do dia seguinte ao corte até hoje, sem aquisição nem origem, e
-      // a procura por lançamento até o corte gravado depois da abertura.
+      // Caixa da posição:
+      // - Abertura v4 com evidência selada (`cashCutoffEvidence !== null`): uma única RPC em
+      //   snapshot MVCC (`query_opening_cash_position`), evitando chamadas redundantes de FIN-01
+      //   pós-corte e procura `recorded_at`.
+      // - Abertura v3 sem evidência: preserva o envelope legado (`FIN-01 pós-corte` + procura
+      //   por `recorded_at`) mantendo o resultado sempre `partial`.
       const persistedOpening = openingState.status === 'loaded' ? openingState.data.persisted : null
       const cutoffScope =
         source === 'legacy'
           ? null
           : resolveBi04PostCutoffCashScope({ persistedOpening, temporal, currentPosition: current })
+      const useSingleSnapshotProof =
+        Boolean(cutoffScope && persistedOpening && persistedOpening.cashCutoffEvidence)
+      const openingCashProofRequest =
+        useSingleSnapshotProof && persistedOpening
+          ? read(
+              () => readOpeningCashPosition(companyId, temporal.positionDate),
+              (snapshot) => snapshot.companyId,
+            )
+          : Promise.resolve(undefined)
       const lateEntryRequest =
-        cutoffScope && persistedOpening
+        cutoffScope && persistedOpening && !useSingleSnapshotProof
           ? read(
               () => findLateCashEntry(companyId, persistedOpening.referenceDate, persistedOpening.confirmedAt),
               (probe) => probe.companyId,
             )
           : Promise.resolve(undefined)
-      const postCutoffWindow = cutoffScope?.kind === 'after_cutoff' ? cutoffScope.window : null
+      const postCutoffWindow =
+        cutoffScope?.kind === 'after_cutoff' && !useSingleSnapshotProof ? cutoffScope.window : null
       const postCutoffRequest = postCutoffWindow
         ? read(
             () =>
@@ -413,6 +628,7 @@ export function createSupabaseBi04DashboardService(
         alertsPage,
         postCutoffInput,
         lateEntryInput,
+        openingCashProofInput,
       ] = await Promise.all([
         bi01Request,
         legacyProofRequest,
@@ -425,6 +641,7 @@ export function createSupabaseBi04DashboardService(
         alertsPageRequest,
         postCutoffRequest,
         lateEntryRequest,
+        openingCashProofRequest,
       ])
 
       if (signal?.aborted) return CANCELLED
@@ -507,6 +724,7 @@ export function createSupabaseBi04DashboardService(
               ? { postCutoffCash: { window: postCutoffWindow, overview: postCutoffInput } }
               : {}),
             lateCashEntry: lateEntryInput,
+            ...(openingCashProofInput ? { openingCashPositionProof: openingCashProofInput } : {}),
             reconciledEvidence,
           }),
         }

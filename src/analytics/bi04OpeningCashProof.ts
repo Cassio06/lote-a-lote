@@ -413,10 +413,17 @@ export function evaluateOpeningCashPositionProof(
   }
 
   const finalBalance = opening.openingCashBalanceCents + postCutoffNetCents
+  // D-CAIXA-02: `isConfirmedZero: true` apenas quando a abertura é explicitamente zero confirmado
+  // e o líquido pós-corte também é zero (com cobertura provada). Saldo não zero anulado por
+  // movimento compensatório continua `available` com `value: 0n`, porém `isConfirmedZero: false`.
+  const isConfirmedZero =
+    opening.openingCashAmountState === 'confirmed_zero' &&
+    opening.openingCashBalanceCents === 0n &&
+    postCutoffNetCents === 0n
   return {
     status: 'available',
     value: finalBalance,
-    isConfirmedZero: finalBalance === 0n,
+    isConfirmedZero,
     openingCashCents: opening.openingCashBalanceCents,
     postCutoffNetCents,
     verifiedCutoffEntryCount: evidence.cutoffEntryCount,

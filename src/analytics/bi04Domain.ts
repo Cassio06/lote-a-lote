@@ -58,6 +58,10 @@ import {
   type OperationalMonthlyCompetencePoint,
 } from './types'
 import {
+  evaluateOpeningCashPositionProof,
+  type OpeningCashSingleSnapshotRead,
+} from './bi04OpeningCashProof'
+import {
   BI04_CONTRACT_VERSION,
   BI04_EXPORT_SCHEMA_VERSION,
   BI04_POSITION_UNAVAILABLE_LABELS,
@@ -1234,6 +1238,7 @@ function buildFinanceSection(params: {
   readonly currentPosition: boolean
   readonly postCutoffCash?: Bi04PostCutoffCashInput
   readonly lateCashEntry?: Bi04SourceInput<Bi04LateCashEntryProbe>
+  readonly openingCashPositionProof?: Bi04SourceInput<OpeningCashSingleSnapshotRead>
 }): Bi04FinanceSection {
   const { source, temporal, filters, activeFilterKeys, persistedOpening } = params
   const unsupportedCashDims = getActiveUnsupportedCashFilters({
@@ -1437,8 +1442,50 @@ function buildFinanceSection(params: {
     reconciledCashBalance = { status: 'unavailable', value: null, reason: 'position_history_not_supported' }
   } else if (openingCashBalance && openingCashBalance.referenceDate > temporal.positionDate) {
     reconciledCashBalance = { status: 'unavailable', value: null, reason: 'cash_position_before_opening' }
+  } else if (openingCashBalance && params.openingCashPositionProof !== undefined) {
+    if (params.openingCashPositionProof.status === 'unavailable') {
+      reconciledCashBalance = {
+        status: 'partial',
+        knownValue: openingCashBalance.amountCents,
+        reason: 'cash_cutoff_reconciliation_unproven',
+      }
+    } else {
+      const proof = params.openingCashPositionProof.data
+      assertSameCompany(params.companyId, proof.companyId, 'Prova de caixa da abertura')
+      if (
+        proof.requestedPositionDate !== temporal.positionDate ||
+        proof.currentTimezone !== temporal.timezone
+      ) {
+        reconciledCashBalance = {
+          status: 'partial',
+          knownValue: openingCashBalance.amountCents,
+          reason: 'cash_cutoff_reconciliation_unproven',
+        }
+      } else {
+        const evaluated = evaluateOpeningCashPositionProof(proof)
+        if (evaluated.status === 'available') {
+          reconciledCashBalance = {
+            status: 'available',
+            value: evaluated.value,
+            isConfirmedZero: evaluated.isConfirmedZero,
+          }
+        } else if (evaluated.status === 'partial') {
+          reconciledCashBalance = {
+            status: 'partial',
+            knownValue: evaluated.knownValue,
+            reason: evaluated.reason,
+          }
+        } else {
+          reconciledCashBalance = {
+            status: 'unavailable',
+            value: null,
+            reason: evaluated.reason,
+          }
+        }
+      }
+    }
   } else if (openingCashBalance) {
-    // Nunca `available`: nenhuma leitura prova que o saldo conferido cobre tudo até o corte.
+    // Envelope legado sem prova em snapshot único: nunca `available`.
     reconciledCashBalance = {
       status: 'partial',
       knownValue: openingCashBalance.amountCents + (isolatedMovementsNetCents ?? 0n),
@@ -1491,8 +1538,15 @@ function buildFinanceSection(params: {
     : { status: 'unavailable', value: null, reason: positionReason(params.reservationTotals) }
 
   const loadedCount = [financeLoaded, salesNow, reservationsNow].filter(Boolean).length
-  // O saldo de caixa nunca é `available`, então a seção também não se declara completa.
-  const sectionStatus: Bi04FinanceSection['status'] = loadedCount === 0 ? 'unavailable' : 'partial'
+  const sectionStatus: Bi04FinanceSection['status'] =
+    loadedCount === 0
+      ? 'unavailable'
+      : financeNow !== null &&
+          salesNow !== null &&
+          reservationsNow !== null &&
+          reconciledCashBalance.status === 'available'
+        ? 'available'
+        : 'partial'
 
   return {
     status: sectionStatus,
@@ -2631,6 +2685,7 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
     currentPosition,
     postCutoffCash: inputs.postCutoffCash,
     lateCashEntry: inputs.lateCashEntry,
+    openingCashPositionProof: inputs.openingCashPositionProof,
   })
 
   const stockAndAlerts = buildStockAndAlertsSection({
