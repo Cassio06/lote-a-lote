@@ -522,6 +522,30 @@ describe('recorte e corte', () => {
 })
 
 describe('teto das evidências', () => {
+  it('conta 750 mil pares com coincidência parcial e preserva a ordem das 25 sugestões', async () => {
+    await open()
+    const size = 1000
+    const legacyIds = await seedLegacy(a, Array.from({ length: size }, (_, index) => ({
+      label: 'Aluguel', month: '2026-09', amount: 100 + index % 2,
+    })))
+    const operationalIds = await seedObligations(a, Array.from({ length: size }, (_, index) => ({
+      label: index % 2 === 0 ? 'Aluguel' : 'Condomínio',
+      date: '2026-09-01',
+      amount: 100,
+    })))
+
+    const month = monthOf(await query('2026-09-01', '2026-09-01'), '2026-09')
+    expect(month.legacy).toMatchObject({ count: size, subtotalCents: '100500', omittedRecordCount: 975 })
+    expect(month.operational).toMatchObject({ count: size, subtotalCents: '100000', omittedRecordCount: 975 })
+    expect(month.candidates).toMatchObject({ totalCount: 750000, omittedCount: 749975 })
+    const [firstLegacy] = [...legacyIds].sort()
+    const firstMatchesByAmount = legacyIds.indexOf(firstLegacy!) % 2 === 0
+    const firstOperationalIds = operationalIds.filter((_, index) => firstMatchesByAmount || index % 2 === 0)
+      .sort().slice(0, 25)
+    expect(month.candidates.items.map((candidate) => [candidate.legacyExpenseId, candidate.obligationId]))
+      .toEqual(firstOperationalIds.map((id) => [firstLegacy, id]))
+  }, 30_000)
+
   it('conta e soma antes do teto e informa o que ficou de fora', async () => {
     await open()
     await seedLegacy(a, Array.from({ length: 30 }, () => ({ label: 'Aluguel', amount: 100, month: '2026-09' })))

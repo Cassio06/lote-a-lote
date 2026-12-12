@@ -176,6 +176,7 @@ O domínio só calcula valores consolidados (receita, custo conhecido e lucro ge
   - Valores em centavos, texto decimal exato. Não existe total combinado.
 - **`candidates`:** `{totalCount, items[], omittedCount}`. Um par só existe com a **mesma competência mensal** e valor igual ou rótulo igual depois de `internal.normalize_migration_text_token` (acentos, caixa e espaços). Cada item traz `legacyExpenseId`, `obligationId`, `reasons` (`same_amount`, `same_normalized_label`), `decision: 'undecided'`, `legacyRecordListed` e `operationalRecordListed` (falso quando o par cita um registro cortado pelo teto). Vários pares para o mesmo registro continuam todos indecididos.
 - **Ordem sob o teto:** registros com candidato primeiro, depois data e `id`; pares por `id` legado e `id` operacional.
+- A migração `20261212210000` conta os pares por grupos de competência, valor e rótulo. Desconta da contagem a interseção em que os dois critérios coincidem e limita os detalhes antes de montar a lista, preservando a ordem e o total exato.
 
 Limites: é o estado vivo, não a foto da abertura. `recordedAfterOpening` compara `imported_at`/`recorded_at` com `confirmedAt` e não detecta edição, baixa ou cancelamento posteriores (a despesa cancelada some da lista). Ausência de candidato não prova que não há duplicidade: diferença de valor **e** de rótulo, ou competência em outro mês, não é pareada. Os itens além do teto ficam contados, mas esta RPC não os pagina.
 
