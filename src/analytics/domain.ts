@@ -1191,10 +1191,18 @@ export function buildAcquisitionOriginRollups(params: {
   /**
    * Conjunto completo e autorizado de linhas vendidas da empresa (sem filtro de período/lote/categoria),
    * usado para validar se um recebimento ou recuperação de encargo pertence exclusivamente a 1 aquisição.
+   * Quando omitido, a função NÃO presume que `unitOrigins` represente o fato completo e preserva
+   * apenas origens explicitamente documentadas (`originAcquisitionId`), mantendo vínculos apenas por
+   * `saleId`/`originSaleId` em lacunas de atribuição.
    */
   readonly allSaleUnitsForAttribution?: readonly UnitOriginDetail[]
   readonly adjustments?: readonly OperationalSaleAdjustmentRecord[]
   readonly chargeRecoveries?: readonly OperationalChargeRecoveryRecord[]
+  /**
+   * Recuperações de encargo já excluídas do recorte ativo por filtro estreito (ex.: duas categorias
+   * do mesmo lote numa mesma venda sob filtro de categoria), registradas apenas como lacuna.
+   */
+  readonly unattributedChargeRecoveries?: readonly OperationalChargeRecoveryRecord[]
   readonly disposals?: readonly OperationalDisposalRecord[]
   readonly cashEntries?: readonly OperationalCashEntryRecord[]
   readonly cashWindow?: CashWindowDeclaration | null
@@ -1215,12 +1223,15 @@ export function buildAcquisitionOriginRollups(params: {
         )
       : null
 
-  const fullUnitsForAttribution = params.allSaleUnitsForAttribution ?? params.unitOrigins
-  const attributionIndex = buildSaleAttributionIndex(fullUnitsForAttribution)
+  const hasFullAttributionUnits = params.allSaleUnitsForAttribution !== undefined
+  const attributionIndex = hasFullAttributionUnits
+    ? buildSaleAttributionIndex(params.allSaleUnitsForAttribution!)
+    : null
+  const filteredUnitsIndex = buildSaleAttributionIndex(params.unitOrigins)
 
   const acqBySaleLineId = new Map<string, string | null>()
   const acqByItemId = new Map<string, string | null>()
-  for (const unit of fullUnitsForAttribution) {
+  for (const unit of params.allSaleUnitsForAttribution ?? params.unitOrigins) {
     acqBySaleLineId.set(unit.saleLineId, unit.originAcquisitionId)
     acqByItemId.set(unit.itemId, unit.originAcquisitionId)
   }
@@ -1320,7 +1331,7 @@ export function buildAcquisitionOriginRollups(params: {
         }
         group.adjustmentImpactsByMonth.set(monthKey, entry)
       }
-    } else {
+    } else if (attributionIndex !== null) {
       const resolution = resolveExclusiveSaleAcquisition(adj.saleId, attributionIndex)
       if (resolution.kind === 'exclusive') {
         const group = groups.get(groupKeyFor(resolution.acquisitionId))
@@ -1342,6 +1353,20 @@ export function buildAcquisitionOriginRollups(params: {
     }
   }
 
+  const recordUnattributedRecoveryOnGroups = (
+    rec: OperationalChargeRecoveryRecord,
+    amountBig: bigint,
+    candidateAcqIds: Iterable<string | null>,
+  ): void => {
+    for (const candidateAcqId of candidateAcqIds) {
+      const group = groups.get(groupKeyFor(candidateAcqId))
+      if (group && !group.unattributedMixedRecoveryIds.has(rec.recoveryId)) {
+        group.unattributedMixedRecoveryCents += amountBig
+        group.unattributedMixedRecoveryIds.add(rec.recoveryId)
+      }
+    }
+  }
+
   for (const rec of params.chargeRecoveries ?? []) {
     const amountBig = BigInt(parseMoneyCents(rec.amountCents))
     const monthKey = formatCompetenceMonthKey(rec.competenceYear, rec.competenceMonth)
@@ -1355,6 +1380,13 @@ export function buildAcquisitionOriginRollups(params: {
       }
       continue
     }
+    if (attributionIndex === null) {
+      const participatingAcqs = filteredUnitsIndex.acqsBySaleId.get(rec.saleId)
+      if (participatingAcqs) {
+        recordUnattributedRecoveryOnGroups(rec, amountBig, participatingAcqs)
+      }
+      continue
+    }
     const resolution = resolveExclusiveSaleAcquisition(rec.saleId, attributionIndex)
     if (resolution.kind === 'exclusive') {
       const group = groups.get(groupKeyFor(resolution.acquisitionId))
@@ -1365,14 +1397,30 @@ export function buildAcquisitionOriginRollups(params: {
         )
       }
     } else if (resolution.kind === 'mixed') {
-      for (const mixedAcqId of resolution.acquisitionIds) {
-        const group = groups.get(groupKeyFor(mixedAcqId))
-        if (group && !group.unattributedMixedRecoveryIds.has(rec.recoveryId)) {
-          group.unattributedMixedRecoveryCents += amountBig
-          group.unattributedMixedRecoveryIds.add(rec.recoveryId)
-        }
+      recordUnattributedRecoveryOnGroups(rec, amountBig, resolution.acquisitionIds)
+    } else {
+      const participatingAcqs = filteredUnitsIndex.acqsBySaleId.get(rec.saleId)
+      if (participatingAcqs) {
+        recordUnattributedRecoveryOnGroups(rec, amountBig, participatingAcqs)
       }
     }
+  }
+
+  for (const rec of params.unattributedChargeRecoveries ?? []) {
+    const amountBig = BigInt(parseMoneyCents(rec.amountCents))
+    const candidateAcqs = new Set<string | null>()
+    if (rec.originAcquisitionId !== undefined && rec.originAcquisitionId !== null) {
+      candidateAcqs.add(rec.originAcquisitionId)
+    }
+    const fromFull = attributionIndex?.acqsBySaleId.get(rec.saleId)
+    if (fromFull) {
+      for (const acqId of fromFull) candidateAcqs.add(acqId)
+    }
+    const fromFiltered = filteredUnitsIndex.acqsBySaleId.get(rec.saleId)
+    if (fromFiltered) {
+      for (const acqId of fromFiltered) candidateAcqs.add(acqId)
+    }
+    recordUnattributedRecoveryOnGroups(rec, amountBig, candidateAcqs)
   }
 
   for (const disposal of params.disposals ?? []) {
@@ -1423,6 +1471,28 @@ export function buildAcquisitionOriginRollups(params: {
       }
 
       if (cashEntry.originSaleId) {
+        const recordUnattributedCashOnGroups = (candidateAcqs: Iterable<string | null>): void => {
+          for (const candidateAcqId of candidateAcqs) {
+            const group = groups.get(groupKeyFor(candidateAcqId))
+            if (group && !group.unattributedMixedCashEntryIds.has(cashEntry.cashEntryId)) {
+              if (cashEntry.direction === 'inflow') {
+                group.unattributedMixedCashInflows += amountBig
+              } else {
+                group.unattributedMixedCashOutflows += amountBig
+              }
+              group.unattributedMixedCashEntryIds.add(cashEntry.cashEntryId)
+            }
+          }
+        }
+
+        if (attributionIndex === null) {
+          const participatingAcqs = filteredUnitsIndex.acqsBySaleId.get(cashEntry.originSaleId)
+          if (participatingAcqs) {
+            recordUnattributedCashOnGroups(participatingAcqs)
+          }
+          continue
+        }
+
         const resolution = resolveExclusiveSaleAcquisition(
           cashEntry.originSaleId,
           attributionIndex,
@@ -1438,16 +1508,11 @@ export function buildAcquisitionOriginRollups(params: {
             group.cashEntryIds.add(cashEntry.cashEntryId)
           }
         } else if (resolution.kind === 'mixed') {
-          for (const mixedAcqId of resolution.acquisitionIds) {
-            const group = groups.get(groupKeyFor(mixedAcqId))
-            if (group && !group.unattributedMixedCashEntryIds.has(cashEntry.cashEntryId)) {
-              if (cashEntry.direction === 'inflow') {
-                group.unattributedMixedCashInflows += amountBig
-              } else {
-                group.unattributedMixedCashOutflows += amountBig
-              }
-              group.unattributedMixedCashEntryIds.add(cashEntry.cashEntryId)
-            }
+          recordUnattributedCashOnGroups(resolution.acquisitionIds)
+        } else {
+          const participatingAcqs = filteredUnitsIndex.acqsBySaleId.get(cashEntry.originSaleId)
+          if (participatingAcqs) {
+            recordUnattributedCashOnGroups(participatingAcqs)
           }
         }
       }
@@ -2060,6 +2125,7 @@ export function buildOperationalMonthlyAnalytics(
 
   const seenRecoveryIds = new Set<string>()
   const recoveriesInScope: OperationalChargeRecoveryRecord[] = []
+  const unattributedChargeRecoveries: OperationalChargeRecoveryRecord[] = []
   let companyTotalChargeRecoveriesCents = 0n
   let unattributedChargeRecoveriesCents = 0n
   const unattributedChargeRecoveryIds: string[] = []
@@ -2108,6 +2174,7 @@ export function buildOperationalMonthlyAnalytics(
     if (!saleLines || saleLines.length === 0) {
       unattributedChargeRecoveriesCents += recAmountBig
       unattributedChargeRecoveryIds.push(rec.recoveryId)
+      unattributedChargeRecoveries.push(rec)
       continue
     }
     if (saleLines.every(unitMatchesNarrowFilter)) {
@@ -2117,6 +2184,7 @@ export function buildOperationalMonthlyAnalytics(
     if (saleLines.some(unitMatchesNarrowFilter)) {
       unattributedChargeRecoveriesCents += recAmountBig
       unattributedChargeRecoveryIds.push(rec.recoveryId)
+      unattributedChargeRecoveries.push(rec)
     }
   }
 
@@ -2545,10 +2613,8 @@ export function buildOperationalMonthlyAnalytics(
           unitOrigins: matchingUnits,
           allSaleUnitsForAttribution: allUnitDetails,
           adjustments: adjustmentsInScope,
-          chargeRecoveries: dataset.chargeRecoveries?.filter((rec) => {
-            const key = formatCompetenceMonthKey(rec.competenceYear, rec.competenceMonth)
-            return monthSet.has(key)
-          }),
+          chargeRecoveries: recoveriesInScope,
+          unattributedChargeRecoveries,
           disposals: disposalsInScope,
           cashEntries: dataset.cashEntries ?? [],
           cashWindow: queryCashWindow,

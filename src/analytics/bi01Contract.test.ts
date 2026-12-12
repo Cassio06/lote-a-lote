@@ -7,6 +7,7 @@ import {
   BI01_CONTRACT_VERSION,
   BI01_PENDING_POLICIES_SNAPSHOT,
   areMonthlyAnalyticsQueriesEqual,
+  buildAcquisitionOriginRollups,
   buildLegacyMonthlyAnalytics,
   buildOperationalAdjustmentViaNeg04Preview,
   buildOperationalMonthlyAnalytics,
@@ -2440,6 +2441,209 @@ describe('BI-01 · Contrato tipado e funções puras', () => {
         status: 'omitted_by_query',
         reason: 'excluded_by_query_option',
         cashWindow: null,
+        capitalRecoveryPolicy: 'deferred_to_bi03_d22',
+      })
+    })
+  })
+
+  describe('Reforços internos · Duas categorias do mesmo lote e API isolada sem allSaleUnitsForAttribution', () => {
+    it('não aplica recuperação inteira de encargo no subtotal de uma única categoria quando a venda mistura duas categorias do mesmo lote', () => {
+      const sameLotGpu = makeUnit({
+        saleId: 'sale-same-lot-2cat',
+        saleLineId: 'line-same-lot-gpu',
+        itemId: 'item-same-lot-gpu',
+        category: 'GPU',
+        originAcquisitionId: 'acq-same-lot',
+        originAcquisitionTitle: 'PC Completo Mesmo Lote',
+        deliveryDate: '2026-03-10',
+        competenceYear: 2026,
+        competenceMonth: 3,
+        grossAmountCents: cents(1500_00),
+        feeAmountCents: cents(60_00),
+        netRevenueAmountCents: signedCents(1440_00),
+        allocatedCostCents: cents(1000_00),
+        profitCents: signedCents(440_00),
+      })
+      const sameLotCpu = makeUnit({
+        saleId: 'sale-same-lot-2cat',
+        saleLineId: 'line-same-lot-cpu',
+        itemId: 'item-same-lot-cpu',
+        category: 'CPU',
+        originAcquisitionId: 'acq-same-lot',
+        originAcquisitionTitle: 'PC Completo Mesmo Lote',
+        deliveryDate: '2026-03-10',
+        competenceYear: 2026,
+        competenceMonth: 3,
+        grossAmountCents: cents(1000_00),
+        feeAmountCents: cents(40_00),
+        netRevenueAmountCents: signedCents(960_00),
+        allocatedCostCents: cents(700_00),
+        profitCents: signedCents(260_00),
+      })
+
+      const dataset = {
+        companyId: SYNTHETIC_COMPANY_ID,
+        businessDate: '2026-04-20',
+        timezone: 'America/Sao_Paulo',
+        saleUnits: [sameLotGpu, sameLotCpu],
+        chargeRecoveries: [
+          {
+            recoveryId: 'rec-same-lot-fee',
+            saleId: 'sale-same-lot-2cat',
+            chargeId: 'chg-same-lot-fee',
+            chargeKind: 'sale_fee' as const,
+            effectiveDate: '2026-04-05',
+            competenceYear: 2026,
+            competenceMonth: 4,
+            amountCents: cents(100_00),
+            reason: 'Crédito integral da taxa da venda',
+          },
+        ],
+      }
+
+      // Filtro por categoria GPU: nem o mensal nem o rollup do lote devem somar os R$ 100 da venda com 2 categorias
+      const gpuSlice = buildOperationalMonthlyAnalytics(dataset, {
+        source: 'operational',
+        startMonth: '2026-03',
+        endMonth: '2026-04',
+        category: 'GPU',
+      })
+      expect(gpuSlice.competenceSeries[1]!.chargeRecoveriesTotalCents).toBe(0n)
+      expect(gpuSlice.sliceAttributionGaps).toMatchObject({
+        hasGaps: true,
+        unattributedChargeRecoveryCount: 1,
+        unattributedChargeRecoveriesCents: 100_00n,
+        unattributedChargeRecoveryIds: ['rec-same-lot-fee'],
+        companyTotalChargeRecoveriesCents: 100_00n,
+      })
+      expect(gpuSlice.acquisitionRollups).toHaveLength(1)
+      expect(gpuSlice.acquisitionRollups[0]!.totalChargeRecoveriesCents).toBe(0n)
+      expect(gpuSlice.acquisitionRollups[0]!.accumulatedRealizedProfit).toEqual({
+        status: 'available',
+        value: 440_00n,
+      })
+      expect(gpuSlice.acquisitionRollups[0]!.unattributedMixedSaleChargeRecoveriesCents).toBe(
+        100_00n,
+      )
+      expect(gpuSlice.acquisitionRollups[0]!.unattributedMixedSaleChargeRecoveryIds).toEqual([
+        'rec-same-lot-fee',
+      ])
+
+      // Filtro por categoria CPU: mesma proteção (sem dupla contagem entre GPU e CPU)
+      const cpuSlice = buildOperationalMonthlyAnalytics(dataset, {
+        source: 'operational',
+        startMonth: '2026-03',
+        endMonth: '2026-04',
+        category: 'CPU',
+      })
+      expect(cpuSlice.acquisitionRollups[0]!.totalChargeRecoveriesCents).toBe(0n)
+      expect(cpuSlice.acquisitionRollups[0]!.unattributedMixedSaleChargeRecoveriesCents).toBe(
+        100_00n,
+      )
+
+      // Sem filtro de categoria (ou filtrando apenas pelo lote): todas as linhas da venda pertencem ao recorte -> R$ 100 atribuído 1 vez
+      const lotOnlySlice = buildOperationalMonthlyAnalytics(dataset, {
+        source: 'operational',
+        startMonth: '2026-03',
+        endMonth: '2026-04',
+        acquisitionId: 'acq-same-lot',
+      })
+      expect(lotOnlySlice.competenceSeries[1]!.chargeRecoveriesTotalCents).toBe(100_00n)
+      expect(lotOnlySlice.acquisitionRollups[0]!.totalChargeRecoveriesCents).toBe(100_00n)
+      expect(lotOnlySlice.acquisitionRollups[0]!.unattributedMixedSaleChargeRecoveriesCents).toBe(0n)
+      expect(lotOnlySlice.acquisitionRollups[0]!.accumulatedRealizedProfit).toEqual({
+        status: 'available',
+        value: 800_00n, // 440 + 260 + 100
+      })
+    })
+
+    it('buildAcquisitionOriginRollups sem allSaleUnitsForAttribution não infere atribuição exclusiva por saleId e preserva origens explícitas', () => {
+      const filteredUnitA = buildUnitOriginDetail(
+        makeUnit({
+          saleId: 'sale-unknown-completeness',
+          saleLineId: 'line-a-only',
+          itemId: 'item-a-only',
+          originAcquisitionId: 'acq-a',
+          originAcquisitionTitle: 'Lote A',
+          deliveryDate: '2026-03-10',
+          competenceYear: 2026,
+          competenceMonth: 3,
+          grossAmountCents: cents(1200_00),
+          allocatedCostCents: cents(800_00),
+          profitCents: signedCents(400_00),
+        }),
+      )
+
+      const rollups = buildAcquisitionOriginRollups({
+        unitOrigins: [filteredUnitA],
+        // allSaleUnitsForAttribution intencionalmente omitido!
+        chargeRecoveries: [
+          {
+            recoveryId: 'rec-sale-only',
+            saleId: 'sale-unknown-completeness',
+            chargeId: 'chg-1',
+            chargeKind: 'sale_fee',
+            effectiveDate: '2026-04-02',
+            competenceYear: 2026,
+            competenceMonth: 4,
+            amountCents: cents(90_00),
+            reason: 'Sem originAcquisitionId explícito',
+          },
+          {
+            recoveryId: 'rec-explicit-acq',
+            saleId: 'sale-unknown-completeness',
+            chargeId: 'chg-2',
+            chargeKind: 'sale_fee',
+            originAcquisitionId: 'acq-a',
+            effectiveDate: '2026-04-03',
+            competenceYear: 2026,
+            competenceMonth: 4,
+            amountCents: cents(30_00),
+            reason: 'Com originAcquisitionId explícito',
+          },
+        ],
+        cashEntries: [
+          {
+            cashEntryId: 'ce-sale-only',
+            effectiveDate: '2026-03-15',
+            direction: 'inflow',
+            origin: 'sale_receipt',
+            amountCents: cents(1200_00),
+            originSaleId: 'sale-unknown-completeness',
+            originAcquisitionId: null,
+          },
+          {
+            cashEntryId: 'ce-explicit-acq',
+            effectiveDate: '2026-03-01',
+            direction: 'outflow',
+            origin: 'acquisition_supplier',
+            amountCents: cents(800_00),
+            originAcquisitionId: 'acq-a',
+          },
+        ],
+      })
+
+      expect(rollups).toHaveLength(1)
+      const rollupA = rollups[0]!
+      // Origens explícitas preservadas: R$ 30 de recuperação e R$ 800 de saída de fornecedor
+      expect(rollupA.totalChargeRecoveriesCents).toBe(30_00n)
+      expect(rollupA.accumulatedRealizedProfit).toEqual({
+        status: 'available',
+        value: 430_00n,
+      })
+      // Fatos sem originAcquisitionId explícito ficam em lacuna (não inferidos sem allSaleUnitsForAttribution)
+      expect(rollupA.unattributedMixedSaleChargeRecoveriesCents).toBe(90_00n)
+      expect(rollupA.unattributedMixedSaleChargeRecoveryIds).toEqual(['rec-sale-only'])
+      expect(rollupA.attributedCash).toEqual({
+        status: 'available',
+        cashWindow: { kind: 'unbounded_dataset', startMonth: null, endMonth: null },
+        inflowsCents: 0n,
+        outflowsCents: 800_00n,
+        netCashCents: -800_00n,
+        cashEntryIds: ['ce-explicit-acq'],
+        unattributedMixedSaleCashInflowsCents: 1200_00n,
+        unattributedMixedSaleCashOutflowsCents: 0n,
+        unattributedMixedSaleCashEntryIds: ['ce-sale-only'],
         capitalRecoveryPolicy: 'deferred_to_bi03_d22',
       })
     })
