@@ -19,6 +19,7 @@ import {
 } from '../../migration'
 import { MigrationSection } from './MigrationSection'
 import { stockCsvFile } from './migrationTestFixtures'
+import * as openingModel from './openingModel'
 import { createFakeOpeningService, emptyOpeningState } from './openingTestService'
 import { resetAllPendingMigrationControllers } from './pendingMigrationController'
 import { resetAllPendingOpeningControllers } from './pendingOpeningController'
@@ -256,15 +257,7 @@ function createFakeOpeningWriteService(): FakeWriteOpeningService {
   return service
 }
 
-async function prepareAndReviewValidOpening(user: User, service: MigrationOpeningService, companyId = 'comp-1') {
-  const rendered = render(
-    <MigrationSection
-      userId="user-1"
-      companyId={companyId}
-      parseBrowserMigrationBatch={parseBrowserMigrationBatch}
-      openingService={service}
-    />,
-  )
+async function fillAndReviewOpeningInCurrentSection(user: User, description = 'Conferência sintética') {
   await user.upload(screen.getByLabelText('Selecionar arquivos XLSX ou CSV'), [stockCsvFile()])
   await user.click(await screen.findByRole('button', { name: /Avançar para o mapeamento/ }))
   await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
@@ -273,7 +266,7 @@ async function prepareAndReviewValidOpening(user: User, service: MigrationOpenin
   await screen.findByRole('heading', { name: 'Data de referência e fonte' })
 
   fireEvent.change(screen.getByLabelText('Data de referência'), { target: { value: '2026-12-10' } })
-  await user.type(screen.getByLabelText('Descrição da fonte conferida'), 'Conferência sintética')
+  await user.type(screen.getByLabelText('Descrição da fonte conferida'), description)
   for (const select of screen.getAllByLabelText('Situação')) {
     if ((select as HTMLSelectElement).value === '') {
       await user.selectOptions(select, 'Disponível')
@@ -292,6 +285,18 @@ async function prepareAndReviewValidOpening(user: User, service: MigrationOpenin
 
   await user.click(screen.getByRole('button', { name: 'Conferir a abertura' }))
   await waitFor(() => expect(screen.queryByText(/Conferindo a abertura/)).toBeNull())
+}
+
+async function prepareAndReviewValidOpening(user: User, service: MigrationOpeningService, companyId = 'comp-1') {
+  const rendered = render(
+    <MigrationSection
+      userId="user-1"
+      companyId={companyId}
+      parseBrowserMigrationBatch={parseBrowserMigrationBatch}
+      openingService={service}
+    />,
+  )
+  await fillAndReviewOpeningInCurrentSection(user)
   return rendered
 }
 
@@ -477,6 +482,146 @@ describe('MIG-03 · confirmação da abertura no App', () => {
 
     await screen.findByText(/cancelada no servidor: ela não gravou/i)
     expect(service.calls.abandon).toEqual([{ companyId: 'comp-1', key: 'key-to-abandon-1' }])
+    expect(loadPendingOpeningCommandMarker('user-1', 'comp-1')).toBeNull()
+  })
+
+  it('aborta envio com zero marcador e zero RPC se Limpar preparação ocorre durante hash adiado e permite nova confirmação vigente', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    await prepareAndReviewValidOpening(user, service)
+
+    await user.click(screen.getByRole('checkbox', { name: /Entendo o efeito e quero confirmar esta abertura/ }))
+
+    const realValidate = openingModel.isOpeningReviewValidForContent
+    let releaseDeferredHash: (ok: boolean) => void = () => undefined
+    let deferNext = true
+    vi.spyOn(openingModel, 'isOpeningReviewValidForContent').mockImplementation((version, input) => {
+      if (deferNext) {
+        deferNext = false
+        return new Promise<boolean>((resolve) => {
+          releaseDeferredHash = resolve
+        })
+      }
+      return realValidate(version, input)
+    })
+
+    // Inicia confirmação; o hash assíncrono fica pendente antes de gravar marcador ou chamar RPC.
+    await user.click(screen.getByRole('button', { name: 'Confirmar abertura' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirmando a abertura...' })).toBeDisabled())
+    expect(loadPendingOpeningCommandMarker('user-1', 'comp-1')).toBeNull()
+    expect(service.calls.confirm).toHaveLength(0)
+
+    // Aciona Limpar preparação global sem desmontar o hook e depois libera o hash antigo.
+    await user.click(screen.getByRole('button', { name: 'Limpar preparação' }))
+    await screen.findByRole('heading', { name: 'Selecionar arquivos e abas' })
+    expect(screen.getByText('Preparação limpa. Nenhum arquivo ou dado foi alterado.')).toBeInTheDocument()
+
+    releaseDeferredHash(true)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    // Nenhum marcador foi persistido e nenhuma RPC foi disparada pelo snapshot descartado.
+    expect(loadPendingOpeningCommandMarker('user-1', 'comp-1')).toBeNull()
+    expect(service.calls.confirm).toHaveLength(0)
+
+    // Uma nova preparação com revisão vigente segue funcionando normalmente.
+    await fillAndReviewOpeningInCurrentSection(user, 'Nova conferência vigente')
+    await user.click(screen.getByRole('checkbox', { name: /Entendo o efeito e quero confirmar esta abertura/ }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar abertura' }))
+
+    await screen.findByRole('heading', { name: 'Recibo da abertura confirmada' })
+    expect(service.calls.confirm).toHaveLength(1)
+    expect(service.calls.confirm[0]!.cutoff.sourceDescription).toBe('Nova conferência vigente')
+  })
+
+  it('aborta envio durante hash adiado se a ciência for desmarcada ou o conteúdo for editado, sem marcador nem RPC', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    await prepareAndReviewValidOpening(user, service)
+
+    const realValidate = openingModel.isOpeningReviewValidForContent
+    let releaseFirstHash: (ok: boolean) => void = () => undefined
+    let releaseSecondHash: (ok: boolean) => void = () => undefined
+    let deferredIndex = 0
+    vi.spyOn(openingModel, 'isOpeningReviewValidForContent').mockImplementation((version, input) => {
+      if (deferredIndex === 0) {
+        deferredIndex = 1
+        return new Promise<boolean>((resolve) => {
+          releaseFirstHash = resolve
+        })
+      }
+      if (deferredIndex === 2) {
+        deferredIndex = 3
+        return new Promise<boolean>((resolve) => {
+          releaseSecondHash = resolve
+        })
+      }
+      return realValidate(version, input)
+    })
+
+    // 1. Retirada da ciência durante o hash adiado aborta o envio.
+    const ackBox = screen.getByRole('checkbox', { name: /Entendo o efeito e quero confirmar esta abertura/ })
+    await user.click(ackBox)
+    await user.click(screen.getByRole('button', { name: 'Confirmar abertura' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirmando a abertura...' })).toBeDisabled())
+
+    await user.click(ackBox)
+    releaseFirstHash(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(loadPendingOpeningCommandMarker('user-1', 'comp-1')).toBeNull()
+    expect(service.calls.confirm).toHaveLength(0)
+
+    // 2. Edição de dado durante o hash adiado também aborta o envio e invalida a conferência.
+    deferredIndex = 2
+    await user.click(ackBox)
+    await user.click(screen.getByRole('button', { name: 'Confirmar abertura' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirmando a abertura...' })).toBeDisabled())
+
+    await user.type(screen.getByLabelText('Descrição da fonte conferida'), ' editada')
+    releaseSecondHash(true)
+    await waitFor(() => expect(screen.getByText(/A conferência não vale mais/)).toBeInTheDocument())
+    expect(loadPendingOpeningCommandMarker('user-1', 'comp-1')).toBeNull()
+    expect(service.calls.confirm).toHaveLength(0)
+
+    // Nova conferência vigente confirma normalmente.
+    await user.click(screen.getByRole('button', { name: 'Conferir de novo' }))
+    await waitFor(() => expect(screen.queryByText(/Conferindo a abertura/)).toBeNull())
+    await user.click(screen.getByRole('checkbox', { name: /Entendo o efeito e quero confirmar esta abertura/ }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar abertura' }))
+    await screen.findByRole('heading', { name: 'Recibo da abertura confirmada' })
+    expect(service.calls.confirm).toHaveLength(1)
+  })
+
+  it('mantém confirmação já enviada reconciliável pela mesma chave após Limpar preparação e distingue o texto de limpeza', async () => {
+    const user = setup()
+    const service = createFakeOpeningWriteService()
+    await prepareAndReviewValidOpening(user, service)
+
+    await user.click(screen.getByRole('checkbox', { name: /Entendo o efeito e quero confirmar esta abertura/ }))
+    service.nextConfirmError = { code: 'network', message: 'Sem rede' }
+    await user.click(screen.getByRole('button', { name: 'Confirmar abertura' }))
+
+    await screen.findByRole('heading', { name: 'Confirmação da abertura pendente' })
+    const sentKey = service.calls.confirm[0]!.idempotencyKey
+    expect(loadPendingOpeningCommandMarker('user-1', 'comp-1')?.idempotencyKey).toBe(sentKey)
+
+    // Limpar preparação com confirmação já enviada distingue o aviso e preserva a reconciliação pela mesma chave.
+    await user.click(screen.getByRole('button', { name: 'Limpar preparação' }))
+    await screen.findByRole('heading', { name: 'Selecionar arquivos e abas' })
+    expect(
+      screen.getByText(/Preparação local limpa\. A confirmação já enviada ao servidor continua pendente de reconciliação pela mesma chave\./),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Preparação limpa. Nenhum arquivo ou dado foi alterado.')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Confirmação da abertura pendente' })).toBeInTheDocument()
+    expect(loadPendingOpeningCommandMarker('user-1', 'comp-1')?.idempotencyKey).toBe(sentKey)
+
+    // A reconciliação pela mesma chave segue funcionando.
+    const persistedReceipt = buildReceipt(service.calls.confirm[0]!)
+    service.storedReceipts.set(sentKey, persistedReceipt)
+    await user.click(screen.getByRole('button', { name: 'Verificar abertura no servidor' }))
+    await screen.findByRole('heading', { name: 'Recibo da abertura confirmada' })
+    expect(service.calls.check).toEqual([{ companyId: 'comp-1', key: sentKey }])
     expect(loadPendingOpeningCommandMarker('user-1', 'comp-1')).toBeNull()
   })
 })

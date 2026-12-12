@@ -146,6 +146,8 @@ export function useOpeningSession({
 
   const reviewTokenRef = useRef(0)
   const stateTokenRef = useRef(0)
+  const confirmGenerationRef = useRef(0)
+  const confirmTokenRef = useRef(0)
   const mountedRef = useRef(true)
   const confirmingRef = useRef(false)
   const draftRef = useRef(rawDraft)
@@ -159,12 +161,27 @@ export function useOpeningSession({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      reviewTokenRef.current += 1
+      stateTokenRef.current += 1
+      confirmGenerationRef.current += 1
+      confirmTokenRef.current += 1
+      confirmingRef.current = false
     }
   }, [])
 
   useEffect(() => {
     draftRef.current = rawDraft
   }, [rawDraft])
+
+  useEffect(() => {
+    return () => {
+      reviewTokenRef.current += 1
+      stateTokenRef.current += 1
+      confirmGenerationRef.current += 1
+      confirmTokenRef.current += 1
+      confirmingRef.current = false
+    }
+  }, [companyId, service, controller])
 
   let draft = rawDraft
   if (sources !== prevSources) {
@@ -266,6 +283,51 @@ export function useOpeningSession({
 
   const localBlockers = useMemo(() => listLocalBlockers(draft), [draft])
   const alreadyOpened = currentState.status === 'ready' && currentState.snapshot.opening !== null
+
+  const liveStateRef = useRef({
+    companyId,
+    service,
+    controller,
+    review,
+    input,
+    ackVersion,
+    alreadyOpened,
+    hasPendingMarker,
+    phase,
+    localBlockersCount: localBlockers.length,
+  })
+  useEffect(() => {
+    liveStateRef.current = {
+      companyId,
+      service,
+      controller,
+      review,
+      input,
+      ackVersion,
+      alreadyOpened,
+      hasPendingMarker,
+      phase,
+      localBlockersCount: localBlockers.length,
+    }
+  }, [
+    companyId,
+    service,
+    controller,
+    review,
+    input,
+    ackVersion,
+    alreadyOpened,
+    hasPendingMarker,
+    phase,
+    localBlockers.length,
+  ])
+
+  const invalidatePendingConfirmPrep = useCallback(() => {
+    confirmGenerationRef.current += 1
+    confirmTokenRef.current += 1
+    confirmingRef.current = false
+    setConfirming(false)
+  }, [])
   const blockedReason: string | null = !service
     ? 'A conferência da abertura não está disponível neste ambiente.'
     : hasPendingMarker
@@ -284,6 +346,7 @@ export function useOpeningSession({
     }
     const sent = input
     reviewTokenRef.current += 1
+    invalidatePendingConfirmPrep()
     const token = reviewTokenRef.current
     setPhase('reviewing')
     setNotice(null)
@@ -328,20 +391,22 @@ export function useOpeningSession({
           }
         : null,
     )
-  }, [service, phase, blockedReason, input, retryState])
+  }, [service, phase, blockedReason, input, invalidatePendingConfirmPrep, retryState])
 
   const cancelReview = useCallback(() => {
     reviewTokenRef.current += 1
+    invalidatePendingConfirmPrep()
     setPhase('idle')
     setNotice({
       tone: 'info',
       message: 'Conferência cancelada. Ela só lê dados e nada foi gravado; um resultado que chegue depois é descartado.',
     })
-  }, [])
+  }, [invalidatePendingConfirmPrep])
 
   const reset = useCallback(() => {
     reviewTokenRef.current += 1
     stateTokenRef.current += 1
+    invalidatePendingConfirmPrep()
     setRawDraft(EMPTY_OPENING_DRAFT)
     setState({ status: 'idle' })
     setReview(null)
@@ -351,13 +416,14 @@ export function useOpeningSession({
     setFailure(null)
     setCleared([])
     setAckVersion(null)
-  }, [])
+  }, [invalidatePendingConfirmPrep])
 
   const setAcknowledged = useCallback(
     (checked: boolean) => {
+      invalidatePendingConfirmPrep()
       setAckVersion(checked && review ? review.result.reviewVersion : null)
     },
-    [review],
+    [invalidatePendingConfirmPrep, review],
   )
 
   const acknowledged = review !== null && ackVersion === review.result.reviewVersion && validity === 'current'
@@ -389,12 +455,36 @@ export function useOpeningSession({
     ) {
       return
     }
+    const expectedVersion = review.result.reviewVersion
+    const sentInput = input
+    const startReviewToken = reviewTokenRef.current
+    const startConfirmGen = confirmGenerationRef.current
+    const startCompanyId = companyId
+    const startService = service
+    const startController = controller
+    confirmTokenRef.current += 1
+    const myConfirmToken = confirmTokenRef.current
     confirmingRef.current = true
     setConfirming(true)
     try {
-      const sentInput = input
-      const stillValid = await isOpeningReviewValidForContent(review.result.reviewVersion, sentInput)
-      if (!mountedRef.current) {
+      const stillValid = await isOpeningReviewValidForContent(expectedVersion, sentInput)
+      const live = liveStateRef.current
+      if (
+        !mountedRef.current ||
+        reviewTokenRef.current !== startReviewToken ||
+        confirmGenerationRef.current !== startConfirmGen ||
+        confirmTokenRef.current !== myConfirmToken ||
+        live.companyId !== startCompanyId ||
+        live.service !== startService ||
+        live.controller !== startController ||
+        live.review?.result.reviewVersion !== expectedVersion ||
+        live.ackVersion !== expectedVersion ||
+        live.input !== sentInput ||
+        live.alreadyOpened ||
+        live.hasPendingMarker ||
+        live.phase !== 'idle' ||
+        live.localBlockersCount > 0
+      ) {
         return
       }
       if (!stillValid) {
@@ -411,7 +501,7 @@ export function useOpeningSession({
         input: {
           ...sentInput,
           idempotencyKey: crypto.randomUUID(),
-          expectedReviewVersion: review.result.reviewVersion,
+          expectedReviewVersion: expectedVersion,
           userConfirmedEffect: true,
         },
         referenceDate: sentInput.cutoff.referenceDate,
@@ -420,9 +510,11 @@ export function useOpeningSession({
         keptInReviewCount: summary.stock.unitsKeptInReview,
       })
     } finally {
-      confirmingRef.current = false
-      if (mountedRef.current) {
-        setConfirming(false)
+      if (confirmTokenRef.current === myConfirmToken) {
+        confirmingRef.current = false
+        if (mountedRef.current) {
+          setConfirming(false)
+        }
       }
     }
   }, [
@@ -435,67 +527,97 @@ export function useOpeningSession({
     localBlockers.length,
     phase,
     input,
+    companyId,
+    service,
   ])
 
-  const setCutoff = useCallback((patch: Partial<Pick<OpeningDraft, 'referenceDate' | 'sourceKind' | 'sourceDescription'>>) => {
-    setRawDraft((previous) => ({ ...previous, ...patch }))
-  }, [])
+  const setCutoff = useCallback(
+    (patch: Partial<Pick<OpeningDraft, 'referenceDate' | 'sourceKind' | 'sourceDescription'>>) => {
+      invalidatePendingConfirmPrep()
+      setRawDraft((previous) => ({ ...previous, ...patch }))
+    },
+    [invalidatePendingConfirmPrep],
+  )
 
-  const patchUnit = useCallback((unitKey: string, update: (unit: OpeningUnitDraft) => OpeningUnitDraft) => {
-    setRawDraft((previous) => updateUnit(previous, unitKey, update))
-  }, [])
+  const patchUnit = useCallback(
+    (unitKey: string, update: (unit: OpeningUnitDraft) => OpeningUnitDraft) => {
+      invalidatePendingConfirmPrep()
+      setRawDraft((previous) => updateUnit(previous, unitKey, update))
+    },
+    [invalidatePendingConfirmPrep],
+  )
 
-  const patchUnits = useCallback((unitKeys: ReadonlySet<string>, update: (unit: OpeningUnitDraft) => OpeningUnitDraft) => {
-    setRawDraft((previous) => updateUnits(previous, unitKeys, update))
-  }, [])
+  const patchUnits = useCallback(
+    (unitKeys: ReadonlySet<string>, update: (unit: OpeningUnitDraft) => OpeningUnitDraft) => {
+      invalidatePendingConfirmPrep()
+      setRawDraft((previous) => updateUnits(previous, unitKeys, update))
+    },
+    [invalidatePendingConfirmPrep],
+  )
 
-  const patchBalance = useCallback((nature: OpeningBalanceNature, patch: Partial<OpeningBalanceDraft>) => {
-    setRawDraft((previous) => ({
-      ...previous,
-      balances: { ...previous.balances, [nature]: { ...previous.balances[nature], ...patch } },
-    }))
-  }, [])
+  const patchBalance = useCallback(
+    (nature: OpeningBalanceNature, patch: Partial<OpeningBalanceDraft>) => {
+      invalidatePendingConfirmPrep()
+      setRawDraft((previous) => ({
+        ...previous,
+        balances: { ...previous.balances, [nature]: { ...previous.balances[nature], ...patch } },
+      }))
+    },
+    [invalidatePendingConfirmPrep],
+  )
 
-  const setOverlapDecision = useCallback((pairKey: string, decision: OverlapDecisionDraft | null) => {
-    setRawDraft((previous) => {
-      const next = { ...previous.overlapDecisions }
-      if (decision) {
-        next[pairKey] = decision
-      } else {
-        delete next[pairKey]
-      }
-      return { ...previous, overlapDecisions: next }
-    })
-  }, [])
+  const setOverlapDecision = useCallback(
+    (pairKey: string, decision: OverlapDecisionDraft | null) => {
+      invalidatePendingConfirmPrep()
+      setRawDraft((previous) => {
+        const next = { ...previous.overlapDecisions }
+        if (decision) {
+          next[pairKey] = decision
+        } else {
+          delete next[pairKey]
+        }
+        return { ...previous, overlapDecisions: next }
+      })
+    },
+    [invalidatePendingConfirmPrep],
+  )
 
-  const setOverlapAck = useCallback((legacyRecordId: string, pairKeys: readonly string[] | null) => {
-    setRawDraft((previous) => {
-      const acks = { ...previous.overlapAcks }
-      let decisions = previous.overlapDecisions
-      if (pairKeys) {
-        acks[legacyRecordId] = pairKeys
-      } else {
-        delete acks[legacyRecordId]
-        // Sem a ciência dos pares exibidos, as decisões dessa linha não valem.
-        decisions = Object.fromEntries(
-          Object.entries(previous.overlapDecisions).filter(([key]) => !key.includes(`overlap:${legacyRecordId}::`)),
-        )
-      }
-      return { ...previous, overlapAcks: acks, overlapDecisions: decisions }
-    })
-  }, [])
+  const setOverlapAck = useCallback(
+    (legacyRecordId: string, pairKeys: readonly string[] | null) => {
+      invalidatePendingConfirmPrep()
+      setRawDraft((previous) => {
+        const acks = { ...previous.overlapAcks }
+        let decisions = previous.overlapDecisions
+        if (pairKeys) {
+          acks[legacyRecordId] = pairKeys
+        } else {
+          delete acks[legacyRecordId]
+          // Sem a ciência dos pares exibidos, as decisões dessa linha não valem.
+          decisions = Object.fromEntries(
+            Object.entries(previous.overlapDecisions).filter(([key]) => !key.includes(`overlap:${legacyRecordId}::`)),
+          )
+        }
+        return { ...previous, overlapAcks: acks, overlapDecisions: decisions }
+      })
+    },
+    [invalidatePendingConfirmPrep],
+  )
 
-  const setStraddlingDecision = useCallback((monthKey: string, decision: StraddlingDecisionDraft | null) => {
-    setRawDraft((previous) => {
-      const next = { ...previous.straddlingDecisions }
-      if (decision) {
-        next[monthKey] = decision
-      } else {
-        delete next[monthKey]
-      }
-      return { ...previous, straddlingDecisions: next }
-    })
-  }, [])
+  const setStraddlingDecision = useCallback(
+    (monthKey: string, decision: StraddlingDecisionDraft | null) => {
+      invalidatePendingConfirmPrep()
+      setRawDraft((previous) => {
+        const next = { ...previous.straddlingDecisions }
+        if (decision) {
+          next[monthKey] = decision
+        } else {
+          delete next[monthKey]
+        }
+        return { ...previous, straddlingDecisions: next }
+      })
+    },
+    [invalidatePendingConfirmPrep],
+  )
 
   return {
     draft,
