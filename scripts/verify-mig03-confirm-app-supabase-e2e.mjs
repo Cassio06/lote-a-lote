@@ -19,6 +19,11 @@
  *   mensal como conferida antes da inclusão retroativa e como alterada depois, já com a competência e o motivo;
  *   a Empresa B segue "sem prova"; os modos operacional e legado não consultam a RPC; nenhum estado muda o
  *   restante do cartão nem libera valor histórico; cada consulta leva só o `p_company_id` da empresa logada.
+ * - Conferência de despesas antes do corte (BI-04, `query_bi04_precutoff_expenses`): a Empresa A recebe, depois da
+ *   abertura, um "Aluguel" legado de competência mensal e dois "Aluguel" operacionais do mesmo mês, todos sem caixa.
+ *   O Painel conciliado mostra os dois subtotais separados, sem soma, e os dois pares como pendentes de conferência;
+ *   nada é reconciliado nem deduzido, e o banco não muda. Operacional, legado e consulta filtrada não mostram o cartão
+ *   nem chamam a RPC; a Empresa B aparece sem despesas e nunca vê as da A; a RPC recusa terceiros e anônimo.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -148,6 +153,58 @@ async function seedLegacyMonthRow(pgClient, { companyId, ownerId, batch, year, m
   return id
 }
 
+const EXPENSE_SHA = 'c'.repeat(64)
+const EXPENSES_SECTION = 'section[aria-labelledby="hm-dash-precutoff-expenses"]'
+const EXPENSES_RPC_PATTERN = /\/rest\/v1\/rpc\/query_bi04_precutoff_expenses(?:\?|$)/
+const EXPENSE_AMOUNT_CENTS = 120_000
+
+/**
+ * Despesas sintéticas da Empresa A, sem caixa: um "Aluguel" legado só com a competência do mês (importado antes da
+ * abertura) e dois "Aluguel" operacionais abertos do mesmo mês e valor (gravados depois dela). Mês inteiro anterior ao corte.
+ */
+async function seedPrecutoffExpenses(pgClient, { companyId, ownerId, batch, month }) {
+  const [year, monthNumber] = month.split('-').map(Number)
+  const legacyId = randomUUID()
+  const originKey = 'origin-e2e-expense-1'
+  await pgClient.query(
+    `insert into public.legacy_confirmed_origins (company_id, canonical_origin_key, content_sha256, sheet_index,
+       row_number, record_kind, record_id, batch_id, command_execution_id)
+     values ($1, $2, $3, 0, 1, 'legacy_expense', $4, $5, $6)`,
+    [companyId, originKey, EXPENSE_SHA, legacyId, batch.batchId, batch.executionId],
+  )
+  await pgClient.query(
+    `insert into public.legacy_period_expenses (id, company_id, batch_id, command_execution_id, canonical_origin_key,
+       content_sha256, sheet_index, row_number, file_name, sheet_name, mapping_version, prepared_at, imported_by,
+       imported_at, label, normalized_label, input_mode, resolved_amount_cents, accepted_by_user, date_precision,
+       business_date, competence_year, competence_month, original_snapshot)
+     values ($4, $1, $5, $6, $2, $3, 0, 1, 'despesas.csv', 'Despesas', 'map.v1', now(), $7, now() - interval '2 days',
+       'Aluguel', internal.normalize_migration_text_token('Aluguel'), 'fixed_amount', $8, true, 'month_only', null,
+       $9, $10, '{}')`,
+    [companyId, originKey, EXPENSE_SHA, legacyId, batch.batchId, batch.executionId, ownerId, EXPENSE_AMOUNT_CENTS, year, monthNumber],
+  )
+  const execution = await pgClient.query(
+    `insert into internal.command_executions (company_id, command_type, idempotency_key, actor_user_id, request_hash, request_payload, response_payload)
+     values ($1, 'confirm_sale', $2, $3, $4, '{}', '{}') returning id`,
+    [companyId, randomUUID(), ownerId, 'c'.repeat(64)],
+  )
+  await pgClient.query('set session_replication_role = replica')
+  try {
+    const obligations = []
+    for (const [day, counterparty] of [['05', null], ['20', 'Depósito sintético']]) {
+      const { rows } = await pgClient.query(
+        `insert into public.financial_obligations (company_id, obligation_origin, description, counterparty_name,
+           competence_date, original_amount_cents, paid_amount_cents, status, command_execution_id)
+         values ($1, 'general_expense', 'Aluguel', $2, $3, $4, 0, 'open', $5) returning id`,
+        [companyId, counterparty, `${month}-${day}`, EXPENSE_AMOUNT_CENTS, execution.rows[0].id],
+      )
+      obligations.push(rows[0].id)
+    }
+    return { legacyId, obligations }
+  } finally {
+    await pgClient.query('set session_replication_role = origin')
+  }
+}
+
 function findKey(value, key) {
   if (value && typeof value === 'object') {
     if (key in value) return value[key]
@@ -175,6 +232,15 @@ async function callEvidenceRpc(supabaseUrl, apiKey, token, companyId) {
     method: 'POST',
     headers: { apikey: apiKey, authorization: `Bearer ${token ?? apiKey}`, 'content-type': 'application/json' },
     body: JSON.stringify({ p_company_id: companyId }),
+  })
+  return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) }
+}
+
+async function callPrecutoffExpensesRpc(supabaseUrl, apiKey, token, companyId, month) {
+  const res = await fetch(`${supabaseUrl}/rest/v1/rpc/query_bi04_precutoff_expenses`, {
+    method: 'POST',
+    headers: { apikey: apiKey, authorization: `Bearer ${token ?? apiKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ p_company_id: companyId, p_from_month: `${month}-01`, p_to_month: `${month}-01` }),
   })
   return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) }
 }
@@ -586,6 +652,16 @@ async function queryCompanyCounts(pgClient, companyId) {
   return out
 }
 
+/** Tabelas que a conferência de despesas lê (e nunca grava) e as que provam ausência de caixa. */
+async function expenseTableCounts(pgClient, companyId) {
+  const out = {}
+  for (const table of ['legacy_period_expenses', 'financial_obligations', 'financial_settlements', 'cash_entries']) {
+    const { rows } = await pgClient.query(`select count(*)::int as n from public.${table} where company_id = $1`, [companyId])
+    out[table] = rows[0].n
+  }
+  return out
+}
+
 async function verifyOpeningCashEvidence(cdp, pgClient, companyId, referenceDateIso, openingCents) {
   const { rows } = await pgClient.query(
     `select o.contract_version as "openingVersion", b.amount_cents::text as "openingCents",
@@ -977,6 +1053,7 @@ async function readIntegrity(cdp) {
     const unchangedContent = card?.cloneNode(true);
     unchangedContent?.querySelector(${JSON.stringify(INTEGRITY_SECTION)})?.remove();
     unchangedContent?.querySelector('#hm-dash-monthly-sales-values')?.remove();
+    unchangedContent?.querySelector(${JSON.stringify(EXPENSES_SECTION)})?.remove();
     const sectionText = clean(section.textContent);
     return {
       status: section.getAttribute('data-integrity'),
@@ -1015,6 +1092,86 @@ async function verifyMonthlySalesPanel(cdp, status, month = null) {
     : report.amountCount !== 0)) {
     throw new Error(`Apuração mensal inesperada (${status}): ${JSON.stringify(report)}`)
   }
+}
+
+/** Lê o cartão de despesas exatamente como a pessoa vê: competência, cada fonte e cada par sugerido. */
+async function readExpensesCard(cdp) {
+  return cdp.eval(`(() => {
+    const clean = (value) => (value || '').replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
+    const section = document.querySelector(${JSON.stringify(EXPENSES_SECTION)});
+    if (!section) return null;
+    const select = section.querySelector('select');
+    const tiles = Array.from(section.querySelectorAll('h4'), (heading) => {
+      const tile = heading.parentElement;
+      return {
+        title: clean(heading.textContent),
+        summary: clean(tile.querySelector(':scope > p')?.innerText),
+        items: Array.from(tile.querySelectorAll('li'), (li) => clean(li.innerText)),
+      };
+    });
+    return {
+      text: clean(section.innerText),
+      month: select ? clean(select.selectedOptions[0]?.textContent) : null,
+      options: select ? Array.from(select.options, (option) => clean(option.textContent)) : [],
+      tiles,
+      emptyCandidates: clean(section.innerText).includes('Nenhuma correspondência sugerida neste mês.'),
+    };
+  })()`)
+}
+
+async function waitForExpensesCard(cdp, label) {
+  await waitForCondition(
+    cdp,
+    `Array.from(document.querySelectorAll(${JSON.stringify(`${EXPENSES_SECTION} h4`)})).some((h) => (h.textContent || '').trim() === 'Despesas das planilhas')`,
+    `cartão "Conferência de despesas antes do corte" (${label})`,
+  )
+  const card = await readExpensesCard(cdp)
+  if (!card) throw new Error(`Cartão de despesas ausente (${label})`)
+  return card
+}
+
+/** Sem a RPC e sem o cartão: operacional, legado e consulta filtrada. */
+async function assertNoExpensesCard(cdp, expenseCallsBefore, label) {
+  if (await readExpensesCard(cdp)) throw new Error(`${label}: o cartão de despesas não podia aparecer`)
+  if (cdp.expenseCalls.length !== expenseCallsBefore) {
+    throw new Error(`${label}: não podia chamar query_bi04_precutoff_expenses, mas houve ${cdp.expenseCalls.length - expenseCallsBefore}`)
+  }
+}
+
+/** Cada pedido leva só empresa e os dois primeiros dias de mês (do recorte do Painel), da empresa logada. */
+function assertExpenseRequests(calls, allowedCompanies, label) {
+  const valid = calls.every((call) => Object.keys(call).sort().join() === 'p_company_id,p_from_month,p_to_month' &&
+    allowedCompanies.includes(call.p_company_id) && /^\d{4}-\d{2}-01$/.test(call.p_from_month) &&
+    /^\d{4}-\d{2}-01$/.test(call.p_to_month) && call.p_from_month <= call.p_to_month)
+  if (calls.length === 0 || !valid) throw new Error(`${label}: pedidos de despesas fora do escopo: ${JSON.stringify(calls)}`)
+}
+
+/** A conferência mostra cada fonte por si, os dois pares sem decisão e nenhuma soma ou dedução. */
+function verifyExpensesCardWithRent(card, seededMonth, label) {
+  const dayLabel = (day) => `${day}/${seededMonth.slice(5)}/${seededMonth.slice(0, 4)}`
+  const [legacy, operational, candidates] = card.tiles
+  const pairs = candidates?.items ?? []
+  const pairText = (day) => `Aplicativo: Aluguel · ${dayLabel(day)}`
+  const problems = []
+  if (card.month !== competenceLabel(seededMonth) || !card.options.includes(competenceLabel(seededMonth))) problems.push('competência')
+  if (card.tiles.length !== 3) problems.push('quantidade de blocos')
+  if (legacy?.title !== 'Despesas das planilhas' || legacy.summary !== '1 despesa · R$ 1.200,00' ||
+    legacy.items.length !== 1 || legacy.items[0] !== 'Aluguel R$ 1.200,00 Só competência mensal') problems.push('fonte legada')
+  if (operational?.title !== 'Despesas do aplicativo' || operational.summary !== '2 despesas · R$ 2.400,00' ||
+    operational.items.length !== 2 ||
+    operational.items[0] !== `Aluguel R$ 1.200,00 ${dayLabel('05')} · Registrada depois da abertura` ||
+    operational.items[1] !== `Aluguel R$ 1.200,00 ${dayLabel('20')} · Depósito sintético · Registrada depois da abertura`) problems.push('fonte operacional')
+  if (candidates?.title !== 'Possíveis correspondências' || candidates.items.length !== 2) problems.push('pares sugeridos')
+  // A ordem dos pares segue o identificador da obrigação: cada dia aparece uma vez.
+  for (const day of ['05', '20']) {
+    const matching = pairs.filter((pair) => pair.includes(pairText(day)))
+    const [pair] = matching
+    if (matching.length !== 1 || !pair.includes('Planilha: Aluguel · Só competência mensal') || !pair.includes(pairText(day)) ||
+      !pair.includes('Mesmo valor · Mesmo rótulo · Pendente de conferência')) problems.push(`par ${day}`)
+  }
+  if (card.emptyCandidates) problems.push('sem pares')
+  if (card.text.includes('3.600,00') || /dedu[zç]|duplic|reconcili/i.test(card.text)) problems.push('soma, dedução ou decisão')
+  if (problems.length > 0) throw new Error(`Cartão de despesas inesperado (${label}; ${problems.join(', ')}): ${JSON.stringify(card)}`)
 }
 
 async function settle(ms = 600) {
@@ -1160,6 +1317,7 @@ async function main() {
     // pedido, status e resposta de cada chamada que o navegador faz.
     cdp.positionCalls = []
     cdp.cashProofCalls = []
+    cdp.expenseCalls = []
     const positionCallsById = new Map()
     cdp.on('Network.requestWillBeSent', async (params) => {
       try {
@@ -1208,6 +1366,16 @@ async function main() {
         cdp.evidenceRequests.push(JSON.parse(body ?? '{}'))
       } catch (error) {
         cdp.errors.push(`Falha ao registrar a consulta da prova mensal: ${error instanceof Error ? error.message : error}`)
+      }
+    })
+    cdp.on('Network.requestWillBeSent', async (params) => {
+      try {
+        if (!EXPENSES_RPC_PATTERN.test(params.request?.url ?? '') || params.request.method !== 'POST') return
+        let body = params.request.postData
+        if (!body && params.request.hasPostData) body = (await cdp.send('Network.getRequestPostData', { requestId: params.requestId })).postData
+        cdp.expenseCalls.push(JSON.parse(body ?? '{}'))
+      } catch (error) {
+        cdp.errors.push(`Falha ao registrar a consulta das despesas: ${error instanceof Error ? error.message : error}`)
       }
     })
     const reviewRequestIds = new Set()
@@ -1419,6 +1587,50 @@ async function main() {
       throw new Error(`Leitura indevida da prova: dono de B=${crossRead.status}, anônimo=${anonRead.status}`)
     }
 
+    // === 1b. Despesas antes do corte, Empresa A: gravadas depois da abertura, sem caixa e fora das provas acima ===
+    const seededExpenses = await seedPrecutoffExpenses(pgClient, {
+      companyId: companyAId,
+      ownerId: provA.userId,
+      batch: batchA,
+      month: monthly.windowFromMonth,
+    })
+    const expenseTablesA = await expenseTableCounts(pgClient, companyAId)
+    if (expenseTablesA.legacy_period_expenses !== 1 || expenseTablesA.financial_obligations !== 2 ||
+      expenseTablesA.financial_settlements !== 0 || expenseTablesA.cash_entries !== 0) {
+      throw new Error(`Semente de despesas inesperada na Empresa A: ${JSON.stringify(expenseTablesA)}`)
+    }
+    const afterExpensesA = await callEvidenceRpc(supabaseUrl, publishableKey, tokenA, companyAId)
+    if (afterExpensesA.body?.status !== 'unchanged' ||
+      afterExpensesA.body?.liveSource?.sourceMonthsDigest !== evidenceA.source_months_digest) {
+      throw new Error(`Despesas não podem mexer na prova mensal da Empresa A: ${JSON.stringify(afterExpensesA)}`)
+    }
+    const expensesRest = await callPrecutoffExpensesRpc(supabaseUrl, publishableKey, tokenA, companyAId, monthly.windowFromMonth)
+    const restMonth = expensesRest.body?.months?.[0]
+    const restCandidates = restMonth?.candidates?.items ?? []
+    if (
+      !expensesRest.ok || expensesRest.body.status !== 'ready' || expensesRest.body.companyId !== companyAId ||
+      expensesRest.body.truncated !== false || expensesRest.body.deduction?.allowed !== false ||
+      expensesRest.body.evidence?.kind !== 'live_read_not_sealed' || expensesRest.body.evidence.promotesCoverage !== false ||
+      expensesRest.body.months.length !== 1 || restMonth.competenceKey !== monthly.windowFromMonth ||
+      Object.keys(restMonth).sort().join() !== 'candidates,competenceKey,legacy,operational' ||
+      restMonth.legacy.count !== 1 || restMonth.legacy.subtotalCents !== String(EXPENSE_AMOUNT_CENTS) ||
+      restMonth.legacy.records[0]?.id !== seededExpenses.legacyId ||
+      restMonth.operational.count !== 2 || restMonth.operational.subtotalCents !== String(2 * EXPENSE_AMOUNT_CENTS) ||
+      JSON.stringify(restMonth.operational.records.map((record) => record.id).sort()) !== JSON.stringify([...seededExpenses.obligations].sort()) ||
+      restMonth.candidates.totalCount !== 2 || restCandidates.length !== 2 ||
+      !restCandidates.every((item) => item.decision === 'undecided' && item.legacyExpenseId === seededExpenses.legacyId &&
+        seededExpenses.obligations.includes(item.obligationId) &&
+        JSON.stringify(item.reasons) === JSON.stringify(['same_amount', 'same_normalized_label']))
+    ) {
+      throw new Error(`RPC de despesas da Empresa A inesperada: ${JSON.stringify(expensesRest)}`)
+    }
+    const crossExpenses = await callPrecutoffExpensesRpc(supabaseUrl, publishableKey, tokenB, companyAId, monthly.windowFromMonth)
+    const anonExpenses = await callPrecutoffExpensesRpc(supabaseUrl, publishableKey, null, companyAId, monthly.windowFromMonth)
+    if (crossExpenses.ok || crossExpenses.body?.code !== '42501' || Object.hasOwn(crossExpenses.body ?? {}, 'months') || anonExpenses.ok ||
+      Object.hasOwn(anonExpenses.body ?? {}, 'months')) {
+      throw new Error(`Despesas lidas por terceiros: dono de B=${crossExpenses.status}, anônimo=${anonExpenses.status}`)
+    }
+
     // === 2. Logout e confirmação direta feliz na Empresa B ===
     const sidebar = 'aside[aria-label="Navegação lateral do aplicativo"]'
     await verifyDashboardCash(cdp, sidebar, '2.500,00')
@@ -1438,6 +1650,7 @@ async function main() {
     }
     assertPositionScope(cdp.positionCalls, { companyId: companyAId, positionDate: todayIso, supabaseUrl, label: 'Painel operacional da Empresa A' })
     assertNoCashProofRequests(cdp, 'Painel operacional da Empresa A (v4)')
+    await assertNoExpensesCard(cdp, 0, 'Painel operacional da Empresa A')
     const positionCallsAfterOperationalA = cdp.positionCalls.length
     await selectDashboardSource(cdp, 'Histórico legado')
     await waitForText(cdp, 'Histórico legado não gera movimentações de caixa')
@@ -1445,6 +1658,7 @@ async function main() {
     assertEvidenceRequests(cdp, 0, 'Painel legado da Empresa A')
     assertNoNewPositionCalls(cdp, positionCallsAfterOperationalA, 'Painel legado da Empresa A')
     assertNoCashProofRequests(cdp, 'Painel legado da Empresa A')
+    await assertNoExpensesCard(cdp, 0, 'Painel legado da Empresa A')
     await selectDashboardSource(cdp, 'Consolidado conciliado')
     await waitForIntegritySection(cdp)
     assertEvidenceRequests(cdp, 1, 'Painel conciliado da Empresa A', [companyAId])
@@ -1469,6 +1683,11 @@ async function main() {
     ) {
       throw new Error(`Diagnóstico inesperado antes da inclusão retroativa: ${JSON.stringify(dashUnchangedA)}`)
     }
+    // Conferência de despesas (Empresa A): subtotais separados, dois pares pendentes, nenhuma soma ou dedução.
+    const expensesCardA = await waitForExpensesCard(cdp, 'Empresa A, conciliado')
+    verifyExpensesCardWithRent(expensesCardA, monthly.windowFromMonth, 'Empresa A, conciliado')
+    const expenseCallsA = cdp.expenseCalls.length
+    assertExpenseRequests(cdp.expenseCalls, [companyAId], 'Painel conciliado da Empresa A')
     const positionCallsAfterReconciledA = cdp.positionCalls.length
     await selectDashboardSource(cdp, 'Operações do aplicativo')
     await waitForPositionCalls(cdp, positionCallsAfterReconciledA + 1, 'Painel operacional da Empresa A (de volta)')
@@ -1536,6 +1755,7 @@ async function main() {
     // Painel real, Empresa B (sem prova): operacional não consulta; o conciliado diz que não há prova mensal.
     await settle()
     assertEvidenceRequests(cdp, 1, 'Painel operacional da Empresa B (só a consulta da Empresa A existe)', [companyAId])
+    await assertNoExpensesCard(cdp, expenseCallsA, 'Painel operacional da Empresa B')
     await waitForPositionCalls(cdp, positionCallsBeforeB + 1, 'Painel operacional da Empresa B')
     const positionCardB = await verifyPositionCard(cdp, expectedB, 'Empresa B, operacional')
     // Custo zero declarado (B) é diferente de custo ausente (A): completo e com valor, sem selo de parcial.
@@ -1562,6 +1782,16 @@ async function main() {
     })
     await verifyPositionCard(cdp, expectedB, 'Empresa B, conciliado')
     assertNoCashProofRequests(cdp, 'Painel conciliado da Empresa B (v4)')
+    // Empresa B não tem despesa antes do corte e nunca vê as da A.
+    const expensesCardB = await waitForExpensesCard(cdp, 'Empresa B, conciliado')
+    if (expensesCardB.tiles.length !== 2 || !expensesCardB.tiles.every((tile) => tile.summary === 'Sem despesas nesta fonte' && tile.items.length === 0) ||
+      !expensesCardB.emptyCandidates || /Aluguel|R\$/.test(expensesCardB.text)) {
+      throw new Error(`Cartão de despesas da Empresa B inesperado: ${JSON.stringify(expensesCardB)}`)
+    }
+    if (!cdp.expenseCalls.slice(expenseCallsA).every((call) => call.p_company_id === companyBId) ||
+      cdp.expenseCalls.length <= expenseCallsA) {
+      throw new Error(`Consultas de despesas da Empresa B inesperadas: ${JSON.stringify(cdp.expenseCalls.slice(expenseCallsA))}`)
+    }
     const dashNoProofB = await readIntegrity(cdp)
     await verifyMonthlySalesPanel(cdp, 'proof_unverified')
     if (
@@ -1672,6 +1902,7 @@ async function main() {
     // === 4. Painel real após a inclusão retroativa: a Empresa A passa a mostrar a base alterada ===
     const evidenceBefore = cdp.evidenceRequests.length
     const positionCallsBeforePhase4 = cdp.positionCalls.length
+    const expenseCallsBeforePhase4 = cdp.expenseCalls.length
     await login(cdp, emailA, password, nameA)
     await openDashboard(cdp, sidebar)
     // Compromissos da Empresa B e histórico legado retroativo da A não mexem na posição de A.
@@ -1691,11 +1922,16 @@ async function main() {
     await waitForText(cdp, 'Histórico legado não gera movimentações de caixa')
     await settle()
     assertEvidenceRequests(cdp, evidenceBefore, 'Painel legado da Empresa A após a inclusão retroativa')
+    await assertNoExpensesCard(cdp, expenseCallsBeforePhase4, 'Painel legado da Empresa A após a inclusão retroativa')
     await selectDashboardSource(cdp, 'Consolidado conciliado')
     await waitForIntegritySection(cdp)
     const dashChangedA = await readIntegrity(cdp)
     verifyChangedDiagnostic(dashChangedA, dashUnchangedA, monthly, 'depois de entrar')
     await verifyMonthlySalesPanel(cdp, 'proof_unverified')
+    // A base de vendas alterada não mexe nas despesas: o cartão segue igual, lido de novo no servidor.
+    if (JSON.stringify(await waitForExpensesCard(cdp, 'Empresa A, após a inclusão retroativa')) !== JSON.stringify(expensesCardA)) {
+      throw new Error('O cartão de despesas mudou depois da inclusão retroativa de vendas')
+    }
     if (cdp.evidenceRequests.length <= evidenceBefore) throw new Error('O Painel conciliado não consultou a prova mensal depois da inclusão retroativa')
 
     // Recarregar (F5) e consultar de novo: o diagnóstico vem do servidor, não de memória do navegador.
@@ -1714,6 +1950,25 @@ async function main() {
     await waitForIntegritySection(cdp)
     verifyChangedDiagnostic(await readIntegrity(cdp), dashUnchangedA, monthly, 'depois do F5')
     await verifyMonthlySalesPanel(cdp, 'proof_unverified')
+    if (JSON.stringify(await waitForExpensesCard(cdp, 'Empresa A, depois do F5')) !== JSON.stringify(expensesCardA)) {
+      throw new Error('O cartão de despesas mudou depois do F5')
+    }
+    // Filtro de registro no conciliado: sem cartão e sem consulta; ao limpar, o cartão e a mesma leitura voltam.
+    const expenseCallsBeforeFilter = cdp.expenseCalls.length
+    const positionCallsBeforeExpenseFilter = cdp.positionCalls.length
+    await setInputByLabel(cdp, 'Categoria', 'GPU')
+    await clickButton(cdp, 'Aplicar recorte', 'form[aria-label="Recorte e filtros do Painel"]', true)
+    await settle(2500)
+    await assertNoExpensesCard(cdp, expenseCallsBeforeFilter, 'Painel conciliado filtrado por categoria (Empresa A)')
+    assertNoNewPositionCalls(cdp, positionCallsBeforeExpenseFilter, 'Painel conciliado filtrado por categoria (Empresa A)')
+    cdp.cashProofAllowed = cdp.cashProofCalls.length
+    await setInputByLabel(cdp, 'Categoria', '')
+    await clickButton(cdp, 'Aplicar recorte', 'form[aria-label="Recorte e filtros do Painel"]', true)
+    await waitForPositionCalls(cdp, positionCallsBeforeExpenseFilter + 1, 'Painel conciliado sem filtro de categoria (Empresa A)')
+    if (JSON.stringify(await waitForExpensesCard(cdp, 'Empresa A, filtro removido')) !== JSON.stringify(expensesCardA) ||
+      cdp.expenseCalls.length <= expenseCallsBeforeFilter) {
+      throw new Error('Limpar o filtro devia consultar as despesas de novo e devolver o mesmo cartão')
+    }
     if (cdp.evidenceRequests.length <= evidenceAfterReload) throw new Error('O Painel não consultou a prova mensal de novo depois do F5')
     await selectDashboardSource(cdp, 'Operações do aplicativo')
     await settle()
@@ -1740,6 +1995,12 @@ async function main() {
       throw new Error(`Chamadas da posição com escopo inesperado: ${JSON.stringify(cdp.positionCalls.map((call) => call.request))}`)
     }
     assertNoCashProofRequests(cdp, 'Sessão inteira (v4)')
+    // A conferência só leu: as tabelas de despesa ficaram como semeadas e não houve caixa nem baixa.
+    const expenseTablesAfter = await expenseTableCounts(pgClient, companyAId)
+    if (JSON.stringify(expenseTablesAfter) !== JSON.stringify(expenseTablesA)) {
+      throw new Error(`A conferência de despesas alterou o banco: antes=${JSON.stringify(expenseTablesA)} depois=${JSON.stringify(expenseTablesAfter)}`)
+    }
+    assertExpenseRequests(cdp.expenseCalls, [companyAId, companyBId], 'Sessão inteira')
     if (cdp.errors.length > 0) throw new Error(`Erros de console/runtime: ${cdp.errors.join(' | ')}`)
 
     console.log(
@@ -1774,6 +2035,18 @@ async function main() {
             evidenceRequests: cdp.evidenceRequests.length,
           },
           monthlySales: { exactCentsInApiAndDashboard: true, blockedAfterRetroactiveEntry: true, crossCompanyRejected: true },
+          precutoffExpenses: {
+            month: monthly.windowFromMonth,
+            separateSourceSubtotals: true,
+            twoUndecidedCandidates: true,
+            noCombinedTotalOrDeduction: true,
+            absentInOperationalLegacyAndFiltered: true,
+            companyBWithoutExpenses: true,
+            apiDeniesOtherCompanyAndAnonymous: true,
+            databaseUnchangedAndNoCash: true,
+            survivesRetroactiveSaleAndF5: true,
+            expenseRequests: cdp.expenseCalls.length,
+          },
           positionSnapshot: {
             requestScopeIsCompanyAndBusinessDateOnly: true,
             operationalAndReconciledUseSnapshot: true,
