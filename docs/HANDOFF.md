@@ -15,7 +15,7 @@
 - `ci/mvp02-restauracao-automatizada` em `88351c6` (sobre `92d17e7`): workflow `mvp02-restore-rehearsal.yml`, com disparo manual e push na própria branch com paths restritos, `contents: read`, sem segredos nem artefatos e limpeza só de recursos `hm-mvp02`. Runs 49024774074 (push) e 49025019104 (manual) verdes, com 23/23, 19/19 e LIMPEZA OK. Para repetir: `gh workflow run mvp02-restore-rehearsal.yml --ref <branch>`. O agendamento fica pendente da D-13.
 - `feat/mvp02-exportacao-estoque-csv` em `9dbbf7f` (sobre `abef345`): exportação do estoque em CSV (RF-08 §3.8). Nova RPC somente leitura `export_company_inventory`, com os mesmos filtros e guardas da lista, leitura única e teto de 5.000 (`too_large` sem itens). Botão "Exportar CSV" no Estoque com a consulta aplicada; 19 colunas pt-BR, centavos exatos, zero ≠ ausente, custo atribuído, custos diretos e custo total (D-05) e proteção contra fórmulas. Verdes: tsc, eslint, vitest src (1860), build, integração 6/6 + est02 e E2E Chromium com download real, sem escrita. CI [49027431674](https://github.com/Cassio06/hardware-manager/actions/runs/49027431674) verde em `ac3a3dd`.
 - `feat/mvp02-exportacao-transacoes-csv` em `a993bfc`: caixa efetivo e contas a pagar em CSV, em arquivos separados (RF-08). Local verde: tsc, eslint, vitest src (1900), build, integração e E2E. CI [49030558008](https://github.com/Cassio06/hardware-manager/actions/runs/49030558008) verde. A revisão independente do Codex achou dois bloqueios (download tardio e falta de contas a receber), em correção em [MVP-02-EXPORTACAO-CORRECOES](tarefas/MVP-02-EXPORTACAO-CORRECOES.md).
-- `feat/bi04-fechamento`: ponta atual, com as decisões de 12/12/2026 integradas.
+- `feat/bi04-fechamento`: ponta atual, com as decisões de 12/12/2026 e a posição líquida (D-23) integradas (Codex `744f416`, revisado). Local verde: tsc, eslint, vitest src (1913), build, 38 integrações e E2E BI-01 e MIG-03. CI da integração a confirmar.
 - 21 de 25 marcos obrigatórios aceitos (F0-02 em 12/12/2026).
 
 ## Frente ativa: MVP-01
@@ -26,8 +26,8 @@ Cobertura E2E do CA-17 (`scripts/verify-mvp01-ca17-app-supabase-e2e.mjs`): recon
 
 ## Próximos passos
 
-1. Em execução no Codex: [BI-04-FECHAMENTO-1-POSICAO](tarefas/BI-04-FECHAMENTO-1-POSICAO.md) e [MVP-02-BACKUP-E-IMPLANTACAO](tarefas/MVP-02-BACKUP-E-IMPLANTACAO.md).
-2. Depois: BI-04 Fechamento 2 (mês de transição, despesas antigas e consolidado), baixa dos saldos de abertura a receber e a pagar, e GAR-01 básico.
+1. Em execução no Codex: [BI-04-FECHAMENTO-2-HISTORICO](tarefas/BI-04-FECHAMENTO-2-HISTORICO.md), [MVP-02-BACKUP-E-IMPLANTACAO](tarefas/MVP-02-BACKUP-E-IMPLANTACAO.md) e [MVP-02-EXPORTACAO-CORRECOES](tarefas/MVP-02-EXPORTACAO-CORRECOES.md).
+2. Depois: baixa dos saldos de abertura a receber e a pagar (sem ela, a posição líquida fica incompleta) e GAR-01 básico.
 3. PR único para a `main` (D-20), deploy de teste, aceite físico e MIG-05 com Cássio.
 
 ## Depende de Cássio
