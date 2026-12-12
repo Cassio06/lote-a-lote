@@ -654,4 +654,35 @@ describe('BI-02 · ordem da coleta: cobertura inicial antes de qualquer página 
       'coverage:2:end',
     ])
   })
+
+  it.each(['operational', 'legacy'] as const)(
+    '%s: cancela páginas em voo e não pede a cobertura final depois de sair',
+    async (source) => {
+      const controller = new AbortController()
+      const gate = deferred<void>()
+      const signals: AbortSignal[] = []
+      const rpc = vi.fn((fn: string, args: RpcArgs) => ({
+        abortSignal: async (signal: AbortSignal) => {
+          signals.push(signal)
+          if (fn === 'query_bi02_period_coverage') {
+            return { data: { ...coveragePayload(), source }, error: null }
+          }
+          await gate.promise
+          return { data: page(String(args.p_section), { rows: [] }), error: null }
+        },
+      }))
+      const pending = createSupabaseBi02AnalyticsService(client(rpc)).queryRankings(
+        COMPANY_ID,
+        { ...FEB_QUERY, source },
+        controller.signal,
+      )
+      await vi.waitFor(() => expect(signals).toHaveLength(source === 'legacy' ? 2 : 5))
+      controller.abort()
+      gate.resolve()
+
+      expect(await pending).toMatchObject({ ok: false, message: 'Consulta de rankings cancelada.' })
+      expect(signals.every((signal) => signal === controller.signal && signal.aborted)).toBe(true)
+      expect(rpc.mock.calls.filter(([fn]) => fn === 'query_bi02_period_coverage')).toHaveLength(1)
+    },
+  )
 })

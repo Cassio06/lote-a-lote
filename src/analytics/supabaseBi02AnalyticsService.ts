@@ -99,6 +99,7 @@ async function readSection<Row>(params: {
   readonly endDate: string
   readonly pageSize: number
   readonly maxPages: number
+  readonly signal?: AbortSignal
 }): Promise<SectionResult<Row>> {
   const rows: Row[] = []
   let after: string | null = null
@@ -107,7 +108,9 @@ async function readSection<Row>(params: {
   let timezone: string
   let evidence: RawBi02CohortEvidence | undefined
   for (;;) {
-    const { data, error } = await params.client.rpc('query_bi02_fact_page', {
+    const { signal } = params
+    signal?.throwIfAborted()
+    const request = params.client.rpc('query_bi02_fact_page', {
       p_company_id: params.companyId,
       p_section: params.section,
       p_start_date: params.startDate,
@@ -115,6 +118,8 @@ async function readSection<Row>(params: {
       p_after: after,
       p_limit: params.pageSize,
     })
+    const { data, error } = await (signal ? request.abortSignal(signal) : request)
+    signal?.throwIfAborted()
     if (error) throw new Bi02RpcError(error)
     const page = data as RawBi02Page<Row> | null
     if (
@@ -161,13 +166,18 @@ async function readCoverage(params: {
   readonly source: ConcreteAnalyticsDataSource
   readonly startDate: string
   readonly endDate: string
+  readonly signal?: AbortSignal
 }): Promise<readonly Bi02CoverageMonthInput[]> {
-  const { data, error } = await params.client.rpc('query_bi02_period_coverage', {
+  const { signal } = params
+  signal?.throwIfAborted()
+  const request = params.client.rpc('query_bi02_period_coverage', {
     p_company_id: params.companyId,
     p_source: params.source,
     p_start_date: params.startDate,
     p_end_date: params.endDate,
   })
+  const { data, error } = await (signal ? request.abortSignal(signal) : request)
+  signal?.throwIfAborted()
   if (error) throw new Bi02RpcError(error)
   const payload = data as RawBi02CoveragePayload | null
   if (
@@ -239,6 +249,7 @@ export function createSupabaseBi02AnalyticsService(
     async queryRankings(
       companyId: string,
       query: Bi02RankingQuery,
+      signal?: AbortSignal,
     ): Promise<AnalyticsResult<Bi02RankingsResponse>> {
       const normalizedCompanyId = companyId.trim()
       if (!normalizedCompanyId) {
@@ -250,6 +261,7 @@ export function createSupabaseBi02AnalyticsService(
       }
 
       try {
+        signal?.throwIfAborted()
         validateBi02Query(query)
         if (query.source === 'reconciled') {
           return {
@@ -260,14 +272,15 @@ export function createSupabaseBi02AnalyticsService(
         assertWindowWithinLimit(query.startDate, query.endDate)
         const source: ConcreteAnalyticsDataSource = query.source
         const window = { startDate: query.startDate, endDate: query.endDate }
-        const base = { client, companyId: normalizedCompanyId, ...window, pageSize, maxPages }
+        const base = { client, companyId: normalizedCompanyId, ...window, pageSize, maxPages, signal }
+        const coverageQuery = { client, companyId: normalizedCompanyId, source, ...window, signal }
 
         if (source === 'legacy') {
           // A cobertura inicial termina antes da primeira requisição de fatos: o par de
           // assinaturas só prova estabilidade se a primeira leitura precede toda página.
-          const coverageBefore = await readCoverage({ client, companyId: normalizedCompanyId, source, ...window })
+          const coverageBefore = await readCoverage(coverageQuery)
           const sales = await readSection<RawLegacySaleRow>({ ...base, section: 'legacy_sales' })
-          const coverageAfter = await readCoverage({ client, companyId: normalizedCompanyId, source, ...window })
+          const coverageAfter = await readCoverage(coverageQuery)
           const retrieval = summarizeRetrieval([sales.retrieval], pageSize, maxPages)
           const coverage = deriveBi02CoverageEvidence({
             source,
@@ -288,14 +301,14 @@ export function createSupabaseBi02AnalyticsService(
 
         // A cobertura inicial termina antes da primeira requisição de fatos; só depois as
         // seções são coletadas em paralelo.
-        const coverageBefore = await readCoverage({ client, companyId: normalizedCompanyId, source, ...window })
+        const coverageBefore = await readCoverage(coverageQuery)
         const [sales, adjustments, movements, cohort] = await Promise.all([
           readSection<RawBi02SaleFactRow>({ ...base, section: 'sale_facts' }),
           readSection<RawOperationalAdjustmentRow>({ ...base, section: 'adjustments' }),
           readSection<RawBi02MovementRow>({ ...base, section: 'movements' }),
           readSection<RawBi02CohortRow>({ ...base, section: 'cohort' }),
         ])
-        const coverageAfter = await readCoverage({ client, companyId: normalizedCompanyId, source, ...window })
+        const coverageAfter = await readCoverage(coverageQuery)
         const retrieval = summarizeRetrieval(
           [sales.retrieval, adjustments.retrieval, movements.retrieval, cohort.retrieval],
           pageSize,
@@ -323,6 +336,9 @@ export function createSupabaseBi02AnalyticsService(
         const response = buildBi02Rankings({ companyId: normalizedCompanyId, query, operational })
         return { ok: true, data: response.available ? { ...response, retrieval } : response }
       } catch (error) {
+        if (signal?.aborted) {
+          return { ok: false, code: 'network', message: 'Consulta de rankings cancelada.' }
+        }
         if (error instanceof Bi02QueryValidationError) {
           return {
             ok: false,
