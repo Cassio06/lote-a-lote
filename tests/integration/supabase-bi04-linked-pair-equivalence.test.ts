@@ -180,19 +180,18 @@ describe('BI-04 · vínculos 1:1 · o que bloqueia a equivalência', () => {
     expect(await blockersOf(legacy, sale)).toEqual(expect.arrayContaining(['sealed_not_linked', 'cost_differs']))
   })
 
-  it('custo operacional desconhecido NÃO diverge no selo (coalesce), mas o oráculo bloqueia', async () => {
+  it('custo operacional desconhecido diverge no selo (D-11): o par fica pendente e o mês bloqueia', async () => {
     const { legacy, sale, month } = await linkedPair({ saleCost: null, label: 'Fonte sem custo conhecido' })
-    // Achado: a divergência selada trata custo NULL como "não diverge"; a comparação selada, porém, é "different".
+    // Custo desconhecido nunca conta como igual: o selo registra divergência e a decisão fica pendente.
     const sealed = (await client.query(
       'select state, values_diverge, field_comparisons from public.opening_overlap_decisions where company_id = $1',
       [scope.company],
     )).rows[0]
-    expect(sealed).toMatchObject({ state: 'linked', values_diverge: false })
+    expect(sealed).toMatchObject({ state: 'pending_value_decision', values_diverge: true })
     expect(sealed.field_comparisons.map((entry: { comparison: string }) => entry.comparison)).toEqual(['equal', 'different'])
     const blockers = await blockersOf(legacy, sale)
-    expect(blockers).toEqual(expect.arrayContaining(['sealed_comparison_unequal', 'operational_cost_unknown', 'cost_differs']))
-    expect(blockers).not.toContain('sealed_not_linked')
-    expect(await readMonth(month)).toEqual({ status: 'blocked', reason: 'linked_values_pending' })
+    expect(blockers).toEqual(expect.arrayContaining(['sealed_not_linked', 'operational_cost_unknown', 'cost_differs']))
+    expect(await readMonth(month)).toEqual({ status: 'blocked', reason: 'overlap_unresolved' })
   })
 
   it('taxa ou frete mudam a receita líquida da BI-01 e bloqueiam, mesmo com a receita cobrada igual', async () => {

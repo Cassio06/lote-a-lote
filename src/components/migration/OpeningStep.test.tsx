@@ -398,6 +398,33 @@ describe('MIG-03 · sobreposição e mês atravessado', () => {
     expect(within(preview).getByText('Vinculados (contados uma vez)').nextElementSibling).toHaveTextContent('1')
   })
 
+  it('par com custo não informado é rotulado à parte de “valores diferentes” e avisa que vincular bloqueia o mês', async () => {
+    service = createFakeOpeningService({
+      context: {
+        ...OPENING_SERVER_CONTEXT,
+        existingLegacyRecords: [
+          legacySale('leg-0001-xxxx', 2026, 11, 180_000, { unitCostCents: null, totalCostCents: null }),
+        ],
+        operationalSales: [operationalSale({ saleId: 'sale-0001-yyyy' })],
+        lookupCoverage: { stock: 'complete', legacy: 'complete', operational: 'complete' },
+      },
+    })
+    const user = setup()
+    await reviewed(user, service)
+
+    const group = within(screen.getByRole('group', { name: /Venda legada leg-0001/ }))
+    expect(group.getByText('Custo não informado')).toBeInTheDocument()
+    expect(group.queryByText('Valores diferentes')).toBeNull()
+    expect(group.queryByText('Valores iguais')).toBeNull()
+    expect(group.getByText(/vincular este par bloqueia o mês no consolidado/)).toBeInTheDocument()
+    await user.click(group.getByRole('checkbox', { name: /Conferi os 1 par/ }))
+    await user.click(group.getByRole('radio', { name: /É o mesmo fato/ }))
+    expect(group.getByText(/Vinculado com custo não informado em um dos lados: o mês fica bloqueado no consolidado/)).toBeInTheDocument()
+    await runReview(user)
+    const preview = screen.getByRole('region', { name: 'Prévia consolidada (cada fato uma vez)' })
+    expect(within(preview).queryByText('Vinculados (contados uma vez)')?.nextElementSibling).toHaveTextContent('0')
+  })
+
   it('com busca parcial da linha legada, não aceita “ocorrências distintas” e avisa a lacuna', async () => {
     service = overlapService('partial_bounded')
     const user = setup()

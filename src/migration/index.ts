@@ -363,6 +363,7 @@ export {
   evaluateOpeningReview,
   findForbiddenOpeningPayloadKeys,
   formatOverlapPairKey,
+  isOverlapPairCostUnknown,
   lookupStockSuggestions,
   resolveOpeningLookupCoverage,
   serializeCanonicalOpeningBatch,

@@ -13,6 +13,8 @@ import { describe, expect, it } from 'vitest'
  */
 
 const NEW_MIGRATION = '20261213040000_mig02_absent_legacy_cost.sql'
+/** Correções da revisão independente (par da abertura, total informado e reimportação). */
+const FIX_MIGRATION = '20261213060000_mig02_absent_cost_review_fixes.sql'
 
 function requireEnv(name: string): string {
   const value = process.env[name]?.trim()
@@ -116,8 +118,10 @@ describe('MIG-02 · custo ausente · upgrade sobre dados anteriores à migration
   it('preserva linhas e recibos antigos, mantém o hash do pedido antigo e passa a aceitar custo ausente', async () => {
     const files = (await readdir(migrationsDir)).filter((f) => f.endsWith('.sql')).sort()
     expect(files).toContain(NEW_MIGRATION)
+    expect(files).toContain(FIX_MIGRATION)
     const preSqls = await Promise.all(files.filter((f) => f < NEW_MIGRATION).map((f) => readFile(resolve(migrationsDir, f), 'utf8')))
     const newSql = await readFile(resolve(migrationsDir, NEW_MIGRATION), 'utf8')
+    const fixSql = await readFile(resolve(migrationsDir, FIX_MIGRATION), 'utf8')
 
     const tempDb = `mig02_absent_upg_${Date.now()}_${Math.floor(Math.random() * 10000)}`
     const admin = new PgClient({ connectionString: databaseUrl })
@@ -215,7 +219,7 @@ describe('MIG-02 · custo ausente · upgrade sobre dados anteriores à migration
             `select md5(string_agg(to_jsonb(l)::text, '|' order by l.row_number)) as digest, count(*) as n
              from (select id, canonical_origin_key, row_number, product_name, quantity, unit_cost_cents, total_cost_cents,
                      unit_sale_price_cents, total_revenue_cents, unit_cost_zero_confirmed from public.legacy_sales_records
-                   where company_id = $1) l`,
+                   where company_id = $1 and product_name in ('GPU antiga', 'Brinde antigo')) l`,
             [company],
           )
           return result.rows[0]!
@@ -223,7 +227,73 @@ describe('MIG-02 · custo ausente · upgrade sobre dados anteriores à migration
         const before = await fingerprint()
         expect(before.n).toBe('2')
 
+        // Primeiro a migration publicada, depois a correção: o estado antigo atravessa as duas.
         await conn.query(newSql)
+
+        // Recibo emitido pela migration publicada (040000): custo ausente numa linha com total informado,
+        // aceita naquela época sem ciência. A correção (060000) não pode torná-lo irrecuperável.
+        const informed = oldRow(5, 'Fonte com total informado', 0, false)
+        const publishedRow = {
+          ...informed,
+          original: {
+            ...informed.original,
+            rawUnitCost: null,
+            unitCostCents: null,
+            informedTotalCostCents: 45_000,
+            informedTotalCostSource: 'formula_cache',
+          },
+          revised: {
+            ...informed.revised,
+            unitCostCents: null,
+            zeroConfirmations: { unitCostZeroConfirmed: false, unitSalePriceZeroConfirmed: false, unitCostAbsentConfirmed: true },
+          },
+        }
+        const publishedAudit = [{ ...auditFiles[0]!, contentSha256: provenance(5).contentSha256 }]
+        const publishedArgs = { ...reviewArgs, p_audit_files: publishedAudit, p_sales_rows: [publishedRow] }
+        const publishedReview = await rpc<{ reviewVersion: string; canConfirm: boolean }>(conn, userId, 'review_migration_batch', publishedArgs)
+        expect(publishedReview.data).toMatchObject({ canConfirm: true })
+        const publishedConfirmArgs = {
+          ...confirmArgs,
+          p_idempotency_key: 'recibo-040000',
+          p_expected_review_version: publishedReview.data!.reviewVersion,
+          p_audit_files: publishedAudit,
+          p_sales_rows: [publishedRow],
+        }
+        const publishedConfirm = await rpc<{ replayed: boolean; execution_id: string }[]>(
+          conn,
+          userId,
+          'confirm_migration_batch',
+          publishedConfirmArgs,
+          true,
+        )
+        expect(publishedConfirm.error).toBeNull()
+
+        await conn.query(fixSql)
+
+        const publishedReplay = await rpc<{ replayed: boolean; execution_id: string }[]>(
+          conn,
+          userId,
+          'confirm_migration_batch',
+          publishedConfirmArgs,
+          true,
+        )
+        expect(publishedReplay.error).toBeNull()
+        expect(publishedReplay.data![0]).toMatchObject({ replayed: true, execution_id: publishedConfirm.data![0]!.execution_id })
+        // Pedido novo com o mesmo conteúdo passa a exigir a ciência; com ela, o hash do conteúdo muda só pela marca.
+        const reviewedAgain = await rpc<{ canConfirm: boolean; salesRows: { fieldErrors: { code: string }[] }[] }>(
+          conn,
+          userId,
+          'review_migration_batch',
+          { ...publishedArgs, p_audit_files: [{ ...publishedAudit[0]!, contentSha256: provenance(6).contentSha256 }], p_sales_rows: [{
+              ...publishedRow,
+              provenance: provenance(6),
+              original: { ...publishedRow.original, rawProductName: 'Outra fonte', normalizedProductName: 'Outra fonte' },
+              revised: { ...publishedRow.revised, productName: 'Outra fonte' },
+            }],
+          },
+        )
+        expect(reviewedAgain.data!.canConfirm).toBe(false)
+        expect(reviewedAgain.data!.salesRows[0]!.fieldErrors.map((e) => e.code)).toEqual(['absent_cost_ignores_informed_total'])
         const after = await fingerprint()
         expect(after).toEqual(before)
 
@@ -238,12 +308,12 @@ describe('MIG-02 · custo ausente · upgrade sobre dados anteriores à migration
           { column_name: 'unit_cost_cents', is_nullable: 'YES' },
         ])
         const flags = await conn.query<{ n: string }>(
-          'select count(*) as n from public.legacy_sales_records where unit_cost_absent_confirmed or unit_cost_cents is null',
+          "select count(*) as n from public.legacy_sales_records where (unit_cost_absent_confirmed or unit_cost_cents is null) and product_name in ('GPU antiga', 'Brinde antigo')",
         )
         expect(flags.rows[0]!.n).toBe('0')
         const oldBatch = await conn.query<{ contract_version: string }>(
-          'select contract_version from public.import_batches where company_id = $1',
-          [company],
+          'select contract_version from public.import_batches where company_id = $1 and id = $2',
+          [company, oldConfirm.data![0]!.response_payload.batchId],
         )
         expect(oldBatch.rows).toEqual([{ contract_version: 'mig-02-contract.v1' }])
 

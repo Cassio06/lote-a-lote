@@ -15,6 +15,7 @@ import { Notice, SheetTabs, Stat } from './migrationUi'
 import type { PendingMigrationSnapshot } from './pendingMigrationController'
 import {
   canMarkCostAbsent,
+  isCostAbsentSkippedByInformedTotal,
   isCostMarkedAbsent,
   mapRowLabels,
   setSalesCostAbsent,
@@ -164,6 +165,7 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
     () => ({
       markable: draft.sales.filter(canMarkCostAbsent).map((row) => row.submission.rowId),
       marked: draft.sales.filter(isCostMarkedAbsent).map((row) => row.submission.rowId),
+      skipped: draft.sales.filter(isCostAbsentSkippedByInformedTotal).length,
     }),
     [draft.sales],
   )
@@ -286,17 +288,20 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
               </div>
             </div>
 
-            {costBulk.markable.length > 0 || costBulk.marked.length > 0 ? (
+            {costBulk.markable.length > 0 || costBulk.marked.length > 0 || costBulk.skipped > 0 ? (
               <div
                 role="group"
                 aria-label="Vendas sem custo informado"
                 className="hm-surface-subtle flex min-w-0 flex-col gap-2 rounded-xl p-3"
               >
                 <p className="text-xs leading-relaxed text-[var(--hm-text-secondary)]">
-                  {costBulk.markable.length} venda(s) incluída(s) no lote estão sem custo. Se você não sabe quanto custou,
+                  {costBulk.markable.length + costBulk.skipped} venda(s) incluída(s) no lote estão sem custo. Se você não sabe quanto custou,
                   o custo fica sem informação (nunca R$ 0,00): a receita entra no histórico e o lucro dessas vendas
                   fica indisponível.
                   {costBulk.marked.length > 0 ? ` ${costBulk.marked.length} já estão marcadas como custo desconhecido.` : ''}
+                  {costBulk.skipped > 0
+                    ? ` ${costBulk.skipped} delas ficam de fora da marcação em lote porque a planilha informa um custo total. Escolher "Não sei quanto custou" ignora esse total, então marque cada uma na própria linha e confirme que está ciente.`
+                    : ''}
                 </p>
                 <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
                   {costBulk.markable.length > 0 ? (

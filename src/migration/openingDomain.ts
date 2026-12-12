@@ -339,8 +339,24 @@ function describeCount(count: number, kind: OpeningCountKind): string {
   return kind === 'exact' ? String(count) : `pelo menos ${count}`
 }
 
+const OVERLAP_UNKNOWN_COST_DISPLAY = 'Não informado'
+
 function formatCents(value: MoneyCents | null): string {
-  return value === null ? 'Não informado' : String(value)
+  return value === null ? OVERLAP_UNKNOWN_COST_DISPLAY : String(value)
+}
+
+/**
+ * O par tem custo total desconhecido em pelo menos um dos lados (D-11). Isso conta como divergência:
+ * vincular esse par bloqueia o mês no consolidado, que só aceita custos conhecidos e iguais.
+ * A leitura vem da comparação de custo, que o servidor e o domínio preenchem do mesmo jeito.
+ */
+export function isOverlapPairCostUnknown(pair: OpeningOverlapCandidatePair): boolean {
+  const cost = pair.fieldComparisons.find((row) => row.field === 'totalCostCents')
+  return (
+    cost !== undefined &&
+    (cost.incomingDisplay === OVERLAP_UNKNOWN_COST_DISPLAY ||
+      cost.existingDisplay === OVERLAP_UNKNOWN_COST_DISPLAY)
+  )
 }
 
 export interface OverlapDetection {
@@ -415,10 +431,13 @@ function buildPair(
 ): OpeningOverlapCandidatePair {
   const revenueDiffers =
     legacy.totalRevenueCents !== null && legacy.totalRevenueCents !== sale.totalRevenueCents
-  const costDiffers =
+  // D-11: custo desconhecido (em qualquer lado, inclusive nos dois) nunca conta como igual: o leitor
+  // mensal só aceita custos conhecidos e iguais, então o par precisa avisar antes de vincular.
+  const costComparable =
     legacy.totalCostCents !== null &&
     sale.totalCostCents !== null &&
-    legacy.totalCostCents !== sale.totalCostCents
+    legacy.totalCostCents === sale.totalCostCents
+  const costDiffers = !costComparable
   return {
     pairKey: formatOverlapPairKey(legacy.recordId, sale.saleId),
     legacyRecordId: legacy.recordId,
@@ -437,7 +456,7 @@ function buildPair(
         label: 'Custo total (centavos)',
         incomingDisplay: formatCents(sale.totalCostCents),
         existingDisplay: formatCents(legacy.totalCostCents),
-        comparison: legacy.totalCostCents === sale.totalCostCents ? 'equal' : 'different',
+        comparison: costComparable ? 'equal' : 'different',
       },
     ],
     valuesDiverge: revenueDiffers || costDiffers,

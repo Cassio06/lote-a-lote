@@ -240,6 +240,7 @@ export type MigrationRowValidationCode =
   | 'explicit_zero_cost_requires_confirmation'
   | 'cost_absent_and_zero_confirmed_exclusive'
   | 'cost_absent_conflicts_with_value'
+  | 'absent_cost_ignores_informed_total'
   | 'invalid_unit_cost'
   | 'missing_unit_sale_price_blocks_confirmation'
   | 'explicit_zero_sale_price_requires_confirmation'
