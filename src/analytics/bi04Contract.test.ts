@@ -2371,8 +2371,12 @@ describe('BI-04 · caixa na posição a partir da abertura confirmada', () => {
     expect(cash(params)).toEqual(UNPROVEN)
   })
 
-  it('não soma antes do corte nem informa data passada', () => {
-    expect(cash({ opening: makePersistedOpening({ referenceDate: '2026-05-06' }), overview: null })).toEqual(UNPROVEN)
+  it('não exibe saldo de abertura posterior como posição nem informa saldo em data passada', () => {
+    expect(cash({ opening: makePersistedOpening({ referenceDate: '2026-05-06' }), overview: null })).toEqual({
+      status: 'unavailable',
+      value: null,
+      reason: 'cash_position_before_opening',
+    })
     expect(cash({ query: { positionDate: '2026-04-30' } })).toEqual({
       status: 'unavailable',
       value: null,

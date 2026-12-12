@@ -1435,6 +1435,8 @@ function buildFinanceSection(params: {
   let reconciledCashBalance: Bi04PositionMetric<AggregateMoneyCents>
   if (historical) {
     reconciledCashBalance = { status: 'unavailable', value: null, reason: 'position_history_not_supported' }
+  } else if (openingCashBalance && openingCashBalance.referenceDate > temporal.positionDate) {
+    reconciledCashBalance = { status: 'unavailable', value: null, reason: 'cash_position_before_opening' }
   } else if (openingCashBalance) {
     // Nunca `available`: nenhuma leitura prova que o saldo conferido cobre tudo até o corte.
     reconciledCashBalance = {

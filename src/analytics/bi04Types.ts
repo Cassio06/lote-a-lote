@@ -516,6 +516,7 @@ export interface Bi04OpeningBalanceSnapshot {
 export type Bi04PositionUnavailableReason =
   | Bi04SourceUnavailableReason
   | 'opening_cash_balance_unconfirmed'
+  | 'cash_position_before_opening'
   | 'cash_cutoff_reconciliation_unproven'
   | 'cash_cutoff_coverage_unproven'
   | 'cash_entry_recorded_after_opening'
@@ -529,6 +530,7 @@ export const BI04_POSITION_UNAVAILABLE_LABELS: Record<Bi04PositionUnavailableRea
   ...BI04_SOURCE_UNAVAILABLE_LABELS,
   opening_cash_balance_unconfirmed:
     'Sem saldo de caixa de abertura confirmado (MIG-03); exibidos apenas movimentos registrados no app',
+  cash_position_before_opening: 'A data da posição precede o saldo de abertura conferido',
   cash_cutoff_reconciliation_unproven:
     'Movimentos de caixa posteriores à data de corte não isolados; saldo inicial não somado ao histórico bruto para evitar duplicidade',
   cash_cutoff_coverage_unproven:
