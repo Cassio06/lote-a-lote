@@ -46,6 +46,7 @@ import type {
   ManagerialMonthlyResultSlice,
   ManagerialResultQuery,
   ManagerialSaleAdjustmentEntry,
+  OpeningStatement,
   ReconciledFinanceCommand,
   RecordSettlementInput,
   RecordSettlementResult,
@@ -194,6 +195,10 @@ interface RawOverviewPayload {
       readonly sale_freight_settlement?: number | string
       readonly sale_refund?: number | string
       readonly sale_charge_recovery?: number | string
+      readonly opening_receipt?: number | string
+      readonly opening_payment?: number | string
+      readonly opening_receipt_reversal?: number | string
+      readonly opening_payment_reversal?: number | string
       readonly exchange_boot_receipt?: number | string
     }
   }
@@ -262,9 +267,9 @@ interface RawExportCashRow {
 
 interface RawExportObligationRow {
   readonly id: string
-  readonly obligation_origin: FinancialObligationOrigin
+  readonly obligation_origin: FinancialObligationOrigin | 'opening_payable'
   readonly status: FinancialObligationStatus
-  readonly is_overdue: boolean
+  readonly is_overdue: boolean | null
   readonly description: string
   readonly original_amount_cents: number | string
   readonly remaining_amount_cents: number | string
@@ -344,7 +349,7 @@ function normalizeExportPayload(
       id: row.id,
       obligationOrigin: row.obligation_origin,
       status: row.status,
-      isOverdue: Boolean(row.is_overdue),
+      isOverdue: row.is_overdue,
       description: row.description,
       originalAmountCents: parseMoneyCents(row.original_amount_cents),
       remainingAmountCents: parseMoneyCents(row.remaining_amount_cents),
@@ -720,6 +725,44 @@ function mapSupabaseFinanceError(
 
 export function createSupabaseFinanceService(client: SupabaseClient): FinanceService {
   return {
+    async queryOpeningSettlements(companyId, positionDate) {
+      const failure = 'Não foi possível consultar os saldos de abertura.'
+      try {
+        const { data, error } = await client.rpc('query_opening_settlements', {
+          p_company_id: companyId, p_position_date: positionDate ?? null,
+        })
+        if (error) return mapSupabaseFinanceError(error, failure)
+        const statement = data as OpeningStatement
+        if (statement.companyId !== companyId || statement.positionDate !== (positionDate ?? statement.businessDate) ||
+          !Array.isArray(statement.balances) || !statement.balances.every(row =>
+            (row.nature === 'receivable' || row.nature === 'payable') && Array.isArray(row.history) &&
+            parseMoneyCents(row.originalCents) === parseMoneyCents(row.settledCents) + parseMoneyCents(row.remainingCents)
+          )) return { ok: false, code: 'unknown', message: failure }
+        return { ok: true, data: statement }
+      } catch {
+        return { ok: false, code: 'network', message: failure }
+      }
+    },
+
+    async recordOpeningSettlement(input) {
+      const { data, error } = await client.rpc('record_opening_settlement', {
+        p_company_id: input.companyId, p_idempotency_key: input.idempotencyKey,
+        p_balance_id: input.balanceId, p_item_id: input.itemId,
+        ...(input.kind === 'settle'
+          ? { p_amount_cents: input.amountCents, p_effective_date: input.effectiveDate }
+          : { p_reversal_of: input.reversalOf, p_reason: input.reason }),
+      })
+      if (error?.code === '22023') {
+        return { ok: false, code: 'validation', message: error.message === 'opening_balance_exceeded'
+          ? 'O valor excede o saldo restante. Confira o saldo atualizado.'
+          : 'Operação recusada. Confira a data, o saldo e os estornos já registrados.' }
+      }
+      const failure = 'Não foi possível confirmar o movimento de abertura.'
+      if (error) return mapSupabaseFinanceError(error, failure)
+      if (!data?.eventId || data.companyId !== input.companyId) return { ok: false, code: 'unknown', message: failure }
+      return { ok: true, data: data.eventId }
+    },
+
     async exportEntries(
       companyId: string,
       kind: FinanceExportKind,
@@ -858,6 +901,10 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
                 sale_charge_recovery: parseAggregateMoneyCents(
                   payload.cash_filtered.by_origin.sale_charge_recovery ?? 0,
                 ),
+                opening_receipt: parseAggregateMoneyCents(payload.cash_filtered.by_origin.opening_receipt ?? 0),
+                opening_payment: parseAggregateMoneyCents(payload.cash_filtered.by_origin.opening_payment ?? 0),
+                opening_receipt_reversal: parseAggregateMoneyCents(payload.cash_filtered.by_origin.opening_receipt_reversal ?? 0),
+                opening_payment_reversal: parseAggregateMoneyCents(payload.cash_filtered.by_origin.opening_payment_reversal ?? 0),
                 exchange_boot_receipt: parseAggregateMoneyCents(
                   payload.cash_filtered.by_origin.exchange_boot_receipt ?? 0,
                 ),
@@ -1337,6 +1384,9 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
           }
         }
 
+        if (commandType === 'record_opening_settlement') {
+          return { ok: true, data: { status: 'completed', commandType } }
+        }
         if (commandType === 'create_financial_obligation') {
           return {
             ok: true,
@@ -1394,6 +1444,9 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         }
 
         if (row.outcome === 'completed' && row.execution_id && row.response_payload) {
+          if (commandType === 'record_opening_settlement') {
+            return { ok: true, data: { outcome: 'completed', commandType } }
+          }
           if (commandType === 'create_financial_obligation') {
             return {
               ok: true,

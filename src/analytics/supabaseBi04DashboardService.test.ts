@@ -120,7 +120,7 @@ const positionStock = {
 function positionReply(overrides: Record<string, unknown> = {}): RpcReply {
   return {
     data: {
-      contractVersion: 'bi04-position-components.v2',
+      contractVersion: 'bi04-position-components.v3',
       singleSnapshot: true,
       companyId: COMPANY_A,
       positionDate: TODAY,
@@ -715,6 +715,11 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
       get_migration_opening_state: v4Opening,
       [POSITION_RPC]: positionReply({
         opening: proof.opening,
+        openingBalances: {
+          receivable: { amountCents: '0', remainingCents: '0' },
+          payable: { amountCents: '0', remainingCents: '0' },
+          notLinkedToSettlements: false,
+        },
         cash: { proof },
         physicalStock: {
           ...positionStock, knownCostItemCount: 2, unknownCostItemCount: 0,
@@ -725,7 +730,7 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
     })
   }
 
-  it('aceita a fotografia v2 com os seis componentes e zero declarado nos encargos', async () => {
+  it('aceita a fotografia v3 com os seis componentes e zero declarado nos encargos', async () => {
     const result = await service(withPosition().client).queryDashboard(COMPANY_A, query())
     if (!result.ok) throw new Error(result.message)
     expect(result.data.businessPosition.netBusinessPosition).toEqual({ status: 'available', value: 114_500n, isConfirmedZero: false })
@@ -733,7 +738,14 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
 
   it.each([
     { contractVersion: 'bi04-position-components.v1' },
+    { contractVersion: 'bi04-position-components.v2' },
     { contractVersion: 'bi04-position-components.v99' },
+    { openingBalances: { notLinkedToSettlements: false } },
+    { openingBalances: {
+      receivable: { amountCents: '1', remainingCents: '2' },
+      payable: { amountCents: '0', remainingCents: '0' },
+      notLinkedToSettlements: false,
+    } },
     { singleSnapshot: false },
     { cash: null },
     { physicalStock: null },
@@ -780,7 +792,11 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
       [POSITION_RPC]: positionReply({
         opening: (makeProofReply().data as { opening: unknown }).opening,
         cash: { proof: makeProofReply().data },
-        openingBalances: { notLinkedToSettlements: false },
+        openingBalances: {
+          receivable: { amountCents: '0', remainingCents: '0' },
+          payable: { amountCents: '0', remainingCents: '0' },
+          notLinkedToSettlements: false,
+        },
       }),
     })
     const atomicReport = await service(atomic.client).queryDashboard(COMPANY_A, query())

@@ -310,6 +310,8 @@ describe('MIG-03 · efetivação · autorização e isolamento', () => {
       'public.query_opening_cash_position',
       'public.query_opening_monthly_history_evidence',
       'public.query_opening_monthly_sales_values',
+      'public.query_opening_settlements',
+      'public.record_opening_settlement',
       'public.review_migration_opening',
     ])
     expect(functions.rows.some((row) => row.anon)).toBe(false)
@@ -327,6 +329,7 @@ describe('MIG-03 · efetivação · autorização e isolamento', () => {
       'opening_cash_coverage_evidence',
       'opening_monthly_history_evidence',
       'opening_overlap_decisions',
+      'opening_settlements',
       'opening_stock_units',
       'opening_straddling_months',
     ])

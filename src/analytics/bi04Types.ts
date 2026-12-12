@@ -290,7 +290,7 @@ export interface Bi04PositionComponentsSnapshot {
   readonly payablesCents: AggregateMoneyCents
   readonly saleChargesCents: AggregateMoneyCents
   readonly refundableDepositsCents: AggregateMoneyCents
-  readonly openingBalancesNotLinkedToSettlements: boolean
+  readonly openingRemaining: { readonly receivable: bigint; readonly payable: bigint } | null
 }
 
 export interface Bi04DashboardInputs {
@@ -811,6 +811,7 @@ export interface Bi04BusinessPositionSection {
     readonly openSaleCharges: Bi04PositionMetric<AggregateMoneyCents>
     readonly refundableReservationDeposits: Bi04PositionMetric<AggregateMoneyCents>
   }
+  readonly openingRemaining: Bi04PositionComponentsSnapshot['openingRemaining']
   readonly separateOpeningSnapshots: {
     readonly receivables: Bi04OpeningBalanceSnapshot | null
     readonly payables: Bi04OpeningBalanceSnapshot | null

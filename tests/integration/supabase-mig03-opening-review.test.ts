@@ -953,12 +953,14 @@ describe('MIG-03 · autorização e forma do pedido', () => {
       'public.query_opening_cash_position',
       'public.query_opening_monthly_history_evidence',
       'public.query_opening_monthly_sales_values',
+      'public.query_opening_settlements',
+      'public.record_opening_settlement',
       'public.review_migration_opening',
     ])
     expect(functions.rows.some((row) => row.anon)).toBe(false)
     // A revisão não grava: as consultas continuam estáveis. As voláteis são os gatilhos de defesa do
-    // esquema (20261211002400 e 20261211002500), o avaliador (usa tabela temporária) e o comando de
-    // efetivação, a única função da abertura que grava e a única volátil executável pelo cliente.
+    // esquema (20261211002400 e 20261211002500), o avaliador (usa tabela temporária) e os dois
+    // comandos de escrita autorizados, efetivação e baixa/estorno.
     const volatile = functions.rows.filter((row) => row.volatility === 'v')
     expect(volatile.map((row) => row.name)).toEqual([
       'internal.assert_opening_balance_breakdown_exact',
@@ -966,8 +968,9 @@ describe('MIG-03 · autorização e forma do pedido', () => {
       'internal.evaluate_opening_confirmation',
       'internal.guard_opening_inputs_write',
       'public.confirm_migration_opening',
+      'public.record_opening_settlement',
     ])
-    expect(volatile.filter((row) => row.authenticated).map((row) => row.name)).toEqual(['public.confirm_migration_opening'])
+    expect(volatile.filter((row) => row.authenticated).map((row) => row.name)).toEqual(['public.confirm_migration_opening', 'public.record_opening_settlement'])
     expect(volatile.some((row) => row.anon)).toBe(false)
     const review = functions.rows.filter(
       (row) =>
@@ -975,6 +978,7 @@ describe('MIG-03 · autorização e forma do pedido', () => {
         row.name === 'public.get_migration_opening_state' ||
         row.name === 'public.query_opening_monthly_history_evidence' ||
         row.name === 'public.query_opening_monthly_sales_values' ||
+        row.name === 'public.query_opening_settlements' ||
         row.name === 'public.query_opening_cash_position',
     )
     expect(review.every((row) => row.volatility === 's')).toBe(true)

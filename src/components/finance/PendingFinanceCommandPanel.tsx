@@ -43,6 +43,7 @@ export function PendingFinanceCommandPanel({
   }
 
   const busy = activity !== 'idle'
+  const isOpening = marker.commandType === 'record_opening_settlement'
   const isSettlement = marker.commandType === 'record_financial_settlement'
   const targetId = marker.obligationId ?? null
   const isOtherObligation = viewedObligationId !== null && targetId !== viewedObligationId
@@ -68,18 +69,18 @@ export function PendingFinanceCommandPanel({
             {sendingFirstTime
               ? isSettlement
                 ? 'Enviando pagamento'
-                : 'Enviando obrigação'
+                : isOpening ? 'Enviando movimento de abertura' : 'Enviando obrigação'
               : 'Confirmação pendente'}
           </h2>
           <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-            {isSettlement ? 'Pagamento de obrigação' : 'Abertura de obrigação'} · tentativa de{' '}
+            {isOpening ? 'Movimento de abertura' : isSettlement ? 'Pagamento de obrigação' : 'Abertura de obrigação'} · tentativa de{' '}
             {formatTimestampPtBr(marker.startedAt)}
             {isOtherObligation ? ' · pertence a outra obrigação' : ''}
           </p>
         </div>
       </div>
 
-      {attempt ? (
+      {isOpening ? null : attempt ? (
         <dl className="grid grid-cols-1 gap-3 tabular-nums min-[380px]:grid-cols-2 lg:grid-cols-4">
           <div className="min-w-0">
             <dt className="text-xs text-[var(--hm-text-muted)]">Saída pretendida</dt>

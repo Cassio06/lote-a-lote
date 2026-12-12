@@ -2073,7 +2073,8 @@ export function buildBi04BusinessPosition(params: {
     (finance.commitments.openingPayablesSnapshot !== null &&
       finance.commitments.openingPayablesSnapshot.amountCents > 0n)
 
-  const openingBalancesNotLinked = snapshot?.openingBalancesNotLinkedToSettlements ?? hasNonZeroUnlinkedOpeningBalances
+  const openingRemaining = snapshot?.openingRemaining ?? null
+  const openingBalancesNotLinked = !openingRemaining && hasNonZeroUnlinkedOpeningBalances
   if (openingBalancesNotLinked) {
     coverageGaps.push({
       component: 'opening_receivables_payables_link',
@@ -2084,6 +2085,11 @@ export function buildBi04BusinessPosition(params: {
 
   const assetMetrics = [cash, stockAtCost, operationalReceivables]
   const liabilityMetrics = [operationalPayables, openSaleCharges, refundableReservationDeposits]
+
+  if (openingRemaining) {
+    assetMetrics.push(confirmedPositionAmount(openingRemaining.receivable))
+    liabilityMetrics.push(confirmedPositionAmount(openingRemaining.payable))
+  }
 
   const sumKnown = (list: readonly Bi04PositionMetric<AggregateMoneyCents>[]): AggregateMoneyCents | null => {
     let sum = 0n
@@ -2158,10 +2164,11 @@ export function buildBi04BusinessPosition(params: {
       openSaleCharges,
       refundableReservationDeposits,
     },
+    openingRemaining,
     separateOpeningSnapshots: {
       receivables: finance.commitments.openingReceivablesSnapshot,
       payables: finance.commitments.openingPayablesSnapshot,
-      note: 'Saldos de abertura a receber e a pagar (MIG-03) são fotografias na data de corte sem vínculo de liquidação posterior; nunca são somados aos saldos operacionais vivos.',
+      note: 'Os valores originais ficam para conferência. Apenas o restante após baixas e estornos entra na posição.',
     },
     stockValuationReferences: {
       listedSaleValue: stockAndAlerts.listedSaleValue,
@@ -3623,6 +3630,13 @@ function addBusinessPositionRows(report: Bi04DashboardReport, add: AddBi04Row): 
   ] as const
   for (const [metricKey, label, metric] of components) {
     row(metricKey, `${label} (componente da posição, D-23)`, positionMetricToExportFields(metric))
+  }
+
+  if (position.openingRemaining) {
+    row('position_opening_receivable', 'Abertura ainda a receber',
+      positionMetricToExportFields(confirmedPositionAmount(position.openingRemaining.receivable)))
+    row('position_opening_payable', 'Abertura ainda a pagar',
+      positionMetricToExportFields(confirmedPositionAmount(position.openingRemaining.payable)))
   }
 
   // Os subtotais só somam o que é conhecido: com componente incompleto, saem como parciais.

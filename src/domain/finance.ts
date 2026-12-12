@@ -17,6 +17,10 @@ export type CashEntryOrigin =
   | ReservationCashOrigin
   | SaleCashOrigin
   | ExchangeCashOrigin
+  | 'opening_receipt'
+  | 'opening_payment'
+  | 'opening_receipt_reversal'
+  | 'opening_payment_reversal'
 
 export type FinancialObligationStatus = 'open' | 'partially_paid' | 'paid' | 'cancelled'
 
@@ -60,6 +64,10 @@ export const CASH_ENTRY_ORIGIN_LABELS: Record<CashEntryOrigin, string> = {
   ...RESERVATION_CASH_ORIGIN_LABELS,
   ...SALE_CASH_ORIGIN_LABELS,
   ...EXCHANGE_CASH_ORIGIN_LABELS,
+  opening_receipt: 'Recebimento de saldo de abertura',
+  opening_payment: 'Pagamento de saldo de abertura',
+  opening_receipt_reversal: 'Estorno de recebimento de abertura',
+  opening_payment_reversal: 'Estorno de pagamento de abertura',
 }
 
 export const OBLIGATION_STATUS_LABELS: Record<FinancialObligationStatus, string> = {

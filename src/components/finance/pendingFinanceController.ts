@@ -27,6 +27,7 @@ import {
   type FinanceErrorCode,
   type FinanceResult,
   type FinanceService,
+  type OpeningSettlementInput,
   type RecordSettlementInput,
   type RecordSettlementResult,
 } from '../../finance/types'
@@ -82,6 +83,7 @@ export interface PendingFinanceController {
   readonly expireSession: () => void
   readonly dismissResolution: () => void
   readonly submit: (attempt: SettlementAttempt) => Promise<void>
+  readonly submitOpening: (input: OpeningSettlementInput) => Promise<void>
   readonly submitObligation: (attempt: ObligationAttempt) => Promise<void>
   readonly resend: () => Promise<void>
   readonly check: () => Promise<void>
@@ -232,6 +234,12 @@ function createController(
     )
   }
 
+  function resolveOpening(key: string) {
+    resolve('record_opening_settlement', key, {
+      tone: 'success', obligationId: null, message: 'Movimento de abertura confirmado no caixa.',
+    }, true)
+  }
+
   function resolveObligation(key: string, result: CreateObligationResult, recovered: boolean) {
     const amount = formatBrlCents(result.originalAmountCents)
     const message = recovered
@@ -380,6 +388,29 @@ function createController(
       await sendSettlement(attempt, false)
     },
 
+    async submitOpening(input) {
+      sync()
+      if (!service.recordOpeningSettlement || snapshot.marker || snapshot.activity !== 'idle') return
+      const key = input.idempotencyKey
+      const commandType = 'record_opening_settlement'
+      const marker = { commandType, idempotencyKey: key, startedAt: new Date().toISOString() } as const
+      if (!savePendingFinanceCommandMarker(userId, companyId, marker)) {
+        reportBlockedBeforeSend(STORAGE_UNAVAILABLE_MESSAGE, null)
+        return
+      }
+      persisted = true
+      update({ marker, activity: 'submitting', detail: null, resolution: null })
+      handlers.onPendingMarkerChanged?.()
+      const res = await guard(service.recordOpeningSettlement(input))
+      if (!isCurrent(commandType, key)) return
+      if (res.ok) return resolveOpening(key)
+      if (res.code === 'session_expired') return expireSession()
+      if (isDefinitiveRejection(res.code, false)) {
+        resolve(commandType, key, { tone: 'error', obligationId: null, message: res.message }, false)
+      } else {
+        keepPending(LOST_RESPONSE_DETAIL)
+      }
+    },
     async submitObligation(attempt) {
       sync()
       if (snapshot.marker || snapshot.activity !== 'idle') {
@@ -458,7 +489,9 @@ function createController(
         return
       }
       if (res.data.status === 'completed') {
-        if (res.data.commandType === 'record_financial_settlement') {
+        if (res.data.commandType === 'record_opening_settlement') {
+          resolveOpening(key)
+        } else if (res.data.commandType === 'record_financial_settlement') {
           resolveSettlement(key, res.data.result, true)
         } else {
           resolveObligation(key, res.data.result, true)
@@ -482,9 +515,11 @@ function createController(
       keepPending(
         res.data.status === 'in_progress'
           ? IN_PROGRESS_DETAIL
-          : commandType === 'record_financial_settlement'
-            ? NOT_FOUND_SETTLEMENT_DETAIL
-            : NOT_FOUND_OBLIGATION_DETAIL,
+          : commandType === 'record_opening_settlement'
+            ? 'O movimento pode estar em trânsito. Verifique novamente ou cancele a tentativa.'
+            : commandType === 'record_financial_settlement'
+              ? NOT_FOUND_SETTLEMENT_DETAIL
+              : NOT_FOUND_OBLIGATION_DETAIL,
       )
     },
 
@@ -513,7 +548,9 @@ function createController(
         return
       }
       if (res.data.outcome === 'completed') {
-        if (res.data.commandType === 'record_financial_settlement') {
+        if (res.data.commandType === 'record_opening_settlement') {
+          resolveOpening(key)
+        } else if (res.data.commandType === 'record_financial_settlement') {
           resolveSettlement(key, res.data.result, true)
         } else {
           resolveObligation(key, res.data.result, true)

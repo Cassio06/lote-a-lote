@@ -61,9 +61,9 @@ function cashCells(row: CashExportRow): readonly Cell[] {
 
 function obligationCells(row: ObligationExportRow): readonly Cell[] {
   return [
-    [OBLIGATION_ORIGIN_LABELS[row.obligationOrigin] ?? row.obligationOrigin, 'free_text'],
+    [row.obligationOrigin === 'opening_payable' ? 'Saldo de abertura a pagar' : OBLIGATION_ORIGIN_LABELS[row.obligationOrigin] ?? row.obligationOrigin, 'free_text'],
     [OBLIGATION_STATUS_LABELS[row.status] ?? row.status, 'free_text'],
-    [row.isOverdue ? 'Sim' : 'Não', 'free_text'],
+    [row.isOverdue === null ? null : row.isOverdue ? 'Sim' : 'Não', 'free_text'],
     [row.description, 'free_text'],
     [formatCentsAsCsvReais(row.originalAmountCents), 'numeric_or_code'],
     [formatCentsAsCsvReais(row.remainingAmountCents), 'numeric_or_code'],

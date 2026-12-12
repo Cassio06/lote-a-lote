@@ -30,6 +30,7 @@ import type {
 } from '../../finance/types'
 import { downloadFile } from '../../app/downloadFile'
 import { buildFinanceCsv } from '../../finance/financeCsv'
+import { OpeningBalancesPanel } from './OpeningBalancesPanel'
 import { PlusIcon, RefreshIcon } from '../Icons'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from './financeStyles'
 import type {
@@ -1079,11 +1080,16 @@ export function FinanceOverviewView({
             </Panel>
           </div>
 
+          {service.queryOpeningSettlements && service.recordOpeningSettlement && (
+            <OpeningBalancesPanel key={reloadToken + ':' + revision} companyId={companyId}
+              controller={controller} query={service.queryOpeningSettlements} locked={locked} />
+          )}
+
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-start">
             <Panel
               id="titulo-obrigacoes"
               title="Obrigações"
-              note="Filtradas por origem e situação, sem limite de período."
+              note="Filtradas por origem e situação, sem limite de período. Sem filtro de origem, o CSV também inclui contas da abertura."
             >
               {exportEntries ? (
                 <ExportControl

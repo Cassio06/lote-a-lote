@@ -307,6 +307,7 @@ type PositionOpeningHeader = Pick<
 >
 type PositionComponentsRead = Bi04PositionComponentsSnapshot & {
   readonly opening: PositionOpeningHeader | null
+  readonly openingOriginal: { receivable: bigint; payable: bigint } | null
 }
 
 function parsePositionStock(raw: unknown): Bi04PositionComponentsSnapshot['stockCost'] | null {
@@ -341,7 +342,7 @@ function parsePositionCents(raw: unknown) {
 }
 
 function parsePositionComponentsPayload(raw: unknown): PositionComponentsRead | null {
-  if (!isRecord(raw) || raw.contractVersion !== 'bi04-position-components.v2' || raw.singleSnapshot !== true) return null
+  if (!isRecord(raw) || raw.contractVersion !== 'bi04-position-components.v3' || raw.singleSnapshot !== true) return null
   if (raw.scope !== 'company_unfiltered_current_position') return null
   const companyId = asNonEmptyString(raw.companyId)
   const positionDate = asNonEmptyString(raw.positionDate)
@@ -361,7 +362,17 @@ function parsePositionComponentsPayload(raw: unknown): PositionComponentsRead | 
     opening = { openingId, referenceDate, reviewVersion, serverTimezone }
   }
   const openingBalances = raw.openingBalances
-  if (!isRecord(openingBalances) || typeof openingBalances.notLinkedToSettlements !== 'boolean') return null
+  if (!isRecord(openingBalances) || openingBalances.notLinkedToSettlements !== false) return null
+  const parseBalance = (balance: unknown) => {
+    if (!isRecord(balance)) return null
+    const original = parsePositionCents(balance.amountCents)
+    const remaining = parsePositionCents(balance.remainingCents)
+    if (original === null || remaining === null || remaining > original) return null
+    return { original, remaining }
+  }
+  const incoming = parseBalance(openingBalances.receivable)
+  const outgoing = parseBalance(openingBalances.payable)
+  if (opening ? !incoming || !outgoing : openingBalances.receivable !== null || openingBalances.payable !== null) return null
   const stockCost = parsePositionStock(raw.physicalStock)
   if (!isRecord(raw.operationalReceivables) || !isRecord(raw.payables) ||
     !isRecord(raw.saleCharges) || !isRecord(raw.refundableReservationDeposits)) return null
@@ -374,13 +385,14 @@ function parsePositionComponentsPayload(raw: unknown): PositionComponentsRead | 
   return {
     companyId, positionDate, opening, cashProof, stockCost,
     receivablesCents, payablesCents, saleChargesCents, refundableDepositsCents,
-    openingBalancesNotLinkedToSettlements: openingBalances.notLinkedToSettlements,
+    openingOriginal: incoming && outgoing ? { receivable: incoming.original, payable: outgoing.original } : null,
+    openingRemaining: incoming && outgoing ? { receivable: incoming.remaining, payable: outgoing.remaining } : null,
   }
 }
 
 function matchesPositionOpening(snapshot: PositionComponentsRead, persisted: PersistedOpeningState | null): boolean {
   const { opening, cashProof } = snapshot
-  if (!persisted) return opening === null && cashProof.opening === null && !snapshot.openingBalancesNotLinkedToSettlements
+  if (!persisted) return opening === null && cashProof.opening === null && snapshot.openingRemaining === null
   if (!opening || opening.openingId !== persisted.openingId || opening.referenceDate !== persisted.referenceDate ||
     opening.reviewVersion !== persisted.reviewVersion || opening.serverTimezone !== persisted.serverTimezone) return false
 
@@ -392,9 +404,11 @@ function matchesPositionOpening(snapshot: PositionComponentsRead, persisted: Per
       cashHeader.openingCashAmountState !== cashBalance.amountState || cashHeader.openingCashBalanceCents !== BigInt(cashBalance.amountCents)
     : cashHeader !== null) return false
 
-  return snapshot.openingBalancesNotLinkedToSettlements === persisted.balances.some(
-    (balance) => balance.nature !== 'cash' && balance.amountCents > 0,
-  )
+  const original = snapshot.openingOriginal
+  return original !== null && (['receivable', 'payable'] as const).every((nature) => {
+    const balance = persisted.balances.find((row) => row.nature === nature)
+    return balance !== undefined && original[nature] === BigInt(balance.amountCents)
+  })
 }
 
 export function createSupabaseBi04DashboardService(
