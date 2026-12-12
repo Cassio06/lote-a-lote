@@ -1,6 +1,6 @@
 # Estado atual do Hardware Manager
 
-Atualizado em 12/12/2026. A frente de trabalho é MIG-03, sobre a NEG-04 aprovada. O MVP tem 15 de 25 marcos obrigatórios com aceite técnico (60%). Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
+Atualizado em 12/12/2026. A frente de trabalho é BI-02 e ALT-01. O MVP tem 17 de 25 marcos obrigatórios com aceite técnico (68%). Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
 
 | Entrega | Estado e referência |
 | --- | --- |
@@ -15,14 +15,14 @@ Atualizado em 12/12/2026. A frente de trabalho é MIG-03, sobre a NEG-04 aprovad
 
 ## Quadro de trabalho
 
-Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO_ENTREGAS.md). O objetivo do ciclo atual é preparar a abertura de saldos e a conciliação da migração.
+Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO_ENTREGAS.md). O objetivo do ciclo atual é implementar os rankings e os alertas de estoque parado.
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em execução | MIG-03 · Conciliação e abertura | Prévia aprovada em `29278d0`. Confirmação e corretivo `dfafb79` incorporados em `a79c20e`. Reexecutei 46 testes focados dos dois fluxos. O CI combinado aguarda correção da asserção do marcador de descarte. Data de corte e saldos reais ficam para o ensaio privado. [Parecer](REVISOES.md#aceite-técnico-da-prévia-mig-03) · [Preparação](tarefas/MIG-03-PREPARACAO.md). |
-| Em execução | BI-01 · Métricas mensais | Consulta aprovada em `4bd74ec`. Fechamento e despesas gerais em `a79c20e`, aguardando o mesmo CI combinado. Visão conciliada segue para uma etapa própria. [Preparação](tarefas/BI-01-PREPARACAO.md) · [Parecer](REVISOES.md#aceite-técnico-da-consulta-integrada-bi-01). |
-| Em execução | BI-02 · Rankings | Claude Sonnet 5.5 High prepara o contrato sobre `a79c20e`, com volume, giro, coortes e rentabilidade. [Preparação](tarefas/BI-02-PREPARACAO.md). |
-| Em execução | ALT-01 · Alertas internos | Antigravity Neon High prepara o contrato de idade por ciclo, faixas e deduplicação, seguindo D-08. |
+| Aceite de Cássio | MIG-03 · Conciliação e abertura | Aceite técnico em `e6a385c`, CI `48942161007` verde. Prévia e confirmação integradas, com recuperação por recibo após perda de resposta. Data de corte e saldos reais ficam para o ensaio privado da MIG-05. [Parecer](REVISOES.md#aceite-técnico-integrado-da-mig-03-e-da-bi-01). |
+| Aceite de Cássio | BI-01 · Métricas mensais | Aceite técnico em `e6a385c`, CI `48942161007` verde. Consulta, fechamento e despesas gerais integrados. Visão conciliada segue na BI-04. [Parecer](REVISOES.md#aceite-técnico-integrado-da-mig-03-e-da-bi-01). |
+| Em execução | BI-02 · Rankings | Contrato compilável em `8864cbf` com 57 testes sintéticos reexecutados. Corretivo de competência dos ajustes pós-venda encaminhado antes de liberar a implementação. [Preparação](tarefas/BI-02-PREPARACAO.md). |
+| Em execução | ALT-01 · Alertas internos | Contrato revisado em `62c6c43` com 55 testes sintéticos reexecutados. Persistência, avaliação e serviço Supabase encaminhados a partir desse checkpoint. |
 | Aceite de Cássio | NEG-04 · Estornos, devoluções e descarte | Aceite técnico em `c17427e`, CI `48921112637` verde. Validação física e integração estável pendentes. [Parecer](REVISOES.md#aceite-técnico-da-neg-04). |
 | Aceite de Cássio | MIG-02 · Confirmação de histórico | Aceite técnico em `4a059bd`, CI `48909851771` verde. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-mig-02). |
 | Aceite de Cássio | MIG-01 · Preparação de planilhas | Aceite técnico em `4fe471c`. Validação física pendente. A efetivação do histórico e o ensaio privado seguem MIG-02/03/05. |
@@ -48,4 +48,4 @@ Os 30% Codex, 40% Antigravity e 30% Claude orientam responsabilidades. A ordem a
 
 - Preserve React, TypeScript, Vite, Tailwind, Supabase e PostgreSQL, a direção visual D-21 e o mês da venda para lucro. O caixa segue pagamentos efetivos. Confira as [decisões registradas](DECISOES.md) antes de tocar em trocas de várias unidades, estornos, migração ou métricas.
 - Com o Antigravity bloqueado pela cota, Codex pode assumir a tarefa de backend em andamento. Em troca de sessão ou conta autorizada, reconfirme o checkpoint remoto, a branch e o diff local antes de operar. Código escrito pelo Codex requer revisão por outro agente antes do aceite.
-- Retome pela [preparação de MIG-03](tarefas/MIG-03-PREPARACAO.md) e pelo [parecer integrado de NEG-04](REVISOES.md#aceite-técnico-da-neg-04). Em cada marco, registre SHA, testes, aceite, pendências e o responsável seguinte.
+- Retome pela [preparação da BI-02](tarefas/BI-02-PREPARACAO.md) e pela [decisão de alertas](DECISOES.md#decisão-de-trabalho-para-d-08--12122026). Em cada marco, registre SHA, testes, aceite, pendências e o responsável seguinte.

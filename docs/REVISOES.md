@@ -310,6 +310,22 @@ O Antigravity prepara a correção aditiva e as provas no banco com as duas migr
 
 Em `5b6d986`, a migration aditiva mantém os dois novos comandos e os 19 anteriores, com isolamento por ator e empresa e guarda de responsável ativo. O teste combinado cobre o recibo, o abandono de tentativa e a autorização nos dois fluxos. Com a coexistência verificada no diff e nos testes locais do Antigravity, liberei o trabalho das interfaces em pastas separadas. O CI combinado `48938302862` ainda estava em andamento. O CI isolado da BI-01 `48936773821` falhou no teste Chromium ao consultar `document.body` antes de a navegação renderizá-lo. A espera foi encaminhada para correção separada.
 
+## Aceite técnico integrado da MIG-03 e da BI-01
+
+Aprovadas tecnicamente em `e6a385cca500130470745c36b115ec044210a9ac`, na branch `feat/mig03-bi01-confirmacoes`. O CI `48942161007` passou nesse SHA com lint, tipos, testes unitários, build, integração em Supabase efêmero e jornadas de abertura e fechamento no Chromium. [CI combinado](https://github.com/Cassio06/hardware-manager/actions/runs/48942161007).
+
+A abertura confirma o conteúdo revisado, recupera o recibo quando a resposta se perde e aborta o envio se a preparação ou a ciência mudar durante a validação. O fechamento exige evidência explícita, permite conferir o histórico e revalida o resultado após mudanças retroativas. Os fluxos preservam o isolamento por empresa, o reaproveitamento da chave em resultado incerto e o resultado gerencial separado do caixa. Foram reexecutados 46 testes focados do combinado antes dos corretivos e 49 após o ajuste da corrida da abertura.
+
+O último commit altera só o teste do marcador de descarte da NEG-04. A prova compara os quatro campos permitidos no JSON com uma chave que contém `450`. Os 11 testes focados de descarte passaram na reexecução independente.
+
+O ensaio com data de corte e saldos reais segue na MIG-05. A visão conciliada da inteligência segue na BI-04. A validação em aparelho físico permanece pendente.
+
+## Revisão dos contratos ALT-01 e BI-02
+
+Na ALT-01, os 55 testes focados passaram em `62c6c43`. O contrato foi liberado para a persistência, seguindo a regra de suspensão de D-08. O registro de alertas e as provas de concorrência e isolamento pertencem ao incremento de backend.
+
+Na BI-02, os 57 testes focados passaram em `8864cbf`. A inspeção encontrou divergência do lucro por competência para ajustes de vendas anteriores e falta de recorte inicial em ajustes sem linha. Encaminhei o corretivo com prova de venda e ajuste em meses diferentes, preservando volume e giro da coorte de venda.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |

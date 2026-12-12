@@ -57,7 +57,7 @@ O resultado após despesas gerais é uma métrica operacional separada. Deduz de
 
 ## Decisão de trabalho para D-08 · 12/12/2026
 
-Os alertas internos de estoque parado começam aos 16, 31 e 46 dias, com limites configuráveis por categoria e deduplicação por unidade, faixa e ciclo. Reservas e manutenções continuam no estoque físico e preservam a idade. Por padrão, esses estados suspendem novos alertas acionáveis até a volta à disponibilidade. A política da categoria pode incluir esses estados. Quando a aplicação volta a verificar após uma pausa, o aviso destaca a faixa atual.
+Os alertas internos de estoque parado começam aos 16, 31 e 46 dias, com limites configuráveis por categoria e deduplicação por unidade, faixa e ciclo. Reservas e manutenções continuam no estoque físico e preservam a idade. Por padrão, esses estados suspendem novos avisos e retiram os alertas já abertos da fila acionável. Os alertas abertos continuam no histórico com o motivo da suspensão. Na volta à disponibilidade, reavalia-se a faixa atual, com a mesma chave de deduplicação. A política da categoria pode incluir reservados ou itens em manutenção. Quando a aplicação volta a verificar após uma pausa, o aviso destaca a faixa atual.
 
 ## Podem ser fechadas antes da tarefa afetada
 
