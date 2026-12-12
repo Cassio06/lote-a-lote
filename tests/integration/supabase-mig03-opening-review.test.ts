@@ -585,6 +585,201 @@ describe('BI-04 · Vínculo da base mensal à revisão', () => {
     expect(await readValues(8)).toEqual({ status: 'blocked', reason: 'history_proof_unverified' })
   })
 
+  type MonthValues = Record<string, unknown>
+  const readMonth = async (month: number, year = 2026): Promise<MonthValues> => (await client.query<{ v: MonthValues }>(
+    'select internal.compute_bi04_unambiguous_month_values($1, $2, $3) as v', [company, year, month],
+  )).rows[0]!.v
+  const backdate = async (ids: readonly string[]) => {
+    await client.query('set local session_replication_role = replica')
+    await client.query("update public.legacy_sales_records set imported_at = now() - interval '1 day' where id = any($1::uuid[])", [ids])
+    await client.query('set local session_replication_role = origin')
+  }
+  /** Confirma a abertura com a prova mensal e aplica as decisões escolhidas sobre pares legado/venda. */
+  const confirmWith = async (decisions: readonly { legacy: string; sale: string; decision: 'link_same_fact' | 'distinct_occurrences' }[] = []) => {
+    const input = {
+      ...review(),
+      includeMonthlyHistoryProof: true,
+      overlapDecisions: decisions.map((item) => {
+        const pairKey = `overlap:${item.legacy}::${item.sale}`
+        return { pairKey, decision: item.decision, acknowledgedPairKeys: [pairKey], note: null }
+      }),
+    } as ReviewOpeningInput
+    const preview = (await client.query<{ data: { contentHash: string; reviewContextHash: string } }>(
+      'select public.review_migration_opening($1, $2) as data', [company, JSON.stringify(input)],
+    )).rows[0]!.data
+    await client.query('select * from public.confirm_migration_opening($1, $2, $3, true, $4)', [
+      company, randomUUID(), `${preview.contentHash}.${preview.reviewContextHash}`, JSON.stringify(input),
+    ])
+  }
+  const liveLinkCounts = async (month: number) => {
+    const { rows } = await client.query<{ proof: { liveOverlapMonths: { competenceKey: string; evidence: { linkCounts: Record<string, number> } }[] } }>(
+      'select public.query_opening_monthly_history_evidence($1) as proof', [company],
+    )
+    const key = `2026-${String(month).padStart(2, '0')}`
+    return rows[0]!.proof.liveOverlapMonths.find((entry) => entry.competenceKey === key)?.evidence.linkCounts
+  }
+  const expectBlocked = (value: MonthValues, reason: string) => {
+    expect(value).toEqual({ status: 'blocked', reason })
+    expect(JSON.stringify(value)).not.toMatch(/\d/)
+  }
+
+  it('só entra o mês cujo vínculo é distinto ou comprovadamente ausente; 1:1, divergência e par sem decisão ficam de fora', async () => {
+    await client.query("select set_config('request.jwt.claim.sub', $1, true)", [owner])
+    const legacy = await seedLegacy([
+      { label: 'Placa vinculada', month: 1, revenue: 150_000, cost: 100_000 },
+      { label: 'Fonte divergente', month: 2, revenue: 90_000, cost: 50_000 },
+      { label: 'Caixa sem decisão', month: 3, revenue: 150_000, cost: 100_000 },
+      { label: 'Cabo distinto', month: 4, revenue: 70_000, cost: 30_000 },
+      { label: 'Peça única', month: 5, revenue: 12_345, cost: 2_345 },
+    ])
+    await backdate(legacy)
+    const sales = await seedSales([
+      { titles: ['Placa vinculada'], date: '2026-01-10', revenue: 150_000, cost: 100_000 },
+      { titles: ['Fonte divergente 650W'], date: '2026-02-10', revenue: 80_000, cost: 50_000 },
+      { titles: ['Caixa sem decisão'], date: '2026-03-10', revenue: 150_000, cost: 100_000 },
+      { titles: ['Cabo distinto'], date: '2026-04-10', revenue: 70_000, cost: 30_000 },
+    ])
+    await confirmWith([
+      { legacy: legacy[0]!, sale: sales[0]!, decision: 'link_same_fact' },
+      { legacy: legacy[1]!, sale: sales[1]!, decision: 'link_same_fact' },
+      { legacy: legacy[3]!, sale: sales[3]!, decision: 'distinct_occurrences' },
+    ])
+
+    expect(await liveLinkCounts(1)).toMatchObject({ linked: 1, pendingValueDecision: 0, unreconciled: 0 })
+    expect(await liveLinkCounts(2)).toMatchObject({ linked: 0, pendingValueDecision: 1, unreconciled: 0 })
+    expect(await liveLinkCounts(3)).toMatchObject({ linked: 0, pendingValueDecision: 0, unreconciled: 1 })
+    expect(await liveLinkCounts(4)).toMatchObject({ distinct: 1, verifiedNoCandidate: 0 })
+    expect(await liveLinkCounts(5)).toMatchObject({ distinct: 0, verifiedNoCandidate: 1 })
+
+    expectBlocked(await readMonth(1), 'linked_values_pending')
+    expectBlocked(await readMonth(2), 'overlap_unresolved')
+    expectBlocked(await readMonth(3), 'overlap_unresolved')
+    // Distinto soma as duas fontes; sem candidato é só o legado. Nenhum campo é nulo.
+    expect(await readMonth(4)).toEqual({
+      status: 'candidate', competenceKey: '2026-04', netRevenueCents: '140000', recognizedCostCents: '60000', salesProfitCents: '80000',
+    })
+    expect(await readMonth(5)).toEqual({
+      status: 'candidate', competenceKey: '2026-05', netRevenueCents: '12345', recognizedCostCents: '2345', salesProfitCents: '10000',
+    })
+  })
+
+  it('taxa, frete, ajuste, recuperação de encargo e descarte não passam em silêncio', async () => {
+    await client.query("select set_config('request.jwt.claim.sub', $1, true)", [owner])
+    const [fee, freight, adjusted, recovered] = await seedSales([
+      { titles: ['Venda com taxa'], date: '2026-01-10' },
+      { titles: ['Venda com frete'], date: '2026-02-10' },
+      { titles: ['Venda com ajuste'], date: '2026-03-10' },
+      { titles: ['Venda com recuperação'], date: '2026-04-10' },
+      { titles: ['Venda para descarte'], date: '2026-05-10' },
+      { titles: ['Venda limpa'], date: '2026-06-10' },
+    ])
+    await client.query('set local session_replication_role = replica')
+    for (const [sale, column] of [[fee, 'fee_amount_cents'], [freight, 'seller_freight_amount_cents']] as const) {
+      await client.query(
+        `update public.sale_lines set ${column} = 1000, allocated_charges_cents = 1000, net_revenue_amount_cents = charged_amount_cents - 1000,
+           profit_cents = charged_amount_cents - 1000 - total_cost_cents where sale_id = $1`, [sale],
+      )
+      await client.query(
+        `update public.sales set ${column} = 1000, total_charges_cents = 1000, net_revenue_amount_cents = charged_amount_cents - 1000,
+           profit_cents = charged_amount_cents - 1000 - total_cost_cents where id = $1`, [sale],
+      )
+    }
+    await client.query(
+      `insert into public.sale_adjustments (company_id, sale_id, adjustment_kind, effective_date, competence_year,
+         competence_month, reason, affected_line_count, revenue_adjustment_cents, cost_completeness,
+         reintegrated_cost_cents, profit_impact_cents, actor_source, command_execution_id)
+       values ($1, $2, 'post_sale_discount', '2026-03-20', 2026, 3, 'Ajuste sintético', 1, 500, 'not_applicable', 0, -500,
+         'system', gen_random_uuid())`, [company, adjusted],
+    )
+    await client.query(
+      `insert into public.sale_charge_recoveries (company_id, sale_id, charge_id, charge_kind, amount_cents, effective_date,
+         competence_year, competence_month, reason, actor_source, command_execution_id)
+       values ($1, $2, gen_random_uuid(), 'sale_fee', 700, '2026-04-20', 2026, 4, 'Recuperação sintética', 'system', gen_random_uuid())`,
+      [company, recovered],
+    )
+    await client.query(
+      `insert into public.inventory_item_disposals (company_id, item_id, cycle_number, disposal_date, competence_year,
+         competence_month, reason_code, previous_status, previous_item_version, cost_state, base_cost_cents,
+         management_loss_cents, loss_state, event_id, command_execution_id, actor_user_id)
+       values ($1, gen_random_uuid(), 1, '2026-05-20', 2026, 5, 'obsolete', 'available', 1, 'known', 900, 900,
+         'recognized', gen_random_uuid(), gen_random_uuid(), $2)`, [company, owner],
+    )
+    await client.query('set local session_replication_role = origin')
+    await confirmWith()
+    for (const month of [1, 2, 3, 4, 5]) expectBlocked(await readMonth(month), 'operational_value_basis_pending')
+    expect(await readMonth(6)).toMatchObject({ status: 'candidate', competenceKey: '2026-06' })
+  })
+
+  it('mantém os centavos exatos acima de 2^53, com lucro negativo e sem campo nulo', async () => {
+    await client.query("select set_config('request.jwt.claim.sub', $1, true)", [owner])
+    const [legacy] = await seedLegacy([{ label: 'Lote legado alto', month: 1, revenue: 100_000_000_000, cost: 1 }])
+    await backdate([legacy!])
+    await seedSales([
+      { titles: ['Lote operacional alto'], date: '2026-01-10', revenue: 9_000_000_000_000_000, cost: 2 },
+      { titles: ['Outro lote operacional alto'], date: '2026-01-11', revenue: 9_000_000_000_000_000, cost: 1 },
+      { titles: ['Venda no prejuízo'], date: '2026-02-10', revenue: 1_000, cost: 5_000 },
+    ])
+    await confirmWith()
+    const high = await readMonth(1)
+    expect(high).toEqual({
+      status: 'candidate', competenceKey: '2026-01',
+      netRevenueCents: '18000100000000000', recognizedCostCents: '4', salesProfitCents: '18000099999999996',
+    })
+    expect(Number.isSafeInteger(Number(high.netRevenueCents))).toBe(false)
+    expect(await readMonth(2)).toEqual({
+      status: 'candidate', competenceKey: '2026-02', netRevenueCents: '1000', recognizedCostCents: '5000', salesProfitCents: '-4000',
+    })
+  })
+
+  it('bloqueia janela atravessada, mês fora da janela e leitura após retroativo de qualquer fonte', async () => {
+    await client.query("select set_config('request.jwt.claim.sub', $1, true)", [owner])
+    await seedSales([
+      { titles: ['Primeira venda'], date: '2026-03-10' },
+      { titles: ['Venda no mês do corte'], date: '2026-11-05' },
+      { titles: ['Venda após o corte'], date: '2026-12-05' },
+    ])
+    await confirmWith()
+    expect(await readMonth(3)).toMatchObject({ status: 'candidate' })
+    expect(await readMonth(4)).toEqual({ status: 'no_data' })
+    expectBlocked(await readMonth(2), 'month_outside_attested_window')
+    expectBlocked(await readMonth(12, 2025), 'month_outside_attested_window')
+    expectBlocked(await readMonth(11), 'month_outside_attested_window')
+    expectBlocked(await readMonth(12), 'month_outside_attested_window')
+
+    await seedSales([{ titles: ['Venda retroativa'], date: '2026-04-15' }])
+    for (const month of [3, 4, 11]) expectBlocked(await readMonth(month), 'history_proof_unverified')
+  })
+
+  it('mantém a função privada, estável e na mesma fotografia da prova', async () => {
+    const { rows } = await client.query<{ name: string; volatility: string; definer: boolean; config: string[] | null }>(
+      `select p.proname as name, p.provolatile as volatility, p.prosecdef as definer, p.proconfig as config
+       from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where (n.nspname = 'internal' and p.proname in ('compute_bi04_unambiguous_month_values',
+           'compute_bi04_monthly_overlap_evidence', 'compute_bi04_monthly_source_evidence', 'compute_bi04_review_monthly_inputs',
+           'compute_bi01_period_evidence'))
+         or (n.nspname = 'public' and p.proname = 'query_opening_monthly_history_evidence')
+       order by p.proname`,
+    )
+    expect(rows.map((row) => row.name)).toEqual([
+      'compute_bi01_period_evidence', 'compute_bi04_monthly_overlap_evidence', 'compute_bi04_monthly_source_evidence',
+      'compute_bi04_review_monthly_inputs', 'compute_bi04_unambiguous_month_values', 'query_opening_monthly_history_evidence',
+    ])
+    // Tudo STABLE: a prova e os valores são lidos na mesma fotografia da consulta.
+    expect(rows.every((row) => row.volatility === 's')).toBe(true)
+    const own = rows.find((row) => row.name === 'compute_bi04_unambiguous_month_values')!
+    expect(own.definer).toBe(false)
+    expect(own.config).toEqual(['search_path=pg_catalog'])
+    const grants = await client.query<{ role: string; allowed: boolean }>(
+      `select r as role, has_function_privilege(r, 'internal.compute_bi04_unambiguous_month_values(uuid, integer, integer)', 'execute') as allowed
+       from unnest(array['public', 'anon', 'authenticated', 'service_role']) as r`,
+    )
+    expect(grants.rows.filter((row) => row.allowed)).toEqual([])
+    await client.query("select set_config('request.jwt.claim.sub', $1, true)", [owner])
+    await client.query('set local role authenticated')
+    await expect(client.query('select internal.compute_bi04_unambiguous_month_values($1, 2026, 8)', [company]))
+      .rejects.toMatchObject({ code: '42501' })
+  })
+
   it('preserva a revisão v4 antiga e vincula o digest mensal apenas com opt-in', async () => {
     await client.query("select set_config('request.jwt.claim.sub', $1, true)", [owner])
     expect((await reviewRaw(true)).context.monthlyHistoryProof).toEqual({ status: 'empty' })
