@@ -169,6 +169,7 @@ export interface ExchangeReceivedLineItem {
   readonly initialOperationalStatus: ExchangeReceivedInitialStatus
   readonly currentOperationalStatus: ItemOperationalStatus
   readonly currentItemVersion: number
+  readonly currentCycleNumber?: number
   readonly tradedInEventId: string
   readonly originAcquisitionId: string | null
   readonly originAcquisitionTitle: string | null
@@ -229,6 +230,10 @@ export interface ExchangeDownstreamResaleSummary {
   readonly saleLineId: string
   readonly receivedItemId: string
   readonly receivedItemSku: string
+  readonly itemCycleNumber?: number
+  readonly returnedInAdjustmentId?: string | null
+  readonly adjustedRevenueCents?: MoneyCents
+  readonly adjustmentProfitImpactCents?: SignedMoneyCents | null
   readonly deliveryDate: string
   readonly competenceYear: number
   readonly competenceMonth: number
@@ -336,6 +341,7 @@ export interface ExchangeLineageNode {
   readonly category: string
   readonly condition: ItemCondition
   readonly operationalStatus: ItemOperationalStatus
+  readonly currentCycleNumber?: number
   readonly chainDepth: number
   readonly entryDate: string | null
   readonly originAcquisitionId: string | null
@@ -367,6 +373,8 @@ export type ExchangeLineageCashEventKind =
   | 'sale_receipt'
   | 'reservation_deposit_carried'
 
+export type ExchangeLineagePostSaleCashEventKind = 'sale_refund' | 'sale_charge_recovery'
+
 /**
  * Escopo de atribuição de um evento real de caixa na linhagem:
  * - `'exchange_lineage_only'`: movimento pertence exclusivamente a unidades desta linhagem
@@ -388,8 +396,22 @@ export type ExchangeLineageCashEventScope = 'exchange_lineage_only' | 'shared_ki
 export interface ExchangeLineageCashEvent {
   readonly cashEntryId: string
   readonly kind: ExchangeLineageCashEventKind
+  readonly entryDirection?: 'inflow' | 'outflow'
   readonly sourceId: string
   /** IDs das unidades desta linhagem alcançadas por este lançamento real de caixa. */
+  readonly relatedItemIds: readonly string[]
+  readonly attributionScope: ExchangeLineageCashEventScope
+  readonly effectiveDate: string
+  readonly amountCents: MoneyCents
+  readonly paymentMethod: PaymentMethod | null
+  readonly reconciliationStatus: ReconciliationStatus
+}
+
+export interface ExchangeLineagePostSaleCashEvent {
+  readonly cashEntryId: string
+  readonly kind: ExchangeLineagePostSaleCashEventKind
+  readonly entryDirection: 'inflow' | 'outflow'
+  readonly sourceId: string
   readonly relatedItemIds: readonly string[]
   readonly attributionScope: ExchangeLineageCashEventScope
   readonly effectiveDate: string
@@ -431,6 +453,8 @@ export interface ExchangeLineageChainSummary {
   readonly hasSharedKitSaleCashEvents: boolean
   /** Caixa exclusivo da linhagem (`totalBootCashReceivedCents + totalSaleCashCollectedCents`). */
   readonly totalCashCollectedCents: AggregateMoneyCents
+  readonly totalSaleCashRefundedCents?: AggregateMoneyCents
+  readonly totalSaleChargeRecoveredCents?: AggregateMoneyCents
   readonly currentInStockCarriedCostTotalCents: AggregateMoneyCents
   readonly accumulatedRealizedProfitCents: AggregateMoneyCents
   /** Lucro gerencial discriminado por mês de competência das revendas (RF-06 / CA-09). */
@@ -452,6 +476,7 @@ export interface ExchangeLineageChain {
   readonly nodes: readonly ExchangeLineageNode[]
   readonly edges: readonly ExchangeLineageEdge[]
   readonly cashEvents: readonly ExchangeLineageCashEvent[]
+  readonly postSaleCashEvents?: readonly ExchangeLineagePostSaleCashEvent[]
   readonly summary: ExchangeLineageChainSummary
 }
 

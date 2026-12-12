@@ -297,4 +297,129 @@ describe('FIN-01 · Serviço Supabase financeiro (precisão BigInt, cobertura e 
     expect(res.data.cashEntries[0]?.obligationId).toBeNull()
     expect(res.data.cashEntries[0]?.originReservationId).toBe('res-1')
   })
+
+  it('consulta relatório gerencial separado de caixa com ajustes, recuperações e perdas de descarte conhecido/desconhecido', async () => {
+    const client = createMockSupabaseClient(async (fn) => {
+      expect(fn).toBe('query_company_managerial_result')
+      return {
+        error: null,
+        data: {
+          company_id: 'comp-1',
+          business_date: '2026-05-10',
+          timezone: 'America/Sao_Paulo',
+          date_from: '2026-03-01',
+          date_to: '2026-05-31',
+          summary: {
+            sales_net_revenue_cents: '120000',
+            sales_known_cost_cents: '80000',
+            sales_known_profit_cents: '40000',
+            sales_complete_cost_count: 1,
+            sales_incomplete_cost_count: 0,
+            adjustments_revenue_impact_cents: '-120000',
+            adjustments_reintegrated_cost_cents: '80000',
+            adjustments_known_profit_impact_cents: '-40000',
+            adjustments_complete_count: 1,
+            adjustments_incomplete_cost_count: 0,
+            charge_recoveries_total_cents: '5000',
+            disposal_count: 2,
+            disposal_known_cost_count: 1,
+            disposal_unknown_cost_count: 1,
+            disposal_known_loss_cents: '65000',
+            disposal_profit_impact_cents: '-65000',
+            disposal_loss_coverage: 'partial',
+            net_known_managerial_result_cents: '-60000',
+            has_incomplete_cost_coverage: true,
+          },
+          by_month: [
+            {
+              competence_year: 2026,
+              competence_month: 3,
+              sales_net_revenue_cents: '120000',
+              sales_known_profit_cents: '40000',
+              sales_incomplete_cost_count: 0,
+              adjustments_revenue_impact_cents: '0',
+              adjustments_reintegrated_cost_cents: '0',
+              adjustments_known_profit_impact_cents: '0',
+              adjustments_incomplete_cost_count: 0,
+              charge_recoveries_total_cents: '0',
+              disposal_count: 0,
+              disposal_known_cost_count: 0,
+              disposal_unknown_cost_count: 0,
+              disposal_known_loss_cents: '0',
+              net_known_managerial_result_cents: '40000',
+              has_incomplete_cost_coverage: false,
+            },
+            {
+              competence_year: 2026,
+              competence_month: 4,
+              sales_net_revenue_cents: '0',
+              sales_known_profit_cents: '0',
+              sales_incomplete_cost_count: 0,
+              adjustments_revenue_impact_cents: '-120000',
+              adjustments_reintegrated_cost_cents: '80000',
+              adjustments_known_profit_impact_cents: '-40000',
+              adjustments_incomplete_cost_count: 0,
+              charge_recoveries_total_cents: '5000',
+              disposal_count: 2,
+              disposal_known_cost_count: 1,
+              disposal_unknown_cost_count: 1,
+              disposal_known_loss_cents: '65000',
+              net_known_managerial_result_cents: '-100000',
+              has_incomplete_cost_coverage: true,
+            },
+          ],
+          disposals: [
+            {
+              event_id: 'ev-disp-1',
+              item_id: 'item-d1',
+              sku: 'HM-0010',
+              title: 'Placa com curto',
+              cycle_number: 2,
+              disposal_date: '2026-04-20',
+              competence_year: 2026,
+              competence_month: 4,
+              reason: 'Curto irreparável após avaliação',
+              cost_state: 'known',
+              remaining_cost_cents: 65000,
+              managerial_loss_cents: 65000,
+              recorded_at: '2026-04-20T14:00:00Z',
+            },
+            {
+              event_id: 'ev-disp-2',
+              item_id: 'item-d2',
+              sku: 'HM-0011',
+              title: 'Peça sem custo alocado',
+              cycle_number: 1,
+              disposal_date: '2026-04-21',
+              competence_year: 2026,
+              competence_month: 4,
+              reason: 'Inviável para reparo',
+              cost_state: 'unknown',
+              remaining_cost_cents: null,
+              managerial_loss_cents: null,
+              recorded_at: '2026-04-21T14:00:00Z',
+            },
+          ],
+          adjustments: [],
+          charge_recoveries: [],
+        },
+      }
+    })
+
+    const service = createSupabaseFinanceService(client)
+    const res = await service.queryManagerialResult?.('comp-1', {
+      dateFrom: '2026-03-01',
+      dateTo: '2026-05-31',
+    })
+    expect(res?.ok).toBe(true)
+    if (!res || !res.ok) return
+    expect(res.data.summary.disposalLossCoverage).toBe('partial')
+    expect(res.data.summary.disposalKnownLossCents).toBe(65000n)
+    expect(res.data.summary.disposalProfitImpactCents).toBe(-65000n)
+    expect(res.data.summary.netKnownManagerialResultCents).toBe(-60000n)
+    expect(res.data.summary.hasIncompleteCostCoverage).toBe(true)
+    expect(res.data.disposals[0]?.cashImpactCents).toBe(0)
+    expect(res.data.disposals[1]?.managerialLossCents).toBeNull()
+    expect(res.data.byMonth).toHaveLength(2)
+  })
 })

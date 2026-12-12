@@ -309,4 +309,245 @@ describe('NEG-02 · Serviço Supabase de vendas (erros, BigInt, retenção, eleg
     const abandoned = await service.abandonCommand('comp-1', 'confirm_sale', 'key-sale-2')
     expect(abandoned).toEqual({ ok: true, data: { outcome: 'abandoned' } })
   })
+
+  it('mapeia erros NEG-04 (P0428/P0429/P0430) e executa ajuste, reembolso, recuperação e reconciliação', async () => {
+    const client = createMockSupabaseClient(async (fn, params) => {
+      if (fn === 'record_sale_adjustment') {
+        if (params?.p_idempotency_key === 'err-returned') {
+          return {
+            data: null,
+            error: {
+              code: 'P0428',
+              message: 'line_already_returned: unit already returned',
+              details: 'item_ids=11111111-1111-4111-8111-111111111111',
+            },
+          }
+        }
+        return {
+          error: null,
+          data: [
+            {
+              replayed: false,
+              execution_id: 'exec-adj-1',
+              response_payload: {
+                adjustment_id: 'adj-1',
+                sale_id: 'sale-1',
+                adjustment_kind: 'physical_return',
+                effective_date: '2026-04-10',
+                competence_year: 2026,
+                competence_month: 4,
+                affected_line_count: 1,
+                returned_item_count: 1,
+                revenue_adjustment_cents: 120000,
+                cancelled_receivable_cents: 50000,
+                cost_completeness: 'complete',
+                reintegrated_cost_cents: 80000,
+                profit_impact_cents: -40000,
+                returned_items: [
+                  {
+                    sale_line_id: 'line-1',
+                    item_id: 'item-1',
+                    previous_cycle_number: 1,
+                    opened_cycle_number: 2,
+                    item_version_after_return: 3,
+                  },
+                ],
+                receivable_remaining_cents: 0,
+                receivable_status: 'received',
+                cancelled_receivable_total_cents: 50000,
+                adjusted_revenue_total_cents: 120000,
+                refundable_remaining_total_cents: 70000,
+                adjustment_status: 'full_return',
+                previous_version: 1,
+                version: 2,
+                recorded_at: '2026-04-10T12:00:00Z',
+              },
+            },
+          ],
+        }
+      }
+      if (fn === 'record_sale_refund') {
+        if (params?.p_idempotency_key === 'err-cap') {
+          return {
+            data: null,
+            error: { code: 'P0429', message: 'refund_exceeds_source_cap: exceeded' },
+          }
+        }
+        return {
+          error: null,
+          data: [
+            {
+              replayed: false,
+              execution_id: 'exec-ref-1',
+              response_payload: {
+                refund_id: 'ref-1',
+                cash_entry_id: 'ce-ref-1',
+                sale_id: 'sale-1',
+                sale_adjustment_id: 'adj-1',
+                source_kind: 'carried_reservation_payment',
+                sale_receipt_id: null,
+                carried_reservation_payment_id: 'crp-1',
+                origin_reservation_payment_id: 'rp-1',
+                amount_cents: 20000,
+                effective_date: '2026-04-11',
+                payment_method: 'pix',
+                reason: 'Estorno do sinal reaproveitado',
+                source_refunded_total_cents: 20000,
+                source_refundable_remaining_cents: 0,
+                sale_refunded_total_cents: 20000,
+                sale_refundable_remaining_cents: 30000,
+                previous_version: 2,
+                version: 3,
+                recorded_at: '2026-04-11T10:00:00Z',
+              },
+            },
+          ],
+        }
+      }
+      if (fn === 'record_sale_charge_recovery') {
+        return {
+          data: null,
+          error: { code: 'P0430', message: 'charge_recovery_exceeds_settled: exceeds' },
+        }
+      }
+      return {
+        error: null,
+        data: [
+          {
+            found: true,
+            command_status: 'completed',
+            execution_id: 'exec-ref-1',
+            response_payload: {
+              refund_id: 'ref-1',
+              cash_entry_id: 'ce-ref-1',
+              sale_id: 'sale-1',
+              sale_adjustment_id: 'adj-1',
+              source_kind: 'carried_reservation_payment',
+              sale_receipt_id: null,
+              carried_reservation_payment_id: 'crp-1',
+              origin_reservation_payment_id: 'rp-1',
+              amount_cents: 20000,
+              effective_date: '2026-04-11',
+              payment_method: 'pix',
+              reason: 'Estorno do sinal reaproveitado',
+              source_refunded_total_cents: 20000,
+              source_refundable_remaining_cents: 0,
+              sale_refunded_total_cents: 20000,
+              sale_refundable_remaining_cents: 30000,
+              previous_version: 2,
+              version: 3,
+              recorded_at: '2026-04-11T10:00:00Z',
+            },
+          },
+        ],
+      }
+    })
+
+    const service = createSupabaseSalesService(client)
+
+    const adjOk = await service.recordAdjustment({
+      companyId: 'comp-1',
+      idempotencyKey: 'adj-key-1',
+      saleId: 'sale-1',
+      expectedVersion: 1,
+      adjustmentKind: 'physical_return',
+      effectiveDate: '2026-04-10',
+      reason: 'Cliente devolveu GPU',
+      lines: [
+        {
+          saleLineId: 'line-1',
+          physicalReturn: true,
+          expectedItemVersion: 2,
+          revenueAdjustmentCents: parseMoneyCents(120000),
+        },
+      ],
+    })
+    expect(adjOk.ok).toBe(true)
+    if (adjOk.ok) {
+      expect(adjOk.data.returnedItems[0]?.openedCycleNumber).toBe(2)
+      expect(adjOk.data.profitImpactCents).toBe(parseMoneyCents(-40000, { allowNegative: true }))
+    }
+
+    const adjErr = await service.recordAdjustment({
+      companyId: 'comp-1',
+      idempotencyKey: 'err-returned',
+      saleId: 'sale-1',
+      expectedVersion: 2,
+      adjustmentKind: 'physical_return',
+      effectiveDate: '2026-04-10',
+      reason: 'Duplicado',
+      lines: [
+        {
+          saleLineId: 'line-1',
+          physicalReturn: true,
+          expectedItemVersion: 2,
+          revenueAdjustmentCents: parseMoneyCents(120000),
+        },
+      ],
+    })
+    expect(adjErr.ok).toBe(false)
+    if (!adjErr.ok) {
+      expect(adjErr.code).toBe('line_already_returned')
+      expect(adjErr.conflictingItemIds).toEqual(['11111111-1111-4111-8111-111111111111'])
+    }
+
+    const refOk = await service.recordRefund({
+      companyId: 'comp-1',
+      idempotencyKey: 'ref-key-1',
+      saleId: 'sale-1',
+      expectedVersion: 2,
+      sourceKind: 'carried_reservation_payment',
+      carriedReservationPaymentId: 'crp-1',
+      saleAdjustmentId: 'adj-1',
+      amountCents: parseMoneyCents(20000),
+      effectiveDate: '2026-04-11',
+      reason: 'Estorno do sinal reaproveitado',
+      paymentMethod: 'pix',
+    })
+    expect(refOk.ok).toBe(true)
+    if (refOk.ok) {
+      expect(refOk.data.originReservationPaymentId).toBe('rp-1')
+    }
+
+    const refErr = await service.recordRefund({
+      companyId: 'comp-1',
+      idempotencyKey: 'err-cap',
+      saleId: 'sale-1',
+      expectedVersion: 3,
+      sourceKind: 'carried_reservation_payment',
+      carriedReservationPaymentId: 'crp-1',
+      amountCents: parseMoneyCents(100),
+      effectiveDate: '2026-04-11',
+      reason: 'Acima do teto',
+    })
+    expect(refErr.ok).toBe(false)
+    if (!refErr.ok) {
+      expect(refErr.code).toBe('refund_exceeds_source_cap')
+    }
+
+    const recErr = await service.recordChargeRecovery({
+      companyId: 'comp-1',
+      idempotencyKey: 'rec-err-1',
+      saleId: 'sale-1',
+      expectedVersion: 3,
+      chargeId: 'ch-1',
+      amountCents: parseMoneyCents(5001),
+      effectiveDate: '2026-04-15',
+      reason: 'Acima da taxa retida',
+    })
+    expect(recErr.ok).toBe(false)
+    if (!recErr.ok) {
+      expect(recErr.code).toBe('charge_recovery_exceeds_settled')
+    }
+
+    const reconciled = await service.checkAdjustmentCommandResult(
+      'comp-1',
+      'record_sale_refund',
+      'ref-key-1',
+    )
+    expect(reconciled.ok).toBe(true)
+    if (reconciled.ok && reconciled.data.status === 'completed' && reconciled.data.commandType === 'record_sale_refund') {
+      expect(reconciled.data.result.refundId).toBe('ref-1')
+    }
+  })
 })
