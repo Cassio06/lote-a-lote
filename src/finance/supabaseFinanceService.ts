@@ -32,6 +32,8 @@ import type {
   CreateObligationResult,
   FinanceCommandType,
   FinanceErrorCode,
+  FinanceExport,
+  FinanceExportKind,
   FinanceResult,
   FinanceService,
   FinancialObligationDetail,
@@ -245,6 +247,83 @@ interface RpcAbandonRow {
   readonly outcome: 'completed' | 'abandoned'
   readonly execution_id: string | null
   readonly response_payload: Record<string, unknown> | null
+}
+
+interface RawExportCashRow {
+  readonly id: string
+  readonly effective_date: string
+  readonly entry_direction: CashEntryDirection
+  readonly entry_origin: CashEntryOrigin
+  readonly amount_cents: number | string
+  readonly description: string
+  readonly payment_method: PaymentMethod | null
+}
+
+interface RawExportObligationRow {
+  readonly id: string
+  readonly obligation_origin: FinancialObligationOrigin
+  readonly status: FinancialObligationStatus
+  readonly is_overdue: boolean
+  readonly description: string
+  readonly original_amount_cents: number | string
+  readonly remaining_amount_cents: number | string
+  readonly due_date: string | null
+  readonly counterparty_name: string | null
+}
+
+interface RawExportPayload {
+  readonly status: string
+  readonly kind: string
+  readonly company_id: string
+  readonly business_date: string
+  readonly timezone: string
+  readonly total: number | string
+  readonly max_rows: number | string
+  readonly items: readonly (RawExportCashRow | RawExportObligationRow)[]
+}
+
+function normalizeExportPayload(
+  payload: RawExportPayload,
+  kind: FinanceExportKind,
+): FinanceExport {
+  const base = {
+    status: payload.status as 'ok' | 'too_large',
+    companyId: String(payload.company_id),
+    businessDate: String(payload.business_date),
+    timezone: String(payload.timezone),
+    total: Number(payload.total),
+    maxRows: Number(payload.max_rows),
+  }
+  if (kind === 'cash') {
+    return {
+      ...base,
+      kind,
+      items: (payload.items as readonly RawExportCashRow[]).map((row) => ({
+        id: row.id,
+        effectiveDate: row.effective_date,
+        entryDirection: row.entry_direction,
+        entryOrigin: row.entry_origin,
+        amountCents: parseMoneyCents(row.amount_cents),
+        description: row.description,
+        paymentMethod: row.payment_method,
+      })),
+    }
+  }
+  return {
+    ...base,
+    kind,
+    items: (payload.items as readonly RawExportObligationRow[]).map((row) => ({
+      id: row.id,
+      obligationOrigin: row.obligation_origin,
+      status: row.status,
+      isOverdue: Boolean(row.is_overdue),
+      description: row.description,
+      originalAmountCents: parseMoneyCents(row.original_amount_cents),
+      remainingAmountCents: parseMoneyCents(row.remaining_amount_cents),
+      dueDate: row.due_date,
+      counterpartyName: row.counterparty_name,
+    })),
+  }
 }
 
 function normalizeObligationRow(row: RawObligationRow): FinancialObligationSummary {
@@ -613,6 +692,47 @@ function mapSupabaseFinanceError(
 
 export function createSupabaseFinanceService(client: SupabaseClient): FinanceService {
   return {
+    async exportEntries(
+      companyId: string,
+      kind: FinanceExportKind,
+      query?: Partial<FinanceQuery> & { readonly acquisitionId?: string | null },
+    ): Promise<FinanceResult<FinanceExport>> {
+      const failure = 'Não foi possível exportar o financeiro desta empresa.'
+      try {
+        const { data, error } = await client.rpc('export_company_financial_entries', {
+          p_company_id: companyId,
+          p_kind: kind,
+          p_date_from: query?.dateFrom?.trim() ? query.dateFrom.trim() : null,
+          p_date_to: query?.dateTo?.trim() ? query.dateTo.trim() : null,
+          p_origin: query?.origin && query.origin !== 'all' ? query.origin : null,
+          p_obligation_status:
+            query?.obligationStatus && query.obligationStatus !== 'all'
+              ? query.obligationStatus
+              : null,
+          p_acquisition_id: query?.acquisitionId ?? null,
+        })
+        if (error) {
+          return mapSupabaseFinanceError(error, failure)
+        }
+        const payload = data as RawExportPayload | null
+        if (
+          !payload ||
+          typeof payload !== 'object' ||
+          (payload.status !== 'ok' && payload.status !== 'too_large') ||
+          payload.kind !== kind ||
+          !Array.isArray(payload.items)
+        ) {
+          return { ok: false, code: 'unknown', message: failure }
+        }
+        return { ok: true, data: normalizeExportPayload(payload, kind) }
+      } catch (err) {
+        return mapSupabaseFinanceError(
+          { message: err instanceof Error ? err.message : String(err) },
+          failure,
+        )
+      }
+    },
+
     async queryOverview(
       companyId: string,
       query?: Partial<FinanceQuery> & { readonly acquisitionId?: string | null },

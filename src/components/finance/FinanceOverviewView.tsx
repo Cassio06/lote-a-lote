@@ -21,11 +21,14 @@ import {
 } from '../../domain/finance'
 import type {
   CreateObligationInput,
+  FinanceExportKind,
   FinanceService,
   FinancialOverview,
   UnlinkedDirectCostItem,
   UnlinkedDirectCostsPage,
 } from '../../finance/types'
+import { downloadFile } from '../../app/downloadFile'
+import { buildFinanceCsv } from '../../finance/financeCsv'
 import { PlusIcon, RefreshIcon } from '../Icons'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from './financeStyles'
 import type {
@@ -62,6 +65,20 @@ interface UnlinkedCostsLoad {
   readonly requestKey: string
   readonly page: UnlinkedDirectCostsPage | null
   readonly error: string | null
+}
+
+type ExportRaw =
+  | { readonly status: 'loading'; readonly kind: FinanceExportKind; readonly scope: string }
+  | {
+      readonly status: 'done' | 'blocked' | 'error'
+      readonly kind: FinanceExportKind
+      readonly scope: string
+      readonly message: string
+    }
+
+const EXPORT_BUTTON_LABELS: Record<FinanceExportKind, string> = {
+  cash: 'Exportar caixa efetivo (CSV)',
+  obligations: 'Exportar obrigações (CSV)',
 }
 
 interface OverviewLoad {
@@ -133,6 +150,46 @@ function Panel({
       </div>
       {children}
     </section>
+  )
+}
+
+function ExportControl({
+  kind,
+  state,
+  anyLoading,
+  onExport,
+}: {
+  readonly kind: FinanceExportKind
+  readonly state: ExportRaw | null
+  readonly anyLoading: boolean
+  readonly onExport: (kind: FinanceExportKind) => void
+}) {
+  const loading = state?.status === 'loading'
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <button
+        type="button"
+        onClick={() => onExport(kind)}
+        disabled={anyLoading}
+        aria-busy={loading}
+        className={SECONDARY_BUTTON}
+      >
+        <span>{loading ? 'Exportando...' : EXPORT_BUTTON_LABELS[kind]}</span>
+      </button>
+      {state && state.status !== 'loading' ? (
+        <p
+          role={state.status === 'done' ? 'status' : 'alert'}
+          data-testid={`finance-export-message-${kind}`}
+          className={
+            state.status === 'done'
+              ? 'text-xs text-[var(--hm-text-secondary)] sm:text-sm'
+              : 'hm-badge-attention rounded-lg px-3 py-2 text-xs sm:text-sm'
+          }
+        >
+          {state.message}
+        </p>
+      ) : null}
+    </div>
   )
 }
 
@@ -228,6 +285,76 @@ export function FinanceOverviewView({
   const data = current?.data ?? null
   const refreshing = current === null || current.requestKey !== requestKey
   const error = refreshing ? null : current.error
+
+  // Troca de empresa ou de recorte aplicado descarta uma exportação em andamento ou concluída.
+  const exportScope = `${companyId}|${queryKey}`
+  const [exportRaw, setExportRaw] = useState<ExportRaw | null>(null)
+  const latestExportScopeRef = useRef(exportScope)
+  useEffect(() => {
+    latestExportScopeRef.current = exportScope
+  }, [exportScope])
+  const exportEntries = service.exportEntries
+  const exportCurrent = exportRaw?.scope === exportScope ? exportRaw : null
+  const exportAnyLoading = exportCurrent?.status === 'loading'
+
+  async function handleExportCsv(kind: FinanceExportKind) {
+    if (!exportEntries || exportAnyLoading) return
+    const scope = exportScope
+    const isCurrent = () => latestExportScopeRef.current === scope
+    setExportRaw({ status: 'loading', kind, scope })
+    // Usa o recorte APLICADO (query), nunca o rascunho dos campos nem a página exibida.
+    const res = await exportEntries.call(service, companyId, kind, query)
+    if (!isCurrent()) return
+    if (!res.ok) {
+      if (res.code === 'session_expired') {
+        controller.expireSession()
+        return
+      }
+      setExportRaw({
+        status: 'error',
+        kind,
+        scope,
+        message: 'Não foi possível exportar agora. Tente novamente em instantes.',
+      })
+      return
+    }
+    const csv = buildFinanceCsv(res.data, kind)
+    if (!csv.ok) {
+      setExportRaw(
+        csv.reason === 'too_large'
+          ? {
+              status: 'blocked',
+              kind,
+              scope,
+              message: `O recorte tem ${csv.total} ${kind === 'cash' ? 'movimentos' : 'obrigações'}; refine os filtros para exportar até ${csv.maxRows}.`,
+            }
+          : {
+              status: 'error',
+              kind,
+              scope,
+              message: 'A exportação veio incompleta e nada foi baixado. Tente novamente.',
+            },
+      )
+      return
+    }
+    try {
+      downloadFile(csv.file)
+    } catch {
+      setExportRaw({ status: 'error', kind, scope, message: 'Não foi possível gerar o arquivo para download.' })
+      return
+    }
+    const one = csv.file.rowCount === 1
+    const exported =
+      kind === 'cash'
+        ? one ? 'movimento exportado' : 'movimentos exportados'
+        : one ? 'obrigação exportada' : 'obrigações exportadas'
+    setExportRaw({
+      status: 'done',
+      kind,
+      scope,
+      message: `${csv.file.rowCount} ${exported} em ${csv.file.filename}.`,
+    })
+  }
 
   const hasUnlinkedRpc = typeof service.queryUnlinkedDirectCosts === 'function'
   const unlinkedQueryKey = `${unlinkedSearchApplied}|${unlinkedPageIndex}`
@@ -967,6 +1094,14 @@ export function FinanceOverviewView({
               title="Obrigações"
               note="Filtradas por origem e situação; o período vale só para o caixa."
             >
+              {exportEntries ? (
+                <ExportControl
+                  kind="obligations"
+                  state={exportCurrent?.kind === 'obligations' ? exportCurrent : null}
+                  anyLoading={exportAnyLoading}
+                  onExport={(kind) => void handleExportCsv(kind)}
+                />
+              ) : null}
               {data.obligations.length === 0 ? (
                 <Notice>
                   {data.obligationsSummary.totalCount === 0
@@ -1057,6 +1192,14 @@ export function FinanceOverviewView({
               title="Movimentos de caixa"
               note="Filtrados por período e origem."
             >
+              {exportEntries ? (
+                <ExportControl
+                  kind="cash"
+                  state={exportCurrent?.kind === 'cash' ? exportCurrent : null}
+                  anyLoading={exportAnyLoading}
+                  onExport={(kind) => void handleExportCsv(kind)}
+                />
+              ) : null}
               {data.cashEntries.length === 0 ? (
                 <Notice>
                   {data.cashCompany.entryCount === 0

@@ -422,4 +422,101 @@ describe('FIN-01 · Serviço Supabase financeiro (precisão BigInt, cobertura e 
     expect(res.data.disposals[1]?.managerialLossCents).toBeNull()
     expect(res.data.byMonth).toHaveLength(2)
   })
+
+  it('MVP-02 · exportEntries envia só os filtros aplicados, sem paginação, e converte centavos exatos', async () => {
+    const calls: { fn: string; params: Record<string, unknown> | undefined }[] = []
+    const client = createMockSupabaseClient(async (fn, params) => {
+      calls.push({ fn, params })
+      const kind = params?.p_kind
+      return {
+        error: null,
+        data:
+          kind === 'cash'
+            ? {
+                status: 'ok',
+                kind: 'cash',
+                company_id: 'comp-1',
+                business_date: '2026-12-12',
+                timezone: 'America/Sao_Paulo',
+                total: 1,
+                max_rows: 5000,
+                items: [
+                  {
+                    id: 'c1',
+                    effective_date: '2026-12-10',
+                    entry_direction: 'outflow',
+                    entry_origin: 'general_expense',
+                    amount_cents: 9007199254740991,
+                    description: 'Teto',
+                    payment_method: null,
+                  },
+                ],
+              }
+            : {
+                status: 'too_large',
+                kind: 'obligations',
+                company_id: 'comp-1',
+                business_date: '2026-12-12',
+                timezone: 'America/Sao_Paulo',
+                total: 5001,
+                max_rows: 5000,
+                items: [],
+              },
+      }
+    })
+    const service = createSupabaseFinanceService(client)
+    const cash = await service.exportEntries?.('comp-1', 'cash', {
+      dateFrom: '2026-12-01',
+      dateTo: '2026-12-31',
+      origin: 'general_expense',
+      obligationStatus: 'open',
+    })
+    expect(cash?.ok).toBe(true)
+    if (!cash?.ok || cash.data.kind !== 'cash') throw new Error('esperava caixa')
+    expect(cash.data.items[0]?.amountCents).toBe(9007199254740991)
+    expect(cash.data.items[0]?.paymentMethod).toBeNull()
+    expect(calls[0]).toEqual({
+      fn: 'export_company_financial_entries',
+      params: {
+        p_company_id: 'comp-1',
+        p_kind: 'cash',
+        p_date_from: '2026-12-01',
+        p_date_to: '2026-12-31',
+        p_origin: 'general_expense',
+        p_obligation_status: 'open',
+        p_acquisition_id: null,
+      },
+    })
+
+    const ob = await service.exportEntries?.('comp-1', 'obligations')
+    expect(ob?.ok).toBe(true)
+    if (!ob?.ok) return
+    expect(ob.data).toMatchObject({ kind: 'obligations', status: 'too_large', total: 5001, items: [] })
+    expect(calls[1]?.params).toMatchObject({
+      p_kind: 'obligations',
+      p_date_from: null,
+      p_origin: null,
+      p_obligation_status: null,
+    })
+  })
+
+  it('MVP-02 · exportEntries recusa resposta de outra base e mapeia erro do servidor', async () => {
+    const wrongKind = createSupabaseFinanceService(
+      createMockSupabaseClient(async () => ({
+        error: null,
+        data: { status: 'ok', kind: 'obligations', total: 0, max_rows: 5000, items: [] },
+      })),
+    )
+    const r1 = await wrongKind.exportEntries?.('comp-1', 'cash')
+    expect(r1).toMatchObject({ ok: false, code: 'unknown' })
+
+    const forbidden = createSupabaseFinanceService(
+      createMockSupabaseClient(async () => ({
+        data: null,
+        error: { code: '42501', message: 'active company membership required for financial query' },
+      })),
+    )
+    const r2 = await forbidden.exportEntries?.('comp-1', 'cash')
+    expect(r2).toMatchObject({ ok: false, code: 'forbidden' })
+  })
 })

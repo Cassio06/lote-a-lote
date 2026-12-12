@@ -440,11 +440,61 @@ export interface CompanyManagerialResultReport {
   readonly chargeRecoveries: readonly ManagerialChargeRecoveryEntry[]
 }
 
+/** Base exportada: lançamentos efetivos de caixa ou obrigações previstas; nunca as duas no mesmo arquivo. */
+export type FinanceExportKind = 'cash' | 'obligations'
+
+/** Linha do caixa efetivo: só o que o card "Movimentos de caixa" da tela exibe. */
+export interface CashExportRow {
+  readonly id: string
+  readonly effectiveDate: string
+  readonly entryDirection: CashEntryDirection
+  readonly entryOrigin: CashEntryOrigin
+  readonly amountCents: MoneyCents
+  readonly description: string
+  readonly paymentMethod: PaymentMethod | null
+}
+
+/** Linha de obrigação prevista: só o que o card "Obrigações" da tela exibe. */
+export interface ObligationExportRow {
+  readonly id: string
+  readonly obligationOrigin: FinancialObligationOrigin
+  readonly status: FinancialObligationStatus
+  readonly isOverdue: boolean
+  readonly description: string
+  readonly originalAmountCents: MoneyCents
+  readonly remainingAmountCents: MoneyCents
+  readonly dueDate: string | null
+  readonly counterpartyName: string | null
+}
+
+interface FinanceExportBase {
+  readonly status: 'ok' | 'too_large'
+  readonly companyId: string
+  readonly businessDate: string
+  readonly timezone: string
+  readonly total: number
+  readonly maxRows: number
+}
+
+/** Fotografia única de uma base; `too_large` nunca traz itens. */
+export type FinanceExport =
+  | (FinanceExportBase & { readonly kind: 'cash'; readonly items: readonly CashExportRow[] })
+  | (FinanceExportBase & {
+      readonly kind: 'obligations'
+      readonly items: readonly ObligationExportRow[]
+    })
+
 export interface FinanceService {
   queryOverview(
     companyId: string,
     query?: Partial<FinanceQuery> & { readonly acquisitionId?: string | null },
   ): Promise<FinanceResult<FinancialOverview>>
+  /** Exporta, sem paginar e sem escrever, uma base do recorte aplicado (ignora o limite de 200 da tela). */
+  exportEntries?(
+    companyId: string,
+    kind: FinanceExportKind,
+    query?: Partial<FinanceQuery> & { readonly acquisitionId?: string | null },
+  ): Promise<FinanceResult<FinanceExport>>
   queryUnlinkedDirectCosts?(
     companyId: string,
     query?: UnlinkedDirectCostsQuery,
