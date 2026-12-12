@@ -5,6 +5,7 @@ import {
   MIGRATION_CONTRACT_VERSION,
   MIGRATION_MAPPING_VERSION,
   MIGRATION_PREPARATION_DEFAULTS,
+  buildMigrationPreviewReportFile,
   buildSheetPreview,
   calculatePercentOfCents,
   clearSheetSelection,
@@ -831,6 +832,21 @@ describe('MIG-01 · Contrato compilável e limites de preparação local', () =>
     const toggledSel = toggleRowSelection(stockPreview, initialSel, pendingRow.id)
     expect(toggledSel.selectedRowIds).toContain(pendingRow.id)
     expect(toggledSel.confirmedPendingRowIds).toEqual([pendingRow.id])
+
+    const { content } = buildMigrationPreviewReportFile({
+      sheets: [{ status: 'prepared', preview: stockPreview, selection: toggledSel }],
+      rejectedFiles: [],
+    })
+    const [reportSheet] = JSON.parse(content).sheets
+    expect(reportSheet).toMatchObject({
+      importMode: 'initial_stock',
+      totals: {
+        cost: { subtotalCents: '280000', knownRows: 1, totalRows: 2 },
+        listedPrice: { subtotalCents: '470000', knownRows: 2, totalRows: 2 },
+      },
+      selection: { selectedPendingRowsCount: 1, listedPrice: { subtotalCents: '470000' } },
+    })
+    expect(reportSheet.totals).not.toHaveProperty('revenue')
 
     const allSel = selectSheetCandidateRows(stockPreview, { includePending: true })
     expect(allSel.selectedRowIds).toHaveLength(2)

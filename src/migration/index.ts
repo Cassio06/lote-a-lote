@@ -57,6 +57,8 @@ export {
   toggleRowSelection,
 } from './selection'
 
+export { buildMigrationPreviewReportFile, type MigrationPreviewReportSheet } from './previewReport'
+
 export {
   calculatePercentOfCents,
   formatPtBrPercent,

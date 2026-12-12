@@ -28,6 +28,7 @@ import {
   type MetricValue,
 } from '../../analytics'
 import type { MonetaryCoverageAggregate } from '../../alerts/types'
+import type { TextDownloadFile } from '../../app/downloadFile'
 import { formatBrlCents, ITEM_CONDITION_LABELS } from '../../domain/acquisitions'
 import type { AggregateMoneyCents, ItemCondition } from '../../domain/contracts'
 import { SALE_CHANNEL_LABELS, type SaleChannel } from '../../domain/sales'
@@ -383,11 +384,8 @@ export const REGISTER_ACTIONS: readonly Bi04QuickAction[] = (
 
 // ---------- Exportação ----------
 
-export interface DashboardFile {
-  readonly filename: string
-  readonly mimeType: string
-  readonly content: string
-}
+export type DashboardFile = TextDownloadFile
+export { downloadFile } from '../../app/downloadFile'
 
 /** Arquivo do relatório exibido: o documento e os serializadores são os do contrato. */
 export function buildDashboardFile(
@@ -405,15 +403,4 @@ export function buildDashboardFile(
   }
   const csv = serializeBi04ExportToCsv(document, { includeBom: true })
   return { filename: `${stem}.csv`, mimeType: csv.mimeType, content: csv.content }
-}
-
-export function downloadFile(file: DashboardFile): void {
-  const url = URL.createObjectURL(new Blob([file.content], { type: file.mimeType }))
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = file.filename
-  document.body.append(anchor)
-  anchor.click()
-  anchor.remove()
-  URL.revokeObjectURL(url)
 }
