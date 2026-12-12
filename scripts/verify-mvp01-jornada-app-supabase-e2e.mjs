@@ -3,6 +3,8 @@
  * MVP-01 / CA-51 / CA-46, encadeada sobre a mesma unidade e a mesma empresa sintética, a 320 px:
  *
  * 1. Compra (mês M1): "Nova aquisição" pelo assistente, uma placa (GPU) de R$ 1.000,00 paga à vista em M1.
+ *    Triagem pela interface: em Estoque, ficha da unidade, "Inspeção / manutenção" (painel técnico), a
+ *    unidade passa de pendente de inspeção para disponível em M1 ("Revisar registro" e "Confirmar registro").
  * 2. Troca 1:1 com volta (mês M1): "Trocar unidade" entrega a placa comprada e recebe outra placa (GPU)
  *    com R$ 300,00 de volta recebidos na data efetiva D1 (dentro de M1).
  * 3. Venda (mês M2, o mês atual): a placa recebida é vendida por R$ 900,00 à vista, sem taxa nem despesa.
@@ -14,9 +16,8 @@
  * R$ 0,00 em M1. O banco só confere: não há semeadura de aquisição, troca ou venda.
  *
  * Limites declarados:
- * - A única escrita fora da interface é a triagem da unidade comprada (pendente de inspeção para
- *   disponível), feita pela RPC `record_inventory_item_technical_event` com a sessão do proprietário
- *   sintético, como em `verify-neg03`. O painel técnico (EST-03) tem prova própria.
+ * - Nenhuma escrita é feita fora da interface: o script só chama a RPC de leitura do Painel
+ *   (`query_bi01_operational_dataset`) com a sessão do proprietário sintético, para conferir o lucro.
  * - Viewport móvel emulado em Chromium headless; não substitui aceite em aparelho físico.
  * - Rolagem e cartão de origem do Painel não são restaurados (fora de CA-46).
  *
@@ -664,7 +665,7 @@ async function main() {
     await clickButton(cdp, 'Confirmar aquisição', 'body', { exact: false })
     await waitForText(cdp, 'Aquisição confirmada com 1 unidade física')
 
-    // A unidade nasce pendente de inspeção. Triagem (RPC, sessão do proprietário) a deixa disponível em M1.
+    // A unidade nasce pendente de inspeção em M1.
     const purchased = (
       await pgClient.query(
         `select id, sku, version, operational_status, allocated_cost_cents::text as cost, entry_date::text as entry_date
@@ -673,26 +674,55 @@ async function main() {
       )
     ).rows
     assertEqual(purchased.length, 1, 'Unidades após a compra')
+    assertEqual(purchased[0].operational_status, 'pending_inspection', 'Situação da unidade logo após a compra')
     assertEqual(purchased[0].cost, String(PURCHASE_COST_CENTS), 'Custo da unidade comprada')
     assertEqual(purchased[0].entry_date, purchaseDate, 'Data de entrada da unidade comprada')
     const purchasedItem = purchased[0]
-    const { error: triageErr } = await authClient.rpc('record_inventory_item_technical_event', {
-      p_company_id: companyId,
-      p_idempotency_key: `mvp01-jornada-triagem-${runId}`,
-      p_item_id: purchasedItem.id,
-      p_expected_version: purchasedItem.version,
-      p_record_kind: 'inspection',
-      p_business_date: triageDate,
-      p_summary: 'Triagem da jornada MVP-01',
-      p_target_status: 'available',
-      p_direct_cost_cents: null,
-      p_cost_description: null,
-    })
-    if (triageErr) throw new Error(`Falha ao disponibilizar a unidade comprada: ${triageErr.message}`)
+
+    // === 1b. Triagem pela interface: Estoque, ficha da unidade, painel técnico (pendente de inspeção para disponível) ===
+    await clickButton(cdp, 'Estoque', NAV)
+    await waitForText(cdp, purchasedTitle)
+    await clickButton(cdp, `Ver detalhe de ${purchasedTitle}`, 'body', { exact: false })
+    await waitForText(cdp, 'Inspeção / manutenção')
+    await clickButton(cdp, 'Inspeção / manutenção', 'body', { exact: false })
+    await waitForText(cdp, 'Registrar inspeção, avaria ou manutenção')
+    await setInputValueBySelector(cdp, '#est03-data-negocio', triageDate)
+    await setInputValueBySelector(cdp, '#est03-resumo', 'Triagem da jornada MVP-01')
+    await setInputValueBySelector(cdp, '#est03-situacao-alvo', 'available')
+    await clickButton(cdp, 'Revisar registro', 'body', { exact: false })
+    await waitForText(cdp, 'Revisar registro de inspeção, avaria ou manutenção')
+    await assertLayout(cdp, 'Revisão do registro técnico (320px)', { mobileNav: true })
+    await clickButton(cdp, 'Confirmar registro', 'body', { exact: false })
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const row = (
+        await pgClient.query(`select operational_status from public.inventory_items where company_id = $1 and id = $2`, [
+          companyId,
+          purchasedItem.id,
+        ])
+      ).rows[0]
+      if (row.operational_status === 'available') break
+      if (attempt === 99) throw new Error(`Triagem pela interface não gravou: situação ${row.operational_status}`)
+      await sleep(150)
+    }
+    const triage = (
+      await pgClient.query(
+        `select i.operational_status,
+                (select count(*)::int from public.inventory_item_events e
+                  where e.company_id = i.company_id and e.item_id = i.id and e.event_type = 'inspected') as inspected,
+                (select count(*)::int from public.inventory_item_events e
+                  where e.company_id = i.company_id and e.item_id = i.id and e.event_type = 'inspected'
+                    and e.previous_status = 'pending_inspection' and e.new_status = 'available') as to_available
+           from public.inventory_items i where i.company_id = $1 and i.id = $2`,
+        [companyId, purchasedItem.id],
+      )
+    ).rows[0]
+    assertEqual(
+      [triage.operational_status, triage.inspected, triage.to_available],
+      ['available', 1, 1],
+      'Triagem pela interface (situação e evento técnico único)',
+    )
 
     // === 2. Troca 1:1 com volta de R$ 300,00 em D1 (CA-51) ===
-    await cdp.send('Page.reload')
-    await waitForText(cdp, companyName)
     await clickButton(cdp, 'Estoque', NAV)
     await waitForText(cdp, purchasedTitle)
     await clickButton(cdp, `Ver detalhe de ${purchasedTitle}`, 'body', { exact: false })
