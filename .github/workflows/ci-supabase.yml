@@ -225,6 +225,7 @@ jobs:
                     'list_bi01_period_closings',
                     'query_bi02_fact_page',
                     'query_bi02_period_coverage',
+                    'query_bi03_acquisition_dataset',
                     'evaluate_stock_aging_alerts',
                     'list_stock_aging_alerts',
                     'query_stock_aging_report',

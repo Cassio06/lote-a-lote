@@ -22,3 +22,8 @@ export {
 } from './supabaseBi02AnalyticsService'
 export * from './bi03Types'
 export * from './bi03Domain'
+export {
+  BI03_DEFAULT_MAX_ROWS,
+  createSupabaseBi03AnalyticsService,
+  type SupabaseBi03ServiceOptions,
+} from './supabaseBi03AnalyticsService'

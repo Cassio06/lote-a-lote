@@ -1,6 +1,6 @@
 # BI-03 · Contrato de desempenho das aquisições
 
-Base `70a213d` (`origin/feat/bi-02-integracao`), branch `feat/bi-03`. Referências: RF-11 §3.11.3, §4.3, CA-09, CA-41, CA-51 e `docs/tarefas/BI-03-PREPARACAO.md` em `origin/docs/equipe-frontend` (`618d75b`). Somente tipos, funções puras e provas sintéticas: sem App, componentes, migrations, escrita ou dados reais.
+Base `70a213d` (`origin/feat/bi-02-integracao`), branch `feat/bi-03`. Referências: RF-11 §3.11.3, §4.3, CA-09, CA-41, CA-51 e `docs/tarefas/BI-03-PREPARACAO.md` em `origin/docs/equipe-frontend` (`618d75b`). Tipos, funções puras, leitor somente leitura e adaptador, com provas sintéticas: sem App, componentes, escrita ou dados reais.
 
 ## 1. Assinatura
 
@@ -8,7 +8,7 @@ Base `70a213d` (`origin/feat/bi-02-integracao`), branch `feat/bi-03`. Referênci
 // src/analytics/bi03Domain.ts
 buildBi03AcquisitionPerformance(dataset: Bi03Dataset, query?: Bi03Query): Bi03PerformanceReport
 
-// src/analytics/bi03Types.ts — a implementar pelo backend
+// src/analytics/supabaseBi03AnalyticsService.ts
 interface Bi03AnalyticsService {
   queryPerformance(companyId: string, query?: Bi03Query): Promise<AnalyticsResult<Bi03PerformanceReport>>
 }
@@ -71,13 +71,18 @@ Sem cruzamento observado e com lacuna, data e prazo ficam `unavailable` com a ca
 
 `src/analytics/bi03Contract.test.ts`: CA-09 (R$ 855,56 e R$ 119,44; caixa R$ 2.250,00 antes da última venda; R$ 975,00 ao fechar), CA-51, CA-41, recebimento tardio, parcelada com perda de cobertura, venda a prazo, custo pendente e zero, kit misto, sinais, contraprestação em itens, descarte, leitura parcial e validações. D-22: datas diferentes para pago e contratado em compra parcelada, perda por nova parcela e por devolução, saída contada uma vez, saldo do fim do dia, principal zero e estados parciais.
 
-## 5. Pendências para backend
+`tests/integration/supabase-bi03-performance.test.ts` repete CA-09/41/51, parcelamento, kit misto, custo ausente e zero, compromissos, retenção, descarte, isolamento, truncamento e caixa ausente sobre os comandos reais em Supabase efêmero.
 
-1. Leitor com guardas Auth/RLS montando `Bi03Dataset` **sem recorte de período** e declarando `readCompleteness`; os leitores mensais da BI-01 não bastam.
-2. Entregar aquisições (tipo, competência, contratado, contraparte), obrigações com baixas, itens com custo carregado e data de saída, trocas com aquisição de origem, reservas com unidades e recebíveis em aberto.
-3. A contraprestação em itens não tem hoje campo de valor atribuído nem fonte: precisa de modelagem (migration em tarefa própria). Até lá o leitor deve informar `kind` e itens sem valor, nunca omitir a contraprestação.
-4. `provenCashAttributions` e valor estimado de liquidação não têm origem persistida; o leitor começa sem eles (preço anunciado pode entrar como base `listed_price`).
-5. `itens`, `reservas` e `recebíveis` são o estado atual: não há reconstrução em data passada, por isso o contrato não oferece data de referência.
+## 5. Leitor e adaptador
+
+`public.query_bi03_acquisition_dataset(p_company_id, p_max_rows)` (migration `20261212060000`) é `STABLE`, `SECURITY INVOKER`, exige vínculo ativo e devolve todas as coleções no mesmo snapshot, sem recorte por competência. O adaptador `createSupabaseBi03AnalyticsService` monta o `Bi03Dataset` e aplica o domínio.
+
+- **Limite.** `p_max_rows` por coleção (padrão 5000, máximo 20000). Venda, troca e reserva vêm com todas as unidades. Coleção cortada é listada e rebaixa a leitura.
+- **Provas.** `read_gaps` declara baixa, recebimento, devolução, encargo, recuperação, sinal ou volta sem lançamento de caixa correspondente, saldo de obrigação divergente e unidade baixada sem fato de saída. Qualquer lacuna torna a leitura `partial` para a empresa inteira.
+- **Recebível.** Mesma conta da consulta de vendas: cobrado menos cancelado, sinal aproveitado e recebido.
+- **Valor estimado.** Só o preço anunciado, para o que está em estoque (`listed_price`).
+- **Contraprestação em itens.** O esquema não a registra: o leitor não a emite nem deriva. Toda aquisição chega como dinheiro; sem valor contratado, a base fica indisponível. Registrar valor de itens depende de modelagem em tarefa própria.
+- **Atribuição comprovada.** `provenCashAttributions` não tem origem persistida; caixa compartilhado fica sem atribuição.
 
 ## 6. Pendências para UX
 
