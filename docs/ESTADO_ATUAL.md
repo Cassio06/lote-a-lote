@@ -19,7 +19,7 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em execução | MIG-02 · Confirmação de histórico | Contrato corrigido em `c62cfb0`. Antigravity implementa persistência e serviço em `feat/mig-02`. Claude implementa a interface no checkout `mig-02-frontend`. Codex revisa após integração. [Preparação](tarefas/MIG-02-PREPARACAO.md). |
+| Em execução | MIG-02 · Confirmação de histórico | App integrado em `2246ae8`, CI `48905463100` verde. Revisão em correção. Antigravity trata duplicidade entre tipos, trilha e candidatos. Claude implementa consulta a lotes. [Parecer](REVISOES.md#revisão-integrada-da-mig-02). [Preparação](tarefas/MIG-02-PREPARACAO.md). |
 | Aceite de Cássio | MIG-01 · Preparação de planilhas | Aceite técnico em `4fe471c`. Validação física pendente. A efetivação do histórico e o ensaio privado seguem MIG-02/03/05. |
 | Aceite de Cássio | NEG-03 · Trocas e base visual | Aceite técnico em `90f16bd`. A base grafite/índigo `9a95f6d` foi incorporada via `91297e2` e revalidada no App. Validação física e integração estável pendentes. |
 | Aceite de Cássio | NEG-02 · Venda e conversão de reserva | Aceite técnico em `bd43660`. Validação física e integração estável pendentes. |

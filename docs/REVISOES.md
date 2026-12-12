@@ -254,6 +254,12 @@ Correção antes de liberar o contrato para UI e backend. O hash de idempotênci
 
 No SHA `c62cfb0ba3ab0900dd46e246aee8a9d52535a24b`, o Codex conferiu o diff e o remoto e reexecutou 39 testes focados. O corretivo vincula versões aos dados auditados e ao contexto apresentado, cruza resultados com a identidade da linha e trata similaridade em seleção conjunta de arquivos. Contrato liberado para implementação paralela. O [CI 48898545585](https://github.com/Cassio06/hardware-manager/actions/runs/48898545585) passou nas verificações de código e integração e falhou no clique de Estoque no E2E de Vendas. A segunda tentativa do mesmo SHA passou em todos os testes. O aceite de MIG-02 exige o App integrado e testes reais das operações de confirmação.
 
+### Revisão integrada da MIG-02
+
+SHA `2246ae883e2f638e23f35fcfa0247434cc5ecce4` em `origin/feat/mig-02`. O Codex verificou o remoto, o diff e 80 testes focados de App, interface, domínio e serviço. O [CI 48905463100](https://github.com/Cassio06/hardware-manager/actions/runs/48905463100) confirmou 407 testes unitários, 65 em Supabase e seis E2Es, incluindo a recuperação após perda de resposta e recarga no App.
+
+**Parecer com correções exigidas.** A identidade de origem precisa impedir uma segunda efetivação entre venda e despesa, inclusive em lotes distintos. A trilha gravada deve conter somente dados cobertos pela validação e pelo hash canônico. Um conjunto de candidatos similar acima de 100 precisa de tratamento coerente e sem aceitação implícita. A interface deve oferecer consulta paginada aos lotes já registrados e acesso aos detalhes após recarga normal. Antigravity recebeu a correção de persistência e Claude recebeu a consulta de histórico. A integração será reavaliada no SHA corrigido.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
