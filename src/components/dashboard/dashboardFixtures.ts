@@ -366,7 +366,19 @@ export function createFixtureInputs(query: Bi04DashboardQuery, over: Partial<Bi0
     inventoryTotals: loaded({ total: 8, physical: 3, available: 2, costMissing: 0, priceMissing: 0, ageUnavailable: 0 }),
     alertsReport: loaded(alerts.report),
     alertsCounts: loaded(alerts.counts),
-    ...(operational ? { reconciledEvidence: { operationalReport: operational, snapshotFreshness: 'stale_or_unverified' as const } } : {}),
+    ...(operational ? {
+      reconciledEvidence: {
+        operationalReport: operational,
+        snapshotFreshness: 'stale_or_unverified' as const,
+        legacyPresenceByMonth: operational.competenceSeries.map(({ competenceKey }) => ({
+          competenceKey,
+          readCompleteness: 'complete' as const,
+          legacyRecordCount: LEGACY_DATASET.sales.filter(({ competence }) =>
+            `${competence.competenceYear}-${String(competence.competenceMonth).padStart(2, '0')}` === competenceKey,
+          ).length,
+        })),
+      },
+    } : {}),
     ...over,
   }
 }

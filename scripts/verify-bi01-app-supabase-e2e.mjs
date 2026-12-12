@@ -437,6 +437,55 @@ async function waitSeries(cdp) {
   )
 }
 
+async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashEnd }) {
+  await waitForText(cdp, 'Abrir inteligência')
+  const layout = await assertLayout(cdp, 'Painel (320px)', { mobileNav: true })
+  await assertNoClipping(cdp, 'main', 'Painel (320px)')
+  await clickButton(cdp, 'Recorte e filtros', 'main')
+  await setFieldByLabel(cdp, 'Competência de', competenceKey)
+  await setFieldByLabel(cdp, 'até', competenceKey)
+  await setFieldByLabel(cdp, 'Caixa de', cashStart)
+  await setFieldByLabel(cdp, 'Caixa até', cashEnd)
+  await setFieldByLabel(cdp, 'Categoria', 'GPU')
+  const firstRequest = cdp.rpcCalls.length
+  await clickButton(cdp, 'Aplicar recorte', 'main')
+  await waitForCondition(cdp, `Array.from(document.querySelectorAll('main button')).some((button) =>
+    button.textContent.trim() === 'Exportar JSON' && button.getAttribute('aria-disabled') === 'false')`,
+  'recorte do Painel pronto para exportar')
+
+  await cdp.eval(`(() => {
+    const create = URL.createObjectURL;
+    URL.createObjectURL = function (blob) {
+      URL.createObjectURL = create;
+      blob.text().then((contents) => { window.__bi04DownloadContents = contents; });
+      return create.call(URL, blob);
+    };
+  })()`)
+  await clickButton(cdp, 'Exportar JSON', 'main')
+  await waitForCondition(cdp, 'typeof window.__bi04DownloadContents === "string"', 'exportação do Painel')
+  const json = JSON.parse(await cdp.eval('window.__bi04DownloadContents'))
+  await cdp.eval('delete window.__bi04DownloadContents')
+  const { metadata, rows } = json
+  if (metadata.companyId !== companyId || metadata.source !== 'operational' ||
+      metadata.filters.category !== 'GPU' ||
+      metadata.temporalAxes.competencePeriod.startMonth !== competenceKey ||
+      metadata.temporalAxes.competencePeriod.endMonth !== competenceKey ||
+      metadata.temporalAxes.cashWindow.startDate !== cashStart || metadata.temporalAxes.cashWindow.endDate !== cashEnd) {
+    throw new Error(`Escopo da exportação BI-04 divergiu do Painel: ${JSON.stringify(metadata)}`)
+  }
+  const profit = rows.find((row) => row.metricKey === 'month_realized_profit')
+  if (profit?.rawValue !== '50000') throw new Error(`Lucro por competência do Painel divergente: ${JSON.stringify(profit)}`)
+  const panel = await bodyText(cdp)
+  if (!panel.includes(brl(50_000))) throw new Error('O lucro exportado não apareceu no Painel.')
+  const calls = cdp.rpcCalls.slice(firstRequest)
+  if (!calls.some((call) => call.rpc === 'query_bi01_operational_dataset' &&
+    call.body.p_company_id === companyId && call.body.p_category === 'GPU' &&
+    call.body.p_start_month === competenceKey && call.body.p_end_month === competenceKey)) {
+    throw new Error('A consulta ao servidor não aplicou o recorte de competência e categoria do Painel.')
+  }
+  return { layout, competenceKey, cashStart, cashEnd, exportedRows: rows.length }
+}
+
 async function selectSource(cdp, value) {
   const ok = await cdp.eval(`(() => { const r = Array.from(document.querySelectorAll('input[type="radio"]')).find((x) => x.value === ${JSON.stringify(value)}); if (!r || r.disabled) return false; if (!r.checked) r.click(); return true; })()`)
   if (!ok) throw new Error(`Fonte "${value}" indisponível no formulário.`)
@@ -1062,11 +1111,16 @@ async function main() {
     // === 12. 320 px: acesso pelo Início, seis destinos na barra e alvos de toque ===
     await setViewport(cdp, 320, 680, true)
     await clickButton(cdp, 'Início', 'nav[aria-label="Navegação inferior"]')
-    await waitForText(cdp, 'Abrir inteligência')
-    await assertLayout(cdp, 'Início (320px)', { mobileNav: true })
+    const dashboardBI04 = await verifyDashboard(cdp, {
+      companyId: A.id, competenceKey: monthKey(m3), cashStart: isoDay(m2, 1), cashEnd: isoDay(m2, 28),
+    })
     await clickButton(cdp, 'Abrir inteligência', 'main')
     await waitForText(cdp, 'Série mensal')
     await waitSeries(cdp)
+    const monthlyFromDashboard = lastCall(cdp, 'query_bi01_operational_dataset')
+    if (monthlyFromDashboard?.p_category !== 'GPU' || monthlyFromDashboard?.p_start_month !== monthKey(m3)) {
+      throw new Error('A visão mensal não recebeu o recorte do Painel.')
+    }
     const mobile320 = await assertLayout(cdp, 'Inteligência (320px)', { mobileNav: true })
     await assertNoClipping(cdp, 'main', 'Inteligência (320px)')
     const tiny = await smallTargets(cdp)
@@ -1166,6 +1220,7 @@ async function main() {
           themes,
           desktop1280,
           mobile320,
+          dashboardBI04,
           rankingsBI02: { companyA: rankingsA, companyB: rankingsB },
           acquisitionsBI03: { companyA: performanceA, companyB: performanceB },
           rpcCalls: cdp.rpcCalls.length,

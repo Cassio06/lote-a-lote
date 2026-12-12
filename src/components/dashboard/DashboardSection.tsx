@@ -4,7 +4,7 @@
  *
  * Montagem: ver `MONTAGEM.md`.
  */
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   BI02_DEFAULT_MIN_SAMPLE,
   type AnalyticsErrorCode,
@@ -68,6 +68,7 @@ export interface DashboardSectionProps {
   readonly categoryOptions?: readonly string[]
   readonly initialView?: DashboardViewState
   readonly onViewChange?: (view: DashboardViewState) => void
+  readonly additionalNavigation?: ReactNode
   /** Entrega do arquivo exportado; o padrão é o download do navegador. */
   readonly onDownload?: (file: DashboardFile) => void
 }
@@ -82,6 +83,7 @@ export function DashboardSection({ service, ...props }: DashboardSectionProps) {
           O resumo do Painel não está disponível neste ambiente. Os cadastros continuam funcionando.
         </p>
         <QuickActions actions={REGISTER_ACTIONS} onNavigate={props.onNavigate} />
+        {props.additionalNavigation}
       </div>
     )
   }
@@ -138,6 +140,7 @@ function Workspace({
   categoryOptions = [],
   initialView,
   onViewChange,
+  additionalNavigation,
   onDownload = downloadFile,
 }: Omit<DashboardSectionProps, 'service'> & { readonly service: Bi04DashboardService; readonly scopeKey: string }) {
   const [query, setQuery] = useState<Bi04DashboardQuery>(() =>
@@ -287,6 +290,7 @@ function Workspace({
           </button>
         </div>
         <QuickActions actions={actions} onNavigate={onNavigate} />
+        {additionalNavigation}
       </header>
 
       <section aria-label="Recorte exibido" className="hm-surface flex min-w-0 flex-col gap-3 rounded-2xl p-4">

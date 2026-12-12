@@ -396,8 +396,16 @@ function buildQuickActions(
           startMonth: temporal.competencePeriod.startMonth,
           endMonth: temporal.competencePeriod.endMonth,
           focusMonth: temporal.competencePeriod.focusMonth,
+          ...(source === 'operational'
+            ? {
+                category: filters.category,
+                condition: filters.condition,
+                salesChannel: filters.salesChannel,
+                acquisitionId: filters.acquisitionId,
+              }
+            : {}),
         },
-        omittedFilters: activeKeys.filter((k) => k === 'brand' || k === 'minSample'),
+        omittedFilters: activeKeys.filter((k) => source !== 'operational' || k === 'brand' || k === 'minSample'),
       },
     },
   ]

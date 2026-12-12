@@ -15,9 +15,12 @@ import {
   createSupabaseAnalyticsService,
   createSupabaseBi02AnalyticsService,
   createSupabaseBi03AnalyticsService,
+  createSupabaseBi04DashboardService,
   type AnalyticsService,
   type Bi02AnalyticsService,
   type Bi03AnalyticsService,
+  type Bi04DashboardService,
+  type Bi04DrillDownLink,
   type CompetenceMonthKey,
   type MonthlyAnalyticsQuery,
 } from './analytics'
@@ -25,6 +28,7 @@ import { createSupabaseStockAlertsService } from './alerts'
 import type { StockAlertsService } from './alerts'
 import { loadPendingPeriodClosingCommandMarker } from './analytics/pendingPeriodClosingCommandStorage'
 import { getAppConfig } from './app/config'
+import { readDashboardDestination } from './app/dashboardNavigation'
 import { MOBILE_NAV_ITEMS, NAV_ITEMS, type NavSectionId } from './app/navigation'
 import { createSupabaseAuthService } from './auth/supabaseAuthService'
 import type { AuthService } from './auth/types'
@@ -57,6 +61,7 @@ import {
 import { AnalyticsScreen, clearAllPendingPeriodClosingSessionState } from './components/analytics'
 import type { Bi03PerformanceViewState } from './components/analytics/acquisition-performance'
 import { hasPeriodClosingWriteSupport } from './components/analytics/pendingPeriodClosingController'
+import { DashboardSection, type DashboardViewState } from './components/dashboard'
 import { ExchangesSection } from './components/exchanges/ExchangesSection'
 import { resetAllPendingExchangeControllers } from './components/exchanges/pendingExchangeController'
 import { clearAllAdjustmentSessionState } from './components/adjustments'
@@ -144,6 +149,7 @@ export interface AppProps {
   readonly rankingsServiceOverride?: Bi02AnalyticsService | null
   readonly performanceServiceOverride?: Bi03AnalyticsService | null
   readonly stockAlertsServiceOverride?: StockAlertsService | null
+  readonly dashboardServiceOverride?: Bi04DashboardService | null
   readonly parseBrowserMigrationBatchOverride?: ParseBrowserMigrationBatch | null
   readonly configurationIssueOverride?: string | null
 }
@@ -285,6 +291,7 @@ export function App({
   rankingsServiceOverride,
   performanceServiceOverride,
   stockAlertsServiceOverride,
+  dashboardServiceOverride,
   parseBrowserMigrationBatchOverride,
   configurationIssueOverride,
 }: AppProps = {}) {
@@ -307,7 +314,8 @@ export function App({
       analyticsServiceOverride !== undefined &&
       rankingsServiceOverride !== undefined &&
       performanceServiceOverride !== undefined &&
-      stockAlertsServiceOverride !== undefined
+      stockAlertsServiceOverride !== undefined &&
+      dashboardServiceOverride !== undefined
     ) {
       return null
     }
@@ -317,6 +325,7 @@ export function App({
     analyticsServiceOverride,
     authServiceOverride,
     config.supabase,
+    dashboardServiceOverride,
     exchangesServiceOverride,
     financeServiceOverride,
     inventoryServiceOverride,
@@ -444,6 +453,11 @@ export function App({
     return sharedSupabaseClient ? createSupabaseStockAlertsService(sharedSupabaseClient) : null
   }, [sharedSupabaseClient, stockAlertsServiceOverride])
 
+  const dashboardService = useMemo(() => {
+    if (dashboardServiceOverride !== undefined) return dashboardServiceOverride
+    return sharedSupabaseClient ? createSupabaseBi04DashboardService(sharedSupabaseClient) : null
+  }, [dashboardServiceOverride, sharedSupabaseClient])
+
   const configurationIssue =
     configurationIssueOverride !== undefined
       ? configurationIssueOverride
@@ -453,6 +467,13 @@ export function App({
   const auth = useAuth(authService, configurationIssue)
   const authSignOut = auth.signOut
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio')
+  const mainRef = useRef<HTMLElement>(null)
+  const focusAfterDashboardLink = useRef(false)
+  const [dashboardView, setDashboardView] = useState<DashboardViewState | null>(null)
+  const [dashboardDestination, setDashboardDestination] = useState<{
+    readonly scope: string
+    readonly link: Bi04DrillDownLink
+  } | null>(null)
   const [migrationSessionNonce, setMigrationSessionNonce] = useState(0)
   const [acquisitionsViewKey, setAcquisitionsViewKey] = useState(0)
   const [acquisitionsInitialView, setAcquisitionsInitialView] = useState<'list' | 'create'>('list')
@@ -1172,6 +1193,7 @@ export function App({
   }, [])
 
   const handleSelectNavSection = useCallback((sectionId: NavSectionId) => {
+    setDashboardDestination(null)
     setOpenPerformanceOnMount(false)
     if (sectionId === 'aquisicoes') {
       setRecoveredDetail(null)
@@ -1753,6 +1775,50 @@ export function App({
       : null
 
   // A visão guardada pertence a um par usuário/empresa: qualquer outra sessão a descarta.
+  if (dashboardView !== null && dashboardView.scopeKey !== analyticsScope) {
+    setDashboardView(null)
+  }
+  if (dashboardDestination !== null && dashboardDestination.scope !== analyticsScope) {
+    setDashboardDestination(null)
+  }
+  const destinationLink =
+    dashboardDestination &&
+    dashboardDestination.scope === analyticsScope &&
+    dashboardDestination.link.targetSection === activeSection
+      ? dashboardDestination.link
+      : null
+  const destination = destinationLink ? readDashboardDestination(destinationLink) : null
+  const handleDashboardLink = useCallback((link: Bi04DrillDownLink) => {
+    if (!analyticsScope) return
+    focusAfterDashboardLink.current = true
+    if (link.targetView === 'new_acquisition') {
+      setDashboardDestination({ scope: analyticsScope, link })
+      handleOpenNewAcquisition()
+      return
+    }
+    handleSelectNavSection(link.targetSection)
+    const next = readDashboardDestination(link)
+    setDashboardDestination({ scope: analyticsScope, link })
+    if (link.targetView === 'new_sale') setSalesInitialView('create_direct')
+    if (link.targetView === 'new_reservation') setReservationsInitialView('create')
+    if (next.inventory) setInventoryQuery(next.inventory)
+    if (next.alerts) setAlertsView({ scope: analyticsScope, view: next.alerts })
+    if (next.monthly) {
+      setAnalyticsView({ scope: analyticsScope, query: next.monthly.query, selectedMonth: next.monthly.focusMonth })
+    }
+    if (next.performance) {
+      setPerformanceView({ scopeKey: analyticsScope, ...next.performance })
+      setOpenPerformanceOnMount(true)
+    }
+  }, [analyticsScope, handleOpenNewAcquisition, handleSelectNavSection])
+
+  useEffect(() => {
+    if (focusAfterDashboardLink.current) {
+      focusAfterDashboardLink.current = false
+      mainRef.current?.focus()
+    }
+  }, [activeSection, dashboardDestination])
+
   if (analyticsView !== null && analyticsView.scope !== analyticsScope) {
     setAnalyticsView(null)
   }
@@ -1916,6 +1982,8 @@ export function App({
     setInventoryAutoReconciling(false)
     setMigrationSessionNonce((prev) => prev + 1)
     setAnalyticsView(null)
+    setDashboardView(null)
+    setDashboardDestination(null)
     setPerformanceView(null)
     setOpenPerformanceOnMount(false)
     setAlertsView(null)
@@ -2120,11 +2188,71 @@ export function App({
           </header>
 
           <main
+            ref={mainRef}
             id="conteudo-principal"
             tabIndex={-1}
             className="flex-1 px-3 pt-5 pb-24 focus:outline-none sm:px-6 lg:px-8 lg:py-8"
           >
-            {activeSection === 'inicio' ? (
+            {destinationLink ? (
+              <div className="mx-auto mb-4 flex max-w-6xl flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  className="min-h-11 rounded-lg border border-[var(--hm-border)] px-3 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)]"
+                  onClick={() => {
+                    focusAfterDashboardLink.current = true
+                    handleSelectNavSection('inicio')
+                  }}
+                >
+                  Voltar ao Painel
+                </button>
+                {destination?.notice ? (
+                  <p role="status" className="text-sm text-[var(--hm-text-secondary)]">{destination.notice}</p>
+                ) : null}
+              </div>
+            ) : null}
+            {activeSection === 'inicio' && dashboardService ? (
+              <DashboardSection
+                userId={user.id}
+                companyId={company.companyId}
+                companyName={company.companyName}
+                timezone={company.timezone}
+                service={dashboardService}
+                categoryOptions={ITEM_CATEGORY_SUGGESTIONS}
+                onSessionExpired={handleSessionExpired}
+                onNavigate={handleDashboardLink}
+                initialView={dashboardView?.scopeKey === analyticsScope ? dashboardView : undefined}
+                onViewChange={setDashboardView}
+                additionalNavigation={(
+                  <nav aria-label="Outros módulos" className="flex flex-wrap gap-2">
+                    {([
+                      ['trocas', 'Abrir trocas'],
+                      ['alertas', 'Abrir alertas'],
+                      ['importacao', 'Importar planilhas'],
+                      ['aparencia', 'Ajustar aparência'],
+                    ] as const).map(([section, label]) => {
+                      const counts = section === 'alertas' ? alertsQueueLabel(alertsQueueCount) : null
+                      return (
+                        <button
+                          key={section}
+                          type="button"
+                          aria-label={counts ? `${label}, ${counts}` : undefined}
+                          onClick={() => handleSelectNavSection(section)}
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] px-3 text-sm font-semibold text-[var(--hm-text-secondary)] hover:border-[var(--hm-border-strong)]"
+                        >
+                          {label}
+                          {counts ? (
+                            <span data-testid="alertas-contador-inicio" aria-hidden="true" className="hm-badge-action rounded-full px-2 text-xs">
+                              {alertsQueueCount}
+                            </span>
+                          ) : null}
+                        </button>
+                      )
+                    })}
+                  </nav>
+                )}
+              />
+            ) :
+            activeSection === 'inicio' ? (
               <div className="mx-auto flex max-w-5xl flex-col gap-5">
                 <section
                   aria-labelledby="titulo-inicio"

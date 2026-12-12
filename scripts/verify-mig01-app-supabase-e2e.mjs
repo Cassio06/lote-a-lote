@@ -748,6 +748,7 @@ async function main() {
     await setInputByLabel(cdp, 'Senha', password)
     await clickButtonByText(cdp, 'Entrar', 'form', true)
     await waitForText(cdp, companyName)
+    await waitForText(cdp, 'Exportar JSON')
 
     const mobile320Home = await assertViewportLayout(cdp, 'Início (320px)', true)
     if (mobile320Home.navLabels.includes('Importação')) {
