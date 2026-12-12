@@ -1,6 +1,6 @@
 # Estado atual do Hardware Manager
 
-Atualizado em 11/12/2026. A frente de trabalho é MIG-03, sobre a NEG-04 aprovada. O MVP tem 15 de 25 marcos obrigatórios com aceite técnico (60%). Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
+Atualizado em 12/12/2026. A frente de trabalho é MIG-03, sobre a NEG-04 aprovada. O MVP tem 15 de 25 marcos obrigatórios com aceite técnico (60%). Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
 
 | Entrega | Estado e referência |
 | --- | --- |
@@ -19,7 +19,7 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em execução | MIG-03 · Conciliação e abertura | Contrato de prévia `5b87582` revisado com 47 testes focados. Claude Backend prepara revisão no Supabase em `feat/mig-03` e Claude Frontend prepara a interface em `feat/mig-03-frontend`. Gravação, data de corte e saldos reais dependem das decisões de abertura. [Preparação](tarefas/MIG-03-PREPARACAO.md). |
+| Em execução | MIG-03 · Conciliação e abertura | Contrato v3 e busca interna de estoque em `4779863` com CI `48925508548` verde. A tela de prévia do Claude está no checkpoint local `dbbac45`. Claude Backend implementa a consulta no Supabase em `feat/mig-03` e Antigravity Neon High prepara a integração e o E2E em worktree separada. Gravação, data de corte e saldos reais dependem das decisões de abertura. [Preparação](tarefas/MIG-03-PREPARACAO.md). |
 | Aceite de Cássio | NEG-04 · Estornos, devoluções e descarte | Aceite técnico em `c17427e`, CI `48921112637` verde. Validação física e integração estável pendentes. [Parecer](REVISOES.md#aceite-técnico-da-neg-04). |
 | Aceite de Cássio | MIG-02 · Confirmação de histórico | Aceite técnico em `4a059bd`, CI `48909851771` verde. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-mig-02). |
 | Aceite de Cássio | MIG-01 · Preparação de planilhas | Aceite técnico em `4fe471c`. Validação física pendente. A efetivação do histórico e o ensaio privado seguem MIG-02/03/05. |
