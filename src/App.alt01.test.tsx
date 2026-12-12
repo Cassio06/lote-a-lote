@@ -80,7 +80,7 @@ function createAuth(company: Partial<AuthorizedCompany> = {}, user: AuthSessionU
   }
 }
 
-const ITEM_ID = 'gpu-3060'
+const ITEM_ID = 'item-a-001'
 const ACQUISITION_ID = 'acq-lote-gpu-02'
 
 function inventoryRow() {
@@ -242,8 +242,8 @@ describe('App · ALT-01 Alertas de estoque', () => {
     await user.click(within(screen.getByRole('article', { name: /GPU-0001/ })).getByRole('button', { name: /^Abrir unidade/ }))
 
     expect(await screen.findByRole('button', { name: 'Voltar aos alertas' })).toBeInTheDocument()
-    await waitFor(() => expect(inventory.getItemDetail).toHaveBeenCalled())
-    expect(vi.mocked(inventory.getItemDetail).mock.calls[0]![1]).toBe('item-a-001')
+    expect(await screen.findByRole('heading', { name: 'RTX 3060 12 GB' })).toBeVisible()
+    expect(inventory.getItemDetail).toHaveBeenCalledWith(FIXTURE_COMPANY_ID, ITEM_ID)
 
     await user.click(screen.getByRole('button', { name: 'Voltar aos alertas' }))
     expect(await screen.findByRole('list', { name: /^Avisos:/ })).toBeInTheDocument()
