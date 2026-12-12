@@ -21,8 +21,8 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 | --- | --- | --- |
 | Aceite de Cássio | MIG-03 · Conciliação e abertura | Aceite técnico em `e6a385c`, CI `48942161007` verde. Prévia e confirmação integradas, com recuperação por recibo após perda de resposta. Data de corte e saldos reais ficam para o ensaio privado da MIG-05. [Parecer](REVISOES.md#aceite-técnico-integrado-da-mig-03-e-da-bi-01). |
 | Aceite de Cássio | BI-01 · Métricas mensais | Aceite técnico em `e6a385c`, CI `48942161007` verde. Consulta, fechamento e despesas gerais integrados. Visão conciliada segue na BI-04. [Parecer](REVISOES.md#aceite-técnico-integrado-da-mig-03-e-da-bi-01). |
-| Em execução | BI-02 · Rankings | Contrato revisado em `a70a1ca`, com 74 testes focados reexecutados. Claude implementa a interface. Leitor Supabase preparado para a próxima vaga de backend. [Preparação](tarefas/BI-02-PREPARACAO.md). |
-| Em execução | ALT-01 · Alertas internos | Contrato revisado em `62c6c43` com 55 testes sintéticos reexecutados. Persistência, avaliação e serviço Supabase encaminhados a partir desse checkpoint. |
+| Em execução | BI-02 · Rankings | Contrato e testes estabilizados em `b3f793d`, CI `48944072499` verde. Claude implementa interface e leitor Supabase em frentes separadas. [Preparação](tarefas/BI-02-PREPARACAO.md). |
+| Em execução | ALT-01 · Alertas internos | Backend publicado com corretivo para saídas simultâneas em `0c7ae1e`. Passaram 68 testes unitários focados e 19 de integração e upgrade no Supabase isolado. Interface na fila. |
 | Aceite de Cássio | NEG-04 · Estornos, devoluções e descarte | Aceite técnico em `c17427e`, CI `48921112637` verde. Validação física e integração estável pendentes. [Parecer](REVISOES.md#aceite-técnico-da-neg-04). |
 | Aceite de Cássio | MIG-02 · Confirmação de histórico | Aceite técnico em `4a059bd`, CI `48909851771` verde. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-mig-02). |
 | Aceite de Cássio | MIG-01 · Preparação de planilhas | Aceite técnico em `4fe471c`. Validação física pendente. A efetivação do histórico e o ensaio privado seguem MIG-02/03/05. |

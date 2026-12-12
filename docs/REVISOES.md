@@ -328,6 +328,10 @@ Na BI-02, os 57 testes focados passaram em `8864cbf`. A inspeção encontrou div
 
 Em `a70a1ca`, reexecutei os 74 testes focados. O lucro total reconhece o ajuste em sua competência e usa a linha original para atribuição. A série fevereiro, março e janela combinada confirma a conservação do resultado. O contrato mantém caixa separado e expõe a lacuna de ajustes sem linha. Evidência ausente ou parcial rebaixa os totais, e o ranking financeiro exige cobertura. A interface foi liberada e o leitor Supabase entrou na fila. [CI do contrato](https://github.com/Cassio06/hardware-manager/actions/runs/48943735129).
 
+O primeiro CI do corretivo da BI-02 expôs esperas ausentes nos testes já existentes da importação e do fechamento mensal. Em `b3f793d`, os testes aguardam a leitura habilitar a próxima etapa e o foco chegar ao painel antes do Escape. Os 1.026 testes passaram localmente e o CI `48944072499` passou integralmente. [CI](https://github.com/Cassio06/hardware-manager/actions/runs/48944072499).
+
+No backend ALT-01, reexecutei 68 testes unitários em `08f0073`. Em Supabase efêmero, reproduzi um aviso que permanecia aberto após a saída concorrente de uma unidade. O corretivo `0c7ae1e` protege as unidades candidatas à criação, retoma unidades bloqueadas em avaliação posterior e preserva a resolução pela transação de saída. Os 19 testes focados de integração e upgrade passaram, incluindo as duas ordens de concorrência. A tarefa da interface inclui a revisão independente do corretivo. [CI do corretivo](https://github.com/Cassio06/hardware-manager/actions/runs/48944886113).
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
