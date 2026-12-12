@@ -19,7 +19,7 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em execução | MIG-03 · Conciliação e abertura | Contrato em preparação sobre `c17427e`. Claude Backend cobre a continuidade durante a indisponibilidade do Antigravity. A data de corte e os valores reais dependem de conciliação com Cássio. [Preparação](tarefas/MIG-03-PREPARACAO.md). |
+| Em execução | MIG-03 · Conciliação e abertura | Contrato de prévia `5b87582` revisado com 47 testes focados. Claude Backend prepara revisão no Supabase em `feat/mig-03` e Claude Frontend prepara a interface em `feat/mig-03-frontend`. Gravação, data de corte e saldos reais dependem das decisões de abertura. [Preparação](tarefas/MIG-03-PREPARACAO.md). |
 | Aceite de Cássio | NEG-04 · Estornos, devoluções e descarte | Aceite técnico em `c17427e`, CI `48921112637` verde. Validação física e integração estável pendentes. [Parecer](REVISOES.md#aceite-técnico-da-neg-04). |
 | Aceite de Cássio | MIG-02 · Confirmação de histórico | Aceite técnico em `4a059bd`, CI `48909851771` verde. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-mig-02). |
 | Aceite de Cássio | MIG-01 · Preparação de planilhas | Aceite técnico em `4fe471c`. Validação física pendente. A efetivação do histórico e o ensaio privado seguem MIG-02/03/05. |
