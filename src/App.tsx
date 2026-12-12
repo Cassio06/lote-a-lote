@@ -1987,8 +1987,8 @@ export function App({
     setPerformanceView(null)
     setOpenPerformanceOnMount(false)
     setAlertsView(null)
-    setActiveSection('inicio')
     await authSignOut()
+    setActiveSection('inicio')
   }, [authSignOut, stockAlertsService])
 
   const handleSessionExpired = useCallback(() => {

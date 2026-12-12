@@ -166,16 +166,16 @@ function Workspace({
   const requestKey = `${JSON.stringify(query)}|${reloadToken}`
 
   useEffect(() => {
-    let active = true
+    const request = new AbortController()
     void (async () => {
       let result: AnalyticsResult<Bi04DashboardReport>
       try {
-        result = await service.queryDashboard(companyId, query)
+        result = await service.queryDashboard(companyId, query, request.signal)
       } catch {
         result = UNEXPECTED
       }
       // Resposta de um recorte, serviço ou escopo que já não é o atual: descartada.
-      if (!active) return
+      if (request.signal.aborted) return
       if (result.ok && result.data.companyId !== companyId) {
         result = { ok: false, code: 'forbidden', message: 'A resposta pertence a outra empresa e foi descartada.' }
       }
@@ -198,7 +198,7 @@ function Workspace({
       }
     })()
     return () => {
-      active = false
+      request.abort()
     }
   }, [companyId, query, requestKey, service])
 

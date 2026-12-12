@@ -846,6 +846,7 @@ export interface Bi04DashboardService {
   queryDashboard(
     companyId: string,
     query: Bi04DashboardQuery,
+    signal?: AbortSignal,
   ): Promise<AnalyticsResult<Bi04DashboardReport>>
 }
 

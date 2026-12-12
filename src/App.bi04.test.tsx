@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
@@ -84,6 +84,23 @@ describe('App · Painel', () => {
     const { authService } = renderDashboard(service)
 
     await waitFor(() => expect(authService.signOutLocal).toHaveBeenCalledTimes(1))
+    expect(await screen.findByRole('heading', { name: /Entrar no Hardware Manager/i })).toBeVisible()
+  })
+
+  it('não remonta o Painel enquanto a saída da sessão ainda está em andamento', async () => {
+    const { authService, service, user } = renderDashboard()
+    let finishLogout!: () => void
+    vi.mocked(authService.signOutLocal).mockImplementationOnce(
+      () => new Promise<void>((resolve) => { finishLogout = resolve }),
+    )
+
+    await user.click(await screen.findByRole('button', { name: 'Importar planilhas' }))
+    const sidebar = screen.getByRole('complementary', { name: 'Navegação lateral do aplicativo' })
+    await user.click(within(sidebar).getByRole('button', { name: 'Sair' }))
+    expect(screen.queryByRole('heading', { name: 'Painel' })).not.toBeInTheDocument()
+    expect(service.calls).toHaveLength(1)
+
+    await act(async () => { finishLogout() })
     expect(await screen.findByRole('heading', { name: /Entrar no Hardware Manager/i })).toBeVisible()
   })
 })

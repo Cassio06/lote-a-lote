@@ -58,6 +58,11 @@ interface CompanyContext {
 const DATA_SOURCES: readonly AnalyticsDataSource[] = ['operational', 'legacy', 'reconciled']
 
 const SESSION_EXPIRED_MESSAGE = 'Sua sessão expirou. Entre novamente para continuar.'
+const CANCELLED: AnalyticsResult<never> = {
+  ok: false,
+  code: 'network',
+  message: 'Consulta do Painel cancelada.',
+}
 
 function skipped<T>(reason: Bi04SourceUnavailableReason): Bi04SourceInput<T> {
   return { status: 'unavailable', reason }
@@ -147,7 +152,9 @@ export function createSupabaseBi04DashboardService(
     async queryDashboard(
       requestedCompanyId: string,
       query: Bi04DashboardQuery,
+      signal?: AbortSignal,
     ): Promise<AnalyticsResult<Bi04DashboardReport>> {
+      if (signal?.aborted) return CANCELLED
       const companyId = requestedCompanyId.trim()
       if (!companyId) {
         return { ok: false, code: 'validation', message: 'Selecione uma empresa válida para abrir o Painel.' }
@@ -157,6 +164,7 @@ export function createSupabaseBi04DashboardService(
       }
 
       const company = await readCompany(companyId)
+      if (signal?.aborted) return CANCELLED
       if (!company.ok) return company
       const { timezone } = company.data
       const { businessDate: today } = resolveBusinessDateInTimezone(timezone, now())
@@ -256,6 +264,7 @@ export function createSupabaseBi04DashboardService(
         () => opening.getOpeningState(companyId),
         (snapshot) => snapshot.persisted?.receipt.companyId,
       )
+      if (signal?.aborted) return CANCELLED
       const hasOpening = openingState.status === 'loaded' && openingState.data.persisted !== null
 
       const reconciledScope = source === 'reconciled' && !hasRecordFilters(filters)
@@ -354,12 +363,15 @@ export function createSupabaseBi04DashboardService(
           alertsPageRequest,
         ])
 
+      if (signal?.aborted) return CANCELLED
+
       // EST-02 só entra quando o relatório da ALT-01 falhou, para não contar o estoque duas vezes.
       const inventoryPage =
         current && filters.category === null && alertsReport.status === 'unavailable'
           ? await read(() => inventory.queryInventory(companyId, DEFAULT_INVENTORY_QUERY, 1))
           : undefined
 
+      if (signal?.aborted) return CANCELLED
       if (sessionExpired) {
         return { ok: false, code: 'session_expired', message: SESSION_EXPIRED_MESSAGE }
       }

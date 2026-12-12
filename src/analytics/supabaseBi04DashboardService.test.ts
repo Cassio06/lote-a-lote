@@ -91,6 +91,22 @@ const NO_OPENING: RpcReply = {
 }
 
 describe('BI-04 · leitor do Painel · o que é consultado', () => {
+  it('interrompe o início das leituras do relatório se a aba sair durante a consulta de abertura', async () => {
+    const fake = fakeClient()
+    const controller = new AbortController()
+    let finishOpening!: (reply: RpcReply) => void
+    const opening = new Promise<RpcReply>((resolve) => { finishOpening = resolve })
+    fake.rpc.mockImplementationOnce(async () => opening)
+
+    const result = service(fake.client).queryDashboard(COMPANY_A, query(), controller.signal)
+    await vi.waitFor(() => expect(fake.called()).toEqual(['get_migration_opening_state']))
+    controller.abort()
+    finishOpening(NO_OPENING)
+
+    expect(await result).toMatchObject({ ok: false, message: 'Consulta do Painel cancelada.' })
+    expect(fake.called()).toEqual(['get_migration_opening_state'])
+  })
+
   it('só lê: nenhuma avaliação de alerta, nenhuma escrita e só a tabela da empresa', async () => {
     const fake = fakeClient()
     const result = await service(fake.client).queryDashboard(COMPANY_A, query())
