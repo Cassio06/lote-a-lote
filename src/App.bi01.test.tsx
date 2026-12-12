@@ -1,9 +1,28 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { AcquisitionsService } from './acquisitions/types'
-import type { AnalyticsService } from './analytics'
+import {
+  BI01_CLOSING_COMMAND_TYPE,
+  type AnalyticsService,
+} from './analytics'
+import {
+  PENDING_PERIOD_CLOSING_STORAGE_KEY_PREFIX,
+  loadPendingPeriodClosingCommandMarker,
+  savePendingPeriodClosingCommandMarker,
+} from './analytics/pendingPeriodClosingCommandStorage'
+import { clearAllPendingPeriodClosingSessionState } from './components/analytics'
+import { createFixturePeriodClosingService } from './components/analytics/periodClosingFixtures'
+import { createFakeOpeningService } from './components/migration/openingTestService'
+import {
+  clearAllPendingOpeningCommandMarkers,
+  savePendingOpeningCommandMarker,
+} from './migration'
+import {
+  clearAllPendingSaleCommandMarkers,
+  savePendingSaleCommandMarker,
+} from './sales/pendingSaleCommandStorage'
 import type {
   AuthChangeEvent,
   AuthService,
@@ -74,6 +93,10 @@ function createAuth(company: Partial<AuthorizedCompany> = {}, user: AuthSessionU
     service,
     switchCompany(next: Partial<AuthorizedCompany>) {
       currentCompany = { ...currentCompany, ...next }
+    },
+    emitAuthChange(event: AuthChangeEvent, nextUser: AuthSessionUser | null) {
+      currentUser = nextUser
+      for (const listener of listeners) listener(event, nextUser)
     },
   }
 }
@@ -187,6 +210,7 @@ function createAcquisitions(): AcquisitionsService {
 function renderApp(options: {
   readonly auth?: ReturnType<typeof createAuth>
   readonly analytics?: AnalyticsService | null
+  readonly migrationOpening?: ReturnType<typeof createFakeOpeningService> | null
 } = {}) {
   const auth = options.auth ?? createAuth()
   const analytics = options.analytics === undefined ? createFixtureAnalyticsService() : options.analytics
@@ -207,7 +231,7 @@ function renderApp(options: {
       salesServiceOverride={sales}
       exchangesServiceOverride={null}
       migrationConfirmationServiceOverride={null}
-      migrationOpeningReviewServiceOverride={null}
+      migrationOpeningReviewServiceOverride={options.migrationOpening ?? null}
       analyticsServiceOverride={analytics}
       configurationIssueOverride={null}
     />,
@@ -235,6 +259,9 @@ describe('App · BI-01 Inteligência', () => {
   beforeEach(() => {
     window.localStorage.clear()
     window.sessionStorage.clear()
+    clearAllPendingPeriodClosingSessionState()
+    clearAllPendingOpeningCommandMarkers()
+    clearAllPendingSaleCommandMarkers()
     window.history.replaceState(null, '', '/')
     stubMatchMedia()
     // Só a data é simulada: o relógio de timers segue real para o userEvent e o testing-library.
@@ -243,6 +270,9 @@ describe('App · BI-01 Inteligência', () => {
   })
 
   afterEach(() => {
+    clearAllPendingPeriodClosingSessionState()
+    clearAllPendingOpeningCommandMarkers()
+    clearAllPendingSaleCommandMarkers()
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -405,6 +435,248 @@ describe('App · BI-01 Inteligência', () => {
       }
       expect(await screen.findByText(/Empresa fora do escopo/)).toBeInTheDocument()
       expect(screen.queryByRole('table', { name: /Meses da janela/ })).not.toBeInTheDocument()
+    })
+  })
+
+  describe('fechamento mensal BI-01 integrado ao App', () => {
+    function listClosingStorageKeys(): string[] {
+      const keys: string[] = []
+      for (let i = 0; i < window.sessionStorage.length; i += 1) {
+        const key = window.sessionStorage.key(i)
+        if (key?.startsWith(`${PENDING_PERIOD_CLOSING_STORAGE_KEY_PREFIX}:`)) {
+          keys.push(key)
+        }
+      }
+      return keys
+    }
+
+    async function openJuneEvidence(user: ReturnType<typeof userEvent.setup>) {
+      const table = screen.getByRole('table', { name: /Meses da janela/ })
+      const juneRow = within(table).getByRole('row', { name: /^jun\/2026/ })
+      await user.click(within(juneRow).getByRole('button', { name: /Ver evidências de junho de 2026/ }))
+      return screen.findByRole('heading', { name: 'Evidências de junho de 2026' })
+    }
+
+    it('passa userId={user.id} ao AnalyticsScreen, escopa o marcador opaco por (usuário, empresa) e limpa tudo ao sair', async () => {
+      const closingService = createFixturePeriodClosingService()
+      closingService.setNextConfirmHandler(async () => ({
+        ok: false,
+        code: 'network',
+        message: 'Conexão perdida após envio.',
+      }))
+
+      const { user } = renderApp({ analytics: closingService })
+      await openIntelligence(user)
+      await openJuneEvidence(user)
+
+      await user.click(screen.getByRole('button', { name: /Conferir e fechar mês/i }))
+      await screen.findByRole('heading', { name: /Conferência de fechamento · junho de 2026/i })
+      await user.type(screen.getByLabelText(/Observação do fechamento/i), 'Nota sensível de teste 987654')
+      await user.click(screen.getByRole('button', { name: 'Confirmar fechamento' }))
+
+      await screen.findByRole('heading', { name: /Confirmação de fechamento pendente · junho de 2026/i })
+
+      const expectedStorageKey = `${PENDING_PERIOD_CLOSING_STORAGE_KEY_PREFIX}:${OWNER.id}:${FIXTURE_COMPANY_ID}`
+      expect(listClosingStorageKeys()).toEqual([expectedStorageKey])
+      const raw = window.sessionStorage.getItem(expectedStorageKey) ?? ''
+      expect(raw).not.toContain('__session__')
+      expect(raw).not.toContain('Nota sensível')
+      expect(raw).not.toContain('987654')
+
+      // Logout limpa marcador em sessionStorage e reinicia controlador em memória.
+      await user.click(screen.getAllByRole('button', { name: 'Sair' })[0]!)
+      await screen.findByRole('heading', { name: /Entrar/i })
+      expect(listClosingStorageKeys()).toHaveLength(0)
+      expect(loadPendingPeriodClosingCommandMarker(OWNER.id, FIXTURE_COMPANY_ID)).toBeNull()
+    })
+
+    it('abre Inteligência automaticamente após F5 apenas para marcador do mesmo usuário e empresa, sem reenviar, e recupera no servidor', async () => {
+      const closingService = createFixturePeriodClosingService()
+      const reviewRes = await closingService.reviewPeriodClosing(FIXTURE_COMPANY_ID, {
+        source: 'operational',
+        competenceYear: 2026,
+        competenceMonth: 6,
+      })
+      expect(reviewRes.ok).toBe(true)
+      if (!reviewRes.ok) throw new Error('Falha na revisão da fixture')
+
+      const idempotencyKey = 'bi01-close-app-f5-recover-01'
+      const confirmRes = await closingService.confirmPeriodClosing({
+        companyId: FIXTURE_COMPANY_ID,
+        idempotencyKey,
+        source: 'operational',
+        competenceYear: 2026,
+        competenceMonth: 6,
+        expectedEvidenceFingerprint: reviewRes.data.evidence.evidenceFingerprint,
+        zeroActivityVerified: false,
+        generalExpensesCoverageAttested: true,
+        note: 'Fechamento gravado antes do F5',
+      })
+      expect(confirmRes.ok).toBe(true)
+      const confirmsBeforeReload = closingService.confirmCalls.length
+
+      savePendingPeriodClosingCommandMarker(OWNER.id, FIXTURE_COMPANY_ID, {
+        commandType: BI01_CLOSING_COMMAND_TYPE,
+        idempotencyKey,
+        source: 'operational',
+        competenceKey: '2026-06',
+        evidenceFingerprint: reviewRes.data.evidence.evidenceFingerprint,
+        startedAt: '2026-07-12T15:00:00.000Z',
+      })
+
+      const { user } = renderApp({ analytics: closingService })
+
+      expect(await screen.findByRole('heading', { level: 1, name: 'Inteligência' })).toBeInTheDocument()
+      expect(
+        await screen.findByRole('heading', { name: /Confirmação de fechamento pendente · junho de 2026/i }),
+      ).toBeInTheDocument()
+      expect(screen.getByText(/Retomada após recarga\./i)).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Reenviar com a mesma chave/i })).not.toBeInTheDocument()
+      expect(closingService.confirmCalls).toHaveLength(confirmsBeforeReload)
+
+      await user.click(screen.getByRole('button', { name: /Verificar no servidor/i }))
+      expect(
+        await screen.findByText(/Fechamento já registrado e recuperado sem duplicação/i),
+      ).toBeInTheDocument()
+      expect(closingService.checkCalls).toEqual([idempotencyKey])
+      expect(closingService.confirmCalls).toHaveLength(confirmsBeforeReload)
+      expect(listClosingStorageKeys()).toHaveLength(0)
+    })
+
+    it('não abre Inteligência automaticamente quando o marcador pertence a outro usuário ou outra empresa', async () => {
+      const closingService = createFixturePeriodClosingService()
+      const fp = 'a'.repeat(64)
+      savePendingPeriodClosingCommandMarker('outro-usuario', FIXTURE_COMPANY_ID, {
+        commandType: BI01_CLOSING_COMMAND_TYPE,
+        idempotencyKey: 'bi01-close-other-user',
+        source: 'operational',
+        competenceKey: '2026-06',
+        evidenceFingerprint: fp,
+        startedAt: '2026-07-12T15:00:00.000Z',
+      })
+      savePendingPeriodClosingCommandMarker(OWNER.id, 'outra-empresa-id', {
+        commandType: BI01_CLOSING_COMMAND_TYPE,
+        idempotencyKey: 'bi01-close-other-company',
+        source: 'operational',
+        competenceKey: '2026-06',
+        evidenceFingerprint: fp,
+        startedAt: '2026-07-12T15:00:00.000Z',
+      })
+
+      renderApp({ analytics: closingService })
+
+      expect(
+        await screen.findByRole('heading', { level: 1, name: 'Loja Inteligência BI-01' }),
+      ).toBeInTheDocument()
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      expect(screen.queryByRole('heading', { level: 1, name: 'Inteligência' })).not.toBeInTheDocument()
+      expect(closingService.confirmCalls).toHaveLength(0)
+      expect(closingService.checkCalls).toHaveLength(0)
+    })
+
+    it('respeita a prioridade dos fluxos pendentes existentes (MIG-03 abertura e NEG-02 venda precedem BI-01 fechamento)', async () => {
+      const closingService = createFixturePeriodClosingService()
+      const openingService = createFakeOpeningService()
+      const fp = 'b'.repeat(64)
+
+      savePendingPeriodClosingCommandMarker(OWNER.id, FIXTURE_COMPANY_ID, {
+        commandType: BI01_CLOSING_COMMAND_TYPE,
+        idempotencyKey: 'bi01-close-lower-priority-mig03',
+        source: 'operational',
+        competenceKey: '2026-06',
+        evidenceFingerprint: fp,
+        startedAt: '2026-07-12T15:00:00.000Z',
+      })
+      savePendingOpeningCommandMarker(OWNER.id, FIXTURE_COMPANY_ID, {
+        commandType: 'confirm_opening',
+        idempotencyKey: 'mig03-open-higher-priority',
+        reviewVersion: 'rev-synthetic-01',
+        startedAt: '2026-07-12T15:00:00.000Z',
+      })
+
+      const first = renderApp({ analytics: closingService, migrationOpening: openingService })
+      expect(
+        await screen.findByRole('heading', { level: 1, name: 'Preparar planilhas para importação' }),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { level: 1, name: 'Inteligência' })).not.toBeInTheDocument()
+      first.unmount()
+
+      // Agora testa prioridade da NEG-02 venda sobre BI-01 fechamento.
+      clearAllPendingOpeningCommandMarkers()
+      savePendingSaleCommandMarker(OWNER.id, FIXTURE_COMPANY_ID, {
+        commandType: 'confirm_sale',
+        idempotencyKey: 'neg02-sale-higher-priority',
+        startedAt: '2026-07-12T15:00:00.000Z',
+      })
+
+      const second = renderApp({ analytics: closingService })
+      const sidebar = await screen.findByRole('navigation', { name: 'Navegação principal' })
+      await waitFor(() =>
+        expect(within(sidebar).getByRole('button', { name: 'Vendas' })).toHaveAttribute(
+          'aria-current',
+          'page',
+        ),
+      )
+      expect(screen.queryByRole('heading', { level: 1, name: 'Inteligência' })).not.toBeInTheDocument()
+      second.unmount()
+    })
+
+    it('limpa o estado de fechamento na troca direta de empresa/usuário e em session_expired', async () => {
+      const closingService = createFixturePeriodClosingService()
+      closingService.setNextConfirmHandler(async () => ({
+        ok: false,
+        code: 'network',
+        message: 'Rede instável',
+      }))
+
+      const auth = createAuth()
+      const { user } = renderApp({ auth, analytics: closingService })
+      await openIntelligence(user)
+      await openJuneEvidence(user)
+
+      await user.click(screen.getByRole('button', { name: /Conferir e fechar mês/i }))
+      await screen.findByRole('heading', { name: /Conferência de fechamento · junho de 2026/i })
+      await user.click(screen.getByRole('button', { name: 'Confirmar fechamento' }))
+      await screen.findByRole('heading', { name: /Confirmação de fechamento pendente · junho de 2026/i })
+      expect(listClosingStorageKeys()).toHaveLength(1)
+
+      // Troca direta de empresa na sessão ativa (sem passar por logout): deve limpar tudo.
+      auth.switchCompany({
+        companyId: '22222222-2222-4222-8222-222222222222',
+        companyName: 'Loja Inteligência Beta',
+      })
+      act(() => {
+        auth.emitAuthChange('TOKEN_REFRESHED', OWNER)
+      })
+
+      await waitFor(() => expect(listClosingStorageKeys()).toHaveLength(0))
+      expect(
+        screen.queryByRole('heading', { name: /Confirmação de fechamento pendente/i }),
+      ).not.toBeInTheDocument()
+
+      // Volta para a empresa da fixture e provoca session_expired na confirmação.
+      auth.switchCompany({
+        companyId: FIXTURE_COMPANY_ID,
+        companyName: 'Loja Inteligência BI-01',
+      })
+      act(() => {
+        auth.emitAuthChange('TOKEN_REFRESHED', OWNER)
+      })
+      await screen.findByRole('heading', { name: 'Série mensal' })
+      await openJuneEvidence(user)
+      await user.click(screen.getByRole('button', { name: /Conferir e fechar mês/i }))
+      await screen.findByRole('heading', { name: /Conferência de fechamento · junho de 2026/i })
+
+      closingService.setNextConfirmHandler(async () => ({
+        ok: false,
+        code: 'session_expired',
+        message: 'Sessão expirada.',
+      }))
+      await user.click(screen.getByRole('button', { name: 'Confirmar fechamento' }))
+
+      await screen.findByRole('heading', { name: /Entrar/i })
+      expect(auth.service.signOutLocal).toHaveBeenCalled()
+      expect(listClosingStorageKeys()).toHaveLength(0)
     })
   })
 })

@@ -12,6 +12,7 @@ import type {
   ServiceResult,
 } from './acquisitions/types'
 import { createSupabaseAnalyticsService } from './analytics'
+import { loadPendingPeriodClosingCommandMarker } from './analytics/pendingPeriodClosingCommandStorage'
 import type { AnalyticsService, CompetenceMonthKey, MonthlyAnalyticsQuery } from './analytics'
 import { getAppConfig } from './app/config'
 import { MOBILE_NAV_ITEMS, NAV_ITEMS, type NavSectionId } from './app/navigation'
@@ -36,7 +37,8 @@ import {
 } from './components/Icons'
 import { ThemeSelector } from './components/ThemeSelector'
 import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
-import { AnalyticsScreen } from './components/analytics'
+import { AnalyticsScreen, clearAllPendingPeriodClosingSessionState } from './components/analytics'
+import { hasPeriodClosingWriteSupport } from './components/analytics/pendingPeriodClosingController'
 import { ExchangesSection } from './components/exchanges/ExchangesSection'
 import { resetAllPendingExchangeControllers } from './components/exchanges/pendingExchangeController'
 import { clearAllAdjustmentSessionState } from './components/adjustments'
@@ -473,6 +475,8 @@ export function App({
   const handledExchangeReloadKeyRef = useRef<string | null>(null)
   const handledMigrationReloadKeyRef = useRef<string | null>(null)
   const handledOpeningReloadKeyRef = useRef<string | null>(null)
+  const handledPeriodClosingReloadKeyRef = useRef<string | null>(null)
+  const lastAuthenticatedScopeRef = useRef<string | null>(null)
   const activeSaleIdRef = useRef<string | null>(null)
   const activeExchangeIdRef = useRef<string | null>(null)
 
@@ -490,6 +494,10 @@ export function App({
   const authenticatedUserId = auth.state.status === 'authenticated' ? auth.state.user.id : null
   const authenticatedCompanyId =
     auth.state.status === 'authenticated' ? auth.state.company.companyId : null
+  const authenticatedScope =
+    authenticatedUserId && authenticatedCompanyId
+      ? `${authenticatedUserId}:${authenticatedCompanyId}`
+      : null
 
   // Limpa marcadores opacos sempre que não houver sessão autorizada ativa (logout/expiração/visitante).
   useEffect(() => {
@@ -505,6 +513,8 @@ export function App({
       handledExchangeReloadKeyRef.current = null
       handledMigrationReloadKeyRef.current = null
       handledOpeningReloadKeyRef.current = null
+      handledPeriodClosingReloadKeyRef.current = null
+      lastAuthenticatedScopeRef.current = null
       activeSaleIdRef.current = null
       activeExchangeIdRef.current = null
       clearAllPendingCommandMarkers()
@@ -523,8 +533,24 @@ export function App({
       resetAllPendingMigrationControllers()
       clearAllPendingOpeningCommandMarkers()
       resetAllPendingOpeningControllers()
+      clearAllPendingPeriodClosingSessionState()
     }
   }, [auth.state.status])
+
+  // Na troca direta de usuário ou empresa autenticados, descarta o estado de fechamento pendente anterior.
+  useEffect(() => {
+    if (!authenticatedScope) {
+      return
+    }
+    if (
+      lastAuthenticatedScopeRef.current !== null &&
+      lastAuthenticatedScopeRef.current !== authenticatedScope
+    ) {
+      handledPeriodClosingReloadKeyRef.current = null
+      clearAllPendingPeriodClosingSessionState()
+    }
+    lastAuthenticatedScopeRef.current = authenticatedScope
+  }, [authenticatedScope])
 
   // Reconcilia no máximo UMA VEZ por (usuário, empresa, chave) após recarga da página.
   // Não depende do objeto `auth` (recriado a cada render) e nunca entra em loop sob falha de rede.
@@ -572,6 +598,7 @@ export function App({
       if (!checkRes.ok) {
         if (checkRes.code === 'session_expired') {
           clearAllPendingCommandMarkers()
+          clearAllPendingPeriodClosingSessionState()
           await authSignOut()
           return
         }
@@ -686,6 +713,7 @@ export function App({
         if (checkRes.code === 'session_expired') {
           clearAllPendingCommandMarkers()
           clearAllPendingPriceChangeMarkers()
+          clearAllPendingPeriodClosingSessionState()
           await authSignOut()
           return
         }
@@ -796,6 +824,7 @@ export function App({
           clearAllPendingCommandMarkers()
           clearAllPendingPriceChangeMarkers()
           clearAllPendingTechnicalEventMarkers()
+          clearAllPendingPeriodClosingSessionState()
           await authSignOut()
           return
         }
@@ -1015,6 +1044,50 @@ export function App({
       active = false
     }
   }, [authenticatedCompanyId, authenticatedUserId, migrationOpeningService])
+
+  // Se houver marcador pendente de fechamento mensal (BI-01) após recarga, direciona uma vez para Inteligência (sem reenviar).
+  useEffect(() => {
+    if (
+      !authenticatedUserId ||
+      !authenticatedCompanyId ||
+      !analyticsService ||
+      !hasPeriodClosingWriteSupport(analyticsService)
+    ) {
+      return
+    }
+    if (
+      loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingTechnicalEventMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingReservationCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingSaleCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingExchangeCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingMigrationCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingOpeningCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    ) {
+      return
+    }
+    const marker = loadPendingPeriodClosingCommandMarker(
+      authenticatedUserId,
+      authenticatedCompanyId,
+    )
+    if (!marker) {
+      return
+    }
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.commandType}:${marker.idempotencyKey}`
+    if (handledPeriodClosingReloadKeyRef.current === attemptKey) {
+      return
+    }
+    handledPeriodClosingReloadKeyRef.current = attemptKey
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      setActiveSection('inteligencia')
+    })
+    return () => {
+      active = false
+    }
+  }, [analyticsService, authenticatedCompanyId, authenticatedUserId])
 
   const handleOpenNewAcquisition = useCallback(() => {
     setRecoveredDetail(null)
@@ -1663,6 +1736,20 @@ export function App({
     }
   }, [authenticatedCompanyId, authenticatedUserId])
 
+  const handlePeriodClosingPendingMarkerChanged = useCallback(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId) {
+      handledPeriodClosingReloadKeyRef.current = null
+      return
+    }
+    const marker = loadPendingPeriodClosingCommandMarker(
+      authenticatedUserId,
+      authenticatedCompanyId,
+    )
+    if (!marker) {
+      handledPeriodClosingReloadKeyRef.current = null
+    }
+  }, [authenticatedCompanyId, authenticatedUserId])
+
   const handleSignOut = useCallback(async () => {
     handledReloadKeyRef.current = null
     handledPriceReloadKeyRef.current = null
@@ -1672,6 +1759,8 @@ export function App({
     handledExchangeReloadKeyRef.current = null
     handledMigrationReloadKeyRef.current = null
     handledOpeningReloadKeyRef.current = null
+    handledPeriodClosingReloadKeyRef.current = null
+    lastAuthenticatedScopeRef.current = null
     activeSaleIdRef.current = null
     activeExchangeIdRef.current = null
     clearAllPendingCommandMarkers()
@@ -1690,6 +1779,7 @@ export function App({
     resetAllPendingMigrationControllers()
     clearAllPendingOpeningCommandMarkers()
     resetAllPendingOpeningControllers()
+    clearAllPendingPeriodClosingSessionState()
     setRecoveredDetail(null)
     setReturnAcqOrigin(null)
     setReturnItemOrigin(null)
@@ -2209,6 +2299,7 @@ export function App({
             ) : activeSection === 'inteligencia' ? (
               <AnalyticsScreen
                 key={`${user.id}:${company.companyId}:${migrationSessionNonce}`}
+                userId={user.id}
                 companyId={company.companyId}
                 timezone={company.timezone}
                 service={analyticsService}
@@ -2218,6 +2309,7 @@ export function App({
                 }
                 onViewChange={handleAnalyticsViewChange}
                 onSessionExpired={handleSessionExpired}
+                onPendingMarkerChanged={handlePeriodClosingPendingMarkerChanged}
                 onOpenSale={handleOpenSaleFromAnalytics}
                 onOpenInventoryItem={handleOpenInventoryItemFromAnalytics}
                 onOpenAcquisition={handleOpenAcquisitionFromAnalytics}

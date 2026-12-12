@@ -69,6 +69,7 @@ export interface AnalyticsSectionProps {
   /** Categorias oferecidas no filtro, além das que a própria consulta já revelou. */
   readonly categoryOptions?: readonly string[]
   readonly onSessionExpired: () => void
+  readonly onPendingMarkerChanged?: () => void
   readonly onOpenSale?: (saleId: string) => void
   readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
@@ -137,6 +138,7 @@ function AnalyticsWorkspace({
   earliestMonth,
   categoryOptions = [],
   onSessionExpired,
+  onPendingMarkerChanged,
   onOpenSale,
   onOpenInventoryItem,
   onOpenAcquisition,
@@ -178,8 +180,8 @@ function AnalyticsWorkspace({
 
   useEffect(() => {
     if (!pendingController) return
-    pendingController.setHandlers({ onSessionExpired })
-  }, [onSessionExpired, pendingController])
+    pendingController.setHandlers({ onSessionExpired, onPendingMarkerChanged })
+  }, [onPendingMarkerChanged, onSessionExpired, pendingController])
 
   const requestKey = `${companyId}|${JSON.stringify(query)}|${reloadToken}|${pendingSnapshot.refreshNeeded}`
 

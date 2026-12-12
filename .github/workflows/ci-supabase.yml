@@ -77,7 +77,15 @@ jobs:
             echo "Erro: seção real de Inteligência (BI-01) não encontrada no bundle dist/assets/."
             exit 1
           fi
-          echo "Bundle verificado: ReservationsSection, SalesSection, ExchangesSection, MigrationSection (MIG-01/MIG-02/MIG-03) e AnalyticsSection (BI-01) reais presentes e nenhuma credencial encontrada."
+          if ! grep -rq "Conferir e fechar mês" dist/assets/; then
+            echo "Erro: fluxo de fechamento mensal (BI-01) não encontrado no bundle dist/assets/."
+            exit 1
+          fi
+          if ! grep -rq "Resultado após despesas gerais" dist/assets/; then
+            echo "Erro: indicador separado de resultado após despesas gerais (BI-01) não encontrado no bundle dist/assets/."
+            exit 1
+          fi
+          echo "Bundle verificado: ReservationsSection, SalesSection, ExchangesSection, MigrationSection (MIG-01/MIG-02/MIG-03) e AnalyticsSection (BI-01 consulta e fechamento) reais presentes e nenhuma credencial encontrada."
 
       - name: Iniciar Supabase efêmero local (Postgres, Auth, PostgREST e Mailpit)
         shell: bash
@@ -375,6 +383,13 @@ jobs:
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
           node scripts/verify-bi01-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-bi01-closing-app-supabase-e2e.mjs
 
       - name: Encerrar containers efêmeros do Supabase
         if: always()
