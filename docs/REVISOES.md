@@ -272,6 +272,10 @@ O SHA `c17427e013163c5535042f735625ffa670d5f475` está publicado em `origin/feat
 
 Parecer aprovado tecnicamente. O E2E da NEG-04 passa por devolução, cancelamento, reembolso, recuperação de encargo e descarte. Avaliação e revenda foram exercitadas por RPC e conferidas no banco e no App. A perda de resposta com F5 foi exercitada no reembolso. O descarte foi reconciliado sem recarga. Os reembolsos e recuperações da interface são lançados diretamente na venda, com vínculo à origem do pagamento ou encargo, sem apontar para um ajuste isolado. A validação física dos fluxos e a integração à `main` permanecem pendentes.
 
+## Revisão do contrato MIG-03
+
+O Codex confirmou `265fca05d54fe8f7e0a22f69f9b8161efab3efa8` em `origin/feat/mig-03`, conferiu o diff e reexecutou 62 testes focados. A implementação de gravação aguarda três correções no contrato. O hash de revisão precisa abranger o contexto que altera a prévia. O vínculo de estoque deve distinguir a unidade existente dos dados da planilha e seus efeitos. A conciliação precisa sinalizar cobertura incompleta e oferecer ação quando o conjunto de candidatos superar o limite. O Claude Backend recebeu os cenários de regressão. Corte e valores reais seguem pendentes.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
