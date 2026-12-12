@@ -289,8 +289,8 @@ export function SheetPreviewPanel({ preview, selection, onChangeSelection }: She
       <SheetCoverage preview={preview} />
 
       <p className="text-[11px] leading-relaxed text-[var(--hm-text-muted)]">
-        Pendente para MIG-02: corrigir valores célula a célula, resolver conflitos e efetivar. O contrato desta etapa
-        não oferece alteração por célula.
+        Nesta etapa os valores não são editados: a correção célula a célula, a decisão de conflitos e a confirmação
+        acontecem na etapa de revisão, quando o ambiente oferece o serviço de confirmação.
       </p>
     </section>
   )

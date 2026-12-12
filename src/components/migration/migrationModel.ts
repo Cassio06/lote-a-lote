@@ -23,6 +23,7 @@ import {
   type ImportTargetMode,
   type MigrationBatchNotice,
   type MigrationBatchSessionContext,
+  type MigrationConfirmationService,
   type MigrationIssueError,
   type ParseLocalMigrationBatchOptions,
   type PreparedSalesRow,
@@ -51,6 +52,15 @@ export interface MigrationSectionProps {
   readonly companyId: string
   /** Ausente quando o ambiente não oferece a leitura local. */
   readonly parseBrowserMigrationBatch?: ParseBrowserMigrationBatch
+  /**
+   * Serviço de confirmação do histórico legado (MIG-02), injetado pelo shell. Sem ele a tela
+   * continua sendo só preparação local e a etapa de revisão e confirmação não é oferecida.
+   */
+  readonly confirmationService?: MigrationConfirmationService
+  /** Acesso encerrado durante pré-voo ou confirmação. */
+  readonly onSessionExpired?: () => void
+  /** O marcador opaco de confirmação pendente foi gravado, resolvido ou limpo. */
+  readonly onPendingMarkerChanged?: () => void
 }
 
 // ---------------------------------------------------------------------------
