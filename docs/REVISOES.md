@@ -332,6 +332,10 @@ O primeiro CI do corretivo da BI-02 expôs esperas ausentes nos testes já exist
 
 No backend ALT-01, reexecutei 68 testes unitários em `08f0073`. Em Supabase efêmero, reproduzi um aviso que permanecia aberto após a saída concorrente de uma unidade. O corretivo `0c7ae1e` protege as unidades candidatas à criação, retoma unidades bloqueadas em avaliação posterior e preserva a resolução pela transação de saída. Os 19 testes focados de integração e upgrade passaram, incluindo as duas ordens de concorrência. A tarefa da interface inclui a revisão independente do corretivo. [CI do corretivo](https://github.com/Cassio06/hardware-manager/actions/runs/48944886113).
 
+A interface BI-02 em `c99ef2f` passou nos 59 testes focados reexecutados. Em `f4f68bd`, a navegação da Inteligência preserva a visão mensal e consulta os rankings na primeira visita à área. A seleção permanece enquanto se alternam as duas áreas. A montagem recebe o serviço por injeção. Os 1.086 testes, os tipos e o build locais passaram. O leitor Supabase e o E2E integrado estão pendentes. [CI da preparação](https://github.com/Cassio06/hardware-manager/actions/runs/48945503297).
+
+O CI ALT-01 de `0c7ae1e` passou a integração de banco e parou no E2E NEG-02 ao clicar em um detalhe do Estoque antes de o botão ficar disponível. Em `6ee57f1`, a espera limitada procura o botão visível e habilitado. A prova isolada confirmou um único clique após a chegada do botão. [CI atualizado](https://github.com/Cassio06/hardware-manager/actions/runs/48945646032).
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
