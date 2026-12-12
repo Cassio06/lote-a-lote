@@ -685,13 +685,19 @@ export function resolveBi02Coverage(evidence: Bi02CoverageEvidence | undefined):
   if (evidence === undefined) {
     return { declared: 'not_provided', verified: false, reason: 'missing_period_coverage_evidence' }
   }
+  const detail = {
+    ...(evidence.source === undefined ? {} : { source: evidence.source }),
+    ...(evidence.intervals === undefined ? {} : { intervals: evidence.intervals }),
+    ...(evidence.note === undefined || evidence.note === null ? {} : { note: evidence.note }),
+  }
   if (evidence.declared === 'complete') {
-    return { declared: 'complete', verified: true, reason: null }
+    return { declared: 'complete', verified: true, reason: null, ...detail }
   }
   return {
     declared: evidence.declared,
     verified: false,
     reason: evidence.declared === 'partial' ? 'partial_period_coverage' : 'missing_period_coverage_evidence',
+    ...detail,
   }
 }
 

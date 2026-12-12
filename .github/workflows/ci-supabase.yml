@@ -222,7 +222,9 @@ jobs:
                     'query_bi01_legacy_dataset',
                     'review_bi01_period_closing',
                     'confirm_bi01_period_closing',
-                    'list_bi01_period_closings'
+                    'list_bi01_period_closings',
+                    'query_bi02_fact_page',
+                    'query_bi02_period_coverage'
                   )
                 )
               )

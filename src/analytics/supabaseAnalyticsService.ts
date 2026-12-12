@@ -70,13 +70,13 @@ import {
   type ReviewPeriodClosingInput,
 } from './types'
 
-interface SupabaseErrorLike {
+export interface SupabaseErrorLike {
   readonly code?: string
   readonly message?: string
   readonly details?: string
 }
 
-interface RawOperationalSaleUnitRow {
+export interface RawOperationalSaleUnitRow {
   readonly sale_id: string
   readonly sale_line_id: string
   readonly item_id: string
@@ -107,7 +107,7 @@ interface RawOperationalSaleUnitRow {
   readonly profit_cents: number | string | null
 }
 
-interface RawOperationalAdjustmentLineRow {
+export interface RawOperationalAdjustmentLineRow {
   readonly sale_line_id: string
   readonly item_id: string
   readonly origin_acquisition_id: string | null
@@ -117,7 +117,7 @@ interface RawOperationalAdjustmentLineRow {
   readonly profit_impact_cents: number | string | null
 }
 
-interface RawOperationalAdjustmentRow {
+export interface RawOperationalAdjustmentRow {
   readonly adjustment_id: string
   readonly sale_id: string
   readonly adjustment_kind: SaleAdjustmentKind
@@ -244,7 +244,7 @@ interface RawOperationalDatasetPayload {
   readonly period_closings?: readonly (RawPeriodClosingStateRow | ExplicitPeriodClosingState)[]
 }
 
-interface RawLegacySaleRow {
+export interface RawLegacySaleRow {
   readonly legacy_record_id: string
   readonly batch_id: string
   readonly canonical_origin_key: string
@@ -460,7 +460,7 @@ function parseOptionalAggregateCents(
   return parseAggregateCents(raw, options)
 }
 
-function mapSupabaseAnalyticsError(error: SupabaseErrorLike): {
+export function mapSupabaseAnalyticsError(error: SupabaseErrorLike): {
   readonly ok: false
   readonly code: AnalyticsErrorCode
   readonly message: string
@@ -788,7 +788,7 @@ export function normalizePeriodClosingHistoryPayload(
   }))
 }
 
-function normalizeOperationalSaleUnit(row: RawOperationalSaleUnitRow): OperationalSaleUnitRecord {
+export function normalizeOperationalSaleUnit(row: RawOperationalSaleUnitRow): OperationalSaleUnitRecord {
   return {
     saleId: row.sale_id,
     saleLineId: row.sale_line_id,
@@ -821,7 +821,7 @@ function normalizeOperationalSaleUnit(row: RawOperationalSaleUnitRow): Operation
   }
 }
 
-function normalizeOperationalAdjustment(
+export function normalizeOperationalAdjustment(
   row: RawOperationalAdjustmentRow,
 ): OperationalSaleAdjustmentRecord {
   const lines: OperationalSaleAdjustmentLineRecord[] = (row.lines ?? []).map((line) => ({
@@ -961,7 +961,7 @@ export function normalizeOperationalDatasetPayload(
   }
 }
 
-function normalizeLegacySaleRow(row: RawLegacySaleRow): LegacyMonthlySaleRecord {
+export function normalizeLegacySaleRow(row: RawLegacySaleRow): LegacyMonthlySaleRecord {
   const competence = parseLegacyBusinessDate({
     precision: row.date_precision,
     businessDate: row.business_date,
