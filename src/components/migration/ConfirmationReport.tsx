@@ -57,7 +57,11 @@ function buildItems(
     label: labels[row.rowId] ?? null,
     status: SALES_OUTCOME_LABELS[row.outcomeStatus],
     competence: formatCompetencePeriod(row.competence),
-    amounts: `custo ${formatBrlCents(row.calculatedTotalCostCents, 'ausente')} · receita ${formatBrlCents(row.calculatedTotalRevenueCents, 'ausente')}`,
+    amounts: `custo ${
+      row.outcomeStatus === 'confirmed_legacy_sale' && row.calculatedTotalCostCents === null
+        ? 'desconhecido (não vale R$ 0,00)'
+        : formatBrlCents(row.calculatedTotalCostCents, 'ausente')
+    } · receita ${formatBrlCents(row.calculatedTotalRevenueCents, 'ausente')}`,
     recordId: row.createdLegacyRecordId,
     existingRecordId: row.existingRecordId,
     reason: row.reason,

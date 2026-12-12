@@ -230,12 +230,15 @@ export function setSalesText(row: SalesDraftRow, field: SalesTextField, text: st
     const previous = isCost ? revised.unitCostCents : revised.unitSalePriceCents
     const changed = parsed.value !== previous
     // O zero confirmado vale para o valor exato mostrado: qualquer mudança derruba a confirmação.
-    const zeroConfirmations = changed
-      ? {
-          ...revised.zeroConfirmations,
-          [isCost ? 'unitCostZeroConfirmed' : 'unitSalePriceZeroConfirmed']: false,
-        }
-      : revised.zeroConfirmations
+    // O mesmo vale para a escolha "Não sei quanto custou": digitar ou apagar o custo a desfaz.
+    const zeroConfirmations = !changed
+      ? revised.zeroConfirmations
+      : isCost
+        ? {
+            unitCostZeroConfirmed: false,
+            unitSalePriceZeroConfirmed: revised.zeroConfirmations.unitSalePriceZeroConfirmed,
+          }
+        : { ...revised.zeroConfirmations, unitSalePriceZeroConfirmed: false }
     return {
       ...row,
       texts,
@@ -275,6 +278,60 @@ export function setSalesZeroConfirmation(
       zeroConfirmations: { ...row.submission.revised.zeroConfirmations, [field]: confirmed },
     }),
   }
+}
+
+/**
+ * Escolha explícita "Não sei quanto custou" (D-11). Marcar deixa o custo vazio, sem zero e sem
+ * valor; desmarcar volta a linha para "custo pendente". Nunca grava R$ 0,00.
+ */
+export function setSalesCostAbsent(row: SalesDraftRow, absent: boolean): SalesDraftRow {
+  const revised = row.submission.revised
+  if (absent) {
+    return {
+      ...row,
+      texts: { ...row.texts, unitCost: '' },
+      textErrors: withoutKey(row.textErrors, 'unitCost'),
+      submission: withSalesRevised(row, {
+        unitCostCents: null,
+        zeroConfirmations: {
+          unitCostZeroConfirmed: false,
+          unitSalePriceZeroConfirmed: revised.zeroConfirmations.unitSalePriceZeroConfirmed,
+          unitCostAbsentConfirmed: true,
+        },
+        subtotalDivergenceConfirmed: revised.unitCostCents === null ? revised.subtotalDivergenceConfirmed : false,
+      }),
+    }
+  }
+  return {
+    ...row,
+    submission: withSalesRevised(row, {
+      zeroConfirmations: {
+        unitCostZeroConfirmed: revised.zeroConfirmations.unitCostZeroConfirmed,
+        unitSalePriceZeroConfirmed: revised.zeroConfirmations.unitSalePriceZeroConfirmed,
+      },
+    }),
+  }
+}
+
+/** Linha de venda que pode receber a escolha em lote: incluída, para confirmar e com custo vazio. */
+export function canMarkCostAbsent(row: SalesDraftRow): boolean {
+  const { submission } = row
+  return (
+    submission.selected &&
+    submission.disposition === 'confirm_legacy_sale' &&
+    submission.revised.unitCostCents === null &&
+    submission.revised.zeroConfirmations.unitCostAbsentConfirmed !== true &&
+    row.textErrors.unitCost === undefined
+  )
+}
+
+export function isCostMarkedAbsent(row: SalesDraftRow): boolean {
+  const { submission } = row
+  return (
+    submission.selected &&
+    submission.disposition === 'confirm_legacy_sale' &&
+    submission.revised.zeroConfirmations.unitCostAbsentConfirmed === true
+  )
 }
 
 export function setSalesFlag(
