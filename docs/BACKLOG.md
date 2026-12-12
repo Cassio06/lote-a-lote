@@ -9,7 +9,7 @@ O [estado atual](ESTADO_ATUAL.md) atribui as pendências aos leads e registra a 
 | ID · prioridade | Entrega | Depende de | Aceite e verificação independente |
 |---|---|---|---|
 | F0-01 · P0 | Repositório privado e documentação inicial | Acesso autenticado | CA-47. Conferir visibilidade, URL, branch, commit remoto e arquivos rastreados. |
-| F0-02 · P0 | Aceite da arquitetura, do núcleo financeiro e do fluxo Git | F0-01 | Liberação registrada para o escopo local de FND-01. Registrar as aprovações restantes antes de integrar na `main` ou implementar as regras que dependem delas. |
+| F0-02 · P0 | Aceite da arquitetura, do núcleo financeiro e do fluxo Git | F0-01 | **Aceito por Cássio em 12/12/2026** (ver `docs/DECISOES.md`). |
 | FND-01 · P0 | Ambiente local reproduzível, ferramentas, build, testes iniciais e interface responsiva mínima funcional | Liberação de FND-01 registrada em F0-02 | Aprovado com observação P2 no SHA `0e838481f3e3b2989263a621cb5ce4fba1f6f87b`. Instalação limpa, lint, tipos, nove testes, build e interface verificados. RNF-03/07/09/10. |
 | FND-02 · P0 | Auth privada, recuperação de sessão, organização e isolamento | FND-01 | CA-18. Exercitar APIs, dados e arquivos quando habilitados com proprietário A, usuário B e visitante. Verificar escopo de funções, grants e acesso direto. RNF-01/02. |
 | FND-03 · P0 | Modelagem, migrations fundacionais, contratos de comandos, eventos, linhagem e granularidade legada | FND-02 | Revisar chaves compostas, datas, precisão, dependências e invariantes. Testar migrations limpas, unicidade, rejeição de vínculos cruzados e retry com conteúdo divergente. RNF-04/05/11/13. |

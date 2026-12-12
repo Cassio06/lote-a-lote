@@ -1,6 +1,6 @@
 # Hardware Manager — Documento mestre do projeto
 
-**Versão:** 0.3.5 · D-11, D-17, D-18, D-23 aprovadas
+**Versão:** 0.3.6 · decisões do MVP aprovadas
 **Data:** 11/12/2026  
 **Produto:** gestão de uma empresa de revenda de hardware  
 **Product Owner:** Cássio Filipe Meireles de Carvalho Braga  
@@ -909,8 +909,8 @@ Possíveis incrementos: simulador de proposta de compra com margem-alvo, histór
 | D-09 | Privacidade e autenticação | Somente proprietário inicialmente, isolamento por empresa, repositório privado |
 | D-10 | Gestão de caixas | P1; sugestão 50/50 configurável, sem transferências automáticas |
 | D-11 | Migração de planilhas existentes — aprovado em 12/12/2026 | Passagem única: tudo o que está nas planilhas até o corte entra no app, e depois só o app é usado. Histórico mensal separado, ausentes nulos, custo zero confirmado e saldos de abertura à parte. O mês do corte é de transição. A data e os saldos reais são aprovados na MIG-05 |
-| D-12 | Garantias | Cadastro manual de termos/prazos e acompanhamento básico MVP; avançado P1 |
-| D-13 | Hospedagem/custos — aprovado em 12/12/2026 | Cloudflare Pages e Supabase São Paulo (Free no aceite e Pro antes dos dados reais); cópia diária, retenção de 30 dias e RPO de 24 h. Contratação e deploy dependem de autorização na execução |
+| D-12 | Garantias — aprovado em 12/12/2026 | Versão básica no MVP (GAR-01): prazo manual por venda, vencimento, alerta e registro de atendimento; avançado após o MVP |
+| D-13 | Hospedagem/custos — aprovado em 12/12/2026 | Cloudflare Pages e Supabase São Paulo no plano Free (teto de R$ 0); backup próprio diário criptografado no R2, retenção de 30 dias, RPO de 24 h e RTO de 4 h. Deploy e contas dependem de autorização na execução |
 | D-14 | Estorno e perdas | Eventos compensatórios e tratamento explícito de devoluções/descarte |
 | D-15 | Notificações fechadas | Definir canal, dispositivos e frequência; testar entrega real no P1 |
 | D-16 | Fotos e documentos | Fotos privadas essenciais; volume/limites a validar para não encarecer o MVP |
@@ -951,5 +951,6 @@ A primeira implementação não deve começar enquanto as decisões que afetam o
 | 0.3.3 | 11/12/2026 | Contingência autorizada por Cássio | Codex pode implementar e integrar o escopo do Antigravity quando a cota deste bloquear a entrega, com revisão independente |
 | 0.3.4 | 12/12/2026 | D-13 aprovada por Cássio | Hospedagem no Cloudflare Pages e no Supabase São Paulo, plano Pro antes dos dados reais, cópia diária, retenção de 30 dias e RPO de 24 h |
 | 0.3.5 | 12/12/2026 | D-11, D-17, D-18 e D-23 aprovadas por Cássio | Migração única sem sobreposição, despesas antigas como gerais do mês, posição líquida com total condicionado à cobertura, fotografias patrimoniais após o MVP e sem bens pessoais |
+| 0.3.6 | 12/12/2026 | Decisões de integração, aceite, custo e escopo aprovadas por Cássio | D-20 (PR único com revisão do Claude), F0-02 aceito, D-13 com custo zero (Free, backup próprio no R2, RTO de 4 h), GAR-01 básico no MVP; EST-04, volta exata ao cartão do Painel e exportação completa após o MVP |
 
 **Próximo marco:** validar as decisões pendentes de fundação com Cássio.
