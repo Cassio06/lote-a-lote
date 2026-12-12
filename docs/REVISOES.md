@@ -286,6 +286,10 @@ No SHA `0af6216` de `feat/bi-01`, os 12 testes focados passaram na reexecução 
 
 O Antigravity retomou os três pontos em `ctx_3cf8fa3bdf31`. O contrato e a integração da BI-01 aguardam a reavaliação do corretivo.
 
+### Reavaliação do contrato BI-01
+
+Em `05af3e2`, os 16 testes de contrato passaram na reexecução do Codex. Liberei os tipos para a interface em paralelo com o serviço de leitura. Antes do aceite integrado, o backend deve usar a mesma atribuição de recuperação de encargo na série e no subtotal por lote, inclusive ao filtrar um kit do mesmo lote por categoria. A API de subtotal só pode inferir origem exclusiva com o conjunto completo de linhas autorizado. As fontes ficam separadas e a visão conciliada depende da abertura efetivada.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
