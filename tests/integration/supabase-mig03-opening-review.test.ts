@@ -793,9 +793,9 @@ describe('MIG-03 · lote grande e ausência de efeito', () => {
          where schemaname in ('public', 'internal') order by 1`,
       )
       const counts = await client.query(
-        tables.rows
+        `select * from (${tables.rows
           .map(({ name }) => `select '${name}' as name, count(*)::text as n, md5(string_agg(t::text, '' order by t::text)) as h from ${name} t`)
-          .join(' union all '),
+          .join(' union all ')}) as snap order by name`,
       )
       return counts.rows
     }
