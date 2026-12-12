@@ -421,17 +421,30 @@ function MigrationWorkspace({
   }, [])
 
   const handleClearAll = useCallback(() => {
-    // Descarte integral: ao contrário de "Cancelar leitura", nada do lote em andamento é mantido.
+    // Descarte integral da preparação local: qualquer confirmação já enviada segue reconciliável pela mesma chave.
     const running = controllerRef.current
     if (running) {
       discardedRef.current.add(running)
       running.abort()
       controllerRef.current = null
     }
+    const hasPendingSentConfirmation = Boolean(
+      controller?.getSnapshot().marker || openingController?.getSnapshot().marker,
+    )
     setReading(null)
     setAccepted([])
     setRejected([])
-    setNotices([])
+    setNotices(
+      hasPendingSentConfirmation
+        ? [
+            {
+              severity: 'info',
+              message:
+                'Preparação local limpa. A confirmação já enviada ao servidor continua pendente de reconciliação pela mesma chave.',
+            },
+          ]
+        : [],
+    )
     setConfigs({})
     setSelections({})
     occurrencesRef.current = {}
@@ -439,7 +452,11 @@ function MigrationWorkspace({
     resetOpeningSession()
     controller?.dismissResolution()
     openingController?.dismissResolution()
-    setAnnouncement('Preparação limpa. Nenhum arquivo ou dado foi alterado.')
+    setAnnouncement(
+      hasPendingSentConfirmation
+        ? 'Preparação local limpa. A confirmação já enviada continua pendente de reconciliação pela mesma chave.'
+        : 'Preparação limpa. Nenhum arquivo ou dado foi alterado.',
+    )
     goToStep('files')
   }, [controller, goToStep, openingController, resetOpeningSession, resetReviewSession])
 
