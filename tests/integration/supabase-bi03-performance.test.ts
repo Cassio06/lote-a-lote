@@ -93,7 +93,7 @@ describe('BI-03 · leitor e adaptador no Supabase real (cadeias, parcelamento, k
   let today = ''
   const ago = (days: number) => shiftIso(today, -days)
 
-  const lots = { a: '', b: '', p: '', k1: '', k2: '', z: '', u: '', m: '', f: '', r: '', d: '' }
+  const lots = { a: '', b: '', p: '', k1: '', k2: '', z: '', u: '', m: '', f: '', r: '', d: '', v: '' }
   let step = 0
   const key = (label: string) => `bi03-${label}-${(step += 1)}-${run}`
 
@@ -217,6 +217,13 @@ describe('BI-03 · leitor e adaptador no Supabase real (cadeias, parcelamento, k
     if (!found) throw new Error(`Lote ausente no relatório: ${id}`)
     return found
   }
+
+  /** Lançamentos da reserva: data efetiva, liberação e valor. */
+  const reservationCash = (data: Bi03PerformanceReport, reservationId: string) =>
+    data.cashEntries
+      .filter((entry) => entry.sourceId === reservationId)
+      .map((entry) => [entry.effectiveDate, entry.releaseDate, entry.amountCents] as const)
+      .sort((x, y) => x[0].localeCompare(y[0]))
 
   const monthlyProfit = (target: Bi03LotPerformance) =>
     target.realized.byCompetenceMonth.map((month) => known<bigint>(month.realizedProfit))
@@ -499,10 +506,10 @@ describe('BI-03 · leitor e adaptador no Supabase real (cadeias, parcelamento, k
     })
     lots.f = freight.id
 
-    const reserved = await acquire('Reserva retida', ago(30), 50_000, [50_000])
+    const reserved = await acquire('Reserva retida', ago(30), 5_000, [5_000])
     lots.r = reserved.id
     await inspect(reserved.itemIds[0]!, ago(30))
-    await supplier(lots.r, ago(30), 50_000, [[ago(30), 50_000]])
+    await supplier(lots.r, ago(30), 5_000, [[ago(30), 5_000]])
     const reservations = createSupabaseReservationsService(clientA)
     const reservation = must(
       await reservations.createReservation({
@@ -566,11 +573,94 @@ describe('BI-03 · leitor e adaptador no Supabase real (cadeias, parcelamento, k
     const retained = lot(data, lots.r)
     expect(retained.recovery.netRecoveryCents).toBe(6_000n)
     expect(retained.recovery.returnableSignals).toMatchObject({ openReservationCents: 0n, unresolvedAfterClosureCents: 0n })
+    // O sinal de ago(12) já superaria o contratado; só a confirmação da retenção (hoje) o libera.
+    for (const basis of [retained.recovery, retained.recovery.paidPrincipal]) {
+      expect(basis.firstCoveredDate).toEqual({ status: 'available', value: today })
+      expect(basis.recoveryDays).toEqual({ status: 'available', value: 30 })
+    }
+    expect(retained.recovery.timeline.map((point) => [point.date, point.netRecoveryCents])).toEqual([
+      [ago(30), 0n],
+      [today, 6_000n],
+    ])
+    expect(reservationCash(data, reservation.reservationId)).toEqual([
+      [ago(12), today, 10_000n],
+      [ago(8), today, 4_000n],
+    ])
     const lost = lot(data, lots.d)
     expect(lost.realized.accumulatedRealizedProfit).toMatchObject({ status: 'available', value: -30_000n })
     expect(lost.physical.closedDate).toBe(ago(5))
     expect(lost.lifecycle).toBe('financially_closed')
   }, 180_000)
+
+  it('reserva convertida libera o saldo líquido na conversão, sem duplicar o sinal', async () => {
+    const chain = await acquire('Reserva convertida', ago(30), 5_000, [5_000])
+    lots.v = chain.id
+    await inspect(chain.itemIds[0]!, ago(30))
+    await supplier(lots.v, ago(30), 5_000, [[ago(30), 5_000]])
+    const reservations = createSupabaseReservationsService(clientA)
+    const reservation = must(
+      await reservations.createReservation({
+        companyId: companyA,
+        idempotencyKey: key('res'),
+        items: [{ itemId: chain.itemIds[0]!, expectedVersion: 2 }],
+        agreedAmountCents: cents(20_000),
+        expiresOn: shiftIso(today, 5),
+        initialPayment: { amountCents: cents(10_000), effectiveDate: ago(12), paymentMethod: 'pix' },
+      }),
+      'reserva',
+    )
+    must(
+      await reservations.recordRefund({
+        companyId: companyA,
+        idempotencyKey: key('res-refund'),
+        reservationId: reservation.reservationId,
+        expectedVersion: reservation.version,
+        paymentId: reservation.initialPaymentId!,
+        amountCents: cents(4_000),
+        effectiveDate: ago(8),
+      }),
+      'devolução do sinal',
+    )
+    const current = await pg.query<{ version: number; item_version: number }>(
+      `select r.version, i.version as item_version
+         from public.reservations r
+         join public.inventory_items i on i.id = $2
+        where r.id = $1`,
+      [reservation.reservationId, chain.itemIds[0]],
+    )
+    must(
+      await createSupabaseSalesService(clientA).confirmSale({
+        originKind: 'reservation_conversion',
+        companyId: companyA,
+        idempotencyKey: key('conv'),
+        deliveryDate: today,
+        salesChannel: 'direct_local',
+        reservationId: reservation.reservationId,
+        expectedReservationVersion: current.rows[0]!.version,
+        expectedNetDepositCents: cents(6_000),
+        items: [
+          {
+            itemId: chain.itemIds[0]!,
+            expectedVersion: current.rows[0]!.item_version,
+            grossAmountCents: cents(20_000),
+          },
+        ],
+      }),
+      'conversão',
+    )
+
+    const data = await report()
+    const converted = lot(data, lots.v)
+    expect(converted.recovery.netRecoveryCents).toBe(6_000n)
+    expect(converted.recovery.firstCoveredDate).toEqual({ status: 'available', value: today })
+    expect(converted.recovery.paidPrincipal.firstCoveredDate).toEqual({ status: 'available', value: today })
+    expect(reservationCash(data, reservation.reservationId)).toEqual([
+      [ago(12), today, 10_000n],
+      [ago(8), today, 4_000n],
+    ])
+    expect(converted.calculation.cashEntryIds).toHaveLength(2)
+    expect(converted.financial.pending.map((entry) => entry.kind)).toEqual(['receivable_open'])
+  }, 120_000)
 
   it('CA-41: os rankings usam só lotes encerrados e a base de prazo é a contratada', async () => {
     const data = await report()

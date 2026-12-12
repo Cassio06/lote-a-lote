@@ -80,6 +80,7 @@ interface RawBi03Reservation {
   readonly reservation_id: string
   readonly status: Bi03ReservationStatus
   readonly retention_confirmed: boolean
+  readonly release_date: string | null
   readonly item_ids: readonly string[]
 }
 
@@ -215,6 +216,7 @@ export function buildBi03DatasetFromPayload(companyId: string, raw: unknown): Bi
       reservationId: row.reservation_id,
       status: row.status,
       retentionConfirmed: row.retention_confirmed,
+      releaseDate: row.release_date,
       itemIds: row.item_ids,
     })),
     commitments: rows<RawBi03Commitment>('commitments').map((row) => ({

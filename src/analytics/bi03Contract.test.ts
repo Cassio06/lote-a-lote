@@ -1049,7 +1049,7 @@ describe('BI-03 · sinais devolvíveis separados da recuperação', () => {
       ],
       reservations: [
         { reservationId: 'RES1', status: 'open', itemIds: ['r1'] },
-        { reservationId: 'RES2', status: 'converted', itemIds: ['r2'] },
+        { reservationId: 'RES2', status: 'converted', itemIds: ['r2'], releaseDate: '2026-03-01' },
         { reservationId: 'RES3', status: 'cancelled', itemIds: ['r3'] },
         { reservationId: 'RES4', status: 'cancelled', itemIds: ['r4'] },
       ],
@@ -1435,7 +1435,15 @@ describe('BI-03 · compromissos sem quitação, retenção e lacunas de leitura'
 
   it('sinal retido e confirmado vira recuperação líquida e não trava o encerramento', () => {
     const parts = merge(sold(), {
-      reservations: [{ reservationId: 'res-m', status: 'cancelled', itemIds: ['M-i1'], retentionConfirmed: true }],
+      reservations: [
+        {
+          reservationId: 'res-m',
+          status: 'cancelled',
+          itemIds: ['M-i1'],
+          retentionConfirmed: true,
+          releaseDate: '2026-01-25',
+        },
+      ],
       cash: [
         cash({ id: 'r-in', date: '2026-01-20', origin: 'reservation_receipt', amount: 10_000, reservation: 'res-m' }),
         cash({ id: 'r-out', date: '2026-01-22', origin: 'reservation_refund', amount: 4_000, reservation: 'res-m' }),
@@ -1460,6 +1468,114 @@ describe('BI-03 · compromissos sem quitação, retenção e lacunas de leitura'
 // -----------------------------------------------------------------------------
 // Classificação do caixa e validações de entrada
 // -----------------------------------------------------------------------------
+
+describe('BI-03 · liberação do sinal convertido ou retido', () => {
+  const signal = [
+    cash({ id: 'sig-in', date: '2026-01-20', origin: 'reservation_receipt', amount: 10_000, reservation: 'sig' }),
+    cash({ id: 'sig-out', date: '2026-01-22', origin: 'reservation_refund', amount: 4_000, reservation: 'sig' }),
+  ]
+  const retained = (releaseDate?: string): Bi03ReservationRecord => ({
+    reservationId: 'sig',
+    status: 'cancelled',
+    itemIds: ['N-i1'],
+    retentionConfirmed: true,
+    ...(releaseDate === undefined ? {} : { releaseDate }),
+  })
+  const inStock = (contracted: number) =>
+    simpleLot('N', { contracted, cost: contracted, revenue: 1, saleDate: '2026-02-10', sold: false })
+  const build = (...groups: Partial<Parts>[]) => buildBi03AcquisitionPerformance(dataset(merge(...groups)))
+
+  it('a cobertura começa na liberação, com o saldo líquido e as datas efetivas preservadas', () => {
+    const report = build(inStock(5_000), { reservations: [retained('2026-03-15')], cash: signal })
+    const lot = lotOf(report, 'N')
+    for (const basis of [lot.recovery, lot.recovery.paidPrincipal]) {
+      expect(available<string>(basis.firstCoveredDate)).toBe('2026-03-15')
+      expect(available<number>(basis.recoveryDays)).toBe(69)
+    }
+    expect(lot.recovery.netRecoveryCents).toBe(6_000n)
+    expect(lot.recovery.timeline.map((point) => [point.date, point.netRecoveryCents])).toEqual([
+      [ACQUISITION_DATE, 0n],
+      ['2026-03-15', 6_000n],
+    ])
+    expect(report.cashEntries.map((entry) => [entry.cashEntryId, entry.effectiveDate, entry.releaseDate])).toEqual([
+      ['sig-in', '2026-01-20', '2026-03-15'],
+      ['sig-out', '2026-01-22', '2026-03-15'],
+    ])
+    expect(lot.recovery.attributedCashEntryIds).toEqual(['sig-in', 'sig-out'])
+  })
+
+  it('devolução anterior não gera cruzamento transitório e efeito posterior fica na própria data', () => {
+    const above = lotOf(build(inStock(8_000), { reservations: [retained('2026-03-15')], cash: signal }), 'N')
+    expect(above.recovery.coverageHistory).toEqual([])
+    expect(above.recovery.firstCoveredDate).toMatchObject({ status: 'unavailable', reason: 'not_yet_covered' })
+
+    const later = cash({ id: 'sig-late', date: '2026-04-01', origin: 'reservation_refund', amount: 2_000, reservation: 'sig' })
+    const lost = lotOf(
+      build(inStock(5_000), { reservations: [retained('2026-03-15')], cash: [...signal, later] }),
+      'N',
+    )
+    expect(lost.recovery.coverageHistory.map((step) => [step.date, step.covered])).toEqual([
+      ['2026-03-15', true],
+      ['2026-04-01', false],
+    ])
+  })
+
+  it('reserva convertida com devolução antes da conversão soma uma única vez', () => {
+    const report = build(simpleLot('N', { contracted: 10_000, cost: 10_000, revenue: 4_000, saleDate: '2026-03-01' }), {
+      reservations: [{ reservationId: 'sig', status: 'converted', itemIds: ['N-i1'], releaseDate: '2026-03-01' }],
+      cash: signal,
+    })
+    const lot = lotOf(report, 'N')
+    expect(lot.recovery.netRecoveryCents).toBe(10_000n)
+    expect(lot.recovery.inflowsCents).toBe(14_000n)
+    expect(lot.recovery.refundsCents).toBe(4_000n)
+    expect(available<string>(lot.recovery.firstCoveredDate)).toBe('2026-03-01')
+    expect(report.cashEntries).toHaveLength(3)
+    expect(lot.calculation.cashEntryIds).toEqual(['cash-N-r', 'sig-in', 'sig-out'])
+  })
+
+  it('na classificação por prazo o lote fechado usa a data da liberação', () => {
+    const report = build(simpleLot('N', { contracted: 8_000, cost: 8_000, revenue: 5_000, saleDate: '2026-02-10' }), {
+      reservations: [retained('2026-03-15')],
+      cash: signal,
+    })
+    expect(report.rankings.recoveryDays.ranked.map((entry) => [entry.acquisitionId, entry.value])).toEqual([['N', 69]])
+  })
+
+  it.each([
+    ['ausente', undefined],
+    ['posterior à data de referência', '2026-07-01'],
+  ])('data de liberação %s deixa o saldo fora e declara a lacuna', (_label, releaseDate) => {
+    const report = build(inStock(5_000), { reservations: [retained(releaseDate)], cash: signal })
+    const lot = lotOf(report, 'N')
+    expect(lot.recovery.netRecoveryCents).toBe(0n)
+    expect(lot.recovery.cashIncompleteReason).toBe('reservation_release_unproven')
+    for (const basis of [lot.recovery, lot.recovery.paidPrincipal]) {
+      expect(basis.firstCoveredDate).toMatchObject({ status: 'unavailable', reason: 'reservation_release_unproven' })
+      expect(basis.currentlyCovered).toBeNull()
+    }
+    expect(lot.recovery.unreleasedReservationCash).toEqual({ cashEntryIds: ['sig-in', 'sig-out'], netCents: 6_000n })
+    expect(lot.recovery.attributedCashEntryIds).toEqual([])
+    expect(lot.calculation.cashEntryIds).toEqual(['sig-in', 'sig-out'])
+  })
+
+  it('cobertura obtida sem o sinal fica parcial e fora da classificação enquanto faltar a data', () => {
+    const report = build(simpleLot('N', { contracted: 8_000, cost: 8_000, revenue: 9_000, saleDate: '2026-02-10' }), {
+      reservations: [retained()],
+      cash: signal,
+    })
+    const lot = lotOf(report, 'N')
+    expect(lot.recovery.netRecoveryCents).toBe(9_000n)
+    expect(lot.recovery.firstCoveredDate).toMatchObject({
+      status: 'partial',
+      knownValue: '2026-02-10',
+      reason: 'reservation_release_unproven',
+    })
+    expect(report.rankings.recoveryDays.excluded).toEqual([
+      { acquisitionId: 'N', reason: 'recovery_release_date_unproven' },
+    ])
+  })
+})
 
 describe('BI-03 · classificação do caixa e validações', () => {
   it('lançamentos sem origem comprovada ou divergentes ficam à parte com motivo tipado', () => {

@@ -48,6 +48,7 @@ export type Bi03GapReason =
   | 'dataset_completeness_unproven'
   | 'cash_attribution_incomplete'
   | 'expense_payment_unproven'
+  | 'reservation_release_unproven'
   | 'shared_cash_without_proven_attribution'
   | 'proven_attribution_does_not_match_entry'
   | 'cash_origin_not_in_dataset'
@@ -78,6 +79,8 @@ export const BI03_GAP_REASON_LABELS: Record<Bi03GapReason, string> = {
     'Há caixa de venda compartilhada sem atribuição comprovada: o valor considera só o caixa atribuído',
   expense_payment_unproven:
     'Há custo direto sem obrigação que comprove o pagamento: o valor considera só o caixa registrado',
+  reservation_release_unproven:
+    'Há sinal convertido ou retido sem data de liberação comprovada: fica fora da recuperação',
   shared_cash_without_proven_attribution:
     'Venda ou reserva com vários lotes sem divisão comprovada do caixa',
   proven_attribution_does_not_match_entry: 'A divisão comprovada não fecha com o valor do lançamento',
@@ -195,6 +198,11 @@ export interface Bi03ReservationRecord {
   readonly itemIds: readonly string[]
   /** Sinal retido com confirmação explícita no encerramento: deixa de ser devolvível. */
   readonly retentionConfirmed?: boolean
+  /**
+   * Data de negócio (fuso da empresa) da conversão ou da confirmação da retenção. Antes dela o sinal
+   * era devolvível; sem ela o saldo não entra na recuperação.
+   */
+  readonly releaseDate?: string | null
 }
 
 export interface Bi03ReceivableRecord {
@@ -321,6 +329,8 @@ export interface Bi03ClassifiedCashEntry {
   /** Venda, reserva ou troca de origem do lançamento. */
   readonly sourceId: string | null
   readonly reservationStatus: Bi03ReservationStatus | null
+  /** Liberação comprovada do sinal convertido ou retido; `null` nos demais lançamentos ou sem prova. */
+  readonly releaseDate: string | null
 }
 
 // =============================================================================
@@ -405,6 +415,7 @@ export interface Bi03RecoveryView {
     | 'dataset_completeness_unproven'
     | 'cash_attribution_incomplete'
     | 'expense_payment_unproven'
+    | 'reservation_release_unproven'
     | null
   readonly principalIncompleteReason: 'dataset_completeness_unproven' | 'principal_payment_unproven' | null
   /** Recuperação do desembolso efetivo, base principal pago. */
@@ -443,6 +454,11 @@ export interface Bi03RecoveryView {
     readonly cashEntryIds: readonly string[]
     readonly inflowsCents: AggregateMoneyCents
     readonly outflowsCents: AggregateMoneyCents
+  }
+  /** Sinal convertido ou retido sem data de liberação: atribuído ao lote, mas fora da recuperação. */
+  readonly unreleasedReservationCash: {
+    readonly cashEntryIds: readonly string[]
+    readonly netCents: AggregateMoneyCents
   }
   readonly returnableSignals: Bi03ReturnableSignals
 }
@@ -564,6 +580,7 @@ export type Bi03ExclusionReason =
   | 'recovery_not_covered'
   | 'recovery_coverage_lost'
   | 'recovery_cash_attribution_incomplete'
+  | 'recovery_release_date_unproven'
 
 export const BI03_EXCLUSION_REASON_LABELS: Record<Bi03ExclusionReason, string> = {
   dataset_completeness_unproven: 'Leitura incompleta ou sem declaração de completude',
@@ -582,6 +599,8 @@ export const BI03_EXCLUSION_REASON_LABELS: Record<Bi03ExclusionReason, string> =
   recovery_coverage_lost: 'A cobertura do contratado foi perdida depois do primeiro cruzamento',
   recovery_cash_attribution_incomplete:
     'Caixa compartilhado sem atribuição comprovada: prazo de cobertura não definitivo',
+  recovery_release_date_unproven:
+    'Sinal convertido ou retido sem data de liberação comprovada: prazo de cobertura não definitivo',
 }
 
 export type Bi03RankingValue = AggregateMoneyCents | number
