@@ -39,7 +39,25 @@ import type {
  *   venda operacional ou garantia).
  */
 
-export const MIGRATION_CONFIRMATION_CONTRACT_VERSION = 'mig-02-contract.v1' as const
+/**
+ * Versão atual do contrato. A v2 acrescenta o custo ausente declarado (D-11). Lotes e recibos
+ * gravados na v1 continuam válidos e recuperáveis.
+ */
+export const MIGRATION_CONFIRMATION_CONTRACT_VERSION = 'mig-02-contract.v2' as const
+
+/** Versão anterior do contrato, ainda presente em lotes e recibos já gravados. */
+export const MIGRATION_CONFIRMATION_LEGACY_CONTRACT_VERSION = 'mig-02-contract.v1' as const
+
+export type MigrationConfirmationPersistedContractVersion =
+  | typeof MIGRATION_CONFIRMATION_CONTRACT_VERSION
+  | typeof MIGRATION_CONFIRMATION_LEGACY_CONTRACT_VERSION
+
+/**
+ * Rótulo gravado nos hashes de conteúdo e de contexto. Permanece na v1 de propósito: o mesmo
+ * pedido antigo precisa gerar o mesmo hash depois da v2, para que chaves de idempotência e
+ * recibos antigos continuem recuperáveis.
+ */
+export const MIGRATION_CONFIRMATION_HASH_CONTRACT_TAG = 'mig-02-contract.v1' as const
 
 export interface MigrationBatchConfirmationLimits {
   readonly maxSalesRowsPerBatch: number
@@ -220,6 +238,8 @@ export type MigrationRowValidationCode =
   | 'quantity_out_of_range'
   | 'missing_unit_cost_blocks_confirmation'
   | 'explicit_zero_cost_requires_confirmation'
+  | 'cost_absent_and_zero_confirmed_exclusive'
+  | 'cost_absent_conflicts_with_value'
   | 'invalid_unit_cost'
   | 'missing_unit_sale_price_blocks_confirmation'
   | 'explicit_zero_sale_price_requires_confirmation'
@@ -276,6 +296,12 @@ export interface MigrationFieldValidationError {
 export interface MigrationExplicitZeroConfirmations {
   readonly unitCostZeroConfirmed: boolean
   readonly unitSalePriceZeroConfirmed: boolean
+  /**
+   * Escolha explícita "Não sei quanto custou" (D-11): o custo fica ausente, nunca zero.
+   * Só vale com `unitCostCents` nulo e é excludente com `unitCostZeroConfirmed`.
+   * Na forma canônica só aparece quando verdadeira.
+   */
+  readonly unitCostAbsentConfirmed?: boolean
 }
 
 export interface MigrationExpenseExplicitZeroConfirmations {
@@ -559,6 +585,8 @@ export interface ReviewedSalesRowResult {
   readonly totalCostDivergenceCents: MoneyCents | null
   readonly totalRevenueDivergenceCents: MoneyCents | null
   readonly hasConfirmedZeroCost: boolean
+  /** Custo declarado como desconhecido pelo usuário (D-11); nunca é zero. */
+  readonly hasConfirmedAbsentCost: boolean
   readonly hasConfirmedZeroSalePrice: boolean
   readonly conflict: MigrationRowConflictDetail | null
   readonly fieldErrors: readonly MigrationFieldValidationError[]
@@ -623,6 +651,8 @@ export interface MigrationCompetenceSummary {
   readonly salesMissingCostCount: number
   readonly salesMissingQuantityCount: number
   readonly salesConfirmedZeroCostCount: number
+  /** Vendas confirmadas com custo declarado como desconhecido. */
+  readonly salesConfirmedAbsentCostCount: number
   readonly salesConfirmedZeroSalePriceCount: number
   readonly salesTotalCostAggregateCents: AggregateMoneyCents
   readonly salesTotalRevenueAggregateCents: AggregateMoneyCents
@@ -653,6 +683,8 @@ export interface MigrationBatchEffectSummary {
   readonly conflictsUnresolvedCount: number
   readonly conflictsResolvedAsDistinctCount: number
   readonly confirmedZeroFieldsCount: number
+  /** Vendas confirmadas com custo desconhecido; o total de custo soma só os custos informados. */
+  readonly confirmedAbsentCostCount: number
   readonly totalSalesCostAggregateCents: AggregateMoneyCents
   readonly totalSalesRevenueAggregateCents: AggregateMoneyCents
   readonly totalSalesQuantity: number
@@ -677,7 +709,7 @@ export interface ReviewMigrationBatchInput {
 }
 
 export interface ReviewMigrationBatchResult {
-  readonly contractVersion: typeof MIGRATION_CONFIRMATION_CONTRACT_VERSION
+  readonly contractVersion: MigrationConfirmationPersistedContractVersion
   readonly companyId: string
   /**
    * Hash SHA-256 canônico do conteúdo validado do pedido (inclui `auditFiles`,
@@ -796,7 +828,7 @@ export const MIGRATION_REVERSAL_PENDING_STATE: MigrationBatchReversalState = {
 } as const
 
 export interface ConfirmMigrationBatchResult {
-  readonly contractVersion: typeof MIGRATION_CONFIRMATION_CONTRACT_VERSION
+  readonly contractVersion: MigrationConfirmationPersistedContractVersion
   readonly batchId: string
   readonly companyId: string
   readonly executionId: string
