@@ -200,7 +200,9 @@ jobs:
                     'list_import_batches',
                     'get_import_batch_detail',
                     'review_migration_opening',
-                    'get_migration_opening_state'
+                    'get_migration_opening_state',
+                    'query_bi01_operational_dataset',
+                    'query_bi01_legacy_dataset'
                   )
                 )
               )
