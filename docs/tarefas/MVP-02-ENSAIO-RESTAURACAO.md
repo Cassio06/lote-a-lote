@@ -16,7 +16,7 @@ Executar: `node scripts/verify-mvp02-restore-rehearsal.mjs` (exige Docker; sem a
 
 | Entra | Detalhe |
 | --- | --- |
-| `public` | 49 tabelas do app com dados, restrições (895 incl. as de `internal`), índices, gatilhos, 47 políticas RLS, funções, grants e `ALTER DEFAULT PRIVILEGES`. |
+| `public` | 49 tabelas do app com dados, restrições (891 nos dois schemas), índices, gatilhos, 47 políticas RLS, funções, grants e `ALTER DEFAULT PRIVILEGES`. |
 | `internal` | Tabelas, funções e gatilhos de apoio (`command_executions`, `company_sku_counters`, idempotência, travas). |
 | `auth.users` | **Só `id` e `email`** dos usuários referenciados por `company_memberships.user_id`, para satisfazer a única FK do app para fora dos seus schemas. Senhas, identidades, sessões e tokens ficam fora. |
 
