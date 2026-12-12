@@ -4,8 +4,8 @@ Comece toda sessão por [docs/HANDOFF.md](docs/HANDOFF.md). Ignore `docs/ESTADO_
 
 ## Divisão de papéis
 
-- **Fase atual (Codex sem limite, até Cássio avisar):** Claude assume coordenação, execução e revisão. Cássio decide produto e aceita a entrega. Antigravity fica fora.
-- **Fase normal (quando Cássio avisar que o Codex voltou):** Claude continua coordenando e executando. O Codex entra só como revisor independente do diff antes de cada integração e como executor de tarefas isoladas em worktree próprio.
+- **Fase atual (desde 12/12/2026):** Claude coordena, escreve contratos e revisa. O Codex, despachado pelo Orca, implementa a maior parte das tarefas em worktree próprio e revisa de forma independente o que o Claude escrever. Cássio decide produto e aceita a entrega. Antigravity fica fora.
+- **Contingência (Codex sem limite):** Claude assume também a execução, com o subagente Sonnet.
 
 ## Modelos dentro do Claude Code
 
@@ -13,6 +13,13 @@ Comece toda sessão por [docs/HANDOFF.md](docs/HANDOFF.md). Ignore `docs/ESTADO_
 - **Sonnet (subagente `executor`, em `.claude/agents/executor.md`):** implementa uma tarefa por vez, a partir de um contrato fechado com os arquivos envolvidos, o critério de pronto e os testes a rodar.
 - **Haiku (subagente Explore):** localiza código, migrations, RPCs e provas existentes. Devolve caminhos e trechos, não arquivos inteiros.
 - **Escalonamento:** Haiku → Sonnet → Opus só quando a tentativa anterior falhar duas vezes.
+
+## Modelos no Codex (via Orca)
+
+- **`gpt-6.3-astra`, high:** SQL, RPCs, RLS, dinheiro, concorrência e revisão de entregas críticas.
+- **`gpt-6.2-sol`, medium:** telas, testes unitários e ajustes com contrato fechado. Use high em scripts de operação.
+- **`gpt-6.1-terra`, low:** buscas. Não use Max nem Ultra.
+- O trabalhador faz commit na própria branch e não faz push. O Claude revisa, publica e acompanha o CI.
 
 ## Nível de esforço por modelo
 

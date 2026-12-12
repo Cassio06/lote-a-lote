@@ -1,6 +1,6 @@
 # Handoff
 
-**Atualizado:** 12/12/2026 · Claude (Opus) coordena, executa e revisa. Codex fora até Cássio avisar.
+**Atualizado:** 12/12/2026 · Claude (Opus) coordena e revisa. Codex implementa pelo Orca em worktree próprio.
 
 ## Base
 
@@ -14,7 +14,9 @@
 - `test/mvp02-restauracao-base-acumulada` (sobre `afe6175`): ensaios do MVP-02 reexecutados na base acumulada, com **Postgres 23/23** e **Auth 19/19**, contagens iguais às de `515542e` e limpeza sem sobras. Evidência em [MVP-02-ENSAIO-RESTAURACAO](tarefas/MVP-02-ENSAIO-RESTAURACAO.md).
 - `ci/mvp02-restauracao-automatizada` em `88351c6` (sobre `92d17e7`): workflow `mvp02-restore-rehearsal.yml`, com disparo manual e push na própria branch com paths restritos, `contents: read`, sem segredos nem artefatos e limpeza só de recursos `hm-mvp02`. Runs 49024774074 (push) e 49025019104 (manual) verdes, com 23/23, 19/19 e LIMPEZA OK. Para repetir: `gh workflow run mvp02-restore-rehearsal.yml --ref <branch>`. O agendamento fica pendente da D-13.
 - `feat/mvp02-exportacao-estoque-csv` em `9dbbf7f` (sobre `abef345`): exportação do estoque em CSV (RF-08 §3.8). Nova RPC somente leitura `export_company_inventory`, com os mesmos filtros e guardas da lista, leitura única e teto de 5.000 (`too_large` sem itens). Botão "Exportar CSV" no Estoque com a consulta aplicada; 19 colunas pt-BR, centavos exatos, zero ≠ ausente, custo atribuído, custos diretos e custo total (D-05) e proteção contra fórmulas. Verdes: tsc, eslint, vitest src (1860), build, integração 6/6 + est02 e E2E Chromium com download real, sem escrita. CI [49027431674](https://github.com/Cassio06/hardware-manager/actions/runs/49027431674) verde em `ac3a3dd`.
-- 20 de 25 marcos obrigatórios com aceite técnico.
+- `feat/mvp02-exportacao-transacoes-csv` em `a993bfc`: caixa efetivo e contas a pagar em CSV, em arquivos separados (RF-08). Local verde: tsc, eslint, vitest src (1900), build, integração e E2E. CI [49030558008](https://github.com/Cassio06/hardware-manager/actions/runs/49030558008) a confirmar.
+- `feat/bi04-fechamento`: ponta atual, com as decisões de 12/12/2026 integradas.
+- 21 de 25 marcos obrigatórios aceitos (F0-02 em 12/12/2026).
 
 ## Frente ativa: MVP-01
 
@@ -24,11 +26,11 @@ Cobertura E2E do CA-17 (`scripts/verify-mvp01-ca17-app-supabase-e2e.mjs`): recon
 
 ## Próximos passos
 
-1. O MVP-01 automatizado está coberto: CA-17, CA-20, CA-46, jornada compra → troca → venda → Painel e renovação de sessão. Restam o aceite físico (Cássio) e a integração das branches empilhadas, conforme a política de integração aprovada por Cássio.
-2. Lacunas técnicas do CA-19: (a) o estoque já é exportado em CSV (RF-08); as transações do Financeiro são a próxima entrega. Cássio precisa definir se o CA-19 exige a exportação completa (escopo, formato, reimportação e quem executa); (b) os ensaios já rodam no Actions sob demanda, e o agendamento periódico da RNF-06 aguarda a D-13; (c) o backup de objetos privados fica de fora até a EST-04 entrar; (d) a migração entre versões do Postgres não foi ensaiada; (e) as senhas não são portadas por desenho, então o destino exige senha nova.
-3. Decisão pendente de Cássio: a volta ao Painel deve restaurar a rolagem e o cartão de origem?
+1. Em execução no Codex: [BI-04-FECHAMENTO-1-POSICAO](tarefas/BI-04-FECHAMENTO-1-POSICAO.md) e [MVP-02-BACKUP-E-IMPLANTACAO](tarefas/MVP-02-BACKUP-E-IMPLANTACAO.md).
+2. Depois: BI-04 Fechamento 2 (mês de transição, despesas antigas e consolidado), baixa dos saldos de abertura a receber e a pagar, e GAR-01 básico.
+3. PR único para a `main` (D-20), deploy de teste, aceite físico e MIG-05 com Cássio.
 
-## Bloqueado por decisão de Cássio
+## Depende de Cássio
 
 - **BI-04:** D-11, D-17, D-18 e D-23 foram aprovadas em 12/12/2026 (ver `docs/DECISOES.md`), e o fechamento do Painel está liberado para implementação.
 - **MIG-05:** conferência do acervo real, data de corte e saldos de abertura.

@@ -1,6 +1,6 @@
 # Hardware Manager — Documento mestre do projeto
 
-**Versão:** 0.3.6 · decisões do MVP aprovadas
+**Versão:** 0.3.7 · decisões do MVP aprovadas
 **Data:** 11/12/2026  
 **Produto:** gestão de uma empresa de revenda de hardware  
 **Product Owner:** Cássio Filipe Meireles de Carvalho Braga  
@@ -916,7 +916,7 @@ Possíveis incrementos: simulador de proposta de compra com margem-alvo, histór
 | D-16 | Fotos e documentos | Fotos privadas essenciais; volume/limites a validar para não encarecer o MVP |
 | D-17 | Histórico patrimonial — aprovado em 12/12/2026 | Fotografias históricas (MIG-04) após o MVP; evolução a partir do corte; bens pessoais fora da posição da empresa |
 | D-18 | Despesas legadas e registros incompletos — aprovado em 12/12/2026 | Despesas antigas sem vínculo entram como despesas gerais do mês, sem abater o lucro das peças; não presumir pagamento ou lançamento de caixa |
-| D-19 | Inteligência comercial (requisito confirmado) | Lucro mensal, recordes, rankings de venda/giro/lucro/ROI e melhores/piores aquisições no MVP; confirmar definições de despesas gerais, mês fechado e amostra mínima |
+| D-19 | Inteligência comercial — aprovado em 12/12/2026 | Lucro e resultado após despesas gerais separados; mês fechado só após conferência confirmada; recordes só com meses fechados; mínimo de 3 unidades, ajustável, em rankings de médias e percentuais |
 | D-20 | Controle GitHub (requisito/ação autorizada) | Codex cria repositório privado, documentação, branches e checkpoints constantes; hardware-manager é nome provisório; validar conta/destino, política de integração e versões |
 | D-21 | Identidade visual e experiência | Interface intuitiva, design system, dashboard e wireframes desktop/mobile; validar direção visual com proprietário |
 
@@ -952,5 +952,6 @@ A primeira implementação não deve começar enquanto as decisões que afetam o
 | 0.3.4 | 12/12/2026 | D-13 aprovada por Cássio | Hospedagem no Cloudflare Pages e no Supabase São Paulo, plano Pro antes dos dados reais, cópia diária, retenção de 30 dias e RPO de 24 h |
 | 0.3.5 | 12/12/2026 | D-11, D-17, D-18 e D-23 aprovadas por Cássio | Migração única sem sobreposição, despesas antigas como gerais do mês, posição líquida com total condicionado à cobertura, fotografias patrimoniais após o MVP e sem bens pessoais |
 | 0.3.6 | 12/12/2026 | Decisões de integração, aceite, custo e escopo aprovadas por Cássio | D-20 (PR único com revisão do Claude), F0-02 aceito, D-13 com custo zero (Free, backup próprio no R2, RTO de 4 h), GAR-01 básico no MVP; EST-04, volta exata ao cartão do Painel e exportação completa após o MVP |
+| 0.3.7 | 12/12/2026 | D-19 aprovada e Codex de volta à execução | Critérios de mês fechado e de amostra; Claude coordena e revisa, Codex implementa em worktree próprio |
 
 **Próximo marco:** validar as decisões pendentes de fundação com Cássio.
