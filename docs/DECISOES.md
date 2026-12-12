@@ -49,6 +49,12 @@ Com a autorização de Cássio para avançar durante sua ausência, o Codex adot
 - Sinais e complementos efetivos entram no caixa na data de recebimento. Previsões ficam em campo próprio. Devoluções efetivas saem do caixa na data registrada e apontam para o recebimento. Uma retenção mantém e classifica o movimento existente. Esses eventos não reconhecem venda ou lucro de peça.
 - A conversão e o reaproveitamento de pagamentos existentes seguem para NEG-02. Essas regras de trabalho aplicam o RF-04 e os cenários CA-05/07 à primeira entrega de reservas.
 
+## Decisão de trabalho para D-19 · 12/12/2026
+
+Para a primeira versão, o responsável confirma explicitamente o fechamento de uma competência passada, por empresa e fonte. O fechamento registra cobertura e evidência dos dados conferidos. Alterações retroativas invalidam a elegibilidade até nova conferência e preservam o histórico. Sem dados e sem atestação de zero, o período permanece sem informação. O recorde usa lucro realizado comparável, com cobertura completa e preservação de empates.
+
+O resultado após despesas gerais é uma métrica operacional separada. Deduz despesas gerais confirmadas e não canceladas uma vez por competência, quando tanto o lucro quanto a cobertura das despesas forem suficientes. Pagamentos, sinais, principal e parcelas já reconhecidas em outros indicadores continuam nos cálculos de origem. O legado conserva suas despesas em leitura própria até a conciliação. Para a próxima entrega de rankings, a referência inicial é de três unidades elegíveis nas médias e percentuais, com filtro configurável.
+
 ## Podem ser fechadas antes da tarefa afetada
 
 | ID | Proposta | Decisão solicitada e momento |

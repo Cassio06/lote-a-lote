@@ -296,6 +296,12 @@ O Antigravity retomou os três pontos em `ctx_3cf8fa3bdf31`. O contrato e a inte
 
 Em `05af3e2`, os 16 testes de contrato passaram na reexecução do Codex. Liberei os tipos para a interface em paralelo com o serviço de leitura. Antes do aceite integrado, o backend deve usar a mesma atribuição de recuperação de encargo na série e no subtotal por lote, inclusive ao filtrar um kit do mesmo lote por categoria. A API de subtotal só pode inferir origem exclusiva com o conjunto completo de linhas autorizado. As fontes ficam separadas e a visão conciliada depende da abertura efetivada.
 
+### Aceite técnico da consulta integrada BI-01
+
+No SHA `4bd74ec`, reexecutei 112 testes focados da interface, integração do App, fuso, domínio e adaptador. Confirmei o CI `48933725395` verde e o E2E Chromium com Supabase real nas fontes operacional e legada em 320 e 1280 px. O app calcula a janela inicial no fuso da empresa, restaura os filtros no retorno direto dos detalhes e limpa o estado ao mudar de sessão.
+
+O aceite cobre o leitor integrado. A elegibilidade a recordes ainda depende de evidência persistida de período fechado. A visão conciliada continua condicionada às evidências da MIG-03.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
