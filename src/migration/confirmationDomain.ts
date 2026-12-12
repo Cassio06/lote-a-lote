@@ -965,7 +965,7 @@ export function detectSalesRowConflict(
       intraBatchSimilarRows: [],
       fieldComparisons: buildSalesFieldComparisonsFromTarget(row, exactMatch),
       message: isCrossType
-        ? `Esta origem já foi confirmada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" como despesa gerencial legada (origem idêntica independente de mapeamento). Reclassificar ou gravar novamente como venda não é permitido; mantenha o histórico existente ou deixe em revisão (política de correção aguarda D-11/D-18).`
+        ? `Esta origem já foi confirmada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" como despesa gerencial legada (origem idêntica independente de mapeamento). Reclassificar ou gravar novamente como venda não é permitido; mantenha o histórico existente ou deixe em revisão.`
         : revisionDiffersFromExisting
           ? `Esta linha já foi importada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" (origem idêntica), mas os valores revisados diferem do histórico existente; sobrescrita silenciosa é proibida.`
           : `Esta linha já foi importada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" (origem idêntica). Novo nome de arquivo ou versão de mapeamento não cria nova venda.`,
@@ -1139,7 +1139,7 @@ export function detectExpenseRowConflict(
       intraBatchSimilarRows: [],
       fieldComparisons: buildExpenseFieldComparisonsFromTarget(row, resolvedAmountCents, exactMatch),
       message: isCrossType
-        ? `Esta origem já foi confirmada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" como venda histórica legada (origem idêntica independente de mapeamento). Reclassificar ou gravar novamente como despesa não é permitido; mantenha o histórico existente ou deixe em revisão (política de correção aguarda D-11/D-18).`
+        ? `Esta origem já foi confirmada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" como venda histórica legada (origem idêntica independente de mapeamento). Reclassificar ou gravar novamente como despesa não é permitido; mantenha o histórico existente ou deixe em revisão.`
         : revisionDiffersFromExisting
           ? `Esta despesa já foi importada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" (origem idêntica), mas os valores revisados diferem do histórico existente.`
           : `Esta despesa já foi importada em ${exactMatch.provenance.importedAt} de "${exactMatch.provenance.fileName}" (origem idêntica).`,
@@ -1695,7 +1695,7 @@ export function validateReviewedSalesRow(
         pendingDecisionId: 'D-11_D-18',
         scopeGuardReason: 'ongoing_operation_acquisition_link_pending_d11_d18',
         message:
-          'Vínculo de "operação em andamento" com aquisição operacional depende das decisões pendentes D-11/D-18. Mantenha a linha em revisão ou fora da seleção.',
+          'Vínculo de "operação em andamento" com aquisição operacional não está disponível nesta etapa. Mantenha a linha em revisão ou fora da seleção.',
       })
     }
   }
@@ -1732,7 +1732,7 @@ export function validateReviewedSalesRow(
         pendingDecisionId: 'D-11_D-18',
         scopeGuardReason: 'existing_record_link_or_merge_pending_d11_d18',
         message:
-          'Revisão ou vínculo sobre registro legado já confirmado aguarda fechamento das decisões D-11/D-18.',
+          'Revisão ou vínculo sobre registro legado já confirmado não está disponível nesta etapa.',
       })
     } else if (action && action !== 'keep_existing_history') {
       errors.push({
@@ -1754,7 +1754,7 @@ export function validateReviewedSalesRow(
         pendingDecisionId: 'D-11_D-18',
         scopeGuardReason: 'same_origin_revision_policy_pending_d11_d18',
         message:
-          'Os valores revisados diferem do histórico já confirmado para a mesma origem. Escolha manter o histórico existente; alteração pós-confirmação depende de D-11/D-18.',
+          'Os valores revisados diferem do histórico já confirmado para a mesma origem. Escolha manter o histórico existente.',
       })
     }
 
@@ -1809,7 +1809,7 @@ export function validateReviewedSalesRow(
         pendingDecisionId: 'D-11_D-18',
         scopeGuardReason: 'existing_record_link_or_merge_pending_d11_d18',
         message:
-          'Vínculo ou mesclagem com registro existente aguarda definição nas decisões D-11/D-18.',
+          'Vínculo ou mesclagem com registro existente não está disponível nesta etapa.',
       })
     } else if (action === 'keep_existing_history') {
       errors.push({
@@ -2422,7 +2422,7 @@ export function validateReviewedExpenseRow(
         pendingDecisionId: 'D-11_D-18',
         scopeGuardReason: 'existing_record_link_or_merge_pending_d11_d18',
         message:
-          'Revisão ou vínculo sobre despesa legada já confirmada aguarda fechamento das decisões D-11/D-18.',
+          'Revisão ou vínculo sobre despesa legada já confirmada não está disponível nesta etapa.',
       })
     } else if (action && action !== 'keep_existing_history') {
       errors.push({
@@ -2499,7 +2499,7 @@ export function validateReviewedExpenseRow(
         pendingDecisionId: 'D-11_D-18',
         scopeGuardReason: 'existing_record_link_or_merge_pending_d11_d18',
         message:
-          'Vínculo ou mesclagem de despesa com registro existente aguarda definição nas decisões D-11/D-18.',
+          'Vínculo ou mesclagem de despesa com registro existente não está disponível nesta etapa.',
       })
     } else if (action === 'keep_existing_history') {
       errors.push({
@@ -2638,7 +2638,7 @@ export function validateReviewedExpenseRow(
       pendingDecisionId: 'D-11_D-18',
       scopeGuardReason: 'expense_operational_scope_pending_d11_d18',
       message:
-        'Vincular despesa legada a negociação operacional ou abater no lucro operacional consolidado depende das decisões pendentes D-11/D-18.',
+        'Vincular despesa legada a negociação operacional ou abater no lucro operacional consolidado não está disponível nesta etapa.',
     })
   }
 

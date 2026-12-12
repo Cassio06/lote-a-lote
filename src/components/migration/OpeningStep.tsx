@@ -373,7 +373,7 @@ export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview
       <Card
         id={`${uid}-straddling`}
         title="Mês atravessado pelo corte"
-        hint="Meses legados em que a data de referência cai no meio. Sem decisão, ficam pendentes e fora do consolidado."
+        hint="A atestação registra a conferência da abertura. O Painel verifica o mês de transição com os dados atuais."
       >
         <OpeningStraddlingPanel
           draft={draft}

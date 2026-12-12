@@ -1,3 +1,4 @@
+import { parseLiveMonths, type LiveMonth } from './bi04ReconciledMonths'
 import { describe, expect, it } from 'vitest'
 import { evaluateStockAgingAlerts, type StockAgingAlertCandidate, type StockAlertListCounts } from '../alerts'
 import { parseMoneyCents, type MoneyCents } from '../domain/contracts'
@@ -20,14 +21,11 @@ import {
   buildBi04ExportDocument,
   buildLegacyMonthlyAnalytics,
   buildOperationalMonthlyAnalytics,
-  evaluateBi04ReconciledIntersection,
   sanitizeCsvCell,
   serializeBi04ExportToCsv,
   serializeBi04ExportToJson,
   type Bi02OperationalDataset,
   type Bi03Dataset,
-  type Bi04ReconciledEvidenceInput,
-  normalizeBi04Filters,
   type Bi04DashboardQuery,
   type Bi04HistoricalEquitySnapshot,
   type OperationalAnalyticsDataset,
@@ -878,10 +876,6 @@ describe('BI-04 · Contrato do Painel/Início (valores canônicos, eixos explíc
       alertsReport: { status: 'loaded', data: alerts.report },
       alertsCounts: { status: 'loaded', data: alerts.counts },
       openingState: { status: 'loaded', data: opening },
-      reconciledEvidence: {
-        operationalReport: bi01,
-        snapshotFreshness: 'verified_unchanged',
-      },
       postCutoffCash: {
         window: { startDate: '2026-04-16', endDate: '2026-05-05' },
         overview: { status: 'loaded', data: makeFinanceOverview() },
@@ -982,7 +976,7 @@ describe('BI-04 · Contrato do Painel/Início (valores canônicos, eixos explíc
       value: null,
       reason: 'incomplete_position_components',
     })
-    expect(report.pendingDecisions.map(({ decisionId }) => decisionId)).toEqual(['D-11 / D-18 / MIG-03', 'D-22'])
+    expect(report.pendingDecisions.map(({ decisionId }) => decisionId)).toEqual(['D-22'])
     expect(report.businessPosition.historicalSnapshots.status).toBe('after_mvp')
 
     // Links rápidos e drill-downs coerentes
@@ -1304,339 +1298,105 @@ describe('BI-04 · Consolidado conciliado sobre provas persistidas pela MIG-03 (
     expect(report.reconciled.blockingGaps.map((g) => g.code)).toContain('no_confirmed_mig03_opening')
   })
 
-  it('calcula apenas na interseção comprovada sem duplicar vínculo 1:1 e destaca a competência atravessada', () => {
-    const opBi01 = buildOperationalMonthlyAnalytics(makeOperationalBi01Dataset(), {
-      source: 'operational',
-      startMonth: '2026-03',
-      endMonth: '2026-05',
-    })
-    const opening = makePersistedOpening()
+  const opening = makePersistedOpening({ referenceDate: '2026-11-15' })
+  const sale = (revenue: bigint, cost: bigint, expenses: bigint | null) => ({
+    count: 1, missing: 0, revenue, cost, profit: revenue - cost, expenses, expenseCount: expenses === null ? 0 : 1,
+  })
+  const base = { closed: true, attested: false, zero: false, linked: 0, events: [], conflicts: [] }
+  const october = { ...base, month: '2026-10', history: sale(90_000n, 60_000n, 7_000n), operation: null }
+  const november = { ...base, month: '2026-11', history: sale(50_000n, 30_000n, 4_000n), operation: sale(100_000n, 70_000n, 3_000n) }
+  const december = { ...base, month: '2026-12', history: null, operation: sale(10_000n, 9_000n, null), attested: true }
+  const months = [october, november, december]
 
-    const report = buildBi04DashboardReport({
-      companyId: COMPANY_A,
-      timezone: TZ,
-      businessDate: '2026-05-05',
-      query: {
-        source: 'reconciled',
-        startMonth: '2026-03',
-        endMonth: '2026-05',
-        cashWindow: { startDate: '2026-03-01', endDate: '2026-05-05' },
-      },
+  function live(over: Partial<Bi04DashboardQuery> = {}, rows: LiveMonth[] = months, proof = opening.persisted!) {
+    return buildBi04DashboardReport({
+      companyId: COMPANY_A, timezone: TZ, businessDate: '2027-01-05',
+      query: { source: 'reconciled', startMonth: '2026-10', endMonth: '2026-12',
+        cashWindow: { startDate: '2026-10-01', endDate: '2026-12-31' }, ...over },
       openingState: { status: 'loaded', data: opening },
-      reconciledEvidence: {
-        operationalReport: opBi01,
-        snapshotFreshness: 'verified_unchanged',
-        legacyPresenceByMonth: [{ competenceKey: '2026-05', readCompleteness: 'complete', legacyRecordCount: 0 }],
-        byMonth: [
-          {
-            // Em 2026-03: operacional BI-01 já tem venda de 100k / custo 60k / lucro 40k.
-            // Par linked (1 linha legada) é deduplicado; 1 legado sem candidato (50k/30k/20k) + 1 distinct (40k/25k/15k).
-            competenceKey: '2026-03',
-            legacyVerifiedNoCandidateCount: 1,
-            legacyVerifiedNoCandidateRevenueCents: 50_000n,
-            legacyVerifiedNoCandidateKnownCostCents: 30_000n,
-            legacyVerifiedNoCandidateKnownProfitCents: 20_000n,
-            legacyVerifiedNoCandidateUnknownCostCount: 0,
-            distinctLegacyCount: 1,
-            distinctLegacyRevenueCents: 40_000n,
-            distinctLegacyKnownCostCents: 25_000n,
-            distinctLegacyKnownProfitCents: 15_000n,
-            distinctLegacyUnknownCostCount: 0,
-            linkedDedupedLegacyCount: 1,
-            pendingValueDecisionCount: 0,
-            unreconciledLegacyCount: 0,
-            notReviewedLegacyCount: 0,
-            afterCutoffLegacyCount: 0,
-          },
-        ],
-      },
+      liveMonths: { companyId: COMPANY_A, opening: proof, months: rows },
     })
+  }
 
-    expect(report.reconciled.hasConfirmedOpening).toBe(true)
-    expect(report.reconciled.intersectionStatus).toBe('proven_partial')
-    expect(report.reconciled.calculableMonthCount).toBe(2) // 2026-03 e 2026-05
-    expect(report.reconciled.excludedMonthCount).toBe(1) // 2026-04 atravessado
-
-    // Competência atravessada destacada e SEMPRE fora do consolidado
-    expect(report.reconciled.straddlingCompetence).toMatchObject({
-      competenceKey: '2026-04',
-      referenceDate: '2026-04-15',
-      status: 'explicitly_reconciled',
-      userConfirmed: true,
-      legacyRecordCount: 2,
-      sideOfCutoffDeduced: false,
-      includedInConsolidatedView: false,
+  it('corte em 15/11 soma as partes, deduz despesas uma vez e mantém o recorde só após a transição', () => {
+    const report = live()
+    const r = report.reconciled
+    expect(r.bestMonths).toEqual(['2026-12'])
+    expect(r.months[0]).toMatchObject({ realizedProfit: { value: 30_000n }, result: { value: 23_000n }, provisional: true })
+    expect(r.months[1]).toMatchObject({ status: 'transition', realizedProfit: { value: 50_000n }, result: { value: 43_000n } })
+    expect(r.months[2]).toMatchObject({ result: { value: 1_000n }, provisional: false })
+    expect(r.periodTotals?.realizedProfit).toEqual({ status: 'available', value: 81_000n })
+    const document = buildBi04ExportDocument(report)
+    const rows = document.rows.filter((row) => row.dimensionKey === '2026-11')
+    expect(rows.find((row) => row.metricKey === 'reconciled_month_result')).toMatchObject({
+      label: 'Resultado provisório', rawValue: '43000', reasonCode: 'general_expenses_coverage_unattested',
     })
+    expect(rows.find((row) => row.metricKey === 'reconciled_history_expenses')?.rawValue).toBe('4000')
+    expect(rows.find((row) => row.metricKey === 'reconciled_operation_expenses')?.rawValue).toBe('3000')
+    expect(serializeBi04ExportToCsv(document).content).toContain('Mês de transição')
+    expect(serializeBi04ExportToJson(document)).toContain('Resultado provisório')
+    expect(live({}, [october, november, { ...december, closed: false, attested: false }]).reconciled.bestMonths).toEqual([])
+  })
 
-    const mar = report.reconciled.months.find((m) => m.competenceKey === '2026-03')!
-    const apr = report.reconciled.months.find((m) => m.competenceKey === '2026-04')!
-    const may = report.reconciled.months.find((m) => m.competenceKey === '2026-05')!
+  it('preserva centavos grandes, custo ausente, custo zero e despesas sem venda', () => {
+    const missing = { ...november.history, revenue: 9007199254740993n, missing: 1, cost: null, profit: null }
+    const expensesOnly = { ...october.history, count: 0, revenue: null, cost: null, profit: null }
+    const zero = { ...december, operation: sale(10_000n, 0n, null) }
+    const report = live({}, [{ ...october, history: expensesOnly }, { ...november, history: missing }, zero])
+    expect(report.reconciled.months[0]).toMatchObject({ history: { expenses: 7_000n }, realizedProfit: { value: null }, result: { value: null } })
+    expect(report.reconciled.months[1]).toMatchObject({ missing: 1, netRevenue: { value: 9007199254840993n },
+      realizedProfit: { status: 'partial', knownValue: 30_000n }, result: { status: 'partial', knownValue: 23_000n } })
+    expect(report.reconciled.months[2]?.realizedProfit).toEqual({ status: 'available', value: 10_000n })
+    const transition = { ...november, history: expensesOnly, operation: null, zero: true }
+    expect(live({}, [october, transition, december]).reconciled.months[1]?.result)
+      .toEqual({ status: 'available', value: -7_000n })
+    expect(live({}, [{ ...october, history: expensesOnly, zero: true }, november, december]).reconciled.months[0]?.result)
+      .toEqual({ status: 'available', value: -7_000n })
+  })
 
-    // Março: operacional (100k/60k/40k) + legado verificado (50k/30k/20k) + distinto (40k/25k/15k) = 190k/115k/75k
-    // Linha legada vinculada (linkedDedupedLegacyCount=1) NÃO duplicada!
-    expect(mar.status).toBe('proven_intersection_calculable')
-    expect(mar.deduplicatedLinkedCount).toBe(1)
-    expect(mar.netRevenue).toEqual({ status: 'available', value: 190_000n })
-    expect(mar.recognizedCost).toEqual({ status: 'available', value: 115_000n })
-    expect(mar.realizedProfit).toEqual({ status: 'available', value: 75_000n })
-
-    // Abril atravessado: excluído mesmo com atestação do usuário
-    expect(apr.status).toBe('excluded_straddling_month')
-    expect(apr.includedInTotals).toBe(false)
-    expect(apr.isStraddlingCompetence).toBe(true)
-    expect(apr.realizedProfit).toEqual({
-      status: 'unavailable',
-      value: null,
-      reason: 'reconciled_pending_mig03',
-    })
-
-    // Maio pós-corte: reusa ponto operacional da BI-01 (aberto/parcial, 50k lucro conhecido)
-    expect(may.status).toBe('operational_post_cutoff')
-    expect(may.includedInTotals).toBe(true)
-    expect(may.realizedProfit.status).toBe('partial')
-    if (may.realizedProfit.status === 'partial') {
-      expect(may.realizedProfit.knownValue).toBe(50_000n)
+  it('lê receita acima do limite de Number sem inventar custo, lucro ou resultado e rejeita resposta truncada', () => {
+    const raw = {
+      contractVersion: 'bi04-reconciled-months.v1', singleSnapshot: true, companyId: COMPANY_A, opening: opening.persisted,
+      months: [{ ...october, details: [], history: { ...october.history, revenue: '9007199254740993',
+        cost: null, profit: null, missing: 1, expenses: '7000' } }],
     }
-
-    // Total do período fica parcial (abril excluído + maio parcial), nunca falsamente disponível
-    expect(report.reconciled.periodTotals?.realizedProfit.status).toBe('partial')
-    if (report.reconciled.periodTotals?.realizedProfit.status === 'partial') {
-      expect(report.reconciled.periodTotals.realizedProfit.knownValue).toBe(125_000n)
-    }
-
-    // Legado nunca alimenta caixa, giro, sell-through ou resultado após despesas
-    expect(report.reconciled.nonApplicableCapabilities).toEqual({
-      cashSeries: 'operational_only_legacy_has_no_cash',
-      turnover: 'operational_only_legacy_lacks_exact_dates',
-      sellThrough: 'operational_only_legacy_lacks_cohort',
-      resultAfterGeneralExpenses: 'unavailable_pending_d11_d18',
-    })
+    const row = parseLiveMonths(raw)?.months[0]
+    expect(row).toBeDefined()
+    const report = live({}, [row!, november, december])
+    expect(report.reconciled.months[0]).toMatchObject({ missing: 1, netRevenue: { value: 9007199254740993n },
+      realizedProfit: { value: null, reason: 'cost_unknown' }, result: { value: null } })
+    const rows = buildBi04ExportDocument(report).rows
+    expect(rows.find((r) => r.dimensionKey === '2026-10' && r.metricKey === 'reconciled_month_result')?.rawValue).toBeNull()
+    expect(rows.some((r) => r.metricKey === 'period_realized_profit')).toBe(false)
+    expect(parseLiveMonths({ ...raw, singleSnapshot: false })).toBeNull()
+    expect(parseLiveMonths({ ...raw, months: [{ ...raw.months[0], history: { count: 1 } }] })).toBeNull()
   })
 
-  it('bloqueia mês pré-corte sob snapshot não revalidado, divergência de valor, cobertura parcial ou legado pós-corte', () => {
-    const opBi01 = buildOperationalMonthlyAnalytics(makeOperationalBi01Dataset(), {
-      source: 'operational',
-      startMonth: '2026-03',
-      endMonth: '2026-05',
-    })
-    const partialLookupOpening = makePersistedOpening({
-      lookupCoverage: { stock: 'complete', legacy: 'partial_bounded', operational: 'complete' },
-    })
-
-    const blocked = evaluateBi04ReconciledIntersection({
-      companyId: COMPANY_A,
-      temporal: {
-        positionDate: '2026-05-05',
-        timezone: TZ,
-        competencePeriod: { startMonth: '2026-03', endMonth: '2026-05', focusMonth: '2026-05' },
-        cashWindow: { startDate: '2026-03-01', endDate: '2026-05-05', basis: 'effective_cash_date' },
-      },
-      filters: {
-        category: null,
-        brand: null,
-        condition: 'all',
-        salesChannel: 'all',
-        acquisitionId: null,
-        minSample: 3,
-      },
-      persistedOpening: partialLookupOpening.persisted,
-      reconciledEvidence: {
-        operationalReport: opBi01,
-        snapshotFreshness: 'stale_or_unverified',
-        byMonth: [
-          {
-            competenceKey: '2026-03',
-            legacyVerifiedNoCandidateCount: 0,
-            legacyVerifiedNoCandidateRevenueCents: 0n,
-            legacyVerifiedNoCandidateKnownCostCents: 0n,
-            legacyVerifiedNoCandidateKnownProfitCents: 0n,
-            legacyVerifiedNoCandidateUnknownCostCount: 0,
-            distinctLegacyCount: 0,
-            distinctLegacyRevenueCents: 0n,
-            distinctLegacyKnownCostCents: 0n,
-            distinctLegacyKnownProfitCents: 0n,
-            distinctLegacyUnknownCostCount: 0,
-            linkedDedupedLegacyCount: 0,
-            pendingValueDecisionCount: 1,
-            unreconciledLegacyCount: 0,
-            notReviewedLegacyCount: 0,
-            afterCutoffLegacyCount: 0,
-          },
-          {
-            competenceKey: '2026-05',
-            legacyVerifiedNoCandidateCount: 0,
-            legacyVerifiedNoCandidateRevenueCents: 0n,
-            legacyVerifiedNoCandidateKnownCostCents: 0n,
-            legacyVerifiedNoCandidateKnownProfitCents: 0n,
-            legacyVerifiedNoCandidateUnknownCostCount: 0,
-            distinctLegacyCount: 0,
-            distinctLegacyRevenueCents: 0n,
-            distinctLegacyKnownCostCents: 0n,
-            distinctLegacyKnownProfitCents: 0n,
-            distinctLegacyUnknownCostCount: 0,
-            linkedDedupedLegacyCount: 0,
-            pendingValueDecisionCount: 0,
-            unreconciledLegacyCount: 0,
-            notReviewedLegacyCount: 0,
-            afterCutoffLegacyCount: 2,
-          },
-        ],
-      },
-    })
-
-    expect(blocked.intersectionStatus).toBe('blocked')
-    expect(blocked.periodTotals).toBeNull()
-    const mar = blocked.months.find((m) => m.competenceKey === '2026-03')!
-    const may = blocked.months.find((m) => m.competenceKey === '2026-05')!
-    expect(mar.blockingReasons).toContain('mig03_lookup_coverage_incomplete')
-    expect(mar.blockingReasons).toContain('mig03_snapshot_not_live_revalidated')
-    expect(mar.blockingReasons).toContain('mig03_unresolved_or_divergent_overlap')
-    expect(may.blockingReasons).toContain('mig03_legacy_records_after_cutoff')
+  it('exclui o mês com conflito, exporta o caminho para conferir e não publica contagens sem prova', () => {
+    const blocked = live({}, [october, { ...november, conflicts: ['Venda no dia do corte', 'Despesa anterior'] }, december])
+    expect(blocked.reconciled.months[1]?.includedInTotals).toBe(false)
+    expect(blocked.reconciled.periodTotals?.realizedProfit).toMatchObject({ status: 'partial', knownValue: 31_000n })
+    const rows = buildBi04ExportDocument(blocked).rows.filter((row) => row.dimensionKey === '2026-11')
+    expect(rows.find((row) => row.metricKey === 'reconciled_month_result')?.rawValue).toBeNull()
+    expect(rows.find((row) => row.metricKey === 'reconciled_conflicts')?.rawValue).toBe('2')
+    expect(rows.filter((row) => row.formattedValue?.includes('Confira o histórico em Importação'))).toHaveLength(2)
+    const unsupported = buildBi04ExportDocument(live({ filters: { category: 'GPU' } }))
+    expect(unsupported.rows.some((row) => row.metricKey === 'reconciled_conflicts')).toBe(false)
   })
 
-  it('não infla lucro consolidado com receita de linha legada sem custo conhecido', () => {
-    const opBi01 = buildOperationalMonthlyAnalytics(makeOperationalBi01Dataset(), {
-      source: 'operational',
-      startMonth: '2026-03',
-      endMonth: '2026-03',
-    })
-    const opening = makePersistedOpening()
-
-    const res = evaluateBi04ReconciledIntersection({
-      companyId: COMPANY_A,
-      temporal: {
-        positionDate: '2026-05-05',
-        timezone: TZ,
-        competencePeriod: { startMonth: '2026-03', endMonth: '2026-03', focusMonth: '2026-03' },
-        cashWindow: { startDate: '2026-03-01', endDate: '2026-03-31', basis: 'effective_cash_date' },
-      },
-      filters: {
-        category: null,
-        brand: null,
-        condition: 'all',
-        salesChannel: 'all',
-        acquisitionId: null,
-        minSample: 3,
-      },
-      persistedOpening: opening.persisted,
-      reconciledEvidence: {
-        operationalReport: opBi01,
-        snapshotFreshness: 'verified_unchanged',
-        legacyPresenceByMonth: [{ competenceKey: '2026-05', readCompleteness: 'complete', legacyRecordCount: 0 }],
-        byMonth: [
-          {
-            // 1 linha legada com custo desconhecido (receita 50k, custo conhecido 0, lucro conhecido 0)
-            competenceKey: '2026-03',
-            legacyVerifiedNoCandidateCount: 1,
-            legacyVerifiedNoCandidateRevenueCents: 50_000n,
-            legacyVerifiedNoCandidateKnownCostCents: 0n,
-            legacyVerifiedNoCandidateKnownProfitCents: 0n,
-            legacyVerifiedNoCandidateUnknownCostCount: 1,
-            distinctLegacyCount: 0,
-            distinctLegacyRevenueCents: 0n,
-            distinctLegacyKnownCostCents: 0n,
-            distinctLegacyKnownProfitCents: 0n,
-            distinctLegacyUnknownCostCount: 0,
-            linkedDedupedLegacyCount: 0,
-            pendingValueDecisionCount: 0,
-            unreconciledLegacyCount: 0,
-            notReviewedLegacyCount: 0,
-            afterCutoffLegacyCount: 0,
-          },
-        ],
-      },
-    })
-
-    const mar = res.months[0]!
-    expect(mar.realizedProfit.status).toBe('partial')
-    if (mar.realizedProfit.status === 'partial') {
-      // Só 40k do operacional (a receita de 50k sem custo NÃO virou 50k de lucro!)
-      expect(mar.realizedProfit.knownValue).toBe(40_000n)
-      expect(mar.realizedProfit.reason).toBe('incomplete_cost_coverage')
-    }
+  it('recusa abertura diferente, meses faltando e fatos do lado errado', () => {
+    expect(live({}, months, { ...opening.persisted!, reviewVersion: 'outra' }).reconciled.periodTotals).toBeNull()
+    expect(live({}, months.slice(1)).reconciled.periodTotals).toBeNull()
+    expect(live({}, [october, november, { ...december, history: october.history }]).reconciled.periodTotals).toBeNull()
   })
 
-  it('rejeita prova reconciliada inconsistente e bloqueia pré-corte quando há filtro operacional ativo', () => {
-    const opBi01 = buildOperationalMonthlyAnalytics(makeOperationalBi01Dataset(), {
-      source: 'operational',
-      startMonth: '2026-03',
-      endMonth: '2026-03',
-    })
-    const opening = makePersistedOpening()
-
-    // Prova inconsistente (unknownCostCount = 0 mas lucro != receita - custo)
-    expect(() =>
-      evaluateBi04ReconciledIntersection({
-        companyId: COMPANY_A,
-        temporal: {
-          positionDate: '2026-05-05',
-          timezone: TZ,
-          competencePeriod: { startMonth: '2026-03', endMonth: '2026-03', focusMonth: '2026-03' },
-          cashWindow: { startDate: '2026-03-01', endDate: '2026-03-31', basis: 'effective_cash_date' },
-        },
-        filters: {
-          category: null,
-          brand: null,
-          condition: 'all',
-          salesChannel: 'all',
-          acquisitionId: null,
-          minSample: 3,
-        },
-        persistedOpening: opening.persisted,
-        reconciledEvidence: {
-          operationalReport: opBi01,
-          snapshotFreshness: 'verified_unchanged',
-          byMonth: [
-            {
-              competenceKey: '2026-03',
-              legacyVerifiedNoCandidateCount: 1,
-              legacyVerifiedNoCandidateRevenueCents: 50_000n,
-              legacyVerifiedNoCandidateKnownCostCents: 30_000n,
-              legacyVerifiedNoCandidateKnownProfitCents: 99_999n,
-              legacyVerifiedNoCandidateUnknownCostCount: 0,
-              distinctLegacyCount: 0,
-              distinctLegacyRevenueCents: 0n,
-              distinctLegacyKnownCostCents: 0n,
-              distinctLegacyKnownProfitCents: 0n,
-              distinctLegacyUnknownCostCount: 0,
-              linkedDedupedLegacyCount: 0,
-              pendingValueDecisionCount: 0,
-              unreconciledLegacyCount: 0,
-              notReviewedLegacyCount: 0,
-              afterCutoffLegacyCount: 0,
-            },
-          ],
-        },
-      }),
-    ).toThrow(Bi04ValidationError)
-
-    // Filtro operacional ativo (categoria GPU) bloqueia mês pré-corte no consolidado
-    const filteredReconciled = evaluateBi04ReconciledIntersection({
-      companyId: COMPANY_A,
-      temporal: {
-        positionDate: '2026-05-05',
-        timezone: TZ,
-        competencePeriod: { startMonth: '2026-03', endMonth: '2026-03', focusMonth: '2026-03' },
-        cashWindow: { startDate: '2026-03-01', endDate: '2026-03-31', basis: 'effective_cash_date' },
-      },
-      filters: {
-        category: 'GPU',
-        brand: null,
-        condition: 'all',
-        salesChannel: 'all',
-        acquisitionId: null,
-        minSample: 3,
-      },
-      persistedOpening: opening.persisted,
-      reconciledEvidence: {
-        operationalReport: opBi01,
-        snapshotFreshness: 'verified_unchanged',
-      },
-    })
-    expect(filteredReconciled.months[0]?.blockingReasons).toContain(
-      'unsupported_operational_filters_for_legacy',
-    )
-  })
+  it.each([{ category: 'GPU' }, { brand: 'A' }, { acquisitionId: COMPANY_B }, { condition: 'used' }] as const)(
+    'não totaliza ao filtrar por %o', (filters) => {
+      const section = live({ filters }).reconciled
+      expect(section.periodTotals).toBeNull()
+      expect(section.blockingGaps[0]?.code).toBe('unsupported_operational_filters_for_legacy')
+    },
+  )
 })
 
 // =============================================================================
@@ -2076,12 +1836,7 @@ describe('BI-04 · Exportação coerente com o resultado filtrado e segurança d
     expect(csv.content).not.toContain('\0')
   })
 
-  it('reconcilia a exportação da visão consolidada com competência atravessada e leitura truncada da BI-02', () => {
-    const opBi01 = buildOperationalMonthlyAnalytics(makeOperationalBi01Dataset(), {
-      source: 'operational',
-      startMonth: '2026-03',
-      endMonth: '2026-05',
-    })
+  it('preserva a leitura truncada da BI-02 na exportação', () => {
     const bi02Full = buildBi02Rankings({
       companyId: COMPANY_A,
       query: {
@@ -2129,119 +1884,6 @@ describe('BI-04 · Exportação coerente com o resultado filtrado e segurança d
     )!
     expect(volRow.valueState).toBe('partial')
 
-    // Exportação da visão consolidada preserva mês comprovado (75k) e mês atravessado excluído (null)
-    const reconciledReport = buildBi04DashboardReport({
-      companyId: COMPANY_A,
-      timezone: TZ,
-      businessDate: '2026-05-05',
-      query: {
-        source: 'reconciled',
-        startMonth: '2026-03',
-        endMonth: '2026-05',
-        cashWindow: { startDate: '2026-03-01', endDate: '2026-05-05' },
-      },
-      openingState: { status: 'loaded', data: makePersistedOpening() },
-      reconciledEvidence: {
-        operationalReport: opBi01,
-        snapshotFreshness: 'verified_unchanged',
-        legacyPresenceByMonth: [{ competenceKey: '2026-05', readCompleteness: 'complete', legacyRecordCount: 0 }],
-        byMonth: [
-          {
-            competenceKey: '2026-03',
-            legacyVerifiedNoCandidateCount: 1,
-            legacyVerifiedNoCandidateRevenueCents: 50_000n,
-            legacyVerifiedNoCandidateKnownCostCents: 30_000n,
-            legacyVerifiedNoCandidateKnownProfitCents: 20_000n,
-            legacyVerifiedNoCandidateUnknownCostCount: 0,
-            distinctLegacyCount: 1,
-            distinctLegacyRevenueCents: 40_000n,
-            distinctLegacyKnownCostCents: 25_000n,
-            distinctLegacyKnownProfitCents: 15_000n,
-            distinctLegacyUnknownCostCount: 0,
-            linkedDedupedLegacyCount: 1,
-            pendingValueDecisionCount: 0,
-            unreconciledLegacyCount: 0,
-            notReviewedLegacyCount: 0,
-            afterCutoffLegacyCount: 0,
-          },
-        ],
-      },
-    })
-
-    const reconciledDoc = buildBi04ExportDocument(reconciledReport)
-    const marRec = reconciledDoc.rows.find(
-      (r) => r.section === 'reconciled_status' && r.dimensionKey === '2026-03',
-    )!
-    const aprRec = reconciledDoc.rows.find(
-      (r) => r.section === 'reconciled_status' && r.dimensionKey === '2026-04',
-    )!
-    const totalRec = reconciledDoc.rows.find(
-      (r) => r.metricKey === 'reconciled_period_realized_profit',
-    )!
-
-    expect(marRec.valueState).toBe('available')
-    expect(marRec.rawValue).toBe('75000')
-    expect(aprRec.valueState).toBe('unavailable')
-    expect(aprRec.rawValue).toBeNull()
-    expect(aprRec.label).toContain('Competência atravessada')
-    expect(totalRec.valueState).toBe('partial')
-    expect(totalRec.rawValue).toBe('125000')
-  })
-})
-
-describe('BI-04 · mês pós-corte só entra com a ausência de legado comprovada', () => {
-  const evaluate = (evidence: Partial<Bi04ReconciledEvidenceInput>) => {
-    const operationalReport = buildOperationalMonthlyAnalytics(makeOperationalBi01Dataset(), {
-      source: 'operational',
-      startMonth: '2026-05',
-      endMonth: '2026-05',
-    })
-    const section = evaluateBi04ReconciledIntersection({
-      companyId: COMPANY_A,
-      temporal: {
-        positionDate: '2026-05-05',
-        timezone: TZ,
-        competencePeriod: { startMonth: '2026-05', endMonth: '2026-05', focusMonth: '2026-05' },
-        cashWindow: { startDate: '2026-05-01', endDate: '2026-05-05', basis: 'effective_cash_date' },
-      },
-      filters: normalizeBi04Filters(undefined),
-      persistedOpening: makePersistedOpening().persisted,
-      reconciledEvidence: { operationalReport, snapshotFreshness: 'stale_or_unverified', ...evidence },
-    })
-    return { section, may: section.months[0]! }
-  }
-  const presence = (readCompleteness: 'complete' | 'partial', legacyRecordCount: number) => ({
-    legacyPresenceByMonth: [{ competenceKey: '2026-05' as const, readCompleteness, legacyRecordCount }],
-  })
-
-  it.each([
-    ['sem evidência alguma', {}],
-    ['sem a competência na leitura', { legacyPresenceByMonth: [] }],
-    ['com leitura incompleta', presence('partial', 0)],
-  ])('%s: bloqueado, sem tratar o desconhecido como zero', (_label, evidence) => {
-    const { section, may } = evaluate(evidence)
-    expect(may).toMatchObject({
-      zone: 'after_cutoff',
-      status: 'blocked_by_overlap_or_coverage',
-      includedInTotals: false,
-      blockingReasons: ['mig03_after_cutoff_absence_unproven'],
-    })
-    expect(may.realizedProfit).toMatchObject({ status: 'unavailable', value: null })
-    expect(section.intersectionStatus).toBe('blocked')
-    expect(section.periodTotals).toBeNull()
-  })
-
-  it('leitura completa sem legado admite o mês; com legado, mantém bloqueado', () => {
-    const proven = evaluate(presence('complete', 0))
-    expect(proven.may.status).toBe('operational_post_cutoff')
-    expect(proven.section.intersectionStatus).toBe('post_cutoff_operational_only')
-
-    const present = evaluate(presence('complete', 2))
-    expect(present.may).toMatchObject({
-      includedInTotals: false,
-      excludedAfterCutoffLegacyCount: 2,
-      blockingReasons: ['mig03_legacy_records_after_cutoff'],
-    })
   })
 })
 

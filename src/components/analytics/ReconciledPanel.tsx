@@ -1,8 +1,4 @@
-/**
- * Visão conciliada: indisponível até a MIG-03 trazer corte e vínculos verificados. Esta tela não
- * soma operação e histórico; mostra o motivo, o que cada fonte tem e as possíveis sobreposições
- * como diagnóstico não resolvido.
- */
+/** Diagnóstico da BI-01. O cálculo mensal entre fontes é exibido no Painel. */
 import { formatBrlCents } from '../../domain/acquisitions'
 import type { CrossSourceOverlapDiagnostic, ReconciledMonthlyAnalyticsUnavailable } from '../../analytics'
 import { monthLabel } from './analyticsModel'
@@ -19,12 +15,11 @@ export function ReconciledPanel({ report }: { readonly report: ReconciledMonthly
   return (
     <Card
       id="titulo-bi-conciliada"
-      title="Consolidado conciliado indisponível"
-      description="A visão que une operações do aplicativo e histórico legado só existe depois da MIG-03."
+      title="Consolidado conciliado no Painel"
+      description="Esta consulta mostra possíveis sobreposições entre as fontes."
     >
       <Notice tone="attention" role="note">
-        <strong>Nenhum total foi calculado.</strong> {report.message} Decisões pendentes: {report.pendingDecisionIds.join(' e ')}. Somar as duas
-        fontes agora contaria duas vezes uma venda que está nos dois registros.
+        <strong>Nenhum total foi calculado.</strong> {report.message}
       </Notice>
 
       <dl className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-3">
@@ -65,7 +60,7 @@ export function ReconciledPanel({ report }: { readonly report: ReconciledMonthly
                   Histórico: {item.legacyProductName}, {formatBrlCents(item.legacyTotalRevenueCents, 'valor não informado')}
                 </p>
                 <p className={SMALL_TEXT}>
-                  Parecem iguais por: {item.matchReasons.map((reason) => MATCH_REASON_LABELS[reason]).join(', ')}. Sem resolução: aguarda a MIG-03.
+                  Parecem iguais por: {item.matchReasons.map((reason) => MATCH_REASON_LABELS[reason]).join(', ')}. Confira os vínculos na abertura.
                 </p>
               </li>
             )}

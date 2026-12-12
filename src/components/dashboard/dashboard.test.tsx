@@ -233,28 +233,34 @@ describe('Painel · estados dos valores', () => {
     const consolidated = card('Consolidado conciliado')
     expect(plain(consolidated)).toContain('Consolidado bloqueado: faltam provas')
     expect(plain(consolidated)).toContain('Nenhum valor consolidado pode ser calculado com as provas atuais.')
-    expect(plain(card('Resultado por competência'))).toContain('Resultado indisponível')
+    expect(screen.queryByRole('heading', { name: 'Resultado por competência' })).toBeNull()
   })
 
-  it('com abertura confirmada sinaliza o mês atravessado e totaliza só o que o contrato provou', async () => {
-    const query = { ...DEFAULT_QUERY, source: 'reconciled' as const }
-    const over = { openingState: { status: 'loaded' as const, data: openingState() } }
+  it('mostra a transição, a receita sem custo e o motivo do resultado provisório', async () => {
+    const query = { ...DEFAULT_QUERY, source: 'reconciled' as const, startMonth: '2026-04', endMonth: '2026-04', focusMonth: '2026-04' } as const
+    const opening = openingState()
     renderPanel({
-      service: createFixtureDashboardService(over),
+      service: createFixtureDashboardService({
+        openingState: { status: 'loaded', data: opening },
+        liveMonths: {
+          companyId: FIXTURE_COMPANY_ID, opening: opening.persisted!,
+          months: [{
+            month: '2026-04', closed: false, zero: false, attested: false, linked: 0, conflicts: [], events: [],
+            history: { count: 1, missing: 1, revenue: 50_000n, cost: null, profit: null, expenses: 4_000n, expenseCount: 1 },
+            operation: { count: 1, missing: 0, revenue: 100_000n, cost: 70_000n, profit: 30_000n, expenses: 3_000n, expenseCount: 1 },
+          }],
+        },
+      }),
       initialView: { scopeKey: `${FIXTURE_USER_ID}:${FIXTURE_COMPANY_ID}`, query },
     })
     await ready()
-
-    const consolidated = card('Consolidado conciliado')
-    expect(plain(consolidated)).toContain('abr/2026 é atravessado pelo corte de 15/04/2026')
-    expect(plain(consolidated)).toContain('Atravessado pelo corte, fora do total')
-    expect(plain(consolidated)).toContain('3 meses no total · 3 fora do total.')
-    const profit = within(consolidated).getByText('Lucro de vendas conciliado').closest('div')!
-    expect(plain(profit)).toContain(brl(172_000n))
-    expect(profit.querySelector('[data-state]')).toHaveAttribute('data-state', 'partial')
-    const months = within(consolidated).getByRole('list', { name: 'Situação de cada competência no consolidado' })
-    expect(plain(within(months).getByText('fev/2026').closest('li')!)).toContain('Bloqueado por sobreposição ou cobertura')
-    expect(plain(within(months).getByText('jul/2026').closest('li')!)).toContain('Operacional, depois do corte')
+    const panel = card('Consolidado conciliado')
+    expect(plain(panel)).toContain('Mês de transição')
+    expect(plain(panel)).toContain('Fatos sem custo conhecido — 1')
+    expect(plain(panel)).toContain(brl(150_000n))
+    expect(plain(panel)).toContain('Resultado provisório')
+    expect(plain(panel)).toContain(brl(23_000n))
+    expect(plain(panel)).toContain('cobertura atestada')
   })
 })
 

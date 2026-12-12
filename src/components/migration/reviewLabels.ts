@@ -22,7 +22,7 @@ export const REVIEW_STATE_LABELS: Readonly<Record<MigrationRowReviewState, { lab
   already_existing_same_origin: { label: 'Origem já importada', tone: 'action' },
   excluded_from_selection: { label: 'Fora da seleção', tone: 'neutral' },
   ignored: { label: 'Será ignorada', tone: 'neutral' },
-  pending_decision_blocked: { label: 'Aguarda decisão D-11/D-18', tone: 'attention' },
+  pending_decision_blocked: { label: 'Operação indisponível', tone: 'attention' },
 }
 
 export const SALES_OUTCOME_LABELS: Readonly<Record<MigrationSalesRowOutcomeStatus, string>> = {

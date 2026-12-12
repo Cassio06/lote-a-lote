@@ -326,7 +326,7 @@ function ExpenseReviewRowView({ row, result, stale, highlighted, onUpdate }: Exp
 
           <p className="hm-surface rounded-lg p-2.5 text-[11px] leading-snug text-[var(--hm-text-secondary)]">
             <strong>Escopo:</strong> registro único no histórico legado do período, sem pagamento nem saída de caixa.
-            Vincular a uma negociação ou abater do lucro operacional aguarda D-11/D-18 e não é oferecido.
+            A despesa geral reduz o resultado do mês no consolidado e preserva o lucro das peças.
           </p>
 
           {showDivergenceConfirm ? (

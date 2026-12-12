@@ -33,7 +33,7 @@ import type {
  *   (`src/domain/sales.ts`, `src/finance/types.ts`) sem criar segunda regra para estornos.
  * - Separa estritamente competência gerencial de fluxo de caixa efetivo.
  * - Mantém as fontes `'operational'` e `'legacy'` separadas e tipa `'reconciled'` como
- *   explicitamente indisponível até a chegada das evidências de corte e sobreposição da MIG-03.
+ *   diagnóstico da BI-01. O Painel consolida as duas fontes na BI-04.
  * - Consome o estado de fechamento mensal como dado explícito (`ExplicitPeriodClosingState`),
  *   nunca inferindo fechamento pelo calendário nem preenchendo ausência com zero.
  * - D-19 mantém o resultado após despesas gerais separado do lucro e dos recordes.
@@ -55,7 +55,7 @@ export type CompetenceMonthKey = `${number}-${string}`
  * Seletor de fonte de dados (RF-11 §3.11.4 · CA-43):
  * - `'operational'`: operações registradas no aplicativo (NEG-02/NEG-03/NEG-04/FIN-01).
  * - `'legacy'`: histórico mensal legado confirmado (MIG-02), sem efeito de caixa operacional.
- * - `'reconciled'`: visão consolidada conciliada — explicitamente indisponível até MIG-03.
+ * - `'reconciled'`: visão consolidada mensal no Painel.
  */
 export type AnalyticsDataSource = 'operational' | 'legacy' | 'reconciled'
 
@@ -157,7 +157,7 @@ export const METRIC_UNAVAILABLE_REASON_LABELS: Record<MetricUnavailableReason, s
   non_positive_revenue_denominator: 'Receita líquida não positiva (margem indisponível)',
   month_not_closed: 'Mês ainda não possui fechamento explícito confirmado',
   no_comparable_closed_months: 'Não há meses fechados com cobertura completa para recorde',
-  reconciled_pending_mig03: 'Visão conciliada indisponível até corte e vínculos verificados da MIG-03',
+  reconciled_pending_mig03: 'Confira a abertura e os conflitos da competência no Painel',
   daily_granularity_unavailable:
     'Comparação parcial exige datas exatas; registros apenas mensais ficam fora da comparação diária',
 }
@@ -174,7 +174,7 @@ export const RESULT_AFTER_GENERAL_EXPENSES_UNAVAILABLE_REASON_LABELS: Record<
   narrow_filter_excludes_company_general_expenses:
     'Despesas gerais pertencem à empresa e não são deduzidas em recortes filtrados',
   legacy_expense_deduction_disabled_pending_mig03_d11_d18:
-    'Sem dedução automática de despesas no legado até resolver MIG-03 e D-11/D-18',
+    'Despesas do histórico entram no resultado do consolidado no Painel',
 }
 
 /**
@@ -998,7 +998,6 @@ export interface ReconciledMonthlyAnalyticsUnavailable {
   readonly status: 'unavailable_pending_mig03'
   readonly reasonCode: 'mig03_cutover_and_overlap_evidence_required'
   readonly requiredMigrationMilestone: 'MIG-03'
-  readonly pendingDecisionIds: readonly ['D-11', 'D-18']
   readonly message: string
   readonly series: null
   readonly recordSummary: null

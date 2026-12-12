@@ -650,7 +650,7 @@ describe('MIG-03 · mês sobreposto ao corte (CA-29)', () => {
     expect(result.canConfirm).toBe(true)
     expect(result.pendingItems.find((item) => item.kind === 'straddling_month')).toMatchObject({
       status: 'open',
-      decisionId: 'MIG03-STRADDLING-METHOD',
+      decisionId: null,
     })
   })
 
@@ -768,7 +768,8 @@ describe('MIG-03 · sobreposição de fontes (CA-43)', () => {
     expect(result.consolidatedPreview.excludedPendingValueLegacyCount).toBe(1)
     expect(result.consolidatedPreview.consolidatedRevenueAggregateCents).toBe(149_000n)
     const warning = result.fieldErrors.find((error) => error.code === 'overlap_values_diverge')
-    expect(warning).toMatchObject({ severity: 'warning', pendingDecisionId: 'MIG03-OVERLAP-VALUE-PRECEDENCE' })
+    expect(warning).toMatchObject({ severity: 'warning' })
+    expect(warning?.pendingDecisionId).toBeUndefined()
     expect(result.canConfirm).toBe(true)
   })
 
@@ -1434,9 +1435,7 @@ describe('MIG-03 · cobertura limitada da busca de candidatos (padrão MIG-02)',
       )
       expect(result.effectSummary.overlap.pendingValueDecisionPairs).toBe(1)
       expect(result.consolidatedPreview.excludedPendingValueLegacyCount).toBe(1)
-      expect(result.fieldErrors.find((error) => error.code === 'overlap_values_diverge')?.pendingDecisionId).toBe(
-        'MIG03-OVERLAP-VALUE-PRECEDENCE',
-      )
+      expect(result.fieldErrors.find((error) => error.code === 'overlap_values_diverge')?.pendingDecisionId).toBeUndefined()
     })
   })
 })

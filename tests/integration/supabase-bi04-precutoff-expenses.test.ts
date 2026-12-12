@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { Client } from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { callRpc, confirmFor, createOwner, review, type Harness, type Scope } from './mig03-opening-fixtures'
+import type { CompetenceMonthKey } from '../../src/analytics/types'
+import { evaluateLiveMonth, parseLiveMonths } from '../../src/analytics/bi04ReconciledMonths'
+import { callRpc, seedLegacySales, seedSales, confirmFor, createOwner, review, type Harness, type Scope } from './mig03-opening-fixtures'
 
 /**
  * BI-04 · `public.query_bi04_precutoff_expenses` (migration 20261212200000). Dados 100% sintéticos.
@@ -651,5 +653,163 @@ describe('acesso', () => {
     })
     await client.query('rollback to savepoint anon_call')
     await client.query('reset role')
+  })
+})
+
+describe('BI-04 · leitura viva da passagem única', () => {
+  const rpc = 'query_bi04_reconciled_months'
+  const args = (p_company_id = a.company, p_from_month = '2026-10-01', p_to_month = '2026-12-01') =>
+    ({ p_company_id, p_from_month, p_to_month })
+  async function live(db = client) {
+    const result = await callRpc(db, a.user, rpc, args())
+    expect(result.error).toBeNull()
+    const parsed = parseLiveMonths(result.data)
+    expect(parsed).not.toBeNull()
+    return parsed!.months
+  }
+  const legacy = (seeds: Parameters<typeof seedLegacySales>[2], db = client) =>
+    seedLegacySales(db, { company: a.company, owner: a.user, batch: randomUUID() }, seeds)
+
+  it('soma outubro, novembro de transição e dezembro, ignora cancelada e detecta inclusão tardia', async () => {
+    await open(a, '2026-11-15')
+    await privileged(async () => {
+      await legacy([
+        { label: 'GPU', month: 10, revenue: 90_000, cost: 60_000 },
+        { label: 'SSD', month: 11, revenue: 50_000, cost: 30_000 },
+      ])
+      await seedSales(client, a.company, [
+        { titles: ['GPU'], date: '2026-11-16', revenue: 100_000, cost: 70_000 },
+        { titles: ['RAM'], date: '2026-12-01', revenue: 15_000, cost: 10_000 },
+      ])
+    })
+    await seedLegacy(a, [
+      { label: 'Aluguel', month: '2026-10', amount: 7_000 },
+      { label: 'Luz', month: '2026-11', amount: 4_000 },
+    ])
+    await seedObligations(a, [
+      { label: 'Frete geral', date: '2026-11-17', amount: 3_000 },
+      { label: 'Cancelada', date: '2026-11-15', amount: 100, status: 'cancelled' },
+    ])
+    const months = await live()
+    const [oct, nov, dec] = months.map((m) => evaluateLiveMonth(m.month as CompetenceMonthKey, '2026-11', m, false))
+    expect(oct).toMatchObject({ realizedProfit: { value: 30_000n }, result: { value: 23_000n } })
+    expect(nov).toMatchObject({ realizedProfit: { value: 50_000n }, result: { value: 43_000n }, provisional: true })
+    expect(dec).toMatchObject({ history: null, realizedProfit: { value: 5_000n } })
+    await privileged(async () => {
+      await legacy([{ label: 'Após corte', date: '2026-11-16' }, { label: 'Mês posterior', month: 12 }])
+      await seedSales(client, a.company, [{ titles: ['Anterior'], date: '2026-10-15' }, { titles: ['Corte'], date: '2026-11-15' }])
+    })
+    expect((await live()).map((m) => m.conflicts.length)).toEqual([1, 2, 1])
+  })
+
+  it('último dia inclui histórico, inclusive zero confirmado, e recusa despesas do outro lado', async () => {
+    await open(a, '2026-11-30')
+    await privileged(() => legacy([{ label: 'Brinde', date: '2026-11-30', cost: 0, revenue: 12_345 }]))
+    expect((await live())[1]).toMatchObject({ conflicts: [], history: { cost: 0n, profit: 12_345n } })
+    await seedObligations(a, [{ label: 'Antes', date: '2026-11-30', amount: 1 }])
+    await seedLegacy(a, [{ label: 'Depois', month: '2026-12', amount: 2 }])
+    expect((await live()).map((m) => m.conflicts.length)).toEqual([0, 1, 1])
+  })
+
+  it.each([
+    { cost: 100_000, date: '2026-10-01' },
+    { cost: 100_001, date: '2026-10-01' },
+    { cost: 100_000, date: '2026-11-02' },
+  ])('reconfere centavos e competência de vínculo e identifica movimentos posteriores ($cost, $date)', async ({ cost, date }) => {
+    await open(a, '2026-11-15')
+    const sale = await privileged(async () => {
+      const [history] = await legacy([{ label: 'GPU', date: '2026-10-01' }])
+      const [id] = await seedSales(client, a.company, [{ titles: ['GPU'], date, cost }])
+      await client.query(`insert into public.opening_overlap_decisions
+        (company_id,opening_id,pair_key,legacy_record_id,operational_sale_id,decision,state,basis,values_diverge,field_comparisons,acknowledged_pair_keys)
+        select company_id,id,'overlap:' || $2::uuid::text || '::' || $3::uuid::text,$2,$3,'link_same_fact','linked','[]',false,'[]','[]'
+        from public.company_openings where company_id=$1`, [a.company, history, id])
+      await client.query(`insert into public.sale_adjustments
+        (company_id,sale_id,adjustment_kind,effective_date,competence_year,competence_month,reason,affected_line_count,
+         returned_item_count,revenue_adjustment_cents,cancelled_receivable_cents,cost_completeness,reintegrated_cost_cents,profit_impact_cents,actor_source,command_execution_id)
+        values ($1,$2,'post_sale_discount','2026-11-20',2026,11,'Desconto',1,0,500,0,'not_applicable',0,-500,'system',gen_random_uuid())`, [a.company, id])
+      await client.query(`insert into public.sale_charge_recoveries
+        (company_id,sale_id,charge_id,charge_kind,amount_cents,effective_date,competence_year,competence_month,reason,actor_source,command_execution_id)
+        values ($1,$2,gen_random_uuid(),'sale_fee',700,'2026-12-05',2026,12,'Recuperação','system',gen_random_uuid())`, [a.company, id])
+      await client.query(`insert into public.inventory_item_cycles
+        (company_id,item_id,cycle_number,entry_date,origin_sale_id,base_cost_state,base_cost_cents,base_allocated_cost_cents,
+         base_direct_cost_cents,base_direct_cost_entry_count,base_cost_origin,previous_item_version,actor_user_id)
+        select company_id,item_id,2,'2026-12-06',sale_id,'known',900,900,0,0,'acquisition_allocation',1,$2
+        from public.sale_lines where sale_id=$1`, [id, a.user])
+      await client.query(`insert into public.inventory_item_disposals
+        (company_id,item_id,cycle_number,disposal_date,competence_year,competence_month,reason_code,previous_status,
+         previous_item_version,cost_state,base_cost_cents,management_loss_cents,loss_state,event_id,command_execution_id,actor_user_id)
+        select company_id,item_id,2,'2026-12-07',2026,12,'obsolete','available',1,'known',900,900,'recognized',
+          gen_random_uuid(),gen_random_uuid(),$2 from public.sale_lines where sale_id=$1`, [id, a.user])
+      return id
+    })
+    const [oct, nov, dec] = await live()
+    if (date === '2026-11-02') {
+      expect(oct?.conflicts).toHaveLength(1)
+      expect(nov?.conflicts).toEqual(oct?.conflicts)
+      expect(oct?.conflicts[0]).toContain('2026-10')
+      expect(oct?.conflicts[0]).toContain('2026-11')
+    } else if (cost === 100_000) {
+      expect(oct).toMatchObject({ linked: 1, history: { profit: 50_000n }, operation: null, conflicts: [] })
+    } else {
+      expect(oct?.conflicts[0]).toContain('1.000,01')
+      expect(oct?.conflicts[0]).toContain('1.000,00')
+    }
+    expect(nov?.operation).toMatchObject({ count: 1, profit: -500n })
+    expect(nov?.events[0]).toContain(sale)
+    expect(dec?.operation).toMatchObject({ count: 2, profit: -200n, cost: 900n })
+    expect(dec?.events).toHaveLength(2)
+    expect(dec?.events.every((event) => event.includes(sale))).toBe(true)
+  })
+
+  it('isola empresas, recusa revogado e anônimo e confere privilégios e limites', async () => {
+    await open(a, '2026-11-15')
+    for (const [owner, company] of [[a.user, b.company], [b.user, a.company], [null, a.company]] as const) {
+      expect((await callRpc(client, owner, rpc, args(company))).error?.code).toBe('42501')
+    }
+    for (const [start, end] of [['2026-11-02','2026-12-01'], ['2026-11-01','2026-10-01'], ['2016-12-01','2026-12-01']]) {
+      expect((await callRpc(client, a.user, rpc, args(a.company, start, end))).error?.code).toBe('22023')
+    }
+    const full = await callRpc(client, a.user, rpc, args(a.company, '2017-01-01'))
+    expect(parseLiveMonths(full.data)?.months).toHaveLength(120)
+    const meta = await client.query(`select provolatile,prosecdef,proconfig,
+      has_function_privilege('anon',oid,'execute') as anon,
+      has_function_privilege('service_role',oid,'execute') as service,
+      has_function_privilege('authenticated',oid,'execute') as member from pg_proc where proname=$1`, [rpc])
+    expect(meta.rows).toEqual([{ provolatile: 's', prosecdef: true, proconfig: ['search_path=pg_catalog'], anon: false, service: false, member: true }])
+    await privileged(() => client.query("update public.company_memberships set status='revoked' where company_id=$1", [a.company]))
+    expect((await callRpc(client, a.user, rpc, args())).error?.code).toBe('42501')
+  })
+
+  it('mantém uma fotografia enquanto outra transação confirma nas duas fontes', async () => {
+    await open(a, '2026-11-15')
+    await client.query('commit')
+    const reader = new Client({ connectionString })
+    const writer = new Client({ connectionString })
+    try {
+      await reader.connect()
+      await writer.connect()
+      await reader.query('begin')
+      const pid = (await reader.query('select pg_backend_pid() as id')).rows[0].id
+      await writer.query('begin')
+      await writer.query('set local session_replication_role = replica')
+      await writer.query('lock table public.sale_lines in access exclusive mode')
+      const pending = live(reader)
+      try {
+        await expect.poll(async () => (await client.query('select cardinality(pg_blocking_pids($1)) as n', [pid])).rows[0].n).toBeGreaterThan(0)
+        await legacy([{ label: 'Antiga', month: 11 }], writer)
+        await seedSales(writer, a.company, [{ titles: ['Nova'], date: '2026-11-16' }])
+        await writer.query('commit')
+      } catch (err) {
+        await writer.query('rollback')
+        await pending.catch(() => undefined)
+        throw err
+      }
+      expect((await pending)[1]).toMatchObject({ history: null, operation: null })
+      expect((await live(reader))[1]).toMatchObject({ history: { count: 1 }, operation: { count: 1 } })
+    } finally {
+      await writer.end()
+      await reader.end()
+    }
   })
 })

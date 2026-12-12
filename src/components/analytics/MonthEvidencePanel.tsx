@@ -554,8 +554,7 @@ function LegacyOrigin({
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <p className={SMALL_TEXT}>
-        Histórico importado e confirmado. Não há vínculo com vendas do aplicativo: a conciliação
-        entre as duas fontes depende da MIG-03.
+        Histórico importado e confirmado. Confira a conciliação com as vendas do aplicativo no Painel.
       </p>
       <IdLinks label="Registros de venda do histórico" ids={origin.legacySaleRecordIds} />
       {origin.legacyExpenseRecordIds.length > 0 ? (

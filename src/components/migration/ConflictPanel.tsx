@@ -331,7 +331,7 @@ export function ConflictPanel({
         <div className="flex min-w-0 flex-col gap-2">
           <p className="text-xs leading-relaxed text-[var(--hm-text-secondary)]">
             {conflict.revisionDiffersFromExisting
-              ? 'Os valores revisados diferem do histórico já confirmado nesta origem. Alterar um registro confirmado aguarda D-11/D-18; por ora só é possível manter o histórico existente ou tirar a linha da seleção.'
+              ? 'Os valores revisados diferem do histórico já confirmado nesta origem. Nesta etapa só é possível manter o histórico existente ou tirar a linha da seleção.'
               : 'O mesmo conteúdo na mesma posição já foi importado, mesmo com outro nome de arquivo ou outro mapeamento. Nada será duplicado.'}
           </p>
           {keepExistingAllowed ? (
@@ -393,7 +393,7 @@ export function ConflictPanel({
             )
           })}
           <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">
-            Vincular ou mesclar com um registro existente não está disponível: aguarda as decisões D-11/D-18.
+            Vincular ou mesclar com um registro existente não está disponível.
           </p>
         </fieldset>
       )}

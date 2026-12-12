@@ -97,7 +97,7 @@ export const SHORT_REASON_LABELS: Record<MetricUnavailableReason, string> = {
   non_positive_revenue_denominator: 'Receita não positiva',
   month_not_closed: 'Mês não fechado',
   no_comparable_closed_months: 'Sem meses comparáveis',
-  reconciled_pending_mig03: 'Aguarda MIG-03',
+  reconciled_pending_mig03: 'Consulte o consolidado no Painel',
   daily_granularity_unavailable: 'Sem granularidade diária',
 }
 

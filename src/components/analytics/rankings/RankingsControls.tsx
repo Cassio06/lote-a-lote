@@ -82,7 +82,7 @@ function draftToQuery(draft: Draft): Bi02RankingQuery {
 const SOURCE_DETAILS: readonly { readonly value: AnalyticsDataSource; readonly hint: string }[] = [
   { value: 'operational', hint: 'Vendas, ajustes, movimentos e coorte de estoque registrados no aplicativo.' },
   { value: 'legacy', hint: 'Planilhas históricas confirmadas. Volume e valores compatíveis; sem giro nem sell-through.' },
-  { value: 'reconciled', hint: 'Indisponível até a MIG-03: não soma as duas fontes.' },
+  { value: 'reconciled', hint: 'Consolidado mensal disponível no Painel.' },
 ]
 
 export function RankingsControls({

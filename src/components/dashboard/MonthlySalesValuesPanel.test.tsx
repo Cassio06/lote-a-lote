@@ -77,7 +77,7 @@ describe('Painel · Consolidado conciliado · apuração mensal de vendas', () =
       month_outside_attested_window: 'Fora da janela atestada na abertura',
       overlap_unresolved: 'Sobreposição entre legado e aplicativo sem decisão',
       linked_values_pending: 'Vínculo entre as fontes sem equivalência comprovada',
-      operational_value_basis_pending: 'Ajuste, encargo ou descarte aguarda decisão da base de valores',
+      operational_value_basis_pending: 'Ajuste, encargo ou descarte fora da base desta auditoria',
       incomplete_cost_or_revenue: 'Custo ou receita incompleto',
     } as const
     const keys = ['2025-11', '2025-12', '2026-01', '2026-02', '2026-03'] as const

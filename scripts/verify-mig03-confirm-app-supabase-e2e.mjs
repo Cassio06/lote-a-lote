@@ -1125,7 +1125,7 @@ async function waitForIntegritySection(cdp) {
   )
 }
 
-/** Lê o diagnóstico exatamente como a pessoa vê, e o resto do cartão para provar que nada mais mudou. */
+/** Lê o diagnóstico exatamente como a pessoa vê, e as competências da leitura viva. */
 async function readIntegrity(cdp) {
   const result = await cdp.eval(`(() => {
     const clean = (value) => (value || '').replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
@@ -1317,7 +1317,7 @@ function assertEvidenceRequests(cdp, expectedCount, label, expectedCompanies = n
   }
 }
 
-/** Base alterada: competência e razão à vista, e o resto do cartão idêntico ao de antes da alteração. */
+/** Base alterada: competência e razão à vista, e apenas o mês alterado reflete a venda retroativa. */
 function verifyChangedDiagnostic(changed, unchanged, monthly, label) {
   const seededLabel = competenceLabel(monthly.windowFromMonth)
   const changedMonth = changed.months.find((line) => line.startsWith(seededLabel))
@@ -1331,11 +1331,13 @@ function verifyChangedDiagnostic(changed, unchanged, monthly, label) {
   ) {
     throw new Error(`Diagnóstico de base alterada inesperado (${label}): ${JSON.stringify(changed)}`)
   }
-  if (changed.cardRest !== unchanged.cardRest) {
-    throw new Error(`O restante do cartão mudou com o diagnóstico (${label}): antes=${unchanged.cardRest} depois=${changed.cardRest}`)
+  const unaffected = (report) => report.historicalStatuses.filter((line) => !line.startsWith(seededLabel))
+  const updated = changed.historicalStatuses.find((line) => line.startsWith(seededLabel))
+  if (!updated?.includes('R$ 3.000,00') || unchanged.historicalStatuses.includes(updated)) {
+    throw new Error('Venda retroativa ausente na leitura viva de ' + seededLabel + ' (' + label + ')')
   }
-  if (JSON.stringify(changed.historicalStatuses) !== JSON.stringify(unchanged.historicalStatuses)) {
-    throw new Error(`A situação dos meses mudou com o diagnóstico (${label})`)
+  if (JSON.stringify(unaffected(changed)) !== JSON.stringify(unaffected(unchanged))) {
+    throw new Error('A venda retroativa alterou outra competência (' + label + ')')
   }
 }
 

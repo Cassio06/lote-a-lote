@@ -101,7 +101,7 @@ describe('modelo de apresentação da BI-01', () => {
       reason: 'legacy_expense_deduction_disabled_pending_mig03_d11_d18',
     })
     expect(legacy.text).toBe('Sem dedução no legado')
-    expect(legacy.note).toContain('MIG-03')
+    expect(legacy.note).toContain('Painel')
 
     expect(describeInvalidationReason('activity_changed', 'operational')).toContain('vendas')
     expect(describeInvalidationReason('general_expenses_changed', 'legacy')).toContain('históricas')

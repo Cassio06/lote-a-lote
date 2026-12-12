@@ -94,13 +94,13 @@ export function PendingPoliciesNote() {
   return (
     <details className="hm-surface-subtle rounded-xl p-3 text-xs">
       <summary className="cursor-pointer text-xs font-semibold text-[var(--hm-text)]">
-        Fora desta confirmação (aguardam decisão)
+        Fora desta confirmação
       </summary>
       <ul className="mt-2 flex flex-col gap-1 text-[11px] leading-snug text-[var(--hm-text-secondary)]">
-        <li>Consolidar o histórico legado com o resultado operacional: aguarda D-11/D-18.</li>
-        <li>Vincular ou mesclar com registro existente e alterar registro já confirmado: aguarda D-11/D-18.</li>
-        <li>Vincular “operação em andamento” a uma aquisição real: aguarda D-11/D-18.</li>
-        <li>Desfazer um lote confirmado: aguarda D-11/D-18; exclusão em cascata continua proibida.</li>
+        <li>O Painel consolida as fontes após a confirmação da abertura.</li>
+        <li>Vincular ou mesclar com registro existente e alterar registro já confirmado.</li>
+        <li>Vincular “operação em andamento” a uma aquisição real.</li>
+        <li>Desfazer um lote confirmado. A exclusão em cascata continua proibida.</li>
         <li>Confirmar zeros em massa e exportar o relatório: aguardam decisão de produto.</li>
         <li>Estoque inicial e saldos de abertura: MIG-03. Fotografias patrimoniais: MIG-04.</li>
       </ul>

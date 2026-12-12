@@ -1023,8 +1023,8 @@ async function main() {
       'Busca parcial: só vincular ou manter',
       'Confira os pares da linha para decidir.',
       straddlingMonthLabel,
-      'Só o mês é conhecido. O sistema não deduz o lado do corte',
-      'Fora do consolidado',
+      'Registros sem dia pertencem ao histórico',
+      'Mês de transição',
       'Base dos valores operacionais: leitura na entrega',
       'Nenhum ajuste pós-venda no recorte.',
       'Não presume dívida liquidada',
@@ -1074,7 +1074,7 @@ async function main() {
       setter.call(ssdSelect, 'keep_in_review');
       ssdSelect.dispatchEvent(new Event('change', { bubbles: true }));
 
-      // Registra conciliação explícita do mês atravessado (sem inferir dia; segue fora do consolidado).
+      // Registra conciliação explícita do mês atravessado (sem inferir dia).
       const straddlingFieldset = Array.from(document.querySelectorAll('fieldset')).find((fs) =>
         (fs.querySelector('legend')?.innerText || '').includes(${JSON.stringify(straddlingMonthLabel)}),
       );

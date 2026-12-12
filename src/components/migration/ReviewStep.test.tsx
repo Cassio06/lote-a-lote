@@ -555,7 +555,6 @@ describe('MIG-02 · identidade de origem e similaridade', () => {
     await runPreflight(user)
 
     const row = within(rowItem(2, 'Placa de vídeo Alfa'))
-    expect(row.getAllByText(/D-11\/D-18/).length).toBeGreaterThan(0)
     expect(row.getByText(/só é possível manter o histórico existente/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Confirmar lote no histórico legado' })).toBeNull()
   })
