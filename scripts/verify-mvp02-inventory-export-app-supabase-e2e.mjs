@@ -20,6 +20,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@supabase/supabase-js'
 import pg from 'pg'
+import { verifyExportNavigation } from './verify-mvp02-export-navigation.mjs'
 import { provisionOwner } from './provision-owner.mjs'
 
 const REPO_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -296,7 +297,7 @@ function reais(cents) {
 
 const EXPECTED_HEADERS = [
   'SKU', 'Categoria', 'Título', 'Marca', 'Modelo', 'Número de série', 'Condição', 'Situação',
-  'Data de entrada no ciclo', 'Ciclo', 'Origem', 'Tipo de origem', 'Custo atribuído (R$)', 'Estado do custo', 'Custos diretos (R$)', 'Custo total da unidade (R$)',
+  'Data de entrada no ciclo', 'Ciclo', 'Origem', 'Tipo de origem', 'Custo base do ciclo (R$)', 'Estado do custo', 'Custos diretos (R$)', 'Custo total da unidade (R$)',
   'Preço anunciado (R$)', 'Idade (dias)', 'Estado da idade',
 ]
 
@@ -550,11 +551,18 @@ async function main() {
     assert(/150 itens exportados em estoque-/.test(message), `Mensagem de conclusão inesperada: ${message}`)
     const btn = await cdp.eval(`(() => { const b = Array.from(document.querySelectorAll('button')).find((x) => x.innerText.trim() === 'Exportar CSV'); return b ? { disabled: b.disabled, busy: b.getAttribute('aria-busy') } : null })()`)
     assert(btn && btn.disabled === false && btn.busy === 'false', `Botão deveria voltar ao estado ocioso: ${JSON.stringify(btn)}`)
+    await verifyExportNavigation(cdp, 'export_company_inventory', downloadDir,
+      () => clickButton(cdp, 'Exportar CSV'),
+      async () => {
+        await clickButton(cdp, 'Financeiro', SIDEBAR, { exact: false })
+        await waitForText(cdp, 'Movimentos de caixa')
+      },
+    )
     assert(cdp.errors.length === 0, `Erros de console: ${JSON.stringify(cdp.errors)}`)
 
     console.log(
       JSON.stringify(
-        { ok: true, arquivo: files[0], linhas: body_.length, colunas: rows[0].length, requisicoesNaJanela: windowRequests.length, digestIgual: true },
+        { ok: true, arquivo: files[0], linhas: body_.length, colunas: rows[0].length, requisicoesNaJanela: windowRequests.length, semDownloadTardio: true, digestIgual: true },
         null,
         2,
       ),

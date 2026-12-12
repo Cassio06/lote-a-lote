@@ -1,4 +1,5 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseMoneyCents } from '../../domain/contracts'
@@ -136,25 +137,65 @@ function setup(
     ...(withExport ? { exportEntries } : {}),
   } as unknown as FinanceService
   const onSessionExpired = vi.fn()
-  render(
-    <FinanceSection
-      userId="user-1"
-      companyId="comp-1"
-      service={service}
-      initialQuery={APPLIED}
-      onSessionExpired={onSessionExpired}
-    />,
+  const view = (companyId = 'comp-1') => (
+    <StrictMode>
+      <FinanceSection
+        userId="user-1"
+        companyId={companyId}
+        service={service}
+        initialQuery={APPLIED}
+        onSessionExpired={onSessionExpired}
+      />
+    </StrictMode>
   )
-  return { exportEntries, queryOverview, onSessionExpired }
+  return { exportEntries, queryOverview, onSessionExpired, view, ...render(view()) }
 }
 
 const CASH_BUTTON = 'Exportar caixa efetivo (CSV)'
+const RECEIVABLE_BUTTON = 'Exportar contas a receber (CSV)'
 const OB_BUTTON = 'Exportar contas a pagar (CSV)'
 
 describe('FinanceOverviewView · exportações em CSV (MVP-02)', () => {
   beforeEach(() => {
     window.sessionStorage.clear()
     downloadFile.mockReset()
+  })
+
+  describe.each(['desmontar', 'trocar empresa', 'A → B → A'])('resposta tardia após %s', (transition) => {
+    it.each(['sucesso', 'unknown', 'session_expired'] as const)('ignora %s', async (outcome) => {
+      let release!: (result: FinanceResult<FinanceExport>) => void
+      const ui = setup(() => new Promise((resolve) => { release = resolve }))
+      const button = () => screen.getByRole('button', { name: CASH_BUTTON })
+      await waitFor(() => expect(button()).toBeEnabled())
+      await userEvent.click(button())
+      const old = release
+      if (transition === 'desmontar') {
+        ui.unmount()
+      } else if (transition === 'trocar empresa') {
+        ui.rerender(ui.view('comp-2'))
+      } else {
+        for (const value of ['2026-12-02', APPLIED.dateFrom]) {
+          fireEvent.change(screen.getByLabelText('Caixa de'), { target: { value } })
+          await userEvent.click(screen.getByRole('button', { name: 'Aplicar recorte' }))
+        }
+        await waitFor(() => expect(button()).toBeEnabled())
+        await userEvent.click(button())
+      }
+      await act(async () => {
+        old(outcome === 'sucesso'
+          ? { ok: true, data: cashExport() }
+          : { ok: false, code: outcome, message: 'Resposta antiga' })
+      })
+      expect(downloadFile).not.toHaveBeenCalled()
+      expect(ui.onSessionExpired).not.toHaveBeenCalled()
+      expect(screen.queryByTestId('finance-export-message-cash')).toBeNull()
+      if (transition === 'A → B → A') {
+        expect(screen.getByRole('button', { name: 'Exportando...' })).toBeDisabled()
+        await act(async () => release({ ok: true, data: cashExport() }))
+        expect(downloadFile).toHaveBeenCalledTimes(1)
+        expect(button()).toBeEnabled()
+      }
+    })
   })
 
   it('exporta o caixa efetivo com o recorte APLICADO (não o rascunho) e baixa o arquivo', async () => {
@@ -189,6 +230,28 @@ describe('FinanceOverviewView · exportações em CSV (MVP-02)', () => {
     expect(file.content).not.toContain('Data efetiva')
   })
 
+  it('explica o recorte de vendas e exporta apenas os recebíveis', async () => {
+    const { exportEntries } = setup(async () => ({
+      ok: true,
+      data: {
+        ...cashExport(), kind: 'receivables',
+        items: [{
+          deliveryDate: '2026-12-03', customerName: '=Teste', description: 'GPU; usada',
+          chargedAmountCents: cents(10000), receivedCents: cents(4000), remainingCents: cents(6000),
+          dueDate: null, status: 'partially_received',
+        }],
+      },
+    }))
+    await userEvent.click(await screen.findByRole('button', { name: RECEIVABLE_BUTTON }))
+    expect(screen.getByText(/Origem, situação das obrigações e aquisição não se aplicam/))
+      .toHaveTextContent('Saldos de reservas e da abertura ficam de fora.')
+    expect(exportEntries).toHaveBeenCalledWith('comp-1', 'receivables', APPLIED)
+    expect(downloadFile).toHaveBeenCalledWith(expect.objectContaining({
+      filename: 'contas-a-receber-2026-12-12.csv',
+      content: expect.stringContaining(`2026-12-03;'=Teste;"GPU; usada";100,00;40,00;60,00;;Parcialmente recebida`),
+    }))
+  })
+
   it('cada botão fica no seu painel (caixa em Movimentos, obrigações em Obrigações)', async () => {
     setup()
     const movimentos = (await screen.findByRole('heading', { name: 'Movimentos de caixa' })).closest('section')!
@@ -199,7 +262,7 @@ describe('FinanceOverviewView · exportações em CSV (MVP-02)', () => {
     expect(within(obrigacoes).queryByRole('button', { name: CASH_BUTTON })).toBeNull()
   })
 
-  it('mostra carregamento com aria-busy e desabilita os dois botões durante a exportação', async () => {
+  it('mostra carregamento com aria-busy e desabilita os três botões durante a exportação', async () => {
     let release: (v: FinanceResult<FinanceExport>) => void = () => undefined
     setup(() => new Promise((resolve) => (release = resolve)))
     await userEvent.click(await screen.findByRole('button', { name: CASH_BUTTON }))
@@ -207,6 +270,7 @@ describe('FinanceOverviewView · exportações em CSV (MVP-02)', () => {
     expect(busy).toBeDisabled()
     expect(busy).toHaveAttribute('aria-busy', 'true')
     expect(screen.getByRole('button', { name: OB_BUTTON })).toBeDisabled()
+    expect(screen.getByRole('button', { name: RECEIVABLE_BUTTON })).toBeDisabled()
     release({ ok: true, data: cashExport() })
     await waitFor(() => expect(downloadFile).toHaveBeenCalled())
     await waitFor(() => expect(screen.getByRole('button', { name: OB_BUTTON })).toBeEnabled())

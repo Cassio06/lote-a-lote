@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseMoneyCents } from '../../domain/contracts'
@@ -89,7 +89,7 @@ function exportData(overrides: Partial<InventoryExport> = {}): InventoryExport {
         cycleNumber: 1,
         originTitle: null,
         originType: null,
-        allocatedCostCents: parseMoneyCents(1000),
+        cycleBaseCostCents: parseMoneyCents(1000),
         costState: 'declared',
         directCostCents: null,
         totalCostCents: parseMoneyCents(1000),
@@ -124,31 +124,66 @@ function setup(exportImpl: (companyId: string, query: InventoryQuery) => Promise
     sort: 'price_desc',
     page: 3,
   }
-  function Harness() {
-    const [query, setQuery] = useState<InventoryQuery>(applied)
-    return (
+  const onSessionExpired = vi.fn()
+  const view = (companyId = 'comp-1', query = applied) => (
+    <StrictMode>
       <InventorySection
         userId="user-1"
-        companyId="comp-1"
+        companyId={companyId}
         service={service}
         query={query}
-        onQueryChange={setQuery}
+        onQueryChange={vi.fn()}
         selectedItemId={null}
         selectedItemBanner={null}
         onSelectItem={vi.fn()}
         onOpenAcquisition={vi.fn()}
-        onSessionExpired={vi.fn()}
+        onSessionExpired={onSessionExpired}
       />
-    )
-  }
-  render(<Harness />)
-  return { exportInventory, applied }
+    </StrictMode>
+  )
+  const rendered = render(view())
+  return { exportInventory, applied, onSessionExpired, view, ...rendered }
 }
 
 describe('InventorySection · Exportar CSV (MVP-02)', () => {
   beforeEach(() => {
     window.sessionStorage.clear()
     downloadFile.mockReset()
+  })
+
+  describe.each(['desmontar', 'trocar empresa', 'A → B → A'])('resposta tardia após %s', (transition) => {
+    it.each(['sucesso', 'unknown', 'session_expired'] as const)('ignora %s', async (outcome) => {
+      let release!: (result: InventoryResult<InventoryExport>) => void
+      const ui = setup(() => new Promise((resolve) => { release = resolve }))
+      const button = () => screen.getByRole('button', { name: 'Exportar CSV' })
+      await waitFor(() => expect(button()).toBeEnabled())
+      await userEvent.click(button())
+      const old = release
+      if (transition === 'desmontar') {
+        ui.unmount()
+      } else if (transition === 'trocar empresa') {
+        ui.rerender(ui.view('comp-2'))
+      } else {
+        ui.rerender(ui.view('comp-1', { ...ui.applied, search: 'outro' }))
+        ui.rerender(ui.view())
+        await waitFor(() => expect(button()).toBeEnabled())
+        await userEvent.click(button())
+      }
+      await act(async () => {
+        old(outcome === 'sucesso'
+          ? { ok: true, data: exportData() }
+          : { ok: false, code: outcome, message: 'Resposta antiga' })
+      })
+      expect(downloadFile).not.toHaveBeenCalled()
+      expect(ui.onSessionExpired).not.toHaveBeenCalled()
+      expect(screen.queryByTestId('inventory-export-message')).toBeNull()
+      if (transition === 'A → B → A') {
+        expect(screen.getByRole('button', { name: 'Exportando...' })).toBeDisabled()
+        await act(async () => release({ ok: true, data: exportData() }))
+        expect(downloadFile).toHaveBeenCalledTimes(1)
+        expect(button()).toBeEnabled()
+      }
+    })
   })
 
   it('exporta a consulta aplicada (não a página visível) e baixa o arquivo', async () => {

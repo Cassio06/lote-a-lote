@@ -203,6 +203,35 @@ describe('buildFinanceCsv · contas a pagar (obrigações)', () => {
   })
 })
 
+describe('buildFinanceCsv · contas a receber', () => {
+  const data: FinanceExport = {
+    ...cashExport([]),
+    kind: 'receivables',
+    total: 1,
+    items: [{
+      deliveryDate: '2026-12-10', customerName: null, description: '@Peça',
+      chargedAmountCents: parseMoneyCents(99), receivedCents: parseMoneyCents(0),
+      remainingCents: parseMoneyCents(99), dueDate: '2027-01-05', status: 'open',
+    }],
+  }
+
+  it('separa a base de vendas e distingue zero de ausência', () => {
+    const result = buildFinanceCsv(data, 'receivables')
+    if (!result.ok) throw new Error(result.reason)
+    expect(result.file.filename).toBe('contas-a-receber-2026-12-12.csv')
+    expect(result.file.content.split('\r\n')[1]).toBe("2026-12-10;;'@Peça;0,99;0,00;0,99;2027-01-05;A receber")
+    expect(buildFinanceCsv(data, 'cash').ok).toBe(false)
+    expect(buildFinanceCsv(obExport([]), 'receivables').ok).toBe(false)
+  })
+
+  it('recusa resposta parcial, acima do teto ou com teto alterado', () => {
+    expect(buildFinanceCsv({ ...data, total: 2 }, 'receivables').ok).toBe(false)
+    expect(buildFinanceCsv({ ...data, maxRows: 5001 }, 'receivables').ok).toBe(false)
+    expect(buildFinanceCsv({ ...data, status: 'too_large', total: 5001, items: [] }, 'receivables'))
+      .toMatchObject({ ok: false, reason: 'too_large' })
+  })
+})
+
 describe('buildFinanceCsv · recusas e separação das bases', () => {
   it('recusa too_large, status inválido, contagem divergente e data inválida', () => {
     expect(buildFinanceCsv(cashExport([], { status: 'too_large', total: 5001 }), 'cash')).toMatchObject({

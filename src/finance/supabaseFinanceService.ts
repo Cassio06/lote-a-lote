@@ -21,6 +21,7 @@ import type {
   SaleAdjustmentCostCompleteness,
   SaleAdjustmentKind,
   SaleChargeKind,
+  SaleReceivableStatus,
 } from '../domain/sales'
 import type { PreSaleCostOrigin } from '../domain/technicalEvents'
 import type {
@@ -271,6 +272,17 @@ interface RawExportObligationRow {
   readonly counterparty_name: string | null
 }
 
+interface RawExportReceivableRow {
+  readonly delivery_date: string
+  readonly customer_name: string | null
+  readonly description: string | null
+  readonly charged_amount_cents: number | string
+  readonly received_cents: number | string
+  readonly remaining_cents: number | string
+  readonly due_date: string | null
+  readonly status: SaleReceivableStatus
+}
+
 interface RawExportPayload {
   readonly status: string
   readonly kind: string
@@ -279,7 +291,7 @@ interface RawExportPayload {
   readonly timezone: string
   readonly total: number | string
   readonly max_rows: number | string
-  readonly items: readonly (RawExportCashRow | RawExportObligationRow)[]
+  readonly items: readonly (RawExportCashRow | RawExportObligationRow | RawExportReceivableRow)[]
 }
 
 function normalizeExportPayload(
@@ -293,6 +305,22 @@ function normalizeExportPayload(
     timezone: String(payload.timezone),
     total: Number(payload.total),
     maxRows: Number(payload.max_rows),
+  }
+  if (kind === 'receivables') {
+    return {
+      ...base,
+      kind,
+      items: (payload.items as readonly RawExportReceivableRow[]).map((row) => ({
+        deliveryDate: row.delivery_date,
+        customerName: row.customer_name,
+        description: row.description,
+        chargedAmountCents: parseMoneyCents(row.charged_amount_cents),
+        receivedCents: parseMoneyCents(row.received_cents),
+        remainingCents: parseMoneyCents(row.remaining_cents),
+        dueDate: row.due_date,
+        status: row.status,
+      })),
+    }
   }
   if (kind === 'cash') {
     return {
@@ -719,6 +747,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
           !payload ||
           typeof payload !== 'object' ||
           (payload.status !== 'ok' && payload.status !== 'too_large') ||
+          payload.company_id !== companyId ||
           payload.kind !== kind ||
           !Array.isArray(payload.items)
         ) {

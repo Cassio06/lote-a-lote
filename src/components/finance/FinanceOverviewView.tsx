@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCsvExport } from '../../app/useCsvExport'
 import {
   formatBrlCents,
   formatIsoDatePtBr,
@@ -68,17 +69,17 @@ interface UnlinkedCostsLoad {
 }
 
 type ExportRaw =
-  | { readonly status: 'loading'; readonly kind: FinanceExportKind; readonly scope: string }
+  | { readonly status: 'loading'; readonly kind: FinanceExportKind }
   | {
       readonly status: 'done' | 'blocked' | 'error'
       readonly kind: FinanceExportKind
-      readonly scope: string
       readonly message: string
     }
 
 const EXPORT_BUTTON_LABELS: Record<FinanceExportKind, string> = {
   cash: 'Exportar caixa efetivo (CSV)',
   obligations: 'Exportar contas a pagar (CSV)',
+  receivables: 'Exportar contas a receber (CSV)',
 }
 
 interface OverviewLoad {
@@ -286,22 +287,16 @@ export function FinanceOverviewView({
   const refreshing = current === null || current.requestKey !== requestKey
   const error = refreshing ? null : current.error
 
-  // Troca de empresa ou de recorte aplicado descarta uma exportação em andamento ou concluída.
-  const exportScope = `${companyId}|${queryKey}`
-  const [exportRaw, setExportRaw] = useState<ExportRaw | null>(null)
-  const latestExportScopeRef = useRef(exportScope)
-  useEffect(() => {
-    latestExportScopeRef.current = exportScope
-  }, [exportScope])
+  const { state: exportCurrent, start: startExport } = useCsvExport<ExportRaw>(
+    companyId, queryKey, controller,
+  )
   const exportEntries = service.exportEntries
-  const exportCurrent = exportRaw?.scope === exportScope ? exportRaw : null
   const exportAnyLoading = exportCurrent?.status === 'loading'
 
   async function handleExportCsv(kind: FinanceExportKind) {
     if (!exportEntries || exportAnyLoading) return
-    const scope = exportScope
-    const isCurrent = () => latestExportScopeRef.current === scope
-    setExportRaw({ status: 'loading', kind, scope })
+    const { isCurrent, finish } = startExport({ status: 'loading', kind })
+    const account = kind === 'receivables' ? 'a receber' : 'a pagar'
     // Usa o recorte APLICADO (query), nunca o rascunho dos campos nem a página exibida.
     const res = await exportEntries.call(service, companyId, kind, query)
     if (!isCurrent()) return
@@ -310,28 +305,25 @@ export function FinanceOverviewView({
         controller.expireSession()
         return
       }
-      setExportRaw({
+      finish({
         status: 'error',
         kind,
-        scope,
         message: 'Não foi possível exportar agora. Tente novamente em instantes.',
       })
       return
     }
     const csv = buildFinanceCsv(res.data, kind)
     if (!csv.ok) {
-      setExportRaw(
+      finish(
         csv.reason === 'too_large'
           ? {
               status: 'blocked',
               kind,
-              scope,
-              message: `O recorte tem ${csv.total} ${kind === 'cash' ? 'movimentos' : 'contas a pagar'}; refine os filtros para exportar até ${csv.maxRows}.`,
+              message: `O recorte tem ${csv.total} ${kind === 'cash' ? 'movimentos' : `contas ${account}`}; refine os filtros para exportar até ${csv.maxRows}.`,
             }
           : {
               status: 'error',
               kind,
-              scope,
               message: 'A exportação veio incompleta e nada foi baixado. Tente novamente.',
             },
       )
@@ -340,18 +332,17 @@ export function FinanceOverviewView({
     try {
       downloadFile(csv.file)
     } catch {
-      setExportRaw({ status: 'error', kind, scope, message: 'Não foi possível gerar o arquivo para download.' })
+      finish({ status: 'error', kind, message: 'Não foi possível gerar o arquivo para download.' })
       return
     }
     const one = csv.file.rowCount === 1
     const exported =
       kind === 'cash'
         ? one ? 'movimento exportado' : 'movimentos exportados'
-        : one ? 'conta a pagar exportada' : 'contas a pagar exportadas'
-    setExportRaw({
+        : one ? `conta ${account} exportada` : `contas ${account} exportadas`
+    finish({
       status: 'done',
       kind,
-      scope,
       message: `${csv.file.rowCount} ${exported} em ${csv.file.filename}.`,
     })
   }
@@ -1092,7 +1083,7 @@ export function FinanceOverviewView({
             <Panel
               id="titulo-obrigacoes"
               title="Obrigações"
-              note="Filtradas por origem e situação; o período vale só para o caixa."
+              note="Filtradas por origem e situação, sem limite de período."
             >
               {exportEntries ? (
                 <ExportControl
@@ -1300,6 +1291,21 @@ export function FinanceOverviewView({
               )}
             </Panel>
           </div>
+
+          {exportEntries ? (
+            <Panel
+              id="titulo-recebiveis"
+              title="Contas a receber de vendas"
+              note="O período do caixa filtra pela data da venda. Origem, situação das obrigações e aquisição não se aplicam. Saldos de reservas e da abertura ficam de fora."
+            >
+              <ExportControl
+                kind="receivables"
+                state={exportCurrent?.kind === 'receivables' ? exportCurrent : null}
+                anyLoading={exportAnyLoading}
+                onExport={(kind) => void handleExportCsv(kind)}
+              />
+            </Panel>
+          ) : null}
 
           {showUnlinkedPanel ? (
             <Panel

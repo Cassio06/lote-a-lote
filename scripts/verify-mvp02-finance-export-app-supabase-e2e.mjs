@@ -1,10 +1,10 @@
 /**
  * Verificação E2E real (App + Supabase efêmero + Chromium headless via CDP) da exportação das transações do
  * Financeiro em CSV (MVP-02, RF-08 §3.8), com dados 100% sintéticos de duas empresas criados pelas RPCs reais
- * (`create_financial_obligation`).
+ * (`create_financial_obligation` e `confirm_sale`), com peças de teste semeadas por SQL.
  *
- * Cobre: recorte de período com mais de 200 movimentos de caixa (a tela mostra 200), download real dos dois
- * arquivos (`Browser.setDownloadBehavior`): caixa efetivo e contas a pagar previstas, nunca misturados. Confere BOM
+ * Cobre: recorte de período com mais de 200 movimentos de caixa (a tela mostra 200), download real dos três
+ * arquivos (`Browser.setDownloadBehavior`): caixa efetivo, contas a pagar e a receber. Confere BOM
  * UTF-8, cabeçalhos da tela, contagens iguais ao recorte aplicado (e não à página visível nem ao rascunho de filtro
  * ainda não aplicado), linhas e ordem contra consultas independentes ao banco, `0,00` contra célula vazia, fórmula
  * neutralizada, ausência da empresa B, separação entre o pago (caixa) e o saldo em aberto (obrigação), nenhuma
@@ -23,6 +23,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@supabase/supabase-js'
 import pg from 'pg'
+import { verifyExportNavigation } from './verify-mvp02-export-navigation.mjs'
 import { provisionOwner } from './provision-owner.mjs'
 
 const REPO_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -313,10 +314,10 @@ const CASH_HEADERS = ['Data efetiva', 'Direção', 'Origem', 'Meio de pagamento'
 const OB_HEADERS = [
   'Origem', 'Situação', 'Vencida', 'Descrição', 'Valor original (R$)', 'Em aberto (R$)', 'Vencimento', 'Contraparte',
 ]
-const ORIGIN_LABELS = { general_expense: 'Despesa geral da empresa', acquisition_supplier: 'Fornecedor de compra' }
+const ORIGIN_LABELS = { sale_receipt: 'Recebimento líquido de venda', general_expense: 'Despesa geral da empresa', acquisition_supplier: 'Fornecedor de compra' }
 const METHOD_LABELS = { pix: 'Pix', cash: 'Dinheiro', boleto: 'Boleto', bank_transfer: 'Transferência bancária' }
 const STATUS_LABELS = { open: 'Em aberto', partially_paid: 'Parcialmente paga', paid: 'Quitada' }
-const FINANCE_TABLES = ['cash_entries', 'financial_obligations', 'financial_settlements', 'acquisitions', 'inventory_items']
+const FINANCE_TABLES = ['cash_entries', 'financial_obligations', 'financial_settlements', 'acquisitions', 'inventory_items', 'sales', 'sale_lines', 'sale_installments']
 
 function shiftIso(iso, days) {
   const [y, m, d] = iso.split('-').map(Number)
@@ -364,6 +365,7 @@ async function main() {
   let ws = null
   const chromeProfileDir = await mkdtemp(join(tmpdir(), 'hm-fin02-e2e-'))
   const downloadCash = await mkdtemp(join(tmpdir(), 'hm-fin02-dl-cash-'))
+  const downloadReceivables = await mkdtemp(join(tmpdir(), 'hm-fin02-dl-receivables-'))
   const downloadOb = await mkdtemp(join(tmpdir(), 'hm-fin02-dl-ob-'))
 
   try {
@@ -473,6 +475,28 @@ async function main() {
     })
     await createObligation(authB, B.id, 'segredo-aberto', { description: 'SEGREDO-B aberto', amount: 77700, dueDate: shiftIso(today, 3) })
     assert(partial.remaining_amount_cents === 30000 || Number(partial.remaining_amount_cents) === 30000, `Saldo da obrigação parcial inesperado: ${JSON.stringify(partial)}`)
+
+    // Venda parcial de 100, com 40 em caixa e 60 previstos. A empresa B e a venda
+    // fora do período têm clientes distintos para detectar vazamentos no arquivo.
+    for (const [company, client, buyer, date] of [
+      [A, authA, '=Comprador', periodFrom],
+      [A, authA, 'Fora do período', today],
+      [B, authB, 'SEGREDO-B', periodFrom],
+    ]) {
+      const { rows: [item] } = await pgClient.query(
+        `insert into public.inventory_items (company_id, sku, category, title, condition, operational_status,
+           entry_date, allocated_cost_cents, recorded_by_source, created_by)
+         values ($1, $2, 'GPU', 'GPU; usada', 'used', 'available', $3, 5000, 'user', $4) returning id, version`,
+        [company.id, `EXP-${date}`, date, company.owner.userId],
+      )
+      const { error } = await client.rpc('confirm_sale', {
+        p_company_id: company.id, p_origin_kind: 'direct', p_delivery_date: date, p_customer_name: buyer,
+        p_idempotency_key: `e2e-fin02-sale-${runId}-${date}`,
+        p_items: [{ item_id: item.id, expected_version: item.version, gross_amount_cents: 10000 }],
+        p_initial_receipt: { gross_amount_cents: 4000, effective_date: date, payment_method: 'pix' },
+      })
+      assert(!error, `Venda parcial falhou: ${error?.message}`)
+    }
 
     // Esperado, calculado direto no banco (independente do RPC de exportação).
     const expectedCash = (
@@ -618,8 +642,6 @@ async function main() {
     await waitForText(cdp, `${expectedOb.length} contas a pagar exportadas em contas-a-pagar-`)
     await sleep(500)
     const obRequests = cdp.requests.slice(requestsBeforeOb)
-    const digestAfter = await financeDigest(pgClient, A.id)
-    const digestAfterB = await financeDigest(pgClient, B.id)
 
     assert(obFiles.length === 1 && obFiles[0] === `contas-a-pagar-${today}.csv`, `Arquivo de contas a pagar inesperado: ${JSON.stringify(obFiles)}`)
     assert(
@@ -630,10 +652,6 @@ async function main() {
     assert(obCalls.length === 1, `Esperava exatamente 1 chamada de exportação de obrigações: ${obCalls.length}`)
     const obBody = JSON.parse(obCalls[0].body)
     assert(obBody.p_kind === 'obligations' && obBody.p_company_id === A.id && obBody.p_date_from === periodFrom && obBody.p_date_to === periodTo, `Parâmetros das obrigações inesperados: ${obCalls[0].body}`)
-    assert(digestBefore === digestAfter && digestBeforeB === digestAfterB, 'O digest das tabelas financeiras mudou durante as exportações (houve escrita).')
-    const allWriteCalls = cdp.requests.slice(requestsBefore).filter((r) => !(r.method === 'OPTIONS' || /export_company_financial_entries$/.test(r.url)))
-    assert(allWriteCalls.length === 0, `Nenhuma outra requisição era esperada nas janelas: ${JSON.stringify(allWriteCalls.map((r) => `${r.method} ${r.url}`))}`)
-
     const obRaw = await readFile(join(downloadOb, obFiles[0]))
     assert(obRaw[0] === 0xef && obRaw[1] === 0xbb && obRaw[2] === 0xbf, 'O arquivo de obrigações deve começar com BOM UTF-8.')
     const obText = obRaw.toString('utf8').slice(1)
@@ -679,15 +697,42 @@ async function main() {
       return { cash: find('Exportar caixa efetivo (CSV)'), ob: find('Exportar contas a pagar (CSV)') };
     })()`)
     assert(btns.cash && btns.ob && !btns.cash.disabled && !btns.ob.disabled && btns.cash.busy === 'false' && btns.ob.busy === 'false', `Botões deveriam voltar ao estado ocioso: ${JSON.stringify(btns)}`)
+    await setDownloadDir(downloadReceivables)
+    const beforeSales = cdp.requests.length
+    await clickButton(cdp, 'Exportar contas a receber (CSV)')
+    const salesFiles = await waitForDownload(downloadReceivables)
+    await waitForText(cdp, '1 conta a receber exportada em contas-a-receber-')
+    const calls = cdp.requests.slice(beforeSales).filter((r) => r.method === 'POST')
+    assert(calls.length === 1 && JSON.parse(calls[0].body).p_kind === 'receivables', 'RPC de recebíveis inesperada.')
+    assert(salesFiles.length === 1 && salesFiles[0] === `contas-a-receber-${today}.csv`, 'Nome inesperado de recebíveis.')
+    const salesText = await readFile(join(downloadReceivables, salesFiles[0]), 'utf8')
+    assert(salesText === '\ufeffData da venda;Comprador;Descrição;Valor cobrado (R$);Recebido (R$);Saldo a receber (R$);Vencimento;Situação\r\n'
+      + `${periodFrom};'=Comprador;"GPU; usada";100,00;40,00;60,00;;Parcialmente recebida`, 'CSV de recebíveis divergente.')
+    const saleCash = cashBodyRows.filter((row) => row[2] === ORIGIN_LABELS.sale_receipt)
+    assert(saleCash.length === 1 && saleCash[0][4] === '40,00', 'A venda parcial deve registrar apenas 40,00 no caixa.')
+    const digestAfter = await financeDigest(pgClient, A.id)
+    const digestAfterB = await financeDigest(pgClient, B.id)
+    assert(digestBefore === digestAfter && digestBeforeB === digestAfterB, 'O digest das tabelas financeiras mudou durante as exportações (houve escrita).')
+    const allWriteCalls = cdp.requests.slice(requestsBefore).filter((r) => !(r.method === 'OPTIONS' || /export_company_financial_entries$/.test(r.url)))
+    assert(allWriteCalls.length === 0, `Nenhuma outra requisição era esperada nas janelas: ${JSON.stringify(allWriteCalls.map((r) => `${r.method} ${r.url}`))}`)
+
+    await verifyExportNavigation(cdp, 'export_company_financial_entries', downloadReceivables,
+      () => clickButton(cdp, 'Exportar contas a receber (CSV)'),
+      async () => {
+        await clickButton(cdp, 'Estoque', SIDEBAR, { exact: false })
+        await waitForText(cdp, 'Aplicar busca e filtros')
+      },
+    )
     assert(cdp.errors.length === 0, `Erros de console: ${JSON.stringify(cdp.errors)}`)
 
     console.log(
       JSON.stringify(
         {
           ok: true,
+          recebiveis: { arquivo: salesFiles[0], linhas: 1, colunas: 8 },
           caixa: { arquivo: cashFiles[0], linhas: cashBodyRows.length, colunas: cashRows[0].length },
           obrigacoes: { arquivo: obFiles[0], linhas: obBodyRows.length, colunas: obRows[0].length },
-          digestIgual: true,
+          semDownloadTardio: true, digestIgual: true,
         },
         null,
         2,
@@ -710,6 +755,7 @@ async function main() {
     }
     await rm(chromeProfileDir, { recursive: true, force: true }).catch(() => {})
     await rm(downloadCash, { recursive: true, force: true }).catch(() => {})
+    await rm(downloadReceivables, { recursive: true, force: true }).catch(() => {})
     await rm(downloadOb, { recursive: true, force: true }).catch(() => {})
   }
 }

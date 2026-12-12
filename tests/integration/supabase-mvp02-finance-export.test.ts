@@ -3,6 +3,10 @@ import { Client as PgClient } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { provisionOwner } from '../../scripts/provision-owner.mjs'
 import { createSupabaseAcquisitionsService } from '../../src/acquisitions/supabaseAcquisitionsService'
+import { DEFAULT_INVENTORY_QUERY } from '../../src/domain/inventory'
+import { buildInventoryCsv } from '../../src/inventory/inventoryCsv'
+import { createSupabaseInventoryService } from '../../src/inventory/supabaseInventoryService'
+import { createSupabaseSalesService } from '../../src/sales/supabaseSalesService'
 import { parseMoneyCents } from '../../src/domain/contracts'
 import { buildFinanceCsv } from '../../src/finance/financeCsv'
 import { createSupabaseFinanceService } from '../../src/finance/supabaseFinanceService'
@@ -554,7 +558,7 @@ describe('MVP-02 · export_company_financial_entries no Supabase real', () => {
       { label: 'status inválido', filters: { p_obligation_status: 'inexistente' } },
     ]
     for (const { label, filters } of bad) {
-      for (const kind of ['cash', 'obligations'] as const) {
+      for (const kind of ['cash', 'obligations', 'receivables'] as const) {
         const exp = await exportRpc(clientA, companyAId, kind, filters)
         const ov = await clientA.rpc('query_company_financial_overview', {
           p_company_id: companyAId,
@@ -577,7 +581,7 @@ describe('MVP-02 · export_company_financial_entries no Supabase real', () => {
   })
 
   it('isolamento e acesso: A não exporta B, revogado, sem vínculo e anon são recusados, B só vê o seu', async () => {
-    for (const kind of ['cash', 'obligations'] as const) {
+    for (const kind of ['cash', 'obligations', 'receivables'] as const) {
       const aOwn = await exportRpc(clientA, companyAId, kind)
       expect(JSON.stringify(aOwn.data)).not.toContain('BETA-SECRETO')
       const bOwn = await exportRpc(clientB, companyBId, kind)
@@ -672,17 +676,36 @@ describe('MVP-02 · export_company_financial_entries no Supabase real', () => {
     expect(cashCsv.file.content).not.toContain('Em aberto (R$)')
   }, 60000)
 
-  it('teto: 5.000 linhas exportam nas duas bases; 5.001 devolve too_large com o total e sem itens', async () => {
+  async function seedBulkSales(count: number) {
+    await pgAdmin.query(
+      `with executions as (
+         insert into internal.command_executions
+           (company_id, command_type, idempotency_key, actor_user_id, request_hash, request_payload, response_payload)
+         select $1, 'confirm_sale', gen_random_uuid()::text, $2, repeat('c', 64), '{}', '{}'
+         from generate_series(1, $3::int) returning id
+       )
+       insert into public.sales (company_id, origin_kind, delivery_date, competence_year, competence_month,
+         gross_amount_cents, charged_amount_cents, total_charges_cents, net_revenue_amount_cents, cost_completeness,
+         known_cost_item_count, unknown_cost_item_count, recorded_by_source, command_execution_id)
+       select $1, 'direct', '2026-12-01', 2026, 12, 100, 100, 0, 100, 'unknown', 0, 1, 'system', id
+       from executions`,
+      [companyBigId, ownerBigUserId, count],
+    )
+  }
+
+  it('teto: 5.000 linhas exportam nas três bases; 5.001 devolve too_large com o total e sem itens', async () => {
+    await seedBulkSales(5000)
     await seedBulkCash(companyBigId, ownerBigUserId, 5000, 1, `mvp02f-cap-${runSuffix}`, 60)
-    for (const kind of ['cash', 'obligations'] as const) {
+    for (const kind of ['cash', 'obligations', 'receivables'] as const) {
       const atCap = await exportRpc(clientBig, companyBigId, kind)
-      expect(atCap.error).toBeNull()
+      expect(atCap.error, kind).toBeNull()
       expect(atCap.data!.status, kind).toBe('ok')
       expect(atCap.data!.total).toBe(5000)
       expect(atCap.data!.items).toHaveLength(5000)
     }
+    await seedBulkSales(1)
     await seedBulkCash(companyBigId, ownerBigUserId, 1, 5001, `mvp02f-cap-${runSuffix}`, 60)
-    for (const kind of ['cash', 'obligations'] as const) {
+    for (const kind of ['cash', 'obligations', 'receivables'] as const) {
       const over = await exportRpc(clientBig, companyBigId, kind)
       expect(over.error).toBeNull()
       expect(over.data!.status, kind).toBe('too_large')
@@ -698,13 +721,111 @@ describe('MVP-02 · export_company_financial_entries no Supabase real', () => {
     expect(refined.data!.status).toBe('ok')
     expect(refined.data!.total).toBe(refined.data!.items.length)
     expect(refined.data!.total).toBeLessThan(5001)
-    // O período vale só para o caixa (como na tela): a base de obrigações continua acima do teto.
+    // O período não se aplica a contas a pagar: a base de obrigações continua acima do teto.
     const obWithDates = await exportRpc(clientBig, companyBigId, 'obligations', {
       p_date_from: today,
       p_date_to: today,
     })
     expect(obWithDates.data!.status).toBe('too_large')
   }, 180000)
+
+  it('reconcilia vendas, parcelas e devolução com o Painel e exporta o custo do segundo ciclo', async () => {
+    const sales = createSupabaseSalesService(clientA)
+    const inventory = createSupabaseInventoryService(clientA)
+    const next = shiftIsoDate(today, 1)
+    const later = shiftIsoDate(today, 2)
+    const cents = (value: number) => parseMoneyCents(value)
+    const repair = async (itemId: string, expectedVersion: number, amount: number) => {
+      const event = await inventory.recordTechnicalEvent!({
+        companyId: companyAId, itemId, expectedVersion, businessDate: today,
+        idempotencyKey: `mvp02-repair-${amount}-${runSuffix}`,
+        recordKind: 'maintenance_complete', targetStatus: 'available', summary: 'Reparo de teste',
+        directCostCents: cents(amount), costDescription: 'Reparo', details: { inspection_result: 'approved' },
+      })
+      if (!event.ok) throw new Error(event.message)
+      return event.data.version
+    }
+
+    for (const name of ['Parcial', 'Quitada', 'Ajustada', 'Devolvida']) {
+      const returned = name === 'Devolvida'
+      const adjusted = name === 'Ajustada'
+      const received = name === 'Parcial' ? 4000 : name === 'Quitada' ? 10000 : 0
+      const { rows } = await pgAdmin.query<{ id: string; version: number }>(
+        `insert into public.inventory_items (company_id, sku, category, title, condition, operational_status,
+           entry_date, allocated_cost_cents, recorded_by_source, created_by)
+         values ($1, $2, 'GPU', 'Peça sintética', 'used', $3, $4, 60000, 'user', $5) returning id, version`,
+        [companyAId, 'EXP-' + name, returned ? 'in_maintenance' : 'available', today, ownerAUserId],
+      )
+      const { id: itemId, version } = rows[0]!
+      const expectedVersion = returned ? await repair(itemId, version, 5000) : version
+      const sale = await sales.confirmSale({
+        companyId: companyAId, originKind: 'direct', deliveryDate: today, customerName: name,
+        idempotencyKey: `mvp02-sale-${name}-${runSuffix}`,
+        items: [{ itemId, expectedVersion, grossAmountCents: cents(10000) }],
+        initialReceipt: received ? { grossAmountCents: cents(received), effectiveDate: today, paymentMethod: 'pix' } : null,
+        installments: adjusted ? [
+          { dueDate: next, expectedAmountCents: cents(4000) },
+          { dueDate: later, expectedAmountCents: cents(6000) },
+        ] : [],
+      })
+      if (!sale.ok) throw new Error(sale.message)
+      if (!adjusted && !returned) continue
+      const { saleId } = sale.data
+      const detail = await sales.getSaleDetail(companyAId, saleId)
+      if (!detail.ok) throw new Error(detail.message)
+      const current = await pgAdmin.query('select version from public.inventory_items where id = $1', [itemId])
+      const result = await sales.recordAdjustment!({
+        companyId: companyAId, saleId, expectedVersion: 1, effectiveDate: today,
+        idempotencyKey: `mvp02-adjust-${name}-${runSuffix}`,
+        adjustmentKind: returned ? 'physical_return' : 'post_sale_discount',
+        reason: 'Ajuste da venda de teste',
+        lines: [{
+          saleLineId: detail.data.lines[0]!.id, physicalReturn: returned,
+          ...(returned ? { expectedItemVersion: current.rows[0].version } : {}),
+          revenueAdjustmentCents: cents(returned ? 10000 : 4000),
+        }],
+      })
+      if (!result.ok) throw new Error(result.message)
+      if (returned) await repair(itemId, result.data.returnedItems[0]!.itemVersionAfterReturn, 2000)
+    }
+
+    const exported = await createSupabaseFinanceService(clientA).exportEntries!(companyAId, 'receivables')
+    if (!exported.ok) throw new Error(exported.message)
+    const csv = buildFinanceCsv(exported.data, 'receivables')
+    if (!csv.ok) throw new Error(csv.reason)
+    const lines = csv.file.content.split('\r\n').slice(1)
+    expect(lines.sort()).toEqual([
+      `${today};Parcial;Peça sintética;100,00;40,00;60,00;;Parcialmente recebida`,
+      `${today};Quitada;Peça sintética;100,00;100,00;0,00;;Recebida integralmente`,
+      `${today};Ajustada;Peça sintética;100,00;0,00;60,00;${later};A receber`,
+      `${today};Devolvida;Peça sintética;100,00;0,00;0,00;;Saldo cancelado`,
+    ].sort())
+    const position = await clientA.rpc('query_bi04_position_components', {
+      p_company_id: companyAId, p_position_date: exported.data.businessDate,
+    })
+    expect(position.error).toBeNull()
+    const total = lines.reduce((sum, line) => sum + BigInt(line.split(';')[5]!.replace(',', '')), 0n)
+    expect(position.data.operationalReceivables).toMatchObject({ remainingCents: String(total), openCount: 2 })
+    const cash = await exportRpc(clientA, companyAId, 'cash', { p_origin: 'sale_receipt' })
+    expect(cash.data!.items.map((row) => Number(row.amount_cents)).sort((a, b) => a - b)).toEqual([4000, 10000])
+    const outside = await exportRpc(clientA, companyAId, 'receivables', { p_date_from: next })
+    expect(outside.data!.items).toEqual([])
+    const filtered = await exportRpc(clientA, companyAId, 'receivables', {
+      p_date_from: today, p_date_to: today, p_origin: 'general_expense', p_obligation_status: 'paid',
+    })
+    expect(filtered.data!.total).toBe(4)
+    expect((await exportRpc(clientB, companyBId, 'receivables')).data!.items).toEqual([])
+
+    const stock = await inventory.exportInventory!(companyAId, { ...DEFAULT_INVENTORY_QUERY, search: 'EXP-Devolvida' })
+    if (!stock.ok) throw new Error(stock.message)
+    expect(stock.data.items).toHaveLength(1)
+    expect(stock.data.items[0]).toMatchObject({
+      cycleNumber: 2, cycleBaseCostCents: 65000, directCostCents: 2000, totalCostCents: 67000,
+    })
+    const file = buildInventoryCsv(stock.data)
+    if (!file.ok) throw new Error(file.reason)
+    expect(file.file.content).toContain(';650,00;conhecido;20,00;670,00;')
+  }, 60000)
 
   it('é somente leitura: função stable, security invoker e nenhuma tabela financeira alterada', async () => {
     const meta = await pgAdmin.query<{ provolatile: string; prosecdef: boolean }>(
@@ -725,6 +846,7 @@ describe('MVP-02 · export_company_financial_entries no Supabase real', () => {
     const before = (await digest()).rows[0]!.d
     await exportRpc(clientA, companyAId, 'cash')
     await exportRpc(clientA, companyAId, 'obligations', { p_obligation_status: 'open_or_partial' })
+    await exportRpc(clientA, companyAId, 'receivables')
     expect((await digest()).rows[0]!.d).toBe(before)
   })
 })
