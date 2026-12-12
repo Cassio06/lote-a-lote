@@ -32,7 +32,6 @@ import {
   TECHNICAL_RECORD_KIND_LABELS,
   TESTED_STATUS_LABELS,
   describeDirectCosts,
-  describeTotalUnitCost,
   extractTrackedDefects,
   getTechnicalEventKind,
   isEligibleForTechnicalWorkflow,
@@ -44,6 +43,7 @@ import {
   type TestedStatus,
 } from '../../domain/technicalEvents'
 import type { MoneyCents } from '../../domain/contracts'
+import { describeInventoryRowTotalCost } from '../../inventory/rowCostDescription'
 import {
   clearAllPendingPriceChangeMarkers,
   clearPendingPriceChangeMarker,
@@ -910,12 +910,7 @@ export function InventoryItemDetailView({
               row.directCostCents ?? null,
               row.directCostEntryCount ?? costEntries.length,
             )
-            const totalCostDesc = describeTotalUnitCost(
-              row.costState,
-              item.allocated_cost_cents,
-              row.directCostCents ?? null,
-              row.totalCostCents !== undefined ? row.totalCostCents : item.allocated_cost_cents,
-            )
+            const totalCostDesc = describeInventoryRowTotalCost(row, { always: true })!
             const priceDesc = describeListedPrice(item.listed_price_cents)
             const ageDesc = describeAge(row.ageDays, row.ageState)
             const exited = isExitedStatus(item.operational_status)

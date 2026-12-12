@@ -229,14 +229,14 @@ export function describeCycleUnitCost(
     return {
       available: true,
       value: formatBrlCents(totalCostCents),
-      note: 'Custo da venda anterior preservado como base, sem gastos neste ciclo',
+      note: 'Base do ciclo (inclui os custos herdados da venda anterior), sem gastos neste ciclo',
       tone: 'normal',
     }
   }
   return {
     available: true,
     value: formatBrlCents(totalCostCents),
-    note: `Base do ciclo anterior ${formatBrlCents(cycleBaseCostCents)} + gastos deste ciclo ${formatBrlCents(directCostCents)}`,
+    note: `Base do ciclo ${formatBrlCents(cycleBaseCostCents)} (inclui os custos herdados) + gastos deste ciclo ${formatBrlCents(directCostCents)}`,
     tone: 'normal',
   }
 }
