@@ -117,6 +117,7 @@ export function RankingsView({ report, metric, onMetricChange, onOpenLot }: Rank
                   <button
                     type="button"
                     onClick={(event) => onOpenLot(entry.detailRef, event)}
+                    data-open-lot={entry.detailRef}
                     className={`${SECONDARY_BUTTON} self-start`}
                     aria-label={`Ver ficha de ${titleOf(entry.acquisitionId)}`}
                   >
@@ -145,6 +146,7 @@ export function RankingsView({ report, metric, onMetricChange, onOpenLot }: Rank
                   <button
                     type="button"
                     onClick={(event) => onOpenLot(exclusion.acquisitionId, event)}
+                    data-open-lot={exclusion.acquisitionId}
                     className={SECONDARY_BUTTON}
                     aria-label={`Ver ficha de ${titleOf(exclusion.acquisitionId)}`}
                   >
