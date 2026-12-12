@@ -712,7 +712,7 @@ async function main() {
     const u2 = await seedUnit(ctxA, { key: 'u2', category: 'GPU', title: 'GPU Custo Zero E2E ALT-01', ageDays: 33, costCents: 0, priceCents: 90_000 })
     const u3 = await seedUnit(ctxA, { key: 'u3', category: 'SSD', title: 'SSD Custo Desconhecido E2E ALT-01', ageDays: 18, costCents: null, priceCents: 40_000 })
     const u4 = await seedUnit(ctxA, { key: 'u4', category: 'Memória RAM', title: 'RAM Atenção E2E ALT-01', ageDays: 20, costCents: 15_000, priceCents: 30_000 })
-    const u5 = await seedUnit(ctxA, { key: 'u5', category: 'Fonte', title: 'Fonte Controle E2E ALT-01', ageDays: 10, costCents: 20_000, priceCents: 35_000 })
+    const u5 = await seedUnit(ctxA, { key: 'u5', category: 'Fonte', title: 'Fonte para GPU Controle E2E ALT-01', ageDays: 10, costCents: 20_000, priceCents: 35_000 })
     const u6 = await seedUnit(ctxA, { key: 'u6', category: 'GPU', title: 'GPU Reservável E2E ALT-01', ageDays: 40, costCents: 80_000, priceCents: 120_000 })
 
     const authB = await signedClient(supabaseUrl, publishableKey, B.email, password)
@@ -883,6 +883,10 @@ async function main() {
     await waitBody(cdp, 'Escopo: empresa inteira')
     await clickByLabel(cdp, 'main', '^Abrir GPU no estoque')
     await waitForText(cdp, 'Voltar aos alertas')
+    // A categoria é um filtro exato próprio: a busca textual fica vazia e u5, de outra categoria, só cita GPU no título.
+    await waitForText(cdp, 'Categoria aplicada:')
+    const searchValue = await cdp.eval(`document.querySelector('main #estoque-busca')?.value ?? null`)
+    assert(searchValue === '', `A busca textual deveria começar vazia com a categoria aplicada: ${JSON.stringify(searchValue)}`)
     // As opções de origem podem carregar antes da lista e contêm os títulos das compras.
     const inventoryResults = `Array.from(document.querySelectorAll('main button[aria-label^="Ver detalhe de "]'), (button) => button.getAttribute('aria-label'))`
     const expectedGpuLabels = [u1, u2, u6].map((unit) => `Ver detalhe de ${unit.title} (`)

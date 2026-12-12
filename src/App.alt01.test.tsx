@@ -249,7 +249,7 @@ describe('App · ALT-01 Alertas de estoque', () => {
     expect(await screen.findByRole('list', { name: /^Avisos:/ })).toBeInTheDocument()
   })
 
-  it('abre o estoque filtrado pela categoria com caminho de volta', async () => {
+  it('abre o estoque filtrado pela categoria exata, sem texto de busca, com caminho de volta', async () => {
     const { user, inventory } = renderApp()
     await openAlerts(user)
     await user.click(screen.getByRole('tab', { name: /^Capital parado/ }))
@@ -257,10 +257,72 @@ describe('App · ALT-01 Alertas de estoque', () => {
 
     await waitFor(() => {
       const last = vi.mocked(inventory.queryInventory).mock.calls.at(-1)
-      expect(last?.[1]).toMatchObject({ search: 'SSD' })
+      expect(last?.[1]).toMatchObject({ category: 'SSD', search: '' })
     })
+    const filters = await screen.findByRole('region', { name: 'Busca e filtros' })
+    expect(within(filters).getByText('Categoria aplicada:')).toBeInTheDocument()
+    expect(within(filters).getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i)).toHaveValue('')
+
+    // A busca é um campo separado e não derruba a categoria.
+    await user.type(within(filters).getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), 'Kingston')
+    await user.click(within(filters).getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await waitFor(() => {
+      const last = vi.mocked(inventory.queryInventory).mock.calls.at(-1)
+      expect(last?.[1]).toMatchObject({ category: 'SSD', search: 'Kingston', page: 0 })
+    })
+    // Remoção explícita: só a categoria sai.
+    await user.click(screen.getByRole('button', { name: 'Remover categoria' }))
+    await waitFor(() => {
+      const last = vi.mocked(inventory.queryInventory).mock.calls.at(-1)
+      expect(last?.[1]).toMatchObject({ search: 'Kingston' })
+      expect(last?.[1].category ?? null).toBeNull()
+    })
+    expect(screen.queryByText('Categoria aplicada:')).toBeNull()
+
     await user.click(await screen.findByRole('button', { name: 'Voltar aos alertas' }))
     expect(await screen.findByRole('tab', { name: /^Capital parado/ })).toBeInTheDocument()
+  })
+
+  it('sair do Estoque pelo menu e reabri-lo mantém a categoria e a busca aplicadas', async () => {
+    const { user, inventory } = renderApp()
+    await openAlerts(user)
+    await user.click(screen.getByRole('tab', { name: /^Capital parado/ }))
+    await user.click(await screen.findByRole('button', { name: 'Abrir SSD no estoque' }))
+    await screen.findByText('Categoria aplicada:')
+    await user.type(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), 'Kingston')
+    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await waitFor(() => expect(vi.mocked(inventory.queryInventory).mock.calls.at(-1)?.[1]).toMatchObject({ category: 'SSD', search: 'Kingston' }))
+
+    const sidebar = screen.getByRole('navigation', { name: 'Navegação principal' })
+    await user.click(within(sidebar).getByRole('button', { name: /^Alertas/ }))
+    await screen.findByRole('tab', { name: /^Capital parado/ })
+    await user.click(within(sidebar).getByRole('button', { name: /^Estoque/ }))
+    await waitFor(() => {
+      const last = vi.mocked(inventory.queryInventory).mock.calls.at(-1)
+      expect(last?.[1]).toMatchObject({ category: 'SSD', search: 'Kingston' })
+    })
+    expect(await screen.findByText('Categoria aplicada:')).toBeInTheDocument()
+
+    expect(await screen.findByText('Categoria aplicada:')).toBeInTheDocument()
+    expect(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i)).toHaveValue('Kingston')
+  })
+
+  it('ao voltar aos alertas, a categoria não fica presa: reabrir outra categoria começa com a busca vazia', async () => {
+    const { user, inventory } = renderApp()
+    await openAlerts(user)
+    await user.click(screen.getByRole('tab', { name: /^Capital parado/ }))
+    await user.click(await screen.findByRole('button', { name: 'Abrir SSD no estoque' }))
+    await screen.findByText('Categoria aplicada:')
+    await user.type(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), 'abc')
+    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.click(await screen.findByRole('button', { name: 'Voltar aos alertas' }))
+    await user.click(await screen.findByRole('button', { name: 'Abrir SSD no estoque' }))
+
+    await waitFor(() => {
+      const last = vi.mocked(inventory.queryInventory).mock.calls.at(-1)
+      expect(last?.[1]).toMatchObject({ category: 'SSD', search: '', page: 0 })
+    })
+    expect(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i)).toHaveValue('')
   })
 
   it('limpa o contador ao sair e não deixa a resposta atrasada de outra sessão alterá-lo', async () => {
