@@ -779,7 +779,23 @@ describe('BI-02 · Rankings, rentabilidade e giro no Supabase real (competência
     expect(crossLegacy.ok).toBe(false)
     if (!crossLegacy.ok) expect(crossLegacy.code).toBe('forbidden')
 
+    // Fuso por empresa: B passa a um fuso muito distinto de A e o leitor segue o de cada uma.
+    const tzA = 'America/Sao_Paulo'
+    const tzB = 'Pacific/Kiritimati'
+    await pgAdmin.query('update public.companies set timezone = $2 where id = $1', [companyBId, tzB])
     const ownB = asReport(await bService.queryRankings(companyBId, query({ startDate: m1.first, endDate: m1.last })))
+    expect(ownB.scope.timezone).toBe(tzB)
+    const rawB = await ownerBClient.rpc('query_bi02_fact_page', { p_company_id: companyBId, p_section: 'sale_facts', p_start_date: m1.first, p_end_date: m1.last, p_limit: 10 })
+    const rawA = await ownerAClient.rpc('query_bi02_fact_page', { p_company_id: companyAId, p_section: 'sale_facts', p_start_date: m1.first, p_end_date: m1.last, p_limit: 10 })
+    expect(rawB.error).toBeNull()
+    expect(rawA.error).toBeNull()
+    const todayIn = async (zone: string) =>
+      (await pgAdmin.query<{ d: string }>(`select to_char((now() at time zone $1)::date, 'YYYY-MM-DD') as d`, [zone])).rows[0]!.d
+    const pageA = rawA.data as { timezone: string; business_date: string }
+    const pageB = rawB.data as { timezone: string; business_date: string }
+    expect([pageA.timezone, pageB.timezone]).toEqual([tzA, tzB])
+    expect(pageB.business_date).toBe(await todayIn(tzB))
+    expect(pageA.business_date).toBe(await todayIn(tzA))
     expect(ownB.groups.map((g) => g.groupKey)).toEqual(['category:Monitor'])
     expect(groupOf(ownB, 'category:Monitor').volume.netUnits).toBe(1)
     expect(ownB.groups.some((g) => g.groupKey === 'category:GPU')).toBe(false)

@@ -263,10 +263,10 @@ export function createSupabaseBi02AnalyticsService(
         const base = { client, companyId: normalizedCompanyId, ...window, pageSize, maxPages }
 
         if (source === 'legacy') {
-          const [coverageBefore, sales] = await Promise.all([
-            readCoverage({ client, companyId: normalizedCompanyId, source, ...window }),
-            readSection<RawLegacySaleRow>({ ...base, section: 'legacy_sales' }),
-          ])
+          // A cobertura inicial termina antes da primeira requisição de fatos: o par de
+          // assinaturas só prova estabilidade se a primeira leitura precede toda página.
+          const coverageBefore = await readCoverage({ client, companyId: normalizedCompanyId, source, ...window })
+          const sales = await readSection<RawLegacySaleRow>({ ...base, section: 'legacy_sales' })
           const coverageAfter = await readCoverage({ client, companyId: normalizedCompanyId, source, ...window })
           const retrieval = summarizeRetrieval([sales.retrieval], pageSize, maxPages)
           const coverage = deriveBi02CoverageEvidence({
@@ -286,8 +286,10 @@ export function createSupabaseBi02AnalyticsService(
           return { ok: true, data: response.available ? { ...response, retrieval } : response }
         }
 
-        const [coverageBefore, sales, adjustments, movements, cohort] = await Promise.all([
-          readCoverage({ client, companyId: normalizedCompanyId, source, ...window }),
+        // A cobertura inicial termina antes da primeira requisição de fatos; só depois as
+        // seções são coletadas em paralelo.
+        const coverageBefore = await readCoverage({ client, companyId: normalizedCompanyId, source, ...window })
+        const [sales, adjustments, movements, cohort] = await Promise.all([
           readSection<RawBi02SaleFactRow>({ ...base, section: 'sale_facts' }),
           readSection<RawOperationalAdjustmentRow>({ ...base, section: 'adjustments' }),
           readSection<RawBi02MovementRow>({ ...base, section: 'movements' }),

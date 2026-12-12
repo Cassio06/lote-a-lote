@@ -575,3 +575,83 @@ describe('BI-02 · adaptador Supabase (unitário)', () => {
     )
   })
 })
+
+describe('BI-02 · ordem da coleta: cobertura inicial antes de qualquer página de fatos', () => {
+  function deferred<T>() {
+    let resolve!: (value: T) => void
+    const promise = new Promise<T>((r) => {
+      resolve = r
+    })
+    return { promise, resolve }
+  }
+  const flush = () => new Promise<void>((r) => setTimeout(r, 0))
+
+  async function runBlocked(source: 'operational' | 'legacy') {
+    const events: string[] = []
+    const gate = deferred<void>()
+    let coverageReads = 0
+    let factPagesInFlight = 0
+    let maxParallelFactPages = 0
+    const rpc = vi.fn(async (fn: string, args: RpcArgs) => {
+      if (fn === 'query_bi02_period_coverage') {
+        coverageReads += 1
+        const n = coverageReads
+        events.push(`coverage:${n}:start`)
+        const payload = coveragePayload()
+        const data = { ...payload, source }
+        if (n === 1) {
+          await gate.promise
+          events.push('coverage:1:end')
+          return { data, error: null }
+        }
+        events.push(`coverage:${n}:end`)
+        return { data, error: null }
+      }
+      const section = String(args.p_section)
+      events.push(`page:${section}:start`)
+      factPagesInFlight += 1
+      maxParallelFactPages = Math.max(maxParallelFactPages, factPagesInFlight)
+      await flush()
+      factPagesInFlight -= 1
+      events.push(`page:${section}:end`)
+      return { data: page(section, { rows: [] }), error: null }
+    })
+    const query: Bi02RankingQuery =
+      source === 'legacy' ? { ...FEB_QUERY, source: 'legacy' } : FEB_QUERY
+    const pending = createSupabaseBi02AnalyticsService(client(rpc)).queryRankings(COMPANY_ID, query)
+    await flush()
+    await flush()
+    // Cobertura inicial bloqueada: nenhuma página de fatos pode ter começado.
+    const beforeRelease = [...events]
+    expect(rpc.mock.calls.filter(([fn]) => fn === 'query_bi02_fact_page')).toHaveLength(0)
+    gate.resolve()
+    const result = await pending
+    return { beforeRelease, events, result, maxParallelFactPages }
+  }
+
+  it('operacional: nenhuma página começa enquanto a cobertura inicial não termina; cobertura final vem depois de todas', async () => {
+    const { beforeRelease, events, result, maxParallelFactPages } = await runBlocked('operational')
+    expect(beforeRelease).toEqual(['coverage:1:start'])
+    expect(result.ok).toBe(true)
+    const firstPage = events.findIndex((e) => e.startsWith('page:'))
+    expect(events.indexOf('coverage:1:end')).toBeLessThan(firstPage)
+    const lastPageEnd = events.map((e) => e.startsWith('page:') && e.endsWith(':end')).lastIndexOf(true)
+    expect(events.indexOf('coverage:2:start')).toBeGreaterThan(lastPageEnd)
+    // As quatro coleções continuam paralelas depois da cobertura inicial.
+    expect(maxParallelFactPages).toBe(4)
+  })
+
+  it('legado: nenhuma página começa enquanto a cobertura inicial não termina; cobertura final vem depois da página', async () => {
+    const { beforeRelease, events, result } = await runBlocked('legacy')
+    expect(beforeRelease).toEqual(['coverage:1:start'])
+    expect(result.ok).toBe(true)
+    expect(events).toEqual([
+      'coverage:1:start',
+      'coverage:1:end',
+      'page:legacy_sales:start',
+      'page:legacy_sales:end',
+      'coverage:2:start',
+      'coverage:2:end',
+    ])
+  })
+})
