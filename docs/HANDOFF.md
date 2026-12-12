@@ -8,17 +8,18 @@
 - `test/mvp01-conflito-sessao-expirada` em `bba6c00`: prova CA-17 de `version_conflict` e sessão expirada (401 simulado), com aviso de sessão expirada no login. Revisado e CI [49012787284](https://github.com/Cassio06/hardware-manager/actions/runs/49012787284) verde.
 - `docs/handoff-claude` em `a5b8714` (sobre `bba6c00`): governança do Claude.
 - `test/mvp01-recuperacao-preco` em `e3b8f90` (sobre `a5b8714`). Cenário 8 do CA-17: resposta perdida na alteração de preço, recuperada só por consulta, com 1 execução e 1 evento no banco e marcador em `sessionStorage` removido. Local: tsc, eslint, vitest src (1832) e build verdes. CA-17 completo verde 2× em Supabase descartável. CI [49014248998](https://github.com/Cassio06/hardware-manager/actions/runs/49014248998) verde em `cb0ae52`.
+- `test/mvp01-ca46-retorno-painel` (sobre `343b05a`, CI 49015368939 verde): CA-46 em 320 px, a volta do ranking ao Painel preserva a competência, o lucro do recorte e a consulta ao servidor, e foca `#conteudo-principal`. O E2E BI-01 passou verde em Supabase descartável; tsc, eslint, vitest src (1832) e build verdes. CI a confirmar.
 - 20 de 25 marcos obrigatórios com aceite técnico.
 
 ## Frente ativa: MVP-01
 
 Cobertura E2E do CA-17 (`scripts/verify-mvp01-ca17-app-supabase-e2e.mjs`): reconsulta entre sessões, offline e reconexão, resposta segurada, conflito de versão e sessão expirada. CA-20 (venda em 320, 390 e 1280 px) está em `verify-neg02`. A recuperação após resposta perdida está provada em troca (`verify-neg03`, CA-10) e reserva (`verify-neg01`).
 
-Última tarefa: [MVP-01-RECUPERACAO-PRECO](tarefas/MVP-01-RECUPERACAO-PRECO.md), entregue em `e3b8f90`. Limites: a queda é simulada via CDP, o teste roda em Chromium headless, e o contrato citava `localStorage`, mas o app usa `sessionStorage`.
+Última tarefa: [MVP-01-CA46-RETORNO-PAINEL](tarefas/MVP-01-CA46-RETORNO-PAINEL.md). Antes dela: [MVP-01-RECUPERACAO-PRECO](tarefas/MVP-01-RECUPERACAO-PRECO.md), entregue em `e3b8f90`. Limite do CA-46: o app foca o conteúdo principal ao voltar, mas não restaura a rolagem nem o cartão de origem. Avaliar com Cássio se isso deve virar requisito. Limites: a queda é simulada via CDP, o teste roda em Chromium headless, e o contrato citava `localStorage`, mas o app usa `sessionStorage`.
 
 ## Próximos passos
 
-1. Avaliar a cobertura E2E de CA-46 (detalhe de ranking do Painel no celular) e da jornada encadeada compra → troca → venda → Painel.
+1. Jornada encadeada pela interface: compra → troca → venda → Painel num só E2E. Hoje nenhum script encadeia as quatro etapas, e o BI-01 não tem troca.
 2. Renovação de sessão por refresh token real (hoje a expiração é simulada na resposta HTTP).
 
 ## Bloqueado por decisão de Cássio
