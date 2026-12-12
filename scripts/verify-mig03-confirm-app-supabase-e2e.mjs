@@ -798,10 +798,10 @@ async function readPositionCard(cdp) {
   return cdp.eval(`(() => {
     const card = document.querySelector('section[aria-labelledby="hm-dash-position"]');
     if (!card) return null;
-    const clean = (value) => (value || '').replace(/[\\s]+/g, ' ').trim();
+    const clean = (value) => (value || '').replace(/[ \\t\\r\\n]+/g, ' ').trim();
     const figure = (root) => {
       const node = root?.querySelector('[data-state]');
-      return node ? { state: node.getAttribute('data-state'), text: node.textContent.replace(/\\s+/g, ' ').trim() } : null;
+      return node ? { state: node.getAttribute('data-state'), text: node.textContent.replace(/[ \\t\\r\\n]+/g, ' ').trim() } : null;
     };
     const facts = {};
     for (const dt of card.querySelectorAll('dt')) facts[clean(dt.textContent)] = figure(dt.parentElement?.querySelector('dd'));
