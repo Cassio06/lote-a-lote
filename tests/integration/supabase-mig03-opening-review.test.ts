@@ -93,6 +93,7 @@ interface LegacySeed {
   readonly date?: string
   readonly revenue?: number
   readonly cost?: number
+  readonly quantity?: number
   readonly kind?: 'sale' | 'expense'
 }
 
@@ -111,10 +112,11 @@ async function seedLegacy(seeds: readonly LegacySeed[], scope = { company, owner
       month: seed.date ? Number(seed.date.slice(5, 7)) : (seed.month ?? 10),
       revenue: seed.revenue ?? 150_000,
       cost: seed.cost ?? 100_000,
+      quantity: seed.quantity ?? 1,
     }
   })
   const source = `jsonb_to_recordset($1::jsonb) as r(id uuid, n int, kind text, label text, precision text,
-    date date, year int, month int, revenue bigint, cost bigint)`
+    date date, year int, month int, revenue bigint, cost bigint, quantity int)`
   const params = [JSON.stringify(rows), scope.company, scope.batch]
   await client.query(
     `insert into public.legacy_confirmed_origins (company_id, canonical_origin_key, content_sha256, sheet_index,
@@ -130,7 +132,7 @@ async function seedLegacy(seeds: readonly LegacySeed[], scope = { company, owner
        unit_cost_zero_confirmed, original_snapshot)
      select id, $2, $3, gen_random_uuid(), 'origin-' || n, '${SHA}', 0, n, 'legado.csv', 'Vendas', 'map.v1', now(), $4,
        label, internal.normalize_migration_text_token(label), precision, date, year, month,
-       1, cost, revenue, cost, revenue, true, '{}' from ${source} where kind = 'sale'`,
+       quantity, cost, revenue, cost * quantity, revenue * quantity, true, '{}' from ${source} where kind = 'sale'`,
     [...params, scope.owner],
   )
   await client.query(
@@ -421,6 +423,62 @@ beforeEach(async () => {
 })
 
 afterEach(() => client.query('rollback'))
+
+describe('BI-04 · Entradas da prova mensal', () => {
+  async function readSource(companyId: string, source: 'operational' | 'legacy') {
+    const { rows } = await client.query<{
+      combined: { status: string; activityFingerprint?: string; activityFactCount?: number }
+      original: string
+    }>(
+      `select internal.compute_bi04_monthly_source_evidence($1, $2, 2026, 10) as combined,
+              internal.compute_bi01_period_evidence($1, $2, 2026, 10) ->> 'activity_fingerprint' as original`,
+      [companyId, source],
+    )
+    return rows[0]!
+  }
+
+  it('detecta mudanças no pareamento que preservam a assinatura financeira e isola empresa e competência', async () => {
+    const [legacy] = await seedLegacy([{ label: 'Peça legada' }])
+    const [sale] = await seedSales([{ titles: ['Peça operacional'], date: '2026-10-12' }])
+    const operationalBefore = await readSource(company, 'operational')
+    const legacyBefore = await readSource(company, 'legacy')
+    for (const evidence of [operationalBefore, legacyBefore]) {
+      expect(evidence.combined).toMatchObject({
+        status: 'available', activityFactCount: 1, activityFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+      })
+    }
+    await seedSales([{ titles: ['Outra empresa'], date: '2026-10-12' }], otherCompany)
+    await seedLegacy([{ label: 'Outro mês', month: 9 }])
+    expect(await readSource(company, 'operational')).toEqual(operationalBefore)
+    expect(await readSource(company, 'legacy')).toEqual(legacyBefore)
+
+    // Simulação de restauração privilegiada. Esta fixture inteira é desfeita em afterEach.
+    await client.query('set local session_replication_role = replica')
+    await client.query("update public.sale_lines set title = 'GPU alterada' where sale_id = $1", [sale])
+    await client.query("update public.legacy_sales_records set normalized_product_name = 'gpu alterada' where id = $1", [legacy])
+    await client.query('set local session_replication_role = origin')
+    const operationalAfter = await readSource(company, 'operational')
+    const legacyAfter = await readSource(company, 'legacy')
+    for (const [before, after] of [[operationalBefore, operationalAfter], [legacyBefore, legacyAfter]] as const) {
+      expect(after.original).toBe(before.original)
+      expect(after.combined.activityFactCount).toBe(before.combined.activityFactCount)
+      expect(after.combined.activityFingerprint).not.toBe(before.combined.activityFingerprint)
+    }
+  })
+
+  it('fica indisponível quando a soma da BI-01 excede bigint e mantém a função privada', async () => {
+    await seedLegacy(Array.from({ length: 93 }, () => ({
+      label: 'Venda no teto', revenue: 100_000_000_000, cost: 1, quantity: 1_000_000,
+    })))
+    const { rows } = await client.query<{ evidence: unknown; authenticated: boolean; anon: boolean }>(
+      `select internal.compute_bi04_monthly_source_evidence($1, 'legacy', 2026, 10) as evidence,
+         has_function_privilege('authenticated', 'internal.compute_bi04_monthly_source_evidence(uuid,text,integer,integer)', 'EXECUTE') as authenticated,
+         has_function_privilege('anon', 'internal.compute_bi04_monthly_source_evidence(uuid,text,integer,integer)', 'EXECUTE') as anon`,
+      [company],
+    )
+    expect(rows).toEqual([{ evidence: { status: 'numeric_overflow' }, authenticated: false, anon: false }])
+  })
+})
 
 describe('MIG-03 · autorização e forma do pedido', () => {
   it('exige sessão e owner ativo antes de validar ou ler qualquer dado', async () => {
