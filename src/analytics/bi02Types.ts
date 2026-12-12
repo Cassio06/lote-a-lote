@@ -256,6 +256,35 @@ export type Bi02Metric<T> =
 export interface Bi02CoverageEvidence {
   readonly declared: DeclaredPeriodCoverage
   readonly note?: string | null
+  /** Fonte a que a evidência se refere (aditivo; ausente nos fatos sintéticos antigos). */
+  readonly source?: ConcreteAnalyticsDataSource
+  /** Cobertura por intervalo, uma linha por competência tocada pelo recorte (aditivo). */
+  readonly intervals?: readonly Bi02CoverageInterval[]
+}
+
+/**
+ * Por que um intervalo tem a cobertura que tem. Fechamento é a autoridade (BI-01); os demais
+ * valores só rebaixam, nunca promovem.
+ */
+export type Bi02CoverageIntervalBasis =
+  | 'closing_valid'
+  | 'closing_invalidated_by_retroactive_change'
+  | 'no_closing'
+  | 'legacy_month_only_without_daily_granularity'
+  | 'result_truncated'
+  | 'changed_during_read'
+
+export interface Bi02CoverageInterval {
+  readonly source: ConcreteAnalyticsDataSource
+  /** Competência tocada (`YYYY-MM`). */
+  readonly competenceKey: string
+  /** Parte da competência dentro do recorte (dias inclusivos, fuso da empresa). */
+  readonly startDate: string
+  readonly endDate: string
+  readonly declared: DeclaredPeriodCoverage
+  readonly basis: Bi02CoverageIntervalBasis
+  readonly closingId: string | null
+  readonly closingSequence: number | null
 }
 
 export interface Bi02CoverageSummary {
@@ -265,6 +294,9 @@ export interface Bi02CoverageSummary {
   readonly verified: boolean
   /** Motivo aplicado às métricas quando a cobertura não está verificada. */
   readonly reason: 'missing_period_coverage_evidence' | 'partial_period_coverage' | null
+  readonly source?: ConcreteAnalyticsDataSource
+  readonly intervals?: readonly Bi02CoverageInterval[]
+  readonly note?: string | null
 }
 
 // =============================================================================
@@ -680,9 +712,29 @@ export interface Bi02ProfitCoverage {
   readonly adjustments: Bi02AdjustmentAccounting
 }
 
+/** Uma coleção lida do banco por páginas; `truncated` impede que o resultado pareça completo. */
+export interface Bi02RetrievalSection {
+  readonly section: 'sale_facts' | 'adjustments' | 'movements' | 'cohort' | 'legacy_sales'
+  readonly pages: number
+  readonly rows: number
+  readonly pageSize: number
+  /** `true` quando o limite de páginas foi atingido com `has_more`: a coleção está incompleta. */
+  readonly truncated: boolean
+}
+
+export interface Bi02RetrievalSummary {
+  readonly pageSize: number
+  readonly maxPagesPerSection: number
+  readonly maxRowsPerSection: number
+  readonly sections: readonly Bi02RetrievalSection[]
+  readonly truncated: boolean
+}
+
 export interface Bi02RankingsReport {
   readonly available: true
   readonly coverage: Bi02CoverageSummary
+  /** Como os fatos foram lidos (adaptador Supabase); ausente em fatos fornecidos diretamente. */
+  readonly retrieval?: Bi02RetrievalSummary
   readonly contractVersion: typeof BI02_CONTRACT_VERSION
   readonly scope: Bi02ScopeSnapshot
   readonly groups: readonly Bi02GroupAnalytics[]

@@ -11,3 +11,12 @@ export {
 } from './supabaseAnalyticsService'
 export * from './bi02Types'
 export * from './bi02Domain'
+export * from './bi02Coverage'
+export * from './bi02Payloads'
+export {
+  BI02_DEFAULT_MAX_PAGES_PER_SECTION,
+  BI02_DEFAULT_PAGE_SIZE,
+  BI02_MAX_WINDOW_DAYS,
+  createSupabaseBi02AnalyticsService,
+  type SupabaseBi02ServiceOptions,
+} from './supabaseBi02AnalyticsService'
