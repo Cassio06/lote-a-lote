@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { Client } from 'pg'
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it } from 'vitest'
@@ -543,6 +543,59 @@ describe('BI-04 · Captura mensal anterior ao corte', () => {
     expect(await capture('2026-11-30')).toEqual({
       status: 'unavailable', reason: 'rows_before_attested_window', rowsBeforeWindow: { operational: 0, legacy: 1 },
     })
+  })
+})
+
+describe('BI-04 · Vínculo da base mensal à revisão', () => {
+  async function reviewRaw(includeMonthlyHistoryProof?: true) {
+    const input = includeMonthlyHistoryProof === undefined ? review() : { ...review(), includeMonthlyHistoryProof }
+    const { rows } = await client.query<{
+      data: { contentHash: string; reviewContextHash: string; context: { monthlyHistoryProof?: Record<string, unknown> } }
+    }>('select public.review_migration_opening($1, $2) as data', [company, JSON.stringify(input)])
+    return rows[0]!.data
+  }
+
+  it('preserva a revisão v4 antiga e vincula o digest mensal apenas com opt-in', async () => {
+    await client.query("select set_config('request.jwt.claim.sub', $1, true)", [owner])
+    expect((await reviewRaw(true)).context.monthlyHistoryProof).toEqual({ status: 'empty' })
+    await seedLegacy([{ label: 'Outubro', month: 10 }])
+    const base = await reviewRaw()
+    const optedIn = await reviewRaw(true)
+    const proof = optedIn.context.monthlyHistoryProof!
+    expect(base.context).not.toHaveProperty('monthlyHistoryProof')
+    expect(optedIn.contentHash).toBe(base.contentHash)
+    expect(proof).toEqual({
+      status: 'available', windowFromMonth: '2026-10', monthCount: 1,
+      sourceMonthsDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    })
+    const canonicalMonthlyProof = Object.fromEntries(Object.entries(proof).sort(([a], [b]) => a.localeCompare(b, 'en')))
+    const canonical = JSON.stringify({ baseReviewContextHash: base.reviewContextHash, monthlyHistoryProof: canonicalMonthlyProof })
+    expect(optedIn.reviewContextHash).toBe(createHash('sha256').update(canonical).digest('hex'))
+
+    await seedLegacy([{ label: 'Inclusão retroativa', month: 9 }])
+    const staleVersion = `${optedIn.contentHash}.${optedIn.reviewContextHash}`
+    await client.query('savepoint before_confirmation')
+    await expect(client.query(
+      'select * from public.confirm_migration_opening($1, $2, $3, true, $4)',
+      [company, randomUUID(), staleVersion, JSON.stringify({ ...review(), includeMonthlyHistoryProof: true })],
+    )).rejects.toMatchObject({ code: 'P0412' })
+    await client.query('rollback to savepoint before_confirmation')
+    const current = await reviewRaw(true)
+    expect(current.context.monthlyHistoryProof?.sourceMonthsDigest).not.toBe(proof.sourceMonthsDigest)
+    expect(current.contentHash).toBe(base.contentHash)
+  })
+
+  it('carrega indisponibilidade de forma explícita e rejeita prova fornecida pelo cliente', async () => {
+    await client.query("select set_config('request.jwt.claim.sub', $1, true)", [owner])
+    await seedLegacy([{ label: 'Fato anterior ao limite', year: 2016, month: 10 }])
+    expect((await reviewRaw(true)).context.monthlyHistoryProof).toEqual({ status: 'unavailable' })
+    for (const extraFields of [{ includeMonthlyHistoryProof: false }, { monthlyHistoryProof: { status: 'empty' } }]) {
+      await client.query('savepoint invalid_payload')
+      await expect(client.query('select public.review_migration_opening($1, $2)', [
+        company, JSON.stringify({ ...review(), ...extraFields }),
+      ])).rejects.toMatchObject({ code: '22023' })
+      await client.query('rollback to savepoint invalid_payload')
+    }
   })
 })
 

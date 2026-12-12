@@ -51,6 +51,11 @@ fonte ilegível retornam `unavailable`. O `sourceMonthsDigest` vincula a empresa
 conteúdo mensal. Ele é a parte de fontes da prova e ainda precisa ser ligado à revisão e complementado
 pelos vínculos selados na confirmação.
 
+A migração `20261212120000` adiciona a extensão `includeMonthlyHistoryProof: true` ao pedido v4. O
+contexto devolve apenas situação, digest, mês inicial e quantidade de meses. O hash de revisão combina
+o hash v4 anterior e a extensão. Pedidos antigos preservam o hash original, e revisões com digest
+desatualizado passam pela proteção de concorrência da confirmação, com `P0412`.
+
 1. **Evidência selada**, na transação de `confirm_migration_opening` (já sob a trava exclusiva
    `opening_inputs_lock_key`), no padrão de `opening_cash_coverage_evidence`: tabela append-only, selada com
    `assert_opening_child_in_opening_transaction`, RLS + FORCE RLS, `unique (company_id, opening_id, competence_year, competence_month)`.
