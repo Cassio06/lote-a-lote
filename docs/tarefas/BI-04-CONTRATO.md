@@ -150,6 +150,37 @@ O domínio só calcula valores consolidados (receita, custo conhecido e lucro ge
 4. **Despesas legadas não reconciliadas (`mig03_legacy_expenses_unreconciled`):** não existe deduplicação entre `legacy_period_expenses` e `financial_obligations` (`general_expense`).
 5. **Decisões de produto abertas:** `MIG03-CUTOFF-REAL`, `MIG03-CUTOFF-INCLUSIVITY`, `MIG03-STRADDLING-METHOD`, `MIG03-OVERLAP-VALUE-PRECEDENCE`, `MIG03-OVERLAP-CARDINALITY`, `MIG03-REOPENING` e `D-11/D-18`.
 
+### 3.4 Conferência viva das despesas anteriores ao corte (`20261212200000`)
+
+`public.query_bi04_precutoff_expenses(p_company_id uuid, p_from_month date, p_to_month date) returns jsonb` mostra, para conferência humana, as despesas das duas fontes nos meses inteiros anteriores ao corte. **Não resolve a lacuna 4 acima:** não deduplica, não deduz, não soma as fontes, não decide par e não altera cobertura. O leitor TypeScript ainda não a consome.
+
+- **Natureza e acesso:** `STABLE`, `SECURITY DEFINER`, `search_path = pg_catalog`, somente leitura, resposta montada numa única instrução. `internal.assert_opening_owner` (owner ativo; `42501` para outra empresa, vínculo revogado ou sessão sem identidade); `execute` somente para `authenticated`.
+- **Recorte:** meses informados pelo primeiro dia, em ordem, entre 1970-01 e 2100-12, no máximo 120; fora disso, `22023`.
+- **Elegibilidade:** o último dia do mês não passa de `reference_date` (corte inclusivo), como na apuração mensal de vendas. O mês atravessado nunca entra.
+- **`status`:** `ready`; `no_opening` (sem abertura, `months` vazio mesmo havendo despesas); `no_eligible_months` (abertura existe, recorte todo depois do último mês inteiro).
+
+| Campo | Conteúdo |
+|---|---|
+| `contractVersion`, `singleSnapshot`, `companyId` | `bi04-precutoff-expenses.v1`, `true`, empresa consultada |
+| `requested` / `eligible` | `{fromMonth, toMonth}` em `YYYY-MM`; `eligible` é `null` sem mês elegível |
+| `opening` | `openingId`, `referenceDate`, `reviewVersion`, `contractVersion`, `cutoffSemantics`, `serverTimezone`, `confirmedAt`; `null` sem abertura |
+| `straddlingMonth` | `{competenceKey, withinRequestedWindow, excluded: true}`; `null` sem abertura ou com corte no último dia do mês |
+| `evidence` | `{kind: 'live_read_not_sealed', sealedByOpening: false, promotesCoverage: false}` |
+| `deduction` | `{allowed: false, pendingDecisions: ['D-11','D-18']}` |
+| `limits`, `truncated` | 25 registros por fonte por mês e 25 pares por mês; `truncated` é `true` se algum bloco foi cortado |
+| `months[]` | todos os meses elegíveis do recorte: `competenceKey`, `legacy`, `operational`, `candidates` |
+
+- **`legacy` e `operational`:** `count`, `subtotalCents`, `records[]`, `omittedRecordCount`. `count` e `subtotalCents` são calculados **antes** do teto. `count = 0` sai com `subtotalCents: null` (ausência); zero declarado sai com `count ≥ 1` e `'0'`.
+  - `legacy.records[]`: `id`, `datePrecision` (`exact_date`/`month_only`), `businessDate` (ou `null`), `label`, `amountCents`, `zeroConfirmed`, `recordedAfterOpening`.
+  - `operational.records[]`: `id`, `datePrecision: 'exact_date'`, `competenceDate`, `label`, `counterpartyName`, `amountCents` (valor original), `status`, `recordedAfterOpening`. Só `general_expense` não cancelada.
+  - Valores em centavos, texto decimal exato. Não existe total combinado.
+- **`candidates`:** `{totalCount, items[], omittedCount}`. Um par só existe com a **mesma competência mensal** e valor igual ou rótulo igual depois de `internal.normalize_migration_text_token` (acentos, caixa e espaços). Cada item traz `legacyExpenseId`, `obligationId`, `reasons` (`same_amount`, `same_normalized_label`), `decision: 'undecided'`, `legacyRecordListed` e `operationalRecordListed` (falso quando o par cita um registro cortado pelo teto). Vários pares para o mesmo registro continuam todos indecididos.
+- **Ordem sob o teto:** registros com candidato primeiro, depois data e `id`; pares por `id` legado e `id` operacional.
+
+Limites: é o estado vivo, não a foto da abertura. `recordedAfterOpening` compara `imported_at`/`recorded_at` com `confirmedAt` e não detecta edição, baixa ou cancelamento posteriores (a despesa cancelada some da lista). Ausência de candidato não prova que não há duplicidade: diferença de valor **e** de rótulo, ou competência em outro mês, não é pareada. Os itens além do teto ficam contados, mas esta RPC não os pagina.
+
+Prova: `tests/integration/supabase-bi04-precutoff-expenses.test.ts`.
+
 ---
 
 ## 4. Posição empresarial (D-23) e fotografias condicionais (MIG-04)
@@ -219,6 +250,7 @@ A evidência v4 cobre o saldo de caixa. A conciliação mensal pré-corte exige 
 
 Todas com dados sintéticos.
 
+- `tests/integration/supabase-bi04-precutoff-expenses.test.ts`: conferência de despesas pré-corte (paridade das duas fontes, pares ambíguos, zero × ausência, centavos grandes, recorte e corte, teto, acesso A/B, revogado, anônimo e permissões).
 - `src/analytics/bi04Contract.test.ts`: domínio puro, incluindo a regressão do mês pós-corte sem prova, posição histórica, abertura não lida e o caixa na posição (período exato, zero e ausência, dia do corte, lançamento tardio, empresa e fuso).
 - `src/analytics/supabaseBi04DashboardService.test.ts`: chamadas feitas e omitidas, sem escrita, falha por fonte, sessão expirada, outra empresa, consulta inválida, a leitura pós-corte e a procura de tardios.
 - `tests/integration/supabase-bi04-dashboard.test.ts` (Supabase local descartável): janelas independentes, data passada, legado separado, conciliado antes e depois de um legado pós-corte, conteúdo das tabelas da empresa idêntico antes e depois, exportação, isolamento A/B e anônimo e o caixa pós-abertura (movimento no dia do corte fora, dia seguinte dentro, total sem paginação, retroativo posterior, RLS e a janela de concorrência).
