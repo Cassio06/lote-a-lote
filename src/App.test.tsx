@@ -5,7 +5,18 @@ import { strToU8, zipSync } from 'fflate'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { ParseBrowserMigrationBatch } from './components/migration/MigrationSection'
-import type { BatchParseResult, ParseLocalMigrationBatchOptions } from './migration'
+import {
+  getPendingMigrationController,
+  resetAllPendingMigrationControllers,
+} from './components/migration/pendingMigrationController'
+import { createFakeMigrationService } from './components/migration/migrationReviewTestService'
+import {
+  clearAllPendingMigrationCommandMarkers,
+  loadPendingMigrationCommandMarker,
+  savePendingMigrationCommandMarker,
+  type BatchParseResult,
+  type ParseLocalMigrationBatchOptions,
+} from './migration'
 import {
   clearAllPendingCommandMarkers,
   savePendingCommandMarker,
@@ -215,6 +226,8 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     clearAllPendingCommandMarkers()
     clearAllPendingPriceChangeMarkers()
     clearAllPendingTechnicalEventMarkers()
+    clearAllPendingMigrationCommandMarkers()
+    resetAllPendingMigrationControllers()
     window.history.replaceState(null, '', '/')
     document.documentElement.removeAttribute('data-theme')
     document.documentElement.classList.remove('dark')
@@ -2420,5 +2433,63 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     await waitFor(() => {
       expect(screen.getByText(/Nenhum arquivo na sessão ainda/i)).toBeInTheDocument()
     })
+  })
+
+  it('MIG-02: direciona para Importação quando há marcador opaco pendente após recarga e limpa marcadores/controladores ao sair', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+    const fakeAuth = createFakeAuthService({
+      initialUser: { id: 'u-mig-02', email: 'mig02@exemplo.invalid' },
+      companyAccess: {
+        status: 'authorized',
+        company: {
+          companyId: 'comp-mig-02',
+          companyName: 'Empresa MIG-02 Shell',
+          timezone: 'America/Sao_Paulo',
+          role: 'owner',
+        },
+      },
+    })
+    const mockMigService = createFakeMigrationService()
+
+    savePendingMigrationCommandMarker('u-mig-02', 'comp-mig-02', {
+      commandType: 'confirm_migration_batch',
+      idempotencyKey: 'mig02-reload-key-1',
+      reviewVersion: `${'a'.repeat(64)}.${'b'.repeat(64)}`,
+      startedAt: '2026-12-11T21:00:00.000Z',
+    })
+    const migController = getPendingMigrationController(mockMigService, 'u-mig-02', 'comp-mig-02')
+    expect(migController.getSnapshot().marker?.idempotencyKey).toBe('mig02-reload-key-1')
+
+    render(
+      <App
+        authServiceOverride={fakeAuth.service}
+        acquisitionsServiceOverride={null}
+        inventoryServiceOverride={null}
+        financeServiceOverride={null}
+        reservationsServiceOverride={null}
+        salesServiceOverride={null}
+        exchangesServiceOverride={null}
+        migrationConfirmationServiceOverride={mockMigService}
+        configurationIssueOverride={null}
+      />,
+    )
+
+    // Após recarga com marcador pendente, abre automaticamente Importação com painel de pendência sem reenvio automático
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Confirmação do lote pendente' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Conteúdo indisponível\./i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Verificar no servidor' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /4\. Revisão e confirmação/i })).toBeInTheDocument()
+
+    // Logout limpa marcador opaco e reseta o controlador em memória da sessão
+    const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
+    await user.click(signOutButtons[0]!)
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i }),
+    ).toBeInTheDocument()
+    expect(loadPendingMigrationCommandMarker('u-mig-02', 'comp-mig-02')).toBeNull()
+    expect(migController.getSnapshot().marker).toBeNull()
   })
 })

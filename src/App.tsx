@@ -42,6 +42,7 @@ import {
   MigrationSection,
   type ParseBrowserMigrationBatch,
 } from './components/migration/MigrationSection'
+import { resetAllPendingMigrationControllers } from './components/migration/pendingMigrationController'
 import { ReservationsSection } from './components/reservations/ReservationsSection'
 import { resetAllPendingReservationControllers } from './components/reservations/pendingReservationController'
 import { SalesSection } from './components/sales/SalesSection'
@@ -87,7 +88,13 @@ import {
 import { createSupabaseExchangesService } from './exchanges/supabaseExchangesService'
 import type { ExchangesService } from './exchanges/types'
 import { createAppSupabaseClient } from './lib/supabaseClient'
-import { parseBrowserMigrationBatch } from './migration'
+import {
+  clearAllPendingMigrationCommandMarkers,
+  createSupabaseMigrationConfirmationService,
+  loadPendingMigrationCommandMarker,
+  parseBrowserMigrationBatch,
+  type MigrationConfirmationService,
+} from './migration'
 import { formatPreferenceLabel, formatResolvedThemeLabel } from './theme/theme'
 import { useTheme } from './theme/useTheme'
 
@@ -99,6 +106,7 @@ export interface AppProps {
   readonly reservationsServiceOverride?: ReservationsService | null
   readonly salesServiceOverride?: SalesService | null
   readonly exchangesServiceOverride?: ExchangesService | null
+  readonly migrationConfirmationServiceOverride?: MigrationConfirmationService | null
   readonly parseBrowserMigrationBatchOverride?: ParseBrowserMigrationBatch | null
   readonly configurationIssueOverride?: string | null
 }
@@ -216,6 +224,7 @@ export function App({
   reservationsServiceOverride,
   salesServiceOverride,
   exchangesServiceOverride,
+  migrationConfirmationServiceOverride,
   parseBrowserMigrationBatchOverride,
   configurationIssueOverride,
 }: AppProps = {}) {
@@ -232,7 +241,8 @@ export function App({
       financeServiceOverride !== undefined &&
       reservationsServiceOverride !== undefined &&
       salesServiceOverride !== undefined &&
-      exchangesServiceOverride !== undefined
+      exchangesServiceOverride !== undefined &&
+      migrationConfirmationServiceOverride !== undefined
     ) {
       return null
     }
@@ -244,6 +254,7 @@ export function App({
     exchangesServiceOverride,
     financeServiceOverride,
     inventoryServiceOverride,
+    migrationConfirmationServiceOverride,
     reservationsServiceOverride,
     salesServiceOverride,
   ])
@@ -317,6 +328,16 @@ export function App({
     }
     return createSupabaseExchangesService(sharedSupabaseClient)
   }, [exchangesServiceOverride, sharedSupabaseClient])
+
+  const migrationConfirmationService = useMemo(() => {
+    if (migrationConfirmationServiceOverride !== undefined) {
+      return migrationConfirmationServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseMigrationConfirmationService(sharedSupabaseClient)
+  }, [migrationConfirmationServiceOverride, sharedSupabaseClient])
 
   const configurationIssue =
     configurationIssueOverride !== undefined
@@ -400,6 +421,7 @@ export function App({
   const handledReservationReloadKeyRef = useRef<string | null>(null)
   const handledSaleReloadKeyRef = useRef<string | null>(null)
   const handledExchangeReloadKeyRef = useRef<string | null>(null)
+  const handledMigrationReloadKeyRef = useRef<string | null>(null)
   const activeSaleIdRef = useRef<string | null>(null)
   const activeExchangeIdRef = useRef<string | null>(null)
 
@@ -430,6 +452,7 @@ export function App({
       handledReservationReloadKeyRef.current = null
       handledSaleReloadKeyRef.current = null
       handledExchangeReloadKeyRef.current = null
+      handledMigrationReloadKeyRef.current = null
       activeSaleIdRef.current = null
       activeExchangeIdRef.current = null
       clearAllPendingCommandMarkers()
@@ -443,6 +466,8 @@ export function App({
       resetAllPendingSaleControllers()
       clearAllPendingExchangeCommandMarkers()
       resetAllPendingExchangeControllers()
+      clearAllPendingMigrationCommandMarkers()
+      resetAllPendingMigrationControllers()
     }
   }, [auth.state.status])
 
@@ -866,6 +891,40 @@ export function App({
       active = false
     }
   }, [authenticatedCompanyId, authenticatedUserId, exchangesService])
+
+  // Se houver marcador pendente de migração (MIG-02) após recarga, direciona uma vez para Importar dados.
+  useEffect(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId || !migrationConfirmationService) {
+      return
+    }
+    if (
+      loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingTechnicalEventMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingReservationCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingSaleCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingExchangeCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    ) {
+      return
+    }
+    const marker = loadPendingMigrationCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.commandType}:${marker.idempotencyKey}`
+    if (handledMigrationReloadKeyRef.current === attemptKey) {
+      return
+    }
+    handledMigrationReloadKeyRef.current = attemptKey
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      setActiveSection('importacao')
+    })
+    return () => {
+      active = false
+    }
+  }, [authenticatedCompanyId, authenticatedUserId, migrationConfirmationService])
 
   const handleOpenNewAcquisition = useCallback(() => {
     setRecoveredDetail(null)
@@ -1402,6 +1461,17 @@ export function App({
     setActiveSection('financeiro')
   }, [])
 
+  const handleMigrationPendingMarkerChanged = useCallback(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId) {
+      handledMigrationReloadKeyRef.current = null
+      return
+    }
+    const marker = loadPendingMigrationCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      handledMigrationReloadKeyRef.current = null
+    }
+  }, [authenticatedCompanyId, authenticatedUserId])
+
   const handleSignOut = useCallback(async () => {
     handledReloadKeyRef.current = null
     handledPriceReloadKeyRef.current = null
@@ -1409,6 +1479,7 @@ export function App({
     handledReservationReloadKeyRef.current = null
     handledSaleReloadKeyRef.current = null
     handledExchangeReloadKeyRef.current = null
+    handledMigrationReloadKeyRef.current = null
     activeSaleIdRef.current = null
     activeExchangeIdRef.current = null
     clearAllPendingCommandMarkers()
@@ -1422,6 +1493,8 @@ export function App({
     resetAllPendingSaleControllers()
     clearAllPendingExchangeCommandMarkers()
     resetAllPendingExchangeControllers()
+    clearAllPendingMigrationCommandMarkers()
+    resetAllPendingMigrationControllers()
     setRecoveredDetail(null)
     setReturnAcqOrigin(null)
     setReturnItemOrigin(null)
@@ -1924,6 +1997,9 @@ export function App({
                 key={`${user.id}:${company.companyId}:${migrationSessionNonce}`}
                 userId={user.id}
                 companyId={company.companyId}
+                confirmationService={migrationConfirmationService ?? undefined}
+                onSessionExpired={handleSessionExpired}
+                onPendingMarkerChanged={handleMigrationPendingMarkerChanged}
                 parseBrowserMigrationBatch={
                   parseBrowserMigrationBatchOverride === undefined
                     ? parseBrowserMigrationBatch

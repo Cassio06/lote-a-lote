@@ -61,7 +61,11 @@ jobs:
             echo "Erro: seção real de importação (MIG-01) não encontrada no bundle dist/assets/."
             exit 1
           fi
-          echo "Bundle verificado: ReservationsSection, SalesSection, ExchangesSection e MigrationSection reais presentes e nenhuma credencial encontrada."
+          if ! grep -rq "Confirmar lote no histórico legado" dist/assets/; then
+            echo "Erro: revisão e confirmação de histórico legado (MIG-02) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          echo "Bundle verificado: ReservationsSection, SalesSection, ExchangesSection e MigrationSection (MIG-01/MIG-02) reais presentes e nenhuma credencial encontrada."
 
       - name: Iniciar Supabase efêmero local (Postgres, Auth, PostgREST e Mailpit)
         shell: bash
@@ -243,7 +247,7 @@ jobs:
           LOCAL_SMTP_URL="$SMTP_UI_URL" \
           npm run test:integration
 
-      - name: Verificar App real + Supabase efêmero no Chromium headless (FIN-01, NEG-01 a NEG-03 e MIG-01 em 320/390/1280px)
+      - name: Verificar App real + Supabase efêmero no Chromium headless (FIN-01, NEG-01 a NEG-03 e MIG-01/MIG-02 em 320/390/1280px)
         shell: bash
         run: |
           set -euo pipefail
@@ -309,6 +313,13 @@ jobs:
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
           node scripts/verify-mig01-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mig02-app-supabase-e2e.mjs
 
       - name: Encerrar containers efêmeros do Supabase
         if: always()
