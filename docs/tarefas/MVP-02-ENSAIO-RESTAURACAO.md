@@ -44,7 +44,8 @@ Não entram: `storage` e objetos privados (D-13), demais schemas gerenciados pel
 
 ## Segurança do ensaio
 
-- Não lê `DATABASE_URL`, `SUPABASE_URL` nem chaves do ambiente. Credenciais da origem vêm de `supabase status` e da senha aleatória do destino, só em memória; a saída filtra linhas com chave, senha, token ou URL de conexão.
+- Não lê `DATABASE_URL`, `SUPABASE_URL` nem chaves do ambiente. Credenciais da origem vêm de `supabase status` e da senha aleatória do destino, só em memória; a saída filtra linhas com chave, senha, token ou URL de conexão. A API de origem precisa usar a porta local reservada para o ensaio.
+- O ensaio termina antes de escrever no destino caso encontre relações nos schemas do app.
 - O dump fica num diretório temporário apagado no fim. Nada de dump, chave ou arquivo de ambiente entra no Git.
 - Não toca serviços existentes e nunca usa `supabase stop --all`: encerra com `--project-id` próprio e remove o contêiner de destino pelo nome. Se algo sobrar, remove só os contêineres com o rótulo do projeto.
 

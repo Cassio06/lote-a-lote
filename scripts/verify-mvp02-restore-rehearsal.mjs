@@ -461,6 +461,9 @@ async function connectWhenReady(config, attempts = 45) {
 // ---------------------------------------------------------------------------
 
 async function main() {
+  if (process.argv.length !== 2) {
+    throw new Error('Uso: node scripts/verify-mvp02-restore-rehearsal.mjs')
+  }
   if (docker(['info', '--format', '{{.ServerVersion}}']).status !== 0) {
     console.error('Docker indisponível: o ensaio exige Docker local. Nada foi criado.')
     process.exitCode = 2
@@ -496,16 +499,23 @@ async function main() {
 
     const sourceUrl = new URL(databaseUrl)
     assertEphemeralPostgres('origem', { host: sourceUrl.hostname, port: Number(sourceUrl.port), container: `supabase_db_${projectId}` }, own)
+    const sourceApi = new URL(apiUrl)
+    if (sourceApi.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(sourceApi.hostname) ||
+        Number(sourceApi.port) !== apiPort || sourceApi.pathname !== '/' || sourceApi.username || sourceApi.password) {
+      throw new Error('A API de origem não corresponde à porta local deste ensaio.')
+    }
     check('ORIGEM-EFEMERA', true, `Supabase local recém-criado, porta própria`)
 
     const destPassword = randomBytes(18).toString('hex')
-    created.dest = true
     const dockerRun = docker(['run', '-d', '--name', destName, '--label', `hm.mvp02.run=${runId}`, '-e', `POSTGRES_PASSWORD=${destPassword}`, '-p', `127.0.0.1:${destPort}:5432`, POSTGRES_IMAGE])
     if (dockerRun.status !== 0) throw new Error(`docker run falhou: ${scrub(dockerRun.stderr)}`)
+    created.dest = true
     assertEphemeralPostgres('destino', { host: '127.0.0.1', port: destPort, container: destName }, own)
     destPg = await connectWhenReady({ host: '127.0.0.1', port: destPort, user: 'postgres', password: destPassword, database: 'postgres' })
-    const destEmpty = await destPg.query("select count(*)::int as n from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('public','internal') and c.relkind = 'r'")
-    check('DESTINO-EFEMERO-VAZIO', destEmpty.rows[0].n === 0, 'outro servidor, mesma imagem, sem tabelas do app')
+    const destEmpty = await destPg.query("select count(*)::int as n from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('public','internal')")
+    if (!check('DESTINO-EFEMERO-VAZIO', destEmpty.rows[0].n === 0, 'outro servidor, mesma imagem, sem relações do app')) {
+      throw new Error('Restauração cancelada antes de escrever no destino: há relações existentes.')
+    }
     sourcePg = await connectWhenReady({ connectionString: databaseUrl })
 
     // --- Semeadura: duas empresas, A e B -----------------------------------
@@ -630,7 +640,9 @@ async function main() {
     await sourcePg?.end().catch(() => {})
     await destPg?.end().catch(() => {})
     // Encerra só o que esta execução criou, pelo id do projeto e pelo nome do contêiner de destino.
-    if (created.dest) docker(['rm', '-f', '-v', destName])
+    if (created.dest && inspectContainer(destName)?.labels['hm.mvp02.run'] === runId) {
+      docker(['rm', '-f', '-v', destName])
+    }
     if (created.source) {
       run('npx', ['supabase', 'stop', '--workdir', workdir, '--project-id', projectId, '--no-backup'])
       const leftovers = docker(['ps', '-aq', '--filter', `label=com.supabase.cli.project=${projectId}`]).stdout.split(/\s+/).filter(Boolean)
@@ -649,7 +661,7 @@ async function main() {
   if (failed.length) process.exitCode = 1
 }
 
-const isCliEntrypoint = process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/'))
+const isCliEntrypoint = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])
 if (isCliEntrypoint) {
   main().catch((error) => {
     console.error(scrub(error instanceof Error ? error.message : 'Erro inesperado no ensaio.'))
