@@ -506,6 +506,117 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav) {
   return metrics
 }
 
+async function reloadPage(cdp) {
+  const reloaded = new Promise((resolveReload, rejectReload) => {
+    const timer = setTimeout(() => {
+      offLoad()
+      rejectReload(new Error('Timeout aguardando Page.loadEventFired após Page.reload.'))
+    }, 15_000)
+    const offLoad = cdp.on('Page.loadEventFired', () => {
+      clearTimeout(timer)
+      offLoad()
+      resolveReload()
+    })
+  })
+  await cdp.send('Page.reload', { ignoreCache: false })
+  await reloaded
+}
+
+const KEY_CODES = {
+  Enter: { code: 'Enter', vk: 13, text: '\r' },
+  Escape: { code: 'Escape', vk: 27 },
+  Tab: { code: 'Tab', vk: 9 },
+}
+
+/** Tecla real via CDP (Enter ativa botão, Tab move o foco, Escape fecha o detalhe), sem atalho por script. */
+async function pressKey(cdp, key, { shift = false } = {}) {
+  const def = KEY_CODES[key]
+  if (!def) throw new Error(`Tecla não suportada no E2E: ${key}`)
+  const base = {
+    key,
+    code: def.code,
+    windowsVirtualKeyCode: def.vk,
+    nativeVirtualKeyCode: def.vk,
+    modifiers: shift ? 8 : 0,
+  }
+  await cdp.send('Input.dispatchKeyEvent', { type: def.text ? 'keyDown' : 'rawKeyDown', ...base, ...(def.text ? { text: def.text } : {}) })
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base })
+}
+
+async function waitForCondition(cdp, expression, description, timeoutMs = 10000) {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    if (await cdp.eval(expression)) return
+    await new Promise((r) => setTimeout(r, 120))
+  }
+  const snippet = await cdp.eval(`(document.body?.innerText ?? '').slice(0, 1600)`)
+  throw new Error(`Condição não atendida em ${timeoutMs}ms: ${description}\nTela:\n${snippet}`)
+}
+
+/** Nenhum elemento visível da área indicada pode passar da borda direita da janela (corte sem rolagem). */
+async function assertNoClippedContent(cdp, scopeSelector, contextLabel) {
+  const clipped = await cdp.eval(`(() => {
+    const scope = document.querySelector(${JSON.stringify(scopeSelector)});
+    if (!scope) return { missingScope: true };
+    const limit = document.documentElement.clientWidth;
+    const bad = [];
+    for (const el of scope.querySelectorAll('*')) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (r.right > limit + 1 || r.left < -1) {
+        bad.push({ tag: el.tagName, text: (el.innerText || '').slice(0, 40), left: Math.round(r.left), right: Math.round(r.right) });
+      }
+    }
+    return { limit, bad: bad.slice(0, 5), count: bad.length };
+  })()`)
+  if (clipped.missingScope) {
+    throw new Error(`Área "${scopeSelector}" não encontrada em "${contextLabel}".`)
+  }
+  if (clipped.count > 0) {
+    throw new Error(`Conteúdo fora da janela em "${contextLabel}" (${clipped.limit}px): ${JSON.stringify(clipped)}`)
+  }
+}
+
+async function readActiveElement(cdp) {
+  return cdp.eval(`(() => {
+    const el = document.activeElement;
+    return el ? { tag: el.tagName, id: el.id || null, text: (el.innerText || '').trim().slice(0, 80), aria: el.getAttribute('aria-label') } : null;
+  })()`)
+}
+
+async function readHistoryCards(cdp) {
+  return cdp.eval(`(() => {
+    const cards = Array.from(document.querySelectorAll('ul[aria-label="Lotes confirmados"] > li'));
+    return cards.map((li) => {
+      const counts = {};
+      for (const group of li.querySelectorAll('dl[aria-label="Contagens do lote"] > div')) {
+        counts[group.querySelector('dt')?.innerText.trim() ?? ''] = group.querySelector('dd')?.innerText.trim() ?? '';
+      }
+      const ids = (li.querySelector('p.font-mono')?.innerText ?? '').match(/lote ([0-9a-f-]{12})/);
+      return {
+        title: li.querySelector('h3')?.innerText.trim() ?? '',
+        shortBatchId: ids ? ids[1] : null,
+        counts,
+        text: (li.innerText || '').replace(/\\s+/g, ' '),
+        detailButton: Boolean(li.querySelector('button[aria-label^="Ver detalhes do lote confirmado em"]')),
+      };
+    });
+  })()`)
+}
+
+async function readDetailStat(cdp, label) {
+  return cdp.eval(`(() => {
+    const term = Array.from(document.querySelectorAll('dt')).find((dt) => dt.innerText.trim() === ${JSON.stringify(label)});
+    return term?.nextElementSibling ? term.nextElementSibling.innerText.trim().replace(/\\s+/g, ' ') : null;
+  })()`)
+}
+
+function formatBrlFromCents(cents) {
+  return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
+    .format(Number(BigInt(cents)) / 100)
+    .replace(/\s/g, ' ')
+}
+
 async function queryOperationalSnapshot(pgClient, companyId) {
   const res = await pgClient.query(
     `
@@ -826,19 +937,7 @@ async function main() {
     }
 
     // Recarga real (F5) -> App deve abrir direto na Importação com "Conteúdo indisponível."
-    const reloaded = new Promise((resolveReload, rejectReload) => {
-      const timer = setTimeout(() => {
-        offLoad()
-        rejectReload(new Error('Timeout aguardando Page.loadEventFired após Page.reload.'))
-      }, 15_000)
-      const offLoad = cdp.on('Page.loadEventFired', () => {
-        clearTimeout(timer)
-        offLoad()
-        resolveReload()
-      })
-    })
-    await cdp.send('Page.reload', { ignoreCache: false })
-    await reloaded
+    await reloadPage(cdp)
 
     await waitForText(cdp, 'Confirmação do lote pendente')
     await waitForText(cdp, 'Conteúdo indisponível.')
@@ -871,6 +970,271 @@ async function main() {
     if (markersAfterResolution.length !== 0) {
       throw new Error(`Marcador pendente não foi limpo após reconciliação: ${JSON.stringify(markersAfterResolution)}`)
     }
+
+    // === 3b. Histórico de lotes (RF-10 §3.10.3 passo 9, CA-33): recarga normal, sem marcador pendente ===
+    // Verdade do banco, lida antes de olhar a tela: a interface deve refletir exatamente o que o Supabase guarda.
+    const historyDbBatches = await pgClient.query(
+      `
+        select id::text as id, confirmed_by::text as confirmed_by, summary
+        from public.import_batches
+        where company_id = $1
+        order by confirmed_at desc, id desc
+      `,
+      [companyId],
+    )
+    if (historyDbBatches.rows.length !== 2) {
+      throw new Error(`Histórico: esperados 2 lotes no Postgres, obtidos ${historyDbBatches.rows.length}.`)
+    }
+    const [newestDbBatch, oldestDbBatch] = historyDbBatches.rows
+    const oldDbSales = await pgClient.query(
+      `
+        select id::text as id, product_name, total_cost_cents::text as total_cost_cents,
+               total_revenue_cents::text as total_revenue_cents
+        from public.legacy_sales_records
+        where company_id = $1 and competence_year = 2026 and competence_month = 8
+        order by product_name collate "C" asc
+      `,
+      [companyId],
+    )
+    const oldDbExpenses = await pgClient.query(
+      `
+        select id::text as id, resolved_amount_cents::text as resolved_amount_cents
+        from public.legacy_period_expenses
+        where company_id = $1 and competence_year = 2026 and competence_month = 8
+      `,
+      [companyId],
+    )
+    if (oldDbSales.rows.length !== 2 || oldDbExpenses.rows.length !== 1) {
+      throw new Error(
+        `Histórico: lote antigo deveria ter 2 vendas e 1 despesa no Postgres, obtidos ${oldDbSales.rows.length} e ${oldDbExpenses.rows.length}.`,
+      )
+    }
+    const oldCostCents = oldDbSales.rows.reduce((sum, row) => sum + BigInt(row.total_cost_cents), 0n)
+    const oldRevenueCents = oldDbSales.rows.reduce((sum, row) => sum + BigInt(row.total_revenue_cents), 0n)
+    const oldExpenseCents = BigInt(oldDbExpenses.rows[0].resolved_amount_cents)
+    if (oldCostCents !== 300000n || oldRevenueCents !== 412000n || oldExpenseCents !== 41200n) {
+      throw new Error(
+        `Histórico: totais do lote antigo no Postgres divergem do esperado: ${oldCostCents}/${oldRevenueCents}/${oldExpenseCents}.`,
+      )
+    }
+
+    // Recarga normal: nenhum marcador, nenhum aviso de confirmação pendente, sessão mantida.
+    await reloadPage(cdp)
+    await waitForText(cdp, companyName)
+    await waitForText(cdp, 'Importar planilhas')
+    const pendingAfterNormalReload = await cdp.eval(`(() => {
+      const keys = [];
+      for (let i = 0; i < window.sessionStorage.length; i += 1) {
+        const key = window.sessionStorage.key(i);
+        if (key && key.startsWith('hm.mig02.pending-command.v1:')) keys.push(key);
+      }
+      return { keys, panel: (document.body.innerText || '').includes('Confirmação do lote pendente') };
+    })()`)
+    if (pendingAfterNormalReload.keys.length !== 0 || pendingAfterNormalReload.panel) {
+      throw new Error(`Recarga normal não deveria ter marcador nem painel pendente: ${JSON.stringify(pendingAfterNormalReload)}`)
+    }
+
+    // Acesso pelo App: Início -> Importar planilhas -> Histórico de lotes.
+    await clickButtonByText(cdp, 'Importar planilhas')
+    await waitForText(cdp, 'Preparar planilhas para importação')
+    await clickButtonByText(cdp, 'Histórico de lotes', 'nav[aria-label="Áreas da importação"]', true)
+    await waitForText(cdp, 'Histórico de lotes importados')
+    await waitForText(cdp, 'Mostrando 1 a 2 de 2 lotes · página 1 de 1')
+    const historyListDesktop = await assertViewportLayout(cdp, 'Histórico: lista (1280px)', false)
+    await assertNoClippedContent(cdp, 'section[aria-labelledby="titulo-historico-lotes"]', 'Histórico: lista (1280px)')
+
+    const historyAriaCurrent = await cdp.eval(`(() => {
+      const btn = Array.from(document.querySelectorAll('nav[aria-label="Áreas da importação"] button')).find((b) => b.innerText.trim() === 'Histórico de lotes');
+      return btn?.getAttribute('aria-current') ?? null;
+    })()`)
+    if (historyAriaCurrent !== 'page') {
+      throw new Error(`Aba "Histórico de lotes" deveria estar marcada com aria-current="page", obtido: ${historyAriaCurrent}`)
+    }
+
+    // A lista reflete o banco: ordem mais novo primeiro, id do lote, contagens e ausência de ações bloqueadas.
+    const historyCards = await readHistoryCards(cdp)
+    if (historyCards.length !== 2) {
+      throw new Error(`Histórico: esperados 2 cartões, obtidos ${historyCards.length}: ${JSON.stringify(historyCards)}`)
+    }
+    historyCards.forEach((card, index) => {
+      const dbBatch = historyDbBatches.rows[index]
+      const expectedCounts = {
+        'Vendas gravadas': String(dbBatch.summary.salesReadyToConfirmCount),
+        'Despesas gravadas': String(dbBatch.summary.expensesReadyToConfirmCount),
+        'Mantidas em revisão': String(
+          (dbBatch.summary.salesKeptInReviewCount ?? 0) + (dbBatch.summary.expensesKeptInReviewCount ?? 0),
+        ),
+        'Origem já importada': String(
+          (dbBatch.summary.salesAlreadyExistingCount ?? 0) + (dbBatch.summary.expensesAlreadyExistingCount ?? 0),
+        ),
+      }
+      if (
+        card.shortBatchId !== dbBatch.id.slice(0, 12) ||
+        JSON.stringify(card.counts) !== JSON.stringify(expectedCounts) ||
+        !card.detailButton ||
+        !card.text.includes('Confirmado') ||
+        !card.text.includes('Desfazer indisponível') ||
+        !/Lote confirmado em \d{2}\/\d{2}\/\d{4}/.test(card.title)
+      ) {
+        throw new Error(
+          `Histórico: cartão ${index} diverge do Postgres (${dbBatch.id}): ${JSON.stringify(card)} esperado ${JSON.stringify(expectedCounts)}`,
+        )
+      }
+    })
+    const blockedActions = await cdp.eval(`Array.from(document.querySelectorAll('button')).map((b) => (b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')).filter((t) => /desfazer|reverter|vincular|mesclar|exportar/i.test(t))`)
+    if (blockedActions.length > 0) {
+      throw new Error(`Histórico não deveria oferecer ações bloqueadas (D-11/D-18): ${JSON.stringify(blockedActions)}`)
+    }
+
+    // Teclado: foco no botão do lote antigo (segundo cartão) e Enter abre o detalhe.
+    const oldShortId = oldestDbBatch.id.slice(0, 12)
+    await cdp.eval(`(() => {
+      const li = Array.from(document.querySelectorAll('ul[aria-label="Lotes confirmados"] > li')).find((item) => item.innerText.includes(${JSON.stringify(oldShortId)}));
+      const btn = li?.querySelector('button');
+      if (!btn) throw new Error('Botão de detalhes do lote antigo não encontrado.');
+      btn.focus();
+    })()`)
+    const focusedOpener = await readActiveElement(cdp)
+    if (focusedOpener?.tag !== 'BUTTON' || !focusedOpener.aria?.startsWith('Ver detalhes do lote confirmado em')) {
+      throw new Error(`Foco deveria estar no botão de detalhes do lote antigo: ${JSON.stringify(focusedOpener)}`)
+    }
+    await pressKey(cdp, 'Enter')
+    await waitForText(cdp, `Detalhe do lote ${oldShortId}`)
+    await waitForText(cdp, 'Período das competências')
+    await waitForCondition(
+      cdp,
+      `document.activeElement && document.activeElement.id === 'titulo-detalhe-lote'`,
+      'foco no título do detalhe ao abrir',
+    )
+
+    // Detalhe do lote antigo real: identificação, proveniência, competência e valores ao centavo.
+    const detail = {
+      status: await readDetailStat(cdp, 'Status'),
+      period: await readDetailStat(cdp, 'Período das competências'),
+      sourceFiles: await readDetailStat(cdp, 'Arquivos de origem'),
+      salesWritten: await readDetailStat(cdp, 'Vendas gravadas no histórico'),
+      expensesWritten: await readDetailStat(cdp, 'Despesas gravadas no histórico'),
+      totalCost: await readDetailStat(cdp, 'Custo total das vendas'),
+      totalRevenue: await readDetailStat(cdp, 'Receita total das vendas'),
+      totalExpenses: await readDetailStat(cdp, 'Total das despesas'),
+    }
+    const expectedDetail = {
+      status: 'Confirmado',
+      period: '08/2026',
+      sourceFiles: '1',
+      salesWritten: '2',
+      expensesWritten: '1',
+      totalCost: formatBrlFromCents(oldCostCents.toString()),
+      totalRevenue: formatBrlFromCents(oldRevenueCents.toString()),
+      totalExpenses: formatBrlFromCents(oldExpenseCents.toString()),
+    }
+    for (const [field, expected] of Object.entries(expectedDetail)) {
+      if (detail[field]?.replace(/\s/g, ' ') !== expected) {
+        throw new Error(`Detalhe do lote antigo: ${field} = ${JSON.stringify(detail[field])}, esperado ${JSON.stringify(expected)}.`)
+      }
+    }
+    if (expectedDetail.totalCost !== 'R$ 3.000,00' || expectedDetail.totalRevenue !== 'R$ 4.120,00' || expectedDetail.totalExpenses !== 'R$ 412,00') {
+      throw new Error(`Valores esperados do lote antigo mudaram de significado: ${JSON.stringify(expectedDetail)}`)
+    }
+
+    const detailText = await cdp.eval(`(document.querySelector('#titulo-detalhe-lote')?.closest('section')?.innerText ?? '').replace(/\\s+/g, ' ')`)
+    const sourceSha12 = hashesBefore.firstXlsx.slice(0, 12)
+    const mustContain = [
+      oldestDbBatch.id,
+      `por ${provisioned.userId}`,
+      'vendas-mig02-2026-08.xlsx · aba “Agosto 2026”',
+      'vendas-mig02-2026-08.xlsx · aba “Agosto 2026” · linha 3',
+      'vendas-mig02-2026-08.xlsx · aba “Agosto 2026” · linha 4',
+      `SHA-256 ${sourceSha12}`,
+      '08/2026 · mês, sem dia',
+      'custo R$ 3.000,00 · receita R$ 3.800,00',
+      'custo R$ 0,00 · receita R$ 320,00',
+      'valor R$ 412,00 · não pago, sem caixa',
+      '08/2026 · somente mês',
+      'Nenhuma reversão é oferecida',
+      ...oldDbSales.rows.map((row) => row.id),
+      ...oldDbExpenses.rows.map((row) => row.id),
+    ]
+    const missing = mustContain.filter((needle) => !detailText.includes(needle))
+    if (missing.length > 0) {
+      throw new Error(`Detalhe do lote antigo sem proveniência/valores esperados: ${JSON.stringify(missing)}\n${detailText.slice(0, 2400)}`)
+    }
+    if (/recibo recuperado|primeira gravação/.test(detailText)) {
+      throw new Error('Detalhe do histórico não deveria exibir "recibo recuperado" nem "primeira gravação".')
+    }
+    const detailBlockedActions = await cdp.eval(`Array.from(document.querySelectorAll('#titulo-detalhe-lote ~ button, section[aria-labelledby="titulo-detalhe-lote"] button')).map((b) => (b.innerText || '').trim()).filter((t) => t !== 'Voltar ao histórico')`)
+    if (detailBlockedActions.length > 0) {
+      throw new Error(`Detalhe só pode oferecer "Voltar ao histórico": ${JSON.stringify(detailBlockedActions)}`)
+    }
+    const historyDetailDesktop = await assertViewportLayout(cdp, 'Histórico: detalhe (1280px)', false)
+    await assertNoClippedContent(cdp, 'section[aria-labelledby="titulo-detalhe-lote"]', 'Histórico: detalhe (1280px)')
+
+    // Escape fecha o detalhe, volta à mesma lista e devolve o foco ao botão do lote que abriu.
+    await pressKey(cdp, 'Escape')
+    await waitForText(cdp, 'Mostrando 1 a 2 de 2 lotes · página 1 de 1')
+    await waitForCondition(
+      cdp,
+      `(() => { const el = document.activeElement; return Boolean(el && el.tagName === 'BUTTON' && (el.getAttribute('aria-label') || '').startsWith('Ver detalhes do lote confirmado em') && el.closest('li')?.innerText.includes(${JSON.stringify(oldShortId)})); })()`,
+      'foco devolvido ao botão do lote antigo após Escape',
+    )
+    const detailGone = await cdp.eval(`!document.querySelector('#titulo-detalhe-lote')`)
+    if (!detailGone) {
+      throw new Error('O detalhe deveria ter sido fechado após Escape.')
+    }
+
+    // Reabre pelo teclado e confere a ordem do Tab: título -> "Voltar ao histórico" (topo).
+    await pressKey(cdp, 'Enter')
+    await waitForCondition(
+      cdp,
+      `document.activeElement && document.activeElement.id === 'titulo-detalhe-lote'`,
+      'foco no título do detalhe ao reabrir',
+    )
+    await pressKey(cdp, 'Tab')
+    const afterTab = await readActiveElement(cdp)
+    if (afterTab?.tag !== 'BUTTON' || afterTab.text !== 'Voltar ao histórico') {
+      throw new Error(`Tab a partir do título do detalhe deveria alcançar "Voltar ao histórico": ${JSON.stringify(afterTab)}`)
+    }
+
+    // Responsivo com o detalhe aberto: 390 e 320, sem rolagem horizontal nem conteúdo cortado.
+    const historyDetailViewports = {}
+    for (const [width, height] of [
+      [390, 844],
+      [320, 680],
+    ]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true })
+      const label = `Histórico: detalhe (${width}px)`
+      historyDetailViewports[width] = await assertViewportLayout(cdp, label, true)
+      await assertNoClippedContent(cdp, 'section[aria-labelledby="titulo-detalhe-lote"]', label)
+    }
+
+    // Retorno à lista pelo botão (320px) e a lista nos dois celulares.
+    await clickButtonByText(cdp, 'Voltar ao histórico', 'section[aria-labelledby="titulo-detalhe-lote"]', true)
+    await waitForText(cdp, 'Mostrando 1 a 2 de 2 lotes · página 1 de 1')
+    await waitForCondition(
+      cdp,
+      `(() => { const el = document.activeElement; return Boolean(el && el.tagName === 'BUTTON' && el.closest('li')?.innerText.includes(${JSON.stringify(oldShortId)})); })()`,
+      'foco devolvido ao botão do lote antigo após "Voltar ao histórico"',
+    )
+    const historyListViewports = {}
+    for (const [width, height] of [
+      [320, 680],
+      [390, 844],
+    ]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true })
+      const label = `Histórico: lista (${width}px)`
+      historyListViewports[width] = await assertViewportLayout(cdp, label, true)
+      await assertNoClippedContent(cdp, 'section[aria-labelledby="titulo-historico-lotes"]', label)
+      const tooSmall = await cdp.eval(`Array.from(document.querySelectorAll('ul[aria-label="Lotes confirmados"] button')).filter((b) => { const r = b.getBoundingClientRect(); return r.height < 44; }).length`)
+      if (tooSmall > 0) {
+        throw new Error(`${label}: ${tooSmall} botão(ões) de detalhe abaixo de 44px de altura.`)
+      }
+    }
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    })
 
     // Logout limpa sessão e não deixa resíduo
     await clickButtonByText(cdp, 'Sair', 'aside[aria-label="Navegação lateral do aplicativo"]', true)
@@ -1037,6 +1401,15 @@ async function main() {
           mobile320Preview,
           mobile390Report,
           desktopRecovered,
+          history: {
+            listDesktop: historyListDesktop,
+            detailDesktop: historyDetailDesktop,
+            detailViewports: historyDetailViewports,
+            listViewports: historyListViewports,
+            oldBatchId: oldestDbBatch.id,
+            newestBatchId: newestDbBatch.id,
+            detail,
+          },
           batchesConfirmed: dbBatches.rows.length,
           legacySalesPersisted: dbSales.rows.length,
           legacyExpensesPersisted: dbExpenses.rows.length,
