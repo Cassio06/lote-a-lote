@@ -371,6 +371,8 @@ async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, descript
     'conferência válida concluída e ciência liberada',
   )
   await waitForText(cdp, 'Lançamentos de caixa até o corte')
+  await waitForText(cdp, 'Base mensal até o corte')
+  await waitForText(cdp, 'Não há histórico mensal até o corte.')
 }
 
 async function queryCompanyCounts(pgClient, companyId) {

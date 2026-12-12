@@ -426,7 +426,7 @@ export function App({
     if (!sharedSupabaseClient) {
       return null
     }
-    return createSupabaseMigrationOpeningService(sharedSupabaseClient)
+    return createSupabaseMigrationOpeningService(sharedSupabaseClient, { includeMonthlyHistoryProof: true })
   }, [migrationOpeningReviewServiceOverride, sharedSupabaseClient])
 
   const analyticsService = useMemo<AnalyticsService | null>(() => {
