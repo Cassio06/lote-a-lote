@@ -2,9 +2,12 @@ import { formatBrlCents } from '../../domain/acquisitions'
 import type { MoneyCents } from '../../domain/contracts'
 import type {
   AdjustmentDraftView,
+  CashMovement,
+  ChargeRecoveryDraftView,
   DisposalDraftView,
   EffectKind,
   InspectionStatus,
+  RefundDraftView,
   SaleLineState,
 } from './adjustmentTypes'
 
@@ -24,11 +27,11 @@ const MONTH_NAMES = [
 ] as const
 
 export const EFFECT_KIND_LABELS: Readonly<Record<EffectKind, string>> = {
-  sale_adjustment: 'Ajuste gerencial da venda',
+  sale_adjustment: 'Ajuste de receita',
+  physical_return: 'Retorno físico ao estoque',
   balance_cancellation: 'Cancelamento de saldo a receber',
   cash_refund: 'Reembolso efetivo',
-  fee_charge: 'Taxas e fretes mantidos como encargo',
-  physical_return: 'Devolução física',
+  charge_recovery: 'Recuperação documentada de encargo',
   disposal_loss: 'Perda gerencial por descarte',
 }
 
@@ -74,11 +77,47 @@ export function describeUnit(sku: string | null, serial: string | null): string 
   return parts.length > 0 ? parts.join(' · ') : 'Sem SKU ou série'
 }
 
-/** O rascunho de estorno só conta o reembolso quando ele está ligado. */
+export const CASH_MOVEMENT_LABELS: Readonly<Record<CashMovement, string>> = {
+  none: 'Sem movimento de caixa',
+  outflow: 'Saída de caixa',
+  inflow: 'Entrada de caixa',
+}
+
+/** Igualdade de rascunhos: espaços nas pontas não mudam o conteúdo. */
+function trimmed(record: Readonly<Record<string, string>>): readonly (readonly [string, string])[] {
+  return Object.keys(record)
+    .sort()
+    .map((key) => [key, (record[key] ?? '').trim()] as const)
+}
+
 export function sameAdjustmentDraft(a: AdjustmentDraftView, b: AdjustmentDraftView): boolean {
-  if (a.reversalDate !== b.reversalDate || a.includeRefund !== b.includeRefund) return false
-  if (!a.includeRefund) return true
-  return a.refundDate === b.refundDate && a.refundAmount.trim() === b.refundAmount.trim()
+  return (
+    a.effectiveDate === b.effectiveDate &&
+    a.reason.trim() === b.reason.trim() &&
+    a.cancelReceivable.trim() === b.cancelReceivable.trim() &&
+    JSON.stringify(trimmed(a.lineRevenue)) === JSON.stringify(trimmed(b.lineRevenue))
+  )
+}
+
+export function sameRefundDraft(a: RefundDraftView, b: RefundDraftView): boolean {
+  return (
+    a.sourceKey === b.sourceKey &&
+    a.amount.trim() === b.amount.trim() &&
+    a.effectiveDate === b.effectiveDate &&
+    a.paymentMethod === b.paymentMethod &&
+    a.reason.trim() === b.reason.trim()
+  )
+}
+
+export function sameChargeRecoveryDraft(a: ChargeRecoveryDraftView, b: ChargeRecoveryDraftView): boolean {
+  return (
+    a.chargeId === b.chargeId &&
+    a.amount.trim() === b.amount.trim() &&
+    a.effectiveDate === b.effectiveDate &&
+    a.paymentMethod === b.paymentMethod &&
+    a.creditReference.trim() === b.creditReference.trim() &&
+    a.reason.trim() === b.reason.trim()
+  )
 }
 
 export function sameDisposalDraft(a: DisposalDraftView, b: DisposalDraftView): boolean {

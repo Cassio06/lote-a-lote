@@ -4,8 +4,9 @@ import type { MoneyCents } from '../../domain/contracts'
 import { ReadError } from '../exchanges/exchangeUi'
 import { FIELD, FIELD_LABEL, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { AlertTriangleIcon, CheckCircleIcon, RefreshIcon } from '../Icons'
-import { EFFECT_KIND_LABELS, formatCompetenceMonth, formatMoneyOrUnavailable } from './adjustmentFormat'
-import type { EffectLineView, LoadView, OperationView } from './adjustmentTypes'
+import { CASH_MOVEMENT_LABELS, EFFECT_KIND_LABELS, formatCompetenceMonth, formatMoneyOrUnavailable } from './adjustmentFormat'
+import { FACTS_GRID, Fact } from '../reservations/reservationUi'
+import type { EffectLineView, LoadView, OperationView, ReviewFactView } from './adjustmentTypes'
 
 const BADGE = 'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold'
 
@@ -128,7 +129,7 @@ export function EffectList({ effects, label }: { readonly effects: readonly Effe
         <li key={effect.key} className="hm-surface-subtle flex min-w-0 flex-col gap-2 rounded-xl p-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-bold text-[var(--hm-text)]">{effect.label || EFFECT_KIND_LABELS[effect.kind]}</span>
-            {effect.cashMovement === 'outflow' ? <Badge tone="attention">Saída de caixa</Badge> : <Badge>Sem movimento de caixa</Badge>}
+            <Badge tone={effect.cashMovement === 'none' ? 'neutral' : 'attention'}>{CASH_MOVEMENT_LABELS[effect.cashMovement]}</Badge>
           </div>
           <dl className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-3">
             <div className="min-w-0">
@@ -156,6 +157,22 @@ export function EffectList({ effects, label }: { readonly effects: readonly Effe
         </li>
       ))}
     </ul>
+  )
+}
+
+/** Números da revisão calculados pelo domínio; ausência aparece como "não apurado". */
+export function ReviewFacts({ facts }: { readonly facts: readonly ReviewFactView[] }) {
+  return (
+    <dl className={FACTS_GRID}>
+      {facts.map((fact) => (
+        <Fact
+          key={fact.key}
+          label={fact.label}
+          value={formatMoneyOrUnavailable(fact.cents, fact.emptyLabel)}
+          note={fact.note}
+        />
+      ))}
+    </dl>
   )
 }
 

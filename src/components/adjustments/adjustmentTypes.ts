@@ -33,11 +33,13 @@ export type OperationView =
 
 export type EffectKind =
   | 'sale_adjustment'
+  | 'physical_return'
   | 'balance_cancellation'
   | 'cash_refund'
-  | 'fee_charge'
-  | 'physical_return'
+  | 'charge_recovery'
   | 'disposal_loss'
+
+export type CashMovement = 'none' | 'outflow' | 'inflow'
 
 /** Um fato com data e valor próprios, devolvido pela revisão. Valor negativo reduz o resultado. */
 export interface EffectLineView {
@@ -49,7 +51,7 @@ export interface EffectLineView {
   /** Mês de competência (AAAA-MM), quando o fato entra em resultado gerencial. */
   readonly competenceMonth: string | null
   readonly amountCents: MoneyCents | null
-  readonly cashMovement: 'none' | 'outflow'
+  readonly cashMovement: CashMovement
   readonly note?: string
 }
 
@@ -66,6 +68,8 @@ export interface SaleLineView {
   /** Valor rateado registrado na venda original, em centavos exatos. */
   readonly allocatedPriceCents: MoneyCents | null
   readonly unitCostCents: MoneyCents | null
+  /** Valor cobrado da linha que ainda pode receber contra-receita. */
+  readonly remainingAdjustableRevenueCents: MoneyCents | null
   readonly state: SaleLineState
   readonly selectable: boolean
   readonly unavailableReason?: string
@@ -92,29 +96,88 @@ export interface OriginalSaleView {
   readonly history: readonly SaleHistoryEntryView[]
 }
 
-/* ---------- Estorno gerencial ---------- */
+/* ---------- Comandos pós-venda: revisão compartilhada ---------- */
 
-export interface AdjustmentDraftView {
-  readonly reversalDate: string
-  readonly includeRefund: boolean
-  readonly refundDate: string
-  /** Texto digitado em reais; a conversão em centavos é local, só para validar o formato. */
-  readonly refundAmount: string
+/** Um número da revisão, já calculado pelo domínio; `null` é "não apurado". */
+export interface ReviewFactView {
+  readonly key: string
+  readonly label: string
+  readonly cents: MoneyCents | null
+  readonly note?: string
+  /** Texto para `cents === null`; o padrão é "Não apurado". */
+  readonly emptyLabel?: string
 }
 
-export interface AdjustmentReviewView {
+export interface CommandReviewView<TDraft> {
   /** Rascunho para o qual a revisão foi calculada. */
-  readonly forDraft: AdjustmentDraftView
-  readonly saleVersion: number
-  readonly affectedLineLabels: readonly string[]
-  readonly balanceToCancelCents: MoneyCents | null
-  readonly refundCeilingCents: MoneyCents | null
-  readonly effectiveRefundCents: MoneyCents | null
-  readonly retainedChargesCents: MoneyCents | null
+  readonly forDraft: TDraft
+  /** Versão da venda sobre a qual a revisão foi feita. */
+  readonly baseVersion: number
+  readonly facts: readonly ReviewFactView[]
   readonly effects: readonly EffectLineView[]
   readonly blockers: readonly string[]
   readonly warnings: readonly string[]
 }
+
+/* ---------- Ajuste de receita e retorno físico ---------- */
+
+export type AdjustmentKindView = 'physical_return' | 'post_sale_discount' | 'receivable_cancellation'
+
+export interface AdjustmentLineView {
+  readonly lineId: string
+  readonly label: string
+  /** Quanto da linha ainda pode receber contra-receita, só para orientar o campo. */
+  readonly remainingAdjustableCents: MoneyCents | null
+}
+
+export interface AdjustmentDraftView {
+  readonly effectiveDate: string
+  readonly reason: string
+  /** Contra-receita por linha, como digitada em reais. */
+  readonly lineRevenue: Readonly<Record<string, string>>
+  /** Vazio deixa o servidor aplicar o cancelamento de saldo padrão. */
+  readonly cancelReceivable: string
+}
+
+export type AdjustmentReviewView = CommandReviewView<AdjustmentDraftView>
+
+/* ---------- Reembolso efetivo ---------- */
+
+export interface RefundSourceView {
+  readonly key: string
+  readonly label: string
+  readonly receivedOn: string | null
+  readonly refundableRemainingCents: MoneyCents | null
+}
+
+export interface RefundDraftView {
+  readonly sourceKey: string
+  readonly amount: string
+  readonly effectiveDate: string
+  readonly paymentMethod: string
+  readonly reason: string
+}
+
+export type RefundReviewView = CommandReviewView<RefundDraftView>
+
+/* ---------- Recuperação de encargo ---------- */
+
+export interface RecoverableChargeView {
+  readonly chargeId: string
+  readonly label: string
+  readonly recoverableRemainingCents: MoneyCents | null
+}
+
+export interface ChargeRecoveryDraftView {
+  readonly chargeId: string
+  readonly amount: string
+  readonly effectiveDate: string
+  readonly paymentMethod: string
+  readonly creditReference: string
+  readonly reason: string
+}
+
+export type ChargeRecoveryReviewView = CommandReviewView<ChargeRecoveryDraftView>
 
 /* ---------- Peça devolvida em avaliação ---------- */
 
