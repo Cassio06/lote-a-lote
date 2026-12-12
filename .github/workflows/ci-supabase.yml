@@ -65,7 +65,11 @@ jobs:
             echo "Erro: revisão e confirmação de histórico legado (MIG-02) não encontrada no bundle dist/assets/."
             exit 1
           fi
-          echo "Bundle verificado: ReservationsSection, SalesSection, ExchangesSection e MigrationSection (MIG-01/MIG-02) reais presentes e nenhuma credencial encontrada."
+          if ! grep -rq "5. Abertura (prévia)" dist/assets/; then
+            echo "Erro: prévia de abertura (MIG-03) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          echo "Bundle verificado: ReservationsSection, SalesSection, ExchangesSection e MigrationSection (MIG-01/MIG-02/MIG-03) reais presentes e nenhuma credencial encontrada."
 
       - name: Iniciar Supabase efêmero local (Postgres, Auth, PostgREST e Mailpit)
         shell: bash
@@ -194,7 +198,9 @@ jobs:
                     'review_migration_batch',
                     'confirm_migration_batch',
                     'list_import_batches',
-                    'get_import_batch_detail'
+                    'get_import_batch_detail',
+                    'review_migration_opening',
+                    'get_migration_opening_state'
                   )
                 )
               )
@@ -334,6 +340,13 @@ jobs:
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
           node scripts/verify-mig02-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mig03-app-supabase-e2e.mjs
 
       - name: Encerrar containers efêmeros do Supabase
         if: always()

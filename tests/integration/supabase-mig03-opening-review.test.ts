@@ -722,6 +722,44 @@ describe('MIG-03 · sobreposição limitada', () => {
     expect(after.reviewVersion).toBe(before.reviewVersion)
     expect(after.historyDigest).toEqual(before.historyDigest)
   })
+
+  it('usa o fuso válido da empresa para serverTimezone e dia de negócio sem perder paridade de hash', async () => {
+    await client.query("update public.companies set timezone = 'Asia/Tokyo' where id = $1", [company])
+    const expectedDate = await client.query<{ today: string }>(
+      "select (now() at time zone 'Asia/Tokyo')::date::text as today",
+    )
+    const raw = await client.query<{ data: { context: { serverTimezone: string; serverBusinessDate: string } } }>(
+      `select set_config('request.jwt.claim.sub', $3, true), set_config('request.jwt.claims', $4, true),
+         public.review_migration_opening($1, $2) as data`,
+      [company, JSON.stringify(review()), owner, JSON.stringify({ sub: owner })],
+    )
+    expect(raw.rows[0]!.data.context.serverTimezone).toBe('Asia/Tokyo')
+    expect(raw.rows[0]!.data.context.serverBusinessDate).toBe(expectedDate.rows[0]!.today)
+
+    const result = await reviewAsOwner(review())
+    expect(result.resolvedServerBusinessDate).toBe(expectedDate.rows[0]!.today)
+  })
+
+  it('aplica fallback para America/Sao_Paulo quando companies.timezone contém fuso legado inválido (22023)', async () => {
+    await client.query("update public.companies set timezone = 'Invalid/Legacy_Zone' where id = $1", [company])
+    const expectedDate = await client.query<{ today: string }>(
+      "select (now() at time zone 'America/Sao_Paulo')::date::text as today",
+    )
+    const raw = await client.query<{ data: { context: { serverTimezone: string; serverBusinessDate: string } } }>(
+      `select set_config('request.jwt.claim.sub', $3, true), set_config('request.jwt.claims', $4, true),
+         public.review_migration_opening($1, $2) as data`,
+      [company, JSON.stringify(review()), owner, JSON.stringify({ sub: owner })],
+    )
+    expect(raw.rows[0]!.data.context.serverTimezone).toBe('America/Sao_Paulo')
+    expect(raw.rows[0]!.data.context.serverBusinessDate).toBe(expectedDate.rows[0]!.today)
+
+    const result = await reviewAsOwner(review())
+    expect(result.resolvedServerBusinessDate).toBe(expectedDate.rows[0]!.today)
+
+    // Continua recusando acesso sem vínculo owner ativo mesmo com fuso legado inválido.
+    const forbidden = await serviceAs(otherOwner).reviewOpening(review())
+    expect(forbidden).toMatchObject({ ok: false, code: 'forbidden' })
+  })
 })
 
 describe('MIG-03 · lote grande e ausência de efeito', () => {

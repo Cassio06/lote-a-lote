@@ -92,6 +92,7 @@ import { createAppSupabaseClient } from './lib/supabaseClient'
 import {
   clearAllPendingMigrationCommandMarkers,
   createSupabaseMigrationConfirmationService,
+  createSupabaseMigrationOpeningReviewService,
   loadPendingMigrationCommandMarker,
   parseBrowserMigrationBatch,
   type MigrationConfirmationService,
@@ -246,7 +247,8 @@ export function App({
       reservationsServiceOverride !== undefined &&
       salesServiceOverride !== undefined &&
       exchangesServiceOverride !== undefined &&
-      migrationConfirmationServiceOverride !== undefined
+      migrationConfirmationServiceOverride !== undefined &&
+      migrationOpeningReviewServiceOverride !== undefined
     ) {
       return null
     }
@@ -259,6 +261,7 @@ export function App({
     financeServiceOverride,
     inventoryServiceOverride,
     migrationConfirmationServiceOverride,
+    migrationOpeningReviewServiceOverride,
     reservationsServiceOverride,
     salesServiceOverride,
   ])
@@ -347,10 +350,11 @@ export function App({
     if (migrationOpeningReviewServiceOverride !== undefined) {
       return migrationOpeningReviewServiceOverride
     }
-    // Produção habilita a etapa 5 (prévia MIG-03) somente quando o serviço Supabase real
-    // de leitura/conferência da abertura for entregue e ligado aqui.
-    return null
-  }, [migrationOpeningReviewServiceOverride])
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseMigrationOpeningReviewService(sharedSupabaseClient)
+  }, [migrationOpeningReviewServiceOverride, sharedSupabaseClient])
 
   const configurationIssue =
     configurationIssueOverride !== undefined

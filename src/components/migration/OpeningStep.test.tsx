@@ -781,4 +781,57 @@ describe('MIG-03 v3 · contagem exata, limite inferior e agregados do histórico
     expect(digest.getByText('Nenhum ajuste pós-venda no recorte.')).toBeInTheDocument()
     expect(digest.queryByText(/não informada/)).toBeNull()
   })
+
+  it('mostra custo indisponível (sem R$ 0,00) quando há vendas operacionais sem custo disponível', async () => {
+    await reviewedWith({
+      context: {
+        ...OPENING_SERVER_CONTEXT,
+        operationalSales: [operationalSale({ saleId: 'sale-no-cost', totalCostCents: null })],
+      },
+    })
+    const digest = within(screen.getByRole('region', { name: 'Histórico lido (agregados exatos)' }))
+    expect(digest.getByText('Custo operacional (base entrega)').nextElementSibling).toHaveTextContent('Custo indisponível')
+    expect(digest.getByText('Custo operacional (base entrega)').nextElementSibling).not.toHaveTextContent('R$ 0,00')
+    expect(digest.getByText(/Custo operacional indisponível para as 1 venda\(s\)/)).toBeInTheDocument()
+
+    const consolidated = within(screen.getByRole('region', { name: 'Prévia consolidada (cada fato uma vez)' }))
+    expect(consolidated.getByText('Custo conhecido (base entrega)').nextElementSibling).toHaveTextContent('Custo indisponível')
+    expect(consolidated.getByText('Custo conhecido (base entrega)').nextElementSibling).not.toHaveTextContent('R$ 0,00')
+    expect(consolidated.getByText(/Custo consolidado indisponível/)).toBeInTheDocument()
+  })
+
+  it('com cobertura parcial de custo operacional, rotula custo conhecido e indica quantas vendas entram', async () => {
+    await reviewedWith({
+      context: {
+        ...OPENING_SERVER_CONTEXT,
+        operationalSales: [
+          operationalSale({ saleId: 'sale-cost-ok', totalCostCents: cents(120_000) }),
+          operationalSale({ saleId: 'sale-cost-null', totalCostCents: null }),
+        ],
+      },
+    })
+    const digest = within(screen.getByRole('region', { name: 'Histórico lido (agregados exatos)' }))
+    expect(digest.getByText('Custo operacional conhecido (base entrega)').nextElementSibling).toHaveTextContent('R$ 1.200,00')
+    expect(digest.getByText(/entram 1 de 2 venda\(s\) com custo disponível/)).toBeInTheDocument()
+
+    const consolidated = within(screen.getByRole('region', { name: 'Prévia consolidada (cada fato uma vez)' }))
+    expect(consolidated.getByText('Custo conhecido (base entrega)').nextElementSibling).toHaveTextContent('R$ 1.200,00')
+    expect(consolidated.getByText(/Custo conhecido parcial no consolidado/)).toBeInTheDocument()
+  })
+
+  it('preserva R$ 0,00 como valor válido quando houve custo zero confirmado', async () => {
+    await reviewedWith({
+      context: {
+        ...OPENING_SERVER_CONTEXT,
+        operationalSales: [operationalSale({ saleId: 'sale-zero-cost', totalCostCents: cents(0) })],
+      },
+    })
+    const digest = within(screen.getByRole('region', { name: 'Histórico lido (agregados exatos)' }))
+    expect(digest.getByText('Custo operacional (base entrega)').nextElementSibling).toHaveTextContent('R$ 0,00')
+    expect(digest.queryByText(/Custo indisponível|indisponível/i)).toBeNull()
+
+    const consolidated = within(screen.getByRole('region', { name: 'Prévia consolidada (cada fato uma vez)' }))
+    expect(consolidated.getByText('Custo conhecido (base entrega)').nextElementSibling).toHaveTextContent('R$ 0,00')
+    expect(consolidated.queryByText(/Custo indisponível|indisponível/i)).toBeNull()
+  })
 })

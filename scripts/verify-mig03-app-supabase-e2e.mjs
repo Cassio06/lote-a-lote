@@ -26,7 +26,7 @@ const REPO_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const VITE_BIN = resolve(REPO_DIR, 'node_modules', 'vite', 'bin', 'vite.js')
 const APP_PORT = 4185
 const CDP_PORT = 9235
-const REVIEW_RPC_PATTERN = (process.env.MIG03_REVIEW_RPC_PATTERN || 'review_opening').trim()
+const REVIEW_RPC_PATTERN = (process.env.MIG03_REVIEW_RPC_PATTERN || 'review_migration_opening').trim()
 
 function requireEnv(name, fallbackName) {
   const value = process.env[name]?.trim() || (fallbackName ? process.env[fallbackName]?.trim() : '')
@@ -1018,9 +1018,12 @@ async function main() {
       'Confira as unidades parecidas',
       'pelo menos 21 (mostrando 20)',
       'Busca parcial: só vincular ou manter',
+      'Confira os pares da linha para decidir.',
       straddlingMonthLabel,
       'Só o mês é conhecido. O sistema não deduz o lado do corte',
       'Fora do consolidado',
+      'Base dos valores operacionais: leitura na entrega',
+      'Nenhum ajuste pós-venda no recorte.',
       'Não presume dívida liquidada',
     ]
     const missingInitial = mustHaveInitial.filter((needle) => !reviewText.includes(needle))

@@ -181,18 +181,34 @@ export function ConsolidatedPreview({
   readonly adjustments?: number | null
   readonly compactBasis?: boolean
 }) {
+  const hasFacts = preview.consolidatedFactsCount > 0
+  const costUnavailable = hasFacts && preview.costCoverage === 'none'
+  const costPartial = hasFacts && preview.costCoverage === 'partial'
   return (
     <Section title="Prévia consolidada (cada fato uma vez)">
       <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
         <Stat label="Fatos consolidados" value={preview.consolidatedFactsCount} />
         <Stat label="Valor cobrado (base entrega)" value={formatBrlCents(preview.consolidatedRevenueAggregateCents)} />
-        <Stat label="Custo conhecido (base entrega)" value={formatBrlCents(preview.consolidatedKnownCostAggregateCents)} />
+        <Stat
+          label="Custo conhecido (base entrega)"
+          value={costUnavailable ? 'Custo indisponível' : formatBrlCents(preview.consolidatedKnownCostAggregateCents)}
+          tone={costUnavailable || costPartial ? 'attention' : 'default'}
+        />
         <Stat label="Busca de sobreposição" value={COVERAGE_LABELS[preview.overlapReviewCoverage]} tone={preview.overlapReviewCoverage === 'complete' ? 'gain' : 'attention'} />
         <Stat label="Vinculados (contados uma vez)" value={preview.linkedCountedOnceCount} />
         <Stat label="Ocorrências distintas" value={preview.distinctOccurrencesCount} />
         <Stat label="Só legado verificado" value={preview.legacyOnlyReconciledCount} />
         <Stat label="Só operacional" value={preview.operationalOnlyCount} />
       </dl>
+      {costUnavailable ? (
+        <p className="text-[11px] leading-snug text-[var(--hm-attention)]">
+          Custo consolidado indisponível: nenhum fato consolidado tem custo disponível; ausência não vira R$ 0,00.
+        </p>
+      ) : costPartial ? (
+        <p className="text-[11px] leading-snug text-[var(--hm-attention)]">
+          Custo conhecido parcial no consolidado: soma somente os fatos com custo disponível.
+        </p>
+      ) : null}
       <DeliveryBasisNote adjustments={adjustments} compact={compactBasis} />
       <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">
         Ficam fora e continuam consultáveis na própria fonte: sem conciliação {preview.excludedUnreconciledLegacyCount} · valores
@@ -208,13 +224,19 @@ export function ConsolidatedPreview({
  * mês atravessado e de posteriores ao corte podem vir recortados, mas a contagem é exata.
  */
 export function HistoryDigestView({ digest }: { readonly digest: OpeningHistoryDigest }) {
-  const { straddling, afterCutoff } = digest
+  const { operational, straddling, afterCutoff } = digest
+  const opCostUnavailable = operational.count > 0 && operational.costKnownCount === 0
+  const opCostPartial = operational.count > 0 && operational.costKnownCount > 0 && operational.costKnownCount < operational.count
   return (
     <Section title="Histórico lido (agregados exatos)">
       <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-        <Stat label="Vendas operacionais" value={digest.operational.count} />
-        <Stat label="Valor cobrado operacional (base entrega)" value={formatBrlCents(digest.operational.revenueAggregateCents)} />
-        <Stat label="Custo operacional (base entrega)" value={formatBrlCents(digest.operational.costAggregateCents)} />
+        <Stat label="Vendas operacionais" value={operational.count} />
+        <Stat label="Valor cobrado operacional (base entrega)" value={formatBrlCents(operational.revenueAggregateCents)} />
+        <Stat
+          label={opCostPartial ? 'Custo operacional conhecido (base entrega)' : 'Custo operacional (base entrega)'}
+          value={opCostUnavailable ? 'Custo indisponível' : formatBrlCents(operational.costAggregateCents)}
+          tone={opCostUnavailable || opCostPartial ? 'attention' : 'default'}
+        />
         <Stat label="Legado verificado, sem par" value={digest.legacyVerifiedNoCandidate.count} />
         <Stat
           label="Legado sem busca verificável"
@@ -224,6 +246,15 @@ export function HistoryDigestView({ digest }: { readonly digest: OpeningHistoryD
         <Stat label="Registros no mês atravessado" value={straddling.recordCount} />
         <Stat label="Registros depois do corte" value={afterCutoff.recordCount} />
       </dl>
+      {opCostUnavailable ? (
+        <p className="text-[11px] leading-snug text-[var(--hm-attention)]">
+          Custo operacional indisponível para as {operational.count} venda(s) no recorte; ausência não vira R$ 0,00.
+        </p>
+      ) : opCostPartial ? (
+        <p className="text-[11px] leading-snug text-[var(--hm-attention)]">
+          Custo operacional conhecido parcial: entram {operational.costKnownCount} de {operational.count} venda(s) com custo disponível.
+        </p>
+      ) : null}
       <DeliveryBasisNote adjustments={digest.operationalSalesWithAdjustmentsCount} />
       {straddling.recordIdsTruncated || afterCutoff.recordIdsTruncated ? (
         <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">

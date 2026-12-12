@@ -281,7 +281,7 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
     vi.unstubAllGlobals()
   })
 
-  it('mantém a etapa 5 desabilitada por padrão em produção enquanto não há serviço real ligado', async () => {
+  it('desliga a etapa 5 quando migrationOpeningReviewServiceOverride é null (injeção explícita em testes)', async () => {
     mockMatchMedia(false)
     const user = setupUser()
     const fakeAuth = createFakeAuthService()
@@ -297,6 +297,7 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
         salesServiceOverride={ops.sales}
         exchangesServiceOverride={ops.exchanges}
         migrationConfirmationServiceOverride={null}
+        migrationOpeningReviewServiceOverride={null}
         configurationIssueOverride={null}
       />,
     )
