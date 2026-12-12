@@ -340,6 +340,12 @@ A BI-02 com serviço real foi integrada em `059d3e5`. O leitor `97314ce` verific
 
 O ajuste `70a213d` mostra o motivo da cobertura por competência e reforça a verificação de datas, escopo e leitura no navegador. Os 48 testes de interface e a checagem dos tipos passaram. O CI atualizado valida a jornada após esse reforço.
 
+## Aceite técnico da BI-02
+
+Aprovada em `70a213d61dc71a5e60c114284fb864e40eb96779` de `feat/bi-02-integracao`, com parecer independente sem bloqueios no mesmo SHA. O CI completo registrou 1.181 testes unitários e 267 de integração e upgrade. A jornada Chromium conferiu o escopo, a janela de negócio e os volumes de duas empresas, em 320 e 1280 px, além da permanência das contagens e assinaturas auditadas no banco. A factory padrão do App foi exercitada nessa jornada. [CI final](https://github.com/Cassio06/hardware-manager/actions/runs/48947583022).
+
+O aceite cobre os rankings operacionais e legados por fonte, as métricas por competência, o detalhe da coorte e as lacunas de atribuição e cobertura. A verificação em aparelho físico segue no MVP-01. A visão conciliada segue na BI-04.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
