@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   MigrationOpeningReviewService,
+  MigrationOpeningService,
+  OpeningBalanceNature,
+  OpeningFieldValidationError,
   OpeningServiceResult,
   OpeningStateSnapshot,
   ReviewOpeningInput,
   ReviewOpeningResult,
-  OpeningFieldValidationError,
 } from '../../migration'
 import {
   EMPTY_OPENING_DRAFT,
@@ -17,20 +19,36 @@ import {
   updateUnit,
   updateUnits,
   type ClearedOpeningDecision,
+  type OpeningBalanceDraft,
   type OpeningDraft,
   type OpeningStockSource,
   type OpeningUnitDraft,
   type OverlapDecisionDraft,
-  type OpeningBalanceDraft,
   type StraddlingDecisionDraft,
 } from './openingModel'
-import type { OpeningBalanceNature } from '../../migration'
+import type { OpeningResolution, PendingOpeningController } from './pendingOpeningController'
 
 /**
- * Recorte de leitura do serviço da abertura. A prévia só conferência e consulta o estado
- * vigente: não há `confirmOpening`, `checkOpeningCommandResult` nem `abandonOpeningCommand`.
+ * Recorte de leitura do serviço da abertura. Mantido para o modo prévia somente leitura.
  */
 export type OpeningReadService = MigrationOpeningReviewService
+
+/** Aceita serviço somente leitura (prévia) ou serviço completo com confirmação (MIG-03). */
+export type OpeningSectionService = MigrationOpeningReviewService | MigrationOpeningService
+
+export function isOpeningWriteService(
+  service: OpeningSectionService | null | undefined,
+): service is MigrationOpeningService {
+  if (!service) {
+    return false
+  }
+  const candidate = service as Partial<MigrationOpeningService>
+  return (
+    typeof candidate.confirmOpening === 'function' &&
+    typeof candidate.checkOpeningCommandResult === 'function' &&
+    typeof candidate.abandonOpeningCommand === 'function'
+  )
+}
 
 export interface OpeningReviewSnapshot {
   readonly result: ReviewOpeningResult
@@ -59,7 +77,10 @@ export interface OpeningFailure {
 }
 
 interface OpeningSessionArgs {
-  readonly service: OpeningReadService | null
+  readonly service: OpeningSectionService | null
+  readonly controller?: PendingOpeningController | null
+  readonly resolution?: OpeningResolution | null
+  readonly hasPendingMarker?: boolean
   readonly companyId: string
   readonly sources: readonly OpeningStockSource[]
   /** Só consulta a abertura vigente quando a etapa 5 está ativa (MIG-01/MIG-02 ficam sem rede extra). */
@@ -72,7 +93,7 @@ const REVIEW_LOST_MESSAGE =
 const STATE_LOST_MESSAGE = 'Não foi possível consultar a abertura vigente agora. Nada foi alterado.'
 
 async function callReview(
-  service: OpeningReadService,
+  service: OpeningSectionService,
   input: ReviewOpeningInput,
 ): Promise<OpeningServiceResult<ReviewOpeningResult>> {
   try {
@@ -83,7 +104,7 @@ async function callReview(
 }
 
 async function callState(
-  service: OpeningReadService,
+  service: OpeningSectionService,
   companyId: string,
 ): Promise<OpeningServiceResult<OpeningStateSnapshot>> {
   try {
@@ -94,11 +115,21 @@ async function callState(
 }
 
 /**
- * Estado da preparação da abertura: rascunho editável, abertura vigente, conferência (só leitura)
- * e validade da conferência contra o conteúdo atual. Resultados de uma conferência cancelada,
- * substituída ou de outra empresa são descartados. Não existe caminho de confirmação aqui.
+ * Estado da preparação e confirmação da abertura: rascunho editável, abertura vigente,
+ * conferência, validade por hash, ciência explícita e envio idempotente com marcador opaco.
+ * Quando o serviço é somente leitura, mantém apenas o fluxo de prévia.
  */
-export function useOpeningSession({ service, companyId, sources, active = true, onSessionExpired }: OpeningSessionArgs) {
+export function useOpeningSession({
+  service,
+  controller = null,
+  resolution = null,
+  hasPendingMarker = false,
+  companyId,
+  sources,
+  active = true,
+  onSessionExpired,
+}: OpeningSessionArgs) {
+  const writeEnabled = isOpeningWriteService(service) && controller !== null
   const [rawDraft, setRawDraft] = useState<OpeningDraft>(() => syncOpeningDraft(EMPTY_OPENING_DRAFT, sources))
   const [prevSources, setPrevSources] = useState(sources)
   const [state, setState] = useState<OpeningStateLoad>(active && service ? { status: 'loading' } : { status: 'idle' })
@@ -109,10 +140,14 @@ export function useOpeningSession({ service, companyId, sources, active = true, 
   const [failure, setFailure] = useState<OpeningFailure | null>(null)
   const [cleared, setCleared] = useState<readonly ClearedOpeningDecision[]>([])
   const [stateAttempt, setStateAttempt] = useState(0)
+  const [ackVersion, setAckVersion] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [seenResolutionId, setSeenResolutionId] = useState<number>(resolution?.id ?? 0)
 
   const reviewTokenRef = useRef(0)
   const stateTokenRef = useRef(0)
   const mountedRef = useRef(true)
+  const confirmingRef = useRef(false)
   const draftRef = useRef(rawDraft)
   const onExpiredRef = useRef(onSessionExpired)
 
@@ -147,9 +182,32 @@ export function useOpeningSession({ service, companyId, sources, active = true, 
   }
 
   const input = useMemo(() => buildOpeningReviewInput(companyId, draft), [companyId, draft])
-  const shouldLoadState = Boolean(active && service && currentState.status === 'loading')
 
-  // Abertura vigente: carrega ao entrar na etapa 5 e a cada nova tentativa. Resposta tardia é descartada.
+  // Aplica o desfecho da confirmação (sucesso, conflito, abandono ou erro de validação).
+  if (resolution && resolution.id !== seenResolutionId) {
+    setSeenResolutionId(resolution.id)
+    setAckVersion(null)
+    if (resolution.invalidatesReview) {
+      setVerified({ input, ok: false })
+    }
+    if (resolution.fieldErrors.length > 0 || resolution.batchErrors.length > 0) {
+      setFailure({
+        message: resolution.message,
+        code: resolution.code ?? 'validation',
+        fieldErrors: resolution.fieldErrors,
+        batchErrors: resolution.batchErrors,
+      })
+    }
+    if (resolution.reloadOpeningState && service) {
+      currentState = { status: 'loading' }
+      setState(currentState)
+      setStateAttempt((value) => value + 1)
+    }
+  }
+
+  const shouldLoadState = Boolean(service && currentState.status === 'loading')
+
+  // Abertura vigente: carrega ao entrar na etapa 5 e após confirmação. Resposta tardia é descartada.
   useEffect(() => {
     if (!shouldLoadState || !service) {
       return
@@ -175,9 +233,12 @@ export function useOpeningSession({ service, companyId, sources, active = true, 
   }, [shouldLoadState, service, companyId, stateAttempt])
 
   const retryState = useCallback(() => {
+    if (!service) {
+      return
+    }
     setState({ status: 'loading' })
     setStateAttempt((value) => value + 1)
-  }, [])
+  }, [service])
 
   // Revalida a conferência contra o conteúdo atual pelo hash da versão.
   useEffect(() => {
@@ -207,16 +268,18 @@ export function useOpeningSession({ service, companyId, sources, active = true, 
   const alreadyOpened = currentState.status === 'ready' && currentState.snapshot.opening !== null
   const blockedReason: string | null = !service
     ? 'A conferência da abertura não está disponível neste ambiente.'
-    : currentState.status === 'loading'
-      ? 'Consultando a abertura vigente da empresa...'
-      : currentState.status === 'error'
-        ? 'Não foi possível consultar a abertura vigente. Tente de novo antes de conferir.'
-        : alreadyOpened
-          ? 'Esta empresa já tem abertura confirmada. Nesta etapa ela só pode ser consultada.'
-          : (localBlockers[0] ?? null)
+    : hasPendingMarker
+      ? 'Há uma confirmação da abertura pendente: resolva-a antes de conferir ou confirmar novamente.'
+      : currentState.status === 'loading'
+        ? 'Consultando a abertura vigente da empresa...'
+        : currentState.status === 'error'
+          ? 'Não foi possível consultar a abertura vigente. Tente de novo antes de conferir.'
+          : alreadyOpened
+            ? 'Esta empresa já tem abertura confirmada. Nesta etapa ela só pode ser consultada.'
+            : (localBlockers[0] ?? null)
 
   const runReview = useCallback(async () => {
-    if (!service || phase === 'reviewing' || blockedReason !== null) {
+    if (!service || phase === 'reviewing' || confirmingRef.current || blockedReason !== null) {
       return
     }
     const sent = input
@@ -225,6 +288,7 @@ export function useOpeningSession({ service, companyId, sources, active = true, 
     setPhase('reviewing')
     setNotice(null)
     setFailure(null)
+    setAckVersion(null)
     const res = await callReview(service, sent)
     // Cancelada, substituída ou tela desmontada: o resultado tardio é ignorado.
     if (!mountedRef.current || token !== reviewTokenRef.current) {
@@ -255,6 +319,7 @@ export function useOpeningSession({ service, companyId, sources, active = true, 
     setCleared(reconciled.cleared)
     setReview({ result: res.data, input: sent })
     setVerified({ input: sent, ok: true })
+    setAckVersion(null)
     setNotice(
       reconciled.cleared.length > 0
         ? {
@@ -285,7 +350,92 @@ export function useOpeningSession({ service, companyId, sources, active = true, 
     setNotice(null)
     setFailure(null)
     setCleared([])
+    setAckVersion(null)
   }, [])
+
+  const setAcknowledged = useCallback(
+    (checked: boolean) => {
+      setAckVersion(checked && review ? review.result.reviewVersion : null)
+    },
+    [review],
+  )
+
+  const acknowledged = review !== null && ackVersion === review.result.reviewVersion && validity === 'current'
+
+  const canConfirmNow = Boolean(
+    writeEnabled &&
+      controller &&
+      review !== null &&
+      review.result.canConfirm &&
+      validity === 'current' &&
+      !alreadyOpened &&
+      !hasPendingMarker &&
+      localBlockers.length === 0 &&
+      phase === 'idle',
+  )
+
+  const confirm = useCallback(async () => {
+    if (
+      !writeEnabled ||
+      !controller ||
+      !review ||
+      confirmingRef.current ||
+      !acknowledged ||
+      !review.result.canConfirm ||
+      alreadyOpened ||
+      hasPendingMarker ||
+      localBlockers.length > 0 ||
+      phase !== 'idle'
+    ) {
+      return
+    }
+    confirmingRef.current = true
+    setConfirming(true)
+    try {
+      const sentInput = input
+      const stillValid = await isOpeningReviewValidForContent(review.result.reviewVersion, sentInput)
+      if (!mountedRef.current) {
+        return
+      }
+      if (!stillValid) {
+        setVerified({ input: sentInput, ok: false })
+        setAckVersion(null)
+        setNotice({
+          tone: 'warning',
+          message: 'A abertura mudou depois da conferência. Nada foi enviado: refaça a conferência antes de confirmar.',
+        })
+        return
+      }
+      const summary = review.result.effectSummary
+      await controller.submit({
+        input: {
+          ...sentInput,
+          idempotencyKey: crypto.randomUUID(),
+          expectedReviewVersion: review.result.reviewVersion,
+          userConfirmedEffect: true,
+        },
+        referenceDate: sentInput.cutoff.referenceDate,
+        unitsToCreateCount: summary.stock.unitsToCreate,
+        linkedUnitsCount: summary.linkedStock.linkedUnits,
+        keptInReviewCount: summary.stock.unitsKeptInReview,
+      })
+    } finally {
+      confirmingRef.current = false
+      if (mountedRef.current) {
+        setConfirming(false)
+      }
+    }
+  }, [
+    writeEnabled,
+    controller,
+    review,
+    acknowledged,
+    alreadyOpened,
+    hasPendingMarker,
+    localBlockers.length,
+    phase,
+    input,
+  ])
 
   const setCutoff = useCallback((patch: Partial<Pick<OpeningDraft, 'referenceDate' | 'sourceKind' | 'sourceDescription'>>) => {
     setRawDraft((previous) => ({ ...previous, ...patch }))
@@ -360,9 +510,15 @@ export function useOpeningSession({ service, companyId, sources, active = true, 
     localBlockers,
     blockedReason,
     alreadyOpened,
+    writeEnabled,
+    canConfirmNow,
+    acknowledged,
+    confirming,
     retryState,
     runReview,
     cancelReview,
+    setAcknowledged,
+    confirm,
     reset,
     setCutoff,
     patchUnit,

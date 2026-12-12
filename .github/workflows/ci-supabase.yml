@@ -69,6 +69,10 @@ jobs:
             echo "Erro: prévia de abertura (MIG-03) não encontrada no bundle dist/assets/."
             exit 1
           fi
+          if ! grep -rq "Confirmar abertura" dist/assets/; then
+            echo "Erro: confirmação de abertura (MIG-03) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
           if ! grep -rq "Meses, fechamento e cobertura" dist/assets/; then
             echo "Erro: seção real de Inteligência (BI-01) não encontrada no bundle dist/assets/."
             exit 1
@@ -357,6 +361,13 @@ jobs:
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
           node scripts/verify-mig03-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mig03-confirm-app-supabase-e2e.mjs
 
           SUPABASE_URL="$API_URL" \
           DATABASE_URL="$DB_URL" \

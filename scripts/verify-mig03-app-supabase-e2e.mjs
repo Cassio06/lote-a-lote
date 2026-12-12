@@ -884,15 +884,15 @@ async function main() {
     })()`)
 
     const hasStep5 = await cdp.eval(
-      `Array.from(document.querySelectorAll('button')).some((b) => (b.innerText || '').includes('5. Abertura (prévia)'))`,
+      `Array.from(document.querySelectorAll('button')).some((b) => (b.innerText || '').includes('5. Abertura'))`,
     )
     if (!hasStep5) {
       throw new Error(
-        'Etapa "5. Abertura (prévia)" não está habilitada no App real. Integre o serviço Supabase real de MigrationOpeningReviewService em src/App.tsx antes de executar este E2E.',
+        'Etapa "5. Abertura" não está habilitada no App real. Integre o serviço Supabase real de abertura em src/App.tsx antes de executar este E2E.',
       )
     }
 
-    await clickButtonByText(cdp, '5. Abertura (prévia)', 'main', false)
+    await clickButtonByText(cdp, '5. Abertura', 'main', false)
     await waitForText(cdp, 'Data de referência e fonte')
     const mobile320OpeningForm = await assertViewportLayout(cdp, 'Abertura formulário (320px)', true)
     await assertNoClippedContent(cdp, 'main', 'Abertura formulário (320px)')
@@ -1130,7 +1130,7 @@ async function main() {
     // === 5. Saída, retorno e troca de tema Claro ===
     await clickButtonByText(cdp, 'Voltar à prévia', 'main', true)
     await waitForText(cdp, 'Revisar a prévia em memória')
-    await clickButtonByText(cdp, '5. Abertura (prévia)', 'main', false)
+    await clickButtonByText(cdp, '5. Abertura', 'main', false)
     await waitForText(cdp, 'Data de referência e fonte')
 
     await clickButtonByText(cdp, 'Aparência', 'aside[aria-label="Navegação lateral do aplicativo"]', true)

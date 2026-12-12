@@ -4,13 +4,15 @@ import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance
 import { ChevronLeftIcon, ChevronRightIcon, SearchIcon } from '../Icons'
 import { Notice, Stat } from './migrationUi'
 import { OpeningBalancesPanel } from './OpeningBalancesPanel'
+import { OpeningReceiptBody } from './OpeningConfirmationReport'
 import { OpenDecisions, OpeningEffectSummaryView, PendingItemsList } from './OpeningEffectSummary'
 import { OpeningOverlapPanel, OpeningStraddlingPanel } from './OpeningOverlapPanel'
 import { OpeningUnitRow } from './OpeningUnitRow'
 import { OpeningMessages, Fieldset } from './openingUi'
 import { referenceDateError, unitTextErrors, type OpeningStockSource } from './openingModel'
+import type { PendingOpeningSnapshot } from './pendingOpeningController'
 import type { OpeningSession } from './useOpeningSession'
-import { Badge } from './reviewUi'
+import { Badge, CheckField } from './reviewUi'
 
 const PAGE_SIZE = 10
 
@@ -19,6 +21,7 @@ type UnitFilter = 'all' | 'issues' | 'suggestions' | 'included' | 'excluded'
 interface OpeningStepProps {
   readonly session: OpeningSession
   readonly sources: readonly OpeningStockSource[]
+  readonly pendingSnapshot?: PendingOpeningSnapshot
   readonly onBackToPreview: () => void
 }
 
@@ -38,7 +41,7 @@ function Card({ title, id, children, hint }: { readonly title: string; readonly 
   )
 }
 
-export function OpeningStep({ session, sources, onBackToPreview }: OpeningStepProps) {
+export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview }: OpeningStepProps) {
   const uid = useId()
   const { draft, review, validity, state } = session
   const [filter, setFilter] = useState<UnitFilter>('all')
@@ -46,6 +49,8 @@ export function OpeningStep({ session, sources, onBackToPreview }: OpeningStepPr
   const [page, setPage] = useState(0)
   const stale = validity !== 'current'
   const reviewing = session.phase === 'reviewing'
+  const submitting = session.confirming || pendingSnapshot?.activity === 'submitting'
+  const pendingMarker = Boolean(pendingSnapshot?.marker)
   const result = review?.result ?? null
 
   const evaluations = useMemo(() => {
@@ -115,8 +120,9 @@ export function OpeningStep({ session, sources, onBackToPreview }: OpeningStepPr
     <div className="flex min-w-0 flex-col gap-4">
       <div className="hm-surface flex min-w-0 flex-col gap-3 rounded-2xl p-4 sm:p-5">
         <p className="text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-          Prepare a fotografia de abertura: data de referência, unidades físicas, saldos e vínculos com o histórico. Esta
-          prévia só confere: nada é gravado e a confirmação da abertura ainda não está disponível.
+          {session.writeEnabled
+            ? 'Prepare a fotografia de abertura: data de referência, unidades físicas, saldos independentes e vínculos com o histórico. Nada é gravado até a conferência sem bloqueios e a sua confirmação explícita.'
+            : 'Prepare a fotografia de abertura: data de referência, unidades físicas, saldos e vínculos com o histórico. Esta prévia só confere: nada é gravado e a confirmação da abertura ainda não está disponível.'}
         </p>
         <dl aria-label="Resumo da preparação da abertura" className="grid min-w-0 grid-cols-2 gap-2.5 lg:grid-cols-4">
           <Stat label="Unidades na seleção" value={draft.units.length} />
@@ -148,12 +154,21 @@ export function OpeningStep({ session, sources, onBackToPreview }: OpeningStepPr
         </div>
       ) : null}
       {opened && opened.opening ? (
-        <section aria-label="Abertura vigente" className="hm-badge-action flex min-w-0 flex-col gap-2 rounded-xl p-4 text-xs leading-relaxed">
+        <section aria-label="Abertura vigente" className="hm-badge-action flex min-w-0 flex-col gap-3 rounded-xl p-4 text-xs leading-relaxed">
           <p className="font-semibold">
             Esta empresa já tem abertura confirmada com data de referência {opened.opening.cutoff.referenceDate}.
           </p>
           <p>Ela só pode ser consultada. Corrigir ou refazer depende de decisão em aberto.</p>
-          {opened.effectSummary ? (
+          {opened.persisted ? (
+            <div className="hm-surface rounded-xl p-3 text-[var(--hm-text)] sm:p-4">
+              <OpeningReceiptBody
+                receipt={opened.persisted.receipt}
+                persisted={opened.persisted}
+                pendingItems={opened.pendingItems}
+                showReplay={false}
+              />
+            </div>
+          ) : opened.effectSummary ? (
             <OpeningEffectSummaryView
               summary={opened.effectSummary}
               preview={opened.consolidated}
@@ -444,6 +459,44 @@ export function OpeningStep({ session, sources, onBackToPreview }: OpeningStepPr
           </div>
         ) : null}
 
+        {session.canConfirmNow && result ? (
+          <div className="flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--hm-border-strong)] p-3 sm:p-4">
+            <p className="text-sm leading-relaxed text-[var(--hm-text)]">
+              Esta confirmação grava{' '}
+              <strong>
+                {result.effectSummary.stock.unitsToCreate} unidade(s) nova(s),{' '}
+                {result.effectSummary.linkedStock.linkedUnits} vínculo(s),{' '}
+                {result.effectSummary.stock.unitsKeptInReview} unidade(s) mantida(s) em revisão e 3 saldos independentes
+              </strong>{' '}
+              na data de referência <strong>{draft.referenceDate}</strong>. Não cria lançamentos de caixa, obrigações
+              financeiras, vendas, reservas, aquisições fictícias nem altera itens existentes.
+            </p>
+            <CheckField
+              id={`${uid}-opening-ack`}
+              checked={session.acknowledged}
+              onChange={session.setAcknowledged}
+              hint="A ciência vale só para esta conferência. Alterar qualquer campo a desfaz."
+            >
+              Entendo o efeito e quero confirmar esta abertura
+            </CheckField>
+            <div>
+              <button
+                type="button"
+                onClick={() => void session.confirm()}
+                disabled={!session.acknowledged || submitting || pendingMarker}
+                className={PRIMARY_BUTTON}
+              >
+                {submitting ? 'Confirmando a abertura...' : 'Confirmar abertura'}
+              </button>
+            </div>
+          </div>
+        ) : session.writeEnabled && validity === 'current' && result && !result.canConfirm && !session.alreadyOpened ? (
+          <p role="status" className="text-xs font-semibold text-[var(--hm-attention)]">
+            A abertura ainda tem bloqueios ou pendências obrigatórias. Corrija os itens acima e refaça a conferência antes de
+            confirmar.
+          </p>
+        ) : null}
+
         <Fieldset legend="Estado e dependências">
           <ul aria-label="Estado da abertura" className="flex min-w-0 flex-col gap-1.5 text-xs text-[var(--hm-text-secondary)]">
             <li className="flex min-w-0 flex-wrap items-center gap-2">
@@ -459,8 +512,20 @@ export function OpeningStep({ session, sources, onBackToPreview }: OpeningStepPr
             </li>
             <li className="flex min-w-0 flex-wrap items-center gap-2">
               <span>Confirmação da abertura:</span>
-              <Badge tone="neutral">Indisponível nesta prévia</Badge>
-              <span className="min-w-0 text-[11px] text-[var(--hm-text-muted)]">Depende do serviço de gravação.</span>
+              {!session.writeEnabled ? (
+                <>
+                  <Badge tone="neutral">Indisponível nesta prévia</Badge>
+                  <span className="min-w-0 text-[11px] text-[var(--hm-text-muted)]">Depende do serviço de gravação.</span>
+                </>
+              ) : session.alreadyOpened ? (
+                <Badge tone="gain">Confirmada</Badge>
+              ) : pendingMarker ? (
+                <Badge tone="attention">Pendente de reconciliação</Badge>
+              ) : session.canConfirmNow ? (
+                <Badge tone="gain">Pronta para confirmação explícita</Badge>
+              ) : (
+                <Badge tone="neutral">Aguardando conferência vigente sem bloqueios</Badge>
+              )}
             </li>
           </ul>
         </Fieldset>

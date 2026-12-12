@@ -13,7 +13,7 @@
  * sobre o contrato congelado `src/migration/index.ts` (mig-01-contract.v1).
  */
 import { parseLegacyBusinessDate, type LegacyBusinessDate } from '../../domain/contracts'
-import type { OpeningReadService } from './useOpeningSession'
+import type { OpeningSectionService } from './useOpeningSession'
 import {
   buildSheetKey,
   buildSheetPreview,
@@ -59,10 +59,10 @@ export interface MigrationSectionProps {
    */
   readonly confirmationService?: MigrationConfirmationService
   /**
-   * Recorte de leitura do serviço de abertura (MIG-03): só conferência e consulta do estado.
-   * Sem ele a etapa de abertura não é oferecida. Não há confirmação nesta prévia.
+   * Serviço de abertura (MIG-03): aceita o recorte somente leitura (prévia) ou o serviço
+   * completo com confirmação idempotente. Sem ele a etapa de abertura não é oferecida.
    */
-  readonly openingService?: OpeningReadService
+  readonly openingService?: OpeningSectionService
   /** Acesso encerrado durante pré-voo ou confirmação. */
   readonly onSessionExpired?: () => void
   /** O marcador opaco de confirmação pendente foi gravado, resolvido ou limpo. */

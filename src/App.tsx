@@ -48,6 +48,7 @@ import {
   type ParseBrowserMigrationBatch,
 } from './components/migration/MigrationSection'
 import { resetAllPendingMigrationControllers } from './components/migration/pendingMigrationController'
+import { resetAllPendingOpeningControllers } from './components/migration/pendingOpeningController'
 import { ReservationsSection } from './components/reservations/ReservationsSection'
 import { resetAllPendingReservationControllers } from './components/reservations/pendingReservationController'
 import { SalesSection } from './components/sales/SalesSection'
@@ -95,12 +96,15 @@ import type { ExchangesService } from './exchanges/types'
 import { createAppSupabaseClient } from './lib/supabaseClient'
 import {
   clearAllPendingMigrationCommandMarkers,
+  clearAllPendingOpeningCommandMarkers,
   createSupabaseMigrationConfirmationService,
-  createSupabaseMigrationOpeningReviewService,
+  createSupabaseMigrationOpeningService,
   loadPendingMigrationCommandMarker,
+  loadPendingOpeningCommandMarker,
   parseBrowserMigrationBatch,
   type MigrationConfirmationService,
   type MigrationOpeningReviewService,
+  type MigrationOpeningService,
 } from './migration'
 import { formatPreferenceLabel, formatResolvedThemeLabel } from './theme/theme'
 import { useTheme } from './theme/useTheme'
@@ -114,7 +118,7 @@ export interface AppProps {
   readonly salesServiceOverride?: SalesService | null
   readonly exchangesServiceOverride?: ExchangesService | null
   readonly migrationConfirmationServiceOverride?: MigrationConfirmationService | null
-  readonly migrationOpeningReviewServiceOverride?: MigrationOpeningReviewService | null
+  readonly migrationOpeningReviewServiceOverride?: MigrationOpeningReviewService | MigrationOpeningService | null
   readonly analyticsServiceOverride?: AnalyticsService | null
   readonly parseBrowserMigrationBatchOverride?: ParseBrowserMigrationBatch | null
   readonly configurationIssueOverride?: string | null
@@ -357,14 +361,14 @@ export function App({
     return createSupabaseMigrationConfirmationService(sharedSupabaseClient)
   }, [migrationConfirmationServiceOverride, sharedSupabaseClient])
 
-  const migrationOpeningReviewService = useMemo<MigrationOpeningReviewService | null>(() => {
+  const migrationOpeningService = useMemo<MigrationOpeningReviewService | MigrationOpeningService | null>(() => {
     if (migrationOpeningReviewServiceOverride !== undefined) {
       return migrationOpeningReviewServiceOverride
     }
     if (!sharedSupabaseClient) {
       return null
     }
-    return createSupabaseMigrationOpeningReviewService(sharedSupabaseClient)
+    return createSupabaseMigrationOpeningService(sharedSupabaseClient)
   }, [migrationOpeningReviewServiceOverride, sharedSupabaseClient])
 
   const analyticsService = useMemo<AnalyticsService | null>(() => {
@@ -468,6 +472,7 @@ export function App({
   const handledSaleReloadKeyRef = useRef<string | null>(null)
   const handledExchangeReloadKeyRef = useRef<string | null>(null)
   const handledMigrationReloadKeyRef = useRef<string | null>(null)
+  const handledOpeningReloadKeyRef = useRef<string | null>(null)
   const activeSaleIdRef = useRef<string | null>(null)
   const activeExchangeIdRef = useRef<string | null>(null)
 
@@ -499,6 +504,7 @@ export function App({
       handledSaleReloadKeyRef.current = null
       handledExchangeReloadKeyRef.current = null
       handledMigrationReloadKeyRef.current = null
+      handledOpeningReloadKeyRef.current = null
       activeSaleIdRef.current = null
       activeExchangeIdRef.current = null
       clearAllPendingCommandMarkers()
@@ -515,6 +521,8 @@ export function App({
       resetAllPendingExchangeControllers()
       clearAllPendingMigrationCommandMarkers()
       resetAllPendingMigrationControllers()
+      clearAllPendingOpeningCommandMarkers()
+      resetAllPendingOpeningControllers()
     }
   }, [auth.state.status])
 
@@ -972,6 +980,41 @@ export function App({
       active = false
     }
   }, [authenticatedCompanyId, authenticatedUserId, migrationConfirmationService])
+
+  // Se houver marcador pendente de abertura (MIG-03) após recarga, direciona uma vez para Importar dados.
+  useEffect(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId || !migrationOpeningService) {
+      return
+    }
+    if (
+      loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingTechnicalEventMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingReservationCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingSaleCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingExchangeCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingMigrationCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    ) {
+      return
+    }
+    const marker = loadPendingOpeningCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.commandType}:${marker.idempotencyKey}`
+    if (handledOpeningReloadKeyRef.current === attemptKey) {
+      return
+    }
+    handledOpeningReloadKeyRef.current = attemptKey
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      setActiveSection('importacao')
+    })
+    return () => {
+      active = false
+    }
+  }, [authenticatedCompanyId, authenticatedUserId, migrationOpeningService])
 
   const handleOpenNewAcquisition = useCallback(() => {
     setRecoveredDetail(null)
@@ -1607,11 +1650,16 @@ export function App({
   const handleMigrationPendingMarkerChanged = useCallback(() => {
     if (!authenticatedUserId || !authenticatedCompanyId) {
       handledMigrationReloadKeyRef.current = null
+      handledOpeningReloadKeyRef.current = null
       return
     }
     const marker = loadPendingMigrationCommandMarker(authenticatedUserId, authenticatedCompanyId)
     if (!marker) {
       handledMigrationReloadKeyRef.current = null
+    }
+    const openingMarker = loadPendingOpeningCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!openingMarker) {
+      handledOpeningReloadKeyRef.current = null
     }
   }, [authenticatedCompanyId, authenticatedUserId])
 
@@ -1623,6 +1671,7 @@ export function App({
     handledSaleReloadKeyRef.current = null
     handledExchangeReloadKeyRef.current = null
     handledMigrationReloadKeyRef.current = null
+    handledOpeningReloadKeyRef.current = null
     activeSaleIdRef.current = null
     activeExchangeIdRef.current = null
     clearAllPendingCommandMarkers()
@@ -1639,6 +1688,8 @@ export function App({
     resetAllPendingExchangeControllers()
     clearAllPendingMigrationCommandMarkers()
     resetAllPendingMigrationControllers()
+    clearAllPendingOpeningCommandMarkers()
+    resetAllPendingOpeningControllers()
     setRecoveredDetail(null)
     setReturnAcqOrigin(null)
     setReturnItemOrigin(null)
@@ -2177,7 +2228,7 @@ export function App({
                 userId={user.id}
                 companyId={company.companyId}
                 confirmationService={migrationConfirmationService ?? undefined}
-                openingService={migrationOpeningReviewService ?? undefined}
+                openingService={migrationOpeningService ?? undefined}
                 onSessionExpired={handleSessionExpired}
                 onPendingMarkerChanged={handleMigrationPendingMarkerChanged}
                 parseBrowserMigrationBatch={

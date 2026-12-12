@@ -362,6 +362,17 @@ export {
 } from './openingDomain'
 
 export {
+  clearAllPendingOpeningCommandMarkers,
+  clearPendingOpeningCommandMarker,
+  clearPendingOpeningCommandMarkersForUser,
+  loadPendingOpeningCommandMarker,
+  loadPendingOpeningCommandMarkers,
+  savePendingOpeningCommandMarker,
+  type PendingOpeningCommandMarker,
+  type PendingOpeningCommandMarkerFilter,
+} from './pendingOpeningCommandStorage'
+
+export {
   createSupabaseMigrationOpeningReviewService,
   createSupabaseMigrationOpeningService,
 } from './supabaseMigrationOpeningReviewService'

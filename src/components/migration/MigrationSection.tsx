@@ -32,14 +32,21 @@ import {
   type PendingMigrationController,
   type PendingMigrationSnapshot,
 } from './pendingMigrationController'
+import {
+  getPendingOpeningController,
+  type PendingOpeningController,
+  type PendingOpeningSnapshot,
+} from './pendingOpeningController'
+import { OpeningConfirmationReport } from './OpeningConfirmationReport'
 import { OpeningStep } from './OpeningStep'
 import { PendingMigrationPanel } from './PendingMigrationPanel'
+import { PendingOpeningPanel } from './PendingOpeningPanel'
 import { PreviewStep, type PreviewResult } from './PreviewStep'
 import { countExcludedStockSheets, listReviewSources } from './reviewModel'
 import { ReviewStep } from './ReviewStep'
 import { listOpeningStockSources } from './openingModel'
 import type { SelectionSetter } from './SheetPreviewPanel'
-import { useOpeningSession } from './useOpeningSession'
+import { isOpeningWriteService, useOpeningSession } from './useOpeningSession'
 import { useReviewSession } from './useReviewSession'
 
 export type { MigrationSectionProps, ParseBrowserMigrationBatch } from './migrationModel'
@@ -77,8 +84,18 @@ const IDLE_SNAPSHOT: PendingMigrationSnapshot = {
   resolution: null,
   confirmed: 0,
 }
+const IDLE_OPENING_SNAPSHOT: PendingOpeningSnapshot = {
+  marker: null,
+  attempt: null,
+  activity: 'idle',
+  detail: null,
+  attention: 0,
+  resolution: null,
+  confirmed: 0,
+}
 const subscribeNothing = () => () => undefined
 const getIdleSnapshot = () => IDLE_SNAPSHOT
+const getIdleOpeningSnapshot = () => IDLE_OPENING_SNAPSHOT
 
 export function MigrationSection({ parseBrowserMigrationBatch, ...props }: MigrationSectionProps) {
   if (!parseBrowserMigrationBatch) {
@@ -190,6 +207,22 @@ function MigrationWorkspace({
     controller?.setHandlers({ onSessionExpired: onSessionExpired ?? (() => undefined), onPendingMarkerChanged })
   }, [controller, onPendingMarkerChanged, onSessionExpired])
 
+  const openingWriteService = isOpeningWriteService(openingService) ? openingService : null
+  const openingController: PendingOpeningController | null = useMemo(
+    () => (openingWriteService ? getPendingOpeningController(openingWriteService, userId, companyId) : null),
+    [companyId, openingWriteService, userId],
+  )
+  const pendingOpeningSnapshot = useSyncExternalStore(
+    openingController?.subscribe ?? subscribeNothing,
+    openingController?.getSnapshot ?? getIdleOpeningSnapshot,
+  )
+  useEffect(() => {
+    openingController?.setHandlers({
+      onSessionExpired: onSessionExpired ?? (() => undefined),
+      onPendingMarkerChanged,
+    })
+  }, [openingController, onPendingMarkerChanged, onSessionExpired])
+
   // A prévia é calculada só quando a pessoa chega a ela e fica toda em memória.
   const previewsNeeded = step === 'preview' || step === 'review' || step === 'opening'
   const previewResults = useMemo<readonly PreviewResult[] | null>(
@@ -240,6 +273,9 @@ function MigrationWorkspace({
   )
   const openingSession = useOpeningSession({
     service: openingService ?? null,
+    controller: openingController,
+    resolution: pendingOpeningSnapshot.resolution,
+    hasPendingMarker: pendingOpeningSnapshot.marker !== null,
     companyId,
     sources: openingSources,
     active: step === 'opening',
@@ -402,9 +438,10 @@ function MigrationWorkspace({
     resetReviewSession()
     resetOpeningSession()
     controller?.dismissResolution()
+    openingController?.dismissResolution()
     setAnnouncement('Preparação limpa. Nenhum arquivo ou dado foi alterado.')
     goToStep('files')
-  }, [controller, goToStep, resetOpeningSession, resetReviewSession])
+  }, [controller, goToStep, openingController, resetOpeningSession, resetReviewSession])
 
   const handleToggleSheet = useCallback((sheetKey: string, included: boolean) => {
     setConfigs((current) => {
@@ -437,8 +474,15 @@ function MigrationWorkspace({
 
   const hasContent = accepted.length > 0 || rejected.length > 0
   const mappingBlocked = includedRefs.some((ref) => listBlockingProblems(ref.profile, ref.config).length > 0)
-  const steps = STEPS.filter((item) => (item.id === 'review' ? confirmationService : item.id === 'opening' ? openingService : true))
+  const steps = STEPS.filter((item) => (item.id === 'review' ? confirmationService : item.id === 'opening' ? openingService : true)).map(
+    (item) => (item.id === 'opening' && openingWriteService ? { ...item, label: '5. Abertura' } : item),
+  )
   const resolution = pendingSnapshot.resolution
+  const openingResolution = pendingOpeningSnapshot.resolution
+  const openingPersisted =
+    openingSession.state.status === 'ready' ? openingSession.state.snapshot.persisted : null
+  const openingPendingItems =
+    openingSession.state.status === 'ready' ? openingSession.state.snapshot.pendingItems : []
 
   return (
     <div className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-5">
@@ -532,6 +576,34 @@ function MigrationWorkspace({
       </section>
 
       {controller ? <PendingMigrationPanel snapshot={pendingSnapshot} controller={controller} /> : null}
+      {openingController ? <PendingOpeningPanel snapshot={pendingOpeningSnapshot} controller={openingController} /> : null}
+
+      {openingResolution && openingResolution.receipt ? (
+        <OpeningConfirmationReport
+          receipt={openingResolution.receipt}
+          persisted={openingPersisted}
+          pendingItems={openingPendingItems}
+          message={openingResolution.message}
+          onDismiss={() => openingController?.dismissResolution()}
+        />
+      ) : openingResolution ? (
+        <div
+          role={openingResolution.tone === 'error' ? 'alert' : 'status'}
+          className={`flex flex-wrap items-start gap-2.5 rounded-xl p-3.5 text-sm leading-relaxed ${
+            openingResolution.tone === 'info' ? 'hm-badge-action' : 'hm-badge-attention'
+          }`}
+        >
+          {openingResolution.tone === 'success' ? (
+            <CheckCircleIcon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          ) : (
+            <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          )}
+          <span className="min-w-0 flex-1 basis-48 break-words">{openingResolution.message}</span>
+          <button type="button" onClick={() => openingController?.dismissResolution()} className={SECONDARY_BUTTON}>
+            Dispensar aviso
+          </button>
+        </div>
+      ) : null}
 
       {resolution && resolution.receipt ? (
         <ConfirmationReport
@@ -614,7 +686,12 @@ function MigrationWorkspace({
           ) : null}
 
           {step === 'opening' && openingService ? (
-            <OpeningStep session={openingSession} sources={openingSources} onBackToPreview={() => goToStep('preview')} />
+            <OpeningStep
+              session={openingSession}
+              sources={openingSources}
+              pendingSnapshot={pendingOpeningSnapshot}
+              onBackToPreview={() => goToStep('preview')}
+            />
           ) : null}
 
           {step === 'review' && confirmationService && reviewSources ? (
