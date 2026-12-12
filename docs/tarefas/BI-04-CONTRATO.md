@@ -22,7 +22,7 @@ Todos os valores monetários preservam centavos exatos em `AggregateMoneyCents` 
 | Resultado por competência (`result`) | BI-01 (`MonthlyAnalyticsResponse`, `computeAggregateRatioPercent`) | Mês em foco (`focusMonth`), rollup do período (`startMonth..endMonth`), recorde fechado e empates (`recordSummary`), `resultAfterGeneralExpenses` v1, cobertura/fechamento revalidado e `sliceAttributionGaps`. Nunca converte `no_data` em zero; em `legacy`, rejeita filtros operacionais (`unsupported_filter_for_source`) e falha fechado em `scope_mismatch`. |
 | Giro e rankings (`rankings.bi02`) | BI-02 (`Bi02RankingsResponse`) | Preserva `coverage`, `retrieval.truncated`, `sampleFilterEffect`, `profitCoverage`, `ranked` e `unranked` sem fabricar cobertura (`isComparable === true` só com `coverage.verified && !truncated`). Destaque de giro usa exclusivamente `entry_to_effective_sale_days` (nunca idade de estoque). |
 | Desempenho das aquisições (`rankings.bi03`) | BI-03 (`Bi03PerformanceReport`) | Somente operacional. Mantém ranking definitivo restrito a lotes financeiramente encerrados (`excluded` com rótulo) e separa `inProgressHighlights` com **recuperação do desembolso** (`paidPrincipalRecovery`, principal pago) distinta da **cobertura do contratado** (`contractedComparableCents` / `progressOverContractedPercent`, D-22). |
-| Caixa e compromissos (`finance`) | FIN-01 (`FinancialOverview`), BI-01 `cashSeries`, NEG-02 (`SaleTotalsSummary`), NEG-01 (`ReservationTotalsSummary`) e `opening_balances` (MIG-03) | Separa fluxo na janela de caixa (`cashWindow`), posição de caixa na data (`positionDate`), contas a pagar, encargos de venda em aberto, recebíveis e sinais devolvíveis de reservas (mantendo saldo acordado restante como previsão). O saldo de caixa na posição é o gravado no corte mais os movimentos estritamente posteriores (§2-A, "Caixa na posição"); nunca soma saldo inicial ao histórico bruto. Em `legacy`, caixa é `legacy_history_does_not_create_cash_entries`. |
+| Caixa e compromissos (`finance`) | FIN-01 (`FinancialOverview`), BI-01 `cashSeries`, NEG-02 (`SaleTotalsSummary`), NEG-01 (`ReservationTotalsSummary`) e `opening_balances` (MIG-03) | Separa fluxo na janela de caixa (`cashWindow`), posição de caixa na data (`positionDate`), contas a pagar, encargos de venda em aberto, recebíveis e sinais devolvíveis de reservas (mantendo saldo acordado restante como previsão). O caixa na posição é um subtotal `partial`: saldo gravado no corte mais os movimentos estritamente posteriores (§2-A, "Caixa na posição"); nunca soma saldo inicial ao histórico bruto. Em `legacy`, caixa é `legacy_history_does_not_create_cash_entries`. |
 | Capital em estoque e alertas (`stockAndAlerts`) | EST-02 (`InventoryTotals`) e ALT-01 (`StockAgingReport`, `StockAlertListCounts`) | Separa estritamente **custo** (`costCapital`), **preço anunciado** (`listedSaleValue`) e **estimativa confirmada de liquidação** (`confirmedLiquidationEstimate`, indisponível até modelagem própria). Preserva fila acionável separada de avisos suspensos por reserva/manutenção (`suspendedCount`, `suspendedByStatus`). |
 | Ações e navegação (`quickActions`, `drillDown`) | `NavSectionId` (`src/app/navigation.ts`) | Atalhos de topo e links por cartão carregam apenas `supportedParams` do destino e explicitam `omittedFilters`. |
 
@@ -57,7 +57,7 @@ Todos os valores monetários preservam centavos exatos em `AggregateMoneyCents` 
 
 ## 2-A. Leitor do Painel (`src/analytics/supabaseBi04DashboardService.ts`)
 
-`createSupabaseBi04DashboardService(client, { now? })` implementa `Bi04DashboardService.queryDashboard(companyId, query)`. Só compõe leitores já aceitos: não tem SQL próprio, não grava e nunca chama `evaluateOnAppOpen`. Lê o fuso em `public.companies` (sem vínculo ativo: `forbidden`, antes de qualquer fonte) e valida a consulta antes de ler as áreas (`validation`).
+`createSupabaseBi04DashboardService(client, { now? })` implementa `Bi04DashboardService.queryDashboard(companyId, query)`. Compõe leitores já aceitos e faz uma única consulta direta (a procura em `cash_entries` abaixo, sob RLS): não tem SQL próprio, não grava e nunca chama `evaluateOnAppOpen`. Lê o fuso em `public.companies` (sem vínculo ativo: `forbidden`, antes de qualquer fonte) e valida a consulta antes de ler as áreas (`validation`).
 
 | Fonte | `operational` | `legacy` | `reconciled` | Recorte enviado |
 | --- | --- | --- | --- | --- |
@@ -68,6 +68,7 @@ Todos os valores monetários preservam centavos exatos em `AggregateMoneyCents` 
 | BI-03 | sim | não | não | histórico do lote; aquisição quando filtrada |
 | FIN-01 | sim | não | sim | janela de caixa e aquisição |
 | FIN-01 pós-corte | posição atual, com abertura | não | idem | só o período: dia seguinte ao corte até a posição |
+| `cash_entries` após a abertura | posição atual, com abertura | não | idem | empresa, data efetiva até o corte, `recorded_at > confirmedAt`, `limit(1)` |
 | NEG-02 e NEG-01 | só posição atual | não | só posição atual | totais da empresa (`limit: 1`) |
 | ALT-01 relatório | só posição atual | só posição atual | só posição atual | categoria |
 | ALT-01 contadores | atual e sem categoria | idem | idem | empresa |
@@ -81,24 +82,33 @@ Regras do leitor:
 - **Virada de data entre leituras:** vendas, reservas, contadores e EST-02 de dia diferente da posição saem como `scope_mismatch`.
 - **Legado na visão conciliada:** o leitor BI-01 devolve, sem paginação, todos os registros do intervalo, e daí sai `legacyPresenceByMonth`. Se essa leitura falha, o mês pós-corte fica bloqueado.
 
-**Caixa na posição (`finance.cashPosition.reconciledCashBalance`):** usa a regra gravada na abertura, `end_of_day_inclusive`, e fica separado do fluxo da janela (`cashWindowFlow`).
+**Caixa na posição (`finance.cashPosition.reconciledCashBalance`):** usa a regra gravada na abertura, `end_of_day_inclusive`, e fica separado do fluxo da janela (`cashWindowFlow`). **Em runtime nunca sai `available`.** O valor é um subtotal conhecido; o motivo diz o que falta provar.
 
-| Situação | Leitura pós-corte | Resultado |
+| Situação (posição atual, fuso igual ao gravado) | `status` e valor | `reason` |
 | --- | --- | --- |
-| Posição atual, depois do corte, fuso igual ao gravado | `dateFrom = referenceDate + 1`, `dateTo = positionDate`, sem aquisição nem origem | `available`: saldo gravado + líquido do período |
-| Posição atual no próprio dia do corte, fuso igual | nenhuma | `available`: só o saldo gravado |
-| Leitura com falha, de outro dia, fuso ou período | feita ou ausente | `partial` com o saldo gravado e `cash_cutoff_reconciliation_unproven` |
-| Corte posterior à posição, ou fuso diferente do gravado | nenhuma | a mesma lacuna `partial` |
-| Data passada | nenhuma | `unavailable`, `position_history_not_supported` |
-| Sem abertura | nenhuma | `partial` com o histórico registrado (`opening_cash_balance_unconfirmed`), como antes |
+| Há lançamento até o corte com `recorded_at > confirmedAt` | `partial`: saldo gravado + pós-corte conhecido; o lançamento tardio não é somado | `cash_entry_recorded_after_opening` |
+| Nenhum encontrado, ou a procura falhou; depois do corte | `partial`: saldo gravado + líquido do dia seguinte até hoje | `cash_cutoff_coverage_unproven` |
+| Nenhum encontrado, ou a procura falhou; no dia do corte | `partial`: só o saldo gravado, sem leitura FIN-01 pós-corte | `cash_cutoff_coverage_unproven` |
+| Leitura pós-corte com falha, de outro dia, fuso ou período | `partial`: só o saldo gravado | `cash_cutoff_reconciliation_unproven` |
+| Corte posterior à posição, ou fuso diferente do gravado (nada é consultado) | `partial`: só o saldo gravado | `cash_cutoff_reconciliation_unproven` |
+| Data passada | `unavailable` | `position_history_not_supported` |
+| Sem abertura | `partial`: histórico registrado, como antes | `opening_cash_balance_unconfirmed` |
 
-Por que o total do período é completo: em `query_company_financial_overview`, `cash_filtered` soma todos os `cash_entries` da empresa que passam por data, origem e aquisição, antes da paginação (`p_cash_limit` corta só a lista), sem efeito do filtro de obrigações, e a resposta é um único JSON (o `max_rows` do PostgREST não se aplica). A prova está no teste de integração.
+**Movimentos depois do corte** entram somente pela soma do FIN-01 (`dateFrom = referenceDate + 1`, `dateTo = positionDate`, sem aquisição nem origem), mesmo quando gravados depois da confirmação; a procura de tardios só olha data efetiva até o corte. O total do período é completo: `query_company_financial_overview` soma todos os `cash_entries` filtrados antes da paginação (`p_cash_limit` corta só a lista), sem efeito do filtro de obrigações, num único JSON (o `max_rows` do PostgREST não se aplica).
 
-Limite conhecido da regra inclusiva: um lançamento com data efetiva até o dia do corte é considerado dentro do saldo conferido, mesmo registrado depois da confirmação (possível quando o corte é o próprio dia da confirmação, ou em lançamento retroativo).
+**Procura de tardios:** leitura autenticada de `public.cash_entries` (`company_id`, `effective_date <= referenceDate`, `recorded_at > confirmedAt`, `limit(1)`), pelo índice `idx_cash_entries_company_effective_date`. A política `cash_entries_select_active_member` limita a membros ativos; sem sessão não há `grant`. Falha ou resposta inválida vale como prova ausente. Lançamentos retroativos continuam permitidos; só são sinalizados.
 
-O saldo de caixa `available` não fecha a posição empresarial quando há saldo inicial a receber ou a pagar acima de zero (§4).
+**Por que "nenhum encontrado" não prova cobertura:**
+- Todos os gravadores de `cash_entries` carimbam `recorded_at = now()`, o **início** da transação (padrão da coluna ou `v_now := now()`); `confirmed_at` também é `now()` da confirmação.
+- A trava `mig03_opening_inputs` protege estoque, histórico e fuso, mas **nenhum gravador de caixa a toma**.
+- Uma gravação iniciada antes da confirmação e concluída depois fica com `recorded_at < confirmed_at` sem ter sido visível na abertura. O teste de integração reproduz isso com o `record_financial_settlement` real.
+- Nenhuma margem de tempo foi adotada: o esquema não limita a duração da transação gravadora.
 
-**Mudança de contrato da entrada do domínio:** `reconciledEvidence.postCutoffCashMovementsNetCents` (número sem origem verificável) foi substituído por `Bi04DashboardInputs.postCutoffCash` (`Bi04PostCutoffCashInput`: período pedido e resposta do FIN-01). Novas exportações: `resolveBi04PostCutoffCashScope` e `nextBi04IsoDay`. O relatório de saída não muda de formato.
+**O que fecharia a prova (backend, com migration):** um gatilho `before insert` em `cash_entries` que tome a trava compartilhada da abertura e **só então** carimbe `recorded_at = clock_timestamp()`. Só a trava não basta (a transação pode começar antes e inserir depois); só o carimbo também não. Valeria para aberturas confirmadas depois dela e faria gravadores de caixa poderem receber `opening_inputs_locked`. Com isso, `available` voltaria a ser possível quando a procura não achar nada.
+
+Consequência atual: a seção `finance` sai no máximo `partial` e `netBusinessPosition` no máximo `partial` (§4).
+
+**Mudança de contrato da entrada do domínio:** `reconciledEvidence.postCutoffCashMovementsNetCents` foi substituído por `Bi04DashboardInputs.postCutoffCash` (período pedido e resposta do FIN-01) e há o novo `Bi04DashboardInputs.lateCashEntry` (`Bi04LateCashEntryProbe`). Novos motivos `cash_cutoff_coverage_unproven` e `cash_entry_recorded_after_opening` (um `Record` exaustivo precisa deles). Novas exportações: `resolveBi04PostCutoffCashScope` e `nextBi04IsoDay`.
 
 **Mudanças de contrato sobre `1811199` (avisar o frontend):** motivo `position_history_not_supported`; lacunas `mig03_after_cutoff_absence_unproven` e `mig03_opening_state_unavailable`; campo opcional `legacyPresenceByMonth` e tipo `Bi04LegacyPresenceProof`; novas exportações `createSupabaseBi04DashboardService`, `resolveBi04CompetenceWindow`, `normalizeBi04Filters` e `getBi04UnsupportedLegacyFilters`. Um `Record` exaustivo sobre os motivos ou lacunas precisa das novas chaves.
 
@@ -157,10 +167,10 @@ O domínio só calcula valores consolidados (receita, custo conhecido e lucro ge
 
 ### Próxima menor entrega de prova
 
-O caixa posterior ao corte está isolado (§2-A, "Caixa na posição"), sem migration. A entrega seguinte é o leitor mensal somente leitura com revalidação viva do pré-corte (item 3 abaixo).
+Fechar a cobertura do saldo de caixa até o corte (§2-A, "O que fecharia a prova"): é uma migration pequena, do backend. Depois dela, o leitor mensal somente leitura com revalidação viva do pré-corte (item 3 abaixo).
 
 ### Fontes / leitores pendentes no backend
-1. **Caixa de abertura no Financeiro (FIN-01 + MIG-03):** a tela Financeiro e `query_company_financial_overview` ainda retornam `has_opening_balance = false`; só o Painel compõe o saldo com os movimentos pós-corte.
+1. **Caixa de abertura no Financeiro (FIN-01 + MIG-03):** a tela Financeiro e `query_company_financial_overview` ainda retornam `has_opening_balance = false`; o Painel mostra o subtotal como `partial` até a cobertura poder ser provada.
 2. **Vínculo de liquidação dos saldos iniciais a receber e a pagar (MIG-03):** hoje são fotografias estáticas sem baixa posterior; qualquer saldo inicial > 0 mantém a posição empresarial líquida em `partial`.
 3. **Leitor mensal consolidado + revalidação pós-abertura (BI-04 / MIG-03):** necessário para sair do modo bloqueado em `source: 'reconciled'` na interseção comprovada.
 4. **Estimativa confirmada de liquidação (EST-02/EST-03):** não modelada separadamente de `listed_price_cents`.
@@ -180,6 +190,6 @@ O caixa posterior ao corte está isolado (§2-A, "Caixa na posição"), sem migr
 
 Todas com dados sintéticos.
 
-- `src/analytics/bi04Contract.test.ts`: domínio puro, incluindo a regressão do mês pós-corte sem prova, posição histórica, abertura não lida e o caixa na posição (período exato, zero e ausência, dia do corte, empresa e fuso).
-- `src/analytics/supabaseBi04DashboardService.test.ts`: chamadas feitas e omitidas, sem escrita, falha por fonte, sessão expirada, outra empresa, consulta inválida e a leitura pós-corte.
-- `tests/integration/supabase-bi04-dashboard.test.ts` (Supabase local descartável): janelas independentes, data passada, legado separado, conciliado antes e depois de um legado pós-corte, conteúdo das tabelas da empresa idêntico antes e depois, exportação, isolamento A/B e anônimo e o caixa pós-abertura (movimento no dia do corte fora, dia seguinte dentro, total sem paginação).
+- `src/analytics/bi04Contract.test.ts`: domínio puro, incluindo a regressão do mês pós-corte sem prova, posição histórica, abertura não lida e o caixa na posição (período exato, zero e ausência, dia do corte, lançamento tardio, empresa e fuso).
+- `src/analytics/supabaseBi04DashboardService.test.ts`: chamadas feitas e omitidas, sem escrita, falha por fonte, sessão expirada, outra empresa, consulta inválida, a leitura pós-corte e a procura de tardios.
+- `tests/integration/supabase-bi04-dashboard.test.ts` (Supabase local descartável): janelas independentes, data passada, legado separado, conciliado antes e depois de um legado pós-corte, conteúdo das tabelas da empresa idêntico antes e depois, exportação, isolamento A/B e anônimo e o caixa pós-abertura (movimento no dia do corte fora, dia seguinte dentro, total sem paginação, retroativo posterior, RLS e a janela de concorrência).

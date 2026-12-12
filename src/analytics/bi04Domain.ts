@@ -91,6 +91,7 @@ import {
   type Bi04Mig03PersistedProofSummary,
   type Bi04NormalizedFilters,
   type Bi04OpeningBalanceSnapshot,
+  type Bi04LateCashEntryProbe,
   type Bi04PostCutoffCashInput,
   type Bi04PendingDecisionNote,
   type Bi04PeriodRollupSummary,
@@ -1190,10 +1191,10 @@ export function nextBi04IsoDay(day: string): string {
 }
 
 /**
- * O que falta ler para provar o caixa na posição atual a partir da abertura confirmada. O corte é
+ * O que ler para compor o caixa na posição atual a partir da abertura confirmada. O corte é
  * `end_of_day_inclusive`: no próprio dia vale só o saldo gravado; depois dele, os movimentos contam
- * a partir do dia seguinte. `null` quando não há como provar (data passada ou anterior ao corte,
- * fuso diferente do gravado ou abertura sem saldo de caixa).
+ * a partir do dia seguinte. `null` quando nada se compõe (data passada ou anterior ao corte, fuso
+ * diferente do gravado ou abertura sem saldo de caixa).
  */
 export function resolveBi04PostCutoffCashScope(params: {
   readonly persistedOpening: PersistedOpeningState | null
@@ -1232,6 +1233,7 @@ function buildFinanceSection(params: {
   /** `false` quando a data pedida não é a de hoje: os leitores só informam a posição atual. */
   readonly currentPosition: boolean
   readonly postCutoffCash?: Bi04PostCutoffCashInput
+  readonly lateCashEntry?: Bi04SourceInput<Bi04LateCashEntryProbe>
 }): Bi04FinanceSection {
   const { source, temporal, filters, activeFilterKeys, persistedOpening } = params
   const unsupportedCashDims = getActiveUnsupportedCashFilters({
@@ -1401,7 +1403,7 @@ function buildFinanceSection(params: {
 
   const registeredMovementsNetCents = financeNow ? financeNow.cashCompany.netRegisteredMovementsCents : null
 
-  // Saldo de caixa só com prova: saldo gravado no corte mais os movimentos estritamente posteriores.
+  // Subtotal conhecido: saldo gravado no corte mais os movimentos estritamente posteriores.
   const cutoffScope = resolveBi04PostCutoffCashScope({
     persistedOpening,
     temporal,
@@ -1412,9 +1414,13 @@ function buildFinanceSection(params: {
   if (postCutoff) {
     assertSameCompany(params.companyId, postCutoff.companyId, 'FIN-01 pós-corte')
   }
-  let provenMovementsNetCents: AggregateMoneyCents | null = null
+  const lateEntry = params.lateCashEntry?.status === 'loaded' ? params.lateCashEntry.data : null
+  if (lateEntry) {
+    assertSameCompany(params.companyId, lateEntry.companyId, 'FIN-01 após a abertura')
+  }
+  let isolatedMovementsNetCents: AggregateMoneyCents | null = null
   if (cutoffScope?.kind === 'cutoff_day') {
-    provenMovementsNetCents = 0n
+    isolatedMovementsNetCents = 0n
   } else if (
     cutoffScope?.kind === 'after_cutoff' &&
     postCutoff &&
@@ -1423,24 +1429,22 @@ function buildFinanceSection(params: {
     postCutoff.businessDate === temporal.positionDate &&
     postCutoff.timezone === temporal.timezone
   ) {
-    provenMovementsNetCents = postCutoff.cashFiltered.netRegisteredMovementsCents
+    isolatedMovementsNetCents = postCutoff.cashFiltered.netRegisteredMovementsCents
   }
 
   let reconciledCashBalance: Bi04PositionMetric<AggregateMoneyCents>
-  if (openingCashBalance && provenMovementsNetCents !== null) {
-    const total = openingCashBalance.amountCents + provenMovementsNetCents
-    reconciledCashBalance = {
-      status: 'available',
-      value: total,
-      isConfirmedZero: total === 0n && openingCashBalance.amountState === 'confirmed_zero',
-    }
-  } else if (historical) {
+  if (historical) {
     reconciledCashBalance = { status: 'unavailable', value: null, reason: 'position_history_not_supported' }
   } else if (openingCashBalance) {
+    // Nunca `available`: nenhuma leitura prova que o saldo conferido cobre tudo até o corte.
     reconciledCashBalance = {
       status: 'partial',
-      knownValue: openingCashBalance.amountCents,
-      reason: 'cash_cutoff_reconciliation_unproven',
+      knownValue: openingCashBalance.amountCents + (isolatedMovementsNetCents ?? 0n),
+      reason: lateEntry?.found
+        ? 'cash_entry_recorded_after_opening'
+        : isolatedMovementsNetCents === null
+          ? 'cash_cutoff_reconciliation_unproven'
+          : 'cash_cutoff_coverage_unproven',
     }
   } else if (registeredMovementsNetCents !== null) {
     reconciledCashBalance = {
@@ -1485,12 +1489,8 @@ function buildFinanceSection(params: {
     : { status: 'unavailable', value: null, reason: positionReason(params.reservationTotals) }
 
   const loadedCount = [financeLoaded, salesNow, reservationsNow].filter(Boolean).length
-  const sectionStatus: Bi04FinanceSection['status'] =
-    loadedCount === 0
-      ? 'unavailable'
-      : loadedCount === 3 && reconciledCashBalance.status === 'available'
-        ? 'available'
-        : 'partial'
+  // O saldo de caixa nunca é `available`, então a seção também não se declara completa.
+  const sectionStatus: Bi04FinanceSection['status'] = loadedCount === 0 ? 'unavailable' : 'partial'
 
   return {
     status: sectionStatus,
@@ -2628,6 +2628,7 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
     openingUnavailableReason,
     currentPosition,
     postCutoffCash: inputs.postCutoffCash,
+    lateCashEntry: inputs.lateCashEntry,
   })
 
   const stockAndAlerts = buildStockAndAlertsSection({

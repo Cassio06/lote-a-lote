@@ -24,6 +24,7 @@ import type {
   Bi04DashboardQuery,
   Bi04DashboardReport,
   Bi04DashboardService,
+  Bi04LateCashEntryProbe,
   Bi04LegacyPresenceProof,
   Bi04NormalizedFilters,
   Bi04ReconciledEvidenceInput,
@@ -147,6 +148,29 @@ export function createSupabaseBi04DashboardService(
     } catch (error) {
       return mapSupabaseAnalyticsError({ message: error instanceof Error ? error.message : String(error) })
     }
+  }
+
+  /**
+   * No máximo um lançamento com data efetiva até o corte gravado depois da confirmação, sem filtro
+   * de origem ou aquisição. A RLS de `cash_entries` limita a leitura a membros ativos da empresa.
+   */
+  async function findLateCashEntry(
+    companyId: string,
+    referenceDate: string,
+    confirmedAt: string,
+  ): Promise<SourceResult<Bi04LateCashEntryProbe>> {
+    const { data, error } = await client
+      .from('cash_entries')
+      .select('company_id')
+      .eq('company_id', companyId)
+      .lte('effective_date', referenceDate)
+      .gt('recorded_at', confirmedAt)
+      .order('effective_date', { ascending: false })
+      .limit(1)
+    if (error) return mapSupabaseAnalyticsError(error)
+    if (!Array.isArray(data)) return { ok: false, code: 'unknown', message: 'Resposta de caixa inválida.' }
+    const row = (data as readonly { company_id: string }[])[0]
+    return { ok: true, data: { companyId: row?.company_id ?? companyId, found: row !== undefined } }
   }
 
   return {
@@ -312,16 +336,20 @@ export function createSupabaseBi04DashboardService(
               (overview) => overview.companyId,
             )
 
-      // Caixa da posição: leitura própria do dia seguinte ao corte até hoje, sem aquisição nem
-      // origem. No dia do corte e sem prova possível, nada é consultado.
+      // Caixa da posição: movimentos do dia seguinte ao corte até hoje, sem aquisição nem origem, e
+      // a procura por lançamento até o corte gravado depois da abertura.
+      const persistedOpening = openingState.status === 'loaded' ? openingState.data.persisted : null
       const cutoffScope =
         source === 'legacy'
           ? null
-          : resolveBi04PostCutoffCashScope({
-              persistedOpening: openingState.status === 'loaded' ? openingState.data.persisted : null,
-              temporal,
-              currentPosition: current,
-            })
+          : resolveBi04PostCutoffCashScope({ persistedOpening, temporal, currentPosition: current })
+      const lateEntryRequest =
+        cutoffScope && persistedOpening
+          ? read(
+              () => findLateCashEntry(companyId, persistedOpening.referenceDate, persistedOpening.confirmedAt),
+              (probe) => probe.companyId,
+            )
+          : Promise.resolve(undefined)
       const postCutoffWindow = cutoffScope?.kind === 'after_cutoff' ? cutoffScope.window : null
       const postCutoffRequest = postCutoffWindow
         ? read(
@@ -384,6 +412,7 @@ export function createSupabaseBi04DashboardService(
         alertsReport,
         alertsPage,
         postCutoffInput,
+        lateEntryInput,
       ] = await Promise.all([
         bi01Request,
         legacyProofRequest,
@@ -395,6 +424,7 @@ export function createSupabaseBi04DashboardService(
         alertsReportRequest,
         alertsPageRequest,
         postCutoffRequest,
+        lateEntryRequest,
       ])
 
       if (signal?.aborted) return CANCELLED
@@ -476,6 +506,7 @@ export function createSupabaseBi04DashboardService(
             ...(postCutoffWindow && postCutoffInput
               ? { postCutoffCash: { window: postCutoffWindow, overview: postCutoffInput } }
               : {}),
+            lateCashEntry: lateEntryInput,
             reconciledEvidence,
           }),
         }

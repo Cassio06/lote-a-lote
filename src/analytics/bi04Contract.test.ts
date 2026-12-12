@@ -939,9 +939,9 @@ describe('BI-04 · Contrato do Painel/Início (valores canônicos, eixos explíc
     // Caixa (janela explícita vs posição conciliada) e compromissos
     expect(report.finance.cashWindowFlow.netCashFlowCents).toBe(20_000n)
     expect(report.finance.cashPosition.reconciledCashBalance).toEqual({
-      status: 'available',
-      value: 520_000n, // 500k abertura + 20k pós-corte
-      isConfirmedZero: false,
+      status: 'partial',
+      knownValue: 520_000n, // 500k abertura + 20k pós-corte
+      reason: 'cash_cutoff_coverage_unproven',
     })
     expect(report.finance.commitments.payablesRemaining).toEqual({
       status: 'available',
@@ -974,10 +974,11 @@ describe('BI-04 · Contrato do Painel/Início (valores canônicos, eixos explíc
     expect(report.businessPosition.personalAssetsExcluded).toBe(true)
     expect(report.businessPosition.knownGrossAssetsSubtotalCents).toBe(765_000n)
     expect(report.businessPosition.knownLiabilitiesSubtotalCents).toBe(125_000n)
+    // O caixa é sempre parcial, então o líquido sai como subtotal conhecido.
     expect(report.businessPosition.netBusinessPosition).toEqual({
-      status: 'available',
-      value: 640_000n,
-      isConfirmedZero: false,
+      status: 'partial',
+      knownValue: 640_000n,
+      reason: 'incomplete_position_components',
     })
     expect(report.businessPosition.d23ApprovalPending).toBe(true)
     expect(report.businessPosition.historicalSnapshots.status).toBe('not_adopted_mig04_pending')
@@ -2281,6 +2282,9 @@ describe('BI-04 · caixa na posição a partir da abertura confirmada', () => {
       overview?: FinancialOverview | null
       window?: { startDate: string; endDate: string }
       query?: Partial<Bi04DashboardQuery>
+      /** Resultado da procura por lançamento até o corte gravado depois da abertura. */
+      late?: boolean | 'failed'
+      lateCompanyId?: string
     } = {},
   ) {
     const overview = params.overview === undefined ? movements(20_000n) : params.overview
@@ -2299,6 +2303,10 @@ describe('BI-04 · caixa na posição a partir da abertura confirmada', () => {
             },
           }
         : {}),
+      lateCashEntry:
+        params.late === 'failed'
+          ? { status: 'unavailable', reason: 'read_failed' }
+          : { status: 'loaded', data: { companyId: params.lateCompanyId ?? COMPANY_A, found: params.late ?? false } },
     }).finance.cashPosition.reconciledCashBalance
   }
 
@@ -2310,27 +2318,45 @@ describe('BI-04 · caixa na posição a partir da abertura confirmada', () => {
   }
 
   const UNPROVEN = { status: 'partial', knownValue: 500_000n, reason: 'cash_cutoff_reconciliation_unproven' }
-
-  it('soma ao saldo gravado só os movimentos lidos do dia seguinte ao corte até a posição', () => {
-    expect(cash()).toEqual({ status: 'available', value: 520_000n, isConfirmedZero: false })
-    expect(cash({ overview: movements(-500_000n) })).toEqual({ status: 'available', value: 0n, isConfirmedZero: false })
+  const subtotal = (knownValue: bigint, reason = 'cash_cutoff_coverage_unproven') => ({
+    status: 'partial',
+    knownValue,
+    reason,
   })
 
-  it('distingue zero confirmado de falta de leitura', () => {
+  it('soma ao saldo gravado só os movimentos do dia seguinte ao corte, sem declarar o total completo', () => {
+    expect(cash()).toEqual(subtotal(520_000n))
+    expect(cash({ overview: movements(-500_000n) })).toEqual(subtotal(0n))
+  })
+
+  it('aponta o lançamento até o corte gravado depois da abertura, sem somá-lo', () => {
+    expect(cash({ late: true })).toEqual(subtotal(520_000n, 'cash_entry_recorded_after_opening'))
+    expect(cash({ late: true, overview: null })).toEqual(subtotal(500_000n, 'cash_entry_recorded_after_opening'))
+  })
+
+  it('trata a procura que falhou como prova ausente', () => {
+    expect(cash({ late: 'failed' })).toEqual(subtotal(520_000n))
+  })
+
+  it('distingue saldo zero de abertura ausente', () => {
     const zero = openingWithCash(0, 'confirmed_zero')
-    expect(cash({ opening: zero, overview: movements(0n) })).toEqual({
-      status: 'available',
-      value: 0n,
-      isConfirmedZero: true,
+    expect(cash({ opening: zero, overview: movements(0n) })).toEqual(subtotal(0n))
+    const without = makePersistedOpening()
+    expect(cash({ opening: { ...without, persisted: null }, overview: null })).toEqual({
+      status: 'partial',
+      knownValue: 70_000n,
+      reason: 'opening_cash_balance_unconfirmed',
     })
-    expect(cash({ opening: zero, overview: null })).toEqual({ ...UNPROVEN, knownValue: 0n })
   })
 
-  it('no próprio dia do corte usa só o saldo gravado, ignorando leitura do dia', () => {
+  it('no próprio dia do corte mantém só o saldo gravado, com ou sem lançamento posterior', () => {
     const opening = makePersistedOpening({ referenceDate: '2026-05-05' })
-    expect(cash({ opening, overview: null })).toEqual({ status: 'available', value: 500_000n, isConfirmedZero: false })
+    expect(cash({ opening, overview: null })).toEqual(subtotal(500_000n))
     expect(cash({ opening, overview: movements(9_999n), window: { startDate: '2026-05-05', endDate: '2026-05-05' } }))
-      .toEqual({ status: 'available', value: 500_000n, isConfirmedZero: false })
+      .toEqual(subtotal(500_000n))
+    expect(cash({ opening, overview: null, late: true })).toEqual(
+      subtotal(500_000n, 'cash_entry_recorded_after_opening'),
+    )
   })
 
   it.each([
@@ -2341,11 +2367,11 @@ describe('BI-04 · caixa na posição a partir da abertura confirmada', () => {
     ['leitura em outro fuso', { overview: movements(20_000n, { timezone: 'America/Manaus' }) }],
     ['abertura gravada em outro fuso', { opening: makePersistedOpening({ serverTimezone: 'America/Manaus' }) }],
     ['falta da leitura própria', { overview: null }],
-  ])('mantém a lacuna com %s', (_label, params) => {
+  ])('não soma movimentos com %s', (_label, params) => {
     expect(cash(params)).toEqual(UNPROVEN)
   })
 
-  it('não informa caixa antes do corte nem em data passada', () => {
+  it('não soma antes do corte nem informa data passada', () => {
     expect(cash({ opening: makePersistedOpening({ referenceDate: '2026-05-06' }), overview: null })).toEqual(UNPROVEN)
     expect(cash({ query: { positionDate: '2026-04-30' } })).toEqual({
       status: 'unavailable',
@@ -2354,8 +2380,9 @@ describe('BI-04 · caixa na posição a partir da abertura confirmada', () => {
     })
   })
 
-  it('descarta movimentos de outra empresa', () => {
+  it('descarta respostas de outra empresa', () => {
     expect(() => cash({ overview: movements(20_000n, { companyId: COMPANY_B }) })).toThrow(Bi04ValidationError)
+    expect(() => cash({ lateCompanyId: COMPANY_B })).toThrow(Bi04ValidationError)
   })
 
   it('não fecha o resultado da empresa enquanto há saldo inicial a receber ou pagar sem baixa', () => {
@@ -2371,7 +2398,7 @@ describe('BI-04 · caixa na posição a partir da abertura confirmada', () => {
       openingState: { status: 'loaded', data: makePersistedOpening({ balances }) },
       postCutoffCash: { window: AFTER_CUTOFF, overview: { status: 'loaded', data: movements(20_000n) } },
     })
-    expect(report.businessPosition.components.cash.status).toBe('available')
+    expect(report.businessPosition.components.cash.status).toBe('partial')
     expect(report.businessPosition.netBusinessPosition.status).toBe('partial')
     expect(report.businessPosition.coverageGaps.map((gap) => gap.reason)).toContain(
       'opening_balances_not_linked_to_settlements',

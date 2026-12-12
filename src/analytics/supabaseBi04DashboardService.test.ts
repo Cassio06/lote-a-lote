@@ -23,8 +23,22 @@ function fakeClient(
     void args
     return replies[fn] ?? FAILURE
   })
+  const lateCash: { reply: RpcReply; calls: unknown[][] } = { reply: { data: [], error: null }, calls: [] }
   const from = vi.fn((table: string) => {
-    void table
+    if (table === 'cash_entries') {
+      const builder: Record<string, unknown> = {}
+      for (const method of ['select', 'eq', 'lte', 'gt', 'order']) {
+        builder[method] = (...args: unknown[]) => {
+          lateCash.calls.push([method, ...args])
+          return builder
+        }
+      }
+      builder.limit = async (count: number) => {
+        lateCash.calls.push(['limit', count])
+        return lateCash.reply
+      }
+      return builder
+    }
     return {
       select: () => ({
         eq: () => ({ limit: async () => ({ data: company ? [company] : [], error: null }) }),
@@ -35,6 +49,7 @@ function fakeClient(
     client: { rpc, from } as unknown as SupabaseClient,
     rpc,
     from,
+    lateCash,
     called: () => rpc.mock.calls.map(([fn]) => fn),
   }
 }
@@ -419,6 +434,12 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
     return result.data.finance
   }
 
+  const balance = (knownValue: bigint, reason = 'cash_cutoff_coverage_unproven') => ({
+    status: 'partial',
+    knownValue,
+    reason,
+  })
+
   it('lê do dia seguinte ao corte até hoje, sem aquisição nem origem, à parte da janela do painel', async () => {
     const fake = fakeWith(openingReply({ referenceDate: '2026-11-15' }))
     const finance = await dashboard(fake, { filters: { acquisitionId: 'acq-1' } })
@@ -428,10 +449,53 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
       expect.objectContaining({ p_date_from: '2026-11-16', p_date_to: TODAY, p_acquisition_id: null, p_origin: null }),
     ])
     expect(finance.cashWindowFlow.netCashFlowCents).toBe(7_000n)
-    expect(finance.cashPosition.reconciledCashBalance).toEqual({
-      status: 'available',
-      value: 290_000n,
-      isConfirmedZero: false,
+    expect(finance.cashPosition.reconciledCashBalance).toEqual(balance(290_000n))
+  })
+
+  it('procura no máximo um lançamento até o corte gravado depois da confirmação, por recorded_at', async () => {
+    const fake = fakeWith(openingReply({ referenceDate: '2026-11-15' }))
+    await dashboard(fake, { filters: { acquisitionId: 'acq-1' } })
+
+    expect(fake.lateCash.calls).toEqual([
+      ['select', 'company_id'],
+      ['eq', 'company_id', COMPANY_A],
+      ['lte', 'effective_date', '2026-11-15'],
+      ['gt', 'recorded_at', `${TODAY}T10:00:00Z`],
+      ['order', 'effective_date', { ascending: false }],
+      ['limit', 1],
+    ])
+  })
+
+  it('mostra o motivo quando há lançamento posterior, também no dia do corte', async () => {
+    for (const [referenceDate, known] of [['2026-11-15', 290_000n], [TODAY, 250_000n]] as const) {
+      const fake = fakeWith(openingReply({ referenceDate }))
+      fake.lateCash.reply = { data: [{ company_id: COMPANY_A }], error: null }
+      const finance = await dashboard(fake)
+
+      expect(finance.cashPosition.reconciledCashBalance).toEqual(balance(known, 'cash_entry_recorded_after_opening'))
+    }
+  })
+
+  it('trata falha na procura como prova ausente, sem derrubar o Painel', async () => {
+    for (const reply of [FAILURE, { data: null, error: null }]) {
+      const fake = fakeWith(openingReply({ referenceDate: '2026-11-15' }))
+      fake.lateCash.reply = reply
+      const finance = await dashboard(fake)
+
+      expect(finance.cashPosition.reconciledCashBalance).toEqual(balance(290_000n))
+    }
+  })
+
+  it('descarta a consulta se a procura vier de outra empresa ou a sessão expirar', async () => {
+    const foreign = fakeWith(openingReply({ referenceDate: '2026-11-15' }))
+    foreign.lateCash.reply = { data: [{ company_id: 'company-b' }], error: null }
+    expect(await service(foreign.client).queryDashboard(COMPANY_A, query())).toMatchObject({ ok: false, code: 'unknown' })
+
+    const expired = fakeWith(openingReply({ referenceDate: '2026-11-15' }))
+    expired.lateCash.reply = EXPIRED
+    expect(await service(expired.client).queryDashboard(COMPANY_A, query())).toMatchObject({
+      ok: false,
+      code: 'session_expired',
     })
   })
 
@@ -443,12 +507,13 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
     }
   })
 
-  it('no dia do corte usa o saldo gravado sem uma segunda leitura', async () => {
+  it('no dia do corte mantém o saldo gravado sem uma segunda leitura FIN-01', async () => {
     const fake = fakeWith(openingReply({ referenceDate: TODAY, cashCents: 0, cashState: 'confirmed_zero' }))
     const finance = await dashboard(fake)
 
     expect(fake.financeArgs()).toHaveLength(1)
-    expect(finance.cashPosition.reconciledCashBalance).toEqual({ status: 'available', value: 0n, isConfirmedZero: true })
+    expect(fake.lateCash.calls).toContainEqual(['lte', 'effective_date', TODAY])
+    expect(finance.cashPosition.reconciledCashBalance).toEqual(balance(0n))
   })
 
   it.each([
@@ -460,6 +525,7 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
     const finance = await dashboard(fake, overrides)
 
     expect(fake.financeArgs().filter((args) => args.p_date_from !== '2026-12-01')).toEqual([])
+    expect(fake.lateCash.calls).toEqual([])
     expect(finance.cashPosition.reconciledCashBalance.status).not.toBe('available')
   })
 

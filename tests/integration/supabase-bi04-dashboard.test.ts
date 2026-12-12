@@ -99,6 +99,52 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
     ...overrides,
   })
 
+  function zeroOpeningToday(companyId: string): ReviewOpeningInput {
+    return {
+      companyId,
+      cutoff: {
+        referenceDate: parseLegacyBusinessDate({ precision: 'exact_date', businessDate: today }).businessDate!,
+        sourceKind: 'manual_conference',
+        sourceDescription: 'Conferência sintética BI-04 no dia',
+      },
+      auditFiles: [],
+      stockUnits: [],
+      unselectedCandidateUnitsCount: 0,
+      balances: (['cash', 'receivable', 'payable'] as const).map((nature) => ({
+        nature,
+        amount: { kind: 'confirmed_zero' as const, confirmedByUser: true },
+        conferredByUser: true,
+        conferenceNote: null,
+        breakdown: null,
+      })),
+      overlapDecisions: [],
+      straddlingMonthDecisions: [],
+    }
+  }
+
+  /** A mesma consulta do leitor: lançamento até o corte gravado depois da confirmação. */
+  async function lateEntries(client: SupabaseClient, companyId: string) {
+    const opened = await pg.query<{ reference_date: string; confirmed_at: string }>(
+      `select to_char(reference_date, 'YYYY-MM-DD') as reference_date, to_json(confirmed_at) #>> '{}' as confirmed_at
+         from public.company_openings where company_id = $1`,
+      [companyId],
+    )
+    return client
+      .from('cash_entries')
+      .select('company_id, amount_cents')
+      .eq('company_id', companyId)
+      .lte('effective_date', opened.rows[0]!.reference_date)
+      .gt('recorded_at', opened.rows[0]!.confirmed_at)
+      .order('effective_date', { ascending: false })
+      .limit(1)
+  }
+
+  const subtotal = (knownValue: bigint, reason = 'cash_cutoff_coverage_unproven') => ({
+    status: 'partial',
+    knownValue,
+    reason,
+  })
+
   async function payExpense(client: SupabaseClient, companyId: string, date: string, amount: number) {
     const finance = createSupabaseFinanceService(client)
     const obligation = must(
@@ -179,6 +225,23 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
     await pg.query('commit')
   }
 
+  const signIn = async (suffix: string) => {
+    const email = `bi04-owner-${suffix}-${run}@exemplo.invalid`
+    const provisioned = await provisionOwner({
+      supabaseUrl,
+      serviceRoleKey,
+      email,
+      password,
+      companyName: `BI-04 ${suffix} ${run}`,
+      timezone: 'America/Sao_Paulo',
+    })
+    userIds.push(provisioned.userId)
+    const client = createPublicClient(supabaseUrl, publishableKey)
+    const session = await client.auth.signInWithPassword({ email, password })
+    if (session.error) throw new Error(`Falha ao autenticar: ${session.error.message}`)
+    return { client, companyId: provisioned.company.id, userId: provisioned.userId }
+  }
+
   beforeAll(async () => {
     adminClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -195,22 +258,6 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
     after = monthOf(monthDay(today, -1, 1))
     current = monthOf(today)
 
-    const signIn = async (suffix: string) => {
-      const email = `bi04-owner-${suffix}-${run}@exemplo.invalid`
-      const provisioned = await provisionOwner({
-        supabaseUrl,
-        serviceRoleKey,
-        email,
-        password,
-        companyName: `BI-04 ${suffix} ${run}`,
-        timezone: 'America/Sao_Paulo',
-      })
-      userIds.push(provisioned.userId)
-      const client = createPublicClient(supabaseUrl, publishableKey)
-      const session = await client.auth.signInWithPassword({ email, password })
-      if (session.error) throw new Error(`Falha ao autenticar: ${session.error.message}`)
-      return { client, companyId: provisioned.company.id, userId: provisioned.userId }
-    }
     ;({ client: clientA, companyId: companyA, userId: ownerA } = await signIn('a'))
     ;({ client: clientB, companyId: companyB } = await signIn('b'))
 
@@ -337,23 +384,10 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
     }
     await confirmOpening(clientA, opening)
 
-    // Empresa C: corte hoje, caixa zero, com um pagamento do dia antes e outro depois de confirmar.
+    // Empresa C: corte hoje, caixa zero, com um pagamento do dia registrado antes de confirmar.
     ;({ client: clientC, companyId: companyC } = await signIn('c'))
     await payExpense(clientC, companyC, today, 7_000)
-    await confirmOpening(clientC, {
-      ...opening,
-      companyId: companyC,
-      cutoff: {
-        ...opening.cutoff,
-        referenceDate: parseLegacyBusinessDate({ precision: 'exact_date', businessDate: today }).businessDate!,
-      },
-      balances: (['cash', 'receivable', 'payable'] as const).map((nature) => ({
-        nature,
-        amount: { kind: 'confirmed_zero' as const, confirmedByUser: true },
-        ...balance,
-      })),
-    })
-    await payExpense(clientC, companyC, today, 2_000)
+    await confirmOpening(clientC, zeroOpeningToday(companyC))
   }, 180_000)
 
   afterAll(async () => {
@@ -461,9 +495,10 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
     expect(narrowed.reconciled.months.filter((candidate) => candidate.includedInTotals)).toEqual([])
   }, 90_000)
 
-  it('caixa na posição: saldo do corte mais o que veio do dia seguinte em diante, sem filtro do painel', async () => {
+  it('caixa na posição: subtotal do corte mais o que veio do dia seguinte em diante, sem filtro do painel', async () => {
     // 250_000 − 3_000 (dia seguinte) − 120_000 + 150_000 + 10_000; os 11_000 do dia do corte não entram.
-    const expected = { status: 'available', value: 287_000n, isConfirmedZero: false }
+    // Parcial de propósito: o subtotal é demonstrável, a cobertura até o corte não.
+    const expected = subtotal(287_000n)
 
     const data = await dashboard()
     expect(data.finance.cashPosition.reconciledCashBalance).toEqual(expected)
@@ -510,14 +545,38 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
     expect(beyond.cash_entries).toHaveLength(0)
   }, 60_000)
 
-  it('no dia do corte vale o saldo gravado; sem abertura ou com outro fuso fica a lacuna', async () => {
+  it('registro retroativo posterior: até o corte aponta o motivo; depois do corte entra só pela soma', async () => {
+    const cash = async () => (await dashboard()).finance.cashPosition.reconciledCashBalance
+    expect((await lateEntries(clientA, companyA)).data).toEqual([])
+
+    // Gravado agora, com data posterior ao corte: soma pelo FIN-01 e não conta como tardio.
+    await payExpense(clientA, companyA, `${straddling}-20`, 500)
+    expect((await lateEntries(clientA, companyA)).data).toEqual([])
+    expect(await cash()).toEqual(subtotal(286_500n))
+
+    // Gravado agora, com data até o corte: não é somado e o motivo muda.
+    await payExpense(clientA, companyA, `${straddling}-10`, 900)
+    expect((await lateEntries(clientA, companyA)).data).toEqual([{ company_id: companyA, amount_cents: 900 }])
+    expect(await cash()).toEqual(subtotal(286_500n, 'cash_entry_recorded_after_opening'))
+
+    // RLS: quem não é membro não enxerga o lançamento; sessão anônima não tem leitura.
+    expect((await lateEntries(clientB, companyA)).data).toEqual([])
+    const anonymous = await lateEntries(createPublicClient(supabaseUrl, publishableKey), companyA)
+    expect(anonymous.data).toBeNull()
+    expect(anonymous.error?.code).toBe('42501')
+  }, 90_000)
+
+  it('no dia do corte o saldo gravado segue parcial, antes e depois de um lançamento posterior', async () => {
     const cutoffDay = await dashboard({}, clientC, companyC)
-    expect(cutoffDay.finance.cashWindowFlow.outflowsCents).toBe(9_000n)
-    expect(cutoffDay.finance.cashPosition.reconciledCashBalance).toEqual({
-      status: 'available',
-      value: 0n,
-      isConfirmedZero: true,
-    })
+    expect(cutoffDay.finance.cashWindowFlow.outflowsCents).toBe(7_000n)
+    expect(cutoffDay.finance.cashPosition.reconciledCashBalance).toEqual(subtotal(0n))
+
+    await payExpense(clientC, companyC, today, 2_000)
+    const late = await dashboard({}, clientC, companyC)
+    expect(late.finance.cashWindowFlow.outflowsCents).toBe(9_000n)
+    expect(late.finance.cashPosition.reconciledCashBalance).toEqual(
+      subtotal(0n, 'cash_entry_recorded_after_opening'),
+    )
 
     const withoutOpening = await dashboard({}, clientB, companyB)
     expect(withoutOpening.finance.cashPosition.reconciledCashBalance).toMatchObject({
@@ -527,12 +586,62 @@ describe('BI-04 · leitor do Painel no Supabase real (fontes, períodos, parciai
 
     await pg.query(`update public.companies set timezone = 'America/Manaus' where id = $1`, [companyC])
     const otherZone = await dashboard({}, clientC, companyC)
-    expect(otherZone.finance.cashPosition.reconciledCashBalance).toEqual({
-      status: 'partial',
-      knownValue: 0n,
-      reason: 'cash_cutoff_reconciliation_unproven',
-    })
+    expect(otherZone.finance.cashPosition.reconciledCashBalance).toEqual(
+      subtotal(0n, 'cash_cutoff_reconciliation_unproven'),
+    )
   }, 90_000)
+
+  it('janela de concorrência: gravação iniciada antes da abertura e concluída depois não é detectável', async () => {
+    const { client, companyId, userId } = await signIn('d')
+    const obligation = must(
+      await createSupabaseFinanceService(client).createObligation({
+        companyId,
+        idempotencyKey: key('race-obl'),
+        obligationOrigin: 'general_expense',
+        description: 'Despesa sintética concorrente',
+        competenceDate: today,
+        originalAmountCents: cents(4_000),
+      }),
+      'despesa concorrente',
+    )
+
+    const writer = new PgClient({ connectionString: databaseUrl })
+    await writer.connect()
+    try {
+      // O gravador real do FIN-01, como o próprio dono, com a transação ainda aberta.
+      await writer.query('begin')
+      await writer.query(`select set_config('request.jwt.claims', $1, true)`, [
+        JSON.stringify({ sub: userId, role: 'authenticated' }),
+      ])
+      await writer.query('set local role authenticated')
+      await writer.query('select * from public.record_financial_settlement($1, $2, $3, $4, $5)', [
+        companyId,
+        key('race-set'),
+        obligation.obligationId,
+        4_000,
+        today,
+      ])
+      // Nenhuma trava impede a confirmação: ela não enxerga o lançamento ainda não concluído.
+      await confirmOpening(client, zeroOpeningToday(companyId))
+      await writer.query('commit')
+    } finally {
+      await writer.query('rollback')
+      await writer.end()
+    }
+
+    const order = await pg.query<{ recorded_before: boolean }>(
+      `select c.recorded_at < o.confirmed_at as recorded_before
+         from public.cash_entries c join public.company_openings o using (company_id)
+        where c.company_id = $1`,
+      [companyId],
+    )
+    expect(order.rows).toEqual([{ recorded_before: true }])
+    // A procura não vê: por isso o saldo não pode sair como disponível.
+    expect((await lateEntries(client, companyId)).data).toEqual([])
+    const data = await dashboard({}, client, companyId)
+    expect(data.finance.cashWindowFlow.outflowsCents).toBe(4_000n)
+    expect(data.finance.cashPosition.reconciledCashBalance).toEqual(subtotal(0n))
+  }, 120_000)
 
   it('não grava nada em nenhuma fonte, filtro ou data', async () => {
     const snapshot = await fingerprint(companyA)

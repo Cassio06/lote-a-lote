@@ -326,6 +326,16 @@ export interface Bi04PostCutoffCashInput {
   readonly overview: Bi04SourceInput<FinancialOverview>
 }
 
+/**
+ * Existe lançamento de caixa com data efetiva até o corte gravado no banco (`recorded_at`) depois de
+ * `confirmed_at` da abertura? `found: false` não prova cobertura: `recorded_at` é o início da
+ * transação do gravador, e os gravadores de caixa não são serializados com a confirmação.
+ */
+export interface Bi04LateCashEntryProbe {
+  readonly companyId: string
+  readonly found: boolean
+}
+
 export interface Bi04DashboardInputs {
   readonly companyId: string
   readonly timezone?: string | null
@@ -343,6 +353,7 @@ export interface Bi04DashboardInputs {
   readonly alertsCounts?: Bi04SourceInput<StockAlertListCounts>
   readonly openingState?: Bi04SourceInput<OpeningStateSnapshot>
   readonly postCutoffCash?: Bi04PostCutoffCashInput
+  readonly lateCashEntry?: Bi04SourceInput<Bi04LateCashEntryProbe>
   readonly reconciledEvidence?: Bi04ReconciledEvidenceInput
   readonly historicalEquitySnapshots?: Bi04SourceInput<readonly Bi04HistoricalEquitySnapshot[]>
 }
@@ -506,6 +517,8 @@ export type Bi04PositionUnavailableReason =
   | Bi04SourceUnavailableReason
   | 'opening_cash_balance_unconfirmed'
   | 'cash_cutoff_reconciliation_unproven'
+  | 'cash_cutoff_coverage_unproven'
+  | 'cash_entry_recorded_after_opening'
   | 'stock_cost_coverage_incomplete'
   | 'stock_cost_unavailable'
   | 'liquidation_estimate_not_modeled'
@@ -518,6 +531,10 @@ export const BI04_POSITION_UNAVAILABLE_LABELS: Record<Bi04PositionUnavailableRea
     'Sem saldo de caixa de abertura confirmado (MIG-03); exibidos apenas movimentos registrados no app',
   cash_cutoff_reconciliation_unproven:
     'Movimentos de caixa posteriores à data de corte não isolados; saldo inicial não somado ao histórico bruto para evitar duplicidade',
+  cash_cutoff_coverage_unproven:
+    'Subtotal conhecido: não há prova de que todo lançamento até o corte entrou no saldo conferido',
+  cash_entry_recorded_after_opening:
+    'Subtotal conhecido: há lançamento até o corte registrado depois da confirmação da abertura, sem prova de que está no saldo conferido',
   stock_cost_coverage_incomplete: 'Há unidades físicas em estoque sem custo conhecido',
   stock_cost_unavailable: 'Nenhuma unidade física em estoque possui custo conhecido',
   liquidation_estimate_not_modeled:
