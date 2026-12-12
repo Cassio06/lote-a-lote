@@ -409,7 +409,7 @@ export function classifyBi03CashEntries(dataset: Bi03Dataset, asOfDate: string):
         const reservation = sourceId === null ? undefined : reservations.get(sourceId)
         reservationStatus = reservation?.status ?? null
         const isReceipt = entry.origin === 'reservation_receipt'
-        if (reservation?.status === 'converted') {
+        if (reservation?.status === 'converted' || reservation?.retentionConfirmed === true) {
           role = isReceipt ? 'recovery_inflow' : 'recovery_outflow'
         } else {
           role = isReceipt ? 'returnable_signal_in' : 'returnable_signal_out'
@@ -840,7 +840,9 @@ export function buildBi03AcquisitionPerformance(
   }
   const asOfDate = day(dataset.businessDate, 'Dia de negócio')
   const scope = resolveScope(query)
-  const datasetCompleteness = dataset.readCompleteness ?? 'not_provided'
+  const readGaps = dataset.readGaps ?? []
+  const declaredCompleteness = dataset.readCompleteness ?? 'not_provided'
+  const datasetCompleteness = readGaps.length > 0 ? 'partial' : declaredCompleteness
   const acquisitionIds = new Set<string>()
   for (const acquisition of dataset.acquisitions) {
     if (acquisitionIds.has(acquisition.acquisitionId)) {
@@ -1150,6 +1152,26 @@ export function buildBi03AcquisitionPerformance(
       pending.push({ kind: 'receivable_attribution_pending', amountCents: null, refs: sortedUnique(sharedReceivableIds) })
     }
 
+    // Despesas e encargos sem quitação comprovada
+    const lotCommitments = (dataset.commitments ?? []).flatMap((commitment) => {
+      const sale = commitment.saleId === null ? undefined : saleLots.get(commitment.saleId)
+      if (commitment.acquisitionId !== lotId && !sale?.lots.has(lotId)) return []
+      const exclusive = sale === undefined || (sale.lots.size === 1 && !sale.unknownOrigin)
+      return [{ commitment, amount: exclusive ? cents(commitment.amountCents, commitment.commitmentId) : null }]
+    })
+    for (const kind of ['direct_cost_payment_unproven', 'freight_payment_unproven', 'sale_charge_open'] as const) {
+      const ofKind = lotCommitments.filter((entry) => entry.commitment.kind === kind)
+      if (ofKind.length === 0) continue
+      pending.push({
+        kind,
+        amountCents: ofKind.some((entry) => entry.amount === null)
+          ? null
+          : ofKind.reduce((sum, entry) => sum + entry.amount!, ZERO),
+        refs: sortedUnique(ofKind.map((entry) => entry.commitment.commitmentId)),
+      })
+    }
+    const directCostUnproven = lotCommitments.some((entry) => entry.commitment.kind === 'direct_cost_payment_unproven')
+
     // Fechamento físico e financeiro
     const hasExited = (item: Bi03ItemRecord): boolean =>
       EXITED_STATUSES.has(item.operationalStatus) && (item.exitDate === null || item.exitDate <= asOfDate)
@@ -1196,7 +1218,12 @@ export function buildBi03AcquisitionPerformance(
     const principalReason =
       readReason ??
       (principalPaymentUnproven || principalCashWithoutSettlement ? ('principal_payment_unproven' as const) : null)
+    // Custo direto talvez pago fora do registro só pode reduzir a recuperação: qualifica o que foi
+    // coberto, sem tornar incerta a ausência de cruzamento.
+    const expenseReason = directCostUnproven ? ('expense_payment_unproven' as const) : null
+    const coveredCashReason = cashReason ?? expenseReason
     const paidBasisReason = cashReason ?? principalReason
+    const coveredPaidReason = paidBasisReason ?? expenseReason
 
     const covered = timeline.firstCoveredDate
     let firstCoveredDate: Bi03Metric<string>
@@ -1212,8 +1239,8 @@ export function buildBi03AcquisitionPerformance(
       firstCoveredDate = metricUnavailable(cashReason ?? 'not_yet_covered')
       recoveryDays = metricUnavailable(cashReason ?? 'not_yet_covered')
     } else {
-      firstCoveredDate = metricQualified(covered, cashReason)
-      recoveryDays = metricQualified(computeBi02DaysBetween(acquisition.competenceDate, covered), cashReason)
+      firstCoveredDate = metricQualified(covered, coveredCashReason)
+      recoveryDays = metricQualified(computeBi02DaysBetween(acquisition.competenceDate, covered), coveredCashReason)
     }
 
     const paidCovered = timeline.paidPrincipal.firstCoveredDate
@@ -1228,20 +1255,20 @@ export function buildBi03AcquisitionPerformance(
       first === null && gap !== null ? null : observed
     const paidPrincipal: Bi03PaidPrincipalRecovery = {
       firstCoveredDate:
-        paidCovered === null ? metricUnavailable(paidMissingReason) : metricQualified(paidCovered, paidBasisReason),
+        paidCovered === null ? metricUnavailable(paidMissingReason) : metricQualified(paidCovered, coveredPaidReason),
       recoveryDays:
         paidCovered === null
           ? metricUnavailable(paidMissingReason)
-          : metricQualified(computeBi02DaysBetween(acquisition.competenceDate, paidCovered), paidBasisReason),
+          : metricQualified(computeBi02DaysBetween(acquisition.competenceDate, paidCovered), coveredPaidReason),
       currentlyCovered: coveredNow(timeline.paidPrincipal.currentlyCovered, paidCovered, paidBasisReason),
       coverageLostAfterFirst: timeline.paidPrincipal.coverageLostAfterFirst,
       coverageHistory: timeline.paidPrincipal.coverageHistory,
-      coverageHistoryStatus: paidBasisReason === null ? 'complete' : 'partial',
+      coverageHistoryStatus: coveredPaidReason === null ? 'complete' : 'partial',
     }
 
     const percentOverPaid: Bi03Metric<number> =
       paidUnavailableReason === null
-        ? metricQualified(computeAggregateRatioPercent(netRecovery, principalPaid)!, paidBasisReason)
+        ? metricQualified(computeAggregateRatioPercent(netRecovery, principalPaid)!, coveredPaidReason)
         : metricUnavailable(paidUnavailableReason)
     let progressOverContracted: Bi03Metric<number>
     let surplusOrShortfall: Bi03Metric<AggregateMoneyCents>
@@ -1250,10 +1277,13 @@ export function buildBi03AcquisitionPerformance(
       surplusOrShortfall = metricUnavailable(contracted.reason)
     } else if (contracted.value === ZERO) {
       progressOverContracted = metricUnavailable('zero_contracted_capital')
-      surplusOrShortfall = metricQualified(netRecovery, cashReason)
+      surplusOrShortfall = metricQualified(netRecovery, coveredCashReason)
     } else {
-      progressOverContracted = metricQualified(computeAggregateRatioPercent(netRecovery, contracted.value)!, cashReason)
-      surplusOrShortfall = metricQualified(netRecovery - contracted.value, cashReason)
+      progressOverContracted = metricQualified(
+        computeAggregateRatioPercent(netRecovery, contracted.value)!,
+        coveredCashReason,
+      )
+      surplusOrShortfall = metricQualified(netRecovery - contracted.value, coveredCashReason)
     }
 
     const principalRemaining: Bi03Metric<AggregateMoneyCents> =
@@ -1262,7 +1292,7 @@ export function buildBi03AcquisitionPerformance(
         : metricQualified(principalOriginal > principalPaid ? principalOriginal - principalPaid : ZERO, principalReason)
 
     const recovery: Bi03RecoveryView = {
-      cashIncompleteReason: cashReason,
+      cashIncompleteReason: coveredCashReason,
       principalIncompleteReason: principalReason,
       paidPrincipal,
       contractedComparableCents:
@@ -1284,7 +1314,7 @@ export function buildBi03AcquisitionPerformance(
       currentlyCovered: coveredNow(timeline.currentlyCovered, covered, cashReason),
       coverageLostAfterFirst: timeline.coverageLostAfterFirst,
       coverageHistory: timeline.coverageHistory,
-      coverageHistoryStatus: cashReason === null ? 'complete' : 'partial',
+      coverageHistoryStatus: coveredCashReason === null ? 'complete' : 'partial',
       timeline: timeline.timeline,
       attributedCashEntryIds: sortedUnique(attributedCashIds),
       unattributedCash: {
@@ -1401,6 +1431,7 @@ export function buildBi03AcquisitionPerformance(
       },
       saleUnitsWithoutOriginAcquisition: dataset.operational.saleUnits.filter((unit) => unit.originAcquisitionId === null).length,
       principalObligationsDifferFromContractedIds: sortedUnique(contractedDiffers),
+      readGaps,
     },
     pendingPolicies: BI03_PENDING_POLICIES,
   }

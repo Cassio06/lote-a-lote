@@ -1401,6 +1401,62 @@ describe('BI-03 · projeção, descarte e estados sem prova', () => {
   })
 })
 
+describe('BI-03 · compromissos sem quitação, retenção e lacunas de leitura', () => {
+  const sold = () => simpleLot('M', { cost: 100_000, revenue: 150_000, saleDate: '2026-02-10' })
+
+  it('custo direto sem obrigação mantém o lote aberto e qualifica só o que foi coberto', () => {
+    const report = buildBi03AcquisitionPerformance({
+      ...dataset(sold()),
+      commitments: [
+        { commitmentId: 'ce-1', kind: 'direct_cost_payment_unproven', amountCents: c(5_000), acquisitionId: 'M', saleId: null },
+      ],
+    })
+    const lot = lotOf(report, 'M')
+    expect(lot.financial.pending).toEqual([{ kind: 'direct_cost_payment_unproven', amountCents: 5_000n, refs: ['ce-1'] }])
+    expect(lot.lifecycle).toBe('physically_closed_financially_open')
+    for (const metric of [lot.recovery.firstCoveredDate, lot.recovery.paidPrincipal.firstCoveredDate]) {
+      expect(metric).toMatchObject({ status: 'partial', reason: 'expense_payment_unproven' })
+    }
+  })
+
+  it('encargo de venda em aberto e frete sem obrigação impedem o encerramento sem afetar o caixa conhecido', () => {
+    const report = buildBi03AcquisitionPerformance({
+      ...dataset(sold()),
+      commitments: [
+        { commitmentId: 'ch-1', kind: 'sale_charge_open', amountCents: c(3_000), acquisitionId: null, saleId: 'sale-M' },
+        { commitmentId: 'M', kind: 'freight_payment_unproven', amountCents: c(1_000), acquisitionId: 'M', saleId: null },
+      ],
+    })
+    const lot = lotOf(report, 'M')
+    expect(lot.financial.pending.map((entry) => entry.kind)).toEqual(['freight_payment_unproven', 'sale_charge_open'])
+    expect(available<string>(lot.recovery.firstCoveredDate)).toBe('2026-02-10')
+    expect(report.rankings.realizedProfit.excluded).toEqual([{ acquisitionId: 'M', reason: 'not_financially_closed' }])
+  })
+
+  it('sinal retido e confirmado vira recuperação líquida e não trava o encerramento', () => {
+    const parts = merge(sold(), {
+      reservations: [{ reservationId: 'res-m', status: 'cancelled', itemIds: ['M-i1'], retentionConfirmed: true }],
+      cash: [
+        cash({ id: 'r-in', date: '2026-01-20', origin: 'reservation_receipt', amount: 10_000, reservation: 'res-m' }),
+        cash({ id: 'r-out', date: '2026-01-22', origin: 'reservation_refund', amount: 4_000, reservation: 'res-m' }),
+      ],
+    })
+    const lot = lotOf(buildBi03AcquisitionPerformance(dataset(parts)), 'M')
+    expect(lot.recovery.netRecoveryCents).toBe(156_000n)
+    expect(lot.recovery.returnableSignals.unresolvedAfterClosureCents).toBe(0n)
+    expect(lot.lifecycle).toBe('financially_closed')
+  })
+
+  it('lacuna declarada rebaixa a leitura mesmo que o leitor a tenha marcado como completa', () => {
+    const gap = { code: 'sale_receipt_without_cash', count: 1, sampleIds: ['x'] }
+    const report = buildBi03AcquisitionPerformance({ ...dataset(sold()), readGaps: [gap] })
+    expect(report.datasetCompleteness).toBe('partial')
+    expect(report.dataQuality.readGaps).toEqual([gap])
+    expect(lotOf(report, 'M').realized.roiPercent.status).toBe('unavailable')
+    expect(report.rankings.realizedProfit.ranked).toEqual([])
+  })
+})
+
 // -----------------------------------------------------------------------------
 // Classificação do caixa e validações de entrada
 // -----------------------------------------------------------------------------

@@ -47,6 +47,7 @@ export type Bi03GapReason =
   | 'principal_payment_unproven'
   | 'dataset_completeness_unproven'
   | 'cash_attribution_incomplete'
+  | 'expense_payment_unproven'
   | 'shared_cash_without_proven_attribution'
   | 'proven_attribution_does_not_match_entry'
   | 'cash_origin_not_in_dataset'
@@ -75,6 +76,8 @@ export const BI03_GAP_REASON_LABELS: Record<Bi03GapReason, string> = {
   dataset_completeness_unproven: 'Leitura incompleta ou sem declaração de completude: valor apenas conhecido',
   cash_attribution_incomplete:
     'Há caixa de venda compartilhada sem atribuição comprovada: o valor considera só o caixa atribuído',
+  expense_payment_unproven:
+    'Há custo direto sem obrigação que comprove o pagamento: o valor considera só o caixa registrado',
   shared_cash_without_proven_attribution:
     'Venda ou reserva com vários lotes sem divisão comprovada do caixa',
   proven_attribution_does_not_match_entry: 'A divisão comprovada não fecha com o valor do lançamento',
@@ -190,6 +193,8 @@ export interface Bi03ReservationRecord {
   readonly reservationId: string
   readonly status: Bi03ReservationStatus
   readonly itemIds: readonly string[]
+  /** Sinal retido com confirmação explícita no encerramento: deixa de ser devolvível. */
+  readonly retentionConfirmed?: boolean
 }
 
 export interface Bi03ReceivableRecord {
@@ -211,6 +216,28 @@ export interface Bi03ProvenCashAttribution {
   readonly evidenceRef: string
 }
 
+export type Bi03CommitmentKind =
+  | 'direct_cost_payment_unproven'
+  | 'freight_payment_unproven'
+  | 'sale_charge_open'
+
+/** Despesa ou encargo registrado sem quitação comprovada: impede o encerramento financeiro. */
+export interface Bi03CommitmentRecord {
+  readonly commitmentId: string
+  readonly kind: Bi03CommitmentKind
+  readonly amountCents: MoneyCents
+  readonly acquisitionId: string | null
+  /** Encargo de venda: o lote é o da venda. */
+  readonly saleId: string | null
+}
+
+/** Prova que não fecha na leitura; a contagem é exata e os identificadores são amostra. */
+export interface Bi03ReadGap {
+  readonly code: string
+  readonly count: number
+  readonly sampleIds: readonly string[]
+}
+
 export interface Bi03Dataset {
   /**
    * Declaração do leitor de que todas as coleções vieram inteiras (sem corte de página ou de janela).
@@ -229,6 +256,9 @@ export interface Bi03Dataset {
   readonly reservations?: readonly Bi03ReservationRecord[]
   readonly receivables?: readonly Bi03ReceivableRecord[]
   readonly provenCashAttributions?: readonly Bi03ProvenCashAttribution[]
+  readonly commitments?: readonly Bi03CommitmentRecord[]
+  /** Qualquer lacuna declarada impede tratar a leitura como completa. */
+  readonly readGaps?: readonly Bi03ReadGap[]
 }
 
 /**
@@ -371,7 +401,11 @@ export interface Bi03ReturnableSignals {
  * e `principalIncompleteReason` dizem quando não são completos.
  */
 export interface Bi03RecoveryView {
-  readonly cashIncompleteReason: 'dataset_completeness_unproven' | 'cash_attribution_incomplete' | null
+  readonly cashIncompleteReason:
+    | 'dataset_completeness_unproven'
+    | 'cash_attribution_incomplete'
+    | 'expense_payment_unproven'
+    | null
   readonly principalIncompleteReason: 'dataset_completeness_unproven' | 'principal_payment_unproven' | null
   /** Recuperação do desembolso efetivo, base principal pago. */
   readonly paidPrincipal: Bi03PaidPrincipalRecovery
@@ -452,6 +486,7 @@ export type Bi03PendingKind =
   | 'dataset_completeness_unproven'
   | 'returnable_signal_open'
   | 'reservation_signal_unresolved'
+  | Bi03CommitmentKind
 
 export interface Bi03PendingItem {
   readonly kind: Bi03PendingKind
@@ -596,6 +631,7 @@ export interface Bi03DataQuality {
   }
   readonly saleUnitsWithoutOriginAcquisition: number
   readonly principalObligationsDifferFromContractedIds: readonly string[]
+  readonly readGaps: readonly Bi03ReadGap[]
 }
 
 export interface Bi03PendingPolicy {

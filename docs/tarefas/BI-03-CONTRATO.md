@@ -57,6 +57,8 @@ Sem cruzamento observado e com lacuna, data e prazo ficam `unavailable` com a ca
 
 **Leitura incompleta.** Lucro realizado e série mensal aparecem `partial` e o ROI fica `unavailable`, ambos com `missing_period_coverage_evidence`; `realized.incompleteReason` qualifica unidades e receitas. O contratado comparável e a projeção em estoque ficam `partial`, e o resultado projetado fica `unavailable`.
 
+**Compromissos e retenção.** Custo direto sem obrigação, frete `additional` sem obrigação e encargo de venda em aberto entram em `commitments` e impedem o encerramento financeiro. O custo direto sem prova também deixa `partial` o que foi coberto (`expense_payment_unproven`); a ausência de cruzamento continua válida, pois um pagamento não registrado só reduziria a recuperação. Sinal retido com confirmação explícita deixa de ser devolvível e entra na recuperação líquida.
+
 **Encerramento.** Físico: nenhuma unidade ou descendente em estoque. Financeiro: físico e sem obrigação, recebível, sinal ou quitação sem prova. Sem obrigação que cubra o contratado, há `principal_payment_unproven`.
 
 **Resultado e projeção.** Ajuste sem linha ou encargo recuperado em venda de vários lotes deixa o lucro dos lotes `partial`. Lote só com descarte mostra o prejuízo. A projeção (`isRealized: false`) nunca é somada ao realizado.
