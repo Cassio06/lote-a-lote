@@ -32,5 +32,5 @@ Cobertura E2E do CA-17 (`scripts/verify-mvp01-ca17-app-supabase-e2e.mjs`): recon
 - **BI-04:** D-11/D-18 (sobreposição e despesas legadas) e D-23 (fórmula da posição líquida).
 - **MIG-05:** conferência do acervo real, data de corte e saldos de abertura.
 - **MVP-01:** aceite físico no Galaxy S25 Ultra, PC e notebook.
-- **MVP-02:** D-13 (retenção, RTO/RPO, hosting, HTTPS e orçamento).
+- **MVP-02:** a D-13 foi aprovada em 12/12/2026 (ver `docs/DECISOES.md`). Faltam o RTO, o destino da cópia própria, o orçamento acima do Pro e a autorização de contratação e deploy na execução. O workflow agendado de backup e o cron do ensaio podem ser preparados em branch, sem ativar contas.
 - **F0-02:** aprovações formais da arquitetura, do núcleo financeiro e do fluxo Git.

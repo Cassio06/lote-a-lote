@@ -1,6 +1,6 @@
 # Hardware Manager — Documento mestre do projeto
 
-**Versão:** 0.3.3 · contingência de implementação
+**Versão:** 0.3.4 · D-13 aprovada
 **Data:** 11/12/2026  
 **Produto:** gestão de uma empresa de revenda de hardware  
 **Product Owner:** Cássio Filipe Meireles de Carvalho Braga  
@@ -910,7 +910,7 @@ Possíveis incrementos: simulador de proposta de compra com margem-alvo, histór
 | D-10 | Gestão de caixas | P1; sugestão 50/50 configurável, sem transferências automáticas |
 | D-11 | Migração de planilhas existentes (requisito confirmado) | Importação assistida XLSX/CSV no MVP; seleção e conferência das linhas, histórico mensal e estoque atual separados; confirmar granularidade/dados omitidos, corte de migração e saldos iniciais antes de efetivar |
 | D-12 | Garantias | Cadastro manual de termos/prazos e acompanhamento básico MVP; avançado P1 |
-| D-13 | Hospedagem/custos | Validar planos, limites, backup, HTTPS e orçamento antes de contratar |
+| D-13 | Hospedagem/custos — aprovado em 12/12/2026 | Cloudflare Pages e Supabase São Paulo (Free no aceite e Pro antes dos dados reais); cópia diária, retenção de 30 dias e RPO de 24 h. Contratação e deploy dependem de autorização na execução |
 | D-14 | Estorno e perdas | Eventos compensatórios e tratamento explícito de devoluções/descarte |
 | D-15 | Notificações fechadas | Definir canal, dispositivos e frequência; testar entrega real no P1 |
 | D-16 | Fotos e documentos | Fotos privadas essenciais; volume/limites a validar para não encarecer o MVP |
@@ -949,5 +949,6 @@ A primeira implementação não deve começar enquanto as decisões que afetam o
 | 0.3.1 | 11/12/2026 | Decisões de acesso, vendas e trocas confirmadas por Cássio | Dispositivos de aceite, lucro por mês de venda, recuperação de capital, troca com várias unidades e cenários CA-50/51 |
 | 0.3.2 | 11/12/2026 | Equipe redefinida por Cássio | Codex como CTO, Antigravity em backend e integração e Claude Code em frontend. Contratos e escopo de arquivos para trabalho paralelo |
 | 0.3.3 | 11/12/2026 | Contingência autorizada por Cássio | Codex pode implementar e integrar o escopo do Antigravity quando a cota deste bloquear a entrega, com revisão independente |
+| 0.3.4 | 12/12/2026 | D-13 aprovada por Cássio | Hospedagem no Cloudflare Pages e no Supabase São Paulo, plano Pro antes dos dados reais, cópia diária, retenção de 30 dias e RPO de 24 h |
 
 **Próximo marco:** validar as decisões pendentes de fundação com Cássio.
