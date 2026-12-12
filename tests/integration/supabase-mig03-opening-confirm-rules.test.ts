@@ -69,6 +69,32 @@ afterEach(() => client.query('rollback'))
 describe('MIG-03 · efetivação · recusas, versão e idempotência', () => {
   const simple = () => review(company, { stockUnits: [unit(company, 1)] })
 
+  it('distingue campo ausente, nulo, opcional, com tipo incorreto ou inesperado', async () => {
+    const shape = { required: 'string', nullable: 'number?', optional: '~boolean', optionalNullable: '~object?' }
+    const cases: ReadonlyArray<{ input: unknown; errors: readonly string[] }> = [
+      { input: { required: 'ok', nullable: null }, errors: [] },
+      { input: { required: 'ok', nullable: 1, optional: false, optionalNullable: null }, errors: [] },
+      { input: { required: 'ok', nullable: 0, optionalNullable: {} }, errors: [] },
+      { input: { required: null, nullable: 1, optional: null }, errors: ['opening.optional', 'opening.required'] },
+      { input: { required: 'ok' }, errors: ['opening.nullable'] },
+      { input: { nullable: 1 }, errors: ['opening.required'] },
+      { input: { required: 5, nullable: '1', optional: {}, extra: true }, errors: [
+        'opening.extra', 'opening.nullable', 'opening.optional', 'opening.required',
+      ] },
+      { input: null, errors: ['opening'] },
+      { input: [], errors: ['opening'] },
+      { input: undefined, errors: ['opening'] },
+    ]
+
+    for (const { input, errors } of cases) {
+      const result = await client.query<{ path: string }>(
+        "select path from internal.opening_shape_errors($1::jsonb, $2::jsonb, 'opening') as errors(path) order by path",
+        [input === undefined ? null : JSON.stringify(input), JSON.stringify(shape)],
+      )
+      expect(result.rows.map(({ path }) => path), JSON.stringify(input)).toEqual(errors)
+    }
+  })
+
   it('recusa sem gravar quando uma regra falha e informa os erros por campo', async () => {
     const before = await snapshotUntouched(client, company)
     const input = review(company, {
