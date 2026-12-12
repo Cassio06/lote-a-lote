@@ -40,7 +40,7 @@ const PRE_BI01_MIGRATIONS = [
   '20261211002000_neg04_sale_adjustments_and_refunds.sql',
 ]
 
-const BI01_MIGRATION = '20261211002100_bi01_monthly_analytics_readers.sql'
+const BI01_MIGRATION = '20261212013000_bi01_monthly_analytics_readers.sql'
 
 async function withTempUpgradeDb(
   databaseUrl: string,

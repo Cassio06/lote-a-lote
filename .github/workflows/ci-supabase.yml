@@ -194,7 +194,9 @@ jobs:
                     'review_migration_batch',
                     'confirm_migration_batch',
                     'list_import_batches',
-                    'get_import_batch_detail'
+                    'get_import_batch_detail',
+                    'query_bi01_operational_dataset',
+                    'query_bi01_legacy_dataset'
                   )
                 )
               )

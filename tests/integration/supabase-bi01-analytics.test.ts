@@ -16,10 +16,9 @@ import {
 } from '../../src/domain/contracts'
 import { createSupabaseFinanceService } from '../../src/finance/supabaseFinanceService'
 import { createSupabaseInventoryService } from '../../src/inventory/supabaseInventoryService'
-import {
-  MIGRATION_MAPPING_VERSION,
-  createSupabaseMigrationConfirmationService,
-} from '../../src/migration'
+import type { ReviewMigrationBatchInput } from '../../src/migration/confirmationTypes'
+import { MIGRATION_MAPPING_VERSION } from '../../src/migration/limits'
+import { createSupabaseMigrationConfirmationService } from '../../src/migration/supabaseMigrationConfirmationService'
 import { createSupabaseSalesService } from '../../src/sales/supabaseSalesService'
 
 function requireEnv(name: string): string {
@@ -161,7 +160,7 @@ describe('BI-01 · Leitores somente leitura no Supabase real (Auth, PostgREST, R
       password,
       companyName: `BI-01 Empresa A ${runSuffix}`,
     })
-    companyAId = provA.companyId
+    companyAId = provA.company.id
     ownerAUserId = provA.userId
 
     const provB = await provisionOwner({
@@ -171,7 +170,7 @@ describe('BI-01 · Leitores somente leitura no Supabase real (Auth, PostgREST, R
       password,
       companyName: `BI-01 Empresa B ${runSuffix}`,
     })
-    companyBId = provB.companyId
+    companyBId = provB.company.id
     ownerBUserId = provB.userId
 
     ownerAClient = createPublicClient(supabaseUrl, publishableKey)
@@ -549,7 +548,7 @@ describe('BI-01 · Leitores somente leitura no Supabase real (Auth, PostgREST, R
     if (!kitRcpt.ok) throw new Error(`Falha recebimento kit XY: ${kitRcpt.message}`)
 
     // Ajuste NEG-04 (devolução física da linha do Lote X em mMinus1, cancelando R$ 800 de saldo sem caixa)
-    const kitAdj = await salesService.recordSaleAdjustment!({
+    const kitAdj = await salesService.recordAdjustment!({
       companyId: companyAId,
       idempotencyKey: `bi01-adj-kitxy-${runSuffix}`,
       saleId: saleKitXY.data.saleId,
@@ -561,7 +560,6 @@ describe('BI-01 · Leitores somente leitura no Supabase real (Auth, PostgREST, R
       lines: [
         {
           saleLineId: kitLineX.id,
-          itemId: itemXKitId,
           expectedItemVersion: kitLineX.itemVersionAfterSale,
           physicalReturn: true,
           revenueAdjustmentCents: cents(1000_00),
@@ -571,7 +569,7 @@ describe('BI-01 · Leitores somente leitura no Supabase real (Auth, PostgREST, R
     if (!kitAdj.ok) throw new Error(`Falha ajuste kit XY: ${kitAdj.message}`)
 
     // Recuperação documentada de R$ 40 da taxa da venda mista em mCurrent
-    const kitRecovery = await salesService.recordSaleChargeRecovery!({
+    const kitRecovery = await salesService.recordChargeRecovery!({
       companyId: companyAId,
       idempotencyKey: `bi01-rec-kitxy-${runSuffix}`,
       saleId: saleKitXY.data.saleId,
@@ -758,7 +756,7 @@ describe('BI-01 · Leitores somente leitura no Supabase real (Auth, PostgREST, R
       preparedAt: new Date().toISOString(),
     }
     const expProv = { ...prov, rowNumber: 10 }
-    const reviewInput = {
+    const reviewInput: ReviewMigrationBatchInput = {
       companyId: companyAId,
       auditFiles: [
         {
@@ -817,13 +815,13 @@ describe('BI-01 · Leitores somente leitura no Supabase real (Auth, PostgREST, R
           provenance: expProv,
           original: {
             label: 'Taxa mensal histórica',
-            sourceRowKind: 'expense_fixed' as const,
+            sourceRowKind: 'expense_conference' as const,
             percentBasisPoints: null,
             rawPercentText: null,
             baseCents: null,
             calculatedAmountCents: cents(80_00),
             informedAmountCents: cents(80_00),
-            informedAmountSource: 'direct_value' as const,
+            informedAmountSource: 'direct' as const,
             divergenceCents: null,
             hasFormula: false,
             originalIssues: [],

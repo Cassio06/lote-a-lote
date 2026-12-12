@@ -104,9 +104,15 @@ Versão do contrato: `bi-01-contract.v1` (`BI01_CONTRACT_VERSION`).
 
 ---
 
-## 7. Lacunas registradas neste checkpoint
+## 7. Serviço de leitura e validação em Supabase
 
-1. **Sem persistência/RPCs de banco:** este checkpoint entrega apenas contrato tipado, domínio puro e testes unitários sintéticos; consultas SQL no Supabase e integração no `App.tsx` ficam para a etapa integrada após MIG-03.
+A migration `20261212013000_bi01_monthly_analytics_readers.sql` acrescenta as consultas operacionais e legadas somente leitura. O adaptador `createSupabaseAnalyticsService` usa os dados das duas fontes separadamente. As RPCs exigem sessão e vínculo ativo, retornam centavos em texto decimal e buscam as linhas completas das vendas relevantes para evitar atribuição indevida em kits. Caixa conserva a própria janela e o escopo de filtros. A migração usa uma versão distinta da sequência já ocupada pela MIG-03.
+
+O checkpoint inclui testes com Postgres, Auth e PostgREST em Supabase efêmero, verificação de permissões no CI e upgrade sobre NEG-04. A numeração no teste de upgrade segue a migration publicada. A tela será ligada após a entrega da interface. A política de fechamento continua sem persistência.
+
+## 8. Pendências
+
+1. **Integração da interface:** ligar `createSupabaseAnalyticsService` ao cliente compartilhado no `App.tsx` e verificar as séries operacional e legada no navegador com Supabase real.
 2. **Visão conciliada (`source: 'reconciled'`):** permanece indisponível por desenho até o backend da MIG-03 fornecer data de corte verificada e vínculos de deduplicação operacional/legado.
 3. **Políticas pendentes de D-19:** procedimento formal de fechamento mensal após despesas gerais, dedução de despesas gerais no resultado gerencial líquido e limiar padrão de amostra mínima para rankings aguardam decisão de Cássio.
 4. **Filtros por canal/categoria/condição em legado:** `LegacyMonthlySaleRecord` da MIG-02 ainda não possui taxonomia normalizada de categoria/condição/canal operacional (mapeamento/aliases previstos na BI-02).
