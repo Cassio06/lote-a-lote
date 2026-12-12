@@ -236,7 +236,7 @@ function renderApp(options: {
       migrationConfirmationServiceOverride={null}
       migrationOpeningReviewServiceOverride={options.migrationOpening ?? null}
       analyticsServiceOverride={analytics}
-      rankingsServiceOverride={options.rankings}
+      rankingsServiceOverride={options.rankings ?? null}
       configurationIssueOverride={null}
     />,
   )

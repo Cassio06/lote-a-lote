@@ -277,13 +277,13 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
 
       <Section
         id={`caixa-${group.groupKey}`}
-        title="Caixa recebido (separado)"
-        description="Caixa não é receita nem lucro: não entra no lucro, na margem nem no ROI."
+        title="Caixa líquido atribuído"
+        description="Recebimentos e estornos pelas datas efetivas de caixa, separados do resultado por competência."
       >
         <StatGrid label="Caixa">
           <Stat
-            label="Caixa recebido atribuído às unidades da coorte"
-            note={cashIsMissing ? undefined : 'Só o que o backend atribuiu a cada linha; o restante fica sem valor.'}
+            label="Caixa líquido das unidades da coorte"
+            note={cashIsMissing ? undefined : 'O valor inclui somente o caixa que pôde ser atribuído às unidades.'}
           >
             <MetricText display={describeBi02Money(profitability.cashReceivedCents)} showNote />
           </Stat>

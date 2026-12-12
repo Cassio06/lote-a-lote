@@ -1,6 +1,6 @@
 /**
  * Verificação E2E real (App + Supabase efêmero + Chromium headless via CDP) da tela de Inteligência
- * (BI-01), com dados 100% sintéticos.
+ * (BI-01 e BI-02), com dados 100% sintéticos.
  *
  * Cobre: separação operacional/legado, filtro de competência, caixa por data efetiva, kit misto com
  * caixa sem atribuição, custo desconhecido versus zero confirmado, mês sem fechamento, atalhos para
@@ -137,7 +137,7 @@ class CdpClient {
         }
       } else if (msg.method === 'Network.requestWillBeSent') {
         const req = msg.params?.request
-        const match = /\/rest\/v1\/rpc\/(query_bi01_(?:operational|legacy)_dataset)/.exec(req?.url ?? '')
+        const match = /\/rest\/v1\/rpc\/(query_bi01_(?:operational|legacy)_dataset|query_bi02_(?:fact_page|period_coverage))/.exec(req?.url ?? '')
         if (match && req.postData) {
           try {
             this.rpcCalls.push({ rpc: match[1], body: JSON.parse(req.postData) })
@@ -444,6 +444,42 @@ async function selectSource(cdp, value) {
 
 function lastCall(cdp, rpc) {
   return [...cdp.rpcCalls].reverse().find((call) => call.rpc === rpc)?.body ?? null
+}
+
+async function verifyRankings(cdp, { companyId, today, start, end, category, netUnits, viewport }) {
+  const nav = 'nav[aria-label="Seções da Inteligência"]'
+  const form = 'form[aria-label="Consulta de rankings"]'
+  const firstRequest = cdp.rpcCalls.length
+  await clickButton(cdp, 'Rankings', nav)
+  await waitForText(cdp, 'Cobertura e contabilidade do recorte')
+
+  const initial = lastCall(cdp, 'query_bi02_fact_page')
+  if (initial?.p_company_id !== companyId || initial.p_end_date !== today) {
+    throw new Error(`Janela inicial de rankings divergente do dia de negócio: ${JSON.stringify(initial)}`)
+  }
+
+  await setFieldByLabel(cdp, 'Data inicial', start)
+  await setFieldByLabel(cdp, 'Data final', end)
+  await clickButton(cdp, 'Aplicar consulta', form)
+  const dateLabel = (day) => day.split('-').reverse().join('/')
+  await waitForText(cdp, `${dateLabel(start)} a ${dateLabel(end)}`)
+  const rankingCell = `table[data-ranking="volume"] tr[data-group-key="category:${category}"] td[data-label="Mais vendidos"]`
+  const displayedUnits = await cdp.eval(`document.querySelector(${JSON.stringify(rankingCell)})?.textContent.trim()`)
+  if (displayedUnits !== `${netUnits} un.`) {
+    throw new Error(`Ranking de ${category}: esperado "${netUnits} un.", exibido "${displayedUnits}".`)
+  }
+
+  const reads = cdp.rpcCalls.slice(firstRequest).filter((call) => call.rpc.startsWith('query_bi02_'))
+  if (!reads.some((call) => call.rpc === 'query_bi02_period_coverage') ||
+      reads.some((call) => call.body.p_company_id !== companyId)) {
+    throw new Error('Os rankings devem consultar a cobertura e os fatos da mesma empresa.')
+  }
+  await clickButton(cdp, `Ver cálculo de ${category}`, 'main')
+  await waitForText(cdp, 'Caixa líquido atribuído')
+  await assertLayout(cdp, `Rankings (${viewport}px)`, { mobileNav: viewport < 768 })
+  await assertNoClipping(cdp, 'main', `Rankings (${viewport}px)`)
+  await clickButton(cdp, 'Visão mensal', nav)
+  await waitForText(cdp, 'Série mensal')
 }
 
 async function readOnlySnapshot(pgClient, companyId) {
@@ -986,6 +1022,12 @@ async function main() {
     await assertLayout(cdp, 'Venda aberta pela Inteligência (320px)', { mobileNav: true })
     await clickButton(cdp, 'Voltar à inteligência', 'main')
     await waitForText(cdp, `Evidências de ${monthLong(m3)}`)
+
+    // A placa avulsa e uma linha do kit misto somam duas unidades GPU na janela.
+    await verifyRankings(cdp, {
+      companyId: A.id, today: a.today, start: isoDay(m3, 1), end: isoDay(m2, 28),
+      category: 'GPU', netUnits: 2, viewport: 320,
+    })
     await setViewport(cdp, 1280, 900, false)
 
     // === 13. Isolamento: sair, entrar na Empresa B (outro fuso) e conferir que nada de A aparece ===
@@ -1028,6 +1070,10 @@ async function main() {
       if (call.body.p_company_id !== B.id) throw new Error('Consulta legada fora da Empresa B.')
     }
     if ((await bodyText(cdp)).includes('Legado Placa E2E')) throw new Error('Legado da Empresa A vazou para B.')
+    await verifyRankings(cdp, {
+      companyId: B.id, today: b.today, start: isoDay(b1, 1), end: isoDay(b1, 28),
+      category: 'SSD', netUnits: 1, viewport: 1280,
+    })
     await clickButton(cdp, 'Sair', sidebar)
     await waitForText(cdp, 'Entrar no Hardware Manager')
 
@@ -1036,7 +1082,7 @@ async function main() {
     const snapshotBAfter = await readOnlySnapshot(pgClient, B.id)
     if (JSON.stringify(snapshotABefore) !== JSON.stringify(snapshotAAfter)) throw new Error(`Mutação inesperada na Empresa A: ${JSON.stringify(snapshotABefore)} -> ${JSON.stringify(snapshotAAfter)}`)
     if (JSON.stringify(snapshotBBefore) !== JSON.stringify(snapshotBAfter)) throw new Error(`Mutação inesperada na Empresa B: ${JSON.stringify(snapshotBBefore)} -> ${JSON.stringify(snapshotBAfter)}`)
-    if (cdp.errors.length > 0) throw new Error(`Erros de console/runtime durante o E2E BI-01: ${cdp.errors.join(' | ')}`)
+    if (cdp.errors.length > 0) throw new Error(`Erros de console/runtime durante os E2Es BI-01/BI-02: ${cdp.errors.join(' | ')}`)
 
     console.log(
       JSON.stringify(
@@ -1054,6 +1100,7 @@ async function main() {
           themes,
           desktop1280,
           mobile320,
+          rankingsBI02: { mobile320: true, desktop1280: true, companyIsolation: true },
           rpcCalls: cdp.rpcCalls.length,
           readOnlyProof: true,
           consoleErrors: cdp.errors.length,

@@ -11,7 +11,7 @@ import type {
   ReconciledCommandResult,
   ServiceResult,
 } from './acquisitions/types'
-import { createSupabaseAnalyticsService } from './analytics'
+import { createSupabaseAnalyticsService, createSupabaseBi02AnalyticsService } from './analytics'
 import { loadPendingPeriodClosingCommandMarker } from './analytics/pendingPeriodClosingCommandStorage'
 import type { AnalyticsService, Bi02AnalyticsService, CompetenceMonthKey, MonthlyAnalyticsQuery } from './analytics'
 import { getAppConfig } from './app/config'
@@ -266,7 +266,8 @@ export function App({
       exchangesServiceOverride !== undefined &&
       migrationConfirmationServiceOverride !== undefined &&
       migrationOpeningReviewServiceOverride !== undefined &&
-      analyticsServiceOverride !== undefined
+      analyticsServiceOverride !== undefined &&
+      rankingsServiceOverride !== undefined
     ) {
       return null
     }
@@ -281,6 +282,7 @@ export function App({
     inventoryServiceOverride,
     migrationConfirmationServiceOverride,
     migrationOpeningReviewServiceOverride,
+    rankingsServiceOverride,
     reservationsServiceOverride,
     salesServiceOverride,
   ])
@@ -384,6 +386,11 @@ export function App({
     }
     return createSupabaseAnalyticsService(sharedSupabaseClient)
   }, [analyticsServiceOverride, sharedSupabaseClient])
+
+  const rankingsService = useMemo<Bi02AnalyticsService | null>(() => {
+    if (rankingsServiceOverride !== undefined) return rankingsServiceOverride
+    return sharedSupabaseClient ? createSupabaseBi02AnalyticsService(sharedSupabaseClient) : null
+  }, [rankingsServiceOverride, sharedSupabaseClient])
 
   const configurationIssue =
     configurationIssueOverride !== undefined
@@ -2305,7 +2312,7 @@ export function App({
                 companyId={company.companyId}
                 timezone={company.timezone}
                 service={analyticsService}
-                rankingsService={rankingsServiceOverride}
+                rankingsService={rankingsService}
                 initialQuery={analyticsView?.scope === analyticsScope ? analyticsView.query : undefined}
                 initialSelectedMonth={
                   analyticsView?.scope === analyticsScope ? analyticsView.selectedMonth : null

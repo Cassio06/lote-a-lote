@@ -269,6 +269,12 @@ function RankingsWorkspace({
 
       {report ? (
         <div aria-busy={refreshing} className="flex min-w-0 flex-col gap-5">
+          {report.retrieval?.truncated ? (
+            <Notice tone="attention" role="note">
+              A consulta atingiu o limite de leitura. Os números e as posições abaixo consideram apenas os registros
+              carregados. Reduza o período para consultar um recorte menor.
+            </Notice>
+          ) : null}
           <section
             aria-label="Resumo do recorte"
             className="hm-surface flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl p-4"

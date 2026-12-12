@@ -339,15 +339,15 @@ describe('BI-02 · rankings de Inteligência', () => {
       expect(exclusion).toHaveTextContent('CPU-4')
     })
 
-    it('mantém o caixa recebido separado, sem tratá-lo como receita ou lucro', async () => {
+    it('mostra o caixa líquido atribuído em uma seção própria', async () => {
       const { user } = renderPanel()
       await loaded()
       await user.click(screen.getByRole('button', { name: 'Ver cálculo de CPU' }))
-      const cash = await screen.findByRole('region', { name: 'Caixa recebido (separado)' })
-      expect(cash).toHaveTextContent('Caixa não é receita nem lucro')
+      const cash = await screen.findByRole('region', { name: 'Caixa líquido atribuído' })
+      expect(cash).toHaveTextContent('Recebimentos e estornos pelas datas efetivas de caixa')
       expect(cash).toHaveTextContent(BI02_UNAVAILABLE_REASON_LABELS.no_data)
       const competence = screen.getByRole('region', { name: 'Lucro por competência' })
-      expect(competence).not.toHaveTextContent('Caixa recebido')
+      expect(competence).not.toHaveTextContent('Caixa líquido')
     })
 
     it('custo pendente e custo zero confirmado aparecem como estados distintos de zero', async () => {
@@ -441,6 +441,32 @@ describe('BI-02 · rankings de Inteligência', () => {
       expect(screen.getByTestId('coverage-description')).toHaveTextContent('declarada parcial')
       await openTab(user, 'Maior lucro total')
       expect(screen.getByText(/Nenhum grupo tem resultado comparável/)).toBeInTheDocument()
+    })
+
+    it('identifica os números e posições de um recorte que atingiu o limite de leitura', async () => {
+      const fixture = createFixtureBi02Service({ coverage: { declared: 'partial' } })
+      const service: Bi02AnalyticsService = {
+        async queryRankings(companyId, query) {
+          const result = await fixture.queryRankings(companyId, query)
+          if (!result.ok || !result.data.available) return result
+          return {
+            ok: true,
+            data: {
+              ...result.data,
+              retrieval: {
+                pageSize: 2,
+                maxPagesPerSection: 1,
+                maxRowsPerSection: 2,
+                truncated: true,
+                sections: [{ section: 'sale_facts', pages: 1, rows: 2, pageSize: 2, truncated: true }],
+              },
+            },
+          }
+        },
+      }
+      renderPanel({}, service)
+      await loaded()
+      expect(screen.getByText(/atingiu o limite de leitura/)).toHaveTextContent('apenas os registros carregados')
     })
   })
 

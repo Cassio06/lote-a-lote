@@ -46,7 +46,7 @@ export function CoveragePanel({ report, groups }: CoveragePanelProps) {
         <p className="hm-badge-neutral rounded-xl p-3 text-sm" data-testid="fully-attributed">
           {report.scope.source === 'legacy'
             ? 'Histórico legado: não há ajustes posteriores à venda neste recorte.'
-            : 'Todos os ajustes efetivos no recorte foram atribuídos a uma venda comprovada.'}
+            : 'Os ajustes carregados neste recorte foram atribuídos à venda de origem.'}
         </p>
       )}
 
