@@ -28,7 +28,7 @@ import type {
  *   recebimentos, despesas ou pagamentos anteriores e nunca presume dívida liquidada.
  */
 
-export const OPENING_CONTRACT_VERSION = 'mig-03-contract.v2' as const
+export const OPENING_CONTRACT_VERSION = 'mig-03-contract.v3' as const
 
 /**
  * Versão dos critérios de detecção (sugestão de estoque e candidatos de sobreposição).
@@ -197,6 +197,10 @@ export interface OpeningLimits {
   readonly maxAcknowledgedCandidatesPerPair: number
   /** Teto de sugestões de unidade existente exibidas por unidade. Precisa ser <= o teto de reconhecimento. */
   readonly maxSuggestionsPerUnit: number
+  /** Teto de ids de registros legados listados por mês atravessado. A contagem é sempre exata. */
+  readonly maxStraddlingRecordIds: number
+  /** Teto de ids de registros legados posteriores ao corte listados. A contagem é sempre exata. */
+  readonly maxAfterCutoffRecordIds: number
   /** Teto de pares candidatos exibidos por linha legada. Precisa ser <= o teto de reconhecimento. */
   readonly maxOverlapPairsPerLegacyRecord: number
   readonly maxUnitCostCents: number
@@ -213,6 +217,8 @@ export const OPENING_LIMITS: OpeningLimits = {
   maxNotesLength: 2_000,
   maxAcknowledgedCandidatesPerPair: 50,
   maxSuggestionsPerUnit: 20,
+  maxStraddlingRecordIds: 200,
+  maxAfterCutoffRecordIds: 50,
   maxOverlapPairsPerLegacyRecord: 20,
   maxUnitCostCents: 100_000_000_000,
   maxBalanceCents: 100_000_000_000_000n,
@@ -382,6 +388,8 @@ export interface ExistingStockUnitSummary {
   readonly condition: ItemCondition
   readonly operationalStatus: ItemOperationalStatus
   readonly serialNumber: string | null
+  /** Versão otimista do item (`inventory_items.version`). Entra no hash de contexto. */
+  readonly version: number
   /** Custo atual do item. `null` = desconhecido. O vínculo nunca o altera. */
   readonly allocatedCostCents: MoneyCents | null
   /** Data de entrada atual do item (`YYYY-MM-DD`). `null` = desconhecida. */
@@ -436,18 +444,87 @@ export const OPENING_LOOKUP_BOUNDARY = {
   readUpTo: 'cap + 1 por consulta',
 } as const
 
-export type OpeningLegacyOverlapStatus =
-  | 'no_candidates_verified'
-  | 'has_candidates'
-  | 'candidates_truncated'
-  | 'not_reviewed'
+/**
+ * `exact`: o total vem de uma contagem própria (indexada). `lower_bound`: só se sabe que há
+ * pelo menos esse número. Ler `cap + 1` linhas NUNCA é publicado como total exato.
+ */
+export type OpeningCountKind = 'exact' | 'lower_bound'
 
+/** Posição de um registro legado em relação à data de referência (corte inclusivo). */
+export type OpeningLegacyCutoffPosition = 'before_cutoff' | 'straddling_month' | 'after_cutoff'
+
+export type OpeningLegacyOverlapStatus = 'has_candidates' | 'candidates_truncated'
+
+/**
+ * Uma entrada por linha legada COM candidatos. Linhas sem nenhum candidato não são
+ * listadas: viram agregados em `OpeningHistoryDigest` (verificado ou não revisado).
+ */
 export interface OpeningLegacyOverlapReview {
   readonly legacyRecordId: string
   readonly coverage: OpeningLookupCoverage
   readonly totalCandidateCount: number
+  readonly countKind: OpeningCountKind
   readonly shownCandidateCount: number
   readonly status: OpeningLegacyOverlapStatus
+  readonly position: OpeningLegacyCutoffPosition
+  readonly legacyTotalRevenueCents: MoneyCents | null
+  readonly legacyTotalCostCents: MoneyCents | null
+}
+
+export interface OpeningUnitLookupResult {
+  readonly unitKey: string
+  readonly totalCount: number
+  readonly countKind: OpeningCountKind
+  readonly coverage: OpeningLookupCoverage
+  readonly suggestions: readonly OpeningStockSuggestion[]
+}
+
+export interface OpeningHistoryBucket {
+  readonly count: number
+  readonly revenueKnownCount: number
+  readonly revenueAggregateCents: AggregateMoneyCents
+  readonly costKnownCount: number
+  readonly costAggregateCents: AggregateMoneyCents
+}
+
+/**
+ * Agregados exatos do histórico, calculados no servidor sem trazer os registros. Os buckets
+ * cobrem só linhas legadas SEM candidatos. As com candidatos aparecem em `legacyReviews`.
+ */
+export interface OpeningHistoryDigest {
+  /** Todas as vendas operacionais da empresa. */
+  readonly operational: OpeningHistoryBucket
+  /** Vendas legadas antes do corte, sem candidatos, com busca completa. */
+  readonly legacyVerifiedNoCandidate: OpeningHistoryBucket
+  /** Vendas legadas sem candidatos cuja busca não é verificável (cobertura ou competência). */
+  readonly legacyNotReviewedCount: number
+  readonly straddling: {
+    readonly competenceYear: number | null
+    readonly competenceMonth: number | null
+    /** Todos os tipos de registro legado no mês atravessado, com ou sem candidatos. */
+    readonly recordCount: number
+    readonly recordIds: readonly string[]
+    readonly recordIdsTruncated: boolean
+    /** Vendas legadas do mês atravessado SEM candidatos (as com candidatos estão em reviews). */
+    readonly salesWithoutCandidatesCount: number
+  }
+  readonly afterCutoff: {
+    readonly recordCount: number
+    readonly recordIds: readonly string[]
+    readonly recordIdsTruncated: boolean
+    readonly salesWithoutCandidatesCount: number
+  }
+}
+
+/**
+ * Digest e impressões digitais dos registros lidos. A impressão digital é o SHA-256 das
+ * linhas canônicas em ordem de id: qualquer mudança em qualquer registro (valor, versão
+ * de mapeamento, hash do arquivo) altera a versão da revisão sem trazer o histórico.
+ */
+export interface OpeningHistoryContext {
+  readonly digest: OpeningHistoryDigest
+  readonly legacyFingerprint: string
+  readonly operationalFingerprint: string
 }
 
 // ---------------------------------------------------------------------------
@@ -564,6 +641,9 @@ export interface OpeningStraddlingMonth {
   readonly legacyRecordIds: readonly string[]
   /** Sempre `false`: a data exata de cada lado nunca é deduzida. */
   readonly sideOfCutoffDeduced: false
+  /** Contagem exata de registros legados do mês. `legacyRecordIds` pode ser um recorte. */
+  readonly legacyRecordCount: number
+  readonly legacyRecordIdsTruncated: boolean
   /** Sempre `false` enquanto `MIG03-STRADDLING-METHOD` estiver aberta. */
   readonly includedInConsolidatedView: false
 }
@@ -602,6 +682,16 @@ export interface OpeningServerValidationContext {
   readonly existingStockUnits?: readonly ExistingStockUnitSummary[]
   readonly existingLegacyRecords?: readonly ExistingLegacyRecordSummary[]
   readonly operationalSales?: readonly OperationalSaleSummary[]
+  /**
+   * Resultados já calculados pelo servidor por consulta indexada. Quando presentes, têm
+   * precedência sobre a detecção sobre as listas acima (que servem a fixtures puras).
+   */
+  readonly unitLookups?: readonly OpeningUnitLookupResult[]
+  readonly overlapDetection?: {
+    readonly pairs: readonly OpeningOverlapCandidatePair[]
+    readonly legacyReviews: readonly OpeningLegacyOverlapReview[]
+  }
+  readonly historyContext?: OpeningHistoryContext
   /** Cobertura declarada pelo servidor para cada consulta. Ausente = `not_reviewed`. */
   readonly lookupCoverage?: OpeningLookupCoverageDeclaration
   /** Abertura já confirmada da empresa, quando existir. */
@@ -853,6 +943,11 @@ export interface OpeningOverlapPairEvaluation {
 
 export interface OpeningOverlapSummary {
   readonly legacyReviews: readonly OpeningLegacyOverlapReview[]
+  /** Vendas legadas sem candidatos: verificadas (busca completa) ou não revisadas. */
+  readonly legacyWithoutCandidates: {
+    readonly verifiedCount: number
+    readonly notReviewedCount: number
+  }
   readonly candidatePairs: readonly OpeningOverlapPairEvaluation[]
   readonly linkedPairs: number
   readonly pendingValueDecisionPairs: number
@@ -890,6 +985,7 @@ export interface OpeningUnitEvaluation {
   readonly canonicalUnitOriginKey: string | null
   readonly suggestions: readonly OpeningStockSuggestion[]
   readonly suggestionTotalCount: number
+  readonly suggestionCountKind: OpeningCountKind
   readonly suggestionCoverage: OpeningLookupCoverage
   readonly errors: readonly OpeningFieldValidationError[]
 }
@@ -903,6 +999,8 @@ export interface OpeningReviewEvaluation {
   readonly batchErrors: readonly OpeningFieldValidationError[]
   readonly effectSummary: OpeningEffectSummary
   readonly consolidatedPreview: OpeningConsolidatedPreview
+  /** Agregados exatos do histórico usados na prévia. Nunca lista o histórico inteiro. */
+  readonly historyDigest: OpeningHistoryDigest
   readonly pendingItems: readonly OpeningPendingItem[]
   readonly pendingPolicies: OpeningPendingPoliciesSummary
 }
@@ -1044,3 +1142,13 @@ export interface MigrationOpeningService {
   ): Promise<OpeningServiceResult<OpeningCommandAbandonResult>>
   getOpeningState(companyId: string): Promise<OpeningServiceResult<OpeningStateSnapshot>>
 }
+
+/**
+ * Subconjunto somente leitura entregue neste incremento. Não há comando de gravação:
+ * `confirmOpening`, `checkOpeningCommandResult` e `abandonOpeningCommand` continuam apenas
+ * no contrato completo (`MigrationOpeningService`), sem implementação.
+ */
+export type MigrationOpeningReviewService = Pick<
+  MigrationOpeningService,
+  'reviewOpening' | 'getOpeningState'
+>

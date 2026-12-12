@@ -218,74 +218,70 @@ function safeLegacyDate(date: LegacyBusinessDate): LegacyBusinessDate | null {
 // Mês atravessado pelo corte
 // ---------------------------------------------------------------------------
 
-export interface LegacyRecordsRelativeToCutoff {
-  readonly straddlingMonths: readonly OpeningStraddlingMonth[]
-  readonly afterCutoffRecordIds: readonly string[]
-}
-
 /**
  * Com corte inclusivo (proposta provisória de `MIG03-CUTOFF-INCLUSIVITY`), um registro
  * `month_only` no mês da data de referência é atravessado quando a data não é o último
  * dia do mês. O contrato nunca atribui um lado do corte a esse registro.
+ * Registro `unknown` não tem posição verificável e é tratado como antes do corte, mas
+ * nunca vira "verificado sem candidato".
  */
-export function classifyLegacyRecordsAgainstCutoff(
+export function classifyLegacyRecordPosition(
   referenceDate: string,
-  records: readonly ExistingLegacyRecordSummary[],
-  decisions: ReviewOpeningInput['straddlingMonthDecisions'] = [],
-): LegacyRecordsRelativeToCutoff {
+  competence: LegacyBusinessDate,
+): OpeningLegacyCutoffPosition {
   const ref = parseIsoDate(referenceDate)
-  if (!ref) {
-    return { straddlingMonths: [], afterCutoffRecordIds: [] }
+  if (!ref || competence.precision === 'unknown') {
+    return 'before_cutoff'
   }
-  const refMonthIdx = monthIndex(ref.year, ref.month)
-  const lastDay = daysInMonth(ref.year, ref.month)
-  const straddlingIds: string[] = []
-  const afterIds: string[] = []
-
-  for (const record of records) {
-    const competence = record.competence
-    if (competence.precision === 'unknown') {
-      continue
-    }
-    if (competence.precision === 'exact_date') {
-      if (competence.businessDate > referenceDate) {
-        afterIds.push(record.recordId)
-      }
-      continue
-    }
-    const idx = monthIndex(competence.competenceYear, competence.competenceMonth)
-    if (idx > refMonthIdx) {
-      afterIds.push(record.recordId)
-    } else if (idx === refMonthIdx && ref.day < lastDay) {
-      straddlingIds.push(record.recordId)
-    }
+  if (competence.precision === 'exact_date') {
+    return competence.businessDate > referenceDate ? 'after_cutoff' : 'before_cutoff'
   }
+  const idx = monthIndex(competence.competenceYear, competence.competenceMonth)
+  const refIdx = monthIndex(ref.year, ref.month)
+  if (idx > refIdx) {
+    return 'after_cutoff'
+  }
+  if (idx === refIdx && ref.day < daysInMonth(ref.year, ref.month)) {
+    return 'straddling_month'
+  }
+  return 'before_cutoff'
+}
 
-  const decisionByMonth = new Map(
-    decisions.map((item) => [`${item.competenceYear}-${item.competenceMonth}`, item.decision]),
+/**
+ * Mês atravessado e status, a partir do digest do servidor e das decisões do usuário.
+ */
+export function buildOpeningStraddlingMonths(
+  digest: OpeningHistoryDigest,
+  decisions: ReviewOpeningInput['straddlingMonthDecisions'],
+): readonly OpeningStraddlingMonth[] {
+  const { straddling } = digest
+  if (
+    straddling.recordCount === 0 ||
+    straddling.competenceYear === null ||
+    straddling.competenceMonth === null
+  ) {
+    return []
+  }
+  const decision = decisions.find(
+    (item) =>
+      item.competenceYear === straddling.competenceYear &&
+      item.competenceMonth === straddling.competenceMonth,
   )
-  const status =
-    decisionByMonth.get(`${ref.year}-${ref.month}`)?.kind === 'explicit_reconciliation'
-      ? ('explicitly_reconciled' as const)
-      : ('pending_reconciliation' as const)
-
-  const straddlingMonths: OpeningStraddlingMonth[] =
-    straddlingIds.length === 0
-      ? []
-      : [
-          {
-            competenceYear: ref.year,
-            competenceMonth: ref.month,
-            status,
-            legacyRecordIds: [...straddlingIds].sort(compareUnicodeCodePoints),
-            sideOfCutoffDeduced: false,
-            includedInConsolidatedView: false,
-          },
-        ]
-  return {
-    straddlingMonths,
-    afterCutoffRecordIds: [...afterIds].sort(compareUnicodeCodePoints),
-  }
+  return [
+    {
+      competenceYear: straddling.competenceYear,
+      competenceMonth: straddling.competenceMonth,
+      status:
+        decision?.decision.kind === 'explicit_reconciliation'
+          ? 'explicitly_reconciled'
+          : 'pending_reconciliation',
+      legacyRecordIds: straddling.recordIds,
+      legacyRecordCount: straddling.recordCount,
+      legacyRecordIdsTruncated: straddling.recordIdsTruncated,
+      sideOfCutoffDeduced: false,
+      includedInConsolidatedView: false,
+    },
+  ]
 }
 
 // ---------------------------------------------------------------------------
@@ -337,136 +333,242 @@ export interface OverlapDetection {
   readonly legacyReviews: readonly OpeningLegacyOverlapReview[]
 }
 
+type MutableBucket = {
+  count: number
+  revenueKnownCount: number
+  revenueAggregateCents: AggregateMoneyCents
+  costKnownCount: number
+  costAggregateCents: AggregateMoneyCents
+}
+
+function emptyBucket(): MutableBucket {
+  return {
+    count: 0,
+    revenueKnownCount: 0,
+    revenueAggregateCents: 0n,
+    costKnownCount: 0,
+    costAggregateCents: 0n,
+  }
+}
+
+function addToBucket(
+  bucket: MutableBucket,
+  revenue: MoneyCents | null,
+  cost: MoneyCents | null,
+): void {
+  bucket.count += 1
+  if (revenue !== null) {
+    bucket.revenueKnownCount += 1
+    bucket.revenueAggregateCents += BigInt(revenue)
+  }
+  if (cost !== null) {
+    bucket.costKnownCount += 1
+    bucket.costAggregateCents += BigInt(cost)
+  }
+}
+
+function pairBasis(
+  legacy: ExistingLegacyRecordSummary,
+  legacyLabel: string,
+  sale: OperationalSaleSummary,
+): OverlapSimilarityBasis[] {
+  const basis: OverlapSimilarityBasis[] = []
+  if (legacy.totalRevenueCents !== null && legacy.totalRevenueCents === sale.totalRevenueCents) {
+    basis.push('same_month_same_revenue')
+  }
+  const similarLabel =
+    legacyLabel.length >= 4 &&
+    sale.itemTitles.some((title) => {
+      const normalized = normalizeTextToken(title)
+      return (
+        normalized.length >= 4 &&
+        (normalized === legacyLabel ||
+          normalized.includes(legacyLabel) ||
+          legacyLabel.includes(normalized))
+      )
+    })
+  if (similarLabel) {
+    basis.push('same_month_similar_label')
+  }
+  return basis
+}
+
+function buildPair(
+  legacy: ExistingLegacyRecordSummary,
+  sale: OperationalSaleSummary,
+  basis: OverlapSimilarityBasis[],
+): OpeningOverlapCandidatePair {
+  const revenueDiffers =
+    legacy.totalRevenueCents !== null && legacy.totalRevenueCents !== sale.totalRevenueCents
+  const costDiffers =
+    legacy.totalCostCents !== null &&
+    sale.totalCostCents !== null &&
+    legacy.totalCostCents !== sale.totalCostCents
+  return {
+    pairKey: formatOverlapPairKey(legacy.recordId, sale.saleId),
+    legacyRecordId: legacy.recordId,
+    operationalSaleId: sale.saleId,
+    basis,
+    fieldComparisons: [
+      {
+        field: 'totalRevenueCents',
+        label: 'Receita total (centavos)',
+        incomingDisplay: formatCents(sale.totalRevenueCents),
+        existingDisplay: formatCents(legacy.totalRevenueCents),
+        comparison: legacy.totalRevenueCents === sale.totalRevenueCents ? 'equal' : 'different',
+      },
+      {
+        field: 'totalCostCents',
+        label: 'Custo total (centavos)',
+        incomingDisplay: formatCents(sale.totalCostCents),
+        existingDisplay: formatCents(legacy.totalCostCents),
+        comparison: legacy.totalCostCents === sale.totalCostCents ? 'equal' : 'different',
+      },
+    ],
+    valuesDiverge: revenueDiffers || costDiffers,
+  }
+}
+
 /**
- * Heurística de sugestão sobre a fronteira consultada (`OPENING_LOOKUP_BOUNDARY`): vendas
- * operacionais indexadas por empresa + ano-mês e, por linha legada, no máximo
- * `maxOverlapPairsPerLegacyRecord` pares exibidos. Nunca decide nem vincula.
+ * Referência em listas (fixtures puras) do que o servidor calcula por consulta indexada:
+ * candidatos por linha legada (vendas operacionais indexadas por empresa + ano-mês, teto
+ * `maxOverlapPairsPerLegacyRecord`, total exato) e agregados exatos do histórico.
  *
- * Ausência de par só vale como evidência com cobertura `complete` (consultas completas e
- * sem truncamento). Competência desconhecida, cobertura parcial ou não declarada resultam
- * em `not_reviewed`.
+ * - Linhas legadas COM candidatos vão para `legacyReviews`, com posição frente ao corte.
+ * - Linhas SEM candidatos viram agregados: `legacyVerifiedNoCandidate` só com cobertura
+ *   completa e competência conhecida, e `legacyNotReviewedCount` caso contrário.
+ * - Mês atravessado e posteriores ao corte são contados de forma exata, com ids em recorte.
  */
-export function detectOverlapCandidates(
-  companyId: string,
-  legacyRecords: readonly ExistingLegacyRecordSummary[],
-  operationalSales: readonly OperationalSaleSummary[],
-  limits: OpeningLimits,
-  sourceCoverage: Pick<OpeningLookupCoverageDeclaration, 'legacy' | 'operational'>,
-): OverlapDetection {
+export function buildOpeningHistoryFromLists(args: {
+  readonly companyId: string
+  readonly referenceDate: string | null
+  readonly legacyRecords: readonly ExistingLegacyRecordSummary[]
+  readonly operationalSales: readonly OperationalSaleSummary[]
+  readonly limits: OpeningLimits
+  readonly sourceCoverage: Pick<OpeningLookupCoverageDeclaration, 'legacy' | 'operational'>
+}): { readonly detection: OverlapDetection; readonly digest: OpeningHistoryDigest } {
+  const { companyId, referenceDate, limits } = args
+  const refParsed = referenceDate ? parseIsoDate(referenceDate) : null
+  const sourcesCoverage = combineOpeningCoverage(
+    args.sourceCoverage.legacy,
+    args.sourceCoverage.operational,
+  )
+  const cap = Math.min(limits.maxOverlapPairsPerLegacyRecord, limits.maxAcknowledgedCandidatesPerPair)
+
+  const operational = emptyBucket()
   const salesByMonth = new Map<string, OperationalSaleSummary[]>()
-  for (const sale of operationalSales) {
-    const date = sale.companyId === companyId ? parseIsoDate(sale.businessDate) : null
-    if (!date) {
+  for (const sale of args.operationalSales) {
+    if (sale.companyId !== companyId) {
       continue
     }
-    const key = `${date.year}-${date.month}`
-    const bucket = salesByMonth.get(key) ?? []
-    bucket.push(sale)
-    salesByMonth.set(key, bucket)
+    addToBucket(operational, sale.totalRevenueCents, sale.totalCostCents)
+    const date = parseIsoDate(sale.businessDate)
+    if (date) {
+      const key = `${date.year}-${date.month}`
+      const bucket = salesByMonth.get(key) ?? []
+      bucket.push(sale)
+      salesByMonth.set(key, bucket)
+    }
   }
-  const sourcesCoverage = combineOpeningCoverage(sourceCoverage.legacy, sourceCoverage.operational)
-  const cap = Math.min(limits.maxOverlapPairsPerLegacyRecord, limits.maxAcknowledgedCandidatesPerPair)
 
   const pairs: OpeningOverlapCandidatePair[] = []
   const reviews: OpeningLegacyOverlapReview[] = []
+  const verified = emptyBucket()
+  let notReviewed = 0
+  const straddlingIds: string[] = []
+  const afterIds: string[] = []
+  let straddlingSalesWithout = 0
+  let afterSalesWithout = 0
 
-  const sortedLegacy = [...legacyRecords].sort((a, b) => compareUnicodeCodePoints(a.recordId, b.recordId))
+  const sortedLegacy = args.legacyRecords
+    .filter((record) => record.companyId === companyId)
+    .sort((a, b) => compareUnicodeCodePoints(a.recordId, b.recordId))
+
   for (const legacy of sortedLegacy) {
-    if (legacy.companyId !== companyId || legacy.recordKind !== 'legacy_sale') {
+    const position: OpeningLegacyCutoffPosition = referenceDate
+      ? classifyLegacyRecordPosition(referenceDate, legacy.competence)
+      : 'before_cutoff'
+    if (position === 'straddling_month') {
+      straddlingIds.push(legacy.recordId)
+    } else if (position === 'after_cutoff') {
+      afterIds.push(legacy.recordId)
+    }
+    if (legacy.recordKind !== 'legacy_sale') {
       continue
     }
-    if (legacy.competence.precision === 'unknown') {
+
+    let matches: OpeningOverlapCandidatePair[] = []
+    if (legacy.competence.precision !== 'unknown') {
+      const legacyLabel = normalizeTextToken(legacy.productOrLabel)
+      const bucket =
+        salesByMonth.get(`${legacy.competence.competenceYear}-${legacy.competence.competenceMonth}`) ?? []
+      for (const sale of bucket) {
+        const basis = pairBasis(legacy, legacyLabel, sale)
+        if (basis.length > 0) {
+          matches.push(buildPair(legacy, sale, basis))
+        }
+      }
+      matches = matches.sort((a, b) => compareUnicodeCodePoints(a.pairKey, b.pairKey))
+    }
+
+    if (matches.length > 0) {
+      const shown = matches.slice(0, cap)
+      const coverage = combineOpeningCoverage(
+        sourcesCoverage,
+        matches.length > cap ? 'partial_bounded' : 'complete',
+      )
+      pairs.push(...shown)
       reviews.push({
         legacyRecordId: legacy.recordId,
-        coverage: 'not_reviewed',
-        totalCandidateCount: 0,
-        shownCandidateCount: 0,
-        status: 'not_reviewed',
+        coverage,
+        totalCandidateCount: matches.length,
+        countKind: 'exact',
+        shownCandidateCount: shown.length,
+        status: coverage === 'complete' ? 'has_candidates' : 'candidates_truncated',
+        position,
+        legacyTotalRevenueCents: legacy.totalRevenueCents,
+        legacyTotalCostCents: legacy.totalCostCents,
       })
       continue
     }
-    const legacyLabel = normalizeTextToken(legacy.productOrLabel)
-    const matches: OpeningOverlapCandidatePair[] = []
-    const bucket =
-      salesByMonth.get(`${legacy.competence.competenceYear}-${legacy.competence.competenceMonth}`) ?? []
-    for (const sale of bucket) {
-      const basis: OverlapSimilarityBasis[] = []
-      if (legacy.totalRevenueCents !== null && legacy.totalRevenueCents === sale.totalRevenueCents) {
-        basis.push('same_month_same_revenue')
-      }
-      const similarLabel =
-        legacyLabel.length >= 4 &&
-        sale.itemTitles.some((title) => {
-          const normalized = normalizeTextToken(title)
-          return (
-            normalized.length >= 4 &&
-            (normalized === legacyLabel ||
-              normalized.includes(legacyLabel) ||
-              legacyLabel.includes(normalized))
-          )
-        })
-      if (similarLabel) {
-        basis.push('same_month_similar_label')
-      }
-      if (basis.length === 0) {
-        continue
-      }
-      const revenueDiffers =
-        legacy.totalRevenueCents !== null && legacy.totalRevenueCents !== sale.totalRevenueCents
-      const costDiffers =
-        legacy.totalCostCents !== null &&
-        sale.totalCostCents !== null &&
-        legacy.totalCostCents !== sale.totalCostCents
-      const comparisons: MigrationConflictFieldComparison[] = [
-        {
-          field: 'totalRevenueCents',
-          label: 'Receita total (centavos)',
-          incomingDisplay: formatCents(sale.totalRevenueCents),
-          existingDisplay: formatCents(legacy.totalRevenueCents),
-          comparison: legacy.totalRevenueCents === sale.totalRevenueCents ? 'equal' : 'different',
-        },
-        {
-          field: 'totalCostCents',
-          label: 'Custo total (centavos)',
-          incomingDisplay: formatCents(sale.totalCostCents),
-          existingDisplay: formatCents(legacy.totalCostCents),
-          comparison: legacy.totalCostCents === sale.totalCostCents ? 'equal' : 'different',
-        },
-      ]
-      matches.push({
-        pairKey: formatOverlapPairKey(legacy.recordId, sale.saleId),
-        legacyRecordId: legacy.recordId,
-        operationalSaleId: sale.saleId,
-        basis,
-        fieldComparisons: comparisons,
-        valuesDiverge: revenueDiffers || costDiffers,
-      })
+
+    if (position === 'after_cutoff') {
+      afterSalesWithout += 1
+    } else if (position === 'straddling_month') {
+      straddlingSalesWithout += 1
+    } else if (legacy.competence.precision !== 'unknown' && sourcesCoverage === 'complete') {
+      addToBucket(verified, legacy.totalRevenueCents, legacy.totalCostCents)
+    } else {
+      notReviewed += 1
     }
-    matches.sort((a, b) => compareUnicodeCodePoints(a.pairKey, b.pairKey))
-    const shown = matches.slice(0, cap)
-    const coverage = combineOpeningCoverage(
-      sourcesCoverage,
-      matches.length > cap ? 'partial_bounded' : 'complete',
-    )
-    pairs.push(...shown)
-    reviews.push({
-      legacyRecordId: legacy.recordId,
-      coverage,
-      totalCandidateCount: matches.length,
-      shownCandidateCount: shown.length,
-      status:
-        coverage === 'complete'
-          ? shown.length > 0
-            ? 'has_candidates'
-            : 'no_candidates_verified'
-          : shown.length > 0
-            ? 'candidates_truncated'
-            : 'not_reviewed',
-    })
   }
+
+  const sortedStraddling = [...straddlingIds].sort(compareUnicodeCodePoints)
+  const sortedAfter = [...afterIds].sort(compareUnicodeCodePoints)
   return {
-    pairs: pairs.sort((a, b) => compareUnicodeCodePoints(a.pairKey, b.pairKey)),
-    legacyReviews: reviews,
+    detection: {
+      pairs: pairs.sort((a, b) => compareUnicodeCodePoints(a.pairKey, b.pairKey)),
+      legacyReviews: reviews,
+    },
+    digest: {
+      operational,
+      legacyVerifiedNoCandidate: verified,
+      legacyNotReviewedCount: notReviewed,
+      straddling: {
+        competenceYear: straddlingIds.length > 0 && refParsed ? refParsed.year : null,
+        competenceMonth: straddlingIds.length > 0 && refParsed ? refParsed.month : null,
+        recordCount: straddlingIds.length,
+        recordIds: sortedStraddling.slice(0, limits.maxStraddlingRecordIds),
+        recordIdsTruncated: sortedStraddling.length > limits.maxStraddlingRecordIds,
+        salesWithoutCandidatesCount: straddlingSalesWithout,
+      },
+      afterCutoff: {
+        recordCount: afterIds.length,
+        recordIds: sortedAfter.slice(0, limits.maxAfterCutoffRecordIds),
+        recordIdsTruncated: sortedAfter.length > limits.maxAfterCutoffRecordIds,
+        salesWithoutCandidatesCount: afterSalesWithout,
+      },
+    },
   }
 }
 
@@ -477,6 +579,7 @@ interface OverlapEvaluationOutcome {
 
 function evaluateOverlapDecisions(
   detection: OverlapDetection,
+  digest: OpeningHistoryDigest,
   decisions: readonly OpeningOverlapDecisionInput[],
   limits: OpeningLimits,
 ): OverlapEvaluationOutcome {
@@ -617,6 +720,10 @@ function evaluateOverlapDecisions(
   return {
     summary: {
       legacyReviews: detection.legacyReviews,
+      legacyWithoutCandidates: {
+        verifiedCount: digest.legacyVerifiedNoCandidate.count,
+        notReviewedCount: digest.legacyNotReviewedCount,
+      },
       candidatePairs: evaluations,
       linkedPairs: count('linked'),
       pendingValueDecisionPairs: count('pending_value_decision'),
@@ -628,24 +735,19 @@ function evaluateOverlapDecisions(
 }
 
 /**
- * Visão consolidada. O mesmo fato aparece uma vez: a venda detalhada é a que conta, e a
- * linha legada só entra quando a consulta de sobreposição foi verificável e não há par
- * pendente nem vínculo. Não revisado (cobertura incompleta ou competência desconhecida),
- * não conciliado, divergente, mês atravessado e posterior ao corte ficam fora e são
- * contados à parte, sempre consultáveis na própria fonte.
+ * Visão consolidada, calculada só com o digest exato e as linhas legadas COM candidatos.
+ * O mesmo fato aparece uma vez: a venda detalhada é a que conta, e a linha legada só entra
+ * quando a consulta de sobreposição foi verificável e não há par pendente nem vínculo.
+ * Não revisado (cobertura incompleta ou competência desconhecida), não conciliado,
+ * divergente, mês atravessado e posterior ao corte ficam fora e são contados à parte,
+ * sempre consultáveis na própria fonte.
  */
 export function buildOpeningConsolidatedPreview(args: {
-  readonly companyId: string
-  readonly legacyRecords: readonly ExistingLegacyRecordSummary[]
-  readonly operationalSales: readonly OperationalSaleSummary[]
+  readonly digest: OpeningHistoryDigest
   readonly overlap: OpeningOverlapSummary
-  readonly straddlingMonths: readonly OpeningStraddlingMonth[]
-  readonly afterCutoffRecordIds: readonly string[]
   readonly sourceCoverage: Pick<OpeningLookupCoverageDeclaration, 'legacy' | 'operational'>
 }): OpeningConsolidatedPreview {
-  const straddlingIds = new Set(args.straddlingMonths.flatMap((month) => month.legacyRecordIds))
-  const afterIds = new Set(args.afterCutoffRecordIds)
-  const reviewById = new Map(args.overlap.legacyReviews.map((review) => [review.legacyRecordId, review]))
+  const { digest } = args
   const statesByLegacy = new Map<string, OpeningOverlapPairState[]>()
   for (const evaluation of args.overlap.candidatePairs) {
     const list = statesByLegacy.get(evaluation.pair.legacyRecordId) ?? []
@@ -653,93 +755,67 @@ export function buildOpeningConsolidatedPreview(args: {
     statesByLegacy.set(evaluation.pair.legacyRecordId, list)
   }
 
-  let legacyOnlyReconciledCount = 0
-  let distinctOccurrencesCount = 0
+  const operationalOnlyCount = digest.operational.count
+  let facts = digest.operational.count
+  let revenue: AggregateMoneyCents = digest.operational.revenueAggregateCents
+  let cost: AggregateMoneyCents = digest.operational.costAggregateCents
+  let factsWithRevenue = digest.operational.revenueKnownCount
+  let factsWithCost = digest.operational.costKnownCount
+
   let linkedCountedOnceCount = 0
+  let distinctOccurrencesCount = 0
   let excludedUnreconciled = 0
   let excludedPendingValue = 0
-  let excludedStraddling = 0
-  let excludedNotReviewed = 0
-  let revenue: AggregateMoneyCents = 0n
-  let cost: AggregateMoneyCents = 0n
-  let factsWithRevenue = 0
-  let factsWithCost = 0
-  let facts = 0
+  let excludedStraddling = digest.straddling.salesWithoutCandidatesCount
 
-  for (const sale of args.operationalSales) {
-    if (sale.companyId !== args.companyId) {
+  for (const review of args.overlap.legacyReviews) {
+    if (review.position === 'after_cutoff') {
       continue
     }
-    facts += 1
-    factsWithRevenue += 1
-    revenue += BigInt(sale.totalRevenueCents)
-    if (sale.totalCostCents !== null) {
-      factsWithCost += 1
-      cost += BigInt(sale.totalCostCents)
-    }
-  }
-  const operationalOnlyCount = facts
-
-  const sortedLegacy = [...args.legacyRecords].sort((a, b) => compareUnicodeCodePoints(a.recordId, b.recordId))
-  for (const legacy of sortedLegacy) {
-    if (
-      legacy.companyId !== args.companyId ||
-      legacy.recordKind !== 'legacy_sale' ||
-      afterIds.has(legacy.recordId)
-    ) {
-      continue
-    }
-    if (straddlingIds.has(legacy.recordId)) {
+    if (review.position === 'straddling_month') {
       excludedStraddling += 1
       continue
     }
-    const review = reviewById.get(legacy.recordId)
-    const states = statesByLegacy.get(legacy.recordId) ?? []
+    const states = statesByLegacy.get(review.legacyRecordId) ?? []
     if (states.includes('linked')) {
       linkedCountedOnceCount += 1
-      continue
-    }
-    if (states.includes('pending_value_decision')) {
+    } else if (states.includes('pending_value_decision')) {
       excludedPendingValue += 1
-      continue
-    }
-    if (states.includes('unreconciled')) {
+    } else if (states.length === 0 || states.includes('unreconciled')) {
       excludedUnreconciled += 1
-      continue
-    }
-    if (states.length === 0 && review?.status !== 'no_candidates_verified') {
-      // Sem par exibido, mas a busca não é verificável: ausência não prova ausência de sobreposição.
-      excludedNotReviewed += 1
-      continue
-    }
-    if (states.length > 0) {
-      distinctOccurrencesCount += 1
     } else {
-      legacyOnlyReconciledCount += 1
-    }
-    facts += 1
-    if (legacy.totalRevenueCents !== null) {
-      factsWithRevenue += 1
-      revenue += BigInt(legacy.totalRevenueCents)
-    }
-    if (legacy.totalCostCents !== null) {
-      factsWithCost += 1
-      cost += BigInt(legacy.totalCostCents)
+      distinctOccurrencesCount += 1
+      facts += 1
+      if (review.legacyTotalRevenueCents !== null) {
+        factsWithRevenue += 1
+        revenue += BigInt(review.legacyTotalRevenueCents)
+      }
+      if (review.legacyTotalCostCents !== null) {
+        factsWithCost += 1
+        cost += BigInt(review.legacyTotalCostCents)
+      }
     }
   }
+
+  const verified = digest.legacyVerifiedNoCandidate
+  facts += verified.count
+  revenue += verified.revenueAggregateCents
+  cost += verified.costAggregateCents
+  factsWithRevenue += verified.revenueKnownCount
+  factsWithCost += verified.costKnownCount
 
   const coverage = (known: number): OpeningCostCoverage =>
     facts === 0 || known === facts ? 'complete' : known === 0 ? 'none' : 'partial'
 
   return {
-    legacyOnlyReconciledCount,
+    legacyOnlyReconciledCount: verified.count,
     operationalOnlyCount,
     linkedCountedOnceCount,
     distinctOccurrencesCount,
     excludedUnreconciledLegacyCount: excludedUnreconciled,
     excludedPendingValueLegacyCount: excludedPendingValue,
     excludedStraddlingMonthLegacyCount: excludedStraddling,
-    excludedNotReviewedLegacyCount: excludedNotReviewed,
+    excludedNotReviewedLegacyCount: digest.legacyNotReviewedCount,
     overlapReviewCoverage: combineOpeningCoverage(
       args.sourceCoverage.legacy,
       args.sourceCoverage.operational,
