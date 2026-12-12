@@ -109,7 +109,7 @@ jobs:
             select schemaname, tablename, rowsecurity
             from pg_tables
             where (schemaname = 'public'
-                and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows'))
+                and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows'))
                or (schemaname = 'internal' and tablename in ('command_executions', 'company_sku_counters'))
             order by schemaname, tablename;
           "
@@ -119,7 +119,7 @@ jobs:
             from pg_class c
             join pg_namespace n on n.oid = c.relnamespace
             where (n.nspname = 'public'
-                and c.relname in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows'))
+                and c.relname in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows'))
                or (n.nspname = 'internal' and c.relname in ('command_executions', 'company_sku_counters'))
             order by n.nspname, c.relname;
           "
@@ -128,7 +128,7 @@ jobs:
             select schemaname, tablename, policyname, roles, cmd
             from pg_policies
             where schemaname = 'public'
-              and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows')
+              and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows')
             order by tablename, policyname;
           "
 
@@ -137,7 +137,7 @@ jobs:
             from information_schema.role_table_grants
             where (
                 (table_schema = 'public'
-                  and table_name in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows'))
+                  and table_name in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows'))
                 or (table_schema = 'internal' and table_name in ('command_executions', 'company_sku_counters'))
               )
               and grantee in ('PUBLIC', 'anon', 'authenticated')
@@ -160,9 +160,11 @@ jobs:
                     'query_company_inventory',
                     'change_inventory_item_listed_price',
                     'record_inventory_item_technical_event',
+                    'record_inventory_disposal',
                     'create_financial_obligation',
                     'record_financial_settlement',
                     'query_company_financial_overview',
+                    'query_company_managerial_result',
                     'query_unlinked_direct_costs',
                     'get_financial_obligation_detail',
                     'create_reservation',
@@ -175,6 +177,9 @@ jobs:
                     'confirm_sale',
                     'record_sale_receipt',
                     'record_sale_charge_settlement',
+                    'record_sale_adjustment',
+                    'record_sale_refund',
+                    'record_sale_charge_recovery',
                     'query_company_sales',
                     'get_sale_detail',
                     'query_eligible_sale_reservations',
