@@ -85,6 +85,10 @@ jobs:
             echo "Erro: indicador separado de resultado após despesas gerais (BI-01) não encontrado no bundle dist/assets/."
             exit 1
           fi
+          if ! grep -rq "Desempenho das aquisições" dist/assets/; then
+            echo "Erro: tela de desempenho das aquisições (BI-03) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
           if ! grep -rq "Capital parado" dist/assets/ || ! grep -rq "Limites por categoria" dist/assets/; then
             echo "Erro: seção real de alertas de estoque (ALT-01) não encontrada no bundle dist/assets/."
             exit 1
@@ -296,7 +300,7 @@ jobs:
           LOCAL_SMTP_URL="$SMTP_UI_URL" \
           npm run test:integration
 
-      - name: Verificar App real + Supabase efêmero no Chromium headless (FIN-01, NEG-01 a NEG-04, MIG-01 a MIG-03, BI-01 e ALT-01 em 320/390/1280px)
+      - name: Verificar App real + Supabase efêmero no Chromium headless (FIN-01, NEG-01 a NEG-04, MIG-01 a MIG-03, BI-01 a BI-03 e ALT-01 em 320/390/1280px)
         shell: bash
         env:
           TZ: America/Sao_Paulo

@@ -11,11 +11,19 @@ import type {
   ReconciledCommandResult,
   ServiceResult,
 } from './acquisitions/types'
-import { createSupabaseAnalyticsService, createSupabaseBi02AnalyticsService } from './analytics'
+import {
+  createSupabaseAnalyticsService,
+  createSupabaseBi02AnalyticsService,
+  createSupabaseBi03AnalyticsService,
+  type AnalyticsService,
+  type Bi02AnalyticsService,
+  type Bi03AnalyticsService,
+  type CompetenceMonthKey,
+  type MonthlyAnalyticsQuery,
+} from './analytics'
 import { createSupabaseStockAlertsService } from './alerts'
 import type { StockAlertsService } from './alerts'
 import { loadPendingPeriodClosingCommandMarker } from './analytics/pendingPeriodClosingCommandStorage'
-import type { AnalyticsService, Bi02AnalyticsService, CompetenceMonthKey, MonthlyAnalyticsQuery } from './analytics'
 import { getAppConfig } from './app/config'
 import { MOBILE_NAV_ITEMS, NAV_ITEMS, type NavSectionId } from './app/navigation'
 import { createSupabaseAuthService } from './auth/supabaseAuthService'
@@ -47,6 +55,7 @@ import {
   type StockAlertsViewState,
 } from './components/alerts'
 import { AnalyticsScreen, clearAllPendingPeriodClosingSessionState } from './components/analytics'
+import type { Bi03PerformanceViewState } from './components/analytics/acquisition-performance'
 import { hasPeriodClosingWriteSupport } from './components/analytics/pendingPeriodClosingController'
 import { ExchangesSection } from './components/exchanges/ExchangesSection'
 import { resetAllPendingExchangeControllers } from './components/exchanges/pendingExchangeController'
@@ -133,6 +142,7 @@ export interface AppProps {
   readonly migrationOpeningReviewServiceOverride?: MigrationOpeningReviewService | MigrationOpeningService | null
   readonly analyticsServiceOverride?: AnalyticsService | null
   readonly rankingsServiceOverride?: Bi02AnalyticsService | null
+  readonly performanceServiceOverride?: Bi03AnalyticsService | null
   readonly stockAlertsServiceOverride?: StockAlertsService | null
   readonly parseBrowserMigrationBatchOverride?: ParseBrowserMigrationBatch | null
   readonly configurationIssueOverride?: string | null
@@ -273,6 +283,7 @@ export function App({
   migrationOpeningReviewServiceOverride,
   analyticsServiceOverride,
   rankingsServiceOverride,
+  performanceServiceOverride,
   stockAlertsServiceOverride,
   parseBrowserMigrationBatchOverride,
   configurationIssueOverride,
@@ -295,6 +306,7 @@ export function App({
       migrationOpeningReviewServiceOverride !== undefined &&
       analyticsServiceOverride !== undefined &&
       rankingsServiceOverride !== undefined &&
+      performanceServiceOverride !== undefined &&
       stockAlertsServiceOverride !== undefined
     ) {
       return null
@@ -310,6 +322,7 @@ export function App({
     inventoryServiceOverride,
     migrationConfirmationServiceOverride,
     migrationOpeningReviewServiceOverride,
+    performanceServiceOverride,
     rankingsServiceOverride,
     reservationsServiceOverride,
     salesServiceOverride,
@@ -421,6 +434,11 @@ export function App({
     return sharedSupabaseClient ? createSupabaseBi02AnalyticsService(sharedSupabaseClient) : null
   }, [rankingsServiceOverride, sharedSupabaseClient])
 
+  const performanceService = useMemo<Bi03AnalyticsService | null>(() => {
+    if (performanceServiceOverride !== undefined) return performanceServiceOverride
+    return sharedSupabaseClient ? createSupabaseBi03AnalyticsService(sharedSupabaseClient) : null
+  }, [performanceServiceOverride, sharedSupabaseClient])
+
   const stockAlertsService = useMemo<StockAlertsService | null>(() => {
     if (stockAlertsServiceOverride !== undefined) return stockAlertsServiceOverride
     return sharedSupabaseClient ? createSupabaseStockAlertsService(sharedSupabaseClient) : null
@@ -449,7 +467,7 @@ export function App({
     | { readonly kind: 'vendas'; readonly saleId: string | null }
     | { readonly kind: 'trocas'; readonly exchangeId: string | null }
     | { readonly kind: 'estoque'; readonly itemId: string | null }
-    | { readonly kind: 'inteligencia' }
+    | { readonly kind: 'inteligencia'; readonly fromPerformance?: boolean }
   >(null)
   const [returnItemOrigin, setReturnItemOrigin] = useState<
     | null
@@ -508,6 +526,8 @@ export function App({
     readonly query: MonthlyAnalyticsQuery
     readonly selectedMonth: CompetenceMonthKey | null
   } | null>(null)
+  const [performanceView, setPerformanceView] = useState<Bi03PerformanceViewState | null>(null)
+  const [openPerformanceOnMount, setOpenPerformanceOnMount] = useState(false)
   const [alertsView, setAlertsView] = useState<{
     readonly scope: string
     readonly view: StockAlertsViewState
@@ -1134,6 +1154,7 @@ export function App({
     let active = true
     void Promise.resolve().then(() => {
       if (!active) return
+      setOpenPerformanceOnMount(false)
       setActiveSection('inteligencia')
     })
     return () => {
@@ -1151,6 +1172,7 @@ export function App({
   }, [])
 
   const handleSelectNavSection = useCallback((sectionId: NavSectionId) => {
+    setOpenPerformanceOnMount(false)
     if (sectionId === 'aquisicoes') {
       setRecoveredDetail(null)
       setReturnAcqOrigin(null)
@@ -1267,6 +1289,7 @@ export function App({
 
   const handleReturnFromOriginAcquisition = useCallback(() => {
     if (returnAcqOrigin?.kind === 'inteligencia') {
+      setOpenPerformanceOnMount(returnAcqOrigin.fromPerformance === true)
       setReturnAcqOrigin(null)
       setRecoveredDetail(null)
       setActiveSection('inteligencia')
@@ -1357,6 +1380,7 @@ export function App({
 
   const handleReturnFromOriginInventoryItem = useCallback(() => {
     if (returnItemOrigin?.kind === 'inteligencia') {
+      setOpenPerformanceOnMount(false)
       setReturnItemOrigin(null)
       setSelectedInventoryItemId(null)
       setSelectedInventoryItemBanner(null)
@@ -1545,6 +1569,7 @@ export function App({
 
   const handleReturnFromSale = useCallback(() => {
     if (salesReturnOrigin?.kind === 'inteligencia') {
+      setOpenPerformanceOnMount(false)
       setSalesReturnOrigin(null)
       activeSaleIdRef.current = null
       setSalesInitialId(null)
@@ -1731,6 +1756,26 @@ export function App({
   if (analyticsView !== null && analyticsView.scope !== analyticsScope) {
     setAnalyticsView(null)
   }
+  if (performanceView !== null && performanceView.scopeKey !== analyticsScope) {
+    setPerformanceView(null)
+    setOpenPerformanceOnMount(false)
+  }
+
+  const handlePerformanceViewChange = useCallback(
+    (view: Bi03PerformanceViewState) => {
+      if (view.scopeKey !== analyticsScope) return
+      setPerformanceView((previous) =>
+        previous?.scopeKey === view.scopeKey &&
+        previous.query === view.query &&
+        previous.section === view.section &&
+        previous.metric === view.metric &&
+        previous.selectedAcquisitionId === view.selectedAcquisitionId
+          ? previous
+          : view,
+      )
+    },
+    [analyticsScope],
+  )
 
   const handleAnalyticsViewChange = useCallback(
     (view: { readonly query: MonthlyAnalyticsQuery; readonly selectedMonth: CompetenceMonthKey | null }) => {
@@ -1771,14 +1816,18 @@ export function App({
     setActiveSection('estoque')
   }, [])
 
-  const handleOpenAcquisitionFromAnalytics = useCallback((acquisitionId: string) => {
-    setReturnAcqOrigin({ kind: 'inteligencia' })
+  const handleOpenAcquisitionFromAnalytics = useCallback((acquisitionId: string, fromPerformance = false) => {
+    setReturnAcqOrigin({ kind: 'inteligencia', fromPerformance })
     setRecoveredDetail({ acquisitionId, banner: null })
     setReloadReconcileFeedback(null)
     setAcquisitionsInitialView('list')
     setAcquisitionsViewKey((prev) => prev + 1)
     setActiveSection('aquisicoes')
   }, [])
+  const handleOpenAcquisitionFromPerformance = useCallback(
+    (acquisitionId: string) => handleOpenAcquisitionFromAnalytics(acquisitionId, true),
+    [handleOpenAcquisitionFromAnalytics],
+  )
 
   const handleMigrationPendingMarkerChanged = useCallback(() => {
     if (!authenticatedUserId || !authenticatedCompanyId) {
@@ -1867,6 +1916,8 @@ export function App({
     setInventoryAutoReconciling(false)
     setMigrationSessionNonce((prev) => prev + 1)
     setAnalyticsView(null)
+    setPerformanceView(null)
+    setOpenPerformanceOnMount(false)
     setAlertsView(null)
     setActiveSection('inicio')
     await authSignOut()
@@ -2474,6 +2525,11 @@ export function App({
                 timezone={company.timezone}
                 service={analyticsService}
                 rankingsService={rankingsService}
+                performanceService={performanceService}
+                initialPerformanceView={performanceView?.scopeKey === analyticsScope ? performanceView : undefined}
+                openPerformanceOnMount={openPerformanceOnMount}
+                onPerformanceViewChange={handlePerformanceViewChange}
+                onOpenAcquisitionFromPerformance={handleOpenAcquisitionFromPerformance}
                 initialQuery={analyticsView?.scope === analyticsScope ? analyticsView.query : undefined}
                 initialSelectedMonth={
                   analyticsView?.scope === analyticsScope ? analyticsView.selectedMonth : null

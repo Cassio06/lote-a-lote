@@ -1,6 +1,6 @@
 /**
  * Verificação E2E real (App + Supabase efêmero + Chromium headless via CDP) da tela de Inteligência
- * (BI-01 e BI-02), com dados 100% sintéticos.
+ * (BI-01, BI-02 e BI-03), com dados 100% sintéticos.
  *
  * Cobre: separação operacional/legado, filtro de competência, caixa por data efetiva, kit misto com
  * caixa sem atribuição, custo desconhecido versus zero confirmado, mês sem fechamento, atalhos para
@@ -137,7 +137,7 @@ class CdpClient {
         }
       } else if (msg.method === 'Network.requestWillBeSent') {
         const req = msg.params?.request
-        const match = /\/rest\/v1\/rpc\/(query_bi01_(?:operational|legacy)_dataset|query_bi02_(?:fact_page|period_coverage))/.exec(req?.url ?? '')
+        const match = /\/rest\/v1\/rpc\/(query_bi01_(?:operational|legacy)_dataset|query_bi02_(?:fact_page|period_coverage)|query_bi03_acquisition_dataset)/.exec(req?.url ?? '')
         if (match && req.postData) {
           try {
             this.rpcCalls.push({ rpc: match[1], body: JSON.parse(req.postData) })
@@ -511,6 +511,40 @@ async function readOnlySnapshot(pgClient, companyId) {
     [companyId],
   )
   return res.rows[0]
+}
+
+async function verifyAcquisitionPerformance(cdp, { companyId, title, otherTitle, receivedCents, viewport }) {
+  const nav = 'nav[aria-label="Seções da Inteligência"]'
+  const callIndex = cdp.rpcCalls.length
+  await clickButton(cdp, 'Desempenho das aquisições', nav)
+  await waitForText(cdp, 'Rankings definitivos')
+  const read = cdp.rpcCalls.slice(callIndex).find((call) => call.rpc === 'query_bi03_acquisition_dataset')
+  if (read?.body.p_company_id !== companyId) throw new Error('A consulta de desempenho deve usar a empresa da sessão.')
+
+  await clickButton(cdp, 'Em andamento (', 'main', { exact: false })
+  await clickButton(cdp, `Ver ficha de ${title}`, 'main')
+  await waitForText(cdp, `Ficha · ${title}`)
+  const detailText = await cdp.eval(`(() => {
+    const article = Array.from(document.querySelectorAll('main article')).find(
+      (node) => node.getClientRects().length && node.innerText.includes(${JSON.stringify(`Ficha · ${title}`)})
+    );
+    return article?.innerText.replace(/\\u00a0/g, ' ') ?? '';
+  })()`)
+  if (!detailText.includes('Recuperação do principal pago') ||
+      !detailText.includes('Cobertura do contratado') ||
+      !detailText.includes(brl(receivedCents)) ||
+      detailText.includes(otherTitle)) {
+    throw new Error(`A ficha de ${title} não conferiu pelo caixa, pelas duas bases ou pelo escopo da empresa.`)
+  }
+
+  await assertLayout(cdp, `Desempenho das aquisições (${viewport}px)`, { mobileNav: viewport < 768 })
+  await assertNoClipping(cdp, 'main', `Desempenho das aquisições (${viewport}px)`)
+  await clickButton(cdp, 'Abrir aquisição', 'main')
+  await clickButton(cdp, 'Voltar à inteligência', 'main')
+  await waitForText(cdp, `Ficha · ${title}`)
+  await clickButton(cdp, 'Visão mensal', nav)
+  await waitForText(cdp, 'Série mensal')
+  return { title, receivedCents, viewport }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1040,6 +1074,10 @@ async function main() {
       companyId: A.id, today: a.today, start: isoDay(m3, 1), end: isoDay(m2, 28),
       category: 'GPU', netUnits: 2, viewport: 320,
     })
+    const performanceA = await verifyAcquisitionPerformance(cdp, {
+      companyId: A.id, title: 'Compra Placa Simples E2E', otherTitle: 'Compra Exclusiva da Empresa B',
+      receivedCents: 150_000, viewport: 320,
+    })
     await setViewport(cdp, 1280, 900, false)
 
     // === 13. Isolamento: sair, entrar na Empresa B (outro fuso) e conferir que nada de A aparece ===
@@ -1086,6 +1124,10 @@ async function main() {
       companyId: B.id, today: b.today, start: isoDay(b1, 1), end: isoDay(b1, 28),
       category: 'SSD', netUnits: 1, viewport: 1280,
     })
+    const performanceB = await verifyAcquisitionPerformance(cdp, {
+      companyId: B.id, title: 'Compra Exclusiva da Empresa B', otherTitle: 'Compra Placa Simples E2E',
+      receivedCents: 90_000, viewport: 1280,
+    })
     await clickButton(cdp, 'Sair', sidebar)
     await waitForText(cdp, 'Entrar no Hardware Manager')
 
@@ -1113,6 +1155,7 @@ async function main() {
           desktop1280,
           mobile320,
           rankingsBI02: { companyA: rankingsA, companyB: rankingsB },
+          acquisitionsBI03: { companyA: performanceA, companyB: performanceB },
           rpcCalls: cdp.rpcCalls.length,
           readOnlyProof: true,
           consoleErrors: cdp.errors.length,

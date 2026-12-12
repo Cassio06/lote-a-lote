@@ -7,6 +7,7 @@ import {
   BI01_CLOSING_COMMAND_TYPE,
   type AnalyticsService,
   type Bi02AnalyticsService,
+  type Bi03AnalyticsService,
 } from './analytics'
 import {
   PENDING_PERIOD_CLOSING_STORAGE_KEY_PREFIX,
@@ -15,6 +16,7 @@ import {
 } from './analytics/pendingPeriodClosingCommandStorage'
 import { clearAllPendingPeriodClosingSessionState } from './components/analytics'
 import { createFixturePeriodClosingService } from './components/analytics/periodClosingFixtures'
+import { createFixtureBi03Service, LOTS } from './components/analytics/acquisition-performance/performanceFixtures'
 import { createFixtureBi02Service } from './components/analytics/rankings/rankingsFixtures'
 import { createFakeOpeningService } from './components/migration/openingTestService'
 import {
@@ -213,6 +215,7 @@ function renderApp(options: {
   readonly auth?: ReturnType<typeof createAuth>
   readonly analytics?: AnalyticsService | null
   readonly rankings?: Bi02AnalyticsService | null
+  readonly performance?: Bi03AnalyticsService | null
   readonly migrationOpening?: ReturnType<typeof createFakeOpeningService> | null
 } = {}) {
   const auth = options.auth ?? createAuth()
@@ -237,6 +240,7 @@ function renderApp(options: {
       migrationOpeningReviewServiceOverride={options.migrationOpening ?? null}
       analyticsServiceOverride={analytics}
       rankingsServiceOverride={options.rankings ?? null}
+      performanceServiceOverride={options.performance ?? null}
       configurationIssueOverride={null}
     />,
   )
@@ -329,6 +333,27 @@ describe('App · BI-01 Inteligência', () => {
       expect(profitTab).toBeVisible()
       expect(profitTab).toHaveAttribute('aria-selected', 'true')
       expect(rankings.calls).toHaveLength(1)
+    })
+
+    it('consulta desempenho sob demanda e restaura a ficha do lote ao voltar da aquisição', async () => {
+      const performance = createFixtureBi03Service()
+      const { user, acquisitions } = renderApp({ performance })
+      await openIntelligence(user)
+
+      const navigation = within(screen.getByRole('navigation', { name: 'Seções da Inteligência' }))
+      expect(navigation.queryByRole('button', { name: 'Rankings' })).not.toBeInTheDocument()
+      expect(performance.calls).toEqual([])
+      await user.click(navigation.getByRole('button', { name: 'Desempenho das aquisições' }))
+      const openLot = await screen.findByRole('button', { name: 'Ver ficha de PC de giro rápido' })
+      await user.click(openLot)
+      const detail = await screen.findByRole('heading', { name: 'Ficha · PC de giro rápido' })
+      expect(detail).toBeVisible()
+      expect(performance.calls).toEqual([{ companyId: FIXTURE_COMPANY_ID, query: {} }])
+
+      await user.click(screen.getByRole('button', { name: 'Abrir aquisição' }))
+      await waitFor(() => expect(acquisitions.getAcquisitionDetail).toHaveBeenCalledWith(FIXTURE_COMPANY_ID, LOTS.quick))
+      await user.click(await screen.findByRole('button', { name: 'Voltar à inteligência' }))
+      expect(await screen.findByRole('heading', { name: 'Ficha · PC de giro rápido' })).toBeVisible()
     })
 
     it('calcula a janela inicial pelo dia de negócio no fuso da empresa, não pelo fuso do computador', async () => {
