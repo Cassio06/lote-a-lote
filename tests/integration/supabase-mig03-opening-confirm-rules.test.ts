@@ -278,7 +278,12 @@ describe('MIG-03 · efetivação · autorização e isolamento', () => {
         .filter((row) => row.authenticated)
         .map((row) => row.name)
         .sort(),
-    ).toEqual(['public.confirm_migration_opening', 'public.get_migration_opening_state', 'public.review_migration_opening'])
+    ).toEqual([
+      'public.confirm_migration_opening',
+      'public.get_migration_opening_state',
+      'public.query_opening_cash_position',
+      'public.review_migration_opening',
+    ])
     expect(functions.rows.some((row) => row.anon)).toBe(false)
     const tables = await client.query<{ relname: string; ins: boolean; upd: boolean; del: boolean; sel: boolean }>(
       `select relname,
@@ -287,7 +292,7 @@ describe('MIG-03 · efetivação · autorização e isolamento', () => {
        from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'
          and (relname like 'opening\\_%' or relname = 'company_openings')`,
     )
-    expect(tables.rows).toHaveLength(6)
+    expect(tables.rows).toHaveLength(7)
     expect(tables.rows.every((row) => row.sel && !row.ins && !row.upd && !row.del)).toBe(true)
   })
 })

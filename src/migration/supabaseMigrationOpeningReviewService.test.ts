@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { parseMoneyCents } from '../domain/contracts'
 import {
   OPENING_CONTRACT_VERSION,
+  OPENING_LEGACY_CONTRACT_VERSION,
   buildReviewOpeningResult,
   createSupabaseMigrationOpeningReviewService,
   createSupabaseMigrationOpeningService,
@@ -372,5 +373,127 @@ describe('MIG-03 · serviço Supabase de confirmação e estado persistido', () 
     expect(state.data.persisted?.receipt.openingId).toBe(OPENING)
     expect(state.data.pendingItems).toEqual([expect.objectContaining({ kind: 'unit_kept_in_review', subjectId: 'm1#1' })])
     expect(state.data.consolidated).not.toBeNull()
+  })
+
+  it('mantém recibos e reconciliação v3 legados legíveis após F5/sessão sem presumir cashCutoffEvidence', async () => {
+    const v3Receipt = { ...rawReceipt, contractVersion: OPENING_LEGACY_CONTRACT_VERSION }
+    const v3Persisted = {
+      contractVersion: OPENING_LEGACY_CONTRACT_VERSION,
+      openingId: OPENING,
+      executionId: EXECUTION,
+      defaultsVersion: 'mig-03-initial-defaults.v1',
+      referenceDate: '2026-12-10',
+      cutoffSemantics: 'end_of_day_inclusive',
+      serverTimezone: 'America/Sao_Paulo',
+      serverBusinessDate: '2026-12-12',
+      sourceKind: 'manual_conference',
+      sourceDescription: 'Conferência v3 legada',
+      confirmedBy: '66666666-6666-4666-8666-666666666666',
+      confirmedAt: '2026-12-12T05:00:00Z',
+      reviewVersion: VERSION,
+      unselectedCandidateUnitsCount: 0,
+      cashCutoffEvidence: null,
+      summary: {
+        counters: v3Receipt.counters,
+        nonEffects: v3Receipt.nonEffects,
+        lookupCoverage: { stock: 'complete', legacy: 'complete', operational: 'complete' },
+        historyDigest: {
+          operational: { count: 0, revenueKnownCount: 0, revenueAggregateCents: '0', costKnownCount: 0, costAggregateCents: '0' },
+          operationalSalesWithAdjustmentsCount: 0,
+          legacyVerifiedNoCandidate: { count: 0, revenueKnownCount: 0, revenueAggregateCents: '0', costKnownCount: 0, costAggregateCents: '0' },
+          legacyNotReviewedCount: 0,
+          straddling: { competenceYear: null, competenceMonth: null, recordCount: 0, recordIds: [], recordIdsTruncated: false, salesWithoutCandidatesCount: 0 },
+          afterCutoff: { recordCount: 0, recordIds: [], recordIdsTruncated: false, salesWithoutCandidatesCount: 0 },
+        },
+        legacyReviews: [],
+      },
+      balances: [{ ...v3Receipt.balances[0], conferenceNote: null, breakdown: [] }],
+      overlapDecisions: [],
+      straddlingMonths: [],
+      receipt: v3Receipt,
+    }
+
+    const svc = fullServiceWith(async (fn) => {
+      if (fn === 'get_idempotent_command_result') {
+        return {
+          data: [{ found: true, command_status: 'completed', execution_id: EXECUTION, response_payload: v3Receipt }],
+          error: null,
+        }
+      }
+      return {
+        data: { contractVersion: OPENING_CONTRACT_VERSION, companyId: COMPANY, opening: v3Persisted },
+        error: null,
+      }
+    })
+
+    const checked = await svc.checkOpeningCommandResult(COMPANY, 'confirm_opening', 'chave-v3-f5')
+    expect(checked.ok).toBe(true)
+    if (!checked.ok || checked.data.status !== 'completed') return
+    expect(checked.data.receipt.contractVersion).toBe(OPENING_LEGACY_CONTRACT_VERSION)
+    expect(checked.data.receipt.cashCutoffEvidence).toBeUndefined()
+
+    const state = await svc.getOpeningState(COMPANY)
+    expect(state.ok).toBe(true)
+    if (!state.ok) return
+    expect(state.data.persisted?.contractVersion).toBe(OPENING_LEGACY_CONTRACT_VERSION)
+    expect(state.data.persisted?.cashCutoffEvidence).toBeNull()
+    expect(state.data.persisted?.receipt.contractVersion).toBe(OPENING_LEGACY_CONTRACT_VERSION)
+  })
+
+  it('expõe cashCutoffContext na revisão v4 e altera reviewContextHash mesmo com drift líquido zero (+500/-500)', async () => {
+    const cleanContext: OpeningServerValidationContext = {
+      ...context,
+      cashCutoffContext: {
+        referenceDate: '2026-11-30',
+        cutoffSemantics: 'end_of_day_inclusive',
+        entryCount: 0,
+        inflowsCents: 0n,
+        outflowsCents: 0n,
+      },
+    }
+    const zeroNetDriftContext: OpeningServerValidationContext = {
+      ...context,
+      cashCutoffContext: {
+        referenceDate: '2026-11-30',
+        cutoffSemantics: 'end_of_day_inclusive',
+        entryCount: 2,
+        inflowsCents: 50_000n,
+        outflowsCents: 50_000n,
+      },
+    }
+
+    const expectedClean = await buildReviewOpeningResult(input, cleanContext)
+    const expectedDrifted = await buildReviewOpeningResult(input, zeroNetDriftContext)
+    expect(expectedClean.cashCutoffContext?.entryCount).toBe(0)
+    expect(expectedDrifted.reviewContextHash).not.toBe(expectedClean.reviewContextHash)
+
+    const rawBase = await serverResponse()
+    const revRes = await serviceWith(async () => ({
+      data: {
+        contractVersion: OPENING_CONTRACT_VERSION,
+        contentHash: expectedDrifted.contentHash,
+        reviewContextHash: expectedDrifted.reviewContextHash,
+        context: {
+          ...rawBase.context,
+          cashCutoffContext: {
+            referenceDate: '2026-11-30',
+            cutoffSemantics: 'end_of_day_inclusive',
+            entryCount: 2,
+            inflowsCents: '50000',
+            outflowsCents: '50000',
+          },
+        },
+      },
+      error: null,
+    })).reviewOpening(input)
+    expect(revRes.ok).toBe(true)
+    if (!revRes.ok) return
+    expect(revRes.data.cashCutoffContext).toEqual({
+      referenceDate: '2026-11-30',
+      cutoffSemantics: 'end_of_day_inclusive',
+      entryCount: 2,
+      inflowsCents: 50_000n,
+      outflowsCents: 50_000n,
+    })
   })
 })

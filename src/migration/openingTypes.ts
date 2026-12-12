@@ -28,7 +28,40 @@ import type {
  *   recebimentos, despesas ou pagamentos anteriores e nunca presume dívida liquidada.
  */
 
-export const OPENING_CONTRACT_VERSION = 'mig-03-contract.v3' as const
+export const OPENING_LEGACY_CONTRACT_VERSION = 'mig-03-contract.v3' as const
+export const OPENING_CONTRACT_VERSION = 'mig-03-contract.v4' as const
+export type OpeningPersistedContractVersion =
+  | typeof OPENING_LEGACY_CONTRACT_VERSION
+  | typeof OPENING_CONTRACT_VERSION
+
+/**
+ * Resumo server-side do razão `public.cash_entries` até `referenceDate` (inclusive),
+ * vinculado à revisão atestada pelo usuário (D-CAIXA-01).
+ */
+export interface OpeningCashCutoffContext {
+  readonly referenceDate: string
+  readonly cutoffSemantics: 'end_of_day_inclusive'
+  readonly entryCount: number
+  readonly inflowsCents: AggregateMoneyCents
+  readonly outflowsCents: AggregateMoneyCents
+}
+
+/**
+ * Evidência selada na confirmação da abertura (`public.opening_cash_coverage_evidence`).
+ * Sempre ausente (`null`) em aberturas `mig-03-contract.v3` confirmadas antes da v4.
+ */
+export interface PersistedOpeningCashCutoffEvidence {
+  readonly contractVersion: 'bi04-opening-cash-proof.v1'
+  readonly companyId?: string
+  readonly openingId?: string
+  readonly referenceDate: string
+  readonly cutoffSemantics: 'end_of_day_inclusive'
+  readonly serverTimezone: string
+  readonly boundReviewVersion: string
+  readonly cutoffEntryCount: number
+  readonly cutoffInflowsCents: AggregateMoneyCents
+  readonly cutoffOutflowsCents: AggregateMoneyCents
+}
 
 /**
  * Versão dos critérios de detecção (sugestão de estoque e candidatos de sobreposição).
@@ -711,6 +744,8 @@ export interface OpeningServerValidationContext {
     readonly legacyReviews: readonly OpeningLegacyOverlapReview[]
   }
   readonly historyContext?: OpeningHistoryContext
+  /** Evidência do razão de caixa até `referenceDate` capturada no servidor na revisão (D-CAIXA-01). */
+  readonly cashCutoffContext?: OpeningCashCutoffContext | null
   /** Cobertura declarada pelo servidor para cada consulta. Ausente = `not_reviewed`. */
   readonly lookupCoverage?: OpeningLookupCoverageDeclaration
   /** Abertura já confirmada da empresa, quando existir. */
@@ -1021,6 +1056,12 @@ export interface OpeningReviewEvaluation {
   readonly consolidatedPreview: OpeningConsolidatedPreview
   /** Agregados exatos do histórico usados na prévia. Nunca lista o histórico inteiro. */
   readonly historyDigest: OpeningHistoryDigest
+  /**
+   * Resumo do razão de caixa até `referenceDate` exibido para conferência na revisão e vinculado
+   * ao `reviewContextHash` (D-CAIXA-01). `null` quando a data de referência é inválida ou em
+   * fixtures sem contexto de caixa.
+   */
+  readonly cashCutoffContext: OpeningCashCutoffContext | null
   readonly pendingItems: readonly OpeningPendingItem[]
   readonly pendingPolicies: OpeningPendingPoliciesSummary
 }
@@ -1105,7 +1146,7 @@ export interface OpeningReceiptNonEffects {
  * replay. Nunca é reconstruído a partir do estoque ou do histórico atuais.
  */
 export interface ConfirmOpeningResult {
-  readonly contractVersion: typeof OPENING_CONTRACT_VERSION
+  readonly contractVersion: OpeningPersistedContractVersion
   readonly defaultsVersion: string
   readonly openingId: string
   readonly executionId: string
@@ -1118,6 +1159,8 @@ export interface ConfirmOpeningResult {
   readonly serverTimezone: string
   readonly serverBusinessDate: string
   readonly confirmedAt: string
+  /** Presente em aberturas v4 com evidência selada; ausente/nulo em recibos v3 legados. */
+  readonly cashCutoffEvidence?: PersistedOpeningCashCutoffEvidence | null
   readonly counters: OpeningReceiptCounters
   readonly nonEffects: OpeningReceiptNonEffects
   readonly units: readonly PersistedOpeningUnitIds[]
@@ -1156,7 +1199,7 @@ export type OpeningCommandAbandonResult =
 
 /** Estado vigente da abertura, para consulta posterior e para a tela de pendências. */
 export interface OpeningStateSnapshot {
-  readonly contractVersion: typeof OPENING_CONTRACT_VERSION
+  readonly contractVersion: OpeningPersistedContractVersion
   readonly opening: {
     readonly openingId: string
     readonly cutoff: OpeningCutoffRecord
@@ -1182,6 +1225,7 @@ export interface PersistedOpeningBalanceDetail {
 }
 
 export interface PersistedOpeningState {
+  readonly contractVersion?: OpeningPersistedContractVersion
   readonly openingId: string
   readonly executionId: string
   readonly defaultsVersion: string
@@ -1195,6 +1239,8 @@ export interface PersistedOpeningState {
   readonly confirmedAt: string
   readonly reviewVersion: string
   readonly unselectedCandidateUnitsCount: number
+  /** Evidência selada de cobertura de caixa até o corte (`null` em aberturas v3 sem prova). */
+  readonly cashCutoffEvidence?: PersistedOpeningCashCutoffEvidence | null
   readonly counters: OpeningReceiptCounters
   readonly nonEffects: OpeningReceiptNonEffects
   readonly historyDigest: OpeningHistoryDigest
