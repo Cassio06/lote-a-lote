@@ -269,3 +269,15 @@ empresa/abertura/corte/revisão ou incoerente com o status afirmado).
 
 O diagnóstico é só informação: não promove `snapshotFreshness`, não alimenta `byMonth`, não muda totais, meses nem
 lacunas, e nunca diz que um mês está conciliado. Mês com vínculo pendente continua fora do consolidado.
+
+## 9. Consulta da apuração de vendas pré-corte
+
+`query_opening_monthly_sales_values` (migração `20261212160000`) exige owner ativo e aceita até 120
+competências. Revalida a evidência uma vez e calcula os meses completos do pedido no mesmo snapshot.
+O retorno traz o escopo da abertura e uma situação por mês. `candidate` contém valores exatos em texto
+decimal. `no_data` e `blocked` só informam situação e motivo, quando aplicável. Uma mudança na prova
+retorna `proof_unverified` e omite os valores de todos os meses do pedido.
+
+O recorte é a apuração de vendas com receita e custo completos, sem vínculo que exija escolher fonte de
+valor, sem ajuste, encargo ou descarte que exija conciliação de base. Fechamento mensal, despesas gerais,
+posição patrimonial e totais de todo o período seguem com as regras dos seus próprios relatórios.

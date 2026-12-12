@@ -560,7 +560,11 @@ describe('BI-04 · Vínculo da base mensal à revisão', () => {
     const readValues = async (month: number) => (await client.query(
       'select internal.compute_bi04_unambiguous_month_values($1, 2026, $2) as values', [company, month],
     )).rows[0]?.values
+    const readWindow = async () => (await client.query(
+      "select public.query_opening_monthly_sales_values($1, '2026-07', '2026-12') as values", [company],
+    )).rows[0]?.values
     expect(await readValues(10)).toEqual({ status: 'blocked', reason: 'history_proof_unverified' })
+    expect(await readWindow()).toEqual({ status: 'proof_unverified', companyId: company })
 
     const [legacy] = await seedLegacy([{ label: 'Gabinete de outra venda', month: 8, revenue: 24_000, cost: 12_000 }])
     await client.query('set local session_replication_role = replica')
@@ -581,8 +585,28 @@ describe('BI-04 · Vínculo da base mensal à revisão', () => {
     expect(await readValues(9)).toEqual({ status: 'no_data' })
     expect(await readValues(10)).toEqual({ status: 'blocked', reason: 'incomplete_cost_or_revenue' })
     expect(await readValues(11)).toEqual({ status: 'blocked', reason: 'month_outside_attested_window' })
+    expect(await readWindow()).toMatchObject({
+      status: 'ready', companyId: company, referenceDate: REFERENCE, boundReviewVersion: version,
+      openingId: expect.stringMatching(/^[a-f0-9-]{36}$/),
+      months: [
+        { competenceKey: '2026-07', status: 'blocked', reason: 'month_outside_attested_window' },
+        { competenceKey: '2026-08', status: 'candidate', netRevenueCents: '174000', recognizedCostCents: '112000', salesProfitCents: '62000' },
+        { competenceKey: '2026-09', status: 'no_data' },
+        { competenceKey: '2026-10', status: 'blocked', reason: 'incomplete_cost_or_revenue' },
+      ],
+    })
+    for (const [from, to] of [['2026-13', '2026-11'], ['2026-12', '2026-11'], ['2016-01', '2026-01']]) {
+      await client.query('savepoint invalid_window')
+      await expect(client.query('select public.query_opening_monthly_sales_values($1, $2, $3)', [company, from, to]))
+        .rejects.toMatchObject({ code: '22023' })
+      await client.query('rollback to savepoint invalid_window')
+    }
     await seedLegacy([{ label: 'Retroativo', month: 8 }])
     expect(await readValues(8)).toEqual({ status: 'blocked', reason: 'history_proof_unverified' })
+    expect(await readWindow()).toEqual({ status: 'proof_unverified', companyId: company })
+    await client.query('set local role authenticated')
+    await client.query("select set_config('request.jwt.claim.sub', $1, true)", [otherOwner])
+    await expect(readWindow()).rejects.toMatchObject({ code: '42501' })
   })
 
   type MonthValues = Record<string, unknown>
@@ -926,6 +950,7 @@ describe('MIG-03 · autorização e forma do pedido', () => {
       'public.get_migration_opening_state',
       'public.query_opening_cash_position',
       'public.query_opening_monthly_history_evidence',
+      'public.query_opening_monthly_sales_values',
       'public.review_migration_opening',
     ])
     expect(functions.rows.some((row) => row.anon)).toBe(false)
@@ -947,6 +972,7 @@ describe('MIG-03 · autorização e forma do pedido', () => {
         row.name === 'public.review_migration_opening' ||
         row.name === 'public.get_migration_opening_state' ||
         row.name === 'public.query_opening_monthly_history_evidence' ||
+        row.name === 'public.query_opening_monthly_sales_values' ||
         row.name === 'public.query_opening_cash_position',
     )
     expect(review.every((row) => row.volatility === 's')).toBe(true)

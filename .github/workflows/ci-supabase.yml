@@ -233,6 +233,7 @@ jobs:
                     'get_migration_opening_state',
                     'query_opening_cash_position',
                     'query_opening_monthly_history_evidence',
+                    'query_opening_monthly_sales_values',
                     'query_bi01_operational_dataset',
                     'query_bi01_legacy_dataset',
                     'review_bi01_period_closing',

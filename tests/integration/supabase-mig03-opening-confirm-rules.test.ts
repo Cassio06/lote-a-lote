@@ -283,6 +283,7 @@ describe('MIG-03 · efetivação · autorização e isolamento', () => {
       'public.get_migration_opening_state',
       'public.query_opening_cash_position',
       'public.query_opening_monthly_history_evidence',
+      'public.query_opening_monthly_sales_values',
       'public.review_migration_opening',
     ])
     expect(functions.rows.some((row) => row.anon)).toBe(false)

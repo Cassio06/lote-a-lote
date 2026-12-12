@@ -179,6 +179,15 @@ async function callEvidenceRpc(supabaseUrl, apiKey, token, companyId) {
   return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) }
 }
 
+async function callMonthlySalesRpc(supabaseUrl, apiKey, token, companyId, month) {
+  const res = await fetch(`${supabaseUrl}/rest/v1/rpc/query_opening_monthly_sales_values`, {
+    method: 'POST',
+    headers: { apikey: apiKey, authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ p_company_id: companyId, p_from_month: month, p_to_month: month }),
+  })
+  return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) }
+}
+
 class CdpClient {
   constructor(ws) {
     this.ws = ws
@@ -1015,6 +1024,18 @@ async function main() {
       referenceDateIso,
     })
     const unchangedA = await callEvidenceRpc(supabaseUrl, publishableKey, tokenA, companyAId)
+    const monthValuesA = await callMonthlySalesRpc(supabaseUrl, publishableKey, tokenA, companyAId, monthly.windowFromMonth)
+    const [values] = monthValuesA.body?.months ?? []
+    if (!monthValuesA.ok || monthValuesA.body?.status !== 'ready' || monthValuesA.body.companyId !== companyAId ||
+      monthValuesA.body.months?.length !== 1 || values?.competenceKey !== monthly.windowFromMonth ||
+      values.status !== 'candidate' || values.netRevenueCents !== '150000' ||
+      values.recognizedCostCents !== '100000' || values.salesProfitCents !== '50000') {
+      throw new Error(`Apuração inesperada para a Empresa A: ${JSON.stringify(monthValuesA)}`)
+    }
+    const forbiddenMonthly = await callMonthlySalesRpc(supabaseUrl, publishableKey, tokenB, companyAId, monthly.windowFromMonth)
+    if (forbiddenMonthly.ok || forbiddenMonthly.body?.code !== '42501') {
+      throw new Error(`Empresa B conseguiu consultar a apuração da Empresa A: ${JSON.stringify(forbiddenMonthly)}`)
+    }
     if (
       !unchangedA.ok ||
       unchangedA.body?.status !== 'unchanged' ||
@@ -1150,6 +1171,11 @@ async function main() {
       label: 'Venda legada retroativa E2E mensal A',
     })
     const changedA = await callEvidenceRpc(supabaseUrl, publishableKey, tokenA, companyAId)
+    const changedValuesA = await callMonthlySalesRpc(supabaseUrl, publishableKey, tokenA, companyAId, monthly.windowFromMonth)
+    if (!changedValuesA.ok || changedValuesA.body?.status !== 'proof_unverified' ||
+      changedValuesA.body.companyId !== companyAId || Object.hasOwn(changedValuesA.body, 'months')) {
+      throw new Error(`Apuração não foi bloqueada após inclusão retroativa: ${JSON.stringify(changedValuesA)}`)
+    }
     if (
       !changedA.ok ||
       changedA.body?.status !== 'changed' ||
@@ -1257,6 +1283,7 @@ async function main() {
             noHistoricalMonthReleased: true,
             evidenceRequests: cdp.evidenceRequests.length,
           },
+          monthlySalesRpc: { exactCentsVerified: true, blockedAfterRetroactiveEntry: true, crossCompanyRejected: true },
           countsA,
           countsB,
           desktop1280Receipt,
