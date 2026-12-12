@@ -112,6 +112,7 @@ function Workspace({
   const [load, setLoad] = useState<Load | null>(null)
   const idBase = useId()
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const lotListRef = useRef<HTMLDivElement>(null)
   const openerRef = useRef<HTMLButtonElement | null>(null)
   const sessionReported = useRef(false)
   const onSessionExpiredRef = useRef(onSessionExpired)
@@ -175,16 +176,25 @@ function Workspace({
   const error = loading ? null : current.error
   const refreshing = loading && report !== null
   const selected = selectedId ? (report?.lots.find((lot) => lot.acquisitionId === selectedId) ?? null) : null
+  const hasSelectedLot = selected !== null
+
+  useEffect(() => {
+    if (hasSelectedLot) headingRef.current?.focus()
+  }, [hasSelectedLot, selectedId])
 
   function openLot(acquisitionId: string, event: MouseEvent<HTMLButtonElement>) {
     openerRef.current = event.currentTarget
     setSelectedId(acquisitionId)
-    window.requestAnimationFrame(() => headingRef.current?.focus())
   }
 
   function closeLot() {
+    const opener = openerRef.current?.isConnected
+      ? openerRef.current
+      : Array.from(lotListRef.current?.querySelectorAll<HTMLButtonElement>('button[data-open-lot]') ?? []).find(
+          (button) => button.dataset.openLot === selectedId,
+        )
     setSelectedId(null)
-    window.requestAnimationFrame(() => openerRef.current?.focus())
+    window.requestAnimationFrame(() => opener?.focus())
   }
 
   return (
@@ -259,7 +269,7 @@ function Workspace({
           ) : null}
 
           {/* A lista fica montada, só escondida, para o foco voltar ao botão que abriu a ficha. */}
-          <div hidden={selected !== null} className="flex min-w-0 flex-col gap-4">
+          <div ref={lotListRef} hidden={selected !== null} className="flex min-w-0 flex-col gap-4">
             {report.lots.length === 0 ? (
               <EmptyNote>Nenhuma aquisição no recorte consultado. Amplie as datas ou limpe o filtro.</EmptyNote>
             ) : (

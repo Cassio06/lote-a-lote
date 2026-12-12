@@ -353,7 +353,11 @@ describe('App · BI-01 Inteligência', () => {
       await user.click(screen.getByRole('button', { name: 'Abrir aquisição' }))
       await waitFor(() => expect(acquisitions.getAcquisitionDetail).toHaveBeenCalledWith(FIXTURE_COMPANY_ID, LOTS.quick))
       await user.click(await screen.findByRole('button', { name: 'Voltar à inteligência' }))
-      expect(await screen.findByRole('heading', { name: 'Ficha · PC de giro rápido' })).toBeVisible()
+      const restored = await screen.findByRole('heading', { name: 'Ficha · PC de giro rápido' })
+      await waitFor(() => expect(restored).toHaveFocus())
+      await user.click(screen.getByRole('button', { name: 'Voltar à lista' }))
+      const restoredOpener = screen.getByRole('button', { name: 'Ver ficha de PC de giro rápido' })
+      await waitFor(() => expect(restoredOpener).toHaveFocus())
     })
 
     it('calcula a janela inicial pelo dia de negócio no fuso da empresa, não pelo fuso do computador', async () => {
@@ -583,9 +587,12 @@ describe('App · BI-01 Inteligência', () => {
         startedAt: '2026-07-12T15:00:00.000Z',
       })
 
-      const { user } = renderApp({ analytics: closingService })
+      const performance = createFixtureBi03Service()
+      const { user } = renderApp({ analytics: closingService, performance })
 
       expect(await screen.findByRole('heading', { level: 1, name: 'Inteligência' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Visão mensal' })).toHaveAttribute('aria-pressed', 'true')
+      expect(performance.calls).toEqual([])
       expect(
         await screen.findByRole('heading', { name: /Confirmação de fechamento pendente · junho de 2026/i }),
       ).toBeInTheDocument()

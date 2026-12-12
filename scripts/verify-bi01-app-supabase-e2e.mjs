@@ -522,6 +522,9 @@ async function verifyAcquisitionPerformance(cdp, { companyId, title, otherTitle,
   if (read?.body.p_company_id !== companyId) throw new Error('A consulta de desempenho deve usar a empresa da sessão.')
 
   await clickButton(cdp, 'Em andamento (', 'main', { exact: false })
+  if ((await bodyText(cdp)).includes(otherTitle)) {
+    throw new Error('A lista de aquisições mostrou título de outra empresa.')
+  }
   await clickButton(cdp, `Ver ficha de ${title}`, 'main')
   await waitForText(cdp, `Ficha · ${title}`)
   const detailText = await cdp.eval(`(() => {
@@ -542,6 +545,15 @@ async function verifyAcquisitionPerformance(cdp, { companyId, title, otherTitle,
   await clickButton(cdp, 'Abrir aquisição', 'main')
   await clickButton(cdp, 'Voltar à inteligência', 'main')
   await waitForText(cdp, `Ficha · ${title}`)
+  await waitForCondition(
+    cdp,
+    `(document.activeElement?.textContent ?? '').trim() === ${JSON.stringify(`Ficha · ${title}`)}`,
+    'foco na ficha restaurada',
+  )
+  const reads = cdp.rpcCalls.slice(callIndex).filter((call) => call.rpc === 'query_bi03_acquisition_dataset')
+  if (reads.length < 2 || reads.some((call) => call.body.p_company_id !== companyId)) {
+    throw new Error('A abertura e o retorno ao desempenho devem consultar somente a empresa da sessão.')
+  }
   await clickButton(cdp, 'Visão mensal', nav)
   await waitForText(cdp, 'Série mensal')
   return { title, receivedCents, viewport }

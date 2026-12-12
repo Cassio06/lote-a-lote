@@ -91,6 +91,7 @@ function InProgressLot({ lot, onOpenLot }: { readonly lot: Bi03LotPerformance; r
       <button
         type="button"
         onClick={(event) => onOpenLot(lot.acquisitionId, event)}
+        data-open-lot={lot.acquisitionId}
         className={`${SECONDARY_BUTTON} self-start`}
         aria-label={`Ver ficha de ${lot.title}`}
       >
