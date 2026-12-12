@@ -175,7 +175,6 @@ export const BI02_UNAVAILABLE_REASON_LABELS: Record<Bi02UnavailableReason, strin
   no_comparable_closed_months: 'Sem meses fechados comparáveis',
   reconciled_pending_mig03: 'Visão conciliada indisponível até a MIG-03',
   daily_granularity_unavailable: 'Exige datas exatas; registro apenas mensal',
-  pending_d19_policy: 'Política pendente de aprovação em D-19',
   no_net_units: 'Nenhuma unidade líquida vendida no recorte (todas devolvidas ou nenhuma venda)',
   no_eligible_turnover_observations:
     'Nenhuma observação elegível de giro (todas excluídas por data ausente, mensal ou inconsistente)',

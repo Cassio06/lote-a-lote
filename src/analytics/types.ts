@@ -1,3 +1,4 @@
+import { BI02_DEFAULT_MIN_SAMPLE } from './bi02Types'
 import type {
   AggregateMoneyCents,
   CurrencyCode,
@@ -35,8 +36,7 @@ import type {
  *   explicitamente indisponível até a chegada das evidências de corte e sobreposição da MIG-03.
  * - Consome o estado de fechamento mensal como dado explícito (`ExplicitPeriodClosingState`),
  *   nunca inferindo fechamento pelo calendário nem preenchendo ausência com zero.
- * - Mantém abertas as decisões de D-19 sobre resultado após despesas gerais, procedimento
- *   formal de fechamento e limiar padrão de amostra para rankings.
+ * - D-19 mantém o resultado após despesas gerais separado do lucro e dos recordes.
  * - Não inclui migrations, alterações no App, componentes visuais nem dados reais.
  */
 
@@ -136,7 +136,6 @@ export type MetricUnavailableReason =
   | 'no_comparable_closed_months'
   | 'reconciled_pending_mig03'
   | 'daily_granularity_unavailable'
-  | 'pending_d19_policy'
 
 export type ResultAfterGeneralExpensesUnavailableReason =
   | MetricUnavailableReason
@@ -161,7 +160,6 @@ export const METRIC_UNAVAILABLE_REASON_LABELS: Record<MetricUnavailableReason, s
   reconciled_pending_mig03: 'Visão conciliada indisponível até corte e vínculos verificados da MIG-03',
   daily_granularity_unavailable:
     'Comparação parcial exige datas exatas; registros apenas mensais ficam fora da comparação diária',
-  pending_d19_policy: 'Política pendente de aprovação em D-19',
 }
 
 export const RESULT_AFTER_GENERAL_EXPENSES_UNAVAILABLE_REASON_LABELS: Record<
@@ -272,9 +270,9 @@ export interface Bi01PendingPoliciesSummary {
   readonly resultAfterGeneralExpensesPolicy: 'operational_v1_attested_once_per_competence'
   readonly periodClosingAfterGeneralExpensesPolicy: 'operational_v1_optional_expense_coverage_attestation'
   readonly legacyGeneralExpensesDeductionPolicy: 'disabled_pending_mig03_d11_d18'
-  readonly rankingDefaultMinSamplePolicy: 'deferred_to_bi02_d19'
-  /** Permanece `null` na BI-01; sugestão inicial de 3 unidades pertence à BI-02 e não limita a série mensal. */
-  readonly rankingDefaultMinSampleThreshold: null
+  readonly rankingDefaultMinSamplePolicy: 'bi02_adjustable'
+  /** O mínimo dos rankings não limita a série mensal. */
+  readonly rankingDefaultMinSampleThreshold: typeof BI02_DEFAULT_MIN_SAMPLE
   readonly capitalRecoveryDefinitivePolicy: 'deferred_to_bi03_d22'
 }
 
@@ -284,8 +282,8 @@ export const BI01_PENDING_POLICIES_SNAPSHOT: Bi01PendingPoliciesSummary = {
   resultAfterGeneralExpensesPolicy: 'operational_v1_attested_once_per_competence',
   periodClosingAfterGeneralExpensesPolicy: 'operational_v1_optional_expense_coverage_attestation',
   legacyGeneralExpensesDeductionPolicy: 'disabled_pending_mig03_d11_d18',
-  rankingDefaultMinSamplePolicy: 'deferred_to_bi02_d19',
-  rankingDefaultMinSampleThreshold: null,
+  rankingDefaultMinSamplePolicy: 'bi02_adjustable',
+  rankingDefaultMinSampleThreshold: BI02_DEFAULT_MIN_SAMPLE,
   capitalRecoveryDefinitivePolicy: 'deferred_to_bi03_d22',
 } as const
 
@@ -479,8 +477,7 @@ export interface OperationalCashEntryRecord {
 }
 
 /**
- * Despesa geral operacional registrada (FIN-01 `general_expense`), exposta apenas como
- * referência separada enquanto a política de resultado após despesas gerais permanece aberta (D-19).
+ * Despesa geral operacional (FIN-01) usada no resultado separado após despesas gerais (D-19).
  */
 export interface OperationalGeneralExpenseReferenceRecord {
   readonly obligationId: string
@@ -518,8 +515,7 @@ export interface LegacyMonthlySaleRecord {
 
 /**
  * Despesa gerencial legada confirmada na MIG-02 (`public.legacy_period_expenses`).
- * Nunca movimenta caixa (`not_paid_not_cash`) e permanece separada do lucro de vendas
- * enquanto D-11/D-18/D-19 permanecem abertas.
+ * Nunca movimenta caixa (`not_paid_not_cash`) e permanece separada do lucro de vendas.
  */
 export interface LegacyMonthlyExpenseRecord {
   readonly legacyExpenseId: string

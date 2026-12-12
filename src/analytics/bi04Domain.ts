@@ -1752,7 +1752,7 @@ export function evaluateBi04ReconciledIntersection(params: {
     cashSeries: 'operational_only_legacy_has_no_cash' as const,
     turnover: 'operational_only_legacy_lacks_exact_dates' as const,
     sellThrough: 'operational_only_legacy_lacks_cohort' as const,
-    resultAfterGeneralExpenses: 'unavailable_pending_d11_d18_d19' as const,
+    resultAfterGeneralExpenses: 'unavailable_pending_d11_d18' as const,
   }
 
   const blockingGaps: Bi04ConsolidationGap[] = []
@@ -1899,7 +1899,7 @@ export function evaluateBi04ReconciledIntersection(params: {
     code: 'mig03_legacy_expenses_unreconciled',
     category: 'mig03_persistence',
     blocksCalculation: false,
-    decisionIds: ['D-11', 'D-18', 'D-19'],
+    decisionIds: ['D-11', 'D-18'],
     message:
       'MIG-03 não reconcilia legacy_period_expenses com despesas gerais operacionais; resultado após despesas segue indisponível no consolidado.',
   })
@@ -2393,7 +2393,7 @@ function buildConditionalMig04Snapshots(
   if (!input) {
     return {
       view: {
-        status: 'not_adopted_mig04_pending',
+        status: 'after_mvp',
         unavailableReason: null,
         separateFromOperationalPosition: true,
         excludedProjectionCount: 0,
@@ -2531,14 +2531,6 @@ export function buildBi04BusinessPosition(params: {
     })
   }
 
-  if (stockAndAlerts.confirmedLiquidationEstimate.status !== 'available') {
-    coverageGaps.push({
-      component: 'liquidation_estimate',
-      reason: stockAndAlerts.confirmedLiquidationEstimate.reason,
-      message: BI04_POSITION_UNAVAILABLE_LABELS[stockAndAlerts.confirmedLiquidationEstimate.reason],
-    })
-  }
-
   const assetMetrics = [cash, stockAtCost, operationalReceivables]
   const liabilityMetrics = [operationalPayables, openSaleCharges, refundableReservationDeposits]
 
@@ -2565,7 +2557,15 @@ export function buildBi04BusinessPosition(params: {
     liabilityMetrics.every((m) => m.status === 'available') &&
     !openingBalancesNotLinked
 
-  let netBusinessPosition: Bi04PositionMetric<AggregateMoneyCents>
+  if (!snapshot && allCoreAvailable) {
+    coverageGaps.push({
+      component: 'single_snapshot',
+      reason: 'position_snapshot_unverified',
+      message: BI04_POSITION_UNAVAILABLE_LABELS.position_snapshot_unverified,
+    })
+  }
+
+  let netBusinessPosition: Bi04BusinessPositionSection['netBusinessPosition']
   if (snapshot && allCoreAvailable && knownGrossAssetsSubtotalCents !== null && knownLiabilitiesSubtotalCents !== null) {
     const net = knownGrossAssetsSubtotalCents - knownLiabilitiesSubtotalCents
     netBusinessPosition = {
@@ -2574,10 +2574,9 @@ export function buildBi04BusinessPosition(params: {
       isConfirmedZero: net === 0n,
     }
   } else if (knownGrossAssetsSubtotalCents !== null || knownLiabilitiesSubtotalCents !== null) {
-    const knownNet = (knownGrossAssetsSubtotalCents ?? 0n) - (knownLiabilitiesSubtotalCents ?? 0n)
     netBusinessPosition = {
       status: 'partial',
-      knownValue: knownNet,
+      value: null,
       reason: openingBalancesNotLinked
         ? 'opening_balances_not_linked_to_settlements'
         : allCoreAvailable ? 'position_snapshot_unverified' : 'incomplete_position_components',
@@ -2593,21 +2592,6 @@ export function buildBi04BusinessPosition(params: {
   const { view: historicalSnapshots, excludedPersonalItemsCount } = buildConditionalMig04Snapshots(
     params.historicalEquitySnapshots,
   )
-
-  const pendingDecisions: readonly Bi04PendingDecisionNote[] = [
-    {
-      decisionId: 'D-23',
-      scope: 'Posição empresarial líquida',
-      summary:
-        'Aprovar dedução de contas a pagar, encargos de venda em aberto e sinais devolvíveis na posição líquida, com total completo apenas quando todos os componentes tiverem cobertura verificada.',
-    },
-    {
-      decisionId: 'D-17',
-      scope: 'Fotografias patrimoniais e bens pessoais (MIG-04)',
-      summary:
-        'Adoção opcional da MIG-04, escolha de fotografias/categorias históricas e preferência de exibição de bens pessoais fora do patrimônio empresarial.',
-    },
-  ]
 
   return {
     temporalAxis: 'position_date',
@@ -2636,9 +2620,7 @@ export function buildBi04BusinessPosition(params: {
     knownGrossAssetsSubtotalCents,
     knownLiabilitiesSubtotalCents,
     netBusinessPosition,
-    d23ApprovalPending: true,
     coverageGaps,
-    pendingDecisions,
     historicalSnapshots,
   }
 }
@@ -2771,18 +2753,11 @@ export function buildBi04DashboardReport(inputs: Bi04DashboardInputs): Bi04Dashb
   })
 
   const pendingDecisions: readonly Bi04PendingDecisionNote[] = [
-    ...businessPosition.pendingDecisions,
     {
       decisionId: 'D-11 / D-18 / MIG-03',
       scope: 'Consolidação operacional + legado',
       summary:
         'Data de corte real, valores reais, precedência em divergência, método do mês atravessado, reabertura/compensação e reconciliação de despesas legadas.',
-    },
-    {
-      decisionId: 'D-19',
-      scope: 'Fechamento mensal, despesas gerais e amostra mínima',
-      summary:
-        'Validação final da política v1 de fechamento mensal, dedução separada de despesas gerais e amostra mínima padrão (3 unidades) para médias e percentuais.',
     },
     {
       decisionId: 'D-22',
@@ -3506,6 +3481,7 @@ export function buildBi04ExportDocument(
   })
 
   // 6. Posição empresarial (D-23, base única de estoque, bens pessoais excluídos)
+  const net = report.businessPosition.netBusinessPosition
   rows.push({
     section: 'business_position',
     metricKey: 'business_position_net',
@@ -3514,7 +3490,16 @@ export function buildBi04ExportDocument(
     source: report.source,
     temporalScope: report.businessPosition.positionDate,
     valueKind: 'money_cents',
-    ...positionMetricToExportFields(report.businessPosition.netBusinessPosition),
+    ...(net.status === 'available'
+      ? positionMetricToExportFields(net)
+      : {
+          valueState: net.status,
+          rawValue: null,
+          formattedValue: 'Total incompleto',
+          coverageStatus: net.status,
+          reasonCode: net.reason,
+          reasonLabel: BI04_POSITION_UNAVAILABLE_LABELS[net.reason],
+        }),
     sampleEligible: null,
     sampleExcluded: report.businessPosition.excludedPersonalItemsCount,
     rank: null,
@@ -4069,7 +4054,7 @@ function addRankingRows(report: Bi04DashboardReport, add: AddBi04Row): void {
   }
 }
 
-/** Componentes da posição (proposta D-23), saldos de abertura e fotografias, sem bens pessoais. */
+/** Componentes da posição (D-23), saldos de abertura e fotografias, sem bens pessoais. */
 function addBusinessPositionRows(report: Bi04DashboardReport, add: AddBi04Row): void {
   const position = report.businessPosition
   const date = position.positionDate
@@ -4096,7 +4081,7 @@ function addBusinessPositionRows(report: Bi04DashboardReport, add: AddBi04Row): 
     ['position_refundable_deposits', 'Sinais devolvíveis', refundableReservationDeposits],
   ] as const
   for (const [metricKey, label, metric] of components) {
-    row(metricKey, `${label} (componente da posição, proposta D-23)`, positionMetricToExportFields(metric))
+    row(metricKey, `${label} (componente da posição, D-23)`, positionMetricToExportFields(metric))
   }
 
   // Os subtotais só somam o que é conhecido: com componente incompleto, saem como parciais.
@@ -4106,8 +4091,8 @@ function addBusinessPositionRows(report: Bi04DashboardReport, add: AddBi04Row): 
       ? knownExportFields(cents.toString(), formatBrlCents(cents), false)
       : partialExportFields(cents.toString(), formatBrlCents(cents), 'incomplete_position_components')
   }
-  row('position_known_assets_subtotal', 'Ativos conhecidos (proposta D-23)', subtotal(position.knownGrossAssetsSubtotalCents, [cash, stockAtCost, operationalReceivables]))
-  row('position_known_liabilities_subtotal', 'Obrigações conhecidas (proposta D-23)', subtotal(position.knownLiabilitiesSubtotalCents, [operationalPayables, openSaleCharges, refundableReservationDeposits]))
+  row('position_known_assets_subtotal', 'Ativos conhecidos (D-23)', subtotal(position.knownGrossAssetsSubtotalCents, [cash, stockAtCost, operationalReceivables]))
+  row('position_known_liabilities_subtotal', 'Obrigações conhecidas (D-23)', subtotal(position.knownLiabilitiesSubtotalCents, [operationalPayables, openSaleCharges, refundableReservationDeposits]))
 
   const openings = [
     ['opening_receivable_snapshot', 'Saldo de abertura a receber (fora da soma)', position.separateOpeningSnapshots.receivables],

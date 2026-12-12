@@ -361,9 +361,8 @@ function parsePositionCents(raw: unknown) {
 }
 
 function parsePositionComponentsPayload(raw: unknown): PositionComponentsRead | null {
-  if (!isRecord(raw) || raw.contractVersion !== 'bi04-position-components.v1' || raw.singleSnapshot !== true) return null
-  if (raw.scope !== 'company_unfiltered_current_position' || !isRecord(raw.d23) ||
-    raw.d23.approvalPending !== true || raw.d23.netTotal !== null) return null
+  if (!isRecord(raw) || raw.contractVersion !== 'bi04-position-components.v2' || raw.singleSnapshot !== true) return null
+  if (raw.scope !== 'company_unfiltered_current_position') return null
   const companyId = asNonEmptyString(raw.companyId)
   const positionDate = asNonEmptyString(raw.positionDate)
   const cashProof = isRecord(raw.cash) ? parseOpeningCashPositionPayload(raw.cash.proof) : null

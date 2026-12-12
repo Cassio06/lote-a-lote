@@ -114,13 +114,13 @@ Regras do leitor:
 **Mudanças de contrato sobre `1811199` (avisar o frontend):** motivo `position_history_not_supported`; lacunas `mig03_after_cutoff_absence_unproven` e `mig03_opening_state_unavailable`; campo opcional `legacyPresenceByMonth` e tipo `Bi04LegacyPresenceProof`; novas exportações `createSupabaseBi04DashboardService`, `resolveBi04CompetenceWindow`, `normalizeBi04Filters` e `getBi04UnsupportedLegacyFilters`. Um `Record` exaustivo sobre os motivos ou lacunas precisa das novas chaves.
 
 **Limitações do leitor:**
-- As leituras são independentes, sem fotografia transacional única.
+- As seções têm leituras independentes. Os seis componentes da posição empresarial compartilham a fotografia descrita no §4.
 - `monthlyCashSeries` e `unattributedCash` vêm da BI-01 e cobrem os meses de competência, não a janela de caixa. O total da janela vem da FIN-01.
 - Os contadores da ALT-01 são da empresa inteira e ficam indisponíveis sob filtro de categoria.
 - A BI-03 é o histórico do lote até hoje, fora dos eixos de competência e posição.
 - Competência acima do limite de janela da BI-02 (1830 dias) deixa só o ranking indisponível.
 - Sem fechamento conferido do mês, BI-01 devolve o conhecido como `partial`.
-- Nenhum leitor entrega `byMonth` ou fotografias MIG-04: o pré-corte segue bloqueado e a MIG-04 como não adotada.
+- Nenhum leitor entrega `byMonth` ou fotografias MIG-04: o pré-corte segue bloqueado e a MIG-04 fica para após o MVP.
 
 ---
 
@@ -184,21 +184,23 @@ Prova: `tests/integration/supabase-bi04-precutoff-expenses.test.ts`.
 
 ---
 
-## 4. Posição empresarial (D-23) e fotografias condicionais (MIG-04)
+## 4. Posição líquida empresarial (D-23) e fotografias após o MVP (D-17)
 
-- Ancorada explicitamente em `positionDate`.
-- **Uma única base de estoque (`stockBasis: 'cost'`):** usa apenas `costCapital` da ALT-01; preço anunciado e estimativa confirmada de liquidação ficam em `stockValuationReferences` (`neverMixedWithPrimaryStockBasis: true`).
-- **Exclusão estrita de bens pessoais (`personalAssetsExcluded: true`):** nenhum item `personal` ou fotografia `personal_only` entra no estoque, caixa ou patrimônio empresarial.
-- **Lacunas explícitas de D-23:**
-  - `netBusinessPosition` só sai como `available` quando todos os seis componentes centrais (caixa conciliado pós-corte, estoque a custo completo, recebíveis, contas a pagar, encargos de venda em aberto e sinais devolvíveis) têm cobertura completa **e** não há saldos iniciais a receber/pagar não zerados sem vínculo de liquidação; caso contrário, sai `partial` ou `unavailable` listando cada lacuna em `coverageGaps`.
-  - Mesmo com cobertura completa, `d23ApprovalPending: true` permanece registrado até aprovação formal de D-23.
-- **Fotografias MIG-04 condicionais (`historicalSnapshots`):** `status: 'not_adopted_mig04_pending'` por padrão; quando presentes, mantêm `separateFromOperationalPosition: true`, data/base/escopo próprios e excluem projeções (`isProjection: true`) e itens/fotografias pessoais.
+Cássio aprovou a D-23, a D-17 e a D-19 em 12/12/2026. Na data de negócio da empresa (`positionDate`), o domínio calcula a posição líquida em centavos a partir de uma única fotografia.
 
-### 4.1 Fotografia única dos componentes (`20261212190000`)
+**Posição líquida = caixa conciliado + estoque a custo + recebíveis de vendas − contas a pagar − encargos de venda em aberto − sinais devolvíveis.**
+
+- As obrigações da FIN-01 e os encargos das vendas são parcelas distintas do total a pagar. Cada uma entra uma vez.
+- O estoque usa apenas o custo das unidades físicas (`stockBasis: 'cost'`). Preço anunciado e estimativa de revenda ficam em `stockValuationReferences`. Sua ausência não limita a cobertura. Bens pessoais ficam fora da posição.
+- O total exige os seis componentes completos na mesma fotografia e nenhum saldo inicial a receber ou a pagar sem vínculo de baixa. Zero declarado é um valor válido, assim como o líquido negativo.
+- Sem essa cobertura, `netBusinessPosition` tem estado `partial` ou `unavailable` e `value: null`. O cartão mostra **Total incompleto**, os componentes, os subtotais conhecidos e os motivos em `coverageGaps`. A linha `business_position_net` do CSV e JSON preserva o estado, o motivo e o rótulo, sem valor numérico.
+- A MIG-04 fica **após o MVP**, indicada apenas em texto. O estado padrão de `historicalSnapshots` é `after_mvp`. Fotografias fornecidas ao domínio continuam separadas da posição operacional, excluindo projeções e bens pessoais.
+
+### 4.1 Fotografia única dos componentes (`20261213010000`)
 
 `public.query_bi04_position_components(p_company_id uuid, p_position_date date) returns jsonb` entrega, numa única instrução `SELECT` (um snapshot MVCC), os componentes do cartão de posição empresarial.
 
-- **Natureza:** `STABLE`, `SECURITY DEFINER`, `search_path = pg_catalog`, somente leitura. Sem líquido, sem estimativa, sem histórico e sem escrita. `d23.approvalPending` é sempre `true` e `d23.netTotal` é sempre `null`.
+- **Natureza:** `STABLE`, `SECURITY DEFINER`, `search_path = pg_catalog`, somente leitura. Sem líquido, sem estimativa, sem histórico e sem escrita. A versão `bi04-position-components.v2` remove o bloco `d23`. O leitor recusa qualquer outra versão e exige `singleSnapshot: true`.
 - **Acesso:** `internal.assert_opening_owner` (owner ativo; `42501` para outra empresa, membro revogado, anônimo ou usuário desconhecido). `execute` somente para `authenticated`; revogado de `public`, `anon` e `service_role`. Os leitores originais aceitam qualquer membro ativo; esta API é só do owner por desenho.
 - **Data:** `p_position_date` precisa ser a data de negócio atual da empresa, no fuso da empresa e com recaída em `America/Sao_Paulo` para fuso inválido. Data nula, passada ou futura é recusada com `22023` (`position_date_required` / `position_date_not_current`), sem devolver valores.
 - **Valores:** centavos decimais exatos como texto; contagens como inteiros. Custo desconhecido é `null`, nunca zero.
@@ -214,13 +216,18 @@ Prova: `tests/integration/supabase-bi04-precutoff-expenses.test.ts`.
 | `payables` | `remainingCents`, `openCount`, `partiallyPaidCount`, `overdueCount`, `overdueRemainingCents`, `noDueDateOpenCount` | `obligations_summary` (FIN-01) |
 | `refundableReservationDeposits` | `netReceivedCents`, `openReservationCount`, `expiredPendingReservationCount` | `totals.open_net_received_total_cents` (NEG-01) |
 | `openingBalances` | `receivable` e `payable` (`amountState`, `amountCents`, `breakdownItemCount`; `null` sem abertura) e `notLinkedToSettlements` (`true` quando algum saldo é maior que zero) | `opening_balances` |
-| `d23` | `approvalPending: true`, `netTotal: null` | D-23 |
 
-Limites: a fotografia não calcula o líquido nem decide cobertura completa; isso segue no domínio puro, depois da aprovação de D-23. Não há recebíveis em atraso porque o cálculo por parcela dos leitores originais não foi replicado. Lançamentos de caixa com data futura entram em `cash.proof.registeredCompanyNetCents`, como na prova de abertura.
+Não há recebíveis em atraso porque o cálculo por parcela dos leitores originais não foi replicado. Lançamentos de caixa com data futura entram em `cash.proof.registeredCompanyNetCents`, como na prova de abertura.
 
-O Painel usa os seis componentes no cartão **Posição empresarial** para o dia de negócio, na fonte operacional ou conciliada, quando não há filtros de registro. Confere empresa, data, fuso e abertura antes de exibir os valores e reaproveita o caixa da prova v4 no cartão financeiro. Os compromissos e fluxos das demais seções continuam com os recortes próprios. Na falta de uma fotografia verificada, a posição líquida proposta fica no máximo parcial. Os saldos iniciais sem vínculo de baixa seguem fora da soma.
+O Painel usa os seis componentes no cartão **Posição empresarial** para o dia de negócio, na fonte operacional ou conciliada, quando não há filtros de registro. Confere empresa, data, fuso e abertura antes de exibir os valores e reaproveita o caixa da prova v4 no cartão financeiro. Os compromissos e fluxos das demais seções continuam com os recortes próprios. Sem fotografia verificada, o domínio omite o líquido. Os saldos iniciais sem vínculo de baixa seguem fora da soma.
 
 Prova: `tests/integration/supabase-bi04-position-components.test.ts` (paridade contra `query_company_financial_overview`, `query_company_sales`, `query_company_reservations`, `query_stock_aging_report` e `query_opening_cash_position`; custo ausente × zero; fuso; acesso A/B e membro revogado; data histórica; atomicidade com gravação concorrente confirmada).
+
+### 4.2 Critérios da D-19
+
+- O resultado após despesas gerais é um indicador separado. O teste em `src/analytics/bi01Contract.test.ts:2808–2818` confere lucro de R$ 500, resultado de R$ 250 e recorde pelo lucro.
+- Só meses fechados após conferência confirmada, com cobertura elegível, concorrem a melhor mês. Ver `src/analytics/domain.ts:1977–1978` e o empate entre fechados com exclusão do parcial em `src/analytics/bi01Contract.test.ts:719`.
+- Médias e percentuais exigem por padrão 3 unidades elegíveis, com mínimo ajustável. Ver `src/analytics/bi02Contract.test.ts:305–312`, `:580–599` e `:602–613`. Volume e lucro total independem desse mínimo.
 
 ---
 
@@ -237,12 +244,11 @@ A evidência v4 cobre o saldo de caixa. A conciliação mensal pré-corte exige 
 4. **Estimativa confirmada de liquidação (EST-02/EST-03):** não modelada separadamente de `listed_price_cents`.
 5. **Taxonomia e aliases oficiais para o legado (BI-02 / MIG-02):** ainda sem tabela persistida, mantendo o legado sem filtros operacionais e em `pending_classification`.
 6. **Contraprestação em itens e divisão comprovada de caixa compartilhado (BI-03):** ainda sem persistência no esquema.
-7. **Fotografias patrimoniais históricas (MIG-04):** módulo opcional ainda não adotado.
+7. **Fotografias patrimoniais históricas (MIG-04):** após o MVP, conforme D-17.
 
 ### Decisões de produto pendentes de Cássio
-- **D-23 e D-17:** aprovar dedução de contas a pagar, encargos abertos e sinais devolvíveis na posição empresarial líquida, adoção da MIG-04 e visibilidade de bens pessoais.
 - **D-11 / D-18 e padrões `mig-03-initial-defaults.v1`:** `MIG03-CUTOFF-REAL` (data de corte e saldos reais), `MIG03-CUTOFF-INCLUSIVITY`, `MIG03-STRADDLING-METHOD`, `MIG03-OVERLAP-VALUE-PRECEDENCE`, `MIG03-OVERLAP-CARDINALITY`, `MIG03-REOPENING`, ajustes NEG-04 no consolidado e despesas legadas.
-- **D-19 e D-22:** regras aceitas, aplicadas como estão e não reabertas por este marco.
+- **D-22:** regras aceitas, aplicadas como estão e não reabertas por este marco.
 - **D-21:** confirmação visual das prioridades do Painel/Início quando a UI da BI-04 for implementada (Claude Code).
 
 ---

@@ -9,6 +9,9 @@ import type { ReservationTotalsSummary } from '../reservations/types'
 import type { SaleTotalsSummary } from '../sales/types'
 import {
   BI04_CONTRACT_VERSION,
+  BI04_OPENING_CASH_PROOF_CONTRACT_VERSION,
+  buildBi04BusinessPosition,
+  type Bi04PositionComponentsSnapshot,
   BI04_EXPORT_SCHEMA_VERSION,
   Bi04ValidationError,
   buildBi02Rankings,
@@ -969,19 +972,18 @@ describe('BI-04 · Contrato do Painel/Início (valores canônicos, eixos explíc
     // Posição empresarial D-23 (base única de estoque = custo 200k, sem bens pessoais)
     // Ativos = 520k caixa + 200k estoque custo + 45k recebíveis = 765k
     // Passivos = 100k a pagar + 5k encargos venda + 20k sinais devolvíveis = 125k
-    // Líquido = 640k (com d23ApprovalPending: true)
     expect(report.businessPosition.stockBasis).toBe('cost')
     expect(report.businessPosition.personalAssetsExcluded).toBe(true)
     expect(report.businessPosition.knownGrossAssetsSubtotalCents).toBe(765_000n)
     expect(report.businessPosition.knownLiabilitiesSubtotalCents).toBe(125_000n)
-    // O caixa é sempre parcial, então o líquido sai como subtotal conhecido.
+    // Caixa parcial permite subtotais separados, nunca o líquido.
     expect(report.businessPosition.netBusinessPosition).toEqual({
       status: 'partial',
-      knownValue: 640_000n,
+      value: null,
       reason: 'incomplete_position_components',
     })
-    expect(report.businessPosition.d23ApprovalPending).toBe(true)
-    expect(report.businessPosition.historicalSnapshots.status).toBe('not_adopted_mig04_pending')
+    expect(report.pendingDecisions.map(({ decisionId }) => decisionId)).toEqual(['D-11 / D-18 / MIG-03', 'D-22'])
+    expect(report.businessPosition.historicalSnapshots.status).toBe('after_mvp')
 
     // Links rápidos e drill-downs coerentes
     expect(report.quickActions.length).toBeGreaterThanOrEqual(6)
@@ -1407,7 +1409,7 @@ describe('BI-04 · Consolidado conciliado sobre provas persistidas pela MIG-03 (
       cashSeries: 'operational_only_legacy_has_no_cash',
       turnover: 'operational_only_legacy_lacks_exact_dates',
       sellThrough: 'operational_only_legacy_lacks_cohort',
-      resultAfterGeneralExpenses: 'unavailable_pending_d11_d18_d19',
+      resultAfterGeneralExpenses: 'unavailable_pending_d11_d18',
     })
   })
 
@@ -1642,6 +1644,85 @@ describe('BI-04 · Consolidado conciliado sobre provas persistidas pela MIG-03 (
 // =============================================================================
 
 describe('BI-04 · Posição empresarial (D-23) e fotografias condicionais MIG-04', () => {
+  const positionDate = '2026-05-05'
+  const header = {
+    companyId: COMPANY_A, openingId: 'open-1', referenceDate: positionDate,
+    cutoffSemantics: 'end_of_day_inclusive', serverTimezone: TZ,
+  } as const
+  const snapshot: Bi04PositionComponentsSnapshot = {
+    companyId: COMPANY_A, positionDate, openingBalancesNotLinkedToSettlements: false,
+    cashProof: {
+      companyId: COMPANY_A, currentTimezone: TZ, singleSnapshotGuaranteed: true,
+      requestedPositionDate: positionDate, serverBusinessDate: positionDate,
+      opening: { ...header, reviewVersion: 'rv-1', openingCashBalanceCents: 500_000n, openingCashAmountState: 'declared' },
+      attestedEvidence: {
+        ...header, contractVersion: BI04_OPENING_CASH_PROOF_CONTRACT_VERSION, boundReviewVersion: 'rv-1',
+        cutoffEntryCount: 0, cutoffInflowsCents: 0n, cutoffOutflowsCents: 0n,
+      },
+      liveCutoffLedger: { entryCount: 0, inflowsCents: 0n, outflowsCents: 0n },
+      postCutoffLedger: null, registeredCompanyNetCents: 0n,
+    },
+    stockCost: {
+      coverageStatus: 'complete', itemCount: 1, knownItemCount: 1, unknownItemCount: 0,
+      declaredZeroItemCount: 0, coverageBasisPoints: 10_000,
+      knownSubtotalCents: 1_200_000n, completeTotalCents: 1_200_000n,
+    },
+    receivablesCents: 150_000n, payablesCents: 180_000n, saleChargesCents: 20_000n, refundableDepositsCents: 30_000n,
+  }
+
+  function positionReport(overrides: Partial<Bi04PositionComponentsSnapshot> = {}) {
+    return buildBi04DashboardReport({
+      companyId: COMPANY_A, timezone: TZ, businessDate: positionDate,
+      query: {
+        source: 'operational', startMonth: '2026-05', endMonth: '2026-05',
+        cashWindow: { startDate: '2026-05-01', endDate: positionDate },
+      },
+      positionSnapshot: { ...snapshot, ...overrides },
+      alertsReport: { status: 'loaded', data: makeAlertsData().report },
+    })
+  }
+
+  it('soma 500.000 + 1.200.000 + 150.000 − (180.000 + 20.000) − 30.000 e exporta o líquido', () => {
+    const report = positionReport()
+    const position = report.businessPosition
+    expect(position.knownLiabilitiesSubtotalCents).toBe(230_000n)
+    expect(position.netBusinessPosition).toEqual({ status: 'available', value: 1_620_000n, isConfirmedZero: false })
+    expect(position.coverageGaps).toEqual([])
+    expect(buildBi04ExportDocument(report).rows.find((row) => row.metricKey === 'business_position_net'))
+      .toMatchObject({ valueState: 'available', rawValue: '1620000' })
+
+    const withEstimate = buildBi04BusinessPosition({
+      positionDate, snapshot, finance: report.finance,
+      stockAndAlerts: {
+        ...report.stockAndAlerts,
+        confirmedLiquidationEstimate: { status: 'available', value: 9_000_000n },
+      },
+    })
+    expect(withEstimate.stockValuationReferences.listedSaleValue?.completeTotalCents).toBeGreaterThan(0n)
+    expect(withEstimate.netBusinessPosition.value).toBe(1_620_000n)
+  })
+
+  it('aceita custo zero declarado e deduz encargos abertos uma só vez mesmo com posição negativa', () => {
+    const stockCost = { ...snapshot.stockCost, knownSubtotalCents: 0n, completeTotalCents: 0n, declaredZeroItemCount: 1 }
+    const position = positionReport({ stockCost, payablesCents: 700_000n }).businessPosition
+    expect(position.components.stockAtCost).toEqual({ status: 'available', value: 0n, isConfirmedZero: true })
+    expect(position.netBusinessPosition).toEqual({ status: 'available', value: -100_000n, isConfirmedZero: false })
+    expect(positionReport({ stockCost, payablesCents: 600_000n }).businessPosition.netBusinessPosition)
+      .toEqual({ status: 'available', value: 0n, isConfirmedZero: true })
+  })
+
+  it('omite o total da tela e da exportação quando falta custo ou prova do caixa', () => {
+    const stockCost = {
+      ...snapshot.stockCost, coverageStatus: 'unavailable', knownItemCount: 0, unknownItemCount: 1,
+      knownSubtotalCents: null, completeTotalCents: null, coverageBasisPoints: 0,
+    } as const
+    for (const report of [positionReport({ stockCost }), positionReport({ cashProof: { ...snapshot.cashProof, attestedEvidence: null } })]) {
+      expect(report.businessPosition.netBusinessPosition).toMatchObject({ status: 'partial', value: null })
+      expect(buildBi04ExportDocument(report).rows.find((row) => row.metricKey === 'business_position_net'))
+        .toMatchObject({ valueState: 'partial', rawValue: null, formattedValue: 'Total incompleto' })
+    }
+  })
+
   it('mantém lacunas D-23 explícitas quando caixa pós-corte não é isolado ou há saldos iniciais a receber/pagar', () => {
     const alerts = makeAlertsData({ unknownCost: true })
     const openingWithOpenBalances = makePersistedOpening({

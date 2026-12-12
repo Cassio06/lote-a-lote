@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { callRpc, confirmFor, createBatch, createOwner, review, type Harness, type Scope } from './mig03-opening-fixtures'
 
 /**
- * BI-04 · `public.query_bi04_position_components` (migration 20261212190000). Dados 100% sintéticos.
+ * BI-04 · `public.query_bi04_position_components` (migration 20261213010000). Dados 100% sintéticos.
  * A paridade compara a fotografia com os leitores originais (FIN-01, NEG-01/02/04, ALT-01 e a prova
  * de caixa) sobre os mesmos dados. A atomicidade usa conexões separadas e transações confirmadas.
  */
@@ -48,7 +48,6 @@ interface Position {
     readonly payable: { readonly amountState: string; readonly amountCents: string; readonly breakdownItemCount: number } | null
     readonly notLinkedToSettlements: boolean
   }
-  readonly d23: { readonly approvalPending: boolean; readonly netTotal: unknown }
 }
 
 interface FinanceReader {
@@ -252,17 +251,16 @@ async function restore(db: Client): Promise<void> {
 }
 
 describe('BI-04 · fotografia da posição · contrato e paridade', () => {
-  it('expõe o contrato sem líquido, estimativa ou histórico e com D-23 pendente', async () => {
+  it('expõe o contrato v2 sem líquido, estimativa, histórico ou aprovação pendente', async () => {
     const result = await mustPosition(client, owner, company)
     expect(result).toMatchObject({
-      contractVersion: 'bi04-position-components.v1',
+      contractVersion: 'bi04-position-components.v2',
       singleSnapshot: true,
       companyId: company,
-      d23: { approvalPending: true, netTotal: null },
     })
     expect(result.positionDate).toBe(result.businessDate)
     expect(result.opening).toBeNull()
-    expect(Object.keys(result)).not.toEqual(expect.arrayContaining(['netPosition', 'netTotal', 'estimate', 'history']))
+    for (const field of ['d23', 'netPosition', 'netTotal', 'estimate', 'history']) expect(result).not.toHaveProperty(field)
   })
 
   it('reproduz os totais dos leitores originais sobre os mesmos dados', async () => {
@@ -479,10 +477,10 @@ describe('BI-04 · fotografia da posição · acesso', () => {
     expect(grantees).not.toContain('anon')
     expect(grantees).not.toContain('PUBLIC')
     expect(grantees).not.toContain('service_role')
-    const meta = await client.query<{ provolatile: string; prosecdef: boolean }>(
-      `select provolatile, prosecdef from pg_proc where proname = 'query_bi04_position_components'`,
+    const meta = await client.query<{ provolatile: string; prosecdef: boolean; proconfig: string[] }>(
+      `select provolatile, prosecdef, proconfig from pg_proc where proname = 'query_bi04_position_components'`,
     )
-    expect(meta.rows[0]).toEqual({ provolatile: 's', prosecdef: true })
+    expect(meta.rows[0]).toEqual({ provolatile: 's', prosecdef: true, proconfig: ['search_path=pg_catalog'] })
   })
 })
 

@@ -784,7 +784,7 @@ const INTEGRITY_SECTION = 'section[aria-labelledby="hm-dash-monthly-history-titl
 const EVIDENCE_RPC_PATTERN = /\/rest\/v1\/rpc\/query_opening_monthly_history_evidence(?:\?|$)/
 const POSITION_RPC_PATTERN = /\/rest\/v1\/rpc\/query_bi04_position_components(?:\?|$)/
 const CASH_PROOF_RPC_PATTERN = /\/rest\/v1\/rpc\/query_opening_cash_position(?:\?|$)/
-const POSITION_CONTRACT = 'bi04-position-components.v1'
+const POSITION_CONTRACT = 'bi04-position-components.v2'
 const POSITION_COMPONENTS = [
   'Caixa',
   'Estoque a custo',
@@ -948,8 +948,7 @@ function verifyPositionRpcBody(rest, companyId, expected, coverage, label) {
     body.openingBalances?.receivable?.amountCents !== '80000' ||
     body.openingBalances.payable?.amountState !== 'confirmed_zero' ||
     body.openingBalances.notLinkedToSettlements !== true ||
-    body.d23?.approvalPending !== true ||
-    body.d23.netTotal !== null
+    'd23' in body || 'netTotal' in body
   ) fail('saldos de abertura ou D-23')
 }
 
@@ -970,7 +969,7 @@ async function readPositionCard(cdp) {
       facts,
       net: figure(netLabel?.parentElement),
       text: clean(card.textContent),
-      d23Badge: clean(card.textContent).includes('Proposta D-23, aguarda aprovação'),
+      incomplete: clean(card.textContent).includes('Total incompleto'),
     };
   })()`)
 }
@@ -988,7 +987,7 @@ function positionMismatch(card, expected) {
   return null
 }
 
-/** Espera o cartão refletir os valores do banco e confere D-23 pendente e saldos de abertura fora da soma. */
+/** Espera o cartão refletir os valores do banco e confere total incompleto por saldos de abertura sem baixa. */
 async function verifyPositionCard(cdp, expected, label) {
   const deadline = Date.now() + 25_000
   let card = null
@@ -1000,8 +999,8 @@ async function verifyPositionCard(cdp, expected, label) {
     await sleep(400)
   }
   if (problem) throw new Error(`Posição empresarial (${label}): ${problem}. Cartão: ${JSON.stringify(card)}`)
-  if (!card.d23Badge || !card.net || ['value', 'confirmed_zero'].includes(card.net.state)) {
-    throw new Error(`Posição empresarial (${label}): D-23 deve seguir pendente e sem líquido final: ${JSON.stringify(card)}`)
+  if (!card.incomplete || card.net !== null || !card.text.includes('baixas dos saldos iniciais')) {
+    throw new Error(`Posição empresarial (${label}): o saldo inicial sem baixa deve impedir o líquido e explicar a lacuna: ${JSON.stringify(card)}`)
   }
   // Saldos iniciais a receber/pagar ficam fora da soma: o a receber da abertura (R$ 800,00) aparece à parte
   // e nunca dentro de "Recebíveis de vendas".
@@ -1053,8 +1052,7 @@ function assertPositionScope(allCalls, { companyId, positionDate, supabaseUrl, l
       body.companyId !== companyId ||
       body.positionDate !== positionDate ||
       body.cash?.proof?.companyId !== companyId ||
-      body.d23?.approvalPending !== true ||
-      body.d23.netTotal !== null
+      'd23' in body || 'netTotal' in body
     ) {
       throw new Error(`${label}: resposta de posição fora do escopo ou do contrato: status=${call.status} ${JSON.stringify(body)?.slice(0, 600)}`)
     }
@@ -2238,7 +2236,7 @@ async function main() {
             sixComponentsMatchDatabase: true,
             missingCostPartialVersusDeclaredZeroComplete: true,
             openingBalancesOutsideSum: true,
-            d23StillPending: true,
+            unlinkedOpeningPreventsNetTotal: true,
             companyIsolationAandB: true,
             historicalAndFutureDatesRejected: true,
             positionRequests: cdp.positionCalls.length,

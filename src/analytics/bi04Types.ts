@@ -566,22 +566,22 @@ export type Bi04PositionUnavailableReason =
 export const BI04_POSITION_UNAVAILABLE_LABELS: Record<Bi04PositionUnavailableReason, string> = {
   ...BI04_SOURCE_UNAVAILABLE_LABELS,
   opening_cash_balance_unconfirmed:
-    'Sem saldo de caixa de abertura confirmado (MIG-03); exibidos apenas movimentos registrados no app',
+    'O saldo inicial do caixa ainda não foi confirmado',
   cash_position_before_opening: 'A data da posição precede o saldo de abertura conferido',
   cash_cutoff_reconciliation_unproven:
-    'Movimentos de caixa posteriores à data de corte não isolados; saldo inicial não somado ao histórico bruto para evitar duplicidade',
+    'Não foi possível separar os movimentos de caixa posteriores à data de corte',
   cash_cutoff_coverage_unproven:
-    'Subtotal conhecido: não há prova de que todo lançamento até o corte entrou no saldo conferido',
+    'Falta confirmar se o saldo inicial inclui todos os lançamentos até o corte',
   cash_entry_recorded_after_opening:
-    'Subtotal conhecido: há lançamento até o corte registrado depois da confirmação da abertura, sem prova de que está no saldo conferido',
+    'Há lançamentos anteriores ou iguais à data de corte registrados depois da conferência',
   stock_cost_coverage_incomplete: 'Há unidades físicas em estoque sem custo conhecido',
   stock_cost_unavailable: 'Nenhuma unidade física em estoque possui custo conhecido',
   liquidation_estimate_not_modeled:
     'Estimativa confirmada de liquidação ainda não modelada separadamente do preço anunciado',
   opening_balances_not_linked_to_settlements:
-    'Saldos iniciais a receber/a pagar (MIG-03) não têm vínculo de liquidação posterior; mantidos separados',
+    'Ainda não é possível conferir as baixas dos saldos iniciais a receber ou a pagar',
   incomplete_position_components: 'Um ou mais componentes da posição empresarial estão parciais ou indisponíveis',
-  position_snapshot_unverified: 'Os componentes da posição foram consultados em momentos diferentes',
+  position_snapshot_unverified: 'Não foi possível conferir todos os componentes no mesmo instante',
 }
 
 export type Bi04PositionMetric<T> =
@@ -803,7 +803,7 @@ export interface Bi04ReconciledSection {
     readonly cashSeries: 'operational_only_legacy_has_no_cash'
     readonly turnover: 'operational_only_legacy_lacks_exact_dates'
     readonly sellThrough: 'operational_only_legacy_lacks_cohort'
-    readonly resultAfterGeneralExpenses: 'unavailable_pending_d11_d18_d19'
+    readonly resultAfterGeneralExpenses: 'unavailable_pending_d11_d18'
   }
   readonly blockingGaps: readonly Bi04ConsolidationGap[]
   /**
@@ -840,7 +840,7 @@ export interface Bi04BusinessPositionGap {
     | 'open_sale_charges'
     | 'refundable_reservation_deposits'
     | 'opening_receivables_payables_link'
-    | 'liquidation_estimate'
+    | 'single_snapshot'
   readonly reason: Bi04PositionUnavailableReason
   readonly message: string
 }
@@ -857,7 +857,7 @@ export interface Bi04ConditionalMig04SnapshotView {
 }
 
 export interface Bi04ConditionalMig04Snapshots {
-  readonly status: 'not_adopted_mig04_pending' | 'available' | 'unavailable'
+  readonly status: 'after_mvp' | 'available' | 'unavailable'
   readonly unavailableReason: Bi04SourceUnavailableReason | null
   /** Sempre `true`: fotografias históricas nunca entram na posição operacional nem em receita. */
   readonly separateFromOperationalPosition: true
@@ -894,10 +894,11 @@ export interface Bi04BusinessPositionSection {
   }
   readonly knownGrossAssetsSubtotalCents: AggregateMoneyCents | null
   readonly knownLiabilitiesSubtotalCents: AggregateMoneyCents | null
-  readonly netBusinessPosition: Bi04PositionMetric<AggregateMoneyCents>
-  readonly d23ApprovalPending: true
+  /** Mesmo com subtotais conhecidos, o líquido incompleto nunca carrega um valor. */
+  readonly netBusinessPosition:
+    | { readonly status: 'available'; readonly value: AggregateMoneyCents; readonly isConfirmedZero: boolean }
+    | { readonly status: 'partial' | 'unavailable'; readonly value: null; readonly reason: Bi04PositionUnavailableReason }
   readonly coverageGaps: readonly Bi04BusinessPositionGap[]
-  readonly pendingDecisions: readonly Bi04PendingDecisionNote[]
   readonly historicalSnapshots: Bi04ConditionalMig04Snapshots
 }
 

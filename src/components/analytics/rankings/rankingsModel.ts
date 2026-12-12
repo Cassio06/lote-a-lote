@@ -113,7 +113,6 @@ export const SHORT_BI02_REASON_LABELS: Record<Bi02UnavailableReason, string> = {
   no_comparable_closed_months: 'Sem meses comparáveis',
   reconciled_pending_mig03: 'Aguarda MIG-03',
   daily_granularity_unavailable: 'Sem granularidade diária',
-  pending_d19_policy: 'Política pendente (D-19)',
   no_net_units: 'Sem unidades líquidas',
   no_eligible_turnover_observations: 'Sem observações de giro',
   legacy_without_exact_dates: 'Legado sem datas exatas',

@@ -625,7 +625,7 @@ describe('BI-01 · Leitores somente leitura no Supabase real (Auth, PostgREST, R
       })
     }
 
-    // Sem evidência de fechamento/cobertura no servidor (D-19 em aberto): nenhum mês vira fechado/completo
+    // Sem evidência de fechamento/cobertura no servidor: nenhum mês vira fechado/completo
     const opMar = opFullRes.data.competenceSeries.find((p) => p.competenceKey === mMinus2.key)!
     expect(opMar.closingStatus).toBe('unconfirmed')
     expect(opMar.coverageStatus).toBe('unverified_coverage')
