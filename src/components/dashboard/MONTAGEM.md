@@ -55,7 +55,7 @@ os links em `src/app/dashboardNavigation.ts` e restaura o recorte do Painel na v
 | `targetSection` | `targetView` | Parâmetros |
 | --- | --- | --- |
 | `aquisicoes` | `new_acquisition` | nenhum |
-| `vendas` | `new_sale`, `receivables` | recebíveis com saldo em aberto |
+| `vendas` | `new_sale`, `receivables`, `sale_charges` | saldo a receber, atraso ou encargo pendente, conforme o atalho |
 | `reservas` | `new_reservation`, `reservations` | nenhum |
 | `estoque` | `physical_stock` | `status`, `condition` |
 | `alertas` | `actionable_alerts`, `critical_alerts` | `status`, `band`, `category` |

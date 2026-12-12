@@ -256,7 +256,7 @@ export function createSupabaseBi04DashboardService(
                   },
                 }
               : {}),
-          }),
+          }, signal),
         )
 
       // A abertura é lida antes: sem abertura confirmada, a visão conciliada não usa o legado.
