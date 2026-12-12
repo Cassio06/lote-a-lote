@@ -62,14 +62,17 @@ describe.each(Object.entries(THEMES))('contraste dos estados da BI-01 · tema %s
 
   const textPairs: readonly [string, string, Rgba][] = [
     ['texto principal', '--hm-text', surface],
+    ['texto principal em fundo sutil', '--hm-text', subtle],
     ['texto secundário', '--hm-text-secondary', surface],
     ['texto secundário em fundo sutil', '--hm-text-secondary', subtle],
     ['texto secundário no mês selecionado', '--hm-text-secondary', selected],
     ['texto principal no mês selecionado', '--hm-text', selected],
+    ['botão principal (ação)', '--hm-action-text', color('--hm-action')],
     ['ganho sobre a superfície', '--hm-gain', surface],
     ['prejuízo sobre a superfície', '--hm-bi-loss', surface],
     ['prejuízo em fundo sutil', '--hm-bi-loss', subtle],
     ['atenção sobre a superfície', '--hm-attention', surface],
+    ['atenção em fundo sutil', '--hm-attention', subtle],
   ]
   it.each(textPairs)('%s atinge 4,5:1', (_name, token, background) => {
     expect(ratio(color(token), background)).toBeGreaterThanOrEqual(4.5)

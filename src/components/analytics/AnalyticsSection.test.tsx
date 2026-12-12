@@ -564,10 +564,17 @@ describe('BI-01 · tela de Inteligência', () => {
       expect(service.calls[0]).toMatchObject({ source: 'operational', startMonth: '2026-02', endMonth: '2026-07' })
     })
 
-    it('deixa claro o que a tela ainda não decide', async () => {
+    it('deixa claro o que está ativo na v1 e o que a tela ainda não decide', async () => {
       renderSection()
       await loaded()
-      expect(screen.getByText(/Resultado após despesas gerais e fechamento depois delas seguem pendentes \(D-19\)/)).toBeInTheDocument()
+      expect(
+        screen.getByText(
+          /fechamento mensal explícito \(v1\) e o resultado após despesas gerais operacional já estão disponíveis como indicador separado/i,
+        ),
+      ).toBeInTheDocument()
+      expect(
+        screen.getByText(/visão consolidada conciliada \(MIG-03, D-11 e D-18\)/i),
+      ).toBeInTheDocument()
     })
   })
 })
