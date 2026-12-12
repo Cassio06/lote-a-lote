@@ -167,7 +167,7 @@ async function waitForCondition(cdp, expression, description, timeoutMs = 20_000
     }
     await sleep(120)
   }
-  const snippet = await cdp.eval(`(document.body?.innerText ?? '').slice(0, 1800)`).catch(() => '')
+  const snippet = await cdp.eval(`(document.body?.innerText ?? '').slice(-4000)`).catch(() => '')
   throw new Error(`Condição não atendida em ${timeoutMs}ms: ${description}\nTela:\n${snippet}`)
 }
 
@@ -418,7 +418,8 @@ async function verifyOpeningCashEvidence(pgClient, companyId, referenceDateIso, 
 async function verifyDashboardCash(cdp, sidebar, openingCash) {
   await clickButton(cdp, 'Início', sidebar, true)
   await waitForCondition(cdp, `(() => {
-    const tile = Array.from(document.querySelectorAll('#hm-dash-situation dt')).find((dt) => dt.textContent === 'Saldo de caixa');
+    const situation = document.querySelector('section[aria-labelledby="hm-dash-situation"]');
+    const tile = Array.from(situation?.querySelectorAll('dt') ?? []).find((dt) => dt.textContent === 'Saldo de caixa');
     const value = tile?.parentElement?.querySelector('[data-state="value"]');
     return Boolean(value && value.textContent.includes(${JSON.stringify(openingCash)}));
   })()`, 'saldo integral da abertura disponível no Painel')
