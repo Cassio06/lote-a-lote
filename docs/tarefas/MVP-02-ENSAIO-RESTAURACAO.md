@@ -2,6 +2,16 @@
 
 Prova sintética da parte Postgres do CA-19: "Exportar dados e restaurar backup de teste. Valores, relações e quantidade de registros preservados". Segue o `GUIA_OPERACAO.md` ("Para o aceite de restauração, use ambiente separado, compare contagens, vínculos, amostras de resultados, acesso a arquivos e políticas por empresa"). Fica de fora: backup de objetos (arquivos privados), aceite físico e a decisão D-13 (retenção, periodicidade e objetivos de recuperação).
 
+## Reexecução sobre a base acumulada afe6175 (12/12/2026)
+
+Executado em `test/mvp02-restauracao-base-acumulada`, a partir de `afe6175` (ponta do MVP-01), com 47 migrations. Desde `515542e` entrou só a migration `1fa3c4c` (otimização da confirmação da abertura, sem tabela, coluna ou função nova). Windows com Docker Desktop e Supabase descartável próprio de cada script.
+
+- **Postgres: 23/23.** 51 tabelas na origem e no destino; estrutura idêntica (coluna 922, função 164, gatilho 75, índice 244, política 49, relação 51, restrição 912); 13 tabelas com dados e digest de cada linha idêntico; 117 colunas de centavos; 198 FKs, sem órfãs; RLS de A e B igual à origem; 49 tabelas com RLS e isolamento A/B; saldos A 150000/35000/115000 e B 90000/12345/77655.
+- **Auth: 19/19.** 2 usuários e 2 identidades com os mesmos UUIDs, sem senha, sessão nem token portados; senha errada recusada; login novo de A e B no destino com sessões novas; isolamento A/B via Auth e PostgREST; mesmos saldos via login.
+- **Comparação com 515542e:** as mesmas contagens de tabelas, funções, centavos e FKs, sem regressão. Nenhuma correção foi necessária.
+- **Limpeza:** os dois scripts relataram `LIMPEZA` OK; depois, `docker ps -a` e `docker volume ls` sem nenhum recurso `hm-mvp02`. As instâncias pré-existentes ficaram intactas.
+- **Limites:** dados sintéticos pequenos (correção, não tempo nem volume); objetos privados (EST-04) fora do escopo atual, sem backup de arquivos ensaiado; RPO/RTO, retenção, hosting, HTTPS e orçamento dependem da D-13; mesma versão do Postgres (17.12) na origem e no destino; ensaio manual, não ligado ao CI.
+
 ## Reexecução sobre a versão 515542e
 
 Os ensaios sintéticos passaram com **23/23 no Postgres e 19/19 no Auth**. O Postgres restaurou 51 tabelas, 164 funções, 117 colunas de centavos e 198 chaves estrangeiras sem órfãs. O conteúdo das 13 tabelas semeadas foi idêntico na origem e no destino. O Auth manteve os dois usuários e o isolamento entre empresas com novos logins no destino. Todos os recursos temporários foram encerrados.

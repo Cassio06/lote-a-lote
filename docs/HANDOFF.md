@@ -11,6 +11,7 @@
 - `test/mvp01-ca46-retorno-painel` (sobre `343b05a`, CI 49015368939 verde): CA-46 em 320 px, a volta do ranking ao Painel preserva a competência, o lucro do recorte e a consulta ao servidor, e foca `#conteudo-principal`. O E2E BI-01 passou verde em Supabase descartável; tsc, eslint, vitest src (1832) e build verdes. CI [49018346532](https://github.com/Cassio06/hardware-manager/actions/runs/49018346532) verde em `71d194a`.
 - `test/mvp01-jornada-compra-troca-venda` em `e3a23de` (sobre `1bcfef5`): novo E2E `verify-mvp01-jornada` (no CI após o CA-17), em 320 px e só pela interface. Compra de R$ 1.000 em M1 (mês anterior), triagem pela ficha técnica, troca 1:1 com volta de R$ 300 em D1, venda da recebida por R$ 900 em M2 (mês atual) e Painel M2 + GPU com ranking e volta (CA-46). Constantes independentes conferidas no banco: linhagem, custo 1.000 reconhecido uma vez (700 carregado), caixa por data efetiva (−1.000, +300 em D1, +900) e lucro de 200 só em M2, também no RPC e na tela. Verde em Supabase descartável; tsc, eslint, vitest src (1832) e build verdes. CI [49020714327](https://github.com/Cassio06/hardware-manager/actions/runs/49020714327) verde em `12c11b8`.
 - `test/mvp01-renovacao-sessao` em `c9df821` (sobre `5d1045f`): novo E2E `verify-mvp01-sessao` (no CI após a jornada), em 390 px e com o build de produção. A renovação pelo refresh token real (gatilho: `expires_at` antecipado no `localStorage`, ticker do auth-js) faz 1 POST 200, rotaciona o token, revoga o anterior e mantém o app; a alteração de preço seguinte usa o novo token, com 1 execução. Com as sessões revogadas (admin signOut global), o refresh dá 400 e o app mostra o aviso de sessão expirada, limpa a tela e o storage e não grava. Verde 2× em Supabase descartável; tsc, eslint, vitest src (1832) e build verdes. CI [49023037176](https://github.com/Cassio06/hardware-manager/actions/runs/49023037176) verde em `db4a097`.
+- `test/mvp02-restauracao-base-acumulada` (sobre `afe6175`): ensaios do MVP-02 reexecutados na base acumulada, com **Postgres 23/23** e **Auth 19/19**, contagens iguais às de `515542e` e limpeza sem sobras. Evidência em [MVP-02-ENSAIO-RESTAURACAO](tarefas/MVP-02-ENSAIO-RESTAURACAO.md).
 - 20 de 25 marcos obrigatórios com aceite técnico.
 
 ## Frente ativa: MVP-01
@@ -22,7 +23,8 @@ Cobertura E2E do CA-17 (`scripts/verify-mvp01-ca17-app-supabase-e2e.mjs`): recon
 ## Próximos passos
 
 1. O MVP-01 automatizado está coberto: CA-17, CA-20, CA-46, jornada compra → troca → venda → Painel e renovação de sessão. Restam o aceite físico (Cássio) e a integração das branches empilhadas, conforme a política de integração aprovada por Cássio.
-2. Decisão pendente de Cássio: a volta ao Painel deve restaurar a rolagem e o cartão de origem?
+2. Lacunas técnicas do CA-19: (a) o app só exporta Painel e rankings, sem exportação completa dos dados da empresa — falta Cássio dizer se "exportar dados" no CA-19 exige isso além do backup; (b) os ensaios são manuais, e um workflow agendado atenderia ao "teste periódico" da RNF-06; (c) o backup de objetos privados fica de fora até a EST-04 entrar; (d) a migração entre versões do Postgres não foi ensaiada; (e) as senhas não são portadas por desenho, então o destino exige senha nova.
+3. Decisão pendente de Cássio: a volta ao Painel deve restaurar a rolagem e o cartão de origem?
 
 ## Bloqueado por decisão de Cássio
 
