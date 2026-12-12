@@ -19,7 +19,7 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em execução | NEG-04 · Estornos, devoluções e descarte | Sobre `4a059bd`. Claude implementa backend de estoque e ciclos em `feat/neg-04-estoque`. Antigravity implementa estornos e reembolsos em `feat/neg-04`. Um segundo chat Claude prepara componentes de interface em `feat/neg-04-frontend`. A ligação com o App segue após o contrato de operações. [Contrato](tarefas/NEG-04-CONTRATO.md). |
+| Em execução | NEG-04 · Estornos, devoluções e descarte | Backend de estoque `e61e07b` integrado. Após limite do Antigravity, Claude Backend publicou `986aad3` em `feat/neg-04` e prepara montagem no App e E2E. Claude Frontend monta nas seções os painéis publicados em `2006468`, no checkout `neg-04-frontend`. Revisão integrada pendente. [Contrato](tarefas/NEG-04-CONTRATO.md). |
 | Aceite de Cássio | MIG-02 · Confirmação de histórico | Aceite técnico em `4a059bd`, CI `48909851771` verde. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-mig-02). |
 | Aceite de Cássio | MIG-01 · Preparação de planilhas | Aceite técnico em `4fe471c`. Validação física pendente. A efetivação do histórico e o ensaio privado seguem MIG-02/03/05. |
 | Aceite de Cássio | NEG-03 · Trocas e base visual | Aceite técnico em `90f16bd`. A base grafite/índigo `9a95f6d` foi incorporada via `91297e2` e revalidada no App. Validação física e integração estável pendentes. |
