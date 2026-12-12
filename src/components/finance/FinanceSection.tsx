@@ -3,6 +3,7 @@ import { DEFAULT_FINANCE_QUERY, type FinanceQuery } from '../../domain/finance'
 import type { FinanceService } from '../../finance/types'
 import { AlertTriangleIcon, CheckCircleIcon } from '../Icons'
 import { FinanceOverviewView } from './FinanceOverviewView'
+import { ManagerialResultPanel } from './ManagerialResultPanel'
 import { SECONDARY_BUTTON } from './financeStyles'
 import { ObligationDetailView } from './ObligationDetailView'
 import { PendingFinanceCommandPanel } from './PendingFinanceCommandPanel'
@@ -163,6 +164,19 @@ function FinanceWorkspace({
           onOpenExchange={onOpenExchange}
         />
       )}
+
+      {selectedId === null ? (
+        <ManagerialResultPanel
+          companyId={companyId}
+          service={service}
+          dateFrom={query.dateFrom}
+          dateTo={query.dateTo}
+          revision={snapshot.revision}
+          onOpenSale={onOpenSale}
+          onOpenInventoryItem={onOpenInventoryItem}
+          onSessionExpired={controller.expireSession}
+        />
+      ) : null}
     </div>
   )
 }

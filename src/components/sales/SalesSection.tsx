@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_SALE_LIST_QUERY, type SaleListQuery } from '../../domain/sales'
 import type { SalesSectionProps, SalesService } from '../../sales/types'
+import {
+  PendingAdjustmentPanel,
+  clearAdjustmentMarkersOutsideScope,
+  focusAdjustmentsHeading,
+  getAdjustmentCommandController,
+  hasAdjustmentOperations,
+  useAdjustmentSnapshot,
+  type ItemVersionSource,
+} from '../adjustments'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { AlertTriangleIcon, ArrowLeftIcon, CheckCircleIcon } from '../Icons'
 import { ConversionSaleView } from './ConversionSaleView'
@@ -18,6 +27,11 @@ type View =
 
 type SalesSectionShellProps = SalesSectionProps & {
   readonly onViewedSaleChange?: (saleId: string | null) => void
+  /**
+   * Estoque, só para ler a versão vigente das unidades antes de confirmar uma devolução física.
+   * Sem ele a devolução física fica bloqueada; a versão gravada na venda nunca a substitui.
+   */
+  readonly inventoryService?: ItemVersionSource | null
 }
 
 export function SalesSection({ service, ...props }: SalesSectionShellProps) {
@@ -79,6 +93,7 @@ function SalesWorkspace({
   onSessionExpired,
   onPendingMarkerChanged,
   onViewedSaleChange,
+  inventoryService = null,
 }: SalesSectionShellProps & { readonly service: SalesService }) {
   // O marcador pendente é lido já na primeira renderização, antes de qualquer ação possível.
   const controller = useMemo(
@@ -86,6 +101,12 @@ function SalesWorkspace({
     [companyId, service, userId],
   )
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
+  // Ajustes pós-venda: só existem quando o serviço do ambiente oferece todas as operações.
+  const adjustmentController = useMemo(
+    () => (hasAdjustmentOperations(service) ? getAdjustmentCommandController(service, userId, companyId) : null),
+    [companyId, service, userId],
+  )
+  const adjustmentSnapshot = useAdjustmentSnapshot(adjustmentController)
   const [view, setView] = useState<View>(() =>
     initialViewFor({ initialSaleId, initialReservationId, initialView, initialItemIds }),
   )
@@ -99,6 +120,15 @@ function SalesWorkspace({
   useEffect(() => {
     controller.setHandlers({ onSessionExpired, onPendingMarkerChanged })
   }, [controller, onPendingMarkerChanged, onSessionExpired])
+
+  useEffect(() => {
+    adjustmentController?.setHandlers({ onSessionExpired, onPendingMarkerChanged })
+  }, [adjustmentController, onPendingMarkerChanged, onSessionExpired])
+
+  // Marcadores de outro usuário ou empresa não sobrevivem à troca de contexto na mesma aba.
+  useEffect(() => {
+    clearAdjustmentMarkersOutsideScope(userId, companyId)
+  }, [companyId, userId])
 
   const resolution = snapshot.resolution
 
@@ -166,6 +196,16 @@ function SalesWorkspace({
         onOpenReservation={onOpenReservation}
       />
 
+      {adjustmentController && adjustmentSnapshot ? (
+        <PendingAdjustmentPanel
+          snapshot={adjustmentSnapshot}
+          controller={adjustmentController}
+          viewedSaleId={viewedId}
+          onOpenSale={openSale}
+          onResolutionDismissed={focusAdjustmentsHeading}
+        />
+      ) : null}
+
       {resolution ? (
         <div
           ref={resolutionRef}
@@ -226,6 +266,9 @@ function SalesWorkspace({
           service={service}
           controller={controller}
           snapshot={snapshot}
+          adjustmentController={adjustmentController}
+          adjustmentSnapshot={adjustmentSnapshot}
+          inventoryService={inventoryService}
           backLabel={detailBackLabel ?? 'Voltar às vendas'}
           onBack={onDetailBackOverride ?? backToList}
           onOpenInventoryItem={onOpenInventoryItem}

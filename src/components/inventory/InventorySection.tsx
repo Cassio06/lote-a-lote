@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ITEM_CONDITION_LABELS,
   ITEM_CONDITION_OPTIONS,
@@ -53,6 +53,14 @@ import {
   RefreshIcon,
   SearchIcon,
 } from '../Icons'
+import {
+  PendingDisposalPanel,
+  clearAdjustmentMarkersOutsideScope,
+  focusItemAdjustments,
+  getDisposalCommandController,
+  hasDisposalOperations,
+  useDisposalSnapshot,
+} from '../adjustments'
 import { InventoryItemDetailView } from './InventoryItemDetailView'
 import { InventoryStatusBadge } from './InventoryStatusBadge'
 
@@ -70,6 +78,8 @@ interface InventorySectionProps {
   readonly onOpenReservations?: () => void
   readonly onSellItem?: (itemId: string) => void
   readonly onOpenSales?: () => void
+  /** Abre uma venda pelo id (venda de origem do ciclo); ausente, o botão não aparece. */
+  readonly onOpenSale?: (saleId: string) => void
   readonly onExchangeItem?: (itemId: string) => void
   readonly onOpenExchange?: (exchangeId: string) => void
   readonly onOpenExchanges?: () => void
@@ -133,6 +143,7 @@ export function InventorySection({
   onOpenReservations,
   onSellItem,
   onOpenSales,
+  onOpenSale,
   onExchangeItem,
   onOpenExchange,
   onOpenExchanges,
@@ -167,6 +178,22 @@ export function InventorySection({
   const [reconcileError, setReconcileError] = useState<string | null>(() =>
     initialReconcileFeedback?.kind === 'error' ? initialReconcileFeedback.message : null,
   )
+
+  // Descarte: só existe quando o serviço do ambiente oferece registro, verificação e cancelamento.
+  const disposalController = useMemo(
+    () => (hasDisposalOperations(service) ? getDisposalCommandController(service, userId, companyId) : null),
+    [companyId, service, userId],
+  )
+  const disposalSnapshot = useDisposalSnapshot(disposalController)
+
+  useEffect(() => {
+    disposalController?.setHandlers({ onSessionExpired, onPendingMarkerChanged })
+  }, [disposalController, onPendingMarkerChanged, onSessionExpired])
+
+  // Marcadores de outro usuário ou empresa não sobrevivem à troca de contexto na mesma aba.
+  useEffect(() => {
+    clearAdjustmentMarkersOutsideScope(userId, companyId)
+  }, [companyId, userId])
 
   const syncPendingMarker = useCallback(() => {
     setPendingMarker(loadPendingPriceChangeMarker(userId, companyId))
@@ -543,6 +570,16 @@ export function InventorySection({
     }
 
     return (
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
+        {disposalController && disposalSnapshot ? (
+          <PendingDisposalPanel
+            snapshot={disposalSnapshot}
+            controller={disposalController}
+            viewedItemId={selectedItemId}
+            onOpenItem={(itemId) => onSelectItem(itemId, null)}
+            onResolutionDismissed={focusItemAdjustments}
+          />
+        ) : null}
       <InventoryItemDetailView
         userId={userId}
         companyId={companyId}
@@ -563,13 +600,17 @@ export function InventorySection({
         onOpenReservations={onOpenReservations}
         onSellItem={onSellItem}
         onOpenSales={onOpenSales}
+        onOpenSale={onOpenSale}
         onExchangeItem={onExchangeItem}
         onOpenExchange={onOpenExchange}
         onOpenExchanges={onOpenExchanges}
+        disposalController={disposalController}
+        disposalSnapshot={disposalSnapshot}
         onItemUpdated={() => setReloadToken((prev) => prev + 1)}
         onSessionExpired={onSessionExpired}
         onPendingMarkerChanged={syncPendingMarker}
       />
+      </div>
     )
   }
 
@@ -579,6 +620,14 @@ export function InventorySection({
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
+      {disposalController && disposalSnapshot ? (
+        <PendingDisposalPanel
+          snapshot={disposalSnapshot}
+          controller={disposalController}
+          viewedItemId={null}
+          onOpenItem={(itemId) => onSelectItem(itemId, null)}
+        />
+      ) : null}
       <section className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">

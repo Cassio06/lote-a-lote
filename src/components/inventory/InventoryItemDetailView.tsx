@@ -75,6 +75,11 @@ import {
   TagIcon,
   WrenchIcon,
 } from '../Icons'
+import {
+  InventoryAdjustmentsWorkspace,
+  type DisposalCommandController,
+  type DisposalSnapshot,
+} from '../adjustments'
 import { InventoryStatusBadge } from './InventoryStatusBadge'
 import { TechnicalRecordPanel } from './TechnicalRecordPanel'
 
@@ -91,9 +96,13 @@ interface InventoryItemDetailViewProps {
   readonly onOpenReservations?: () => void
   readonly onSellItem?: (itemId: string) => void
   readonly onOpenSales?: () => void
+  readonly onOpenSale?: (saleId: string) => void
   readonly onExchangeItem?: (itemId: string) => void
   readonly onOpenExchange?: (exchangeId: string) => void
   readonly onOpenExchanges?: () => void
+  /** Descarte; ausentes quando o serviço do ambiente não oferece as operações. */
+  readonly disposalController?: DisposalCommandController | null
+  readonly disposalSnapshot?: DisposalSnapshot | null
   readonly onItemUpdated?: () => void
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void
@@ -129,9 +138,12 @@ export function InventoryItemDetailView({
   onOpenReservations,
   onSellItem,
   onOpenSales,
+  onOpenSale,
   onExchangeItem,
   onOpenExchange,
   onOpenExchanges,
+  disposalController = null,
+  disposalSnapshot = null,
   onItemUpdated,
   onSessionExpired,
   onPendingMarkerChanged,
@@ -1100,11 +1112,39 @@ export function InventoryItemDetailView({
                   ) : null}
 
                   <p className="text-xs leading-relaxed text-[var(--hm-text-muted)]">
-                    Escopo atual (EST-01 a EST-03): fotos privadas (EST-04), caixa e pagamentos
-                    (FIN-01), reservas, vendas, trocas, devoluções e descarte (NEG) e faixas de
-                    alerta de giro (D-08 / ALT-01) pertencem às tarefas próprias.
+                    Escopo atual (EST-01 a EST-03 e NEG-04): fotos privadas (EST-04), caixa e
+                    pagamentos (FIN-01), reservas, vendas, trocas e faixas de alerta de giro (D-08 /
+                    ALT-01) pertencem às tarefas próprias.
                   </p>
                 </section>
+
+                {/* Peça devolvida e descarte (NEG-04): liberar a peça continua sendo só pela avaliação (EST-03) */}
+                {!techPanelState.open ? (
+                  <InventoryAdjustmentsWorkspace
+                    companyId={companyId}
+                    detail={detail}
+                    controller={disposalController}
+                    snapshot={disposalSnapshot}
+                    outdated={reloading}
+                    externalLockReason={
+                      hasExternalPendingLock
+                        ? 'Há uma alteração de preço pendente. Resolva-a antes de descartar.'
+                        : pendingTechnicalMarker !== null
+                          ? 'Há um registro técnico pendente. Resolva-o antes de descartar.'
+                          : undefined
+                    }
+                    onOpenInspection={
+                      canRecordTechnical && pendingTechnicalMarker === null
+                        ? () => setTechPanelState({ open: true, kind: 'inspection', relatedDefectId: null })
+                        : undefined
+                    }
+                    onOpenOriginalSale={onOpenSale}
+                    onReload={() => {
+                      onItemUpdated?.()
+                      triggerReload()
+                    }}
+                  />
+                ) : null}
 
                 {/* Painel de inspeção, avarias, testes e manutenção (EST-03) */}
                 {techPanelState.open ? (

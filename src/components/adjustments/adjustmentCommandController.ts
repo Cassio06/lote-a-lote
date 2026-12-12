@@ -27,6 +27,7 @@ import {
   type SaleErrorCode,
   type SaleResult,
   type SalesAdjustmentOperations,
+  type SalesService,
 } from '../../sales/types'
 import type { OperationView } from './adjustmentTypes'
 
@@ -423,6 +424,19 @@ function createController(
       )
     },
   }
+}
+
+/** `true` quando o serviço de Vendas do ambiente oferece todas as operações pós-venda. */
+export function hasAdjustmentOperations(service: SalesService | null | undefined): service is SalesService & SalesAdjustmentOperations {
+  return (
+    service !== null &&
+    service !== undefined &&
+    typeof service.recordAdjustment === 'function' &&
+    typeof service.recordRefund === 'function' &&
+    typeof service.recordChargeRecovery === 'function' &&
+    typeof service.checkAdjustmentCommandResult === 'function' &&
+    typeof service.abandonAdjustmentCommand === 'function'
+  )
 }
 
 const controllers = new WeakMap<SalesAdjustmentOperations, Map<string, AdjustmentCommandController>>()
