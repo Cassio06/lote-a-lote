@@ -26,6 +26,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@supabase/supabase-js'
 import { provisionOwner } from './provision-owner.mjs'
+import { EMPTY_TOKEN_COLUMNS, IDENTITY_COLUMNS, USER_COLUMNS } from './backup/auth-columns.mjs'
 import {
   WELL_KNOWN_PORTS,
   connectWhenReady,
@@ -46,11 +47,6 @@ process.noDeprecation = true
 const EXCLUDED_SERVICES = 'realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor'
 const LOOPBACK = ['127.0.0.1', 'localhost', '::1']
 
-/** Colunas de `auth.users` que identificam a conta. Nada que seja segredo, sessão ou estado de uso. */
-const USER_COLUMNS = ['id', 'instance_id', 'aud', 'role', 'email', 'email_confirmed_at', 'raw_app_meta_data', 'raw_user_meta_data', 'is_super_admin', 'created_at', 'updated_at', 'is_sso_user', 'is_anonymous']
-/** Colunas de token do GoTrue: o destino as recebe como texto vazio (o GoTrue falha ao ler NULL), nunca com o valor da origem. */
-const EMPTY_TOKEN_COLUMNS = ['confirmation_token', 'recovery_token', 'email_change_token_new', 'email_change', 'email_change_token_current', 'phone_change', 'phone_change_token', 'reauthentication_token']
-const IDENTITY_COLUMNS = ['id', 'provider_id', 'user_id', 'identity_data', 'provider', 'created_at', 'updated_at']
 const JSON_COLUMNS = new Set(['raw_app_meta_data', 'raw_user_meta_data', 'identity_data'])
 
 const results = []

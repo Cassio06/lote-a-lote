@@ -1,0 +1,3 @@
+# A rota de recuperação precisa chegar à SPA com o caminho e a query originais.
+# As demais rotas usam o fallback de SPA nativo do Pages, sem 404.html na raiz.
+/redefinir-senha /index.html 200
