@@ -9,36 +9,7 @@
     />
     <meta name="color-scheme" content="light dark" />
     <title>Hardware Manager</title>
-    <script>
-      ;(function () {
-        try {
-          var key = 'hm.themePreference'
-          var saved = window.localStorage.getItem(key)
-          var preference =
-            saved === 'light' || saved === 'dark' || saved === 'system'
-              ? saved
-              : 'system'
-          var prefersDark =
-            typeof window.matchMedia === 'function' &&
-            window.matchMedia('(prefers-color-scheme: dark)').matches
-          var resolved =
-            preference === 'system' ? (prefersDark ? 'dark' : 'light') : preference
-          var root = document.documentElement
-          root.dataset.theme = resolved
-          root.classList.toggle('dark', resolved === 'dark')
-          root.style.colorScheme = resolved
-        } catch (_error) {
-          // Armazenamento local indisponível: segue o tema do aparelho sem interromper o carregamento.
-          var fallbackDark =
-            typeof window.matchMedia === 'function' &&
-            window.matchMedia('(prefers-color-scheme: dark)').matches
-          var fallback = fallbackDark ? 'dark' : 'light'
-          document.documentElement.dataset.theme = fallback
-          document.documentElement.classList.toggle('dark', fallback === 'dark')
-          document.documentElement.style.colorScheme = fallback
-        }
-      })()
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

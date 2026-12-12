@@ -10,6 +10,7 @@ on:
     paths:
       - 'scripts/verify-mvp02-restore-rehearsal.mjs'
       - 'scripts/verify-mvp02-restore-auth-rehearsal.mjs'
+      - 'scripts/backup/auth-columns.mjs'
       - 'scripts/provision-owner.mjs'
       - 'supabase/config.jsonc'
       - 'supabase/migrations/**'
