@@ -442,6 +442,13 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
           node scripts/verify-mvp01-jornada-app-supabase-e2e.mjs
 
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mvp01-sessao-app-supabase-e2e.mjs
+
       - name: Encerrar containers efêmeros do Supabase
         if: always()
         run: npx supabase stop --no-backup >/dev/null 2>&1 || true
