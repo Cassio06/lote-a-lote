@@ -11,13 +11,12 @@ import {
   DEFAULT_INVENTORY_QUERY,
   INVENTORY_SORT_OPTIONS,
   INVENTORY_STATUS_FILTER_OPTIONS,
-  areInventoryQueriesEqual,
-  countActiveInventoryFilters,
   describeAge,
   describeCost,
   describeListedPrice,
   parseAgeBoundInput,
 } from '../../domain/inventory'
+import { countInventoryFilters, inventoryQueriesEqual, queryCategory, withInventoryCategory } from './inventoryCategoryScope'
 import type { ItemCondition } from '../../domain/contracts'
 import {
   clearAllPendingPriceChangeMarkers,
@@ -615,7 +614,7 @@ export function InventorySection({
       })
       return
     }
-    if (areInventoryQueriesEqual(query, nextQuery)) {
+    if (inventoryQueriesEqual(query, nextQuery)) {
       if (listState.status === 'error') {
         triggerReload()
       }
@@ -679,7 +678,8 @@ export function InventorySection({
       priceMaxCents = maxRes.value
     }
 
-    applyQueryUpdate({
+    // A categoria aplicada é um escopo próprio, separado do texto da busca: buscar não a remove.
+    applyQueryUpdate(withInventoryCategory({
       search: draft.search.trim(),
       origin: draft.origin,
       condition: draft.condition,
@@ -692,7 +692,12 @@ export function InventorySection({
       priceMaxCents,
       sort: draft.sort,
       page: 0,
-    })
+    }, queryCategory(query)))
+  }
+
+  function handleRemoveCategory() {
+    setFilterError(null)
+    applyQueryUpdate({ ...withInventoryCategory(query, null), page: 0 })
   }
 
   function handleClearFilters() {
@@ -774,7 +779,8 @@ export function InventorySection({
     )
   }
 
-  const activeFiltersCount = countActiveInventoryFilters(query)
+  const activeFiltersCount = countInventoryFilters(query)
+  const appliedCategory = queryCategory(query)
   const isFiltered = activeFiltersCount > 0
   const originOptions = originState.scope === activeScope ? originState.options : []
   const scopedListState: ListState = !service
@@ -1058,6 +1064,25 @@ export function InventorySection({
             </button>
           ) : null}
         </div>
+
+        {appliedCategory !== null ? (
+          <div className="hm-surface-subtle flex flex-col gap-2 rounded-xl p-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="min-w-0 text-xs leading-relaxed text-[var(--hm-text-secondary)]">
+              <span className="font-semibold">Categoria aplicada:</span>{' '}
+              <span className="hm-badge-action inline-flex max-w-full items-center break-all rounded-full px-2.5 py-1 font-semibold">
+                {appliedCategory}
+              </span>{' '}
+              A busca abaixo continua separada e vale dentro desta categoria.
+            </p>
+            <button
+              type="button"
+              onClick={handleRemoveCategory}
+              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+            >
+              Remover categoria
+            </button>
+          </div>
+        ) : null}
 
         <form onSubmit={handleApplyFilters} className="flex flex-col gap-4" noValidate>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-12">

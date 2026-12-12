@@ -80,6 +80,7 @@ import { SalesSection } from './components/sales/SalesSection'
 import { resetAllPendingSaleControllers } from './components/sales/pendingSaleController'
 import { ITEM_CATEGORY_SUGGESTIONS } from './domain/acquisitions'
 import { DEFAULT_INVENTORY_QUERY } from './domain/inventory'
+import { withInventoryCategory } from './components/inventory/inventoryCategoryScope'
 import {
   clearAllPendingPriceChangeMarkers,
   clearPendingPriceChangeMarker,
@@ -2039,7 +2040,8 @@ export function App({
     setSelectedInventoryItemId(null)
     setSelectedInventoryItemBanner(null)
     setInventoryReconcileFeedback(null)
-    setInventoryQuery({ ...DEFAULT_INVENTORY_QUERY, search: category })
+    // A categoria é um filtro exato próprio; a busca textual começa vazia.
+    setInventoryQuery(withInventoryCategory({ ...DEFAULT_INVENTORY_QUERY, search: '' }, category))
     setActiveSection('estoque')
   }, [])
 
