@@ -9,8 +9,14 @@
  *   com a mesma chave → recibo recuperado sem duplicação + re-leitura de "Abertura vigente".
  * - Isolamento entre empresas A e B, confirmação direta feliz na Empresa B, logout limpo,
  *   zero efeitos colaterais em caixa/obrigações/vendas/reservas e layout 320px / 1280px.
+ * - Base mensal até o corte (BI-04, opt-in includeMonthlyHistoryProof): a Empresa A recebe uma linha
+ *   legada sintética de mês completo anterior ao corte e vê a base `available` na conferência; a
+ *   Empresa B segue sem histórico (`empty`, sem prova). Confere o digest exibido e o devolvido pela
+ *   revisão contra a evidência gravada, exatamente uma prova por abertura após o F5, a RPC
+ *   `query_opening_monthly_history_evidence` como `unchanged` e, após inclusão retroativa, `changed`,
+ *   sem misturar empresas (inclusive uma linha-isca na Empresa B) e com acesso negado a terceiros.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -28,6 +34,8 @@ const VITE_BIN = resolve(REPO_DIR, 'node_modules', 'vite', 'bin', 'vite.js')
 const APP_PORT = 4179
 const CDP_PORT = 9228
 const CONFIRM_RPC_PATTERN = '/rest/v1/rpc/confirm_migration_opening'
+const MONTHLY_REGION = 'section[aria-label="Base mensal até o corte"]'
+const LEGACY_SHA = 'a'.repeat(64)
 
 function requireEnv(name) {
   const value = process.env[name]?.trim()
@@ -71,6 +79,100 @@ async function createSyntheticStockFixture(dir, entryDateIso) {
   ]
   await writeFile(csvPath, `${rows.join('\n')}\n`, 'utf8')
   return { csvPath, sha256: await sha256File(csvPath) }
+}
+
+const pad2 = (n) => String(n).padStart(2, '0')
+
+/**
+ * Janela mensal esperada para a data de corte: a linha legada entra no mês anterior ao mês do corte
+ * (sempre completo). Se o corte cai no último dia do mês, esse mês também fecha e entra na base.
+ */
+function expectedMonthlyWindow(referenceIso) {
+  const [year, month, day] = referenceIso.split('-').map(Number)
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate()
+  const seeded = month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 }
+  const windowFromMonth = `${seeded.year}-${pad2(seeded.month)}`
+  return {
+    seeded,
+    windowFromMonth,
+    windowLabel: `${pad2(seeded.month)}/${seeded.year}`,
+    monthCount: day === lastDay ? 2 : 1,
+  }
+}
+
+/** Lote legado sintético com a execução de comando que o sustenta (sem desligar nenhuma restrição). */
+async function createLegacyBatch(pgClient, companyId, ownerId) {
+  const hash = 'b'.repeat(64)
+  const key = `e2e-monthly-${randomUUID()}`
+  const execution = await pgClient.query(
+    `insert into internal.command_executions (company_id, command_type, idempotency_key, actor_user_id, actor_source,
+       request_hash, request_payload, response_payload)
+     values ($1, 'e2e_synthetic_legacy_seed', $2, $3, 'user', $4, '{}', '{}') returning id`,
+    [companyId, key, ownerId, hash],
+  )
+  const executionId = execution.rows[0].id
+  const { rows } = await pgClient.query(
+    `insert into public.import_batches (company_id, command_execution_id, idempotency_key, content_hash,
+       review_context_hash, review_version, confirmed_by, audit_files, summary)
+     values ($1, $5, $2, $3, $3, $3 || '.' || $3, $4, '[]', '{}') returning id`,
+    [companyId, key, hash, ownerId, executionId],
+  )
+  return { batchId: rows[0].id, executionId }
+}
+
+/** Linha legada sintética de venda, de competência mensal, com a origem canônica da MIG-02. */
+async function seedLegacyMonthRow(pgClient, { companyId, ownerId, batch, year, month, rowNumber, label }) {
+  const id = randomUUID()
+  const originKey = `origin-e2e-monthly-${rowNumber}`
+  await pgClient.query(
+    `insert into public.legacy_confirmed_origins (company_id, canonical_origin_key, content_sha256, sheet_index,
+       row_number, record_kind, record_id, batch_id, command_execution_id)
+     values ($1, $2, $3, 0, $4, 'legacy_sale', $5, $6, $7)`,
+    [companyId, originKey, LEGACY_SHA, rowNumber, id, batch.batchId, batch.executionId],
+  )
+  await pgClient.query(
+    `insert into public.legacy_sales_records (id, company_id, batch_id, command_execution_id, canonical_origin_key,
+       content_sha256, sheet_index, row_number, file_name, sheet_name, mapping_version, prepared_at, imported_by,
+       product_name, normalized_product_name, date_precision, business_date, competence_year, competence_month,
+       quantity, unit_cost_cents, unit_sale_price_cents, total_cost_cents, total_revenue_cents,
+       unit_cost_zero_confirmed, original_snapshot)
+     values ($5, $1, $6, $11, $2, $3, 0, $4, 'legado.csv', 'Vendas', 'map.v1', now(), $7,
+       $8, internal.normalize_migration_text_token($8), 'month_only', null, $9, $10,
+       1, 100000, 150000, 100000, 150000, true, '{}')`,
+    [companyId, originKey, LEGACY_SHA, rowNumber, id, batch.batchId, ownerId, label, year, month, batch.executionId],
+  )
+  return id
+}
+
+function findKey(value, key) {
+  if (value && typeof value === 'object') {
+    if (key in value) return value[key]
+    for (const child of Object.values(value)) {
+      const found = findKey(child, key)
+      if (found !== undefined) return found
+    }
+  }
+  return undefined
+}
+
+async function signIn(supabaseUrl, apiKey, email, password) {
+  const res = await fetch(`${supabaseUrl}/auth/v1/token?grant_type=password`, {
+    method: 'POST',
+    headers: { apikey: apiKey, 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  })
+  const body = await res.json().catch(() => ({}))
+  if (!res.ok || typeof body.access_token !== 'string') throw new Error(`Login REST falhou (${res.status})`)
+  return body.access_token
+}
+
+async function callEvidenceRpc(supabaseUrl, apiKey, token, companyId) {
+  const res = await fetch(`${supabaseUrl}/rest/v1/rpc/query_opening_monthly_history_evidence`, {
+    method: 'POST',
+    headers: { apikey: apiKey, authorization: `Bearer ${token ?? apiKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ p_company_id: companyId }),
+  })
+  return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) }
 }
 
 class CdpClient {
@@ -290,7 +392,7 @@ async function login(cdp, email, password, companyName) {
   await waitForText(cdp, companyName)
 }
 
-async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, description, openingCash) {
+async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, description, openingCash, expectedMonthly = null) {
   const sidebar = 'aside[aria-label="Navegação lateral do aplicativo"]'
   await clickButton(cdp, 'Importação', sidebar, true)
   await waitForText(cdp, 'Preparar planilhas para importação')
@@ -372,7 +474,80 @@ async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, descript
   )
   await waitForText(cdp, 'Lançamentos de caixa até o corte')
   await waitForText(cdp, 'Base mensal até o corte')
-  await waitForText(cdp, 'Não há histórico mensal até o corte.')
+  if (expectedMonthly) {
+    await waitForText(cdp, 'Competência inicial')
+    await waitForText(cdp, 'candidata a ser guardada como prova da abertura')
+  } else {
+    await waitForText(cdp, 'Não há histórico mensal até o corte.')
+  }
+}
+
+/** Lê a região "Base mensal até o corte" como a pessoa a vê (fatos exibidos, sem dinheiro). */
+async function readMonthlyRegion(cdp) {
+  const region = await cdp.eval(`(() => {
+    const el = document.querySelector(${JSON.stringify(MONTHLY_REGION)});
+    if (!el) return null;
+    const facts = Object.fromEntries(Array.from(el.querySelectorAll('dt'), (t) => [t.textContent, t.nextElementSibling?.textContent ?? '']));
+    return { facts, text: (el.textContent || '').replace(/\\u00a0/g, ' ') };
+  })()`)
+  if (!region) throw new Error('Região "Base mensal até o corte" ausente na conferência')
+  if (/R\$/.test(region.text)) throw new Error(`Base mensal exibiu valor financeiro: ${region.text}`)
+  return region
+}
+
+async function waitForReviewProof(cdp, minCount) {
+  const start = Date.now()
+  while (Date.now() - start < 10_000) {
+    if (cdp.reviewProofs.length >= minCount) return cdp.reviewProofs[cdp.reviewProofs.length - 1]
+    await sleep(100)
+  }
+  throw new Error('Resposta da revisão não capturada pelo Network')
+}
+
+function assertOptInRequests(cdp, rpc, label) {
+  const requests = cdp.rpcRequests.filter((r) => r.rpc === rpc)
+  if (requests.length === 0) throw new Error(`Nenhum pedido ${rpc} capturado (${label})`)
+  for (const request of requests) {
+    const flag = findKey(JSON.parse(request.body), 'includeMonthlyHistoryProof')
+    if (flag !== true) throw new Error(`${rpc} sem includeMonthlyHistoryProof: true (${label})`)
+  }
+}
+
+/**
+ * Prova no Postgres: exatamente uma prova por abertura, amarrada à revisão e coerente com o que a
+ * conferência exibiu e com o que o servidor devolveu na revisão.
+ */
+async function verifyMonthlyEvidence(pgClient, { companyId, label, ui, reviewProof, expected, referenceDateIso }) {
+  const { rows } = await pgClient.query(
+    `select e.opening_id, e.bound_review_version, o.review_version, e.source_months_digest, e.sealed_months_digest,
+            e.source_context ->> 'companyId' as source_company, e.source_context ->> 'referenceDate' as source_reference,
+            e.source_context ->> 'windowFromMonth' as window_from,
+            pg_catalog.jsonb_array_length(e.source_context -> 'months') as month_count,
+            pg_catalog.jsonb_array_length(e.overlap_months) as overlap_count,
+            (select count(*)::int from public.opening_monthly_history_evidence x where x.opening_id = o.id) as per_opening
+       from public.company_openings o
+       join public.opening_monthly_history_evidence e on e.company_id = o.company_id and e.opening_id = o.id
+      where o.company_id = $1`,
+    [companyId],
+  )
+  const [evidence] = rows
+  if (rows.length !== 1 || evidence.per_opening !== 1) {
+    throw new Error(`Esperava exatamente uma prova mensal (${label}): ${JSON.stringify(rows)}`)
+  }
+  const problems = []
+  if (evidence.bound_review_version !== evidence.review_version) problems.push('prova não amarrada à revisão da abertura')
+  if (reviewProof?.status !== 'available') problems.push(`revisão não devolveu available: ${JSON.stringify(reviewProof)}`)
+  if (evidence.source_months_digest !== reviewProof?.sourceMonthsDigest) problems.push('digest gravado difere do devolvido pela revisão')
+  if (ui.facts['Resumo da base (início)'] !== evidence.source_months_digest.slice(0, 12)) problems.push('digest exibido difere do gravado')
+  if (ui.facts['Competência inicial'] !== expected.windowLabel || evidence.window_from !== expected.windowFromMonth) problems.push('competência inicial divergente')
+  if (reviewProof?.windowFromMonth !== expected.windowFromMonth) problems.push('competência da revisão divergente')
+  if (String(evidence.month_count) !== ui.facts['Meses na base'] || evidence.month_count !== expected.monthCount) problems.push('número de meses divergente')
+  if (reviewProof?.monthCount !== expected.monthCount) problems.push('monthCount da revisão divergente')
+  if (evidence.overlap_count !== expected.monthCount) problems.push('vínculos mensais não cobrem todos os meses')
+  if (evidence.source_company !== companyId) problems.push('prova de outra empresa')
+  if (evidence.source_reference !== referenceDateIso) problems.push('data de corte divergente')
+  if (problems.length > 0) throw new Error(`Prova mensal inconsistente (${label}): ${problems.join('; ')}`)
+  return evidence
 }
 
 async function queryCompanyCounts(pgClient, companyId) {
@@ -381,6 +556,7 @@ async function queryCompanyCounts(pgClient, companyId) {
     'opening_stock_units',
     'opening_balances',
     'opening_cash_coverage_evidence',
+    'opening_monthly_history_evidence',
     'inventory_items',
     'inventory_item_events',
     'cash_entries',
@@ -459,8 +635,13 @@ async function main() {
     const todayIso = (
       await pgClient.query(`select to_char((now() at time zone 'America/Sao_Paulo')::date, 'YYYY-MM-DD') as d`)
     ).rows[0].d
-    const referenceDateIso = isoDaysAgo(todayIso, 10)
-    const entryDateIso = isoDaysAgo(todayIso, 25)
+    // E2E_REFERENCE_DATE (opcional, AAAA-MM-DD, anterior a hoje) permite provar também o corte no último dia do mês.
+    const referenceOverride = process.env.E2E_REFERENCE_DATE?.trim()
+    if (referenceOverride && (!/^\d{4}-\d{2}-\d{2}$/.test(referenceOverride) || referenceOverride >= todayIso)) {
+      throw new Error('E2E_REFERENCE_DATE deve ser AAAA-MM-DD e anterior a hoje')
+    }
+    const referenceDateIso = referenceOverride || isoDaysAgo(todayIso, 10)
+    const entryDateIso = isoDaysAgo(referenceDateIso, 15)
     const fixture = await createSyntheticStockFixture(workDir, entryDateIso)
 
     const suffix = `${Date.now()}-${Math.floor(Math.random() * 10_000)}`
@@ -474,6 +655,22 @@ async function main() {
     const provB = await provisionOwner({ supabaseUrl, serviceRoleKey, email: emailB, password, companyName: nameB, timezone: 'America/Sao_Paulo' })
     const companyAId = provA.company.id
     const companyBId = provB.company.id
+
+    // Base mensal (BI-04): só a Empresa A recebe histórico legado de um mês completo anterior ao corte.
+    // A Empresa B segue sem histórico (cenário vazio preservado).
+    const monthly = expectedMonthlyWindow(referenceDateIso)
+    const batchA = await createLegacyBatch(pgClient, companyAId, provA.userId)
+    await seedLegacyMonthRow(pgClient, {
+      companyId: companyAId,
+      ownerId: provA.userId,
+      batch: batchA,
+      year: monthly.seeded.year,
+      month: monthly.seeded.month,
+      rowNumber: 1,
+      label: 'Venda legada sintetica E2E mensal A',
+    })
+    const tokenA = await signIn(supabaseUrl, publishableKey, emailA, password)
+    const tokenB = await signIn(supabaseUrl, publishableKey, emailB, password)
 
     viteProc = spawn(process.execPath, [VITE_BIN, '--host', '127.0.0.1', '--port', String(APP_PORT), '--strictPort'], {
       cwd: REPO_DIR,
@@ -506,11 +703,50 @@ async function main() {
     })
     const cdp = new CdpClient(ws)
     for (const domain of ['Page', 'Runtime', 'DOM', 'Log', 'Network']) await cdp.send(`${domain}.enable`)
+
+    // Registra os pedidos de revisão/confirmação (flag de opt-in) e a base mensal devolvida na revisão.
+    cdp.rpcRequests = []
+    cdp.reviewProofs = []
+    const reviewRequestIds = new Set()
+    cdp.on('Network.requestWillBeSent', async (params) => {
+      try {
+        const match = /\/rest\/v1\/rpc\/(review_migration_opening|confirm_migration_opening)(?:\?|$)/.exec(params.request?.url ?? '')
+        if (!match || params.request.method !== 'POST') return
+        let body = params.request.postData
+        if (!body && params.request.hasPostData) body = (await cdp.send('Network.getRequestPostData', { requestId: params.requestId })).postData
+        cdp.rpcRequests.push({ rpc: match[1], body: body ?? '{}' })
+        if (match[1] === 'review_migration_opening') reviewRequestIds.add(params.requestId)
+      } catch (error) {
+        cdp.errors.push(`Falha ao registrar pedido RPC: ${error instanceof Error ? error.message : error}`)
+      }
+    })
+    cdp.on('Network.loadingFinished', async (params) => {
+      if (!reviewRequestIds.has(params.requestId)) return
+      try {
+        const { body, base64Encoded } = await cdp.send('Network.getResponseBody', { requestId: params.requestId })
+        const text = base64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body
+        cdp.reviewProofs.push(findKey(JSON.parse(text), 'monthlyHistoryProof') ?? null)
+      } catch (error) {
+        cdp.errors.push(`Falha ao ler a resposta da revisão: ${error instanceof Error ? error.message : error}`)
+      }
+    })
     await setViewport(cdp, 1280, 900, false)
 
     // === 1. Empresa A: ciência + envio por teclado + resposta perdida após commit + F5 + recuperação ===
     await login(cdp, emailA, password, nameA)
-    await fillOpeningFormAndReview(cdp, fixture.csvPath, referenceDateIso, 'Conferência E2E Confirm A', '2.500,00')
+    await fillOpeningFormAndReview(cdp, fixture.csvPath, referenceDateIso, 'Conferência E2E Confirm A', '2.500,00', monthly)
+    const reviewProofA = await waitForReviewProof(cdp, 1)
+    const uiMonthlyA = await readMonthlyRegion(cdp)
+    if (
+      uiMonthlyA.facts['Competência inicial'] !== monthly.windowLabel ||
+      uiMonthlyA.facts['Meses na base'] !== String(monthly.monthCount) ||
+      !uiMonthlyA.text.includes('Nenhum valor financeiro é mostrado aqui')
+    ) {
+      throw new Error(`Base mensal exibida na Empresa A inesperada: ${JSON.stringify(uiMonthlyA)}`)
+    }
+    if (!/^[0-9a-f]{64}$/.test(reviewProofA?.sourceMonthsDigest ?? '')) {
+      throw new Error(`Revisão da Empresa A sem digest hexadecimal: ${JSON.stringify(reviewProofA)}`)
+    }
 
     // Marca a ciência explícita por teclado (foco + Espaço).
     const ackFocused = await cdp.eval(`(() => {
@@ -625,6 +861,7 @@ async function main() {
       countsA.opening_stock_units !== 3 ||
       countsA.opening_balances !== 3 ||
       countsA.opening_cash_coverage_evidence !== 1 ||
+      countsA.opening_monthly_history_evidence !== 1 ||
       countsA.inventory_items !== 2 ||
       countsA.inventory_item_events !== 2 ||
       countsA.cash_entries !== 0 ||
@@ -637,6 +874,36 @@ async function main() {
     }
     await verifyOpeningCashEvidence(cdp, pgClient, companyAId, referenceDateIso, '250000')
 
+    // Base mensal da Empresa A após a recuperação por F5: exatamente uma prova, coerente com o exibido.
+    assertOptInRequests(cdp, 'review_migration_opening', 'Empresa A')
+    assertOptInRequests(cdp, 'confirm_migration_opening', 'Empresa A')
+    const evidenceA = await verifyMonthlyEvidence(pgClient, {
+      companyId: companyAId,
+      label: 'Empresa A após F5',
+      ui: uiMonthlyA,
+      reviewProof: reviewProofA,
+      expected: monthly,
+      referenceDateIso,
+    })
+    const unchangedA = await callEvidenceRpc(supabaseUrl, publishableKey, tokenA, companyAId)
+    if (
+      !unchangedA.ok ||
+      unchangedA.body?.status !== 'unchanged' ||
+      unchangedA.body?.companyId !== companyAId ||
+      unchangedA.body?.openingId !== evidenceA.opening_id ||
+      unchangedA.body?.singleSnapshotGuaranteed !== true ||
+      unchangedA.body?.attestedSource?.sourceMonthsDigest !== evidenceA.source_months_digest ||
+      unchangedA.body?.liveSource?.sourceMonthsDigest !== evidenceA.source_months_digest
+    ) {
+      throw new Error(`RPC de evidência da Empresa A deveria estar unchanged: ${JSON.stringify(unchangedA)}`)
+    }
+    // Terceiros não leem a prova: outra empresa e anônimo são recusados.
+    const crossRead = await callEvidenceRpc(supabaseUrl, publishableKey, tokenB, companyAId)
+    const anonRead = await callEvidenceRpc(supabaseUrl, publishableKey, null, companyAId)
+    if (crossRead.ok || anonRead.ok) {
+      throw new Error(`Leitura indevida da prova: dono de B=${crossRead.status}, anônimo=${anonRead.status}`)
+    }
+
     // === 2. Logout e confirmação direta feliz na Empresa B ===
     const sidebar = 'aside[aria-label="Navegação lateral do aplicativo"]'
     await verifyDashboardCash(cdp, sidebar, '2.500,00')
@@ -644,7 +911,16 @@ async function main() {
     await waitForText(cdp, 'Entrar no Hardware Manager')
 
     await login(cdp, emailB, password, nameB)
+    const reviewsBeforeB = cdp.reviewProofs.length
     await fillOpeningFormAndReview(cdp, fixture.csvPath, referenceDateIso, 'Conferência E2E Confirm B', '1.250,00')
+    const reviewProofB = await waitForReviewProof(cdp, reviewsBeforeB + 1)
+    if (reviewProofB?.status !== 'empty' || Object.keys(reviewProofB).length !== 1) {
+      throw new Error(`Revisão da Empresa B deveria devolver apenas {status:'empty'}: ${JSON.stringify(reviewProofB)}`)
+    }
+    const uiMonthlyB = await readMonthlyRegion(cdp)
+    if (uiMonthlyB.facts['Competência inicial'] !== undefined || uiMonthlyB.facts['Meses na base'] !== undefined) {
+      throw new Error(`Empresa B não pode exibir competência nem meses: ${JSON.stringify(uiMonthlyB)}`)
+    }
     await cdp.eval(`(() => {
       const box = Array.from(document.querySelectorAll('input[type="checkbox"]')).find((el) =>
         (el.closest('label')?.innerText || '').includes('Entendo o efeito e quero confirmar esta abertura') ||
@@ -658,14 +934,85 @@ async function main() {
 
     const countsB = await queryCompanyCounts(pgClient, companyBId)
     if (countsB.company_openings !== 1 || countsB.opening_cash_coverage_evidence !== 1 ||
+        countsB.opening_monthly_history_evidence !== 0 ||
         countsB.inventory_items !== 2 || countsB.cash_entries !== 0) {
       throw new Error(`Contagens inesperadas no Postgres para Empresa B: ${JSON.stringify(countsB)}`)
     }
     await verifyOpeningCashEvidence(cdp, pgClient, companyBId, referenceDateIso, '125000')
     await verifyDashboardCash(cdp, sidebar, '1.250,00')
+    assertOptInRequests(cdp, 'review_migration_opening', 'Empresas A e B')
+    assertOptInRequests(cdp, 'confirm_migration_opening', 'Empresas A e B')
+    const emptyB = await callEvidenceRpc(supabaseUrl, publishableKey, tokenB, companyBId)
+    if (!emptyB.ok || emptyB.body?.status !== 'opening_without_monthly_proof' || emptyB.body?.companyId !== companyBId) {
+      throw new Error(`Empresa B deveria estar sem prova mensal: ${JSON.stringify(emptyB)}`)
+    }
 
     await clickButton(cdp, 'Sair', sidebar, true)
     await waitForText(cdp, 'Entrar no Hardware Manager')
+
+    // === 3. Inclusão retroativa: isca em B não move A; linha retroativa em A muda a RPC para changed ===
+    const batchB = await createLegacyBatch(pgClient, companyBId, provB.userId)
+    await seedLegacyMonthRow(pgClient, {
+      companyId: companyBId,
+      ownerId: provB.userId,
+      batch: batchB,
+      year: monthly.seeded.year,
+      month: monthly.seeded.month,
+      rowNumber: 1,
+      label: 'Venda legada isca E2E mensal B',
+    })
+    const afterDecoy = await callEvidenceRpc(supabaseUrl, publishableKey, tokenA, companyAId)
+    if (
+      !afterDecoy.ok ||
+      afterDecoy.body?.status !== 'unchanged' ||
+      afterDecoy.body?.liveSource?.sourceMonthsDigest !== evidenceA.source_months_digest
+    ) {
+      throw new Error(`Linha da Empresa B não pode mexer na prova da Empresa A: ${JSON.stringify(afterDecoy)}`)
+    }
+    const stillEmptyB = await callEvidenceRpc(supabaseUrl, publishableKey, tokenB, companyBId)
+    if (stillEmptyB.body?.status !== 'opening_without_monthly_proof') {
+      throw new Error(`Empresa B ganhou prova sem confirmar de novo: ${JSON.stringify(stillEmptyB)}`)
+    }
+
+    await seedLegacyMonthRow(pgClient, {
+      companyId: companyAId,
+      ownerId: provA.userId,
+      batch: batchA,
+      year: monthly.seeded.year,
+      month: monthly.seeded.month,
+      rowNumber: 2,
+      label: 'Venda legada retroativa E2E mensal A',
+    })
+    const changedA = await callEvidenceRpc(supabaseUrl, publishableKey, tokenA, companyAId)
+    if (
+      !changedA.ok ||
+      changedA.body?.status !== 'changed' ||
+      changedA.body?.companyId !== companyAId ||
+      changedA.body?.attestedSource?.sourceMonthsDigest !== evidenceA.source_months_digest ||
+      !/^[0-9a-f]{64}$/.test(changedA.body?.liveSource?.sourceMonthsDigest ?? '') ||
+      changedA.body.liveSource.sourceMonthsDigest === evidenceA.source_months_digest
+    ) {
+      throw new Error(`RPC da Empresa A deveria virar changed após inclusão retroativa: ${JSON.stringify(changedA)}`)
+    }
+    // A prova selada não foi tocada, continua única e a Empresa B segue sem prova.
+    const evidenceAfter = await verifyMonthlyEvidence(pgClient, {
+      companyId: companyAId,
+      label: 'Empresa A após inclusão retroativa',
+      ui: uiMonthlyA,
+      reviewProof: reviewProofA,
+      expected: monthly,
+      referenceDateIso,
+    })
+    if (evidenceAfter.sealed_months_digest !== evidenceA.sealed_months_digest) {
+      throw new Error('Selo da prova mensal da Empresa A mudou após a inclusão retroativa')
+    }
+    const totalEvidence = (
+      await pgClient.query(
+        `select count(*)::int as n from public.opening_monthly_history_evidence where company_id = any($1::uuid[])`,
+        [[companyAId, companyBId]],
+      )
+    ).rows[0].n
+    if (totalEvidence !== 1) throw new Error(`Esperava 1 prova mensal no total (A=1, B=0), encontrou ${totalEvidence}`)
 
     const shaAfter = await sha256File(fixture.csvPath)
     if (shaAfter !== fixture.sha256) throw new Error('Arquivo CSV sintético foi alterado!')
@@ -682,6 +1029,16 @@ async function main() {
           opaqueMarkerVerified: true,
           keyboardAckAndSubmit: true,
           openingCashEvidenceAndDashboardVerified: true,
+          monthlyHistory: {
+            window: monthly.windowFromMonth,
+            monthCount: monthly.monthCount,
+            uiMatchesStoredAndReviewedDigest: true,
+            optInSentInReviewAndConfirm: true,
+            emptyScenarioCompanyB: true,
+            singleEvidenceAfterF5: true,
+            rpcUnchangedThenChanged: true,
+            companyIsolation: true,
+          },
           countsA,
           countsB,
           desktop1280Receipt,
