@@ -1,6 +1,6 @@
 # Estado atual do Hardware Manager
 
-Atualizado em 11/12/2026. A frente de trabalho é MIG-02, sobre a MIG-01 aprovada. O MVP tem 13 de 25 marcos obrigatórios com aceite técnico (52%). Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
+Atualizado em 11/12/2026. A frente de trabalho é a preparação de NEG-04, sobre a MIG-02 aprovada. O MVP tem 14 de 25 marcos obrigatórios com aceite técnico (56%). Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
 
 | Entrega | Estado e referência |
 | --- | --- |
@@ -15,11 +15,12 @@ Atualizado em 11/12/2026. A frente de trabalho é MIG-02, sobre a MIG-01 aprovad
 
 ## Quadro de trabalho
 
-Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO_ENTREGAS.md). O objetivo do ciclo atual é implementar e testar a confirmação de histórico.
+Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO_ENTREGAS.md). O objetivo do ciclo atual é preparar o contrato de estornos, devoluções e descarte e explicitar as regras pendentes de D-14.
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em execução | MIG-02 · Confirmação de histórico | App integrado em `2246ae8`, CI `48905463100` verde. Revisão em correção. Antigravity trata duplicidade entre tipos, trilha e candidatos. Claude implementa consulta a lotes. [Parecer](REVISOES.md#revisão-integrada-da-mig-02). [Preparação](tarefas/MIG-02-PREPARACAO.md). |
+| Em preparação | NEG-04 · Estornos, devoluções e descarte | Contrato técnico e matriz de cenários sobre `4a059bd`. Avaliação das regras de competência, retorno de custo e perdas que dependem de D-14. [Preparação](tarefas/NEG-04-PREPARACAO.md). |
+| Aceite de Cássio | MIG-02 · Confirmação de histórico | Aceite técnico em `4a059bd`, CI `48909851771` verde. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-mig-02). |
 | Aceite de Cássio | MIG-01 · Preparação de planilhas | Aceite técnico em `4fe471c`. Validação física pendente. A efetivação do histórico e o ensaio privado seguem MIG-02/03/05. |
 | Aceite de Cássio | NEG-03 · Trocas e base visual | Aceite técnico em `90f16bd`. A base grafite/índigo `9a95f6d` foi incorporada via `91297e2` e revalidada no App. Validação física e integração estável pendentes. |
 | Aceite de Cássio | NEG-02 · Venda e conversão de reserva | Aceite técnico em `bd43660`. Validação física e integração estável pendentes. |
@@ -43,4 +44,4 @@ Os 30% Codex, 40% Antigravity e 30% Claude orientam responsabilidades. A ordem a
 
 - Preserve React, TypeScript, Vite, Tailwind, Supabase e PostgreSQL, a direção visual D-21 e o mês da venda para lucro. O caixa segue pagamentos efetivos. Confira as [decisões registradas](DECISOES.md) antes de tocar em trocas de várias unidades, estornos, migração ou métricas.
 - Com o Antigravity bloqueado pela cota, Codex pode assumir a tarefa de backend em andamento. Em troca de sessão ou conta autorizada, reconfirme o checkpoint remoto, a branch e o diff local antes de operar. Código escrito pelo Codex requer revisão por outro agente antes do aceite.
-- Retome pelo [contrato em preparação de MIG-02](tarefas/MIG-02-PREPARACAO.md) e pelo [parecer integrado de MIG-01](REVISOES.md#aceite-técnico-da-mig-01). Em cada marco, registre SHA, testes, aceite, pendências e o responsável seguinte.
+- Retome pela [preparação de NEG-04](tarefas/NEG-04-PREPARACAO.md) e pelo [parecer integrado de MIG-02](REVISOES.md#aceite-técnico-da-mig-02). Em cada marco, registre SHA, testes, aceite, pendências e o responsável seguinte.

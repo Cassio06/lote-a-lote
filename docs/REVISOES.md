@@ -260,6 +260,12 @@ SHA `2246ae883e2f638e23f35fcfa0247434cc5ecce4` em `origin/feat/mig-02`. O Codex 
 
 **Parecer com correções exigidas.** A identidade de origem precisa impedir uma segunda efetivação entre venda e despesa, inclusive em lotes distintos. A trilha gravada deve conter somente dados cobertos pela validação e pelo hash canônico. Um conjunto de candidatos similar acima de 100 precisa de tratamento coerente e sem aceitação implícita. A interface deve oferecer consulta paginada aos lotes já registrados e acesso aos detalhes após recarga normal. Antigravity recebeu a correção de persistência e Claude recebeu a consulta de histórico. A integração será reavaliada no SHA corrigido.
 
+## Aceite técnico da MIG-02
+
+SHA `4a059bdce045fc2bfab4408636f6baec7e720255` em `origin/feat/mig-02`. O Codex confirmou o SHA remoto, o diff limpo e 79 testes focados de domínio, serviço, conflitos e histórico. Conferiu a origem única no banco entre vendas e despesas, a rejeição de campos extras, os estados de cobertura de candidatos e a navegação de histórico. No [CI 48909851771](https://github.com/Cassio06/hardware-manager/actions/runs/48909851771), passaram 456 testes unitários, 68 integrações e upgrades em Supabase e seis E2Es Chromium. O histórico após recarga mostra o lote e suas fontes com valores conferidos no banco. O snapshot de caixa, estoque e vendas operacionais ficou idêntico antes e depois.
+
+Aceite técnico para o recorte de histórico legado confirmado. Os testes de integração cobrem origens cruzadas, concorrência, upgrade com dados sintéticos válidos e mais de 200 candidatos. Um banco de testes anterior à migração 001800 com origens cruzadas já duplicadas exige conciliação antes de aplicar o upgrade. A validação física, o ensaio com arquivos reais e as políticas abertas de D-11/D-18 seguem em etapas próprias.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |

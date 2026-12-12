@@ -2,6 +2,10 @@
 
 ## Em planejamento
 
+### Confirmação e histórico de importações · 11/12/2026
+
+- MIG-02 recebeu aceite técnico em `feat/mig-02`, SHA `4a059bd`. A confirmação grava apenas os registros legados selecionados, preserva a origem por arquivo, aba e linha, diferencia duplicidade e similaridade e permite consultar lotes após recarga. Os testes integrados confirmaram que a operação não gera lançamentos de caixa nem estoque. A conciliação e a abertura ficam para MIG-03.
+
 ### Prévia de planilhas · 11/12/2026
 
 - MIG-01 recebeu aceite técnico em `feat/mig-01-integracao`, SHA `4fe471c`. O App prepara arquivos XLSX e CSV no navegador, permite conferir o mapeamento e selecionar linhas e mantém a origem dos dados. O E2E verificou a prévia sem chamadas à rede ou alterações no PostgreSQL. A gravação do histórico segue na MIG-02.
