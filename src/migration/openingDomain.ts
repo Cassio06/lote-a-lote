@@ -14,7 +14,6 @@ import {
 import type {
   ExistingLegacyRecordSummary,
   MigrationAuditFileEntry,
-  MigrationConflictFieldComparison,
 } from './confirmationTypes'
 import { normalizeTextToken } from './layoutDetector'
 import { computeSha256Hex } from './security'
@@ -35,6 +34,9 @@ import {
   type OpeningCommandType,
   type OpeningConsolidatedPreview,
   type OpeningCostCoverage,
+  type OpeningCountKind,
+  type OpeningHistoryDigest,
+  type OpeningLegacyCutoffPosition,
   type OpeningErrorCode,
   type OpeningFieldValidationError,
   type OpeningLegacyOverlapReview,
@@ -92,7 +94,13 @@ export const OPENING_SERVER_ONLY_KEYS: readonly string[] = [
   'existingLegacyRecords',
   'operationalSales',
   'existingOpening',
+  'historyContext',
+  'unitLookups',
+  'overlapDetection',
   'lookupCoverage',
+  'limits',
+  'lookupCoverage',
+  'limits',
 ] as const
 
 const PHYSICAL_STATUS_SET: ReadonlySet<ItemOperationalStatus> = new Set<ItemOperationalStatus>([
@@ -522,7 +530,7 @@ export function buildOpeningHistoryFromLists(args: {
         legacyRecordId: legacy.recordId,
         coverage,
         totalCandidateCount: matches.length,
-        countKind: 'exact',
+        countKind: sourcesCoverage === 'complete' ? 'exact' : 'lower_bound',
         shownCandidateCount: shown.length,
         status: coverage === 'complete' ? 'has_candidates' : 'candidates_truncated',
         position,
@@ -871,9 +879,17 @@ export function buildStockSuggestionIndex(
   return { bySerial, byTitleCondition }
 }
 
+function compareStockSuggestions(a: OpeningStockSuggestion, b: OpeningStockSuggestion): number {
+  if (a.basis !== b.basis) {
+    return a.basis === 'serial_number' ? -1 : 1
+  }
+  return compareUnicodeCodePoints(a.existingItemId, b.existingItemId)
+}
+
 export interface StockSuggestionLookup {
   readonly suggestions: readonly OpeningStockSuggestion[]
   readonly totalCount: number
+  readonly countKind: OpeningCountKind
   readonly coverage: OpeningLookupCoverage
 }
 
@@ -905,14 +921,12 @@ export function lookupStockSuggestions(
       }
     }
   }
-  const rank = (suggestion: OpeningStockSuggestion): number => (suggestion.basis === 'serial_number' ? 0 : 1)
-  const all = [...found.values()].sort(
-    (a, b) => rank(a) - rank(b) || compareUnicodeCodePoints(a.existingItemId, b.existingItemId),
-  )
+  const all = [...found.values()].sort(compareStockSuggestions)
   const cap = Math.min(limits.maxSuggestionsPerUnit, limits.maxAcknowledgedCandidatesPerPair)
   return {
     suggestions: all.slice(0, cap),
     totalCount: all.length,
+    countKind: stockCoverage === 'complete' ? 'exact' : 'lower_bound',
     coverage: combineOpeningCoverage(stockCoverage, all.length > cap ? 'partial_bounded' : 'complete'),
   }
 }
@@ -1261,6 +1275,7 @@ interface OpeningLookups {
   readonly operationalSales: readonly OperationalSaleSummary[]
   readonly unitLookups: ReadonlyMap<string, StockSuggestionLookup>
   readonly overlap: OverlapDetection
+  readonly historyDigest: OpeningHistoryDigest
 }
 
 /**
@@ -1272,27 +1287,59 @@ function resolveOpeningLookups(
   context: OpeningServerValidationContext,
 ): OpeningLookups {
   const limits = context.limits ?? OPENING_LIMITS
-  const coverage = resolveOpeningLookupCoverage(context)
+  const declaredCoverage = resolveOpeningLookupCoverage(context)
+  const hasHistoryContext = context.historyContext !== undefined
+  const hasOverlapDetection = context.overlapDetection !== undefined
+  const coverage: OpeningLookupCoverageDeclaration = hasHistoryContext === hasOverlapDetection
+    ? declaredCoverage
+    : { ...declaredCoverage, legacy: 'not_reviewed', operational: 'not_reviewed' }
   const legacyRecords = (context.existingLegacyRecords ?? []).filter(
     (record) => record.companyId === input.companyId,
   )
   const operationalSales = (context.operationalSales ?? []).filter(
     (sale) => sale.companyId === input.companyId,
   )
-  const stockIndex = buildStockSuggestionIndex(input.companyId, context.existingStockUnits ?? [])
   const unitLookups = new Map<string, StockSuggestionLookup>()
-  for (const unit of input.stockUnits ?? []) {
-    if (typeof unit.unitKey === 'string') {
-      unitLookups.set(unit.unitKey, lookupStockSuggestions(stockIndex, unit, limits, coverage.stock))
+  if (context.unitLookups) {
+    for (const lookup of context.unitLookups) {
+      unitLookups.set(lookup.unitKey, {
+        ...lookup,
+        coverage: combineOpeningCoverage(coverage.stock, lookup.coverage),
+        suggestions: [...lookup.suggestions].sort(compareStockSuggestions),
+      })
+    }
+  } else {
+    const stockIndex = buildStockSuggestionIndex(input.companyId, context.existingStockUnits ?? [])
+    for (const unit of input.stockUnits ?? []) {
+      if (typeof unit.unitKey === 'string') {
+        unitLookups.set(unit.unitKey, lookupStockSuggestions(stockIndex, unit, limits, coverage.stock))
+      }
     }
   }
+  const history = context.historyContext && context.overlapDetection
+    ? {
+        detection: {
+          pairs: sortedBy(context.overlapDetection.pairs, (pair) => pair.pairKey),
+          legacyReviews: sortedBy(context.overlapDetection.legacyReviews, (review) => review.legacyRecordId),
+        },
+        digest: context.historyContext.digest,
+      }
+    : buildOpeningHistoryFromLists({
+        companyId: input.companyId,
+        referenceDate: parseIsoDate(input.cutoff?.referenceDate) ? input.cutoff.referenceDate : null,
+        legacyRecords,
+        operationalSales,
+        limits,
+        sourceCoverage: coverage,
+      })
   return {
     coverage,
     limits,
     legacyRecords,
     operationalSales,
     unitLookups,
-    overlap: detectOverlapCandidates(input.companyId, legacyRecords, operationalSales, limits, coverage),
+    overlap: history.detection,
+    historyDigest: history.digest,
   }
 }
 
@@ -1362,7 +1409,7 @@ export function evaluateOpeningReview(
   context: OpeningServerValidationContext = {},
 ): OpeningReviewEvaluation {
   const lookups = resolveOpeningLookups(input, context)
-  const { limits, legacyRecords, operationalSales } = lookups
+  const { limits, historyDigest } = lookups
   const batchErrors: OpeningFieldValidationError[] = []
   const pendingItems: OpeningPendingItem[] = []
   const pushBatch = (
@@ -1727,6 +1774,7 @@ export function evaluateOpeningReview(
       canonicalUnitOriginKey: originKey,
       suggestions,
       suggestionTotalCount,
+      suggestionCountKind: lookup?.countKind ?? 'lower_bound',
       suggestionCoverage,
       errors,
     })
@@ -1775,7 +1823,9 @@ export function evaluateOpeningReview(
   }
 
   // Sobreposição e mês atravessado
-  const overlap = evaluateOverlapDecisions(lookups.overlap, input.overlapDecisions ?? [], limits)
+  const overlap = evaluateOverlapDecisions(
+    lookups.overlap, historyDigest, input.overlapDecisions ?? [], limits,
+  )
   for (const evaluation of overlap.summary.candidatePairs) {
     if (evaluation.state === 'unreconciled') {
       pendingItems.push({
@@ -1802,6 +1852,7 @@ export function evaluateOpeningReview(
   const incompleteReviews = overlap.summary.legacyReviews.filter((review) => review.coverage !== 'complete')
   if (
     incompleteReviews.length > 0 ||
+    historyDigest.legacyNotReviewedCount > 0 ||
     lookups.coverage.legacy !== 'complete' ||
     lookups.coverage.operational !== 'complete'
   ) {
@@ -1817,13 +1868,13 @@ export function evaluateOpeningReview(
   }
 
   const straddlingDecisions = input.straddlingMonthDecisions ?? []
-  const relative = referenceDate
-    ? classifyLegacyRecordsAgainstCutoff(referenceDate, legacyRecords, straddlingDecisions)
-    : { straddlingMonths: [], afterCutoffRecordIds: [] }
+  const straddlingMonths = referenceDate
+    ? buildOpeningStraddlingMonths(historyDigest, straddlingDecisions)
+    : []
   const straddlingErrors: OpeningFieldValidationError[] = []
   const decisionKeys = new Set<string>()
   const knownMonthKeys = new Set(
-    relative.straddlingMonths.map((month) => `${month.competenceYear}-${month.competenceMonth}`),
+    straddlingMonths.map((month) => `${month.competenceYear}-${month.competenceMonth}`),
   )
   if (straddlingDecisions.length > limits.maxStraddlingDecisionsPerBatch) {
     straddlingErrors.push({ subjectId: null, subjectKind: 'batch', field: 'straddlingMonthDecisions', code: 'too_many_units', severity: 'error', message: 'Decisões de mês atravessado acima do limite.' })
@@ -1847,7 +1898,7 @@ export function evaluateOpeningReview(
       straddlingErrors.push({ subjectId: label, subjectKind: 'straddling_month', field: 'decision', code: 'straddling_reconciliation_not_confirmed', severity: 'error', message: 'A conciliação explícita exige confirmação e justificativa.' })
     }
   }
-  for (const month of relative.straddlingMonths) {
+  for (const month of straddlingMonths) {
     const label = `${month.competenceYear}-${String(month.competenceMonth).padStart(2, '0')}`
     straddlingErrors.push({
       subjectId: label,
@@ -1874,7 +1925,7 @@ export function evaluateOpeningReview(
           : 'Mês atravessado pendente de conciliação explícita.',
     })
   }
-  for (const recordId of relative.afterCutoffRecordIds) {
+  for (const recordId of historyDigest.afterCutoff.recordIds) {
     straddlingErrors.push({ subjectId: recordId, subjectKind: 'batch', field: 'legacyRecord', code: 'legacy_record_after_cutoff', severity: 'warning', message: 'Registro legado posterior ao corte. Fica fora da abertura e do consolidado.' })
     pendingItems.push({
       pendingId: `legacy-after-cutoff:${recordId}`,
@@ -1888,12 +1939,8 @@ export function evaluateOpeningReview(
   }
 
   const consolidated = buildOpeningConsolidatedPreview({
-    companyId: input.companyId,
-    legacyRecords,
-    operationalSales,
+    digest: historyDigest,
     overlap: overlap.summary,
-    straddlingMonths: relative.straddlingMonths,
-    afterCutoffRecordIds: relative.afterCutoffRecordIds,
     sourceCoverage: lookups.coverage,
   })
 
@@ -1915,13 +1962,14 @@ export function evaluateOpeningReview(
     fieldErrors: allErrors.filter((error) => error.subjectKind !== 'batch'),
     batchErrors: allErrors.filter((error) => error.subjectKind === 'batch'),
     consolidatedPreview: consolidated,
+    historyDigest,
     effectSummary: {
       referenceDate,
       stock,
       linkedStock,
       balances: balances.summaries,
       overlap: overlap.summary,
-      straddlingMonths: relative.straddlingMonths,
+      straddlingMonths,
       nonEffects: OPENING_NON_EFFECTS,
     },
     pendingItems,
@@ -2116,6 +2164,7 @@ export async function computeOpeningReviewContextHash(
         unitKey,
         coverage: lookup.coverage,
         totalCount: lookup.totalCount,
+        countKind: lookup.countKind,
         suggestions: lookup.suggestions.map((suggestion) => [suggestion.existingItemId, suggestion.basis]),
       }
     },
@@ -2138,11 +2187,17 @@ export async function computeOpeningReviewContextHash(
     serialNumber: unit.serialNumber,
     allocatedCostCents: unit.allocatedCostCents,
     entryDate: unit.entryDate,
+    version: unit.version,
     openingUnitOriginKey: unit.openingUnitOriginKey,
   }))
-  const relative = parseIsoDate(input.cutoff.referenceDate)
-    ? classifyLegacyRecordsAgainstCutoff(input.cutoff.referenceDate, lookups.legacyRecords)
-    : { straddlingMonths: [], afterCutoffRecordIds: [] }
+  const digest = lookups.historyDigest
+  function serializeBucket(bucket: OpeningHistoryDigest['operational']) {
+    return {
+      ...bucket,
+      revenueAggregateCents: bucket.revenueAggregateCents.toString(),
+      costAggregateCents: bucket.costAggregateCents.toString(),
+    }
+  }
 
   const canonical = canonicalJsonStringify({
     contractVersion: OPENING_CONTRACT_VERSION,
@@ -2152,6 +2207,7 @@ export async function computeOpeningReviewContextHash(
     existingOpening: context.existingOpening
       ? {
           openingId: context.existingOpening.openingId,
+          companyId: context.existingOpening.companyId,
           referenceDate: context.existingOpening.referenceDate,
         }
       : null,
@@ -2160,6 +2216,8 @@ export async function computeOpeningReviewContextHash(
       maxSuggestionsPerUnit: lookups.limits.maxSuggestionsPerUnit,
       maxOverlapPairsPerLegacyRecord: lookups.limits.maxOverlapPairsPerLegacyRecord,
       maxAcknowledgedCandidatesPerPair: lookups.limits.maxAcknowledgedCandidatesPerPair,
+      maxStraddlingRecordIds: lookups.limits.maxStraddlingRecordIds,
+      maxAfterCutoffRecordIds: lookups.limits.maxAfterCutoffRecordIds,
     },
     unitLookups,
     referencedUnits,
@@ -2180,12 +2238,22 @@ export async function computeOpeningReviewContextHash(
       fieldComparisons: pair.fieldComparisons,
     })),
     legacyReviews: lookups.overlap.legacyReviews,
-    straddlingMonths: relative.straddlingMonths.map((month) => [
-      month.competenceYear,
-      month.competenceMonth,
-      month.legacyRecordIds,
-    ]),
-    afterCutoffRecordIds: relative.afterCutoffRecordIds,
+    historyFingerprints: context.historyContext
+      ? [context.historyContext.legacyFingerprint, context.historyContext.operationalFingerprint]
+      : null,
+    historyDigest: {
+      ...digest,
+      operational: serializeBucket(digest.operational),
+      legacyVerifiedNoCandidate: serializeBucket(digest.legacyVerifiedNoCandidate),
+      straddling: {
+        ...digest.straddling,
+        recordIds: [...digest.straddling.recordIds].sort(compareUnicodeCodePoints),
+      },
+      afterCutoff: {
+        ...digest.afterCutoff,
+        recordIds: [...digest.afterCutoff.recordIds].sort(compareUnicodeCodePoints),
+      },
+    },
   })
   return computeSha256Hex(new TextEncoder().encode(canonical))
 }
@@ -2226,7 +2294,7 @@ export interface StoredOpeningCommandSnapshot {
 
 export type OpeningIdempotentDecision =
   | { readonly decision: 'unauthorized'; readonly code: 'session_expired' | 'forbidden' }
-  | { readonly decision: 'validation_failed'; readonly code: 'missing_idempotency_key' | 'effect_confirmation_required' | 'review_version_mismatch'; readonly currentReviewVersion?: string; readonly message: string }
+  | { readonly decision: 'validation_failed'; readonly code: 'missing_idempotency_key' | 'effect_confirmation_required' | 'review_version_mismatch' | 'forbidden_server_field'; readonly currentReviewVersion?: string; readonly message: string }
   | { readonly decision: 'replay_completed'; readonly executionId: string; readonly receipt: ConfirmOpeningResult }
   | { readonly decision: 'in_progress'; readonly message: string }
   | { readonly decision: 'command_abandoned'; readonly message: string }
@@ -2254,6 +2322,13 @@ export async function evaluateOpeningIdempotentCommand(params: {
   const auth = evaluateOpeningAuthorization(params.serverContext)
   if (!auth.ok) {
     return { decision: 'unauthorized', code: auth.code }
+  }
+  if (findForbiddenOpeningPayloadKeys(params.input).length > 0) {
+    return {
+      decision: 'validation_failed',
+      code: 'forbidden_server_field',
+      message: 'O pedido contém campos reservados ao servidor.',
+    }
   }
   const key = params.input.idempotencyKey?.trim() ?? ''
   if (key.length === 0) {

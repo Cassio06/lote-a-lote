@@ -2,7 +2,7 @@
 
 Base técnica `c17427e013163c5535042f735625ffa670d5f475` (`origin/feat/neg-04`, NEG-04 aprovada), branch de trabalho `feat/mig-03`. Referências: `origin/docs/equipe-frontend:docs/tarefas/MIG-03-PREPARACAO.md` (sem merge), RF-10 §3.10.4 em [DOCUMENTO_MESTRE.md](../../DOCUMENTO_MESTRE.md), CA-29, CA-31 e CA-43, D-11/D-18 em [DECISOES.md](../DECISOES.md) e o contrato [MIG-02](MIG-02-CONTRATO.md).
 
-Este checkpoint entrega somente o contrato compilável em `src/migration/` (`openingTypes.ts`, `openingDomain.ts`, reexportados em `index.ts`) e testes sintéticos de domínio (`openingContract.test.ts`, 47 casos). A versão do contrato é `mig-03-contract.v2` (corretivo único sobre `265fca0`: §2 revisão e comando, §4 estoque, vínculo e proveniência, §4.1 cobertura limitada). Ficam fora: migrations, RPCs, persistência, serviço Supabase, `src/App.tsx`, `src/components/**`, arquivos reais, integração na `main` e deploy. Nenhum símbolo de MIG-01 ou MIG-02 foi alterado.
+O contrato `mig-03-contract.v3` está em `src/migration/` (`openingTypes.ts`, `openingDomain.ts` e `index.ts`). `MigrationOpeningReviewService` expõe somente a prévia e a consulta de estado ao frontend. O serviço Supabase e a integração no App serão entregues em incrementos próprios. A gravação efetiva segue vinculada às decisões da seção 5.
 
 ---
 
@@ -36,9 +36,9 @@ Mesmo desenho da MIG-02. `reviewVersion = ${contentHash}.${reviewContextHash}` (
 - **`reviewContextHash`** (o que o servidor leu e que muda o resultado ou o efeito exibido): `computeOpeningReviewContextHash` vincula a versão a **valores, critérios, proveniência e versões**, e não apenas a chaves e flags:
   - dia de negócio, fuso e abertura existente;
   - `OPENING_CONTRACT_VERSION`, `OPENING_DETECTION_CRITERIA_VERSION` e os tetos de detecção;
-  - a cobertura declarada de cada consulta e, por unidade, cobertura, total e sugestões (id + base);
-  - o estado completo de cada unidade sugerida ou alvo de vínculo (custo, data de entrada, condição, situação, série, origem de abertura);
-  - **todas** as vendas legadas (valores, competência, rótulo, hash do arquivo, aba, linha e versão de mapeamento) e **todas** as vendas operacionais (data, títulos, receita e custo) da empresa, porque a prévia consolidada soma esses valores;
+  - a cobertura declarada de cada consulta e, por unidade, sugestões (id + base) e contagem exata ou limite inferior;
+  - o estado completo de cada unidade sugerida ou alvo de vínculo (versão, custo, data de entrada, condição, situação, série e origem de abertura);
+  - resumos exatos do histórico por recorte, com valores em centavos e impressões digitais das fontes legada e operacional. O servidor calcula os resumos e fornece apenas registros candidatos e amostras limitadas. Os totais monetários entram no hash como inteiros decimais;
   - pares candidatos com base, flag de divergência e as comparações exibidas, cobertura por linha legada e meses atravessados.
 
   Mudar o valor de um candidato já divergente, adicionar uma venda sem candidato, trocar a versão de mapeamento ou a cobertura altera o hash. Todas as listas entram em ordem canônica, independente da ordem de leitura.
@@ -55,7 +55,7 @@ Mesmo desenho da MIG-02. `reviewVersion = ${contentHash}.${reviewContextHash}` (
 
 - **Todas as operações:** sessão autenticada **e** vínculo ativo `owner` em `public.company_memberships` da empresa informada (único papel hoje, `role in ('owner')`). `evaluateOpeningAuthorization` devolve `session_expired` sem sessão e `forbidden` sem esse vínculo. O servidor decide antes de qualquer leitura de dados da empresa.
 - **Nunca aceito do cliente** (`OPENING_SERVER_ONLY_KEYS`, recusado em qualquer nível com `forbidden_server_field`): `actorUserId`, `confirmedByUserId`, `confirmedAt`, `membershipRole`, `serverBusinessDate`, `serverTimezone`, `existingStockUnits`, `existingLegacyRecords`, `operationalSales`, `existingOpening`. `importedByUserId` e `importedAt` existem na proveniência MIG-02 e são sempre sobrescritos pelo servidor.
-- **Server-only (`OpeningServerValidationContext`):** responsável (`auth.uid()`), instante, fuso e dia de negócio da empresa, unidades já registradas, registros legados, vendas operacionais e abertura existente, todos lidos sob trava e filtrados por `company_id`.
+- **Server-only (`OpeningServerValidationContext`):** responsável (`auth.uid()`), instante, fuso e dia de negócio da empresa, unidades candidatas e vinculáveis, agregados e impressões digitais do histórico, candidatos de sobreposição e abertura existente. A consulta de prévia usa uma leitura coerente por empresa. Uma futura gravação recalcula esse contexto na transação, sob trava. Contexto histórico incompleto recebe cobertura `not_reviewed`.
 - **Responsável da abertura** é o `actorUserId` gravado em `OpeningCutoffRecord.confirmedByUserId`, nunca texto do cliente.
 - **Isolamento entre empresas:** todo vínculo, origem e candidato é checado contra `companyId`. Item de outra empresa dá `link_target_not_in_company`, origem de outra empresa dá `company_scope_mismatch`, e registros e vendas de outra empresa são ignorados na detecção.
 
@@ -77,13 +77,15 @@ Mesmo desenho da MIG-02. `reviewVersion = ${contentHash}.${reviewContextHash}` (
 
 **Saldos por natureza.** Três naturezas obrigatórias e independentes: `cash`, `receivable`, `payable`. Cada uma é `declared` (positivo, centavos exatos), `confirmed_zero` ou `unknown` (bloqueia), com `conferredByUser: true`. Detalhamento opcional só em `receivable`/`payable`: a soma em `bigint` precisa ser exatamente o total (`breakdown_total_mismatch`, com diferença exposta) e o vencimento é `LegacyBusinessDate`, nunca deduzido. O contrato não calcula posição líquida.
 
-**Sobreposição de fontes (CA-43).** `detectOverlapCandidates` sugere pares venda legada × venda operacional da mesma empresa e do mesmo mês, por receita igual ou rótulo semelhante. A decisão é por par (`link_same_fact`, `distinct_occurrences`, `keep_unreconciled`), exige reconhecer todos os pares exibidos da mesma linha legada e o vínculo é estritamente 1:1. Estados: `linked`, `pending_value_decision` (vinculado com valores divergentes), `distinct`, `unreconciled`. **As duas fontes permanecem consultáveis.** A prévia consolidada (`buildOpeningConsolidatedPreview`) conta a venda detalhada uma vez e só inclui o legado sem par **verificado** (cobertura completa, §4.1) ou com todos os pares `distinct`. Não conciliado, divergente, mês atravessado e posterior ao corte ficam fora e são contados à parte.
+**Sobreposição de fontes (CA-43).** A revisão sugere pares venda legada × venda operacional da mesma empresa e do mesmo mês, por receita igual ou rótulo semelhante. A decisão é por par (`link_same_fact`, `distinct_occurrences`, `keep_unreconciled`), exige reconhecer todos os pares exibidos da mesma linha legada e o vínculo é estritamente 1:1. Estados: `linked`, `pending_value_decision` (vinculado com valores divergentes), `distinct`, `unreconciled`. **As duas fontes permanecem consultáveis.** A prévia consolidada (`buildOpeningConsolidatedPreview`) conta a venda detalhada uma vez e só inclui o legado sem par **verificado** (cobertura completa, §4.1) ou com todos os pares `distinct`. Não conciliado, divergente, mês atravessado e posterior ao corte ficam fora e são contados à parte.
 
 **Mês sobreposto ao corte (CA-29).** Com corte inclusivo (proposta provisória), registro legado `month_only` no mês da referência é atravessado quando a data não é o último dia do mês. O contrato fixa `sideOfCutoffDeduced: false` e `includedInConsolidatedView: false`. A decisão é `keep_pending` ou `explicit_reconciliation` (confirmação + justificativa). Isso registra a atestação, sem dividir valores nem datas. Registros posteriores ao corte geram `legacy_record_after_cutoff` (aviso).
 
 **Pendências (`OpeningPendingItem`).** `kind`, `status` (`open`, `blocked_by_decision`, `resolved`), `blocksConfirmation`, `subjectId` e `decisionId`. Bloqueiam a confirmação: unidade reservada e natureza de saldo ausente. Não bloqueiam e ficam visíveis: custo ou data de entrada desconhecidos, unidade em revisão, mês atravessado, sobreposição sem decisão ou com valores divergentes, registro posterior ao corte e `cutoff_real_values_unapproved`.
 
 ### 4.1 Cobertura limitada da busca de candidatos e fronteira de consulta
+
+A migration `20261211002100_mig03_opening_stock_lookup.sql` entrega a busca interna de estoque para a futura consulta de revisão. Ela usa índices por empresa, série e título com condição, prioriza série exata, deduplica pelo ID físico e exclui unidades que já saíram de estoque. O serviço deve expor até 20 sugestões e interpretar a 21ª como evidência de cobertura parcial, com contagem de pelo menos 21. O helper é somente leitura, com execução revogada para `anon` e `authenticated`. A autorização do owner, a leitura de alvos explícitos e a composição com o contexto histórico pertencem à consulta de revisão.
 
 Reaproveita o desenho `candidateCoverage` da MIG-02 (`complete` ou `partial_bounded`) e acrescenta `not_reviewed`.
 
@@ -129,7 +131,7 @@ Continuam abertas as decisões herdadas de D-11/D-18 (consolidação geral com o
 
 ## 7. Provas sintéticas deste checkpoint
 
-`openingContract.test.ts` (47 casos) cobre, sem dado real: autorização e chaves server-only; data de referência e abertura repetida; identidade por unidade, seleção parcial, custo zero/ausente, datas desconhecidas e mensais, quantidade ausente, situações separadas, reenvio, sugestões, vínculo entre empresas (CA-31); saldos por natureza e detalhamento exato (CA-31); mês atravessado, último dia, posterior ao corte e conciliação explícita (CA-29); sobreposição com vínculo, distinto, divergente, 1:1 e outra empresa (CA-43); hashes canônicos e catálogo de decisões abertas; **corretivo:** versão da revisão alterada por valor de candidato divergente, venda nova sem candidato, custo, mapeamento, cobertura e estado do alvo, e estável sob reordenação; máquina do comando (autorização, primeiro commit, replay após o commit sem presumir hash novo, conflito de ator e de conteúdo, abertura existente, abandonado); vínculo fora do estoque novo com discrepância real; série duplicada; proveniência contra `auditFiles` e conferência manual; teto de sugestões e de pares, cobertura parcial e não revisada, e a alternativa de manter em revisão.
+`openingContract.test.ts` cobre autorização, campos reservados ao servidor, corte, proveniência, estoque, saldos, sobreposição, cobertura e replay com dados sintéticos. Na v3, os testes comparam os efeitos do contexto resumido com os das listas sintéticas, verificam a invalidação por versão ou impressão digital e impedem que um resumo sem evidências de sobreposição conte como revisado.
 
 Pendente para os próximos incrementos, não coberto aqui: migration, RPC, concorrência real, rollback, upgrade e uso no celular (exigem banco e interface).
 

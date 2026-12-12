@@ -13,6 +13,7 @@ import {
   OPENING_NON_EFFECTS,
   OPENING_PENDING_DECISIONS,
   OPENING_PENDING_POLICIES_SNAPSHOT,
+  buildOpeningHistoryFromLists,
   buildOpeningUnitKey,
   buildOpeningUnitOriginKey,
   composeOpeningReviewVersion,
@@ -180,6 +181,7 @@ function existingUnit(overrides: Partial<ExistingStockUnitSummary> = {}): Existi
     condition: 'used',
     operationalStatus: 'available',
     serialNumber: null,
+    version: 1,
     allocatedCostCents: cents(10_000),
     entryDate: '2026-11-02',
     openingUnitOriginKey: null,
@@ -949,6 +951,52 @@ describe('MIG-03 · versão da revisão vinculada a valores, critérios e proven
     expect(reversed).toBe(forward)
   })
 
+  it('mantem o efeito com contexto indexado e vincula fingerprints ao hash', async () => {
+    const input = review({
+      stockUnits: [unit(2, 1, { disposition: 'link_existing_unit', linkTargetItemId: 'item-1' })],
+    })
+    const lookupCoverage = { stock: 'complete', legacy: 'complete', operational: 'complete' } as const
+    const history = buildOpeningHistoryFromLists({
+      companyId: input.companyId,
+      referenceDate: input.cutoff.referenceDate,
+      legacyRecords: [legacy],
+      operationalSales: [diverging(30_000)],
+      limits: OPENING_LIMITS_FOR_TEST,
+      sourceCoverage: lookupCoverage,
+    })
+    const historyContext = {
+      digest: history.digest,
+      legacyFingerprint: SHA,
+      operationalFingerprint: SHA,
+    }
+    const indexed = serverContext({
+      lookupCoverage,
+      existingStockUnits: [existingUnit()],
+      unitLookups: [{
+        unitKey: input.stockUnits[0]!.unitKey,
+        totalCount: 1,
+        countKind: 'exact',
+        coverage: 'complete',
+        suggestions: [{ existingItemId: 'item-1', basis: 'title_and_condition' }],
+      }],
+      historyContext,
+      overlapDetection: history.detection,
+    })
+    const evaluated = await buildReviewOpeningResult(input, indexed)
+    const fromLists = evaluateOpeningReview(input, base({ existingStockUnits: [existingUnit()] }))
+    expect(evaluated.historyDigest).toEqual(fromLists.historyDigest)
+    expect(evaluated.consolidatedPreview).toEqual(fromLists.consolidatedPreview)
+    expect(evaluated.effectSummary.linkedStock).toEqual(fromLists.effectSummary.linkedStock)
+    expect(await computeOpeningReviewContextHash(input, {
+      ...indexed, existingStockUnits: [existingUnit({ version: 2 })],
+    })).not.toBe(evaluated.reviewContextHash)
+    expect(await computeOpeningReviewContextHash(input, {
+      ...indexed, historyContext: { ...historyContext, operationalFingerprint: 'b'.repeat(64) },
+    })).not.toBe(evaluated.reviewContextHash)
+    expect(evaluateOpeningReview(input, { ...indexed, overlapDetection: undefined })
+      .consolidatedPreview.overlapReviewCoverage).toBe('not_reviewed')
+  })
+
   it('hash do pedido é separado do contexto: só vincula a versão esperada e o conteúdo', async () => {
     const input = review()
     const result = await buildReviewOpeningResult(input, serverContext())
@@ -1050,6 +1098,15 @@ describe('MIG-03 · versão da revisão vinculada a valores, critérios e proven
       })
       expect(replay).toMatchObject({ decision: 'replay_completed', executionId: 'exec-1' })
       expect(replay.decision === 'replay_completed' && replay.receipt.replayed).toBe(true)
+
+      const inputWithServerField = { ...confirm, serverBusinessDate: REFERENCE }
+      expect(
+        await evaluateOpeningIdempotentCommand({
+          input: inputWithServerField,
+          existingCommands: [stored],
+          serverContext: afterCommit,
+        }),
+      ).toMatchObject({ decision: 'validation_failed', code: 'forbidden_server_field' })
 
       const otherActor = await evaluateOpeningIdempotentCommand({
         input: confirm,
@@ -1331,7 +1388,7 @@ describe('MIG-03 · cobertura limitada da busca de candidatos (padrão MIG-02)',
         review(),
         serverContext({ existingLegacyRecords: [legacy], operationalSales: [] }),
       )
-      expect(verified.effectSummary.overlap.legacyReviews[0]?.status).toBe('no_candidates_verified')
+      expect(verified.effectSummary.overlap.legacyWithoutCandidates).toEqual({ verifiedCount: 1, notReviewedCount: 0 })
       expect(verified.consolidatedPreview).toMatchObject({
         legacyOnlyReconciledCount: 1,
         excludedNotReviewedLegacyCount: 0,
@@ -1347,7 +1404,7 @@ describe('MIG-03 · cobertura limitada da busca de candidatos (padrão MIG-02)',
             lookupCoverage: { stock: 'complete', legacy: 'complete', operational },
           }),
         )
-        expect(result.effectSummary.overlap.legacyReviews[0]?.status).toBe('not_reviewed')
+        expect(result.effectSummary.overlap.legacyWithoutCandidates).toEqual({ verifiedCount: 0, notReviewedCount: 1 })
         expect(result.consolidatedPreview).toMatchObject({
           legacyOnlyReconciledCount: 0,
           excludedNotReviewedLegacyCount: 1,
@@ -1360,7 +1417,7 @@ describe('MIG-03 · cobertura limitada da busca de candidatos (padrão MIG-02)',
         review(),
         serverContext({ existingLegacyRecords: [legacySale('l-u', unknownDate())], operationalSales: [] }),
       )
-      expect(unknownCompetence.effectSummary.overlap.legacyReviews[0]?.status).toBe('not_reviewed')
+      expect(unknownCompetence.effectSummary.overlap.legacyWithoutCandidates).toEqual({ verifiedCount: 0, notReviewedCount: 1 })
       expect(unknownCompetence.consolidatedPreview.excludedNotReviewedLegacyCount).toBe(1)
     })
 
