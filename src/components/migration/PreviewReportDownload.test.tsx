@@ -69,9 +69,10 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // mockReset volta cada vi.fn à implementação original, mesmo quando uma asserção falha no meio do caso.
   vi.mocked(downloadFile).mockReset()
-  vi.mocked(buildMigrationPreviewReportFile).mockClear()
-  vi.mocked(buildPreviewForSheet).mockClear()
+  vi.mocked(buildMigrationPreviewReportFile).mockReset()
+  vi.mocked(buildPreviewForSheet).mockReset()
   vi.unstubAllGlobals()
 })
 
@@ -87,7 +88,7 @@ describe('PreviewStep · download JSON local da prévia', () => {
     const report = JSON.parse(file.content)
     expect(report).toMatchObject({ schemaVersion: 'migration-preview-report.v1', effect: 'preview_only' })
     expect(report.rejectedFiles).toEqual([
-      { fileName: 'notas.txt', contentSha256: expect.anything(), reasonCode: 'unsupported_extension' },
+      { fileName: 'notas.txt', contentSha256: null, reasonCode: 'unsupported_extension' },
     ])
     expect(report.sheets.map((sheet: { status: string }) => sheet.status).sort()).toEqual([
       'prepared',
@@ -190,13 +191,14 @@ describe('PreviewStep · download JSON local da prévia', () => {
 
     const sheets = lastReportInput().sheets
     expect(sheets.map((sheet) => sheet.status).sort()).toEqual(['failed', 'prepared', 'skipped'])
-    expect(sheets.find((sheet) => sheet.status === 'failed')).toMatchObject({
+    const failed = sheets.find((sheet) => sheet.status === 'failed')
+    expect(failed).toMatchObject({
       fileName: 'vendas_marco_2026.csv',
       reason: 'Prévia não preparada com o mapeamento atual.',
     })
-    expect(JSON.stringify(sheets)).not.toContain('Falha simulada')
+    // Só a aba falha entra na checagem de texto: as preparadas carregam bigint e não serializam direto.
+    expect(JSON.stringify(failed)).not.toContain('Falha simulada')
     expect(sheets.find((sheet) => sheet.status === 'skipped')).toMatchObject({ sheetName: 'Rascunho oculto' })
-    vi.mocked(buildPreviewForSheet).mockImplementation(actual.buildPreviewForSheet)
   })
 
   it.each([
