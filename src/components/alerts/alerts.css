@@ -1,0 +1,78 @@
+/*
+ * ALT-01 · estilos da tela de alertas de estoque parado.
+ *
+ * Parte dos tokens `--hm-*` de src/index.css (D-21). Acrescenta só o que o sistema não tem: as faixas
+ * "parado" (laranja) e "crítico" (vermelho) e o estado de erro/prejuízo. Atenção reutiliza o âmbar do
+ * sistema e saudável reutiliza o verde. Nenhuma faixa depende só de cor: todo selo traz o nome e
+ * uma marca de severidade (1 a 3 barras). O contraste é validado em `alertsContrast.test.ts`.
+ */
+
+:root {
+  --hm-alt-stalled: #9a3412;
+  --hm-alt-stalled-soft: #fff4ed;
+  --hm-alt-stalled-border: #fdba74;
+  --hm-alt-critical: #b42318;
+  --hm-alt-critical-soft: #fef3f2;
+  --hm-alt-critical-border: #f9a99f;
+}
+
+:root[data-theme="dark"] {
+  --hm-alt-stalled: #fdba74;
+  --hm-alt-stalled-soft: rgba(249, 115, 22, 0.16);
+  --hm-alt-stalled-border: rgba(253, 186, 116, 0.4);
+  --hm-alt-critical: #fda29b;
+  --hm-alt-critical-soft: rgba(240, 68, 56, 0.16);
+  --hm-alt-critical-border: rgba(253, 162, 155, 0.4);
+}
+
+.hm-alt-band-stalled {
+  background-color: var(--hm-alt-stalled-soft);
+  border: 1px solid var(--hm-alt-stalled-border);
+  color: var(--hm-alt-stalled);
+}
+
+.hm-alt-band-critical {
+  background-color: var(--hm-alt-critical-soft);
+  border: 1px solid var(--hm-alt-critical-border);
+  color: var(--hm-alt-critical);
+}
+
+.hm-alt-neutral {
+  background-color: var(--hm-surface-subtle);
+  border: 1px solid var(--hm-border-strong);
+  color: var(--hm-text-secondary);
+}
+
+/* Lacuna de dado (idade ou valor desconhecido): tracejado, para não parecer um zero. */
+.hm-alt-gap {
+  background-color: transparent;
+  border: 1px dashed var(--hm-text-muted);
+  color: var(--hm-text-secondary);
+}
+
+.hm-alt-critical-text {
+  color: var(--hm-alt-critical);
+}
+
+/* Faixa lateral da linha: marca a gravidade sem depender só da cor (a largura cresce com a faixa). */
+.hm-alt-row[data-band="attention"] {
+  border-left: 4px solid var(--hm-attention-border);
+}
+.hm-alt-row[data-band="stalled"] {
+  border-left: 6px solid var(--hm-alt-stalled-border);
+}
+.hm-alt-row[data-band="critical"] {
+  border-left: 8px solid var(--hm-alt-critical);
+}
+.hm-alt-row[data-dim="true"] {
+  opacity: 0.82;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hm-alt-busy {
+    transition: opacity 120ms ease;
+  }
+}
+.hm-alt-busy[aria-busy="true"] {
+  opacity: 0.6;
+}
