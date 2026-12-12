@@ -326,6 +326,8 @@ Na ALT-01, os 55 testes focados passaram em `62c6c43`. O contrato foi liberado p
 
 Na BI-02, os 57 testes focados passaram em `8864cbf`. A inspeção encontrou divergência do lucro por competência para ajustes de vendas anteriores e falta de recorte inicial em ajustes sem linha. Encaminhei o corretivo com prova de venda e ajuste em meses diferentes, preservando volume e giro da coorte de venda.
 
+Em `a70a1ca`, reexecutei os 74 testes focados. O lucro total reconhece o ajuste em sua competência e usa a linha original para atribuição. A série fevereiro, março e janela combinada confirma a conservação do resultado. O contrato mantém caixa separado e expõe a lacuna de ajustes sem linha. Evidência ausente ou parcial rebaixa os totais, e o ranking financeiro exige cobertura. A interface foi liberada e o leitor Supabase entrou na fila. [CI do contrato](https://github.com/Cassio06/hardware-manager/actions/runs/48943735129).
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |

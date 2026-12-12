@@ -55,6 +55,8 @@ Para a primeira versão, o responsável confirma explicitamente o fechamento de 
 
 O resultado após despesas gerais é uma métrica operacional separada. Deduz despesas gerais confirmadas e não canceladas uma vez por competência, quando tanto o lucro quanto a cobertura das despesas forem suficientes. Pagamentos, sinais, principal e parcelas já reconhecidas em outros indicadores continuam nos cálculos de origem. O legado conserva suas despesas em leitura própria até a conciliação. Para a próxima entrega de rankings, a referência inicial é de três unidades elegíveis nas médias e percentuais, com filtro configurável.
 
+No ranking da BI-02, o lucro total usa a competência dos ajustes. Um ajuste de uma venda anterior entra na data efetiva e no grupo da venda de origem quando a atribuição é comprovada. Volume, giro, lucro médio, margem e ROI usam a coorte de vendas do período e os ajustes dessa coorte dentro do recorte. A interface mostra essas bases e sinaliza os ajustes sem atribuição e os períodos de cobertura incompleta.
+
 ## Decisão de trabalho para D-08 · 12/12/2026
 
 Os alertas internos de estoque parado começam aos 16, 31 e 46 dias, com limites configuráveis por categoria e deduplicação por unidade, faixa e ciclo. Reservas e manutenções continuam no estoque físico e preservam a idade. Por padrão, esses estados suspendem novos avisos e retiram os alertas já abertos da fila acionável. Os alertas abertos continuam no histórico com o motivo da suspensão. Na volta à disponibilidade, reavalia-se a faixa atual, com a mesma chave de deduplicação. A política da categoria pode incluir reservados ou itens em manutenção. Quando a aplicação volta a verificar após uma pausa, o aviso destaca a faixa atual.
