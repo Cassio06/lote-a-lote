@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { parseMoneyCents } from '../../domain/contracts'
 import { computeSaleAdjustmentPreview } from '../../domain/sales'
 import type { SaleDetail } from '../../sales/types'
-import { cents, carriedPayment, feeCharge, saleDetail, saleLine } from '../sales/saleTestFixtures'
+import { cents, feeCharge, saleDetail, saleLine } from '../sales/saleTestFixtures'
+import { VERSIONS, kitDetail } from './adjustmentSaleFixtures'
 import type { AdjustmentDraftView } from './adjustmentTypes'
 import {
   describeSale,
@@ -17,59 +18,6 @@ import {
   toRecoverableCharges,
   toRefundSources,
 } from './saleAdjustmentAdapter'
-
-/**
- * Kit de duas unidades vendido em março: R$ 1.000,01 cobrados (600,01 + 400,00), sinal reaproveitado de
- * R$ 200,00 e recebimento direto de R$ 300,00 com taxa retida de R$ 50,00. Saldo a receber: R$ 500,01.
- */
-function kitDetail(patch: Partial<SaleDetail> = {}, salePatch = {}): SaleDetail {
-  return saleDetail(
-    {
-      businessDate: '2026-12-11',
-      lines: [
-        saleLine({ id: 'line-1', itemId: 'item-1', title: 'GPU Teste', sku: 'GPU-1', chargedAmountCents: cents(60001), totalCostCents: cents(40000), itemVersionAfterSale: 5, remainingAdjustableRevenueCents: cents(60001), adjustedRevenueTotalCents: cents(0) }),
-        saleLine({ id: 'line-2', itemId: 'item-2', title: 'Placa-mãe Teste', sku: 'MB-1', chargedAmountCents: cents(40000), totalCostCents: null, allocatedCostCents: null, itemVersionAfterSale: 8, remainingAdjustableRevenueCents: cents(40000), adjustedRevenueTotalCents: cents(0) }),
-      ],
-      carriedReservationPayments: [carriedPayment({ id: 'car-1', netAppliedCents: cents(20000), originalAmountCents: cents(20000), effectiveDate: '2026-03-02' })],
-      receipts: [
-        {
-          id: 'rec-1',
-          saleId: 'sale-1',
-          cashEntryId: 'cash-1',
-          installmentId: null,
-          grossAmountCents: cents(30000),
-          withheldFeeCents: cents(5000),
-          withheldFeeChargeId: 'charge-fee',
-          withheldFreightCents: cents(0),
-          withheldFreightChargeId: null,
-          netCashInflowCents: cents(25000),
-          refundedAmountCents: cents(0),
-          refundableRemainingCents: cents(30000),
-          effectiveDate: '2026-03-12',
-          paymentMethod: 'pix',
-          reconciliationStatus: 'unreconciled',
-          actorUserId: null,
-          actorSource: 'user',
-          notes: null,
-          recordedAt: '2026-03-12T12:00:00Z',
-        },
-      ],
-      charges: [feeCharge({ id: 'charge-fee', withheldAmountCents: cents(5000), settledAmountCents: cents(5000), recoveredAmountCents: cents(0), recoverableRemainingCents: cents(5000) })],
-      ...patch,
-    },
-    {
-      deliveryDate: '2026-03-10',
-      chargedAmountCents: cents(100001),
-      totalReceivableSettledCents: cents(50000),
-      receivableRemainingCents: cents(50001),
-      cancelledReceivableCents: cents(0),
-      adjustedRevenueTotalCents: cents(0),
-      refundedAmountTotalCents: cents(0),
-      version: 7,
-      ...salePatch,
-    },
-  )
-}
 
 const keys = () => {
   let n = 0
@@ -143,7 +91,7 @@ describe('toOriginalSaleView · venda original preservada', () => {
 describe('prepareAdjustment · devolução parcial de kit (CA-16)', () => {
   it('devolve uma unidade, preserva os centavos do rateio e deixa a outra intacta', () => {
     const detail = kitDetail()
-    const { review, input } = prepareAdjustment({ companyId: 'comp-1', detail, kind: 'physical_return', lineIds: ['line-1'], draft: draftFor(detail, ['line-1']), newKey: keys() })
+    const { review, input } = prepareAdjustment({ companyId: 'comp-1', detail, kind: 'physical_return', itemVersions: VERSIONS, lineIds: ['line-1'], draft: draftFor(detail, ['line-1']), newKey: keys() })
 
     expect(review.blockers).toEqual([])
     expect(review.baseVersion).toBe(7)
@@ -168,7 +116,7 @@ describe('prepareAdjustment · devolução parcial de kit (CA-16)', () => {
       effectiveDate: '2026-04-20',
       cancelReceivableCents: null,
     })
-    expect(input?.lines).toEqual([{ saleLineId: 'line-1', physicalReturn: true, expectedItemVersion: 5, revenueAdjustmentCents: 60001 }])
+    expect(input?.lines).toEqual([{ saleLineId: 'line-1', physicalReturn: true, expectedItemVersion: 41, revenueAdjustmentCents: 60001 }])
   })
 
   it('concorda com o helper de domínio, sem refazer a conta', () => {
@@ -184,14 +132,14 @@ describe('prepareAdjustment · devolução parcial de kit (CA-16)', () => {
         { saleLineId: 'line-1', itemId: 'item-1', originalChargedAmountCents: cents(60001), alreadyAdjustedRevenueCents: cents(0), alreadyPhysicallyReturned: false, originalTotalCostCents: cents(40000), physicalReturn: true, revenueAdjustmentCents: cents(60001) },
       ],
     })
-    const { review } = prepareAdjustment({ companyId: 'comp-1', detail, kind: 'physical_return', lineIds: ['line-1'], draft: draftFor(detail, ['line-1']) })
+    const { review } = prepareAdjustment({ companyId: 'comp-1', detail, kind: 'physical_return', itemVersions: VERSIONS, lineIds: ['line-1'], draft: draftFor(detail, ['line-1']) })
     expect(review.facts.find((item) => item.key === 'profit')?.cents).toBe(preview.profitImpactCents)
     expect(review.facts.find((item) => item.key === 'excess')?.cents).toBe(preview.refundableExcessDeltaCents)
   })
 
   it('custo desconhecido deixa o custo reintegrado e o lucro sem valor, com aviso', () => {
     const detail = kitDetail()
-    const { review } = prepareAdjustment({ companyId: 'comp-1', detail, kind: 'physical_return', lineIds: ['line-2'], draft: draftFor(detail, ['line-2']) })
+    const { review } = prepareAdjustment({ companyId: 'comp-1', detail, kind: 'physical_return', itemVersions: VERSIONS, lineIds: ['line-2'], draft: draftFor(detail, ['line-2']) })
     const fact = (key: string) => review.facts.find((item) => item.key === key)
     expect(fact('cost')?.cents).toBeNull()
     expect(fact('profit')?.cents).toBeNull()
@@ -202,15 +150,15 @@ describe('prepareAdjustment · devolução parcial de kit (CA-16)', () => {
   it('devolve o kit inteiro com custo parcial: lucro indisponível e as duas linhas no comando', () => {
     const detail = kitDetail()
     const draft = draftFor(detail, ['line-1', 'line-2'])
-    const { review, input } = prepareAdjustment({ companyId: 'comp-1', detail, kind: 'physical_return', lineIds: ['line-1', 'line-2'], draft, itemVersions: { 'item-2': 9 } })
+    const { review, input } = prepareAdjustment({ companyId: 'comp-1', detail, kind: 'physical_return', itemVersions: VERSIONS, lineIds: ['line-1', 'line-2'], draft })
     expect(review.facts.find((item) => item.key === 'profit')?.cents).toBeNull()
     expect(review.facts.find((item) => item.key === 'cost')?.note).toContain('parcialmente conhecido')
-    expect(input?.lines.map((line) => [line.saleLineId, line.expectedItemVersion])).toEqual([['line-1', 5], ['line-2', 9]])
+    expect(input?.lines.map((line) => [line.saleLineId, line.expectedItemVersion])).toEqual([['line-1', 41], ['line-2', 42]])
   })
 
   it('cancelamento de saldo informado vai no comando e a revisão respeita o domínio', () => {
     const detail = kitDetail()
-    const { review, input } = prepareAdjustment({ companyId: 'comp-1', detail, kind: 'physical_return', lineIds: ['line-1'], draft: draftFor(detail, ['line-1'], { cancelReceivable: '500,01' }) })
+    const { review, input } = prepareAdjustment({ companyId: 'comp-1', detail, kind: 'physical_return', itemVersions: VERSIONS, lineIds: ['line-1'], draft: draftFor(detail, ['line-1'], { cancelReceivable: '500,01' }) })
     expect(review.blockers).toEqual([])
     expect(input?.cancelReceivableCents).toBe(50001)
   })
@@ -221,7 +169,7 @@ describe('prepareAdjustment · devolução parcial de kit (CA-16)', () => {
   ])('bloqueia %s com a mensagem do domínio e sem comando', (_name, build, message) => {
     const detail = build()
     const draft = draftFor(detail, ['line-1'], { lineRevenue: { 'line-1': '600,02' } })
-    const prepared = prepareAdjustment({ companyId: 'comp-1', detail, kind: 'physical_return', lineIds: ['line-1'], draft })
+    const prepared = prepareAdjustment({ companyId: 'comp-1', detail, kind: 'physical_return', itemVersions: VERSIONS, lineIds: ['line-1'], draft })
     expect(prepared.input).toBeNull()
     expect(prepared.review.blockers[0]).toMatch(message)
     expect(prepared.review.effects).toEqual([])
@@ -229,9 +177,9 @@ describe('prepareAdjustment · devolução parcial de kit (CA-16)', () => {
 
   it('bloqueia linha inexistente, valor ilegível e saldo inválido sem chamar o domínio', () => {
     const detail = kitDetail()
-    expect(prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', lineIds: ['nao-existe'], draft: draftFor(detail, []) }).review.blockers[0]).toMatch(/não existe mais/)
-    expect(prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', lineIds: ['line-1'], draft: draftFor(detail, ['line-1'], { lineRevenue: { 'line-1': 'xx' } }) }).review.blockers[0]).toMatch(/informe a contra-receita/)
-    expect(prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', lineIds: ['line-1'], draft: draftFor(detail, ['line-1'], { cancelReceivable: '9x' }) }).review.blockers[0]).toMatch(/Saldo a cancelar/)
+    expect(prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', itemVersions: VERSIONS, lineIds: ['nao-existe'], draft: draftFor(detail, []) }).review.blockers[0]).toMatch(/não existe mais/)
+    expect(prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', itemVersions: VERSIONS, lineIds: ['line-1'], draft: draftFor(detail, ['line-1'], { lineRevenue: { 'line-1': 'xx' } }) }).review.blockers[0]).toMatch(/informe a contra-receita/)
+    expect(prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', itemVersions: VERSIONS, lineIds: ['line-1'], draft: draftFor(detail, ['line-1'], { cancelReceivable: '9x' }) }).review.blockers[0]).toMatch(/Saldo a cancelar/)
   })
 
   it('abatimento sem retorno exige valor positivo e não manda versão de unidade', () => {
@@ -245,12 +193,35 @@ describe('prepareAdjustment · devolução parcial de kit (CA-16)', () => {
     expect(ok.input?.lines).toEqual([{ saleLineId: 'line-1', physicalReturn: false, expectedItemVersion: null, revenueAdjustmentCents: 5000 }])
   })
 
+  it('exige a versão vigente da unidade e nunca usa a versão após a venda como substituta', () => {
+    const detail = kitDetail()
+    const draft = draftFor(detail, ['line-1', 'line-2'])
+    const none = prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', lineIds: ['line-1', 'line-2'], draft })
+    expect(none.input).toBeNull()
+    expect(none.review.blockers[0]).toContain('GPU Teste, Placa-mãe Teste')
+    expect(none.review.blockers[0]).toContain('Atualize a versão atual')
+
+    const partial = prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', lineIds: ['line-1', 'line-2'], draft, itemVersions: { 'item-1': 41, 'item-2': undefined } })
+    expect(partial.input).toBeNull()
+    expect(partial.review.blockers[0]).toContain('Placa-mãe Teste')
+    expect(partial.review.blockers[0]).not.toContain('GPU Teste')
+
+    const invalid = prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', lineIds: ['line-1'], draft: draftFor(detail, ['line-1']), itemVersions: { 'item-1': Number.NaN } })
+    expect(invalid.input).toBeNull()
+  })
+
+  it('desconto e cancelamento de saldo não dependem da versão da unidade', () => {
+    const detail = kitDetail()
+    const prepared = prepareAdjustment({ companyId: 'c', detail, kind: 'post_sale_discount', lineIds: ['line-1'], draft: draftFor(detail, ['line-1'], { lineRevenue: { 'line-1': '50,00' } }) })
+    expect(prepared.input?.lines[0]?.expectedItemVersion).toBeNull()
+  })
+
   it('cada revisão gera uma chave nova e não altera a venda lida', () => {
     const detail = kitDetail()
     const snapshot = JSON.stringify(detail)
     const draft = draftFor(detail, ['line-1'])
-    const a = prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', lineIds: ['line-1'], draft })
-    const b = prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', lineIds: ['line-1'], draft })
+    const a = prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', itemVersions: VERSIONS, lineIds: ['line-1'], draft })
+    const b = prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', itemVersions: VERSIONS, lineIds: ['line-1'], draft })
     expect(a.input?.idempotencyKey).toBeTruthy()
     expect(a.input?.idempotencyKey).not.toBe(b.input?.idempotencyKey)
     expect(JSON.stringify(detail)).toBe(snapshot)
@@ -375,7 +346,7 @@ describe('prepareChargeRecovery · recuperação documentada', () => {
 describe('CA-36 · fatos em meses distintos', () => {
   it('venda em março, ajuste em abril, reembolso em maio e recuperação em junho: cada fato com sua data e competência', () => {
     const detail = kitDetail()
-    const adjustment = prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', lineIds: ['line-1'], draft: draftFor(detail, ['line-1']) })
+    const adjustment = prepareAdjustment({ companyId: 'c', detail, kind: 'physical_return', itemVersions: VERSIONS, lineIds: ['line-1'], draft: draftFor(detail, ['line-1']) })
     const refund = prepareRefund({ companyId: 'c', detail, draft: { ...initialRefundDraft(detail), sourceKey: 'sale_receipt:rec-1', amount: '100,00', effectiveDate: '2026-05-02', reason: 'x' } })
     const recovery = prepareChargeRecovery({ companyId: 'c', detail, draft: { ...initialChargeRecoveryDraft(detail), chargeId: 'charge-fee', amount: '50,00', effectiveDate: '2026-06-15', reason: 'x' } })
 

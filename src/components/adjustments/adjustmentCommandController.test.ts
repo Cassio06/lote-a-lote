@@ -14,6 +14,7 @@ import type {
   SalesAdjustmentOperations,
 } from '../../sales/types'
 import { deferred } from '../sales/saleTestFixtures'
+import { adjustmentResult, recoveryResult, refundResult } from './adjustmentSaleFixtures'
 import {
   getAdjustmentCommandController,
   resetAllAdjustmentCommandControllers,
@@ -40,36 +41,6 @@ function adjustmentInput(key = 'k-adjust'): RecordSaleAdjustmentInput {
   }
 }
 
-function adjustmentResult(input: RecordSaleAdjustmentInput, replayed = false): RecordSaleAdjustmentResult {
-  return {
-    replayed,
-    executionId: 'exec-1',
-    adjustmentId: 'adj-1',
-    saleId: input.saleId,
-    adjustmentKind: input.adjustmentKind,
-    effectiveDate: input.effectiveDate,
-    competenceYear: 2026,
-    competenceMonth: 4,
-    affectedLineCount: 1,
-    returnedItemCount: 1,
-    revenueAdjustmentCents: cents(60001),
-    cancelledReceivableCents: cents(50001),
-    costCompleteness: 'complete',
-    reintegratedCostCents: cents(40000),
-    profitImpactCents: parseMoneyCents(-20001, { allowNegative: true }),
-    returnedItems: [],
-    receivableRemainingCents: cents(0),
-    receivableStatus: 'cancelled',
-    cancelledReceivableTotalCents: cents(50001),
-    adjustedRevenueTotalCents: cents(60001),
-    refundableRemainingTotalCents: cents(50000),
-    adjustmentStatus: 'partial_return',
-    previousVersion: 7,
-    version: 8,
-    recordedAt: '2026-04-20T12:00:00Z',
-  }
-}
-
 function refundInput(key = 'k-refund'): RecordSaleRefundInput {
   return {
     companyId: COMPANY,
@@ -84,32 +55,6 @@ function refundInput(key = 'k-refund'): RecordSaleRefundInput {
   }
 }
 
-function refundResult(input: RecordSaleRefundInput, replayed = false): RecordSaleRefundResult {
-  return {
-    replayed,
-    executionId: 'exec-2',
-    refundId: 'ref-1',
-    cashEntryId: 'cash-9',
-    saleId: input.saleId,
-    saleAdjustmentId: null,
-    sourceKind: input.sourceKind,
-    saleReceiptId: input.saleReceiptId ?? null,
-    carriedReservationPaymentId: null,
-    originReservationPaymentId: null,
-    amountCents: input.amountCents,
-    effectiveDate: input.effectiveDate,
-    paymentMethod: null,
-    reason: input.reason,
-    sourceRefundedTotalCents: input.amountCents,
-    sourceRefundableRemainingCents: cents(0),
-    saleRefundedTotalCents: input.amountCents,
-    saleRefundableRemainingCents: cents(20000),
-    previousVersion: 8,
-    version: 9,
-    recordedAt: '2026-05-02T12:00:00Z',
-  }
-}
-
 function recoveryInput(key = 'k-recovery'): RecordSaleChargeRecoveryInput {
   return {
     companyId: COMPANY,
@@ -120,32 +65,6 @@ function recoveryInput(key = 'k-recovery'): RecordSaleChargeRecoveryInput {
     amountCents: cents(5000),
     effectiveDate: '2026-05-10',
     reason: 'Taxa devolvida',
-  }
-}
-
-function recoveryResult(input: RecordSaleChargeRecoveryInput, replayed = false): RecordSaleChargeRecoveryResult {
-  return {
-    replayed,
-    executionId: 'exec-3',
-    recoveryId: 'rec-1',
-    cashEntryId: 'cash-10',
-    saleId: input.saleId,
-    saleAdjustmentId: null,
-    chargeId: input.chargeId,
-    chargeKind: 'sale_fee',
-    amountCents: input.amountCents,
-    effectiveDate: input.effectiveDate,
-    competenceYear: 2026,
-    competenceMonth: 5,
-    paymentMethod: null,
-    reason: input.reason,
-    creditReference: null,
-    chargeRecoveredTotalCents: input.amountCents,
-    chargeRecoverableRemainingCents: cents(0),
-    saleChargeRecoveredTotalCents: input.amountCents,
-    previousVersion: 9,
-    version: 10,
-    recordedAt: '2026-05-10T12:00:00Z',
   }
 }
 

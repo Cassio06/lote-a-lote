@@ -214,8 +214,13 @@ export interface AdjustmentPrepareOptions {
   readonly kind: AdjustmentKindView
   readonly lineIds: readonly string[]
   readonly draft: AdjustmentDraftView
-  /** Versão atual de cada unidade devolvida; o padrão é a versão após a venda. */
-  readonly itemVersions?: Readonly<Record<string, number>>
+  /**
+   * Versão vigente de cada unidade devolvida, lida do estoque. Obrigatória na devolução física:
+   * sem ela a revisão fica bloqueada. A versão após a venda nunca substitui a vigente.
+   */
+  readonly itemVersions?: Readonly<Record<string, number | undefined>>
+  /** Texto do bloqueio quando a leitura das versões vigentes não foi possível (serviço ausente). */
+  readonly itemVersionsUnavailableMessage?: string
   /** Gera a chave da tentativa; injetável para testes. */
   readonly newKey?: () => string
 }
@@ -225,7 +230,7 @@ function blockedReview<TDraft>(forDraft: TDraft, baseVersion: number, blockers: 
 }
 
 export function prepareAdjustment(options: AdjustmentPrepareOptions): PreparedCommand<AdjustmentReviewView, RecordSaleAdjustmentInput> {
-  const { companyId, detail, kind, lineIds, draft, itemVersions = {}, newKey = () => generateIdempotencyKey('neg04-adjustment') } = options
+  const { companyId, detail, kind, lineIds, draft, itemVersions = {}, itemVersionsUnavailableMessage, newKey = () => generateIdempotencyKey('neg04-adjustment') } = options
   const { sale } = detail
   const fail = (message: string) => ({ review: blockedReview(draft, sale.version, [message]), input: null })
 
@@ -247,6 +252,20 @@ export function prepareAdjustment(options: AdjustmentPrepareOptions): PreparedCo
   }
 
   const physicalReturn = kind === 'physical_return'
+  const currentItemVersions = new Map<string, number>()
+  if (physicalReturn) {
+    for (const line of selected) {
+      const version = itemVersions[line.itemId]
+      if (version !== undefined && Number.isInteger(version) && version >= 0) currentItemVersions.set(line.itemId, version)
+    }
+    const unknown = selected.filter((line) => !currentItemVersions.has(line.itemId))
+    if (unknown.length > 0) {
+      if (itemVersionsUnavailableMessage) return fail(itemVersionsUnavailableMessage)
+      return fail(
+        `Atualize a versão atual no estoque de ${unknown.map((line) => line.title).join(', ')} antes de revisar a devolução física.`,
+      )
+    }
+  }
   let preview: ReturnType<typeof computeSaleAdjustmentPreview>
   try {
     preview = computeSaleAdjustmentPreview({
@@ -357,7 +376,7 @@ export function prepareAdjustment(options: AdjustmentPrepareOptions): PreparedCo
     lines: selected.map((line) => ({
       saleLineId: line.id,
       physicalReturn,
-      expectedItemVersion: physicalReturn ? (itemVersions[line.itemId] ?? line.itemVersionAfterSale) : null,
+      expectedItemVersion: physicalReturn ? (currentItemVersions.get(line.itemId) ?? null) : null,
       revenueAdjustmentCents: revenueByLine.get(line.id) ?? zero,
     })),
   }

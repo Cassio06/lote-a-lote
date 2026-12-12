@@ -24,6 +24,8 @@ export interface ReturnedPiecePanelProps {
   /** Leva ao fluxo de descarte desta peça; ausente, o botão não aparece. */
   readonly onStartDisposal?: (piece: ReturnedPieceView) => void
   readonly onReloadPiece?: () => void
+  /** Abre a venda de origem do ciclo; ausente, o botão não aparece. */
+  readonly onOpenOriginalSale?: () => void
 }
 
 function ReturnedPieceBody({
@@ -33,6 +35,7 @@ function ReturnedPieceBody({
   onReturnToAvailable,
   onStartDisposal,
   onReloadPiece,
+  onOpenOriginalSale,
 }: Omit<ReturnedPiecePanelProps, 'piece' | 'onRetry'> & { readonly piece: ReturnedPieceView }) {
   const [confirming, setConfirming] = useState(false)
   const confirmRef = useFocusWhen<HTMLHeadingElement>(confirming)
@@ -48,7 +51,7 @@ function ReturnedPieceBody({
     <Panel
       id={`peca-devolvida-${piece.itemId}`}
       title={piece.label}
-      note="A peça volta da venda para avaliação. Ela só fica disponível depois da sua confirmação explícita."
+      note="A peça volta da venda para avaliação. Ela só fica disponível depois de uma avaliação aprovada."
     >
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={inEvaluation ? 'attention' : 'gain'}>{OPERATIONAL_STATUS_LABELS[piece.status]}</Badge>
@@ -66,6 +69,12 @@ function ReturnedPieceBody({
           note={piece.inspection.updatedAt ? formatIsoDatePtBr(piece.inspection.updatedAt.slice(0, 10)) : undefined}
         />
       </dl>
+
+      {onOpenOriginalSale ? (
+        <button type="button" onClick={onOpenOriginalSale} className={`${SECONDARY_BUTTON} self-start`}>
+          Abrir venda original
+        </button>
+      ) : null}
 
       <section aria-labelledby={`custo-${piece.itemId}`} className="flex flex-col gap-2">
         <h3 id={`custo-${piece.itemId}`} className="text-sm font-bold text-[var(--hm-text)]">

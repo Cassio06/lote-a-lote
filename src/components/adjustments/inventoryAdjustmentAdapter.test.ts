@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { parseMoneyCents } from '../../domain/contracts'
-import type { InventoryItemEventRecord, ItemOperationalStatus } from '../../domain/contracts'
-import type { InventoryCycleRecord, InventoryItemDetail, RecordDisposalResult } from '../../inventory/types'
-import { inventoryRow } from '../sales/saleTestFixtures'
+import type { ItemOperationalStatus } from '../../domain/contracts'
+import type { RecordDisposalResult } from '../../inventory/types'
+import { event, detail, type DetailOptions } from './adjustmentInventoryFixtures'
 import {
   describeDisposalOutcome,
   initialDisposalDraft,
@@ -13,76 +13,6 @@ import {
 } from './inventoryAdjustmentAdapter'
 
 const cents = (value: number) => parseMoneyCents(value)
-
-function event(type: InventoryItemEventRecord['event_type'], recordedAt: string, summary = 'Resumo'): InventoryItemEventRecord {
-  return {
-    id: `ev-${type}-${recordedAt}`,
-    company_id: 'comp-1',
-    item_id: 'item-1',
-    acquisition_id: null,
-    event_type: type,
-    previous_status: null,
-    new_status: null,
-    business_date: recordedAt.slice(0, 10),
-    recorded_at: recordedAt,
-    actor_user_id: null,
-    actor_source: 'user',
-    command_execution_id: null,
-    summary,
-    details: {},
-  }
-}
-
-function cycle(patch: Partial<InventoryCycleRecord> = {}): InventoryCycleRecord {
-  return {
-    id: 'cyc-2',
-    cycleNumber: 2,
-    entryDate: '2026-12-01',
-    originSaleId: 'sale-1',
-    baseCostState: 'known',
-    baseCostCents: cents(40000),
-    baseAllocatedCostCents: cents(40000),
-    baseDirectCostCents: cents(0),
-    baseDirectCostEntryCount: 0,
-    baseCostOrigin: 'sale_line',
-    previousItemVersion: 5,
-    actorUserId: 'user-1',
-    recordedAt: '2026-12-01T10:00:00Z',
-    ...patch,
-  } as InventoryCycleRecord
-}
-
-interface DetailOptions {
-  readonly status?: ItemOperationalStatus
-  readonly total?: number | null
-  readonly cycleBase?: number | null
-  readonly cycleNumber?: number
-  readonly events?: readonly InventoryItemEventRecord[]
-  readonly cycles?: readonly InventoryCycleRecord[]
-}
-
-function detail(options: DetailOptions = {}): InventoryItemDetail {
-  const base = inventoryRow('item-1', 'SKU-0001', 6, { cost: 60000 })
-  const total = options.total === undefined ? 45000 : options.total
-  const row = {
-    ...base,
-    item: { ...base.item, operational_status: options.status ?? 'returned_for_inspection', serial_number: 'SN-1' },
-    cycleNumber: options.cycleNumber ?? 2,
-    cycleEntryDate: '2026-12-01',
-    cycleBaseCostCents: options.cycleBase === undefined ? cents(40000) : options.cycleBase === null ? null : cents(options.cycleBase),
-    directCostCents: cents(5000),
-    totalCostCents: total === null ? null : cents(total),
-  } as InventoryItemDetail['row']
-  return {
-    row,
-    origin: null,
-    events: options.events ?? [],
-    cycles: options.cycles ?? [cycle()],
-    disposal: null,
-    businessDate: '2026-12-11',
-    timezone: 'America/Sao_Paulo',
-  }
-}
 
 const baseDraft = { date: '2026-12-10', reasonCode: 'irreparable_defect', reasonNote: '' }
 

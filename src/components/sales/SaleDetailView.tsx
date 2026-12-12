@@ -14,6 +14,12 @@ import {
   computeSaleMarginPercent,
 } from '../../domain/sales'
 import type { SaleDetail, SaleLineItem, SalesService } from '../../sales/types'
+import {
+  SaleAdjustmentsWorkspace,
+  type AdjustmentCommandController,
+  type AdjustmentSnapshot,
+  type ItemVersionSource,
+} from '../adjustments'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ArrowLeftIcon, RefreshIcon } from '../Icons'
 import { describeMethod, plural } from '../reservations/reservationFormat'
@@ -30,6 +36,10 @@ interface SaleDetailViewProps {
   readonly service: SalesService
   readonly controller: PendingSaleController
   readonly snapshot: PendingSaleSnapshot
+  /** Ajustes pós-venda; ausentes quando o serviço do ambiente não oferece as operações. */
+  readonly adjustmentController?: AdjustmentCommandController | null
+  readonly adjustmentSnapshot?: AdjustmentSnapshot | null
+  readonly inventoryService?: ItemVersionSource | null
   readonly backLabel: string
   readonly onBack: () => void
   readonly onOpenInventoryItem?: (itemId: string) => void
@@ -58,6 +68,9 @@ export function SaleDetailView({
   service,
   controller,
   snapshot,
+  adjustmentController = null,
+  adjustmentSnapshot = null,
+  inventoryService = null,
   backLabel,
   onBack,
   onOpenInventoryItem,
@@ -69,6 +82,7 @@ export function SaleDetailView({
   const [reloadToken, setReloadToken] = useState(0)
   const [load, setLoad] = useState<DetailLoad | null>(null)
   const [mode, setMode] = useState<ActionMode | null>(null)
+  const [adjustmentOpen, setAdjustmentOpen] = useState(false)
   const [seenConfirmed, setSeenConfirmed] = useState(snapshot.confirmed)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const focusedHeading = useRef(false)
@@ -106,7 +120,8 @@ export function SaleDetailView({
   const reloading = load === null || load.requestKey !== requestKey
   const loadError = reloading ? null : load.error
   const outdated = reloading || loadError !== null
-  const locked = snapshot.marker !== null
+  // Uma tentativa pendente de ajuste ou de venda trava as demais gravações desta venda.
+  const locked = snapshot.marker !== null || adjustmentSnapshot?.marker != null
 
   useEffect(() => {
     if (detail && !focusedHeading.current) {
@@ -506,7 +521,26 @@ export function SaleDetailView({
             ) : null}
           </Panel>
 
-          {mode === null ? (
+          {adjustmentController && adjustmentSnapshot ? (
+            <SaleAdjustmentsWorkspace
+              key={`${detail.sale.id}`}
+              companyId={companyId}
+              detail={detail}
+              controller={adjustmentController}
+              snapshot={adjustmentSnapshot}
+              inventory={inventoryService}
+              outdated={outdated}
+              externalLockReason={
+                snapshot.marker !== null
+                  ? 'Há uma confirmação de venda pendente. Resolva-a antes de iniciar um ajuste.'
+                  : undefined
+              }
+              onReloadSale={reload}
+              onFlowOpenChange={setAdjustmentOpen}
+            />
+          ) : null}
+
+          {mode === null && !adjustmentOpen ? (
             <ActionBar
               summary={
                 <>
