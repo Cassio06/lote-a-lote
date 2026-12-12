@@ -1,12 +1,14 @@
 /**
- * Tela de Inteligência (BI-01): série mensal por competência, evidências por mês, fechamento e
- * cobertura, recorde com empate, caixa efetivo com janela e escopo, e origem por aquisição.
+ * Tela de Inteligência (BI-01): série mensal por competência, evidências por mês, conferência e
+ * fechamento mensal auditável (política v1), resultado após despesas gerais separado do lucro por
+ * competência, recorde com empate, caixa efetivo com janela e escopo, e origem por aquisição.
  *
- * Consome somente `AnalyticsService` (contrato `bi-01-contract.v1`). A tela não calcula resultado
- * financeiro: apresenta o que o contrato devolveu, com cada estado (ausência, parcial, zero
- * confirmado, prejuízo, fechamento pendente, histórico só com mês, caixa omitido) distinguível.
+ * Consome somente `AnalyticsService` / `PeriodClosingService` (contratos `bi-01-contract.v1` e
+ * `bi-01-closing.v1`). A tela não calcula resultado financeiro: apresenta o que o contrato
+ * devolveu, com cada estado (ausência, parcial, zero confirmado, prejuízo, fechamento pendente,
+ * fechamento invalidado, histórico só com mês, caixa omitido) distinguível.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   ANALYTICS_DATA_SOURCE_LABELS,
   createDefaultMonthlyAnalyticsQuery,
@@ -22,21 +24,38 @@ import { ITEM_CONDITION_LABELS } from '../../domain/acquisitions'
 import { SALE_CHANNEL_LABELS } from '../../domain/sales'
 import { ReadError } from '../exchanges/exchangeUi'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
-import { RefreshIcon } from '../Icons'
+import { CheckCircleIcon, RefreshIcon } from '../Icons'
 import { AnalyticsControls, type SelectOption, type WindowPreset } from './AnalyticsControls'
 import { CashPanel } from './CashPanel'
 import { ChartLegend, MonthlyChart, type ChartCashMode } from './MonthlyChart'
 import { MonthEvidencePanel } from './MonthEvidencePanel'
 import { MonthLedger } from './MonthLedger'
 import { OriginPanel } from './OriginPanel'
+import { PendingPeriodClosingPanel } from './PendingPeriodClosingPanel'
 import { ReconciledPanel } from './ReconciledPanel'
 import { RecordPanel } from './RecordPanel'
-import { buildLegacyRows, buildOperationalRows, describeWindow, type MonthRow } from './analyticsModel'
+import {
+  buildLegacyRows,
+  buildOperationalRows,
+  describeWindow,
+  type MonthRow,
+} from './analyticsModel'
 import { Card, EmptyNote, Notice } from './analyticsUi'
 import { SMALL_TEXT } from './analyticsStyles'
+import {
+  IDLE_PENDING_PERIOD_CLOSING_SNAPSHOT,
+  clearPendingPeriodClosingMarkersOutsideScope,
+  getPendingPeriodClosingController,
+  hasPeriodClosingWriteSupport,
+  type PendingPeriodClosingController,
+  type PendingPeriodClosingSnapshot,
+  type PeriodClosingResolution,
+} from './pendingPeriodClosingController'
 
 export interface AnalyticsSectionProps {
   readonly companyId: string
+  /** Identificador do usuário autenticado para escopo do marcador opaco de fechamento. */
+  readonly userId?: string
   readonly service: AnalyticsService | null
   /** Data de negócio da empresa (`YYYY-MM-DD`); define o mês final da janela padrão. */
   readonly businessDate: string
@@ -60,6 +79,8 @@ export interface AnalyticsViewState {
   readonly selectedMonth: CompetenceMonthKey | null
 }
 
+const FALLBACK_SESSION_USER_SCOPE = '__session__'
+
 export function AnalyticsSection({ service, ...props }: AnalyticsSectionProps) {
   if (!service) {
     return (
@@ -68,8 +89,16 @@ export function AnalyticsSection({ service, ...props }: AnalyticsSectionProps) {
       </p>
     )
   }
-  // A troca de empresa descarta consulta, seleção e filtros.
-  return <AnalyticsWorkspace key={props.companyId} service={service} {...props} />
+  const effectiveUserId = props.userId?.trim() || FALLBACK_SESSION_USER_SCOPE
+  // A troca de usuário ou empresa descarta consulta, seleção, filtros e conferência aberta.
+  return (
+    <AnalyticsWorkspace
+      key={`${effectiveUserId}:${props.companyId}`}
+      service={service}
+      effectiveUserId={effectiveUserId}
+      {...props}
+    />
+  )
 }
 
 interface Load {
@@ -89,8 +118,17 @@ function shiftMonth(key: CompetenceMonthKey, delta: number): CompetenceMonthKey 
   return formatCompetenceMonthKey(Math.floor(index / 12), (index % 12) + 1)
 }
 
+function subscribeNoop(): () => void {
+  return () => undefined
+}
+
+function getIdleSnapshot(): PendingPeriodClosingSnapshot {
+  return IDLE_PENDING_PERIOD_CLOSING_SNAPSHOT
+}
+
 function AnalyticsWorkspace({
   companyId,
+  effectiveUserId,
   service,
   businessDate,
   initialQuery,
@@ -102,14 +140,48 @@ function AnalyticsWorkspace({
   onOpenSale,
   onOpenInventoryItem,
   onOpenAcquisition,
-}: AnalyticsSectionProps & { readonly service: AnalyticsService }) {
-  const [query, setQuery] = useState<MonthlyAnalyticsQuery>(() => initialQuery ?? createDefaultMonthlyAnalyticsQuery(businessDate))
+}: AnalyticsSectionProps & {
+  readonly service: AnalyticsService
+  readonly effectiveUserId: string
+}) {
+  const [query, setQuery] = useState<MonthlyAnalyticsQuery>(
+    () => initialQuery ?? createDefaultMonthlyAnalyticsQuery(businessDate),
+  )
   const [reloadToken, setReloadToken] = useState(0)
   const [load, setLoad] = useState<Load | null>(null)
   const [pickedKey, setPickedKey] = useState<CompetenceMonthKey | null>(initialSelectedMonth)
   const [catalog, setCatalog] = useState<Catalog>({ acquisitions: new Map(), categories: new Set() })
   const evidenceHeadingRef = useRef<HTMLHeadingElement>(null)
-  const requestKey = `${companyId}|${JSON.stringify(query)}|${reloadToken}`
+
+  const closingService = useMemo(
+    () => (hasPeriodClosingWriteSupport(service) ? service : null),
+    [service],
+  )
+  const pendingController: PendingPeriodClosingController | null = useMemo(
+    () =>
+      closingService
+        ? getPendingPeriodClosingController(closingService, effectiveUserId, companyId)
+        : null,
+    [closingService, companyId, effectiveUserId],
+  )
+
+  const pendingSnapshot = useSyncExternalStore(
+    pendingController ? pendingController.subscribe : subscribeNoop,
+    pendingController ? pendingController.getSnapshot : getIdleSnapshot,
+    pendingController ? pendingController.getSnapshot : getIdleSnapshot,
+  )
+
+  useEffect(() => {
+    clearPendingPeriodClosingMarkersOutsideScope(effectiveUserId, companyId)
+    pendingController?.sync()
+  }, [companyId, effectiveUserId, pendingController])
+
+  useEffect(() => {
+    if (!pendingController) return
+    pendingController.setHandlers({ onSessionExpired })
+  }, [onSessionExpired, pendingController])
+
+  const requestKey = `${companyId}|${JSON.stringify(query)}|${reloadToken}|${pendingSnapshot.refreshNeeded}`
 
   useEffect(() => {
     let active = true
@@ -126,7 +198,12 @@ function AnalyticsWorkspace({
           const acquisitions = new Map(previous.acquisitions)
           const categories = new Set(previous.categories)
           for (const rollup of report.acquisitionRollups) {
-            if (rollup.originAcquisitionId) acquisitions.set(rollup.originAcquisitionId, rollup.originAcquisitionTitle ?? rollup.originAcquisitionId)
+            if (rollup.originAcquisitionId) {
+              acquisitions.set(
+                rollup.originAcquisitionId,
+                rollup.originAcquisitionTitle ?? rollup.originAcquisitionId,
+              )
+            }
           }
           for (const unit of report.unitOrigins) categories.add(unit.category)
           return { acquisitions, categories }
@@ -149,7 +226,10 @@ function AnalyticsWorkspace({
 
   const retry = useCallback(() => setReloadToken((previous) => previous + 1), [])
 
-  const businessMonth = useMemo(() => formatCompetenceMonthKey(...monthParts(businessDate)), [businessDate])
+  const businessMonth = useMemo(
+    () => formatCompetenceMonthKey(...monthParts(businessDate)),
+    [businessDate],
+  )
   const monthOptions = useMemo(() => {
     const first = earliestMonth ?? shiftMonth(businessMonth, -71)
     try {
@@ -158,21 +238,32 @@ function AnalyticsWorkspace({
       return [businessMonth]
     }
   }, [businessMonth, earliestMonth])
-  const presets = useMemo<Record<WindowPreset, { startMonth: CompetenceMonthKey; endMonth: CompetenceMonthKey }>>(() => {
+  const presets = useMemo<
+    Record<WindowPreset, { startMonth: CompetenceMonthKey; endMonth: CompetenceMonthKey }>
+  >(() => {
     const { competenceYear } = parseCompetenceMonthKey(businessMonth)
     return {
       last6: { startMonth: shiftMonth(businessMonth, -5), endMonth: businessMonth },
       last12: { startMonth: shiftMonth(businessMonth, -11), endMonth: businessMonth },
       thisYear: { startMonth: formatCompetenceMonthKey(competenceYear, 1), endMonth: businessMonth },
-      previousYear: { startMonth: formatCompetenceMonthKey(competenceYear - 1, 1), endMonth: formatCompetenceMonthKey(competenceYear - 1, 12) },
+      previousYear: {
+        startMonth: formatCompetenceMonthKey(competenceYear - 1, 1),
+        endMonth: formatCompetenceMonthKey(competenceYear - 1, 12),
+      },
     }
   }, [businessMonth])
 
   const acquisitionOptions = useMemo<readonly SelectOption[]>(
-    () => Array.from(catalog.acquisitions, ([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, 'pt-BR')),
+    () =>
+      Array.from(catalog.acquisitions, ([value, label]) => ({ value, label })).sort((a, b) =>
+        a.label.localeCompare(b.label, 'pt-BR'),
+      ),
     [catalog.acquisitions],
   )
-  const allCategories = useMemo(() => Array.from(new Set([...categoryOptions, ...catalog.categories])), [categoryOptions, catalog.categories])
+  const allCategories = useMemo(
+    () => Array.from(new Set([...categoryOptions, ...catalog.categories])),
+    [categoryOptions, catalog.categories],
+  )
 
   const report = load?.report ?? null
   const loading = load === null || load.requestKey !== requestKey
@@ -214,7 +305,10 @@ function AnalyticsWorkspace({
       : 'omitted'
     : 'not_applicable'
   const recordSummary = operational?.recordSummary ?? legacy?.recordSummary ?? null
-  const recordKeys = useMemo(() => new Set(recordSummary?.tiedMonths.map((month) => month.competenceKey) ?? []), [recordSummary])
+  const recordKeys = useMemo(
+    () => new Set(recordSummary?.tiedMonths.map((month) => month.competenceKey) ?? []),
+    [recordSummary],
+  )
   const unitsOfMonth =
     operational && operational.query.includeUnitOrigins !== false && selectedKey
       ? operational.unitOrigins.filter((unit) => unit.competenceKey === selectedKey)
@@ -226,7 +320,8 @@ function AnalyticsWorkspace({
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-[var(--hm-text)]">Inteligência</h1>
           <p className="mt-0.5 text-sm text-[var(--hm-text-secondary)]">
-            Resultado mensal por competência, separado do caixa. Cada número diz de que fonte vem e quanto do mês ele cobre.
+            Resultado mensal por competência, separado do caixa. Cada número diz de que fonte vem e
+            quanto do mês ele cobre.
           </p>
         </div>
         <button type="button" onClick={retry} disabled={loading} className={SECONDARY_BUTTON}>
@@ -234,6 +329,17 @@ function AnalyticsWorkspace({
           <span>{refreshing ? 'Atualizando…' : 'Atualizar'}</span>
         </button>
       </div>
+
+      {pendingController ? (
+        <PendingPeriodClosingPanel snapshot={pendingSnapshot} controller={pendingController} />
+      ) : null}
+
+      {pendingController && pendingSnapshot.resolution ? (
+        <ClosingResolutionBanner
+          resolution={pendingSnapshot.resolution}
+          onDismiss={pendingController.dismissResolution}
+        />
+      ) : null}
 
       <AnalyticsControls
         query={query}
@@ -253,7 +359,11 @@ function AnalyticsWorkspace({
 
       {error ? (
         <ReadError
-          title={report ? 'Não foi possível atualizar. Os números abaixo são da última consulta.' : 'Não foi possível carregar a inteligência mensal'}
+          title={
+            report
+              ? 'Não foi possível atualizar. Os números abaixo são da última consulta.'
+              : 'Não foi possível carregar a inteligência mensal'
+          }
           message={error}
           onRetry={retry}
         />
@@ -294,7 +404,11 @@ function AnalyticsWorkspace({
                     <p className={SMALL_TEXT}>
                       Mês selecionado: <strong>{selectedRow.label}</strong>.
                     </p>
-                    <button type="button" onClick={() => selectMonth(selectedRow.key, true)} className={SECONDARY_BUTTON}>
+                    <button
+                      type="button"
+                      onClick={() => selectMonth(selectedRow.key, true)}
+                      className={SECONDARY_BUTTON}
+                    >
                       Ir às evidências de {selectedRow.label}
                     </button>
                   </div>
@@ -303,7 +417,12 @@ function AnalyticsWorkspace({
             )}
           </Card>
 
-          {recordSummary ? <RecordPanel summary={recordSummary} onSelectMonth={(key) => selectMonth(key, true)} /> : null}
+          {recordSummary ? (
+            <RecordPanel
+              summary={recordSummary}
+              onSelectMonth={(key) => selectMonth(key, true)}
+            />
+          ) : null}
 
           <Card
             id="titulo-bi-meses"
@@ -324,6 +443,13 @@ function AnalyticsWorkspace({
             ref={evidenceHeadingRef}
             row={selectedRow}
             units={unitsOfMonth}
+            companyId={companyId}
+            closingService={closingService}
+            listPeriodClosings={service.listPeriodClosings}
+            pendingController={pendingController}
+            pendingSnapshot={pendingSnapshot}
+            closingHistoryReloadToken={pendingSnapshot.refreshNeeded + reloadToken}
+            onSessionExpired={onSessionExpired}
             onOpenSale={onOpenSale}
             onOpenInventoryItem={onOpenInventoryItem}
             onOpenAcquisition={onOpenAcquisition}
@@ -355,6 +481,42 @@ function AnalyticsWorkspace({
   )
 }
 
+function ClosingResolutionBanner({
+  resolution,
+  onDismiss,
+}: {
+  readonly resolution: PeriodClosingResolution
+  readonly onDismiss: () => void
+}) {
+  const role = resolution.tone === 'error' ? 'alert' : 'status'
+  const badgeClass =
+    resolution.tone === 'success'
+      ? 'hm-badge-gain'
+      : resolution.tone === 'info'
+        ? 'hm-badge-action'
+        : 'hm-badge-attention'
+  return (
+    <div
+      role={role}
+      className={`${badgeClass} flex min-w-0 flex-wrap items-start justify-between gap-3 rounded-2xl p-4 text-sm`}
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-2">
+        {resolution.tone === 'success' ? (
+          <CheckCircleIcon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+        ) : null}
+        <p className="min-w-0 break-words font-semibold">{resolution.message}</p>
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        className={`${SECONDARY_BUTTON} min-h-12 shrink-0`}
+      >
+        Fechar aviso
+      </button>
+    </div>
+  )
+}
+
 function monthParts(businessDate: string): [number, number] {
   const [year, month] = businessDate.split('-')
   return [Number(year), Number(month)]
@@ -372,10 +534,16 @@ function QueryScope({
     `Fonte: ${ANALYTICS_DATA_SOURCE_LABELS[q.source]}`,
     `Janela: ${describeWindow(q.startMonth, q.endMonth)}`,
   ]
-  if (q.acquisitionId) chips.push(`Aquisição: ${acquisitions.get(q.acquisitionId) ?? q.acquisitionId}`)
+  if (q.acquisitionId) {
+    chips.push(`Aquisição: ${acquisitions.get(q.acquisitionId) ?? q.acquisitionId}`)
+  }
   if (q.category) chips.push(`Categoria: ${q.category}`)
-  if (q.condition && q.condition !== 'all') chips.push(`Condição: ${ITEM_CONDITION_LABELS[q.condition]}`)
-  if (q.salesChannel && q.salesChannel !== 'all') chips.push(`Canal: ${SALE_CHANNEL_LABELS[q.salesChannel]}`)
+  if (q.condition && q.condition !== 'all') {
+    chips.push(`Condição: ${ITEM_CONDITION_LABELS[q.condition]}`)
+  }
+  if (q.salesChannel && q.salesChannel !== 'all') {
+    chips.push(`Canal: ${SALE_CHANNEL_LABELS[q.salesChannel]}`)
+  }
   if (report.source === 'operational') {
     chips.push(
       report.cashSeries.status === 'available'
@@ -387,10 +555,16 @@ function QueryScope({
   }
   return (
     <section aria-label="Escopo da consulta exibida" className="flex min-w-0 flex-col gap-1.5">
-      <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">Consulta exibida · {report.businessDate && `dados até ${report.businessDate.split('-').reverse().join('/')}`}</p>
+      <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">
+        Consulta exibida ·{' '}
+        {report.businessDate && `dados até ${report.businessDate.split('-').reverse().join('/')}`}
+      </p>
       <ul className="flex flex-wrap gap-2">
         {chips.map((chip) => (
-          <li key={chip} className="hm-badge-neutral max-w-full rounded-full px-2.5 py-1 text-xs font-semibold break-words">
+          <li
+            key={chip}
+            className="hm-badge-neutral max-w-full rounded-full px-2.5 py-1 text-xs font-semibold break-words"
+          >
             {chip}
           </li>
         ))}
@@ -403,12 +577,14 @@ function PendingPolicies() {
   return (
     <section aria-labelledby="titulo-bi-pendencias" className="flex min-w-0 flex-col gap-2">
       <h2 id="titulo-bi-pendencias" className="text-sm font-bold text-[var(--hm-text)]">
-        O que esta tela ainda não decide
+        Políticas ativas e pontos ainda em aberto
       </h2>
       <Notice tone="action" role="note">
-        Resultado após despesas gerais e fechamento depois delas seguem pendentes (D-19): as
-        despesas aparecem só como referência, sem entrar no lucro. O limite mínimo de amostra para rankings e a política definitiva de recuperação de
-        capital (BI-03, D-22) também não estão definidos.
+        O fechamento mensal explícito (v1) e o resultado após despesas gerais operacional já estão
+        disponíveis como indicador separado, sem alterar o lucro por competência nem o recorde.
+        Seguem pendentes: visão consolidada conciliada (MIG-03, D-11 e D-18), dedução automática de
+        despesas no legado, limiar mínimo de amostra para rankings (BI-02, D-19) e política
+        definitiva de recuperação de capital (BI-03, D-22).
       </Notice>
     </section>
   )

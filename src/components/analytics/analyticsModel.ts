@@ -9,16 +9,25 @@ import type { AggregateMoneyCents, LegacyDatePrecision, MoneyCents } from '../..
 import { formatBrlCents } from '../../domain/acquisitions'
 import {
   METRIC_UNAVAILABLE_REASON_LABELS,
+  RESULT_AFTER_GENERAL_EXPENSES_UNAVAILABLE_REASON_LABELS,
   type AnalyticsDataSource,
   type CompetenceMonthKey,
+  type ConcreteAnalyticsDataSource,
   type LegacyMonthlyAnalyticsReport,
+  type LegacyMonthlyCompetencePoint,
   type MetricUnavailableReason,
   type MetricValue,
   type MonthlyCashPoint,
   type OperationalMonthlyAnalyticsReport,
+  type OperationalResultAfterGeneralExpenses,
+  type PeriodClosingBlockingReason,
+  type PeriodClosingEvidenceSummary,
+  type PeriodClosingHistoryValidationStatus,
+  type PeriodClosingInvalidationReason,
   type PeriodClosingStatus,
   type PeriodCoverageStatus,
   type RecordEligibilityEvaluation,
+  type ResultAfterGeneralExpensesUnavailableReason,
 } from '../../analytics'
 
 const MONTH_ABBREVIATIONS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'] as const
@@ -93,8 +102,103 @@ export const SHORT_REASON_LABELS: Record<MetricUnavailableReason, string> = {
   pending_d19_policy: 'Política pendente (D-19)',
 }
 
+export const SHORT_RESULT_AFTER_EXPENSES_REASON_LABELS: Record<
+  ResultAfterGeneralExpensesUnavailableReason,
+  string
+> = {
+  ...SHORT_REASON_LABELS,
+  general_expenses_coverage_unattested: 'Despesas não atestadas',
+  closing_invalidated_by_retroactive_change: 'Fechamento invalidado',
+  narrow_filter_excludes_company_general_expenses: 'Indisponível com filtro',
+  legacy_expense_deduction_disabled_pending_mig03_d11_d18: 'Sem dedução no legado',
+}
+
 export function reasonLabel(reason: MetricUnavailableReason): string {
   return METRIC_UNAVAILABLE_REASON_LABELS[reason]
+}
+
+export function resultAfterExpensesReasonLabel(
+  reason: ResultAfterGeneralExpensesUnavailableReason,
+): string {
+  return RESULT_AFTER_GENERAL_EXPENSES_UNAVAILABLE_REASON_LABELS[reason]
+}
+
+export function describeResultAfterGeneralExpenses(
+  metric: OperationalResultAfterGeneralExpenses | LegacyMonthlyCompetencePoint['resultAfterGeneralExpenses'],
+): MetricDisplay {
+  if (metric.status === 'available') {
+    const text = formatBrlCents(metric.value)
+    const tone: MetricTone =
+      metric.value < 0n ? 'negative' : metric.value === 0n ? 'zero' : 'value'
+    const deducted = formatBrlCents(metric.deductedGeneralExpensesCents)
+    const note =
+      metric.deductedObligationCount > 0
+        ? `Deduz ${deducted} (${metric.deductedObligationCount} despesa(s) geral(is) confirmada(s)). Não altera o lucro por competência nem o recorde.`
+        : 'Nenhuma despesa geral confirmada a deduzir (cobertura atestada). Não altera o lucro por competência nem o recorde.'
+    return {
+      tone,
+      text,
+      note,
+      spoken:
+        metric.value < 0n
+          ? `${text} (resultado negativo após despesas gerais). ${note}`
+          : `${text}. ${note}`,
+    }
+  }
+  const fullReason = resultAfterExpensesReasonLabel(metric.reason)
+  return {
+    tone: 'unavailable',
+    text: SHORT_RESULT_AFTER_EXPENSES_REASON_LABELS[metric.reason],
+    note: fullReason,
+    spoken: `Indisponível. ${fullReason}`,
+  }
+}
+
+export const CLOSING_BLOCKING_REASON_LABELS: Record<PeriodClosingBlockingReason, string> = {
+  current_or_future_month_not_closable:
+    'Mês em curso ou futuro não pode ser fechado. Somente competências estritamente passadas no fuso da empresa podem ser fechadas.',
+  already_closed_with_current_evidence:
+    'Esta competência já possui um fechamento válido com a mesma evidência atual (nenhuma alteração nova a reconferir).',
+}
+
+export const CLOSING_HISTORY_STATUS_LABELS: Record<
+  PeriodClosingHistoryValidationStatus,
+  { readonly label: string; readonly tone: TagTone; readonly icon: TagIcon }
+> = {
+  valid: {
+    label: 'Válido',
+    tone: 'gain',
+    icon: 'check',
+  },
+  invalidated_by_retroactive_change: {
+    label: 'Invalidado por alteração retroativa',
+    tone: 'attention',
+    icon: 'alert',
+  },
+  superseded: {
+    label: 'Substituído por conferência posterior',
+    tone: 'neutral',
+    icon: 'clock',
+  },
+}
+
+export function describeInvalidationReason(
+  reason: PeriodClosingInvalidationReason,
+  source: ConcreteAnalyticsDataSource,
+): string {
+  if (reason === 'activity_changed') {
+    return source === 'legacy'
+      ? 'Alteração retroativa nos registros históricos de venda da competência'
+      : 'Alteração retroativa em vendas, ajustes pós-venda, recuperações de encargo ou descartes'
+  }
+  return source === 'legacy'
+    ? 'Alteração retroativa nas despesas históricas da competência'
+    : 'Alteração retroativa nas despesas gerais confirmadas da competência'
+}
+
+export function shortFingerprint(fingerprint: string): string {
+  const trimmed = fingerprint.trim()
+  return trimmed.length > 12 ? `${trimmed.slice(0, 12)}…` : trimmed
 }
 
 export type MetricTone = 'value' | 'negative' | 'zero' | 'partial' | 'unavailable'
@@ -268,19 +372,31 @@ const MONTH_ONLY_TAG: StateTag = {
   description: 'O histórico informa apenas o mês, sem dia. Comparações entre frações do mês não se aplicam.',
 }
 
+const INVALIDATED_CLOSING_TAG: StateTag = {
+  id: 'closing_invalidated',
+  label: 'Fechamento invalidado',
+  shortLabel: 'Invalidado',
+  tone: 'attention',
+  icon: 'alert',
+  description: 'Alteração retroativa invalidou o fechamento anterior. O mês exige nova conferência.',
+}
+
 export interface MonthTagInput {
   readonly closingStatus: PeriodClosingStatus
   readonly coverageStatus: PeriodCoverageStatus
   readonly hasNegativeResult: boolean
   /** Verdadeiro só no histórico legado cujo mês tem registros sem dia (`month_only`). */
   readonly monthOnly: boolean
+  /** Verdadeiro quando o fechamento persistido foi invalidado por alteração retroativa. */
+  readonly closingInvalidated?: boolean
 }
 
-/** Etiquetas de estado do mês, em ordem fixa: fechamento, cobertura, prejuízo e precisão da data. */
+/** Etiquetas de estado do mês, em ordem fixa: fechamento, invalidação, cobertura, prejuízo e precisão da data. */
 export function monthTags(input: MonthTagInput): readonly StateTag[] {
   const tags: StateTag[] = []
   // Mês sem registro nenhum não ganha etiqueta de fechamento: "pendente" seria ruído sobre "sem dados".
   if (input.coverageStatus !== 'no_data') tags.push(CLOSING_TAGS[input.closingStatus])
+  if (input.closingInvalidated) tags.push(INVALIDATED_CLOSING_TAG)
   const coverage = COVERAGE_TAGS[input.coverageStatus]
   if (coverage) tags.push(coverage)
   if (input.hasNegativeResult) tags.push(LOSS_TAG)
@@ -338,11 +454,14 @@ export interface LegacyOriginRefs {
 
 export interface MonthRow {
   readonly key: CompetenceMonthKey
+  readonly competenceYear: number
+  readonly competenceMonth: number
   readonly label: string
   readonly longLabel: string
   readonly source: Exclude<AnalyticsDataSource, 'reconciled'>
   readonly closingStatus: PeriodClosingStatus
   readonly closedAt: string | null
+  readonly closingEvidence: PeriodClosingEvidenceSummary | null
   readonly coverageStatus: PeriodCoverageStatus
   readonly dailyGranularityAvailable: boolean
   readonly datePrecisions: readonly LegacyDatePrecision[]
@@ -354,9 +473,13 @@ export interface MonthRow {
   readonly roi: MetricValue<number>
   readonly hasNegativeResult: boolean
   readonly tags: readonly StateTag[]
-  /** Despesas gerais registradas, só como referência separada (D-19: não entram no lucro). */
+  /** Despesas gerais registradas, mantidas separadas do lucro por competência. */
   readonly generalExpensesReferenceCents: AggregateMoneyCents
   readonly generalExpensesReferenceCount: number | null
+  /** Resultado após despesas gerais v1 (disponível somente no operacional fechado e atestado, sem filtro estreito). */
+  readonly resultAfterGeneralExpenses:
+    | OperationalResultAfterGeneralExpenses
+    | LegacyMonthlyCompetencePoint['resultAfterGeneralExpenses']
   readonly evidence: readonly EvidenceCount[]
   readonly origin: OperationalOriginRefs | LegacyOriginRefs
   readonly cash: MonthlyCashPoint | null
@@ -369,11 +492,14 @@ export function buildOperationalRows(report: OperationalMonthlyAnalyticsReport):
   }
   return report.competenceSeries.map((point) => ({
     key: point.competenceKey,
+    competenceYear: point.competenceYear,
+    competenceMonth: point.competenceMonth,
     label: monthLabel(point.competenceKey),
     longLabel: monthLabelLong(point.competenceKey),
     source: 'operational',
     closingStatus: point.closingStatus,
     closedAt: point.closedAt,
+    closingEvidence: point.closingEvidence,
     coverageStatus: point.coverageStatus,
     dailyGranularityAvailable: point.dailyGranularityAvailable,
     datePrecisions: [],
@@ -384,9 +510,16 @@ export function buildOperationalRows(report: OperationalMonthlyAnalyticsReport):
     margin: point.marginPercent,
     roi: point.roiPercent,
     hasNegativeResult: point.hasNegativeRealizedResult,
-    tags: monthTags({ ...point, hasNegativeResult: point.hasNegativeRealizedResult, monthOnly: false }),
+    tags: monthTags({
+      ...point,
+      hasNegativeResult: point.hasNegativeRealizedResult,
+      monthOnly: false,
+      closingInvalidated:
+        point.closingEvidence?.validationStatus === 'invalidated_by_retroactive_change',
+    }),
     generalExpensesReferenceCents: point.recordedGeneralExpensesReferenceCents,
     generalExpensesReferenceCount: point.originRefs.generalExpenseObligationIds.length,
+    resultAfterGeneralExpenses: point.resultAfterGeneralExpenses,
     evidence: [
       { id: 'sales', label: 'Vendas', count: point.saleCount },
       { id: 'units', label: 'Unidades vendidas', count: point.soldUnitCount },
@@ -405,11 +538,14 @@ export function buildOperationalRows(report: OperationalMonthlyAnalyticsReport):
 export function buildLegacyRows(report: LegacyMonthlyAnalyticsReport): readonly MonthRow[] {
   return report.competenceSeries.map((point) => ({
     key: point.competenceKey,
+    competenceYear: point.competenceYear,
+    competenceMonth: point.competenceMonth,
     label: monthLabel(point.competenceKey),
     longLabel: monthLabelLong(point.competenceKey),
     source: 'legacy',
     closingStatus: point.closingStatus,
     closedAt: point.closedAt,
+    closingEvidence: point.closingEvidence,
     coverageStatus: point.coverageStatus,
     dailyGranularityAvailable: point.dailyGranularityAvailable,
     datePrecisions: point.datePrecisionsPresent,
@@ -420,9 +556,16 @@ export function buildLegacyRows(report: LegacyMonthlyAnalyticsReport): readonly 
     margin: point.marginPercent,
     roi: point.roiPercent,
     hasNegativeResult: point.hasNegativeRealizedResult,
-    tags: monthTags({ ...point, hasNegativeResult: point.hasNegativeRealizedResult, monthOnly: !point.dailyGranularityAvailable }),
+    tags: monthTags({
+      ...point,
+      hasNegativeResult: point.hasNegativeRealizedResult,
+      monthOnly: !point.dailyGranularityAvailable,
+      closingInvalidated:
+        point.closingEvidence?.validationStatus === 'invalidated_by_retroactive_change',
+    }),
     generalExpensesReferenceCents: point.legacyRecordedExpensesCents,
     generalExpensesReferenceCount: point.legacyRecordedExpensesCount,
+    resultAfterGeneralExpenses: point.resultAfterGeneralExpenses,
     evidence: [
       { id: 'records', label: 'Registros do histórico', count: point.legacySaleRecordCount },
       { id: 'quantity', label: 'Quantidade vendida', count: point.totalQuantitySold },
