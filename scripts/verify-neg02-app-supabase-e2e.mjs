@@ -468,6 +468,7 @@ async function main() {
     await cdp.send('Page.enable')
     await cdp.send('Runtime.enable')
     await cdp.send('Log.enable')
+    await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Sao_Paulo' })
     await cdp.send('Network.enable')
 
     // === 1. Mobile 320px: login e verificação da navegação inferior ===

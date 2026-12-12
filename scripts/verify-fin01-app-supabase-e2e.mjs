@@ -403,6 +403,7 @@ async function main() {
     await cdp.send('Page.enable')
     await cdp.send('Runtime.enable')
     await cdp.send('Log.enable')
+    await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Sao_Paulo' })
 
     // Viewport estreito 320x700 desde o início
     await cdp.send('Emulation.setDeviceMetricsOverride', {
