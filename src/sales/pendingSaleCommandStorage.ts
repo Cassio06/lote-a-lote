@@ -3,7 +3,7 @@ import type { SaleCommandType } from './types'
 const STORAGE_KEY_PREFIX = 'hm.neg02.pending-command.v1'
 
 /**
- * Marcador estritamente opaco de tentativa de venda, recebimento garantia ou liquidação de encargo
+ * Marcador estritamente opaco de tentativa de venda, recebimento, garantia ou liquidação de encargo
  * pendente de reconciliação.
  * Nunca armazena valores monetários, cliente, unidades, taxas, fretes, meios ou observações.
  */
