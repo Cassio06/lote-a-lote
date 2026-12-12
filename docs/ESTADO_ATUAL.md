@@ -1,6 +1,6 @@
 # Estado atual do Hardware Manager
 
-Atualizado em 12/12/2026. A frente de trabalho é ALT-01 e BI-03. O MVP tem 18 de 25 marcos obrigatórios com aceite técnico (72%). Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
+Atualizado em 12/12/2026. A frente de trabalho é BI-03. O MVP tem 19 de 25 marcos obrigatórios com aceite técnico (76%). Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
 
 | Entrega | Estado e referência |
 | --- | --- |
@@ -15,15 +15,15 @@ Atualizado em 12/12/2026. A frente de trabalho é ALT-01 e BI-03. O MVP tem 18 d
 
 ## Quadro de trabalho
 
-Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO_ENTREGAS.md). O objetivo do ciclo atual é integrar os alertas de estoque parado e preparar o desempenho das aquisições.
+Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO_ENTREGAS.md). O objetivo do ciclo atual é integrar o desempenho das aquisições.
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
 | Aceite de Cássio | MIG-03 · Conciliação e abertura | Aceite técnico em `e6a385c`, CI `48942161007` verde. Prévia e confirmação integradas, com recuperação por recibo após perda de resposta. Data de corte e saldos reais ficam para o ensaio privado da MIG-05. [Parecer](REVISOES.md#aceite-técnico-integrado-da-mig-03-e-da-bi-01). |
 | Aceite de Cássio | BI-01 · Métricas mensais | Aceite técnico em `e6a385c`, CI `48942161007` verde. Consulta, fechamento e despesas gerais integrados. Visão conciliada segue na BI-04. [Parecer](REVISOES.md#aceite-técnico-integrado-da-mig-03-e-da-bi-01). |
-| Em execução | BI-03 · Desempenho de aquisições | Contrato em implementação. Compara lucro, ROI e recuperação de capital com a linhagem de trocas e as evidências de caixa. [Preparação](tarefas/BI-03-PREPARACAO.md). |
+| Em execução | BI-03 · Desempenho de aquisições | Contrato `8fd495d` com as datas de recuperação do principal pago e de cobertura do contratado. 52 testes focados reexecutados. Leitor e tela em implementação. [Preparação](tarefas/BI-03-PREPARACAO.md). |
 | Aceite de Cássio | BI-02 · Rankings | Aceite técnico em `70a213d`, CI `48947583022` verde e revisão independente sem bloqueios. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-bi-02). |
-| Em execução | ALT-01 · Alertas internos | Backend `6ee57f1` aprovado no CI e integrado à base dos rankings com migrations distintas. Interface `e8f6814` entregue e em montagem no App. |
+| Aceite de Cássio | ALT-01 · Alertas internos | Aceite técnico em `e3f5c54`, CI `48956722505` verde. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-alt-01). |
 | Aceite de Cássio | NEG-04 · Estornos, devoluções e descarte | Aceite técnico em `c17427e`, CI `48921112637` verde. Validação física e integração estável pendentes. [Parecer](REVISOES.md#aceite-técnico-da-neg-04). |
 | Aceite de Cássio | MIG-02 · Confirmação de histórico | Aceite técnico em `4a059bd`, CI `48909851771` verde. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-mig-02). |
 | Aceite de Cássio | MIG-01 · Preparação de planilhas | Aceite técnico em `4fe471c`. Validação física pendente. A efetivação do histórico e o ensaio privado seguem MIG-02/03/05. |

@@ -346,6 +346,14 @@ Aprovada em `70a213d61dc71a5e60c114284fb864e40eb96779` de `feat/bi-02-integracao
 
 O aceite cobre os rankings operacionais e legados por fonte, as métricas por competência, o detalhe da coorte e as lacunas de atribuição e cobertura. A verificação em aparelho físico segue no MVP-01. A visão conciliada segue na BI-04.
 
+## Aceite técnico da ALT-01
+
+Aprovada em `e3f5c54b4a7ebb268b8a17458c5a331d0d214c21` da branch `feat/bi02-alt01-integracao`. Reexecutei os 103 testes focados de App e interface e conferi o diff integrado. O CI passou com 1.284 testes unitários, 267 de integração e upgrade e as jornadas Chromium. [CI final](https://github.com/Cassio06/hardware-manager/actions/runs/48956722505).
+
+A avaliação inicial alimenta o contador e preserva a sessão por empresa. A jornada passou pela suspensão, reavaliação, políticas por categoria, capital com valores parciais, saída por venda e nova avaliação no ciclo aberto pela devolução. A revisão independente do SQL confirmou a proteção nos dois ordenamentos concorrentes de avaliação e saída.
+
+A venda e a devolução foram executadas pelas RPCs na preparação da jornada. O navegador conferiu os efeitos na fila, no estoque e no detalhe. O atalho de categoria usa a busca textual existente do Estoque e pode encontrar menções à categoria em outros campos. Unidades temporariamente bloqueadas entram na próxima avaliação. A validação em aparelho físico segue no MVP-01.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
