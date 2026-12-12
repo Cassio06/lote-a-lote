@@ -796,7 +796,7 @@ function verifyPositionRpcBody(rest, companyId, expected, coverage, label) {
 /** Lê o cartão "Posição empresarial" como a pessoa vê. */
 async function readPositionCard(cdp) {
   return cdp.eval(`(() => {
-    const card = document.getElementById('hm-dash-position');
+    const card = document.querySelector('section[aria-labelledby="hm-dash-position"]');
     if (!card) return null;
     const clean = (value) => (value || '').replace(/[\\s]+/g, ' ').trim();
     const figure = (root) => {
