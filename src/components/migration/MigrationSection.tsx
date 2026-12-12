@@ -698,6 +698,8 @@ function MigrationWorkspace({
           {step === 'preview' ? (
             <PreviewStep
               results={previewResults ?? []}
+              allRefs={refs}
+              rejectedFiles={rejected}
               selections={selections}
               onChangeSelection={handleChangeSelection}
               onBackToMapping={() => goToStep('mapping')}

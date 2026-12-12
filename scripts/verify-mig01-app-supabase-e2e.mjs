@@ -1194,6 +1194,112 @@ function assertMig05Tab(file, sha256, tab) {
   }
 }
 
+/** Confere o JSON baixado (migration-preview-report.v1) contra o manifesto: centavos em texto, zero × ausente e sem bruto. */
+function assertMig05DownloadedReport(corpus, downloadedName, downloadedText) {
+  mig05Expect(downloadedName.endsWith('.json'), 'o relatório baixado deveria ser .json')
+  let report
+  try {
+    report = JSON.parse(downloadedText)
+  } catch (error) {
+    throw new Error(`Ensaio MIG-05: relatório baixado não é JSON válido (${error.message})`, { cause: error })
+  }
+  mig05ExpectEqual(
+    { schemaVersion: report.schemaVersion, effect: report.effect, rejectedFiles: report.rejectedFiles },
+    { schemaVersion: 'migration-preview-report.v1', effect: 'preview_only', rejectedFiles: [] },
+    'cabeçalho do relatório baixado',
+  )
+  mig05ExpectEqual(report.sheets.length, corpus.files.length, 'abas no relatório (10 preparadas + modelo vazio como skipped)')
+  const cents = (value) => (value === null ? null : String(value))
+  for (const file of corpus.files) {
+    const sha = createHash('sha256').update(file.bytes).digest('hex')
+    const sheet = report.sheets.find((item) => item.fileName === file.fileName)
+    mig05Expect(Boolean(sheet), `relatório sem o arquivo ${file.fileName}`)
+    mig05ExpectEqual(sheet.contentSha256, sha, `${file.fileName}: SHA-256 no relatório`)
+    if (file.kind === 'empty_model') {
+      mig05ExpectEqual(
+        { status: sheet.status, layoutKind: sheet.layoutKind },
+        { status: 'skipped', layoutKind: 'empty_sheet' },
+        'modelo vazio deve constar como skipped (aba vazia), não como falha',
+      )
+      continue
+    }
+    const where = `${file.fileName} (relatório)`
+    const ready = file.rows.filter((row) => !row.expectedPending)
+    const sum = (rows, key) => rows.reduce((total, row) => total + (row[key] ?? 0), 0)
+    const known = (rows, key) => rows.filter((row) => row[key] !== null).length
+    mig05ExpectEqual(
+      { status: sheet.status, importMode: sheet.importMode, headerRowNumber: sheet.headerRowNumber },
+      { status: 'prepared', importMode: 'historical_sales', headerRowNumber: 7 },
+      `${where}: identidade`,
+    )
+    mig05ExpectEqual(sheet.salesRows.length, file.rows.length, `${where}: linhas candidatas`)
+    mig05ExpectEqual(sheet.classification.countsByKind.data_sales, file.rows.length, `${where}: classificação de vendas`)
+    mig05ExpectEqual(sheet.classification.countsByKind.control_total, 1, `${where}: classificação do TOTAL`)
+    mig05ExpectEqual(sheet.classification.countsByKind.expense_conference, file.expenseRows.length, `${where}: classificação das despesas`)
+    mig05ExpectEqual(sheet.controlRows.some((row) => row.rowNumber === file.totalRow && row.kind === 'total'), true, `${where}: TOTAL na linha ${file.totalRow}`)
+    mig05ExpectEqual(
+      sheet.expenseRows.map((row) => ({ rowNumber: row.rowNumber, informedAmountCents: row.informedAmountCents })),
+      file.expenseRows.map((row) => ({ rowNumber: row.rowNumber, informedAmountCents: String(row.cents) })),
+      `${where}: despesas em centavos`,
+    )
+    mig05ExpectEqual(
+      sheet.totals.cost,
+      { subtotalCents: String(sum(file.rows, 'expectedCalculatedCostCents')), knownRows: known(file.rows, 'expectedCalculatedCostCents'), totalRows: file.rows.length },
+      `${where}: custo total em centavos`,
+    )
+    mig05ExpectEqual(
+      sheet.totals.revenue,
+      { subtotalCents: String(sum(file.rows, 'expectedCalculatedRevenueCents')), knownRows: known(file.rows, 'expectedCalculatedRevenueCents'), totalRows: file.rows.length },
+      `${where}: receita total em centavos`,
+    )
+    mig05ExpectEqual(sheet.totals.sheetControlTotalCostCents, cents(file.informedTotalCostCents), `${where}: TOTAL de custo da planilha`)
+    mig05ExpectEqual(sheet.totals.sheetControlTotalRevenueCents, cents(file.informedTotalRevenueCents), `${where}: TOTAL de receita da planilha`)
+    mig05ExpectEqual(
+      sheet.selection,
+      {
+        totalCandidateRows: file.rows.length,
+        selectedRowsCount: ready.length,
+        selectedReadyRowsCount: ready.length,
+        selectedPendingRowsCount: 0,
+        unselectedPendingRowsCount: file.rows.length - ready.length,
+        selectedQuantity: sum(ready, 'quantity'),
+        cost: { subtotalCents: String(sum(ready, 'expectedCalculatedCostCents')), knownRows: ready.length, totalRows: ready.length },
+        revenue: { subtotalCents: String(sum(ready, 'expectedCalculatedRevenueCents')), knownRows: ready.length, totalRows: ready.length },
+      },
+      `${where}: seleção igual à da tela`,
+    )
+    const byRow = new Map(sheet.salesRows.map((row) => [row.rowNumber, row]))
+    for (const expected of file.rows) {
+      const actual = byRow.get(expected.rowNumber)
+      const label = `${where} linha ${expected.rowNumber}`
+      mig05Expect(Boolean(actual), `${label}: ausente`)
+      // Zero informado é "0" com a marca de zero explícito; custo ausente é null.
+      mig05ExpectEqual(actual.unitCostCents, cents(expected.unitCostCents), `${label}: custo unitário (zero × ausente)`)
+      mig05ExpectEqual(actual.isExplicitZeroCost, expected.isExplicitZeroCost, `${label}: zero explícito`)
+      mig05ExpectEqual(actual.isNumericProductName, expected.isNumericName, `${label}: nome numérico`)
+      mig05ExpectEqual(actual.isCompleteBasicFields, expected.expectedComplete, `${label}: campos básicos`)
+      mig05ExpectEqual(actual.pending, expected.expectedPending, `${label}: pendência`)
+      mig05ExpectEqual(actual.selected, !expected.expectedPending, `${label}: seleção`)
+      mig05ExpectEqual(actual.calculatedTotalCostCents, cents(expected.expectedCalculatedCostCents), `${label}: custo calculado`)
+      mig05ExpectEqual(actual.calculatedTotalRevenueCents, cents(expected.expectedCalculatedRevenueCents), `${label}: receita calculada`)
+    }
+    // Sem células brutas: nenhuma descrição de produto do corpus aparece no arquivo.
+    for (const row of file.rows) {
+      if (row.productText !== null && !row.isNumericName) {
+        mig05Expect(!downloadedText.includes(row.productText), `${where}: descrição bruta vazou (${row.productText})`)
+      }
+    }
+  }
+  return {
+    fileName: downloadedName,
+    bytes: Buffer.byteLength(downloadedText, 'utf8'),
+    schemaVersion: report.schemaVersion,
+    sheets: report.sheets.length,
+    preparedSheets: report.sheets.filter((sheet) => sheet.status === 'prepared').length,
+    skippedSheets: report.sheets.filter((sheet) => sheet.status === 'skipped').length,
+  }
+}
+
 /**
  * Executa o ensaio da prévia no navegador real, já autenticado, com a auditoria estrita de rede ligada.
  * Não efetiva, não confirma e não grava nada; só lê a prévia local.
@@ -1269,6 +1375,22 @@ async function runMig05RehearsalPhase({ cdp, corpusDir, setNetworkAudit, finaliz
   }
   const finalTabs = perFile[monthlyFiles[0].fileName].tabs.map((tab) => tab.text.split(' · ')[0])
   mig05ExpectEqual(finalTabs, monthlyFiles.map((file) => file.fileName), 'abas da prévia (o modelo vazio não entra)')
+
+  // Download JSON local da prévia: download real do Chromium para uma pasta temporária, ainda sob a auditoria
+  // de rede (URL blob: não conta como rede). O arquivo é comparado com o manifesto independente do corpus.
+  const downloadDir = resolve(corpusDir, '..', 'mig05-downloads')
+  await mkdir(downloadDir, { recursive: true })
+  await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloadDir })
+  await clickButtonByText(cdp, 'Baixar relatório da prévia (JSON)')
+  let downloadedName = null
+  for (let attempt = 0; attempt < 100 && downloadedName === null; attempt += 1) {
+    downloadedName = readdirSync(downloadDir).find((name) => name.endsWith('.json')) ?? null
+    if (downloadedName === null) await new Promise((r) => setTimeout(r, 100))
+  }
+  mig05Expect(downloadedName !== null, 'o relatório JSON não foi baixado')
+  await waitForText(cdp, 'Relatório gerado neste aparelho.')
+  const downloadedText = await readFile(join(downloadDir, downloadedName), 'utf8')
+  const downloadedReport = assertMig05DownloadedReport(corpus, downloadedName, downloadedText)
   setNetworkAudit(false)
   finalizeNetworkAudit()
 
@@ -1316,6 +1438,7 @@ async function runMig05RehearsalPhase({ cdp, corpusDir, setNetworkAudit, finaliz
     tabResults,
     previewSummaryFromDom: headerSummary,
     mappingTabs,
+    downloadedReport,
   }
 }
 
@@ -1522,6 +1645,7 @@ async function main() {
             perFile: report.tabResults,
             previewSummaryFromDom: report.previewSummaryFromDom,
             mappingTabs: report.mappingTabs,
+            downloadedReport: report.downloadedReport,
             backendCallsDuringPreview: capturedBackendCallsDuringMigration.length,
             operationalSnapshotBefore: snapshotBefore,
             operationalSnapshotAfter: rehearsalSnapshotAfter,

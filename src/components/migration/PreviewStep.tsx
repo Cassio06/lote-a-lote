@@ -1,9 +1,16 @@
 import { useMemo, useState } from 'react'
-import { summarizeSheetSelection, type SheetLocalSelectionState } from '../../migration'
+import { downloadFile } from '../../app/downloadFile'
+import {
+  buildMigrationPreviewReportFile,
+  summarizeSheetSelection,
+  type MigrationPreviewReportSheet,
+  type SheetLocalSelectionState,
+} from '../../migration'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import {
   createSafeInitialSelection,
   type PreviewOutcome,
+  type RejectedFileEntry,
   type SheetRef,
 } from './migrationModel'
 import { Notice, SheetTabs, Stat } from './migrationUi'
@@ -17,6 +24,10 @@ export interface PreviewResult {
 interface PreviewStepProps {
   /** Prévias já calculadas em memória pela sessão; falha de uma aba não derruba as demais. */
   readonly results: readonly PreviewResult[]
+  /** Todas as abas dos arquivos aceitos, na ordem da sessão, incluindo as que ficaram fora da prévia. */
+  readonly allRefs?: readonly SheetRef[]
+  /** Arquivos recusados na leitura; entram no relatório local só com nome, hash e código do motivo. */
+  readonly rejectedFiles?: readonly RejectedFileEntry[]
   readonly selections: Readonly<Record<string, SheetLocalSelectionState>>
   readonly onChangeSelection: SelectionSetter
   readonly onBackToMapping: () => void
@@ -25,8 +36,114 @@ interface PreviewStepProps {
   readonly onContinueToReview?: () => void
 }
 
+const FAILED_SHEET_REASON = 'Prévia não preparada com o mapeamento atual.'
+
+function describeSkippedSheet(ref: SheetRef): string {
+  if (ref.profile.isHidden) {
+    return 'Aba oculta; fora da prévia por padrão.'
+  }
+  if (ref.profile.layoutKind === 'empty_sheet') {
+    return 'Aba vazia ou modelo sem registros preenchidos; fora da prévia por padrão.'
+  }
+  if (ref.profile.layoutKind === 'patrimony_optional') {
+    return 'Aba patrimonial opcional; fora desta preparação.'
+  }
+  return 'Aba desmarcada na etapa de arquivos.'
+}
+
+/**
+ * Monta as abas do relatório com a MESMA seleção mostrada na tela. Abas fora da prévia ficam como
+ * `skipped` e só a falha ao calcular a prévia vira `failed`.
+ */
+function buildReportSheets(
+  allRefs: readonly SheetRef[],
+  results: readonly PreviewResult[],
+  selections: Readonly<Record<string, SheetLocalSelectionState>>,
+): readonly MigrationPreviewReportSheet[] {
+  const outcomes = new Map(results.map(({ ref, outcome }) => [ref.sheetKey, outcome]))
+  return allRefs.map((ref): MigrationPreviewReportSheet => {
+    const identity = {
+      fileName: ref.file.fileName,
+      contentSha256: ref.file.contentSha256,
+      sheetName: ref.sheet.name,
+      sheetIndex: ref.sheet.sheetIndex,
+      layoutKind: ref.profile.layoutKind,
+    }
+    const outcome = outcomes.get(ref.sheetKey)
+    if (!outcome) {
+      return { status: 'skipped', ...identity, reason: describeSkippedSheet(ref) }
+    }
+    if (!outcome.ok) {
+      // Rótulo fixo: a mensagem da falha não entra no arquivo para não carregar descrição de exceção.
+      return { status: 'failed', ...identity, reason: FAILED_SHEET_REASON }
+    }
+    return {
+      status: 'prepared',
+      preview: outcome.preview,
+      selection: selections[ref.sheetKey] ?? createSafeInitialSelection(outcome.preview),
+    }
+  })
+}
+
+function PreviewReportDownload({
+  allRefs,
+  results,
+  selections,
+  rejectedFiles,
+}: {
+  readonly allRefs: readonly SheetRef[]
+  readonly results: readonly PreviewResult[]
+  readonly selections: Readonly<Record<string, SheetLocalSelectionState>>
+  readonly rejectedFiles: readonly RejectedFileEntry[]
+}) {
+  const [status, setStatus] = useState<'idle' | 'done' | 'failed'>('idle')
+
+  function handleDownload() {
+    try {
+      const file = buildMigrationPreviewReportFile({
+        sheets: buildReportSheets(allRefs, results, selections),
+        rejectedFiles: rejectedFiles.map((entry) => ({
+          fileName: entry.fileName,
+          contentSha256: entry.contentSha256,
+          reasonCode: entry.error.code,
+        })),
+      })
+      downloadFile(file)
+      setStatus('done')
+    } catch {
+      setStatus('failed')
+    }
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-xs leading-relaxed text-[var(--hm-text-secondary)]">
+          O relatório JSON é gerado neste aparelho, sem envio. Confira o conteúdo localmente antes de compartilhar.
+        </p>
+        <div>
+          <button type="button" onClick={handleDownload} className={SECONDARY_BUTTON}>
+            Baixar relatório da prévia (JSON)
+          </button>
+        </div>
+      </div>
+      <div role="status" aria-live="polite">
+        {status === 'failed' ? (
+          <Notice severity="info">
+            Não foi possível baixar o relatório agora. A prévia e a seleção continuam como estavam; tente de novo.
+          </Notice>
+        ) : status === 'done' ? (
+          <p className="text-xs text-[var(--hm-text-muted)]">Relatório gerado neste aparelho.</p>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
 export function PreviewStep({
   results,
+  allRefs,
+  rejectedFiles,
   selections,
   onChangeSelection,
   onBackToMapping,
@@ -34,6 +151,9 @@ export function PreviewStep({
   onContinueToReview,
 }: PreviewStepProps) {
   const [requestedKey, setRequestedKey] = useState<string | null>(null)
+  const reportRefs = allRefs ?? results.map(({ ref }) => ref)
+  const reportRejected = rejectedFiles ?? []
+  const hasReportContent = reportRefs.length > 0 || reportRejected.length > 0
 
   const selectedKey = results.some((item) => item.ref.sheetKey === requestedKey)
     ? requestedKey!
@@ -72,6 +192,16 @@ export function PreviewStep({
             Voltar aos arquivos
           </button>
         </div>
+        {hasReportContent ? (
+          <div className="hm-surface rounded-2xl p-4">
+            <PreviewReportDownload
+              allRefs={reportRefs}
+              results={results}
+              selections={selections}
+              rejectedFiles={reportRejected}
+            />
+          </div>
+        ) : null}
       </div>
     )
   }
@@ -146,6 +276,17 @@ export function PreviewStep({
           </button>
         </div>
       </div>
+
+      {hasReportContent ? (
+        <div className="hm-surface min-w-0 rounded-2xl p-4">
+          <PreviewReportDownload
+            allRefs={reportRefs}
+            results={results}
+            selections={selections}
+            rejectedFiles={reportRejected}
+          />
+        </div>
+      ) : null}
     </div>
   )
 }
