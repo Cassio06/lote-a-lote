@@ -910,6 +910,260 @@ describe('NEG-04 · Ajustes compensatórios, reembolsos por origem, ciclos de re
     await expect(pgAdmin.query(`delete from public.sale_adjustment_lines where sale_id = $1`, [saleId])).rejects.toThrow()
   }, 120_000)
 
+  it('Trocas: unidade de segundo ciclo entra na troca pelo custo do ciclo e a linhagem não duplica nó, caixa nem lucro', async () => {
+    const salesService = createSupabaseSalesService(ownerAClient)
+    const exService = createSupabaseExchangesService(ownerAClient)
+
+    const unit = await createAvailableUnit('CYC-EX', 50000, 0)
+    const sale = await salesService.confirmSale({
+      originKind: 'direct',
+      companyId: companyAId,
+      idempotencyKey: `neg04s-cycex-sale-${runSuffix}`,
+      deliveryDate: lastMonthDay,
+      items: [{ itemId: unit.itemId, expectedVersion: unit.version, grossAmountCents: cents(80000) }],
+      customerName: 'Cliente Ciclo Troca',
+      initialReceipt: { grossAmountCents: cents(80000), effectiveDate: lastMonthDay, paymentMethod: 'pix' },
+    })
+    expect(sale.ok).toBe(true)
+    if (!sale.ok) return
+    const detail = await salesService.getSaleDetail(companyAId, sale.data.saleId)
+    if (!detail.ok) throw new Error('detalhe indisponível')
+    const vBefore = (await itemRow(unit.itemId)).version
+    const ret = await salesService.recordAdjustment!({
+      companyId: companyAId,
+      idempotencyKey: `neg04s-cycex-ret-${runSuffix}`,
+      saleId: sale.data.saleId,
+      expectedVersion: 1,
+      adjustmentKind: 'physical_return',
+      effectiveDate: shiftIsoDate(today, -4),
+      reason: 'Devolução antes da troca',
+      lines: [{ saleLineId: detail.data.lines[0]!.id, physicalReturn: true, expectedItemVersion: vBefore, revenueAdjustmentCents: cents(80000) }],
+    })
+    expect(ret.ok).toBe(true)
+    if (!ret.ok) return
+    // Versão efetiva informada no recibo é a versão real da unidade após a abertura do ciclo
+    const afterReturn = await itemRow(unit.itemId)
+    expect(ret.data.returnedItems[0]!.itemVersionAfterReturn).toBe(afterReturn.version)
+    expect(afterReturn.version).toBeGreaterThan(vBefore)
+    // Enquanto em avaliação, a unidade não aparece como elegível para troca
+    const eligBefore = await exService.queryEligibleItems(companyAId, { search: 'CYC-EX' })
+    expect(eligBefore.ok).toBe(true)
+    if (eligBefore.ok) expect(eligBefore.data.items.some((i) => i.item.id === unit.itemId)).toBe(false)
+
+    // Avaliação aprovada com reparo de R$ 50 no ciclo 2: custo do ciclo = 500 + 50
+    const vApproved = await approveReturnedUnit(unit.itemId, 'cycex', 5000)
+    const eligAfter = await exService.queryEligibleItems(companyAId, { search: 'CYC-EX' })
+    expect(eligAfter.ok).toBe(true)
+    if (!eligAfter.ok) return
+    const eligible = eligAfter.data.items.filter((i) => i.item.id === unit.itemId)
+    expect(eligible).toHaveLength(1)
+    expect(eligible[0]!.totalCostCents).toBe(cents(55000))
+
+    const exchangeDate = shiftIsoDate(today, -1)
+    const review = await exService.reviewExchange({
+      companyId: companyAId,
+      exchangeDate,
+      allocationMode: 'proportional',
+      deliveredItems: [{ itemId: unit.itemId, expectedVersion: vApproved, agreedValueCents: cents(90000) }],
+      receivedItems: [
+        {
+          sku: `CYC-EX-REC-${runSuffix}`,
+          category: 'GPU',
+          title: 'Peça recebida na troca do ciclo 2',
+          condition: 'used',
+          initialOperationalStatus: 'available',
+          agreedValueCents: cents(90000),
+          listedPriceCents: cents(100000),
+        },
+      ],
+      boot: { kind: 'none' },
+    })
+    expect(review.ok).toBe(true)
+    if (!review.ok) return
+    expect(review.data.canConfirm).toBe(true)
+    expect(review.data.breakdown?.originCostBasisTotalCents).toBe(55000)
+    const conf = await exService.confirmExchange({
+      companyId: companyAId,
+      idempotencyKey: `neg04s-cycex-conf-${runSuffix}`,
+      exchangeDate,
+      allocationMode: 'proportional',
+      allocationConfirmedByUser: true,
+      deliveredItems: [
+        { itemId: unit.itemId, expectedVersion: vApproved, expectedOriginCostBasisCents: cents(55000), agreedValueCents: cents(90000) },
+      ],
+      receivedItems: [
+        {
+          sku: `CYC-EX-REC-${runSuffix}`,
+          category: 'GPU',
+          title: 'Peça recebida na troca do ciclo 2',
+          condition: 'used',
+          initialOperationalStatus: 'available',
+          agreedValueCents: cents(90000),
+          listedPriceCents: cents(100000),
+        },
+      ],
+      boot: { kind: 'none' },
+    })
+    expect(conf.ok).toBe(true)
+    if (!conf.ok) return
+    expect(conf.data.deliveredItems[0]!.originCostBasisCents).toBe(55000)
+    expect(conf.data.receivedItems[0]!.carriedCostBasisCents).toBe(55000)
+    const receivedId = conf.data.receivedItems[0]!.itemId
+
+    // A linhagem da peça recebida atravessa a troca e o histórico do ciclo anterior sem duplicar nós, caixa ou lucro
+    const lineage = await exService.getItemLineage(companyAId, receivedId)
+    expect(lineage.ok).toBe(true)
+    if (!lineage.ok) return
+    const nodeIds = lineage.data.nodes.map((n) => n.itemId)
+    expect(new Set(nodeIds).size).toBe(nodeIds.length)
+    expect(nodeIds).toEqual(expect.arrayContaining([unit.itemId, receivedId]))
+    const cashIds = lineage.data.cashEvents.map((e) => e.cashEntryId)
+    expect(new Set(cashIds).size).toBe(cashIds.length)
+    // Venda de R$ 800 sobre custo R$ 500 (+R$ 300) estornada por inteiro (−R$ 300): lucro realizado acumulado zero
+    expect(lineage.data.summary.accumulatedRealizedProfitCents).toBe(0n)
+    // Entrada R$ 800 e reembolso zero: caixa recebido preservado uma única vez
+    expect(lineage.data.summary.totalSaleCashCollectedCents).toBe(80000n)
+    expect(lineage.data.summary.cumulativeDirectCostsCents).toBe(5000n)
+    const exDetail = await exService.getExchangeDetail(companyAId, conf.data.exchangeId)
+    expect(exDetail.ok).toBe(true)
+    const list = await exService.listExchanges(companyAId, {})
+    expect(list.ok).toBe(true)
+  }, 120_000)
+
+  it('Concorrência entre reembolso e devolução na mesma versão, e reconciliação de reembolso e recuperação concluídos', async () => {
+    const salesService = createSupabaseSalesService(ownerAClient)
+    const unit = await createAvailableUnit('RACE2', 30000, 0)
+    const sale = await salesService.confirmSale({
+      originKind: 'direct',
+      companyId: companyAId,
+      idempotencyKey: `neg04s-race2-sale-${runSuffix}`,
+      deliveryDate: lastMonthDay,
+      items: [{ itemId: unit.itemId, expectedVersion: unit.version, grossAmountCents: cents(60000) }],
+      feeAmountCents: cents(2000),
+      feeCounterpartyName: 'Gateway Race',
+      customerName: 'Cliente Race2',
+      initialReceipt: { grossAmountCents: cents(60000), effectiveDate: lastMonthDay, withheldFeeCents: cents(2000), paymentMethod: 'pix' },
+    })
+    expect(sale.ok).toBe(true)
+    if (!sale.ok) return
+    const saleId = sale.data.saleId
+    const detail = await salesService.getSaleDetail(companyAId, saleId)
+    if (!detail.ok) throw new Error('detalhe indisponível')
+    const lineId = detail.data.lines[0]!.id
+    const receiptId = detail.data.receipts[0]!.id
+    const feeChargeId = detail.data.charges.find((c) => c.chargeKind === 'sale_fee')!.id
+    const itemVersion = (await itemRow(unit.itemId)).version
+
+    const refund = salesService.recordRefund!({
+      companyId: companyAId,
+      idempotencyKey: `neg04s-race2-ref-${runSuffix}`,
+      saleId,
+      expectedVersion: 1,
+      sourceKind: 'sale_receipt',
+      saleReceiptId: receiptId,
+      amountCents: cents(60000),
+      effectiveDate: today,
+      reason: 'Reembolso concorrente',
+      paymentMethod: 'pix',
+    })
+    const ret = salesService.recordAdjustment!({
+      companyId: companyAId,
+      idempotencyKey: `neg04s-race2-ret-${runSuffix}`,
+      saleId,
+      expectedVersion: 1,
+      adjustmentKind: 'physical_return',
+      effectiveDate: today,
+      reason: 'Devolução concorrente',
+      lines: [{ saleLineId: lineId, physicalReturn: true, expectedItemVersion: itemVersion, revenueAdjustmentCents: cents(60000) }],
+    })
+    const [rf, rt] = await Promise.all([refund, ret])
+    expect([rf.ok, rt.ok].filter(Boolean)).toHaveLength(1)
+    const loser = rf.ok ? rt : rf
+    expect(loser.ok).toBe(false)
+    if (!loser.ok) expect(loser.code).toBe('version_conflict')
+
+    // O perdedor refaz com a versão atual e termina consistente (um reembolso, uma devolução, um ciclo)
+    const cur = (await saleRow(saleId)).version
+    if (rf.ok) {
+      const retry = await salesService.recordAdjustment!({
+        companyId: companyAId,
+        idempotencyKey: `neg04s-race2-ret-b-${runSuffix}`,
+        saleId,
+        expectedVersion: cur,
+        adjustmentKind: 'physical_return',
+        effectiveDate: today,
+        reason: 'Devolução após reembolso',
+        lines: [{ saleLineId: lineId, physicalReturn: true, expectedItemVersion: itemVersion, revenueAdjustmentCents: cents(60000) }],
+      })
+      expect(retry.ok).toBe(true)
+    } else {
+      const retry = await salesService.recordRefund!({
+        companyId: companyAId,
+        idempotencyKey: `neg04s-race2-ref-b-${runSuffix}`,
+        saleId,
+        expectedVersion: cur,
+        sourceKind: 'sale_receipt',
+        saleReceiptId: receiptId,
+        amountCents: cents(60000),
+        effectiveDate: today,
+        reason: 'Reembolso após devolução',
+        paymentMethod: 'pix',
+      })
+      expect(retry.ok).toBe(true)
+    }
+    const sr = await saleRow(saleId)
+    expect(sr.refunded_amount_total_cents).toBe('60000')
+    expect(sr.returned_item_count).toBe(1)
+    expect((await itemRow(unit.itemId)).current_cycle_number).toBe(2)
+    const refundCash = (await cashRows(saleId)).filter((c) => c.entry_origin === 'sale_refund')
+    expect(refundCash).toEqual([{ entry_direction: 'outflow', entry_origin: 'sale_refund', amount_cents: '60000', effective_date: today }])
+
+    // Recuperação documentada parcial + reconciliação completa dos três tipos de comando
+    const recoveryKey = `neg04s-race2-rec-${runSuffix}`
+    const rec = await salesService.recordChargeRecovery!({
+      companyId: companyAId,
+      idempotencyKey: recoveryKey,
+      saleId,
+      expectedVersion: sr.version,
+      chargeId: feeChargeId,
+      amountCents: cents(2000),
+      effectiveDate: today,
+      reason: 'Crédito integral da taxa',
+      creditReference: 'CRED-RACE2',
+    })
+    expect(rec.ok).toBe(true)
+    const checkedRec = await salesService.checkAdjustmentCommandResult!(companyAId, 'record_sale_charge_recovery', recoveryKey)
+    expect(checkedRec.ok).toBe(true)
+    if (checkedRec.ok && checkedRec.data.status === 'completed') {
+      expect(checkedRec.data.commandType).toBe('record_sale_charge_recovery')
+    } else {
+      throw new Error('reconciliação da recuperação deveria estar concluída')
+    }
+    const abandonCompleted = await salesService.abandonAdjustmentCommand!(companyAId, 'record_sale_charge_recovery', recoveryKey)
+    expect(abandonCompleted.ok).toBe(true)
+    if (abandonCompleted.ok) expect(abandonCompleted.data.outcome).toBe('completed')
+    const checkedRefund = await salesService.checkAdjustmentCommandResult!(
+      companyAId,
+      'record_sale_refund',
+      rf.ok ? `neg04s-race2-ref-${runSuffix}` : `neg04s-race2-ref-b-${runSuffix}`,
+    )
+    expect(checkedRefund.ok).toBe(true)
+    if (checkedRefund.ok) expect(checkedRefund.data.status).toBe('completed')
+    // Recuperação acima do teto da taxa já recuperada é recusada
+    const recAgain = await salesService.recordChargeRecovery!({
+      companyId: companyAId,
+      idempotencyKey: `neg04s-race2-rec2-${runSuffix}`,
+      saleId,
+      expectedVersion: (await saleRow(saleId)).version,
+      chargeId: feeChargeId,
+      amountCents: cents(1),
+      effectiveDate: today,
+      reason: 'Acima do teto',
+    })
+    expect(recAgain.ok).toBe(false)
+    if (!recAgain.ok) expect(recAgain.code).toBe('charge_recovery_exceeds_settled')
+  }, 120_000)
+
   it('Descarte: perda gerencial separada do caixa, custo desconhecido, reconciliação e abandono de record_inventory_disposal', async () => {
     const salesService = createSupabaseSalesService(ownerAClient)
     const invService = createSupabaseInventoryService(ownerAClient)
