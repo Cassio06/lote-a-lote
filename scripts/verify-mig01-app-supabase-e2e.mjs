@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -116,7 +116,7 @@ function buildWorksheetXml(rows) {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rowXmls.join('')}</sheetData></worksheet>`
 }
 
-function createSyntheticXlsx({ sheets, extraZipEntries = {} }) {
+export function createSyntheticXlsx({ sheets, extraZipEntries = {} }) {
   const sheetDefsXml = sheets
     .map(
       (sheet, idx) =>
@@ -354,6 +354,320 @@ async function createSyntheticFixtureFiles(dir) {
   }
 
   return { paths, hashesBefore }
+}
+
+// ---------------------------------------------------------------------------
+// MIG-05 — corpus 100% sintético que reproduz a estrutura do DOCUMENTO_MESTRE 3.10.1.
+// Gerado de forma determinística (sem aleatoriedade e sem nenhum dado real).
+// O manifesto é calculado de forma independente do parser: centavos = inteiro × inteiro.
+// ---------------------------------------------------------------------------
+
+export const MIG05_SHEET_NAME = 'Planilha de Lucro por Venda'
+export const MIG05_HEADER_ROW = 7
+export const MIG05_FIRST_DATA_ROW = 8
+export const MIG05_MONTHS = [
+  { slug: 'marco', number: '03', label: 'Março' },
+  { slug: 'abril', number: '04', label: 'Abril' },
+  { slug: 'maio', number: '05', label: 'Maio' },
+  { slug: 'junho', number: '06', label: 'Junho' },
+  { slug: 'julho', number: '07', label: 'Julho' },
+  { slug: 'agosto', number: '08', label: 'Agosto' },
+  { slug: 'setembro', number: '09', label: 'Setembro' },
+  { slug: 'outubro', number: '10', label: 'Outubro' },
+  { slug: 'novembro', number: '11', label: 'Novembro' },
+  { slug: 'dezembro', number: '12', label: 'Dezembro' },
+]
+export const MIG05_MODEL_FILE_NAME = 'Planilha_Lucros.xlsx'
+// 72 candidatas = 8 + 8 + 8 × 7.
+const MIG05_ROWS_PER_FILE = [8, 8, 7, 7, 7, 7, 7, 7, 7, 7]
+// TOTAL na linha 18 em 6 arquivos e na linha 38 em 4 (a detecção precisa ser semântica).
+const MIG05_TOTAL_ROW_BY_FILE = [18, 18, 38, 18, 38, 18, 38, 18, 18, 38]
+// Índices globais (0..71) de cada grupo; os conjuntos são disjuntos entre si.
+const MIG05_ZERO_COST = new Set([5, 23, 41, 60])
+const MIG05_NUMERIC_NAME = new Set([12, 50])
+const MIG05_MISSING_PRODUCT = new Set([9, 55])
+const MIG05_MISSING_COST = new Set([17, 33])
+const MIG05_MISSING_QUANTITY = new Set([28, 66])
+const MIG05_MISSING_UNIT_PRICE = new Set([3, 38, 69])
+const MIG05_TYPED_COST_DIVERGENCE = new Map([[30, 1500]]) // centavos a mais no custo total digitado
+const MIG05_CATEGORIES = [
+  'Placa de vídeo',
+  'Memória',
+  'SSD',
+  'Fonte',
+  'Gabinete',
+  'Cooler',
+  'Placa-mãe',
+  'Processador',
+]
+const MIG05_VARIABLE_COSTS = [
+  { label: 'Comissão', percent: 0.05, cents: 18000 },
+  { label: 'Impostos', percent: 0.06, cents: 21600 },
+  { label: 'Frete', percent: 0.02, cents: 7200 },
+  { label: 'Outros custos', percent: 0.01, cents: 3600 },
+]
+
+function mig05Pad(value, size) {
+  return String(value).padStart(size, '0')
+}
+
+function mig05CellRef(column, rowNumber) {
+  return `${column}${rowNumber}`
+}
+
+export function describeMig05Candidate(globalIndex) {
+  const category = MIG05_CATEGORIES[globalIndex % MIG05_CATEGORIES.length]
+  const unitCostCents = 1990 + ((globalIndex * 7919) % 80000) + (globalIndex % 100)
+  const unitPriceCents = Math.round(unitCostCents * 1.25) + 990 + globalIndex * 3
+  const quantity = 1 + (globalIndex % 4)
+  const isNumericName = MIG05_NUMERIC_NAME.has(globalIndex)
+  const isZeroCost = MIG05_ZERO_COST.has(globalIndex)
+  const missingProduct = MIG05_MISSING_PRODUCT.has(globalIndex)
+  const missingCost = MIG05_MISSING_COST.has(globalIndex)
+  const missingQuantity = MIG05_MISSING_QUANTITY.has(globalIndex)
+  const missingUnitPrice = MIG05_MISSING_UNIT_PRICE.has(globalIndex)
+  const divergenceCents = MIG05_TYPED_COST_DIVERGENCE.get(globalIndex) ?? 0
+
+  const productText = isNumericName
+    ? String(9000 + globalIndex)
+    : missingProduct
+      ? null
+      : `${category} Sintética ${mig05Pad(globalIndex + 1, 3)}`
+  const costCents = missingCost ? null : isZeroCost ? 0 : unitCostCents
+  const qty = missingQuantity ? null : quantity
+  const priceCents = missingUnitPrice ? null : unitPriceCents
+  const complete = productText !== null && costCents !== null && qty !== null && priceCents !== null
+
+  return {
+    globalIndex,
+    productText,
+    isNumericName,
+    unitCostCents: costCents,
+    quantity: qty,
+    unitPriceCents: priceCents,
+    isExplicitZeroCost: isZeroCost,
+    typedTotalCostDivergenceCents: divergenceCents,
+    expectedCalculatedCostCents: costCents !== null && qty !== null ? costCents * qty : null,
+    expectedCalculatedRevenueCents: priceCents !== null && qty !== null ? priceCents * qty : null,
+    expectedComplete: complete,
+    expectedPending: !complete || isZeroCost || isNumericName || divergenceCents !== 0,
+  }
+}
+
+function buildMig05CandidateCells(candidate, rowNumber) {
+  const cells = []
+  const productRef = mig05CellRef('B', rowNumber)
+  if (candidate.productText !== null) {
+    cells.push({
+      ref: productRef,
+      value: candidate.isNumericName ? Number(candidate.productText) : candidate.productText,
+    })
+  }
+  if (candidate.unitCostCents !== null) {
+    cells.push({ ref: mig05CellRef('C', rowNumber), value: candidate.unitCostCents / 100 })
+  }
+  if (candidate.quantity !== null) {
+    cells.push({ ref: mig05CellRef('D', rowNumber), value: candidate.quantity })
+  }
+  if (candidate.expectedCalculatedCostCents !== null) {
+    const typedCents = candidate.expectedCalculatedCostCents + candidate.typedTotalCostDivergenceCents
+    if (candidate.typedTotalCostDivergenceCents !== 0) {
+      // Custo total DIGITADO (sem fórmula) que diverge do cálculo independente qtd × custo unitário.
+      cells.push({ ref: mig05CellRef('E', rowNumber), value: typedCents / 100 })
+    } else {
+      cells.push({
+        ref: mig05CellRef('E', rowNumber),
+        formula: `C${rowNumber}*D${rowNumber}`,
+        cached: typedCents / 100,
+      })
+    }
+  }
+  if (candidate.unitPriceCents !== null) {
+    cells.push({ ref: mig05CellRef('F', rowNumber), value: candidate.unitPriceCents / 100 })
+  }
+  if (candidate.expectedCalculatedRevenueCents !== null) {
+    cells.push({
+      ref: mig05CellRef('G', rowNumber),
+      formula: `F${rowNumber}*D${rowNumber}`,
+      cached: candidate.expectedCalculatedRevenueCents / 100,
+    })
+  }
+  return cells
+}
+
+const MIG05_HEADER_CELLS = [
+  ['B', 'Produto Vendido'],
+  ['C', 'Custo Unitário'],
+  ['D', 'Quantidade'],
+  ['E', 'Custo Total'],
+  ['F', 'Preço de Venda Unitário'],
+  ['G', 'Preço de Venda Total'],
+]
+
+function buildMig05SheetRows({ monthLabel, totalRow, candidates }) {
+  const rows = [
+    { rowNumber: 1, cells: [{ ref: 'B1', value: `PLANILHA DE LUCRO POR VENDA SINTÉTICA - ${monthLabel.toUpperCase()} 2026` }] },
+    { rowNumber: 2, cells: [{ ref: 'B2', value: 'Empresa: Loja Sintética Fictícia' }] },
+    { rowNumber: 3, cells: [{ ref: 'B3', value: `Período: ${monthLabel} de 2026` }] },
+    { rowNumber: 5, cells: [{ ref: 'B5', value: 'Dados 100% sintéticos para ensaio de prévia' }] },
+    {
+      rowNumber: MIG05_HEADER_ROW,
+      cells: MIG05_HEADER_CELLS.map(([column, text]) => ({ ref: mig05CellRef(column, MIG05_HEADER_ROW), value: text })),
+    },
+  ]
+
+  const dataSlots = totalRow - MIG05_FIRST_DATA_ROW
+  let sumQuantity = 0
+  let sumTypedCostCents = 0
+  let sumRevenueCents = 0
+  for (let slot = 0; slot < dataSlots; slot += 1) {
+    const rowNumber = MIG05_FIRST_DATA_ROW + slot
+    const candidate = candidates[slot]
+    if (candidate) {
+      rows.push({ rowNumber, cells: buildMig05CandidateCells(candidate, rowNumber) })
+      sumQuantity += candidate.quantity ?? 0
+      if (candidate.expectedCalculatedCostCents !== null) {
+        sumTypedCostCents += candidate.expectedCalculatedCostCents + candidate.typedTotalCostDivergenceCents
+      }
+      sumRevenueCents += candidate.expectedCalculatedRevenueCents ?? 0
+    } else {
+      // Linha de modelo sem preenchimento: apenas as fórmulas de total zeradas.
+      rows.push({
+        rowNumber,
+        cells: [
+          { ref: mig05CellRef('E', rowNumber), formula: `C${rowNumber}*D${rowNumber}`, cached: 0 },
+          { ref: mig05CellRef('G', rowNumber), formula: `F${rowNumber}*D${rowNumber}`, cached: 0 },
+        ],
+      })
+    }
+  }
+
+  rows.push({
+    rowNumber: totalRow,
+    cells: [
+      { ref: mig05CellRef('B', totalRow), value: 'TOTAL' },
+      { ref: mig05CellRef('D', totalRow), formula: `SUM(D8:D${totalRow - 1})`, cached: sumQuantity },
+      { ref: mig05CellRef('E', totalRow), formula: `SUM(E8:E${totalRow - 1})`, cached: sumTypedCostCents / 100 },
+      { ref: mig05CellRef('G', totalRow), formula: `SUM(G8:G${totalRow - 1})`, cached: sumRevenueCents / 100 },
+    ],
+  })
+
+  const sectionRow = totalRow + 2
+  rows.push({ rowNumber: sectionRow, cells: [{ ref: mig05CellRef('B', sectionRow), value: 'CUSTOS VARIÁVEIS' }] })
+  MIG05_VARIABLE_COSTS.forEach((cost, index) => {
+    const rowNumber = sectionRow + 1 + index
+    rows.push({
+      rowNumber,
+      cells: [
+        { ref: mig05CellRef('B', rowNumber), value: cost.label },
+        { ref: mig05CellRef('C', rowNumber), value: cost.percent, styleIndex: 1 },
+        { ref: mig05CellRef('G', rowNumber), value: cost.cents / 100 },
+      ],
+    })
+  })
+  const reportRow = sectionRow + 1 + MIG05_VARIABLE_COSTS.length + 1
+  rows.push({
+    rowNumber: reportRow,
+    cells: [
+      { ref: mig05CellRef('B', reportRow), value: 'Relatório Final' },
+      { ref: mig05CellRef('G', reportRow), value: 1 },
+    ],
+  })
+  return {
+    rows,
+    sectionRow,
+    reportRow,
+    informedTotalCostCents: sumTypedCostCents,
+    informedTotalRevenueCents: sumRevenueCents,
+    expenseRows: MIG05_VARIABLE_COSTS.map((cost, index) => ({
+      rowNumber: sectionRow + 1 + index,
+      label: cost.label,
+      cents: cost.cents,
+    })),
+  }
+}
+
+/**
+ * Gera 10 XLSX mensais (março a dezembro de 2026) e um modelo vazio, tudo sintético, e devolve o manifesto
+ * esperado. Nada é lido de disco e nada é gravado aqui; quem chama decide onde materializar os bytes.
+ */
+export function buildMig05Corpus() {
+  const files = []
+  let globalIndex = 0
+  MIG05_MONTHS.forEach((month, fileIndex) => {
+    const totalRow = MIG05_TOTAL_ROW_BY_FILE[fileIndex]
+    const candidates = []
+    for (let slot = 0; slot < MIG05_ROWS_PER_FILE[fileIndex]; slot += 1) {
+      candidates.push(describeMig05Candidate(globalIndex))
+      globalIndex += 1
+    }
+    const built = buildMig05SheetRows({ monthLabel: month.label, totalRow, candidates })
+    const bytes = createSyntheticXlsx({
+      sheets: [{ name: MIG05_SHEET_NAME, rows: built.rows }],
+    })
+    files.push({
+      kind: 'monthly',
+      fileName: `Planilha_Lucro_Sintetica_${month.slug}_2026.xlsx`,
+      monthSlug: month.slug,
+      competence: `2026-${month.number}`,
+      sheetName: MIG05_SHEET_NAME,
+      headerRow: MIG05_HEADER_ROW,
+      totalRow,
+      sectionRow: built.sectionRow,
+      reportRow: built.reportRow,
+      expenseRows: built.expenseRows,
+      informedTotalCostCents: built.informedTotalCostCents,
+      informedTotalRevenueCents: built.informedTotalRevenueCents,
+      bytes,
+      rows: candidates.map((candidate, slot) => ({
+        ...candidate,
+        rowNumber: MIG05_FIRST_DATA_ROW + slot,
+      })),
+    })
+  })
+
+  // Modelo vazio: mesma estrutura, nenhuma linha preenchida, TOTAL zerado na linha 38.
+  const modelBuilt = buildMig05SheetRows({ monthLabel: 'Modelo', totalRow: 38, candidates: [] })
+  files.push({
+    kind: 'empty_model',
+    fileName: MIG05_MODEL_FILE_NAME,
+    monthSlug: null,
+    competence: null,
+    sheetName: MIG05_SHEET_NAME,
+    headerRow: MIG05_HEADER_ROW,
+    totalRow: 38,
+    sectionRow: modelBuilt.sectionRow,
+    reportRow: modelBuilt.reportRow,
+    expenseRows: modelBuilt.expenseRows,
+    informedTotalCostCents: 0,
+    informedTotalRevenueCents: 0,
+    bytes: createSyntheticXlsx({ sheets: [{ name: MIG05_SHEET_NAME, rows: modelBuilt.rows }] }),
+    rows: [],
+  })
+
+  const monthly = files.filter((file) => file.kind === 'monthly')
+  const allRows = monthly.flatMap((file) => file.rows.map((row) => ({ ...row, fileName: file.fileName })))
+  const sum = (values) => values.reduce((total, value) => total + (value ?? 0), 0)
+  const summary = {
+    monthlyFileCount: monthly.length,
+    emptyModelCount: files.length - monthly.length,
+    candidateCount: allRows.length,
+    completeCount: allRows.filter((row) => row.expectedComplete).length,
+    incompleteCount: allRows.filter((row) => !row.expectedComplete).length,
+    explicitZeroCostCount: allRows.filter((row) => row.isExplicitZeroCost).length,
+    numericNameCount: allRows.filter((row) => row.isNumericName).length,
+    typedCostDivergenceCount: allRows.filter((row) => row.typedTotalCostDivergenceCents !== 0).length,
+    pendingCount: allRows.filter((row) => row.expectedPending).length,
+    readyCount: allRows.filter((row) => !row.expectedPending).length,
+    totalRowsAt18: monthly.filter((file) => file.totalRow === 18).length,
+    totalRowsAt38: monthly.filter((file) => file.totalRow === 38).length,
+    expenseLineCount: sum(monthly.map((file) => file.expenseRows.length)),
+    calculatedCostCents: sum(allRows.map((row) => row.expectedCalculatedCostCents)),
+    calculatedRevenueCents: sum(allRows.map((row) => row.expectedCalculatedRevenueCents)),
+    readyCalculatedCostCents: sum(allRows.filter((row) => !row.expectedPending).map((row) => row.expectedCalculatedCostCents)),
+    readyCalculatedRevenueCents: sum(allRows.filter((row) => !row.expectedPending).map((row) => row.expectedCalculatedRevenueCents)),
+  }
+  return { files, summary }
 }
 
 class CdpClient {
@@ -602,12 +916,416 @@ async function queryOperationalSnapshot(pgClient, companyId) {
   return res.rows[0]
 }
 
+// ---------------------------------------------------------------------------
+// MIG-05 — modo opcional do E2E: ensaio da pré-visualização com o corpus sintético.
+// Ativado por `--mig05-rehearsal` (ou MIG05_REHEARSAL=1); sem isso o E2E normal da MIG-01 segue idêntico.
+// As contagens vêm de elementos estruturados do DOM (linhas da lista, caixas de seleção, pares dt/dd das
+// estatísticas, parágrafos de proveniência), nunca de texto decorativo.
+// ---------------------------------------------------------------------------
+
+function isMig05Rehearsal() {
+  return process.argv.includes('--mig05-rehearsal') || process.env.MIG05_REHEARSAL === '1'
+}
+
+async function writeMig05Corpus(dir) {
+  const corpus = buildMig05Corpus()
+  const paths = {}
+  const hashes = {}
+  for (const file of corpus.files) {
+    const filePath = join(dir, file.fileName)
+    await writeFile(filePath, file.bytes)
+    paths[file.fileName] = filePath
+    hashes[file.fileName] = await sha256File(filePath)
+  }
+  return { corpus, paths, hashes }
+}
+
+// Leitor executado dentro da página: devolve só estruturas (linhas, pares dt/dd e proveniência).
+const MIG05_READ_TAB_EXPRESSION = String.raw`(() => {
+  const norm = (s) => (s || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  const cents = (s) => {
+    const m = /(-)?\s*R\$\s*(-)?\s*([\d.]+),(\d{2})/.exec(norm(s));
+    if (!m) return null;
+    const value = Number(m[3].replace(/\./g, '')) * 100 + Number(m[4]);
+    return m[1] || m[2] ? -value : value;
+  };
+  const pairs = (root) => {
+    const out = {};
+    if (!root) return out;
+    for (const div of root.querySelectorAll('div')) {
+      const dt = div.querySelector(':scope > dt');
+      const dd = div.querySelector(':scope > dd');
+      if (dt && dd) out[norm(dt.textContent)] = norm(dd.innerText);
+    }
+    return out;
+  };
+  const section = document.querySelector('section[aria-label^="Prévia da aba"]');
+  const stats = pairs(document.querySelector('div[role="group"][aria-label="Resumo da seleção da aba"]'));
+  const rows = Array.from(document.querySelectorAll('ul[aria-label="Linhas da prévia"] > li')).map((li) => {
+    const cb = li.querySelector('input[type="checkbox"]');
+    const label = cb ? cb.getAttribute('aria-label') || '' : '';
+    const m = /^Incluir na revisão: linha (\d+) · (.*?)( \(pendente\))?$/.exec(label);
+    const fields = {};
+    for (const div of li.querySelectorAll('dl > div')) {
+      const dt = div.querySelector('dt');
+      const dd = div.querySelector('dd');
+      if (dt && dd) fields[norm(dt.textContent)] = norm(dd.innerText);
+    }
+    const provenance = Array.from(li.querySelectorAll('p'))
+      .map((p) => norm(p.textContent))
+      .find((t) => t.startsWith('Fonte:')) || null;
+    return {
+      rowNumber: m ? Number(m[1]) : null,
+      title: m ? m[2] : null,
+      pending: m ? Boolean(m[3]) : null,
+      checked: cb ? Boolean(cb.checked) : null,
+      fields,
+      costCalculatedCents: cents(fields['Custo total calculado'] || ''),
+      revenueCalculatedCents: cents(fields['Receita total calculada'] || ''),
+      provenance,
+    };
+  });
+  const cov = document.querySelector('section[aria-label="Cobertura da leitura da aba"]');
+  let coverage = null;
+  if (cov) {
+    const heading = (prefix) => Array.from(cov.querySelectorAll('h5')).find((h) => norm(h.textContent).startsWith(prefix));
+    const controlsRoot = heading('Controles da planilha') ? heading('Controles da planilha').parentElement : null;
+    const expensesRoot = heading('Despesas e custos variáveis') ? heading('Despesas e custos variáveis').parentElement : null;
+    const reconciliation = {};
+    if (controlsRoot) {
+      for (const div of controlsRoot.querySelectorAll('dl > div')) {
+        const dt = div.querySelector(':scope > dt');
+        const dd = div.querySelector(':scope > dd');
+        if (!dt || !dd) continue;
+        const spans = Array.from(dd.querySelectorAll('span')).map((s) => norm(s.innerText));
+        reconciliation[norm(dt.textContent)] = {
+          calculatedCents: cents(spans[0] || ''),
+          informedCents: cents(spans[1] || ''),
+          differenceText: spans[2] || '',
+          differenceCents: cents(spans[2] || ''),
+        };
+      }
+    }
+    coverage = {
+      linesRead: Number((/^(\d+) linha/.exec(norm((cov.querySelector(':scope > p') || {}).textContent)) || [])[1] ?? NaN),
+      counts: pairs(cov.querySelector(':scope > dl')),
+      controls: controlsRoot
+        ? Array.from(controlsRoot.querySelectorAll(':scope > ul > li > span:first-child')).map((s) => norm(s.textContent))
+        : [],
+      reconciliation,
+      expenses: expensesRoot
+        ? Array.from(expensesRoot.querySelectorAll(':scope > ul > li')).map((li) => {
+            const ps = li.querySelectorAll('p');
+            const informed = Array.from(li.querySelectorAll('dt'))
+              .filter((dt) => norm(dt.textContent) === 'Valor informado')
+              .map((dt) => cents(dt.parentElement.querySelector('dd').innerText))[0];
+            return {
+              label: norm(ps[0] ? ps[0].textContent : ''),
+              source: norm(ps[1] ? ps[1].textContent : ''),
+              informedCents: informed === undefined ? null : informed,
+            };
+          })
+        : [],
+    };
+  }
+  return {
+    sectionLabel: section ? section.getAttribute('aria-label') : null,
+    stats,
+    rows,
+    coverage,
+    summary: pairs(document.querySelector('dl[aria-label="Resumo da prévia"]')),
+    tabs: Array.from(document.querySelectorAll('[role="tablist"][aria-label="Abas da prévia"] [role="tab"]')).map((t) => ({
+      text: norm(t.innerText),
+      selected: t.getAttribute('aria-selected') === 'true',
+    })),
+    hasCommitButton: Array.from(document.querySelectorAll('button')).some((b) =>
+      /efetivar|confirmar importação|gravar importação/i.test(norm(b.innerText)),
+    ),
+  };
+})()`
+
+function mig05Expect(condition, message) {
+  if (!condition) {
+    throw new Error(`Ensaio MIG-05: ${message}`)
+  }
+}
+
+function mig05ExpectEqual(actual, expected, message) {
+  mig05Expect(
+    JSON.stringify(actual) === JSON.stringify(expected),
+    `${message} — esperado ${JSON.stringify(expected)}, obtido ${JSON.stringify(actual)}`,
+  )
+}
+
+const MIG05_ROW_KIND_LABELS = {
+  header: 'Cabeçalho',
+  dataSales: 'Registro de venda',
+  total: 'Controle TOTAL',
+  sectionHeader: 'Título de seção',
+  finalReport: 'Relatório final',
+  expense: 'Despesa em conferência',
+  preHeader: 'Título antes do cabeçalho',
+  emptyTemplate: 'Modelo sem preenchimento',
+}
+
+/**
+ * Confere uma aba aberta na prévia contra o manifesto: contagens, identidade, proveniência e centavos.
+ * Devolve o resumo numérico da aba para a soma global.
+ */
+function assertMig05Tab(file, sha256, tab) {
+  const where = file.fileName
+  mig05Expect(
+    typeof tab.sectionLabel === 'string' &&
+      tab.sectionLabel.includes(file.fileName) &&
+      tab.sectionLabel.includes(file.sheetName),
+    `${where}: aba aberta não é a esperada (${tab.sectionLabel})`,
+  )
+  mig05Expect(!tab.hasCommitButton, `${where}: botão de efetivação indevido na prévia`)
+
+  const expectedRows = file.rows
+  const ready = expectedRows.filter((row) => !row.expectedPending)
+  const pending = expectedRows.filter((row) => row.expectedPending)
+  mig05ExpectEqual(tab.rows.length, expectedRows.length, `${where}: linhas candidatas no DOM`)
+  mig05ExpectEqual(tab.stats['Linhas candidatas'], String(expectedRows.length), `${where}: estatística de candidatas`)
+  mig05ExpectEqual(tab.stats['Incluídas na revisão'], String(ready.length), `${where}: incluídas por padrão`)
+  mig05ExpectEqual(tab.stats['Prontas incluídas'], String(ready.length), `${where}: prontas incluídas`)
+  mig05ExpectEqual(tab.stats['Pendentes incluídas'], '0', `${where}: pendentes incluídas`)
+  mig05ExpectEqual(tab.stats['Pendentes fora'], String(pending.length), `${where}: pendentes fora`)
+
+  const byRowNumber = new Map(tab.rows.map((row) => [row.rowNumber, row]))
+  mig05ExpectEqual(byRowNumber.size, tab.rows.length, `${where}: linhas duplicadas no DOM`)
+  const shortSha = sha256.slice(0, 12)
+  for (const expected of expectedRows) {
+    const actual = byRowNumber.get(expected.rowNumber)
+    const label = `${where} linha ${expected.rowNumber}`
+    mig05Expect(Boolean(actual), `${label}: ausente do DOM`)
+    mig05ExpectEqual(actual.pending, expected.expectedPending, `${label}: pendência`)
+    mig05ExpectEqual(actual.checked, !expected.expectedPending, `${label}: seleção padrão`)
+    mig05ExpectEqual(actual.title, expected.productText ?? 'Produto ausente', `${label}: descrição`)
+    mig05ExpectEqual(
+      actual.costCalculatedCents,
+      expected.expectedCalculatedCostCents,
+      `${label}: custo total calculado em centavos`,
+    )
+    mig05ExpectEqual(
+      actual.revenueCalculatedCents,
+      expected.expectedCalculatedRevenueCents,
+      `${label}: receita total calculada em centavos`,
+    )
+    mig05ExpectEqual(
+      actual.provenance,
+      `Fonte: ${file.fileName} · aba “${file.sheetName}” · linha ${expected.rowNumber} · SHA-256 ${shortSha} · mapeamento mig-01.v1`,
+      `${label}: proveniência`,
+    )
+    mig05ExpectEqual(
+      Boolean(actual.fields['Custo unitário']?.includes('(zero informado)')),
+      expected.isExplicitZeroCost,
+      `${label}: custo zero explícito`,
+    )
+  }
+
+  const sumOf = (rows, key) => rows.reduce((total, row) => total + (row[key] ?? 0), 0)
+  const readyCost = sumOf(ready, 'expectedCalculatedCostCents')
+  const readyRevenue = sumOf(ready, 'expectedCalculatedRevenueCents')
+  const mig05Cents = (text) => {
+    const match = /R\$\s*([\d.]+),(\d{2})/.exec(String(text).replace(/\u00a0/g, ' '))
+    return match ? Number(match[1].replace(/\./g, '')) * 100 + Number(match[2]) : null
+  }
+  mig05ExpectEqual(mig05Cents(tab.stats['Custo total calculável']), readyCost, `${where}: custo total calculável (centavos)`)
+  mig05ExpectEqual(mig05Cents(tab.stats['Receita total calculável']), readyRevenue, `${where}: receita total calculável (centavos)`)
+
+  const coverage = tab.coverage
+  mig05Expect(Boolean(coverage), `${where}: cobertura da leitura ausente`)
+  const counts = coverage.counts
+  mig05ExpectEqual(counts[MIG05_ROW_KIND_LABELS.dataSales] ?? '0', String(expectedRows.length), `${where}: cobertura de registros de venda`)
+  mig05ExpectEqual(counts[MIG05_ROW_KIND_LABELS.header], '1', `${where}: cobertura do cabeçalho`)
+  mig05ExpectEqual(counts[MIG05_ROW_KIND_LABELS.total], '1', `${where}: cobertura do TOTAL`)
+  mig05ExpectEqual(counts[MIG05_ROW_KIND_LABELS.sectionHeader], '1', `${where}: cobertura do título de seção`)
+  mig05ExpectEqual(counts[MIG05_ROW_KIND_LABELS.finalReport], '1', `${where}: cobertura do relatório final`)
+  mig05ExpectEqual(counts[MIG05_ROW_KIND_LABELS.expense], String(file.expenseRows.length), `${where}: cobertura das despesas`)
+  const emptySlots = file.totalRow - 8 - expectedRows.length
+  mig05ExpectEqual(counts[MIG05_ROW_KIND_LABELS.emptyTemplate] ?? '0', String(emptySlots), `${where}: linhas de modelo sem preenchimento`)
+
+  mig05ExpectEqual(
+    coverage.controls.some((text) => text.startsWith(`Linha ${file.totalRow} · TOTAL`)),
+    true,
+    `${where}: TOTAL na linha ${file.totalRow} listado como controle`,
+  )
+  mig05ExpectEqual(
+    coverage.expenses.map((item) => ({ label: item.label, source: item.source, cents: item.informedCents })),
+    file.expenseRows.map((item) => ({
+      label: item.label,
+      source: `Fonte: ${file.fileName} · aba “${file.sheetName}” · linha ${item.rowNumber}`,
+      cents: item.cents,
+    })),
+    `${where}: despesas fora das candidatas, com proveniência e centavos`,
+  )
+  for (const expense of file.expenseRows) {
+    mig05Expect(!byRowNumber.has(expense.rowNumber), `${where}: despesa ${expense.label} apareceu como candidata`)
+  }
+  mig05Expect(!byRowNumber.has(file.totalRow), `${where}: TOTAL apareceu como candidata`)
+
+  const recalculatedCost = sumOf(expectedRows, 'expectedCalculatedCostCents')
+  const recalculatedRevenue = sumOf(expectedRows, 'expectedCalculatedRevenueCents')
+  const costLine = coverage.reconciliation['Custo total']
+  const revenueLine = coverage.reconciliation['Receita total']
+  mig05ExpectEqual(costLine?.calculatedCents, recalculatedCost, `${where}: custo recalculado (centavos)`)
+  mig05ExpectEqual(costLine?.informedCents, file.informedTotalCostCents, `${where}: TOTAL de custo da planilha (centavos)`)
+  mig05ExpectEqual(revenueLine?.calculatedCents, recalculatedRevenue, `${where}: receita recalculada (centavos)`)
+  mig05ExpectEqual(revenueLine?.informedCents, file.informedTotalRevenueCents, `${where}: TOTAL de receita da planilha (centavos)`)
+  const divergence = expectedRows.reduce((total, row) => total + row.typedTotalCostDivergenceCents, 0)
+  if (divergence === 0) {
+    mig05ExpectEqual(costLine?.differenceText, 'Diferença: sem diferença', `${where}: diferença de custo`)
+  } else {
+    mig05ExpectEqual(Math.abs(costLine?.differenceCents ?? NaN), divergence, `${where}: diferença de custo em centavos`)
+  }
+  mig05ExpectEqual(revenueLine?.differenceText, 'Diferença: sem diferença', `${where}: diferença de receita`)
+
+  return {
+    candidates: expectedRows.length,
+    ready: ready.length,
+    pending: pending.length,
+    readyCostCents: readyCost,
+    readyRevenueCents: readyRevenue,
+    calculatedCostCents: recalculatedCost,
+    calculatedRevenueCents: recalculatedRevenue,
+    expenseLines: coverage.expenses.length,
+    totalRow: file.totalRow,
+  }
+}
+
+/**
+ * Executa o ensaio da prévia no navegador real, já autenticado, com a auditoria estrita de rede ligada.
+ * Não efetiva, não confirma e não grava nada; só lê a prévia local.
+ */
+async function runMig05RehearsalPhase({ cdp, corpusDir, setNetworkAudit, finalizeNetworkAudit }) {
+  const { corpus, paths, hashes } = await writeMig05Corpus(corpusDir)
+  const monthlyFiles = corpus.files.filter((file) => file.kind === 'monthly')
+
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })
+  setNetworkAudit(true)
+  await clickButtonByText(cdp, 'Importar planilhas')
+  await waitForText(cdp, 'Preparar planilhas para importação')
+  await attachFilesToInput(
+    cdp,
+    '#migration-file-input',
+    corpus.files.map((file) => paths[file.fileName]),
+  )
+  for (const file of corpus.files) {
+    await waitForText(cdp, file.fileName)
+  }
+  await waitForEnabledButton(cdp, 'Avançar para o mapeamento') // leitura dos 11 arquivos concluída
+  // Etapa de arquivos: uma aba por arquivo; o modelo vazio é reconhecido como "Aba vazia" e NÃO entra por padrão.
+  const fileSheets = await cdp.eval(String.raw`Array.from(document.querySelectorAll('fieldset')).map((fs) => {
+    const legend = (fs.querySelector('legend') || {}).textContent || '';
+    const m = /^Abas de (.*) que entram na preparação$/.exec(legend.replace(/\s+/g, ' ').trim());
+    const label = fs.querySelector('label');
+    return {
+      fileName: m ? m[1] : null,
+      sheetCount: fs.querySelectorAll('label').length,
+      included: label ? Boolean(label.querySelector('input[type="checkbox"]').checked) : null,
+      layout: label ? (label.querySelector('.hm-badge-action') || {}).textContent : null,
+      detail: label ? (label.querySelector('label > span.flex-col > span:last-child') || {}).textContent : null,
+    };
+  }).filter((entry) => entry.fileName)`)
+  mig05ExpectEqual(fileSheets.length, corpus.files.length, 'arquivos aceitos na etapa de arquivos')
+  for (const file of corpus.files) {
+    const entry = fileSheets.find((item) => item.fileName === file.fileName)
+    mig05Expect(Boolean(entry), `${file.fileName} ausente na etapa de arquivos`)
+    mig05ExpectEqual(entry.sheetCount, 1, `${file.fileName}: abas`)
+    if (file.kind === 'empty_model') {
+      mig05ExpectEqual({ included: entry.included, layout: entry.layout }, { included: false, layout: 'Aba vazia' }, `${file.fileName}: modelo vazio`)
+    } else {
+      mig05ExpectEqual({ included: entry.included, layout: entry.layout }, { included: true, layout: 'Vendas mensais' }, `${file.fileName}: mês`)
+      const monthLabel = MIG05_MONTHS.find((month) => month.slug === file.monthSlug).label
+      mig05Expect(String(entry.detail).includes(`${monthLabel}/2026`), `${file.fileName}: competência sugerida (${entry.detail})`)
+    }
+  }
+  await waitForEnabledButton(cdp, 'Avançar para o mapeamento')
+  await clickButtonByText(cdp, 'Avançar para o mapeamento')
+  await waitForText(cdp, 'Conferir o mapeamento e a competência')
+  await waitForEnabledButton(cdp, 'Gerar prévia em memória')
+  const mappingTabs = await cdp.eval(String.raw`Array.from(document.querySelectorAll('[role="tablist"][aria-label="Abas para mapeamento"] [role="tab"]')).map((t) => (t.innerText || '').replace(/\s+/g, ' ').trim())`)
+  mig05ExpectEqual(mappingTabs.length, monthlyFiles.length, 'abas na etapa de mapeamento (sem o modelo vazio)')
+  for (const file of monthlyFiles) {
+    const mappingTab = mappingTabs.find((text) => text.startsWith(file.fileName))
+    mig05Expect(Boolean(mappingTab?.endsWith('Vendas mensais')), `mapeamento de ${file.fileName}: ${mappingTab}`)
+  }
+  await clickButtonByText(cdp, 'Gerar prévia em memória')
+  await waitForText(cdp, 'Revisar a prévia em memória')
+
+  const tabResults = []
+  const perFile = {}
+  for (const file of monthlyFiles) {
+    await clickButtonByText(cdp, file.fileName, '[role="tablist"][aria-label="Abas da prévia"]')
+    let tab = null
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      tab = await cdp.eval(MIG05_READ_TAB_EXPRESSION)
+      if (typeof tab.sectionLabel === 'string' && tab.sectionLabel.includes(file.fileName)) break
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    perFile[file.fileName] = tab
+    tabResults.push({ fileName: file.fileName, ...assertMig05Tab(file, hashes[file.fileName], tab) })
+  }
+  const finalTabs = perFile[monthlyFiles[0].fileName].tabs.map((tab) => tab.text.split(' · ')[0])
+  mig05ExpectEqual(finalTabs, monthlyFiles.map((file) => file.fileName), 'abas da prévia (o modelo vazio não entra)')
+  setNetworkAudit(false)
+  finalizeNetworkAudit()
+
+  const summary = corpus.summary
+  const totals = tabResults.reduce(
+    (acc, item) => ({
+      candidates: acc.candidates + item.candidates,
+      ready: acc.ready + item.ready,
+      pending: acc.pending + item.pending,
+      readyCostCents: acc.readyCostCents + item.readyCostCents,
+      readyRevenueCents: acc.readyRevenueCents + item.readyRevenueCents,
+      calculatedCostCents: acc.calculatedCostCents + item.calculatedCostCents,
+      calculatedRevenueCents: acc.calculatedRevenueCents + item.calculatedRevenueCents,
+      expenseLines: acc.expenseLines + item.expenseLines,
+    }),
+    { candidates: 0, ready: 0, pending: 0, readyCostCents: 0, readyRevenueCents: 0, calculatedCostCents: 0, calculatedRevenueCents: 0, expenseLines: 0 },
+  )
+  mig05ExpectEqual(
+    totals,
+    {
+      candidates: summary.candidateCount,
+      ready: summary.readyCount,
+      pending: summary.pendingCount,
+      readyCostCents: summary.readyCalculatedCostCents,
+      readyRevenueCents: summary.readyCalculatedRevenueCents,
+      calculatedCostCents: summary.calculatedCostCents,
+      calculatedRevenueCents: summary.calculatedRevenueCents,
+      expenseLines: summary.expenseLineCount,
+    },
+    'soma das abas contra o manifesto independente',
+  )
+
+  const headerSummary = perFile[monthlyFiles[0].fileName].summary
+  mig05ExpectEqual(headerSummary['Abas na prévia'], String(monthlyFiles.length), 'resumo: abas na prévia')
+  mig05ExpectEqual(headerSummary['Linhas candidatas'], String(summary.candidateCount), 'resumo: linhas candidatas')
+  mig05ExpectEqual(headerSummary['Incluídas na revisão'], String(summary.readyCount), 'resumo: incluídas na revisão')
+  mig05ExpectEqual(headerSummary['Pendentes incluídas por você'], '0', 'resumo: pendentes incluídas')
+  mig05ExpectEqual(headerSummary['Pendentes fora da revisão'], String(summary.pendingCount), 'resumo: pendentes fora')
+  return {
+    corpusDir,
+    paths,
+    hashes,
+    corpusSummary: summary,
+    totals,
+    tabResults,
+    previewSummaryFromDom: headerSummary,
+    mappingTabs,
+  }
+}
+
 async function main() {
   const supabaseUrl = requireEnv('SUPABASE_URL')
   const publishableKey = requireEnv('SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY')
   const serviceRoleKey = requireEnv('SUPABASE_SERVICE_ROLE_KEY')
   const databaseUrl = requireEnv('DATABASE_URL')
   const chromeBin = findChromeBinary()
+  const rehearsal = isMig05Rehearsal()
 
   const runId = Date.now()
   const email = `e2e-mig01-${runId}@exemplo.invalid`
@@ -753,6 +1471,69 @@ async function main() {
     const mobile320Home = await assertViewportLayout(cdp, 'Início (320px)', true)
     if (mobile320Home.navLabels.includes('Importação')) {
       throw new Error(`Importação não deveria inflar a barra inferior mobile: ${JSON.stringify(mobile320Home.navLabels)}`)
+    }
+
+    if (rehearsal) {
+      // Modo opcional MIG-05: mesma sessão, mesmo Supabase efêmero, mesma auditoria de rede; corpus sintético próprio.
+      const corpusDir = join(fixturesDir, 'mig05')
+      await mkdir(corpusDir, { recursive: true })
+      const report = await runMig05RehearsalPhase({
+        cdp,
+        corpusDir,
+        setNetworkAudit: (enabled) => {
+          monitoringMigrationNetwork = enabled
+        },
+        finalizeNetworkAudit: () => {
+          if (capturedBackendCallsDuringMigration.length > 0) {
+            throw new Error(
+              `Chamadas de rede indevidas durante o ensaio MIG-05: ${JSON.stringify(capturedBackendCallsDuringMigration)}`,
+            )
+          }
+        },
+      })
+
+      // Logout descarta a preparação em memória.
+      await clickButtonByText(cdp, 'Sair', 'aside[aria-label="Navegação lateral do aplicativo"]', true)
+      await waitForText(cdp, 'Entrar no Hardware Manager')
+      await setInputByLabel(cdp, 'E-mail', email)
+      await setInputByLabel(cdp, 'Senha', password)
+      await clickButtonByText(cdp, 'Entrar', 'form', true)
+      await waitForText(cdp, companyName)
+      await clickButtonByText(cdp, 'Importação', 'nav[aria-label="Navegação principal"]')
+      await waitForText(cdp, 'Nenhum arquivo na sessão ainda.')
+
+      const rehearsalSnapshotAfter = await queryOperationalSnapshot(pgClient, companyId)
+      mig05ExpectEqual(rehearsalSnapshotAfter, snapshotBefore, 'snapshot operacional do Postgres antes/depois')
+      const hashesAfterRehearsal = {}
+      for (const [name, filePath] of Object.entries(report.paths)) {
+        hashesAfterRehearsal[name] = await sha256File(filePath)
+      }
+      mig05ExpectEqual(hashesAfterRehearsal, report.hashes, 'SHA-256 dos 11 arquivos antes/depois')
+      mig05Expect(cdp.errors.length === 0, `erros de console/runtime: ${cdp.errors.join(' | ')}`)
+
+      console.log(
+        JSON.stringify(
+          {
+            ok: true,
+            mode: 'mig05-rehearsal',
+            companyId,
+            corpusSummary: report.corpusSummary,
+            totalsFromDom: report.totals,
+            perFile: report.tabResults,
+            previewSummaryFromDom: report.previewSummaryFromDom,
+            mappingTabs: report.mappingTabs,
+            backendCallsDuringPreview: capturedBackendCallsDuringMigration.length,
+            operationalSnapshotBefore: snapshotBefore,
+            operationalSnapshotAfter: rehearsalSnapshotAfter,
+            sourceFilesIntact: true,
+            sourceFileCount: Object.keys(hashesAfterRehearsal).length,
+            consoleErrors: cdp.errors.length,
+          },
+          null,
+          2,
+        ),
+      )
+      return
     }
 
     // Inicia auditoria estrita de rede: a partir daqui, ZERO chamadas ao backend/rede externa durante a prévia!
@@ -1039,7 +1820,10 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('FALHA E2E MIG-01 App + Supabase:', err)
-  process.exit(1)
-})
+// Só executa o E2E quando o script é chamado diretamente; importar o módulo (ex.: teste focado do corpus MIG-05) não dispara nada.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error('FALHA E2E MIG-01 App + Supabase:', err)
+    process.exit(1)
+  })
+}
