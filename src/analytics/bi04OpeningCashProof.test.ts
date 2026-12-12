@@ -495,6 +495,39 @@ describe('BI-04 · prova técnica de cobertura do caixa de abertura (alternativa
     })
   })
 
+  it('suporta somas acima de 2^63-1 (1.025 lançamentos no teto) com precisão exata em AggregateMoneyCents', () => {
+    const hugeOutflows = 1025n * 9_007_199_254_740_991n // 9_232_379_236_109_515_775n > 2^63 - 1
+    expect(hugeOutflows > 9_223_372_036_854_775_807n).toBe(true)
+
+    const hugeCutoff: OpeningCashCutoffLedgerAggregate = {
+      entryCount: 1025,
+      inflowsCents: 0n,
+      outflowsCents: hugeOutflows,
+    }
+    const evaluated = evaluateOpeningCashPositionProof(
+      makeSnapshot({
+        attestedEvidence: makeEvidence(hugeCutoff),
+        liveCutoffLedger: hugeCutoff,
+        postCutoffLedger: {
+          windowStartDate: '2026-12-11',
+          windowEndDate: POSITION_DATE,
+          entryCount: 1025,
+          inflowsCents: 0n,
+          outflowsCents: hugeOutflows,
+          netCents: -hugeOutflows,
+        },
+      }),
+    )
+    expect(evaluated).toEqual({
+      status: 'available',
+      value: 250_000n - hugeOutflows,
+      isConfirmedZero: false,
+      openingCashCents: 250_000n,
+      postCutoffNetCents: -hugeOutflows,
+      verifiedCutoffEntryCount: 1025,
+    })
+  })
+
   it('falha fechado em divergência de empresa (isolamento multi-empresa)', () => {
     expect(() =>
       evaluateOpeningCashPositionProof(

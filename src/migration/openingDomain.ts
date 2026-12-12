@@ -2012,6 +2012,10 @@ export function evaluateOpeningReview(
   ]
   const canConfirm = !allErrors.some((error) => error.severity === 'error')
 
+  const resolvedCashCutoffContext = hasOpeningCashBalanceSelection(input)
+    ? (context.cashCutoffContext ?? null)
+    : null
+
   return {
     canConfirm,
     resolvedServerBusinessDate: serverDate,
@@ -2021,7 +2025,7 @@ export function evaluateOpeningReview(
     batchErrors: allErrors.filter((error) => error.subjectKind === 'batch'),
     consolidatedPreview: consolidated,
     historyDigest,
-    cashCutoffContext: context.cashCutoffContext ?? null,
+    cashCutoffContext: resolvedCashCutoffContext,
     effectSummary: {
       referenceDate,
       stock,
@@ -2034,6 +2038,19 @@ export function evaluateOpeningReview(
     pendingItems,
     pendingPolicies: OPENING_PENDING_POLICIES_SNAPSHOT,
   }
+}
+
+/**
+ * Paridade com `internal.opening_review_has_cash_balance`: só deriva e vincula o contexto
+ * do razão de caixa quando há saldo de caixa declarado ou zero confirmado no payload.
+ */
+export function hasOpeningCashBalanceSelection(input: ReviewOpeningInput): boolean {
+  return input.balances.some(
+    (balance) =>
+      balance.nature === 'cash' &&
+      (balance.amount.kind === 'declared' ||
+        (balance.amount.kind === 'confirmed_zero' && balance.amount.confirmedByUser === true)),
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -2258,18 +2275,22 @@ export async function computeOpeningReviewContextHash(
     }
   }
 
+  const effectiveCashCutoffContext = hasOpeningCashBalanceSelection(input)
+    ? (context.cashCutoffContext ?? null)
+    : null
+
   const canonical = canonicalJsonStringify({
     contractVersion: OPENING_CONTRACT_VERSION,
     detectionCriteriaVersion: OPENING_DETECTION_CRITERIA_VERSION,
     serverBusinessDate: context.serverBusinessDate ?? null,
     serverTimezone: context.serverTimezone ?? null,
-    cashCutoffContext: context.cashCutoffContext
+    cashCutoffContext: effectiveCashCutoffContext
       ? {
-          referenceDate: context.cashCutoffContext.referenceDate,
-          cutoffSemantics: context.cashCutoffContext.cutoffSemantics,
-          entryCount: context.cashCutoffContext.entryCount,
-          inflowsCents: context.cashCutoffContext.inflowsCents.toString(),
-          outflowsCents: context.cashCutoffContext.outflowsCents.toString(),
+          referenceDate: effectiveCashCutoffContext.referenceDate,
+          cutoffSemantics: effectiveCashCutoffContext.cutoffSemantics,
+          entryCount: effectiveCashCutoffContext.entryCount,
+          inflowsCents: effectiveCashCutoffContext.inflowsCents.toString(),
+          outflowsCents: effectiveCashCutoffContext.outflowsCents.toString(),
         }
       : null,
     existingOpening: context.existingOpening

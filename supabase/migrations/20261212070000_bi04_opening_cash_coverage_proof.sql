@@ -44,8 +44,16 @@ create table public.opening_cash_coverage_evidence (
   server_timezone text not null check (pg_catalog.char_length(pg_catalog.btrim(server_timezone)) between 1 and 64),
   bound_review_version text not null check (bound_review_version ~ '^[0-9a-f]{64}\.[0-9a-f]{64}$'),
   cutoff_entry_count bigint not null check (cutoff_entry_count >= 0),
-  cutoff_inflows_cents bigint not null check (cutoff_inflows_cents >= 0),
-  cutoff_outflows_cents bigint not null check (cutoff_outflows_cents >= 0),
+  cutoff_inflows_cents numeric not null check (
+    cutoff_inflows_cents >= 0
+    and pg_catalog.scale(cutoff_inflows_cents) = 0
+    and cutoff_inflows_cents = pg_catalog.trunc(cutoff_inflows_cents)
+  ),
+  cutoff_outflows_cents numeric not null check (
+    cutoff_outflows_cents >= 0
+    and pg_catalog.scale(cutoff_outflows_cents) = 0
+    and cutoff_outflows_cents = pg_catalog.trunc(cutoff_outflows_cents)
+  ),
   constraint opening_cash_coverage_evidence_zero_count_check check (
     cutoff_entry_count > 0 or (cutoff_inflows_cents = 0 and cutoff_outflows_cents = 0)
   ),
@@ -161,9 +169,40 @@ $$;
 
 revoke all on function internal.canonicalize_opening_content(jsonb) from public, anon, authenticated;
 
+-- Indica se o payload da abertura seleciona saldo de caixa declarado ou zero confirmado.
+-- Quando falso (ex.: abertura só de estoque/recebíveis ou caixa desconhecido), o contexto
+-- de caixa fica nulo e mudanças em `cash_entries` não invalidam a revisão.
+create or replace function internal.opening_review_has_cash_balance(p_review jsonb)
+returns boolean
+language sql
+immutable
+set search_path = pg_catalog
+as $$
+  select exists (
+    select 1
+    from pg_catalog.jsonb_array_elements(
+      case when pg_catalog.jsonb_typeof(p_review -> 'balances') = 'array'
+        then p_review -> 'balances' else '[]'::jsonb end
+    ) b
+    where pg_catalog.jsonb_typeof(b) = 'object'
+      and pg_catalog.jsonb_typeof(b -> 'amount') = 'object'
+      and b ->> 'nature' = 'cash'
+      and (
+        b #>> '{amount,kind}' = 'declared'
+        or (
+          b #>> '{amount,kind}' = 'confirmed_zero'
+          and b #> '{amount,confirmedByUser}' = 'true'::jsonb
+        )
+      )
+  );
+$$;
+
+revoke all on function internal.opening_review_has_cash_balance(jsonb) from public, anon, authenticated;
+
 -- Contexto do servidor compartilhado entre prévia e confirmação, acrescido de `cashCutoffContext`
--- calculado diretamente sobre `public.cash_entries` append-only (`effective_date <= referenceDate`),
--- sem qualquer trava em gravadores de caixa.
+-- calculado diretamente sobre `public.cash_entries` append-only (`effective_date <= referenceDate`)
+-- apenas quando há saldo de caixa declarado ou zero confirmado no payload, sem qualquer trava em
+-- gravadores de caixa e mantendo somas em `numeric` inteiro exato (sem estouro de `bigint`).
 create or replace function internal.build_opening_server_context(p_company_id uuid, p_review jsonb)
 returns jsonb
 language plpgsql
@@ -200,13 +239,13 @@ begin
     v_reference_date := v_reference_text::date;
   end if;
 
-  if v_reference_date is not null then
+  if v_reference_date is not null and internal.opening_review_has_cash_balance(p_review) then
     select pg_catalog.jsonb_build_object(
       'referenceDate', pg_catalog.to_char(v_reference_date, 'YYYY-MM-DD'),
       'cutoffSemantics', 'end_of_day_inclusive',
       'entryCount', pg_catalog.count(*)::bigint,
-      'inflowsCents', coalesce(pg_catalog.sum(e.amount_cents) filter (where e.entry_direction = 'inflow'), 0)::bigint::text,
-      'outflowsCents', coalesce(pg_catalog.sum(e.amount_cents) filter (where e.entry_direction = 'outflow'), 0)::bigint::text
+      'inflowsCents', pg_catalog.trunc(coalesce(pg_catalog.sum(e.amount_cents) filter (where e.entry_direction = 'inflow'), 0::numeric), 0)::text,
+      'outflowsCents', pg_catalog.trunc(coalesce(pg_catalog.sum(e.amount_cents) filter (where e.entry_direction = 'outflow'), 0::numeric), 0)::text
     )
     into v_cash_cutoff
     from public.cash_entries e
@@ -374,8 +413,9 @@ declare
   v_server_date date;
   v_timezone text;
   v_confirmed_at timestamptz := pg_catalog.now();
-  v_cash_cutoff jsonb;
-  v_cash_evidence_receipt jsonb;
+  v_has_cash_balance boolean := false;
+  v_cash_cutoff jsonb := null;
+  v_cash_evidence_receipt jsonb := null;
   v_row record;
   v_balance_id uuid;
   v_nature text;
@@ -494,8 +534,9 @@ begin
   v_reference := (v_content #>> '{cutoff,referenceDate}')::date;
   v_server_date := (v_context ->> 'serverBusinessDate')::date;
   v_timezone := v_context ->> 'serverTimezone';
+  v_has_cash_balance := internal.opening_review_has_cash_balance(v_content);
   v_cash_cutoff := v_context -> 'cashCutoffContext';
-  if pg_catalog.jsonb_typeof(v_cash_cutoff) <> 'object' then
+  if v_has_cash_balance and pg_catalog.jsonb_typeof(v_cash_cutoff) <> 'object' then
     raise exception 'cash_cutoff_context_missing: contexto de caixa até o corte ausente na confirmação'
       using errcode = 'P0422';
   end if;
@@ -545,16 +586,20 @@ begin
   into v_legacy_reviews
   from pg_catalog.jsonb_array_elements(v_context #> '{overlapDetection,legacyReviews}') with ordinality as lr(r, ord);
 
-  v_cash_evidence_receipt := pg_catalog.jsonb_build_object(
-    'contractVersion', 'bi04-opening-cash-proof.v1',
-    'referenceDate', pg_catalog.to_char(v_reference, 'YYYY-MM-DD'),
-    'cutoffSemantics', 'end_of_day_inclusive',
-    'serverTimezone', v_timezone,
-    'boundReviewVersion', v_current_version,
-    'cutoffEntryCount', (v_cash_cutoff ->> 'entryCount')::bigint,
-    'cutoffInflowsCents', v_cash_cutoff ->> 'inflowsCents',
-    'cutoffOutflowsCents', v_cash_cutoff ->> 'outflowsCents'
-  );
+  if v_has_cash_balance then
+    v_cash_evidence_receipt := pg_catalog.jsonb_build_object(
+      'contractVersion', 'bi04-opening-cash-proof.v1',
+      'referenceDate', pg_catalog.to_char(v_reference, 'YYYY-MM-DD'),
+      'cutoffSemantics', 'end_of_day_inclusive',
+      'serverTimezone', v_timezone,
+      'boundReviewVersion', v_current_version,
+      'cutoffEntryCount', (v_cash_cutoff ->> 'entryCount')::bigint,
+      'cutoffInflowsCents', v_cash_cutoff ->> 'inflowsCents',
+      'cutoffOutflowsCents', v_cash_cutoff ->> 'outflowsCents'
+    );
+  else
+    v_cash_evidence_receipt := null;
+  end if;
 
   v_summary := pg_catalog.jsonb_build_object(
     'counters', v_counters,
@@ -586,22 +631,24 @@ begin
       using errcode = 'P0431';
   end;
 
-  -- 8.1-A Evidência de cobertura de caixa até o corte (selada nesta transação) -
-  insert into public.opening_cash_coverage_evidence (
-    company_id, opening_id, contract_version, reference_date, cutoff_semantics,
-    server_timezone, bound_review_version, cutoff_entry_count, cutoff_inflows_cents, cutoff_outflows_cents
-  ) values (
-    p_company_id,
-    v_opening_id,
-    'bi04-opening-cash-proof.v1',
-    v_reference,
-    'end_of_day_inclusive',
-    v_timezone,
-    v_current_version,
-    (v_cash_cutoff ->> 'entryCount')::bigint,
-    (v_cash_cutoff ->> 'inflowsCents')::bigint,
-    (v_cash_cutoff ->> 'outflowsCents')::bigint
-  );
+  -- 8.1-A Evidência de cobertura de caixa até o corte (somente quando há saldo de caixa) -
+  if v_has_cash_balance then
+    insert into public.opening_cash_coverage_evidence (
+      company_id, opening_id, contract_version, reference_date, cutoff_semantics,
+      server_timezone, bound_review_version, cutoff_entry_count, cutoff_inflows_cents, cutoff_outflows_cents
+    ) values (
+      p_company_id,
+      v_opening_id,
+      'bi04-opening-cash-proof.v1',
+      v_reference,
+      'end_of_day_inclusive',
+      v_timezone,
+      v_current_version,
+      (v_cash_cutoff ->> 'entryCount')::bigint,
+      pg_catalog.trunc((v_cash_cutoff ->> 'inflowsCents')::numeric, 0),
+      pg_catalog.trunc((v_cash_cutoff ->> 'outflowsCents')::numeric, 0)
+    );
+  end if;
 
   -- 8.2 Unidades criadas: SKU pelo mesmo contador das demais entradas ----------
   drop table if exists pg_temp._mig03_skus;
@@ -714,6 +761,9 @@ begin
   foreach v_nature in array c_nature_order loop
     select b into v_balance
     from pg_catalog.jsonb_array_elements(v_content -> 'balances') b where b ->> 'nature' = v_nature;
+    if v_balance is null then
+      continue;
+    end if;
 
     insert into public.opening_balances (
       company_id, opening_id, nature, amount_state, amount_cents, conferred_by_user, conference_note, breakdown_item_count
@@ -805,14 +855,17 @@ begin
     'serverBusinessDate', v_server_date,
     'confirmedAt', v_confirmed_at,
     'reviewVersion', v_current_version,
-    'cashCutoffEvidence', v_cash_evidence_receipt,
     'counters', v_counters,
     'nonEffects', v_summary -> 'nonEffects',
     'units', v_units_receipt,
     'balances', v_balances_receipt,
     'overlapDecisions', v_pairs_receipt,
     'straddlingMonths', v_months_receipt
-  );
+  ) || case
+    when v_cash_evidence_receipt is not null
+      then pg_catalog.jsonb_build_object('cashCutoffEvidence', v_cash_evidence_receipt)
+    else '{}'::jsonb
+  end;
 
   perform internal.complete_idempotent_command(
     v_begin.execution_id, p_company_id, 'confirm_opening', v_key, v_request,
@@ -880,8 +933,8 @@ begin
           'serverTimezone', e.server_timezone,
           'boundReviewVersion', e.bound_review_version,
           'cutoffEntryCount', e.cutoff_entry_count,
-          'cutoffInflowsCents', e.cutoff_inflows_cents::text,
-          'cutoffOutflowsCents', e.cutoff_outflows_cents::text
+          'cutoffInflowsCents', pg_catalog.trunc(e.cutoff_inflows_cents, 0)::text,
+          'cutoffOutflowsCents', pg_catalog.trunc(e.cutoff_outflows_cents, 0)::text
         )
         from public.opening_cash_coverage_evidence e
         where e.company_id = v_opening.company_id
@@ -1013,36 +1066,36 @@ begin
       pg_catalog.count(*) filter (
         where o.reference_date is not null and e.effective_date <= o.reference_date
       )::bigint as cutoff_entry_count,
-      coalesce(pg_catalog.sum(e.amount_cents) filter (
+      pg_catalog.trunc(coalesce(pg_catalog.sum(e.amount_cents) filter (
         where o.reference_date is not null
           and e.effective_date <= o.reference_date
           and e.entry_direction = 'inflow'
-      ), 0)::bigint as cutoff_inflows_cents,
-      coalesce(pg_catalog.sum(e.amount_cents) filter (
+      ), 0::numeric), 0) as cutoff_inflows_cents,
+      pg_catalog.trunc(coalesce(pg_catalog.sum(e.amount_cents) filter (
         where o.reference_date is not null
           and e.effective_date <= o.reference_date
           and e.entry_direction = 'outflow'
-      ), 0)::bigint as cutoff_outflows_cents,
+      ), 0::numeric), 0) as cutoff_outflows_cents,
       pg_catalog.count(*) filter (
         where o.reference_date is not null
           and e.effective_date > o.reference_date
           and e.effective_date <= d.requested_position_date
       )::bigint as post_entry_count,
-      coalesce(pg_catalog.sum(e.amount_cents) filter (
+      pg_catalog.trunc(coalesce(pg_catalog.sum(e.amount_cents) filter (
         where o.reference_date is not null
           and e.effective_date > o.reference_date
           and e.effective_date <= d.requested_position_date
           and e.entry_direction = 'inflow'
-      ), 0)::bigint as post_inflows_cents,
-      coalesce(pg_catalog.sum(e.amount_cents) filter (
+      ), 0::numeric), 0) as post_inflows_cents,
+      pg_catalog.trunc(coalesce(pg_catalog.sum(e.amount_cents) filter (
         where o.reference_date is not null
           and e.effective_date > o.reference_date
           and e.effective_date <= d.requested_position_date
           and e.entry_direction = 'outflow'
-      ), 0)::bigint as post_outflows_cents,
-      coalesce(pg_catalog.sum(
-        case when e.entry_direction = 'inflow' then e.amount_cents else -e.amount_cents end
-      ), 0)::bigint as company_net_cents
+      ), 0::numeric), 0) as post_outflows_cents,
+      pg_catalog.trunc(coalesce(pg_catalog.sum(
+        case when e.entry_direction = 'inflow' then e.amount_cents::numeric else -(e.amount_cents::numeric) end
+      ), 0::numeric), 0) as company_net_cents
     from date_ctx d
     left join opening_ctx o on o.company_id = d.company_id
     left join public.cash_entries e on e.company_id = d.company_id
@@ -1074,13 +1127,13 @@ begin
       'serverTimezone', ev.server_timezone,
       'boundReviewVersion', ev.bound_review_version,
       'cutoffEntryCount', ev.cutoff_entry_count,
-      'cutoffInflowsCents', ev.cutoff_inflows_cents::text,
-      'cutoffOutflowsCents', ev.cutoff_outflows_cents::text
+      'cutoffInflowsCents', pg_catalog.trunc(ev.cutoff_inflows_cents, 0)::text,
+      'cutoffOutflowsCents', pg_catalog.trunc(ev.cutoff_outflows_cents, 0)::text
     ) end,
     'liveCutoffLedger', case when o.opening_id is null then null else pg_catalog.jsonb_build_object(
       'entryCount', l.cutoff_entry_count,
-      'inflowsCents', l.cutoff_inflows_cents::text,
-      'outflowsCents', l.cutoff_outflows_cents::text
+      'inflowsCents', pg_catalog.trunc(l.cutoff_inflows_cents, 0)::text,
+      'outflowsCents', pg_catalog.trunc(l.cutoff_outflows_cents, 0)::text
     ) end,
     'postCutoffLedger', case
       when o.opening_id is null or d.requested_position_date <= o.reference_date then null
@@ -1088,12 +1141,12 @@ begin
         'windowStartDate', pg_catalog.to_char(o.reference_date + 1, 'YYYY-MM-DD'),
         'windowEndDate', pg_catalog.to_char(d.requested_position_date, 'YYYY-MM-DD'),
         'entryCount', l.post_entry_count,
-        'inflowsCents', l.post_inflows_cents::text,
-        'outflowsCents', l.post_outflows_cents::text,
-        'netCents', (l.post_inflows_cents - l.post_outflows_cents)::text
+        'inflowsCents', pg_catalog.trunc(l.post_inflows_cents, 0)::text,
+        'outflowsCents', pg_catalog.trunc(l.post_outflows_cents, 0)::text,
+        'netCents', pg_catalog.trunc(l.post_inflows_cents - l.post_outflows_cents, 0)::text
       )
     end,
-    'registeredCompanyNetCents', l.company_net_cents::text
+    'registeredCompanyNetCents', pg_catalog.trunc(l.company_net_cents, 0)::text
   )
   into v_result
   from date_ctx d
