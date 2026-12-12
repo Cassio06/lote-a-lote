@@ -678,12 +678,15 @@ async function readIntegrity(cdp) {
     const section = document.querySelector(${JSON.stringify(INTEGRITY_SECTION)});
     if (!section) return null;
     const card = document.getElementById('hm-dash-reconciled')?.closest('section');
+    const unchangedContent = card?.cloneNode(true);
+    unchangedContent?.querySelector(${JSON.stringify(INTEGRITY_SECTION)})?.remove();
+    unchangedContent?.querySelector('#hm-dash-monthly-sales-values')?.remove();
     const sectionText = clean(section.textContent);
     return {
       status: section.getAttribute('data-integrity'),
       text: sectionText,
       months: Array.from(section.querySelectorAll('li'), (li) => clean(li.textContent)),
-      cardRest: clean(card?.textContent).replace(sectionText, ''),
+      cardRest: clean(unchangedContent?.textContent),
       historicalStatuses: Array.from(card?.querySelectorAll('ul[aria-label="Situação de cada competência no consolidado"] li') ?? [], (li) => clean(li.textContent)),
     };
   })()`)
@@ -694,6 +697,28 @@ async function readIntegrity(cdp) {
     throw new Error(`Algum mês foi liberado como conciliado: ${JSON.stringify(result.historicalStatuses)}`)
   }
   return result
+}
+
+async function verifyMonthlySalesPanel(cdp, status, month = null) {
+  await waitForCondition(cdp, `document.querySelector('#hm-dash-monthly-sales-values')?.dataset.salesValues === ${JSON.stringify(status)}`,
+    `Apuração mensal de vendas com estado ${status}`)
+  const report = await cdp.eval(`(() => {
+    const root = document.querySelector('#hm-dash-monthly-sales-values');
+    const clean = (value) => (value ?? '').replace(/\\s+/g, ' ').trim();
+    const row = [...root.querySelectorAll('li[data-month-status="candidate"]')]
+      .find((item) => clean(item.firstElementChild?.textContent) === ${JSON.stringify(month ? competenceLabel(month) : '')});
+    return {
+      scope: clean(root.textContent).includes('Só vendas · antes do corte'),
+      figures: Object.fromEntries([...row?.querySelectorAll('dt') ?? []]
+        .map((label) => [clean(label.textContent), clean(label.nextElementSibling?.textContent)])),
+      amountCount: root.querySelectorAll('dd').length,
+    };
+  })()`)
+  if (!report.scope || (status === 'ready'
+    ? report.figures['Receita líquida'] !== 'R$ 1.500,00' || report.figures['Custo reconhecido'] !== 'R$ 1.000,00' || report.figures['Lucro de vendas'] !== 'R$ 500,00'
+    : report.amountCount !== 0)) {
+    throw new Error(`Apuração mensal inesperada (${status}): ${JSON.stringify(report)}`)
+  }
 }
 
 async function settle(ms = 600) {
@@ -1069,6 +1094,7 @@ async function main() {
     await waitForIntegritySection(cdp)
     assertEvidenceRequests(cdp, 1, 'Painel conciliado da Empresa A', [companyAId])
     const dashUnchangedA = await readIntegrity(cdp)
+    await verifyMonthlySalesPanel(cdp, 'ready', monthly.windowFromMonth)
     const monthsWord = monthly.monthCount === 1 ? 'mês' : 'meses'
     if (
       dashUnchangedA.status !== 'proof_unchanged' ||
@@ -1121,6 +1147,7 @@ async function main() {
     await waitForIntegritySection(cdp)
     assertEvidenceRequests(cdp, 2, 'Painel conciliado da Empresa B', [companyAId, companyBId])
     const dashNoProofB = await readIntegrity(cdp)
+    await verifyMonthlySalesPanel(cdp, 'proof_unverified')
     if (
       dashNoProofB.status !== 'no_proof' ||
       !dashNoProofB.text.includes('Esta abertura não tem prova mensal gravada.') ||
@@ -1218,6 +1245,7 @@ async function main() {
     await waitForIntegritySection(cdp)
     const dashChangedA = await readIntegrity(cdp)
     verifyChangedDiagnostic(dashChangedA, dashUnchangedA, monthly, 'depois de entrar')
+    await verifyMonthlySalesPanel(cdp, 'proof_unverified')
     if (cdp.evidenceRequests.length <= evidenceBefore) throw new Error('O Painel conciliado não consultou a prova mensal depois da inclusão retroativa')
 
     // Recarregar (F5) e consultar de novo: o diagnóstico vem do servidor, não de memória do navegador.
@@ -1235,6 +1263,7 @@ async function main() {
     await selectDashboardSource(cdp, 'Consolidado conciliado')
     await waitForIntegritySection(cdp)
     verifyChangedDiagnostic(await readIntegrity(cdp), dashUnchangedA, monthly, 'depois do F5')
+    await verifyMonthlySalesPanel(cdp, 'proof_unverified')
     if (cdp.evidenceRequests.length <= evidenceAfterReload) throw new Error('O Painel não consultou a prova mensal de novo depois do F5')
     await selectDashboardSource(cdp, 'Operações do aplicativo')
     await settle()
@@ -1283,7 +1312,7 @@ async function main() {
             noHistoricalMonthReleased: true,
             evidenceRequests: cdp.evidenceRequests.length,
           },
-          monthlySalesRpc: { exactCentsVerified: true, blockedAfterRetroactiveEntry: true, crossCompanyRejected: true },
+          monthlySales: { exactCentsInApiAndDashboard: true, blockedAfterRetroactiveEntry: true, crossCompanyRejected: true },
           countsA,
           countsB,
           desktop1280Receipt,
