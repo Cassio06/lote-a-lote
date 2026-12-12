@@ -246,7 +246,7 @@ describe('MIG-03 · etapa de preparação da abertura', () => {
     expect(screen.getByRole('list', { name: 'Decisões em aberto' }).children.length).toBeGreaterThan(5)
     expect(screen.getByRole('list', { name: 'O que a abertura não faz' })).toHaveTextContent('Não presume dívida liquidada')
     expect(screen.getByText('Estado e dependências').closest('fieldset')).toHaveTextContent('Confirmação da abertura:Indisponível nesta prévia')
-    expect(OPENING_CONTRACT_VERSION).toBe('mig-03-contract.v3')
+    expect(OPENING_CONTRACT_VERSION).toBe('mig-03-contract.v4')
   })
 })
 

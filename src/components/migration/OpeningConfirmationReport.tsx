@@ -11,6 +11,7 @@ import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { CheckCircleIcon } from '../Icons'
 import { shortHash } from './migrationLabels'
 import { Stat } from './migrationUi'
+import { CashCutoffReceipt } from './OpeningCashCutoff'
 import { HistoryDigestView, PendingItemsList } from './OpeningEffectSummary'
 import { BALANCE_NATURE_LABELS } from './openingLabels'
 import { Badge } from './reviewUi'
@@ -164,6 +165,12 @@ export function OpeningReceiptBody({
           })}
         </ul>
       </section>
+
+      <CashCutoffReceipt
+        evidence={receipt.cashCutoffEvidence ?? persisted?.cashCutoffEvidence ?? null}
+        contractVersion={receipt.contractVersion ?? persisted?.contractVersion}
+        includesCash={receipt.balances.some((balance) => balance.nature === 'cash')}
+      />
 
       {receipt.units.length > 0 ? (
         <section aria-label="Destino das unidades na abertura" className="flex min-w-0 flex-col gap-2">

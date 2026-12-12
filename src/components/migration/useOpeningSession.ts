@@ -206,6 +206,16 @@ export function useOpeningSession({
     setAckVersion(null)
     if (resolution.invalidatesReview) {
       setVerified({ input, ok: false })
+      if (
+        review?.result.cashCutoffContext &&
+        (resolution.code === 'concurrent_conflict_detected' || resolution.code === 'review_version_mismatch')
+      ) {
+        setNotice({
+          tone: 'warning',
+          message:
+            'A conferência mudou, inclusive o caixa até o corte pode ter mudado. A ciência foi removida: refaça a conferência e confirme de novo.',
+        })
+      }
     }
     if (resolution.fieldErrors.length > 0 || resolution.batchErrors.length > 0) {
       setFailure({
