@@ -763,5 +763,6 @@ export interface Bi02AnalyticsService {
   queryRankings(
     companyId: string,
     query: Bi02RankingQuery,
+    signal?: AbortSignal,
   ): Promise<AnalyticsResult<Bi02RankingsResponse>>
 }

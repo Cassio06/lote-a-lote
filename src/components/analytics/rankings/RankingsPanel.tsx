@@ -109,10 +109,10 @@ function RankingsWorkspace({
   const requestKey = `${companyId}|${JSON.stringify(query)}|${reloadToken}`
 
   useEffect(() => {
-    let active = true
+    const request = new AbortController()
     void (async () => {
-      const result = await service.queryRankings(companyId, query)
-      if (!active) return
+      const result = await service.queryRankings(companyId, query, request.signal)
+      if (request.signal.aborted) return
       if (!result.ok && result.code === 'session_expired') {
         onSessionExpired()
         return
@@ -139,7 +139,7 @@ function RankingsWorkspace({
       }))
     })()
     return () => {
-      active = false
+      request.abort()
     }
   }, [companyId, onSessionExpired, query, requestKey, service])
 
