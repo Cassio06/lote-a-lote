@@ -8,7 +8,7 @@
 - `test/mvp01-conflito-sessao-expirada` em `bba6c00`: prova CA-17 de `version_conflict` e sessão expirada (401 simulado), com aviso de sessão expirada no login. Revisado e CI [49012787284](https://github.com/Cassio06/hardware-manager/actions/runs/49012787284) verde.
 - `docs/handoff-claude` em `a5b8714` (sobre `bba6c00`): governança do Claude.
 - `test/mvp01-recuperacao-preco` em `e3b8f90` (sobre `a5b8714`). Cenário 8 do CA-17: resposta perdida na alteração de preço, recuperada só por consulta, com 1 execução e 1 evento no banco e marcador em `sessionStorage` removido. Local: tsc, eslint, vitest src (1832) e build verdes. CA-17 completo verde 2× em Supabase descartável. CI [49014248998](https://github.com/Cassio06/hardware-manager/actions/runs/49014248998) verde em `cb0ae52`.
-- `test/mvp01-ca46-retorno-painel` (sobre `343b05a`, CI 49015368939 verde): CA-46 em 320 px, a volta do ranking ao Painel preserva a competência, o lucro do recorte e a consulta ao servidor, e foca `#conteudo-principal`. O E2E BI-01 passou verde em Supabase descartável; tsc, eslint, vitest src (1832) e build verdes. CI a confirmar.
+- `test/mvp01-ca46-retorno-painel` (sobre `343b05a`, CI 49015368939 verde): CA-46 em 320 px, a volta do ranking ao Painel preserva a competência, o lucro do recorte e a consulta ao servidor, e foca `#conteudo-principal`. O E2E BI-01 passou verde em Supabase descartável; tsc, eslint, vitest src (1832) e build verdes. CI [49018346532](https://github.com/Cassio06/hardware-manager/actions/runs/49018346532) verde em `71d194a`.
 - 20 de 25 marcos obrigatórios com aceite técnico.
 
 ## Frente ativa: MVP-01
