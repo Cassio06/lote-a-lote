@@ -21,8 +21,8 @@ Cobertura E2E do CA-17 (`scripts/verify-mvp01-ca17-app-supabase-e2e.mjs`): recon
 
 ## Próximos passos
 
-1. Jornada encadeada pela interface: compra → troca → venda → Painel num só E2E. Hoje nenhum script encadeia as quatro etapas, e o BI-01 não tem troca.
-2. Renovação de sessão por refresh token real (hoje a expiração é simulada na resposta HTTP).
+1. O MVP-01 automatizado está coberto: CA-17, CA-20, CA-46, jornada compra → troca → venda → Painel e renovação de sessão. Restam o aceite físico (Cássio) e a integração das branches empilhadas, conforme a política de integração aprovada por Cássio.
+2. Decisão pendente de Cássio: a volta ao Painel deve restaurar a rolagem e o cartão de origem?
 
 ## Bloqueado por decisão de Cássio
 
