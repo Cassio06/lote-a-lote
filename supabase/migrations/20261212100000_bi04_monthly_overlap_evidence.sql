@@ -22,6 +22,10 @@
 --   1. `verifiedNoCandidate` exige cobertura `complete` do legado E do operacional na abertura e que
 --      o registro não conste em `legacyReviews`. Sem isso, `notReviewed`.
 --   2. Registro importado em ou após `confirmed_at` não foi revisado: `notReviewed`.
+--   0. `summary.legacyReviews` precisa ser um array genuíno de objetos com `legacyRecordId` UUID.
+--      Ausente, nulo, objeto, texto ou com qualquer entrada malformada: fonte não confiável, todos
+--      os registros ficam `notReviewed` (nada é provado vazio nem promovido a linked/distinct).
+--      Array genuinamente vazio com cobertura completa continua provando ausência.
 --   3. Entrada de revisão duplicada, malformada, truncada (`candidates_truncated`, cobertura
 --      `partial_bounded`, contagem inexata, mais de 20 candidatos), com `states` que não fecha com a
 --      contagem de candidatos ou que diverge das decisões persistidas, ou decisão persistida sem
@@ -57,6 +61,8 @@ declare
   v_confirmed_at timestamptz;
   v_summary jsonb;
   v_reviews jsonb;
+  v_reviews_raw jsonb;
+  v_review_source_ok boolean;
   v_cov_legacy text;
   v_cov_operational text;
   v_coverage_proves_absence boolean;
@@ -90,13 +96,27 @@ begin
       using errcode = 'P0002';
   end if;
 
-  v_reviews := case
-    when pg_catalog.jsonb_typeof(v_summary -> 'legacyReviews') = 'array' then v_summary -> 'legacyReviews'
-    else '[]'::jsonb
-  end;
+  -- A fonte da revisão precisa ser um ARRAY genuíno cujas entradas sejam todas objetos com
+  -- `legacyRecordId` UUID em texto. Ausente, nulo, objeto, texto, ou qualquer entrada malformada
+  -- torna a fonte não confiável: nada é provado vazio nem promovido (todos `notReviewed`).
+  -- Um array genuinamente vazio com cobertura completa continua sendo prova de ausência.
+  v_reviews_raw := v_summary -> 'legacyReviews';
+  v_review_source_ok := coalesce(
+    pg_catalog.jsonb_typeof(v_reviews_raw) = 'array'
+    and not exists (
+      select 1
+      from pg_catalog.jsonb_array_elements(v_reviews_raw) as e(value)
+      where pg_catalog.jsonb_typeof(e.value) is distinct from 'object'
+        or pg_catalog.jsonb_typeof(e.value -> 'legacyRecordId') is distinct from 'string'
+        or (e.value ->> 'legacyRecordId') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    ),
+    false
+  );
+  v_reviews := case when v_review_source_ok then v_reviews_raw else '[]'::jsonb end;
   v_cov_legacy := v_summary #>> '{lookupCoverage,legacy}';
   v_cov_operational := v_summary #>> '{lookupCoverage,operational}';
-  v_coverage_proves_absence := coalesce(v_cov_legacy = 'complete' and v_cov_operational = 'complete', false);
+  v_coverage_proves_absence := v_review_source_ok
+    and coalesce(v_cov_legacy = 'complete' and v_cov_operational = 'complete', false);
 
   with
   month_legacy as (
@@ -146,8 +166,8 @@ begin
   review_entries as (
     select
       e.value as r,
-      e.value ->> 'legacyRecordId' as legacy_id,
-      count(*) over (partition by e.value ->> 'legacyRecordId') as entry_count
+      pg_catalog.lower(e.value ->> 'legacyRecordId') as legacy_id,
+      count(*) over (partition by pg_catalog.lower(e.value ->> 'legacyRecordId')) as entry_count
     from pg_catalog.jsonb_array_elements(v_reviews) as e(value)
     where pg_catalog.jsonb_typeof(e.value) = 'object'
   ),
@@ -224,6 +244,7 @@ begin
     select
       c.*,
       case
+        when not v_review_source_ok then 'not_reviewed'
         when c.imported_at >= v_confirmed_at then 'not_reviewed'
         when not c.has_review then
           case
@@ -288,12 +309,16 @@ begin
       'operational', v_cov_operational
     ),
     'diagnostics', pg_catalog.jsonb_build_object(
+      'reviewSourceWellFormed', v_review_source_ok,
       'multiPairPocketCount', (select count(*) from outcomes where review_is_coherent and total > 1),
       'recordsAfterConfirmationCount', (select count(*) from outcomes where imported_at >= v_confirmed_at),
       'structuralAmbiguityCount', (
         select count(*) from outcomes
-        where imported_at < v_confirmed_at
-          and ((has_review and not review_is_coherent) or (not has_review and decided_count > 0))
+        where not v_review_source_ok
+          or (
+            imported_at < v_confirmed_at
+            and ((has_review and not review_is_coherent) or (not has_review and decided_count > 0))
+          )
       )
     )
   )
