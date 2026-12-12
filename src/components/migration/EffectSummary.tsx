@@ -108,12 +108,19 @@ export function PendingPoliciesNote() {
   )
 }
 
-export function EffectStats({ summary }: { readonly summary: MigrationBatchEffectSummary }) {
+export function EffectStats({
+  summary,
+  settled = false,
+}: {
+  readonly summary: MigrationBatchEffectSummary
+  /** Lote já confirmado: os rótulos falam de gravação concluída, não de gravação futura. */
+  readonly settled?: boolean
+}) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <dl aria-label="Efeito por tipo de linha" className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-        <Stat label="Vendas a gravar no histórico" value={summary.salesReadyToConfirmCount} tone="gain" />
-        <Stat label="Despesas a gravar no histórico" value={summary.expensesReadyToConfirmCount} tone="gain" />
+        <Stat label={settled ? 'Vendas gravadas no histórico' : 'Vendas a gravar no histórico'} value={summary.salesReadyToConfirmCount} tone="gain" />
+        <Stat label={settled ? 'Despesas gravadas no histórico' : 'Despesas a gravar no histórico'} value={summary.expensesReadyToConfirmCount} tone="gain" />
         <Stat
           label="Mantidas em revisão"
           value={summary.salesKeptInReviewCount + summary.expensesKeptInReviewCount}
