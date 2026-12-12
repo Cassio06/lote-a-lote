@@ -1601,13 +1601,13 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
       />,
     )
 
-    // Navegação inferior tem os 6 destinos operacionais e lateral tem 9 (incluindo Trocas, Importação e Aparência)
+    // Navegação inferior tem os 6 destinos operacionais e lateral tem 10 (incluindo Trocas, Inteligência, Importação e Aparência)
     const bottomNav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
     expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
     expect(within(bottomNav).getByRole('button', { name: 'Vendas' })).toBeInTheDocument()
     expect(within(bottomNav).queryByRole('button', { name: 'Importação' })).not.toBeInTheDocument()
     const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
-    expect(within(mainNav).getAllByRole('button')).toHaveLength(9)
+    expect(within(mainNav).getAllByRole('button')).toHaveLength(10)
     expect(within(mainNav).getByRole('button', { name: 'Trocas' })).toBeInTheDocument()
     expect(within(mainNav).getByRole('button', { name: 'Importação' })).toBeInTheDocument()
 

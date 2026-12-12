@@ -506,3 +506,22 @@ export function UploadIcon(props: IconProps) {
     </svg>
   )
 }
+
+export function ChartIcon(props: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M4 20V4" />
+      <path d="M4 20h16" />
+      <path d="M8 16v-4M12.5 16V8M17 16v-6" />
+    </svg>
+  )
+}

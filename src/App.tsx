@@ -11,6 +11,8 @@ import type {
   ReconciledCommandResult,
   ServiceResult,
 } from './acquisitions/types'
+import { createSupabaseAnalyticsService } from './analytics'
+import type { AnalyticsService, CompetenceMonthKey, MonthlyAnalyticsQuery } from './analytics'
 import { getAppConfig } from './app/config'
 import { MOBILE_NAV_ITEMS, NAV_ITEMS, type NavSectionId } from './app/navigation'
 import { createSupabaseAuthService } from './auth/supabaseAuthService'
@@ -20,6 +22,7 @@ import { AuthScreen } from './components/AuthScreen'
 import {
   BookmarkIcon,
   BrandChipIcon,
+  ChartIcon,
   HomeIcon,
   LayersIcon,
   LogOutIcon,
@@ -33,6 +36,7 @@ import {
 } from './components/Icons'
 import { ThemeSelector } from './components/ThemeSelector'
 import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
+import { AnalyticsScreen } from './components/analytics'
 import { ExchangesSection } from './components/exchanges/ExchangesSection'
 import { resetAllPendingExchangeControllers } from './components/exchanges/pendingExchangeController'
 import { clearAllAdjustmentSessionState } from './components/adjustments'
@@ -111,6 +115,7 @@ export interface AppProps {
   readonly exchangesServiceOverride?: ExchangesService | null
   readonly migrationConfirmationServiceOverride?: MigrationConfirmationService | null
   readonly migrationOpeningReviewServiceOverride?: MigrationOpeningReviewService | null
+  readonly analyticsServiceOverride?: AnalyticsService | null
   readonly parseBrowserMigrationBatchOverride?: ParseBrowserMigrationBatch | null
   readonly configurationIssueOverride?: string | null
 }
@@ -137,6 +142,9 @@ function renderNavIcon(id: NavSectionId) {
   }
   if (id === 'financeiro') {
     return <WalletIcon className={iconClass} />
+  }
+  if (id === 'inteligencia') {
+    return <ChartIcon className={iconClass} />
   }
   if (id === 'importacao') {
     return <UploadIcon className={iconClass} />
@@ -230,6 +238,7 @@ export function App({
   exchangesServiceOverride,
   migrationConfirmationServiceOverride,
   migrationOpeningReviewServiceOverride,
+  analyticsServiceOverride,
   parseBrowserMigrationBatchOverride,
   configurationIssueOverride,
 }: AppProps = {}) {
@@ -248,13 +257,15 @@ export function App({
       salesServiceOverride !== undefined &&
       exchangesServiceOverride !== undefined &&
       migrationConfirmationServiceOverride !== undefined &&
-      migrationOpeningReviewServiceOverride !== undefined
+      migrationOpeningReviewServiceOverride !== undefined &&
+      analyticsServiceOverride !== undefined
     ) {
       return null
     }
     return createAppSupabaseClient(config.supabase)
   }, [
     acquisitionsServiceOverride,
+    analyticsServiceOverride,
     authServiceOverride,
     config.supabase,
     exchangesServiceOverride,
@@ -356,6 +367,16 @@ export function App({
     return createSupabaseMigrationOpeningReviewService(sharedSupabaseClient)
   }, [migrationOpeningReviewServiceOverride, sharedSupabaseClient])
 
+  const analyticsService = useMemo<AnalyticsService | null>(() => {
+    if (analyticsServiceOverride !== undefined) {
+      return analyticsServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseAnalyticsService(sharedSupabaseClient)
+  }, [analyticsServiceOverride, sharedSupabaseClient])
+
   const configurationIssue =
     configurationIssueOverride !== undefined
       ? configurationIssueOverride
@@ -379,6 +400,7 @@ export function App({
     | { readonly kind: 'vendas'; readonly saleId: string | null }
     | { readonly kind: 'trocas'; readonly exchangeId: string | null }
     | { readonly kind: 'estoque'; readonly itemId: string | null }
+    | { readonly kind: 'inteligencia' }
   >(null)
   const [returnItemOrigin, setReturnItemOrigin] = useState<
     | null
@@ -386,6 +408,7 @@ export function App({
     | { readonly kind: 'reservas' }
     | { readonly kind: 'vendas'; readonly saleId: string | null }
     | { readonly kind: 'trocas'; readonly exchangeId: string | null }
+    | { readonly kind: 'inteligencia' }
   >(null)
   const [selectedObligationId, setSelectedObligationId] = useState<string | null>(null)
   const [reservationsInitialId, setReservationsInitialId] = useState<string | null>(null)
@@ -415,6 +438,7 @@ export function App({
     | { readonly kind: 'reservas'; readonly reservationId: string }
     | { readonly kind: 'trocas'; readonly exchangeId: string | null }
     | { readonly kind: 'estoque'; readonly itemId: string }
+    | { readonly kind: 'inteligencia' }
   >(null)
   const [exchangesInitialId, setExchangesInitialId] = useState<string | null>(null)
   const [exchangesInitialDeliveredItemIds, setExchangesInitialDeliveredItemIds] = useState<
@@ -429,6 +453,11 @@ export function App({
     | { readonly kind: 'vendas'; readonly saleId: string | null }
     | { readonly kind: 'estoque'; readonly itemId: string }
   >(null)
+  const [analyticsView, setAnalyticsView] = useState<{
+    readonly scope: string
+    readonly query: MonthlyAnalyticsQuery
+    readonly selectedMonth: CompetenceMonthKey | null
+  } | null>(null)
   const [autoReconciling, setAutoReconciling] = useState(false)
   const [reloadReconcileFeedback, setReloadReconcileFeedback] = useState<{
     readonly kind: 'status' | 'error'
@@ -1069,6 +1098,12 @@ export function App({
   )
 
   const handleReturnFromOriginAcquisition = useCallback(() => {
+    if (returnAcqOrigin?.kind === 'inteligencia') {
+      setReturnAcqOrigin(null)
+      setRecoveredDetail(null)
+      setActiveSection('inteligencia')
+      return
+    }
     if (returnAcqOrigin?.kind === 'financeiro') {
       setReturnAcqOrigin(null)
       setRecoveredDetail(null)
@@ -1153,6 +1188,13 @@ export function App({
   )
 
   const handleReturnFromOriginInventoryItem = useCallback(() => {
+    if (returnItemOrigin?.kind === 'inteligencia') {
+      setReturnItemOrigin(null)
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      setActiveSection('inteligencia')
+      return
+    }
     if (returnItemOrigin?.kind === 'vendas') {
       const targetSaleId = returnItemOrigin.saleId
       setReturnItemOrigin(null)
@@ -1326,6 +1368,16 @@ export function App({
   )
 
   const handleReturnFromSale = useCallback(() => {
+    if (salesReturnOrigin?.kind === 'inteligencia') {
+      setSalesReturnOrigin(null)
+      activeSaleIdRef.current = null
+      setSalesInitialId(null)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setActiveSection('inteligencia')
+      return
+    }
     if (salesReturnOrigin?.kind === 'estoque') {
       const targetItemId = salesReturnOrigin.itemId
       setSalesReturnOrigin(null)
@@ -1494,6 +1546,64 @@ export function App({
     setActiveSection('financeiro')
   }, [])
 
+  const analyticsScope =
+    authenticatedUserId && authenticatedCompanyId
+      ? `${authenticatedUserId}:${authenticatedCompanyId}`
+      : null
+
+  // A visão guardada pertence a um par usuário/empresa: qualquer outra sessão a descarta.
+  if (analyticsView !== null && analyticsView.scope !== analyticsScope) {
+    setAnalyticsView(null)
+  }
+
+  const handleAnalyticsViewChange = useCallback(
+    (view: { readonly query: MonthlyAnalyticsQuery; readonly selectedMonth: CompetenceMonthKey | null }) => {
+      if (!analyticsScope) {
+        return
+      }
+      setAnalyticsView((previous) =>
+        previous &&
+        previous.scope === analyticsScope &&
+        previous.query === view.query &&
+        previous.selectedMonth === view.selectedMonth
+          ? previous
+          : { scope: analyticsScope, query: view.query, selectedMonth: view.selectedMonth },
+      )
+    },
+    [analyticsScope],
+  )
+
+  const handleOpenSaleFromAnalytics = useCallback(
+    (saleId: string) => {
+      clearOneShotSaleComposerProps()
+      activeSaleIdRef.current = saleId
+      setSalesInitialId(saleId)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin({ kind: 'inteligencia' })
+      setActiveSection('vendas')
+    },
+    [clearOneShotSaleComposerProps],
+  )
+
+  const handleOpenInventoryItemFromAnalytics = useCallback((itemId: string) => {
+    setReturnItemOrigin({ kind: 'inteligencia' })
+    setSelectedInventoryItemId(itemId)
+    setSelectedInventoryItemBanner(null)
+    setInventoryReconcileFeedback(null)
+    setActiveSection('estoque')
+  }, [])
+
+  const handleOpenAcquisitionFromAnalytics = useCallback((acquisitionId: string) => {
+    setReturnAcqOrigin({ kind: 'inteligencia' })
+    setRecoveredDetail({ acquisitionId, banner: null })
+    setReloadReconcileFeedback(null)
+    setAcquisitionsInitialView('list')
+    setAcquisitionsViewKey((prev) => prev + 1)
+    setActiveSection('aquisicoes')
+  }, [])
+
   const handleMigrationPendingMarkerChanged = useCallback(() => {
     if (!authenticatedUserId || !authenticatedCompanyId) {
       handledMigrationReloadKeyRef.current = null
@@ -1554,6 +1664,7 @@ export function App({
     setInventoryReconcileFeedback(null)
     setInventoryAutoReconciling(false)
     setMigrationSessionNonce((prev) => prev + 1)
+    setAnalyticsView(null)
     setActiveSection('inicio')
     await authSignOut()
   }, [authSignOut])
@@ -1790,6 +1901,14 @@ export function App({
                         </button>
                         <button
                           type="button"
+                          onClick={() => handleSelectNavSection('inteligencia')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <ChartIcon className="h-4 w-4 shrink-0" />
+                          <span>Abrir inteligência</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleSelectNavSection('importacao')}
                           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
@@ -1839,7 +1958,9 @@ export function App({
                     multi-unidade com volta, custo carregado líquido e linhagem multi-salto. O
                     módulo de <strong>Importação</strong> (MIG-01) oferece prévia local em memória
                     de planilhas XLSX e CSV sem gravação operacional. Estornos (NEG-04), efetivação
-                    de importação (MIG-02/03) e módulos complementares chegam nas próximas etapas.
+                    de importação (MIG-02/03) e módulos complementares chegam nas próximas etapas. O
+                    módulo de <strong>Inteligência</strong> (BI-01) mostra o resultado mensal por
+                    competência, com o caixa efetivo separado e a fonte de cada número.
                   </p>
                 </section>
               </div>
@@ -1867,7 +1988,9 @@ export function App({
                 onOpenExchange={handleOpenExchangeFromInventory}
                 onOpenExchanges={handleOpenExchangesFromInventory}
                 detailBackLabel={
-                  returnItemOrigin?.kind === 'financeiro'
+                  returnItemOrigin?.kind === 'inteligencia'
+                    ? 'Voltar à inteligência'
+                    : returnItemOrigin?.kind === 'financeiro'
                     ? 'Voltar ao financeiro'
                     : returnItemOrigin?.kind === 'reservas'
                       ? 'Voltar às reservas'
@@ -1898,7 +2021,9 @@ export function App({
                 initialView={acquisitionsInitialView}
                 initialDetail={recoveredDetail}
                 detailBackLabel={
-                  returnAcqOrigin?.kind === 'financeiro'
+                  returnAcqOrigin?.kind === 'inteligencia'
+                    ? 'Voltar à inteligência'
+                    : returnAcqOrigin?.kind === 'financeiro'
                     ? 'Voltar ao financeiro'
                     : returnAcqOrigin?.kind === 'reservas'
                       ? 'Voltar às reservas'
@@ -1963,7 +2088,9 @@ export function App({
                 initialReservationId={salesInitialReservationId}
                 initialView={salesInitialView}
                 detailBackLabel={
-                  salesReturnOrigin?.kind === 'financeiro'
+                  salesReturnOrigin?.kind === 'inteligencia'
+                    ? 'Voltar à inteligência'
+                    : salesReturnOrigin?.kind === 'financeiro'
                     ? 'Voltar ao financeiro'
                     : salesReturnOrigin?.kind === 'reservas'
                       ? 'Voltar à reserva'
@@ -2027,6 +2154,22 @@ export function App({
                 onOpenSale={handleOpenSaleFromFinance}
                 onOpenExchange={handleOpenExchangeFromFinance}
                 onSessionExpired={handleSessionExpired}
+              />
+            ) : activeSection === 'inteligencia' ? (
+              <AnalyticsScreen
+                key={`${user.id}:${company.companyId}:${migrationSessionNonce}`}
+                companyId={company.companyId}
+                timezone={company.timezone}
+                service={analyticsService}
+                initialQuery={analyticsView?.scope === analyticsScope ? analyticsView.query : undefined}
+                initialSelectedMonth={
+                  analyticsView?.scope === analyticsScope ? analyticsView.selectedMonth : null
+                }
+                onViewChange={handleAnalyticsViewChange}
+                onSessionExpired={handleSessionExpired}
+                onOpenSale={handleOpenSaleFromAnalytics}
+                onOpenInventoryItem={handleOpenInventoryItemFromAnalytics}
+                onOpenAcquisition={handleOpenAcquisitionFromAnalytics}
               />
             ) : activeSection === 'importacao' ? (
               <MigrationSection

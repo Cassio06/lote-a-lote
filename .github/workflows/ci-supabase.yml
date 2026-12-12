@@ -39,7 +39,7 @@ jobs:
           npm test
           npm run build
 
-      - name: Conferir bundle real (ReservationsSection, SalesSection, ExchangesSection e MigrationSection incluídas e sem credenciais)
+      - name: Conferir bundle real (ReservationsSection, SalesSection, ExchangesSection, MigrationSection e AnalyticsSection incluídas e sem credenciais)
         run: |
           if grep -rnE "SUPABASE_SERVICE_ROLE_KEY|PROVISION_PASSWORD|sb_secret_[A-Za-z0-9_-]{8,}|c2VydmljZV9yb2xl" dist/; then
             echo "Erro: padrão de credencial ou chave privilegiada encontrado no bundle dist/."
@@ -69,7 +69,11 @@ jobs:
             echo "Erro: prévia de abertura (MIG-03) não encontrada no bundle dist/assets/."
             exit 1
           fi
-          echo "Bundle verificado: ReservationsSection, SalesSection, ExchangesSection e MigrationSection (MIG-01/MIG-02/MIG-03) reais presentes e nenhuma credencial encontrada."
+          if ! grep -rq "Meses, fechamento e cobertura" dist/assets/; then
+            echo "Erro: seção real de Inteligência (BI-01) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          echo "Bundle verificado: ReservationsSection, SalesSection, ExchangesSection, MigrationSection (MIG-01/MIG-02/MIG-03) e AnalyticsSection (BI-01) reais presentes e nenhuma credencial encontrada."
 
       - name: Iniciar Supabase efêmero local (Postgres, Auth, PostgREST e Mailpit)
         shell: bash
@@ -113,7 +117,7 @@ jobs:
             select schemaname, tablename, rowsecurity
             from pg_tables
             where (schemaname = 'public'
-                and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows', 'company_openings', 'opening_stock_units', 'opening_balances', 'opening_balance_items', 'opening_overlap_decisions', 'opening_straddling_months'))
+                and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows', 'company_openings', 'opening_stock_units', 'opening_balances', 'opening_balance_items', 'opening_overlap_decisions', 'opening_straddling_months', 'monthly_period_closings'))
                or (schemaname = 'internal' and tablename in ('command_executions', 'company_sku_counters'))
             order by schemaname, tablename;
           "
@@ -123,7 +127,7 @@ jobs:
             from pg_class c
             join pg_namespace n on n.oid = c.relnamespace
             where (n.nspname = 'public'
-                and c.relname in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows', 'company_openings', 'opening_stock_units', 'opening_balances', 'opening_balance_items', 'opening_overlap_decisions', 'opening_straddling_months'))
+                and c.relname in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows', 'company_openings', 'opening_stock_units', 'opening_balances', 'opening_balance_items', 'opening_overlap_decisions', 'opening_straddling_months', 'monthly_period_closings'))
                or (n.nspname = 'internal' and c.relname in ('command_executions', 'company_sku_counters'))
             order by n.nspname, c.relname;
           "
@@ -132,7 +136,7 @@ jobs:
             select schemaname, tablename, policyname, roles, cmd
             from pg_policies
             where schemaname = 'public'
-              and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows', 'company_openings', 'opening_stock_units', 'opening_balances', 'opening_balance_items', 'opening_overlap_decisions', 'opening_straddling_months')
+              and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows', 'company_openings', 'opening_stock_units', 'opening_balances', 'opening_balance_items', 'opening_overlap_decisions', 'opening_straddling_months', 'monthly_period_closings')
             order by tablename, policyname;
           "
 
@@ -141,7 +145,7 @@ jobs:
             from information_schema.role_table_grants
             where (
                 (table_schema = 'public'
-                  and table_name in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows', 'company_openings', 'opening_stock_units', 'opening_balances', 'opening_balance_items', 'opening_overlap_decisions', 'opening_straddling_months'))
+                  and table_name in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows', 'company_openings', 'opening_stock_units', 'opening_balances', 'opening_balance_items', 'opening_overlap_decisions', 'opening_straddling_months', 'monthly_period_closings'))
                 or (table_schema = 'internal' and table_name in ('command_executions', 'company_sku_counters'))
               )
               and grantee in ('PUBLIC', 'anon', 'authenticated')
@@ -201,7 +205,12 @@ jobs:
                     'get_import_batch_detail',
                     'review_migration_opening',
                     'confirm_migration_opening',
-                    'get_migration_opening_state'
+                    'get_migration_opening_state',
+                    'query_bi01_operational_dataset',
+                    'query_bi01_legacy_dataset',
+                    'review_bi01_period_closing',
+                    'confirm_bi01_period_closing',
+                    'list_bi01_period_closings'
                   )
                 )
               )
@@ -259,7 +268,7 @@ jobs:
           LOCAL_SMTP_URL="$SMTP_UI_URL" \
           npm run test:integration
 
-      - name: Verificar App real + Supabase efêmero no Chromium headless (FIN-01, NEG-01 a NEG-03 e MIG-01/MIG-02 em 320/390/1280px)
+      - name: Verificar App real + Supabase efêmero no Chromium headless (FIN-01, NEG-01 a NEG-04, MIG-01 a MIG-03 e BI-01 em 320/390/1280px)
         shell: bash
         env:
           TZ: America/Sao_Paulo
@@ -348,6 +357,13 @@ jobs:
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
           node scripts/verify-mig03-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-bi01-app-supabase-e2e.mjs
 
       - name: Encerrar containers efêmeros do Supabase
         if: always()
