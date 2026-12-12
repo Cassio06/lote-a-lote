@@ -372,7 +372,23 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
     expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
     expect(within(bottomNav).queryByRole('button', { name: 'Importação' })).toBeNull()
 
-    await openOpeningFromAppHome(user, [stockCsvFile()], true)
+    // Etapas 1 a 3 (MIG-01 local em memória) não podem chamar getOpeningState nem reviewOpening.
+    await user.click(await screen.findByRole('button', { name: 'Importar planilhas' }))
+    await screen.findByRole('heading', { level: 1, name: 'Preparar planilhas para importação' })
+    const fileInput = document.getElementById('migration-file-input') as HTMLInputElement
+    fireEvent.change(fileInput, { target: { files: [stockCsvFile()] } })
+    await user.click(await screen.findByRole('button', { name: /Avançar para o mapeamento/i }))
+    await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+    await screen.findByRole('region', { name: /Prévia da aba/i })
+    expect(openingService.calls.state).toHaveLength(0)
+    expect(openingService.calls.review).toHaveLength(0)
+
+    await user.click(
+      screen.getByRole('checkbox', { name: /Incluir na revisão: linha 3 · Memória DDR5 32GB/i }),
+    )
+    await user.click(screen.getByRole('button', { name: /5\. Abertura \(prévia\)/i }))
+    await screen.findByRole('heading', { name: 'Data de referência e fonte' })
+    expect(openingService.calls.state).toEqual(['comp-1'])
     expect(screen.queryByRole('button', { name: /Confirmar/i })).toBeNull()
 
     await fillRequiredOpeningDraft(user, '2026-12-10')

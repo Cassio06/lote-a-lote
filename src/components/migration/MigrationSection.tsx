@@ -242,6 +242,7 @@ function MigrationWorkspace({
     service: openingService ?? null,
     companyId,
     sources: openingSources,
+    active: step === 'opening',
     onSessionExpired,
   })
   const resetOpeningSession = openingSession.reset

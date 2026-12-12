@@ -62,6 +62,8 @@ interface OpeningSessionArgs {
   readonly service: OpeningReadService | null
   readonly companyId: string
   readonly sources: readonly OpeningStockSource[]
+  /** Só consulta a abertura vigente quando a etapa 5 está ativa (MIG-01/MIG-02 ficam sem rede extra). */
+  readonly active?: boolean
   readonly onSessionExpired?: () => void
 }
 
@@ -96,10 +98,10 @@ async function callState(
  * e validade da conferência contra o conteúdo atual. Resultados de uma conferência cancelada,
  * substituída ou de outra empresa são descartados. Não existe caminho de confirmação aqui.
  */
-export function useOpeningSession({ service, companyId, sources, onSessionExpired }: OpeningSessionArgs) {
+export function useOpeningSession({ service, companyId, sources, active = true, onSessionExpired }: OpeningSessionArgs) {
   const [rawDraft, setRawDraft] = useState<OpeningDraft>(() => syncOpeningDraft(EMPTY_OPENING_DRAFT, sources))
   const [prevSources, setPrevSources] = useState(sources)
-  const [state, setState] = useState<OpeningStateLoad>(service ? { status: 'loading' } : { status: 'idle' })
+  const [state, setState] = useState<OpeningStateLoad>(active && service ? { status: 'loading' } : { status: 'idle' })
   const [review, setReview] = useState<OpeningReviewSnapshot | null>(null)
   const [verified, setVerified] = useState<{ readonly input: ReviewOpeningInput; readonly ok: boolean } | null>(null)
   const [phase, setPhase] = useState<'idle' | 'reviewing'>('idle')
@@ -138,11 +140,18 @@ export function useOpeningSession({ service, companyId, sources, onSessionExpire
     }
   }
 
-  const input = useMemo(() => buildOpeningReviewInput(companyId, draft), [companyId, draft])
+  let currentState = state
+  if (active && service && state.status === 'idle') {
+    currentState = { status: 'loading' }
+    setState(currentState)
+  }
 
-  // Abertura vigente: carrega ao abrir e a cada nova tentativa. Resposta tardia é descartada.
+  const input = useMemo(() => buildOpeningReviewInput(companyId, draft), [companyId, draft])
+  const shouldLoadState = Boolean(active && service && currentState.status === 'loading')
+
+  // Abertura vigente: carrega ao entrar na etapa 5 e a cada nova tentativa. Resposta tardia é descartada.
   useEffect(() => {
-    if (!service) {
+    if (!shouldLoadState || !service) {
       return
     }
     stateTokenRef.current += 1
@@ -163,7 +172,7 @@ export function useOpeningSession({ service, companyId, sources, onSessionExpire
     return () => {
       cancelled = true
     }
-  }, [service, companyId, stateAttempt])
+  }, [shouldLoadState, service, companyId, stateAttempt])
 
   const retryState = useCallback(() => {
     setState({ status: 'loading' })
@@ -195,12 +204,12 @@ export function useOpeningSession({ service, companyId, sources, onSessionExpire
       : 'checking'
 
   const localBlockers = useMemo(() => listLocalBlockers(draft), [draft])
-  const alreadyOpened = state.status === 'ready' && state.snapshot.opening !== null
+  const alreadyOpened = currentState.status === 'ready' && currentState.snapshot.opening !== null
   const blockedReason: string | null = !service
     ? 'A conferência da abertura não está disponível neste ambiente.'
-    : state.status === 'loading'
+    : currentState.status === 'loading'
       ? 'Consultando a abertura vigente da empresa...'
-      : state.status === 'error'
+      : currentState.status === 'error'
         ? 'Não foi possível consultar a abertura vigente. Tente de novo antes de conferir.'
         : alreadyOpened
           ? 'Esta empresa já tem abertura confirmada. Nesta etapa ela só pode ser consultada.'
@@ -267,7 +276,9 @@ export function useOpeningSession({ service, companyId, sources, onSessionExpire
 
   const reset = useCallback(() => {
     reviewTokenRef.current += 1
+    stateTokenRef.current += 1
     setRawDraft(EMPTY_OPENING_DRAFT)
+    setState({ status: 'idle' })
     setReview(null)
     setVerified(null)
     setPhase('idle')
@@ -339,7 +350,7 @@ export function useOpeningSession({ service, companyId, sources, onSessionExpire
   return {
     draft,
     input,
-    state,
+    state: currentState,
     review,
     validity,
     phase,
