@@ -149,10 +149,10 @@ describe('buildFinanceCsv · caixa efetivo', () => {
   })
 })
 
-describe('buildFinanceCsv · obrigações', () => {
+describe('buildFinanceCsv · contas a pagar (obrigações)', () => {
   it('gera cabeçalhos da tela, saldo em aberto e rótulos de origem e situação', () => {
     const { file, lines } = buildOb([obRow()])
-    expect(file.filename).toBe('obrigacoes-2026-12-12.csv')
+    expect(file.filename).toBe('contas-a-pagar-2026-12-12.csv')
     expect(file.kind).toBe('obligations')
     expect(lines[0]).toBe(
       'Origem;Situação;Vencida;Descrição;Valor original (R$);Em aberto (R$);Vencimento;Contraparte',

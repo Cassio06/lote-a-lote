@@ -20,7 +20,7 @@ export const CASH_CSV_HEADERS = [
   'Descrição',
 ] as const
 
-/** Obrigações previstas: o que o card "Obrigações" exibe, com os mesmos rótulos da tela. */
+/** Contas a pagar previstas (obrigações): o que o card "Obrigações" exibe, com os mesmos rótulos da tela. */
 export const OBLIGATIONS_CSV_HEADERS = [
   'Origem',
   'Situação',
@@ -119,7 +119,7 @@ export function buildFinanceCsv(data: FinanceExport, expectedKind: FinanceExport
   return {
     ok: true,
     file: {
-      filename: `${data.kind === 'cash' ? 'caixa-efetivo' : 'obrigacoes'}-${data.businessDate}.csv`,
+      filename: `${data.kind === 'cash' ? 'caixa-efetivo' : 'contas-a-pagar'}-${data.businessDate}.csv`,
       mimeType: 'text/csv;charset=utf-8',
       content: `${UTF8_BOM}${lines.join('\r\n')}`,
       rowCount: data.items.length,

@@ -4,7 +4,7 @@
  * (`create_financial_obligation`).
  *
  * Cobre: recorte de período com mais de 200 movimentos de caixa (a tela mostra 200), download real dos dois
- * arquivos (`Browser.setDownloadBehavior`): caixa efetivo e obrigações previstas, nunca misturados. Confere BOM
+ * arquivos (`Browser.setDownloadBehavior`): caixa efetivo e contas a pagar previstas, nunca misturados. Confere BOM
  * UTF-8, cabeçalhos da tela, contagens iguais ao recorte aplicado (e não à página visível nem ao rascunho de filtro
  * ainda não aplicado), linhas e ordem contra consultas independentes ao banco, `0,00` contra célula vazia, fórmula
  * neutralizada, ausência da empresa B, separação entre o pago (caixa) e o saldo em aberto (obrigação), nenhuma
@@ -610,18 +610,18 @@ async function main() {
     const afterCashMsg = await cdp.eval(`document.querySelector('[data-testid="finance-export-message-cash"]')?.innerText ?? ''`)
     assert(new RegExp(`^${expectedCash.length} movimentos exportados em caixa-efetivo-`).test(afterCashMsg), `Mensagem do caixa inesperada: ${afterCashMsg}`)
 
-    // === 6. Exportar obrigações: segundo arquivo, mesma tela e mesmo recorte aplicado ===
+    // === 6. Exportar contas a pagar: segundo arquivo, mesma tela e mesmo recorte aplicado ===
     await setDownloadDir(downloadOb)
     const requestsBeforeOb = cdp.requests.length
-    await clickButton(cdp, 'Exportar obrigações (CSV)')
+    await clickButton(cdp, 'Exportar contas a pagar (CSV)')
     const obFiles = await waitForDownload(downloadOb)
-    await waitForText(cdp, `${expectedOb.length} obrigações exportadas em obrigacoes-`)
+    await waitForText(cdp, `${expectedOb.length} contas a pagar exportadas em contas-a-pagar-`)
     await sleep(500)
     const obRequests = cdp.requests.slice(requestsBeforeOb)
     const digestAfter = await financeDigest(pgClient, A.id)
     const digestAfterB = await financeDigest(pgClient, B.id)
 
-    assert(obFiles.length === 1 && obFiles[0] === `obrigacoes-${today}.csv`, `Arquivo de obrigações inesperado: ${JSON.stringify(obFiles)}`)
+    assert(obFiles.length === 1 && obFiles[0] === `contas-a-pagar-${today}.csv`, `Arquivo de contas a pagar inesperado: ${JSON.stringify(obFiles)}`)
     assert(
       obRequests.every((r) => /\/rest\/v1\/rpc\/export_company_financial_entries$/.test(r.url) && (r.method === 'POST' || r.method === 'OPTIONS')),
       `Requisições inesperadas na janela das obrigações: ${JSON.stringify(obRequests.map((r) => `${r.method} ${r.url}`))}`,
@@ -673,10 +673,10 @@ async function main() {
 
     // === 7. Interface: mensagens discretas, botões liberados e sem erros de console ===
     const obMsg = await cdp.eval(`document.querySelector('[data-testid="finance-export-message-obligations"]')?.innerText ?? ''`)
-    assert(new RegExp(`^${expectedOb.length} obrigações exportadas em obrigacoes-`).test(obMsg), `Mensagem das obrigações inesperada: ${obMsg}`)
+    assert(new RegExp(`^${expectedOb.length} contas a pagar exportadas em contas-a-pagar-`).test(obMsg), `Mensagem das obrigações inesperada: ${obMsg}`)
     const btns = await cdp.eval(`(() => {
       const find = (t) => { const b = Array.from(document.querySelectorAll('button')).find((x) => x.innerText.trim() === t); return b ? { disabled: b.disabled, busy: b.getAttribute('aria-busy') } : null };
-      return { cash: find('Exportar caixa efetivo (CSV)'), ob: find('Exportar obrigações (CSV)') };
+      return { cash: find('Exportar caixa efetivo (CSV)'), ob: find('Exportar contas a pagar (CSV)') };
     })()`)
     assert(btns.cash && btns.ob && !btns.cash.disabled && !btns.ob.disabled && btns.cash.busy === 'false' && btns.ob.busy === 'false', `Botões deveriam voltar ao estado ocioso: ${JSON.stringify(btns)}`)
     assert(cdp.errors.length === 0, `Erros de console: ${JSON.stringify(cdp.errors)}`)

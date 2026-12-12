@@ -78,7 +78,7 @@ type ExportRaw =
 
 const EXPORT_BUTTON_LABELS: Record<FinanceExportKind, string> = {
   cash: 'Exportar caixa efetivo (CSV)',
-  obligations: 'Exportar obrigações (CSV)',
+  obligations: 'Exportar contas a pagar (CSV)',
 }
 
 interface OverviewLoad {
@@ -326,7 +326,7 @@ export function FinanceOverviewView({
               status: 'blocked',
               kind,
               scope,
-              message: `O recorte tem ${csv.total} ${kind === 'cash' ? 'movimentos' : 'obrigações'}; refine os filtros para exportar até ${csv.maxRows}.`,
+              message: `O recorte tem ${csv.total} ${kind === 'cash' ? 'movimentos' : 'contas a pagar'}; refine os filtros para exportar até ${csv.maxRows}.`,
             }
           : {
               status: 'error',
@@ -347,7 +347,7 @@ export function FinanceOverviewView({
     const exported =
       kind === 'cash'
         ? one ? 'movimento exportado' : 'movimentos exportados'
-        : one ? 'obrigação exportada' : 'obrigações exportadas'
+        : one ? 'conta a pagar exportada' : 'contas a pagar exportadas'
     setExportRaw({
       status: 'done',
       kind,

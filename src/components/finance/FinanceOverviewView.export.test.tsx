@@ -149,7 +149,7 @@ function setup(
 }
 
 const CASH_BUTTON = 'Exportar caixa efetivo (CSV)'
-const OB_BUTTON = 'Exportar obrigações (CSV)'
+const OB_BUTTON = 'Exportar contas a pagar (CSV)'
 
 describe('FinanceOverviewView · exportações em CSV (MVP-02)', () => {
   beforeEach(() => {
@@ -177,13 +177,13 @@ describe('FinanceOverviewView · exportações em CSV (MVP-02)', () => {
     expect(screen.queryByTestId('finance-export-message-obligations')).toBeNull()
   })
 
-  it('exporta as obrigações com o mesmo recorte aplicado e nunca mistura o caixa', async () => {
+  it('exporta as contas a pagar com o mesmo recorte aplicado e nunca mistura o caixa', async () => {
     const { exportEntries } = setup()
     await userEvent.click(await screen.findByRole('button', { name: OB_BUTTON }))
     await waitFor(() => expect(downloadFile).toHaveBeenCalledTimes(1))
     expect(exportEntries).toHaveBeenCalledWith('comp-1', 'obligations', APPLIED)
     const file = downloadFile.mock.calls[0]![0] as { filename: string; content: string }
-    expect(file.filename).toBe('obrigacoes-2026-12-12.csv')
+    expect(file.filename).toBe('contas-a-pagar-2026-12-12.csv')
     expect(file.content.slice(1).startsWith('Origem;Situação;Vencida;')).toBe(true)
     expect(file.content).not.toContain('Aluguel')
     expect(file.content).not.toContain('Data efetiva')
@@ -226,7 +226,7 @@ describe('FinanceOverviewView · exportações em CSV (MVP-02)', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: OB_BUTTON }))
     expect(await screen.findByTestId('finance-export-message-obligations')).toHaveTextContent(
-      'O recorte tem 5001 obrigações; refine os filtros para exportar até 5000.',
+      'O recorte tem 5001 contas a pagar; refine os filtros para exportar até 5000.',
     )
     expect(downloadFile).not.toHaveBeenCalled()
   })
