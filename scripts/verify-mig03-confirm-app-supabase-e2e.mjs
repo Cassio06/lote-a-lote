@@ -555,7 +555,7 @@ async function login(cdp, email, password, companyName) {
   await waitForText(cdp, companyName)
 }
 
-async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, description, openingCash, expectedMonthly = null) {
+async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, description, openingCash, expectedMonthly = null, payable = null) {
   const sidebar = 'aside[aria-label="Navegação lateral do aplicativo"]'
   await clickButton(cdp, 'Importação', sidebar, true)
   await waitForText(cdp, 'Preparar planilhas para importação')
@@ -606,7 +606,7 @@ async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, descript
       const legend = (fieldset.querySelector('legend')?.innerText || '').trim();
       if (!['Caixa', 'A receber', 'A pagar'].includes(legend)) continue;
       const labels = Array.from(fieldset.querySelectorAll('label'));
-      if (legend === 'A pagar') {
+      if (legend === 'A pagar' && !${Boolean(payable)}) {
         labels.find((l) => l.innerText.includes('Zero confirmado'))?.click();
       } else {
         labels.find((l) => l.innerText.includes('Informar valor'))?.click();
@@ -614,6 +614,7 @@ async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, descript
     }
   })()`)
 
+  if (payable) await setInputByLabel(cdp, 'Valor de a pagar', payable)
   await setInputByLabel(cdp, 'Valor de caixa', openingCash)
   await setInputByLabel(cdp, 'Valor de a receber', '800,00')
 
@@ -784,7 +785,7 @@ const INTEGRITY_SECTION = 'section[aria-labelledby="hm-dash-monthly-history-titl
 const EVIDENCE_RPC_PATTERN = /\/rest\/v1\/rpc\/query_opening_monthly_history_evidence(?:\?|$)/
 const POSITION_RPC_PATTERN = /\/rest\/v1\/rpc\/query_bi04_position_components(?:\?|$)/
 const CASH_PROOF_RPC_PATTERN = /\/rest\/v1\/rpc\/query_opening_cash_position(?:\?|$)/
-const POSITION_CONTRACT = 'bi04-position-components.v2'
+const POSITION_CONTRACT = 'bi04-position-components.v3'
 const POSITION_COMPONENTS = [
   'Caixa',
   'Estoque a custo',
@@ -946,8 +947,9 @@ function verifyPositionRpcBody(rest, companyId, expected, coverage, label) {
   ) fail('componentes operacionais')
   if (
     body.openingBalances?.receivable?.amountCents !== '80000' ||
-    body.openingBalances.payable?.amountState !== 'confirmed_zero' ||
-    body.openingBalances.notLinkedToSettlements !== true ||
+    body.openingBalances.receivable.remainingCents !== '80000' ||
+    body.openingBalances.payable?.remainingCents !== (coverage === 'complete' ? '20000' : '0') ||
+    body.openingBalances.notLinkedToSettlements !== false ||
     'd23' in body || 'netTotal' in body
   ) fail('saldos de abertura ou D-23')
 }
@@ -987,7 +989,7 @@ function positionMismatch(card, expected) {
   return null
 }
 
-/** Espera o cartão refletir os valores do banco e confere total incompleto por saldos de abertura sem baixa. */
+/** Espera o cartão refletir os valores do banco e confere a cobertura real, incluindo a abertura. */
 async function verifyPositionCard(cdp, expected, label) {
   const deadline = Date.now() + 25_000
   let card = null
@@ -999,18 +1001,71 @@ async function verifyPositionCard(cdp, expected, label) {
     await sleep(400)
   }
   if (problem) throw new Error(`Posição empresarial (${label}): ${problem}. Cartão: ${JSON.stringify(card)}`)
-  if (!card.incomplete || card.net !== null || !card.text.includes('baixas dos saldos iniciais')) {
-    throw new Error(`Posição empresarial (${label}): o saldo inicial sem baixa deve impedir o líquido e explicar a lacuna: ${JSON.stringify(card)}`)
+  const complete = expected.stock.knownCount === expected.stock.itemCount
+  if (card.incomplete === complete || card.text.includes('baixas dos saldos iniciais') ||
+      !card.facts['Abertura ainda a receber']?.text.includes(brl('80000')) ||
+      !card.facts['Abertura ainda a pagar']?.text.includes(brl(complete ? '20000' : '0'))) {
+    throw new Error('Cobertura ou saldos de abertura incorretos em ' + label)
   }
-  // Saldos iniciais a receber/pagar ficam fora da soma: o a receber da abertura (R$ 800,00) aparece à parte
-  // e nunca dentro de "Recebíveis de vendas".
-  if (!card.text.includes('Saldos de abertura, fora da soma') || !card.text.includes(brl('80000'))) {
-    throw new Error(`Posição empresarial (${label}): saldos de abertura fora da soma não aparecem: ${card.text}`)
-  }
-  if (card.facts['Recebíveis de vendas'].text.includes(brl('80000')) && expected.raw.receivables !== '80000') {
-    throw new Error(`Posição empresarial (${label}): o saldo inicial a receber entrou na soma de recebíveis`)
-  }
+  if (complete) {
+    const net = BigInt(expected.cashCents) + BigInt(expected.stock.subtotal) + 30000n + 80000n
+      - 100000n - 20000n - 2000n - 25000n
+    if (card.net?.text !== brl(net)) throw new Error('Líquido divergente em ' + label + ': ' + card.net?.text)
+  } else if (card.net !== null) throw new Error('Líquido indevido com custo ausente')
   return card
+}
+
+/** Na empresa com cobertura completa, cada movimento troca saldo por caixa ou vice-versa. */
+async function verifyOpeningSettlements(cdp, sidebar, net, db, companyId) {
+  const panel = 'section[aria-labelledby="opening-accounts"]'
+  const openFinance = async () => {
+    await clickButton(cdp, 'Financeiro', sidebar)
+    await waitForText(cdp, 'Vencimento desconhecido')
+  }
+  const checkPosition = async (cash, incoming, outgoing) => {
+    await setViewport(cdp, 1280, 900, false)
+    const calls = cdp.positionCalls.length
+    await openDashboard(cdp, sidebar)
+    await waitForPositionCalls(cdp, calls + 1, 'Após baixa da abertura')
+    await waitForText(cdp, 'Abertura ainda a receber')
+    const card = await readPositionCard(cdp)
+    if (card.net?.text !== net || card.incomplete || card.facts.Caixa.text !== brl(cash) ||
+        card.facts['Abertura ainda a receber'].text !== brl(incoming) ||
+        card.facts['Abertura ainda a pagar'].text !== brl(outgoing)) {
+      throw new Error('Posição incorreta após movimento de abertura: ' + JSON.stringify(card.facts))
+    }
+  }
+  await openFinance()
+  await clickButton(cdp, 'Registrar recebimento', panel)
+  await setInputByLabel(cdp, 'Valor da baixa (R$)', '350,01')
+  for (const width of [1280, 1024, 390, 320]) {
+    await setViewport(cdp, width, 800, width < 600)
+    await assertLayout(cdp, 'Baixa de abertura em ' + width, width < 600)
+  }
+  await clickButton(cdp, 'Confirmar recebimento', panel)
+  await waitForText(cdp, 'Movimento de abertura confirmado no caixa.')
+  await waitForText(cdp, 'Restante R$ 449,99')
+  await checkPosition(160001, 44999, 20000)
+  await openFinance()
+  await clickButton(cdp, 'Registrar pagamento', panel)
+  await setInputByLabel(cdp, 'Valor da baixa (R$)', '200,00')
+  await clickButton(cdp, 'Confirmar pagamento', panel)
+  await waitForText(cdp, 'Saldo quitado')
+  await checkPosition(140001, 44999, 0)
+  await openFinance()
+  await clickButton(cdp, 'Estornar pagamento', panel)
+  await setInputByLabel(cdp, 'Motivo do estorno', 'Pagamento lançado por engano')
+  await clickButton(cdp, 'Confirmar estorno', panel)
+  await waitForText(cdp, 'Motivo do estorno · Pagamento lançado por engano')
+  await waitForText(cdp, 'Estorno de pagamento de abertura')
+  await checkPosition(160001, 44999, 20000)
+  const movements = await db.query(
+    `select c.entry_origin from public.cash_entries c join public.opening_settlements e
+       on e.company_id = c.company_id and e.id = c.opening_settlement_id
+      where c.company_id = $1 order by e.recorded_at`, [companyId])
+  if (movements.rows.map(row => row.entry_origin).join() !== 'opening_receipt,opening_payment,opening_payment_reversal') {
+    throw new Error('Caixa da abertura não conciliado')
+  }
 }
 
 /** Chamadas da RPC de posição observadas pelo navegador, já com a resposta (status e corpo) lida. */
@@ -1871,7 +1926,7 @@ async function main() {
     const positionCallsBeforeB = cdp.positionCalls.length
     await login(cdp, emailB, password, nameB)
     const reviewsBeforeB = cdp.reviewProofs.length
-    await fillOpeningFormAndReview(cdp, fixture.csvPath, referenceDateIso, 'Conferência E2E Confirm B', '1.250,00')
+    await fillOpeningFormAndReview(cdp, fixture.csvPath, referenceDateIso, 'Conferência E2E Confirm B', '1.250,00', null, '200,00')
     const reviewProofB = await waitForReviewProof(cdp, reviewsBeforeB + 1)
     if (reviewProofB?.status !== 'empty' || Object.keys(reviewProofB).length !== 1) {
       throw new Error(`Revisão da Empresa B deveria devolver apenas {status:'empty'}: ${JSON.stringify(reviewProofB)}`)
@@ -1986,6 +2041,7 @@ async function main() {
       }
     }
 
+    await verifyOpeningSettlements(cdp, sidebar, positionCardB.net.text, pgClient, companyBId)
     await clickButton(cdp, 'Sair', sidebar, true)
     await waitForText(cdp, 'Entrar no Hardware Manager')
 
@@ -2237,8 +2293,8 @@ async function main() {
             noStandaloneCashProofRequestInV4: true,
             sixComponentsMatchDatabase: true,
             missingCostPartialVersusDeclaredZeroComplete: true,
-            openingBalancesOutsideSum: true,
-            unlinkedOpeningPreventsNetTotal: true,
+            openingSettlementsAndReversal: true,
+            unchangedNetPosition: true,
             companyIsolationAandB: true,
             historicalAndFutureDatesRejected: true,
             positionRequests: cdp.positionCalls.length,

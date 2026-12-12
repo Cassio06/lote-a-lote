@@ -1,0 +1,219 @@
+import { randomUUID } from 'node:crypto'
+import { Client } from 'pg'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
+import { parseLegacyBusinessDate } from '../../src/domain/contracts'
+import { callRpc, cents, confirmFor, createOwner, REFERENCE, review } from './mig03-opening-fixtures'
+
+const connectionString = process.env.DATABASE_URL
+const db = new Client({ connectionString })
+const other = new Client({ connectionString })
+let owner: string, company: string, today: string, payable: string, receivable: string, item: string
+
+beforeAll(async () => {
+  if (!connectionString) throw new Error('DATABASE_URL obrigatória')
+  await Promise.all([db.connect(), other.connect()])
+})
+afterAll(async () => { await Promise.all([db.end(), other.end()]) })
+afterEach(async () => { await Promise.all([db.query('rollback'), other.query('rollback')]) })
+
+beforeEach(async () => {
+  await db.query('begin')
+  const scope = await createOwner(db, 'Saldos sintéticos')
+  owner = scope.user
+  company = scope.company
+  const input = review(company)
+  const confirmed = await confirmFor({ client: db, company: () => company, owner: () => owner }, {
+    ...input,
+    balances: [input.balances[0]!, input.balances[1]!, {
+      ...input.balances[2]!, amount: { kind: 'declared', cents: cents(30000) },
+      breakdown: [10000, 20000].map((amount, index) => ({
+        itemKey: String(index), label: 'Conta ' + index, counterpartyLabel: null, amountCents: cents(amount),
+        dueDate: parseLegacyBusinessDate(index ? { precision: 'month_only', competenceYear: 2026, competenceMonth: 12 }
+          : { precision: 'unknown' }),
+      })),
+    }],
+  })
+  expect(confirmed.error).toBeNull()
+  const rows = await read()
+  today = rows.businessDate
+  const [r, p] = rows.balances
+  receivable = r!.balanceId
+  payable = p!.balanceId
+  item = p!.itemId
+  expect(rows.balances.map(b => b.dueDate)).toEqual([null, null, '2026-12'])
+})
+
+type Balances = {
+  businessDate: string
+  balances: { balanceId: string; itemId: string; dueDate: string | null; remainingCents: number }[]
+  cashProof: { postCutoffLedger: { netCents: string } | null }
+}
+
+async function read(date?: string) {
+  const res = await callRpc<Balances>(db, owner, 'query_opening_settlements', {
+    p_company_id: company, p_position_date: date ?? null,
+  })
+  expect(res.error).toBeNull()
+  return res.data!
+}
+
+function record(args: Record<string, unknown> = {}, client = db, user = owner) {
+  return callRpc<{ eventId: string }>(client, user, 'record_opening_settlement', {
+    p_company_id: company, p_balance_id: receivable, p_idempotency_key: randomUUID(),
+    p_amount_cents: 20000, p_effective_date: '2026-11-20', ...args,
+  })
+}
+
+async function position(cashChange: number, remainingIn: number, remainingOut: number) {
+  const { data, error } = await callRpc<{
+    cash: { proof: { postCutoffLedger: { netCents: string } } }
+    openingBalances: { receivable: { remainingCents: string }; payable: { remainingCents: string } }
+  }>(db, owner, 'query_bi04_position_components', { p_company_id: company, p_position_date: today })
+  expect(error).toBeNull()
+  expect(data!.cash.proof).toMatchObject({
+    opening: { openingCashBalanceCents: '250000' }, attestedEvidence: { cutoffEntryCount: 0 },
+    liveCutoffLedger: { entryCount: 0 }, postCutoffLedger: { netCents: String(cashChange) },
+  })
+  expect(data!.openingBalances).toMatchObject({
+    notLinkedToSettlements: false,
+    receivable: { remainingCents: String(remainingIn) }, payable: { remainingCents: String(remainingOut) },
+  })
+  expect(250000 + Number(data!.cash.proof.postCutoffLedger.netCents)
+    + Number(data!.openingBalances.receivable.remainingCents)
+    - Number(data!.openingBalances.payable.remainingCents)).toBe(300000)
+}
+
+it('preserva líquido, prova v4, competência e datas nas baixas e na correção', async () => {
+  const report = () => callRpc(db, owner, 'query_company_managerial_result', { p_company_id: company })
+  const before = await report()
+  expect(before.error).toBeNull()
+  await position(0, 80000, 30000)
+  const key = randomUUID()
+  const first = await record({ p_idempotency_key: key })
+  expect(first.error).toBeNull()
+  expect(await record({ p_idempotency_key: key })).toEqual(first)
+  expect((await record({ p_idempotency_key: key, p_amount_cents: 1 })).error?.code).toBe('P0409')
+  await position(20000, 60000, 30000)
+  expect((await record({ p_balance_id: payable, p_item_id: item, p_amount_cents: 10000,
+    p_effective_date: '2026-11-21' })).error).toBeNull()
+  await position(10000, 60000, 20000)
+  expect((await record({ p_amount_cents: 60000, p_effective_date: '2026-11-22' })).error).toBeNull()
+  await position(70000, 0, 20000)
+  for (const [date, net, balances] of [
+    [REFERENCE, undefined, [80000,10000,20000]],
+    ['2026-11-20', '20000', [60000,10000,20000]],
+    ['2026-11-21', '10000', [60000,0,20000]],
+    ['2026-11-22', '70000', [0,0,20000]],
+  ] as const) {
+    const rows = await read(date)
+    expect(rows.cashProof.postCutoffLedger?.netCents).toBe(net)
+    expect(rows.balances.map(b => b.remainingCents)).toEqual(balances)
+  }
+  const reverse = { p_amount_cents: null, p_effective_date: null, p_reversal_of: first.data!.eventId }
+  expect((await record({ ...reverse, p_reason: ' ' })).error?.code).toBe('22023')
+  const correction = { ...reverse, p_reason: 'Duplicidade', p_idempotency_key: randomUUID() }
+  const undone = await record(correction)
+  expect(undone.error).toBeNull()
+  expect(await record(correction)).toEqual(undone)
+  expect((await record({ ...reverse, p_reason: 'De novo' })).error?.code).toBe('22023')
+  await position(50000, 20000, 20000)
+  expect((await read('2026-11-20')).cashProof.postCutoffLedger?.netCents).toBe('0')
+  expect(await report()).toEqual(before)
+  const cash = await callRpc(db, owner, 'query_company_financial_overview', {
+    p_company_id: company, p_origin: 'opening_receipt_reversal',
+  })
+  expect(cash.data).toMatchObject({ cash_filtered: { by_origin: { opening_receipt_reversal: '20000' } },
+    cash_entries: [{ entry_direction: 'outflow', entry_origin: 'opening_receipt_reversal' }] })
+  const exported = (kind: string) => callRpc<{ items: unknown[] }>(db, owner, 'export_company_financial_entries',
+    { p_company_id: company, p_kind: kind })
+  expect((await exported('cash')).data?.items).toHaveLength(4)
+  expect((await exported('obligations')).data?.items).toEqual(expect.arrayContaining([
+    expect.objectContaining({ obligation_origin: 'opening_payable', status: 'paid', remaining_amount_cents: 0, due_date: null }),
+    expect.objectContaining({ status: 'open', remaining_amount_cents: 20000, due_date: '2026-12', is_overdue: null }),
+  ]))
+  expect((await exported('receivables')).data?.items).toEqual([])
+  const receipt = await callRpc(db, owner, 'get_idempotent_command_result', {
+    p_company_id: company, p_command_type: 'record_opening_settlement', p_idempotency_key: key,
+  })
+  expect(receipt.data).toMatchObject([{ command_status: 'completed', response_payload: first.data }])
+})
+
+it('recusa valor, data, empresa e detalhe inválidos e impede escrita direta', async () => {
+  for (const invalid of [
+    { p_amount_cents: 0 }, { p_amount_cents: 80001 }, { p_effective_date: REFERENCE },
+    { p_effective_date: '2026-11-17' }, { p_effective_date: '2099-01-01' }, { p_item_id: item },
+    { p_balance_id: payable }, { p_balance_id: payable, p_item_id: item, p_amount_cents: 10001 },
+  ]) expect((await record(invalid)).error?.code).toBe('22023')
+  const outsider = await createOwner(db, 'Outra empresa')
+  expect((await record({}, db, outsider.user)).error?.code).toBe('42501')
+  expect((await record({ p_company_id: outsider.company }, db, outsider.user)).error?.code).toBe('22023')
+  expect((await callRpc(db, outsider.user, 'query_opening_settlements', { p_company_id: company })).error?.code).toBe('42501')
+  await position(0, 80000, 30000)
+  expect((await record()).error).toBeNull()
+  await db.query("select set_config('request.jwt.claim.sub',$1,true)", [outsider.user])
+  await db.query('set local role authenticated')
+  expect((await db.query('select * from public.opening_settlements where company_id=$1', [company])).rowCount).toBe(0)
+  await expect(db.query('delete from public.opening_settlements')).rejects.toMatchObject({ code: '42501' })
+})
+
+it('uma falha ao lançar no caixa desfaz o evento e libera a chave para nova tentativa', async () => {
+  const key = randomUUID()
+  await db.query(`create function pg_temp.refuse_cash() returns trigger language plpgsql as
+    $$ begin raise exception 'falha de caixa'; end; $$`)
+  await db.query(`create trigger refuse_cash before insert on public.cash_entries
+    for each row execute function pg_temp.refuse_cash()`)
+  expect((await record({ p_idempotency_key: key })).error?.message).toBe('falha de caixa')
+  await db.query('drop trigger refuse_cash on public.cash_entries')
+  await position(0, 80000, 30000)
+  expect((await record({ p_idempotency_key: key })).error).toBeNull()
+  await position(20000, 60000, 30000)
+  await expect(db.query('update public.opening_settlements set amount_cents=1 where company_id=$1', [company]))
+    .rejects.toMatchObject({ code: '42501' })
+})
+
+it('preserva os recibos dos comandos anteriores e bloqueia a chegada de uma baixa abandonada', async () => {
+  const commands = ['record_financial_settlement', 'confirm_opening', 'confirm_bi01_period_closing']
+  if ((await db.query("select to_regclass('public.sale_warranties') as warranty")).rows[0].warranty) {
+    commands.push('record_sale_warranty')
+  }
+  for (const command of commands) {
+    const key = randomUUID()
+    const args = { p_company_id: company, p_command_type: command, p_idempotency_key: key }
+    await db.query(
+      `insert into internal.command_executions
+        (company_id, command_type, idempotency_key, actor_user_id, request_hash, request_payload, response_payload)
+       values ($1, $2, $3, $4, repeat('b',64), '{}', jsonb_build_object('command',$2::text))`,
+      [company, command, key, owner],
+    )
+    expect((await callRpc(db, owner, 'get_idempotent_command_result', args)).data)
+      .toMatchObject([{ command_status: 'completed', response_payload: { command } }])
+    expect((await callRpc(db, owner, 'abandon_idempotent_command', args)).data)
+      .toMatchObject([{ outcome: 'completed', response_payload: { command } }])
+  }
+  const key = randomUUID()
+  expect((await callRpc(db, owner, 'abandon_idempotent_command', {
+    p_company_id: company, p_command_type: 'record_opening_settlement', p_idempotency_key: key,
+  })).data).toMatchObject([{ outcome: 'abandoned' }])
+  expect((await record({ p_idempotency_key: key })).error?.code).toBe('P0410')
+  await position(0, 80000, 30000)
+})
+
+it('duas sessões com chaves distintas não ultrapassam o valor do item', async () => {
+  await db.query('commit')
+  await Promise.all([db.query('begin'), other.query('begin')])
+  const args = { p_balance_id: payable, p_item_id: item, p_amount_cents: 6000 }
+  expect((await record(args)).error).toBeNull()
+  const pid = (await other.query('select pg_backend_pid() as pid')).rows[0].pid
+  const competing = record(args, other)
+  const limit = Date.now() + 5000
+  let waiting: boolean
+  do {
+    await db.query('select pg_sleep(0.02)')
+    waiting = (await db.query('select pg_backend_pid() = any(pg_blocking_pids($1)) as waiting', [pid])).rows[0].waiting
+  } while (!waiting && Date.now() < limit)
+  await db.query('commit')
+  expect(waiting).toBe(true)
+  expect((await competing).error?.message).toBe('opening_balance_exceeded')
+  await db.query('begin')
+  await position(-6000, 80000, 24000)
+})

@@ -67,6 +67,10 @@ export function BusinessPositionPanel({ position }: { readonly position: Bi04Bus
         {COMPONENT_LABELS.map(([key, label]) => (
           <Fact key={key} label={label} figure={positionFigure(position.components[key])} />
         ))}
+        {position.openingRemaining && <>
+          <Fact label="Abertura ainda a receber" figure={optionalMoneyFigure(position.openingRemaining.receivable, 'incomplete_position_components')} />
+          <Fact label="Abertura ainda a pagar" figure={optionalMoneyFigure(position.openingRemaining.payable, 'incomplete_position_components')} />
+        </>}
       </dl>
       <dl className="grid min-w-0 grid-cols-1 gap-2 min-[360px]:grid-cols-2">
         <Fact label="Ativos conhecidos" figure={optionalMoneyFigure(position.knownGrossAssetsSubtotalCents, 'incomplete_position_components')} />
@@ -74,7 +78,7 @@ export function BusinessPositionPanel({ position }: { readonly position: Bi04Bus
       </dl>
       {receivables || payables ? (
         <div className={TILE}>
-          <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">Saldos de abertura, fora da soma</p>
+          <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">Valores originais da abertura</p>
           <p className="text-sm break-words text-[var(--hm-text)] tabular-nums">
             {receivables ? `A receber em ${formatDay(receivables.referenceDate)}: ${formatBrlCents(receivables.amountCents)}` : 'Sem saldo a receber de abertura'}
             {' · '}

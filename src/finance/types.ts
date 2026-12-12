@@ -19,7 +19,47 @@ import type {
 } from '../domain/sales'
 import type { PreSaleCostOrigin } from '../domain/technicalEvents'
 
-export type FinanceCommandType = 'create_financial_obligation' | 'record_financial_settlement'
+export interface OpeningEvent {
+  readonly id: string
+  readonly amountCents: MoneyCents
+  readonly effectiveDate: string
+  readonly reversalOf: string | null
+  readonly reason: string | null
+  readonly recordedAt: string
+}
+
+export interface OpeningAccount {
+  readonly balanceId: string
+  readonly itemId: string | null
+  readonly nature: 'receivable' | 'payable'
+  readonly label: string | null
+  readonly counterparty: string | null
+  readonly dueDate: string | null
+  readonly originalCents: MoneyCents
+  readonly settledCents: MoneyCents
+  readonly remainingCents: MoneyCents
+  readonly history: readonly OpeningEvent[]
+}
+
+export interface OpeningStatement {
+  readonly companyId: string
+  readonly referenceDate: string | null
+  readonly positionDate: string
+  readonly businessDate: string
+  readonly balances: readonly OpeningAccount[]
+}
+
+export type OpeningSettlementInput = {
+  readonly companyId: string
+  readonly idempotencyKey: string
+  readonly balanceId: string
+  readonly itemId: string | null
+} & (
+  | { readonly kind: 'settle'; readonly amountCents: MoneyCents; readonly effectiveDate: string }
+  | { readonly kind: 'reverse'; readonly reversalOf: string; readonly reason: string }
+)
+
+export type FinanceCommandType = 'record_opening_settlement' | 'create_financial_obligation' | 'record_financial_settlement'
 
 export type FinanceErrorCode =
   | 'session_expired'
@@ -180,6 +220,10 @@ export interface CashFilteredTotals extends CashSummaryTotals {
     readonly sale_freight_settlement?: AggregateMoneyCents
     readonly sale_refund?: AggregateMoneyCents
     readonly sale_charge_recovery?: AggregateMoneyCents
+    readonly opening_receipt?: AggregateMoneyCents
+    readonly opening_payment?: AggregateMoneyCents
+    readonly opening_receipt_reversal?: AggregateMoneyCents
+    readonly opening_payment_reversal?: AggregateMoneyCents
     readonly exchange_boot_receipt?: AggregateMoneyCents
   }
 }
@@ -299,6 +343,7 @@ export interface RecordSettlementResult {
 }
 
 export type ReconciledFinanceCommand =
+  | { readonly status: 'completed'; readonly commandType: 'record_opening_settlement' }
   | { readonly status: 'in_progress' }
   | { readonly status: 'not_found' }
   | { readonly status: 'abandoned' }
@@ -314,6 +359,7 @@ export type ReconciledFinanceCommand =
     }
 
 export type AbandonedFinanceCommand =
+  | { readonly outcome: 'completed'; readonly commandType: 'record_opening_settlement' }
   | { readonly outcome: 'abandoned' }
   | {
       readonly outcome: 'completed'
@@ -458,9 +504,9 @@ export interface CashExportRow {
 /** Linha de obrigação prevista: só o que o card "Obrigações" da tela exibe. */
 export interface ObligationExportRow {
   readonly id: string
-  readonly obligationOrigin: FinancialObligationOrigin
+  readonly obligationOrigin: FinancialObligationOrigin | 'opening_payable'
   readonly status: FinancialObligationStatus
-  readonly isOverdue: boolean
+  readonly isOverdue: boolean | null
   readonly description: string
   readonly originalAmountCents: MoneyCents
   readonly remainingAmountCents: MoneyCents
@@ -498,6 +544,8 @@ export type FinanceExport =
     })
 
 export interface FinanceService {
+  queryOpeningSettlements?(companyId: string, positionDate?: string): Promise<FinanceResult<OpeningStatement>>
+  recordOpeningSettlement?(input: OpeningSettlementInput): Promise<FinanceResult<string>>
   queryOverview(
     companyId: string,
     query?: Partial<FinanceQuery> & { readonly acquisitionId?: string | null },

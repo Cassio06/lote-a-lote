@@ -231,6 +231,10 @@ const EXPECTED_DIRECTION: Record<string, 'inflow' | 'outflow'> = {
   sale_refund: 'outflow',
   sale_charge_recovery: 'inflow',
   exchange_boot_receipt: 'inflow',
+  opening_receipt: 'inflow',
+  opening_payment: 'outflow',
+  opening_receipt_reversal: 'outflow',
+  opening_payment_reversal: 'inflow',
 }
 
 function cashFingerprint(entry: OperationalCashEntryRecord): string {
@@ -361,6 +365,13 @@ export function classifyBi03CashEntries(dataset: Bi03Dataset, asOfDate: string):
         : { lots: new Set([lot]), unknownOrigin: false, found: true }
 
     switch (entry.origin) {
+      case 'opening_receipt':
+      case 'opening_payment':
+      case 'opening_receipt_reversal':
+      case 'opening_payment_reversal':
+        // O fato é anterior ao app. Não há lote operacional a recuperar.
+        excluded('opening_balance_not_attributable')
+        continue
       case 'acquisition_supplier':
       case 'acquisition_freight': {
         role = entry.origin === 'acquisition_supplier' ? 'principal_payment' : 'entry_cost'

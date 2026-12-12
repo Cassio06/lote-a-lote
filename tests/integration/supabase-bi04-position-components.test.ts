@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { callRpc, confirmFor, createBatch, createOwner, review, type Harness, type Scope } from './mig03-opening-fixtures'
 
 /**
- * BI-04 · `public.query_bi04_position_components` (migration 20261213010000). Dados 100% sintéticos.
+ * BI-04 · `public.query_bi04_position_components` (migration 20261213051000). Dados 100% sintéticos.
  * A paridade compara a fotografia com os leitores originais (FIN-01, NEG-01/02/04, ALT-01 e a prova
  * de caixa) sobre os mesmos dados. A atomicidade usa conexões separadas e transações confirmadas.
  */
@@ -251,10 +251,10 @@ async function restore(db: Client): Promise<void> {
 }
 
 describe('BI-04 · fotografia da posição · contrato e paridade', () => {
-  it('expõe o contrato v2 sem líquido, estimativa, histórico ou aprovação pendente', async () => {
+  it('expõe o contrato v3 sem líquido, estimativa, histórico ou aprovação pendente', async () => {
     const result = await mustPosition(client, owner, company)
     expect(result).toMatchObject({
-      contractVersion: 'bi04-position-components.v2',
+      contractVersion: 'bi04-position-components.v3',
       singleSnapshot: true,
       companyId: company,
     })
@@ -375,7 +375,7 @@ describe('BI-04 · fotografia da posição · contrato e paridade', () => {
     })
   })
 
-  it('liga a abertura confirmada e sinaliza saldos a receber e a pagar sem vínculo de baixas', async () => {
+  it('liga a abertura confirmada e mostra os saldos originais antes da primeira baixa', async () => {
     await createBatch(client, company, owner)
     const confirmed = await confirmFor(harness, review(company))
     expect(confirmed.error).toBeNull()
@@ -384,7 +384,7 @@ describe('BI-04 · fotografia da posição · contrato e paridade', () => {
     expect(snapshot.opening).toMatchObject({ openingId, referenceDate: '2026-11-18' })
     expect(snapshot.openingBalances.receivable).toMatchObject({ amountState: 'declared', amountCents: '80000' })
     expect(snapshot.openingBalances.payable).toMatchObject({ amountState: 'confirmed_zero', amountCents: '0' })
-    expect(snapshot.openingBalances.notLinkedToSettlements).toBe(true)
+    expect(snapshot.openingBalances.notLinkedToSettlements).toBe(false)
   })
 
   it('soma o caixa posterior ao corte pela mesma prova de caixa da abertura', async () => {

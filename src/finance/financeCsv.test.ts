@@ -112,6 +112,24 @@ describe('buildFinanceCsv · caixa efetivo', () => {
     expect(cells[4]).toBe('0,00')
   })
 
+  it('distingue baixas e estornos da abertura e preserva vencimentos imprecisos', () => {
+    const { lines } = buildCash([
+      cashRow({ entryOrigin: 'opening_receipt', entryDirection: 'inflow' }),
+      cashRow({ entryOrigin: 'opening_payment' }),
+      cashRow({ entryOrigin: 'opening_receipt_reversal' }),
+      cashRow({ entryOrigin: 'opening_payment_reversal', entryDirection: 'inflow' }),
+    ])
+    expect(lines[1]).toContain(';Entrada;Recebimento de saldo de abertura;')
+    expect(lines[2]).toContain(';Saída;Pagamento de saldo de abertura;')
+    expect(lines[3]).toContain(';Saída;Estorno de recebimento de abertura;')
+    expect(lines[4]).toContain(';Entrada;Estorno de pagamento de abertura;')
+    const accounts = buildOb([null, '2026-12'].map(dueDate =>
+      obRow({ obligationOrigin: 'opening_payable', isOverdue: null, dueDate })))
+    expect(accounts.lines[1]).toContain('Saldo de abertura a pagar;Parcialmente paga;;')
+    expect(accounts.lines[1]!.split(';')[6]).toBe('')
+    expect(accounts.lines[2]!.split(';')[6]).toBe('2026-12')
+  })
+
   it('usa os rótulos de origem e de meio da tela', () => {
     const { lines } = buildCash([
       cashRow({ entryOrigin: 'sale_refund', paymentMethod: 'bank_transfer' }),

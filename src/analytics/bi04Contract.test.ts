@@ -1410,7 +1410,7 @@ describe('BI-04 · Posição empresarial (D-23) e fotografias condicionais MIG-0
     cutoffSemantics: 'end_of_day_inclusive', serverTimezone: TZ,
   } as const
   const snapshot: Bi04PositionComponentsSnapshot = {
-    companyId: COMPANY_A, positionDate, openingBalancesNotLinkedToSettlements: false,
+    companyId: COMPANY_A, positionDate, openingRemaining: { receivable: 0n, payable: 0n },
     cashProof: {
       companyId: COMPANY_A, currentTimezone: TZ, singleSnapshotGuaranteed: true,
       requestedPositionDate: positionDate, serverBusinessDate: positionDate,
@@ -1460,6 +1460,14 @@ describe('BI-04 · Posição empresarial (D-23) e fotografias condicionais MIG-0
     })
     expect(withEstimate.stockValuationReferences.listedSaleValue?.completeTotalCents).toBeGreaterThan(0n)
     expect(withEstimate.netBusinessPosition.value).toBe(1_620_000n)
+  })
+
+  it('soma só os valores que restam na abertura e os identifica na exportação', () => {
+    const report = positionReport({ openingRemaining: { receivable: 55001n, payable: 30000n } })
+    expect(report.businessPosition.netBusinessPosition).toMatchObject({ status: 'available', value: 1645001n })
+    const rows = buildBi04ExportDocument(report).rows
+    expect(rows.find(row => row.metricKey === 'position_opening_receivable')?.rawValue).toBe('55001')
+    expect(rows.find(row => row.metricKey === 'position_opening_payable')?.rawValue).toBe('30000')
   })
 
   it('aceita custo zero declarado e deduz encargos abertos uma só vez mesmo com posição negativa', () => {
