@@ -51,6 +51,12 @@ fonte ilegível retornam `unavailable`. O `sourceMonthsDigest` vincula a empresa
 conteúdo mensal. Ele é a parte de fontes da prova e ainda precisa ser ligado à revisão e complementado
 pelos vínculos selados na confirmação.
 
+A função interna `compute_bi04_unambiguous_month_values` (`20261212150000`) prova um primeiro recorte
+de apuração em um snapshot. Usa a base de vendas da BI-01 para ambas as fontes, com mês completo,
+prova inalterada e todos os registros legados verificados sem candidato ou confirmados como distintos.
+Vínculos, pendências, custo ausente, ajustes, encargos e descarte impedem a apuração nesse recorte.
+Meses vazios retornam `no_data`. O resultado é candidato interno, sem efeito nos totais do Painel.
+
 A migração `20261212120000` adiciona a extensão `includeMonthlyHistoryProof: true` ao pedido v4. O
 contexto devolve apenas situação, digest, mês inicial e quantidade de meses. O hash de revisão combina
 o hash v4 anterior e a extensão. Pedidos antigos preservam o hash original, e revisões com digest

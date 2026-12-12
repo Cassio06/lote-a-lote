@@ -555,6 +555,36 @@ describe('BI-04 · Vínculo da base mensal à revisão', () => {
     return rows[0]!.data
   }
 
+  it('apura em privado um mês sem ambiguidade, na base de vendas da BI-01, e bloqueia após mudança', async () => {
+    await client.query("select set_config('request.jwt.claim.sub', $1, true)", [owner])
+    const readValues = async (month: number) => (await client.query(
+      'select internal.compute_bi04_unambiguous_month_values($1, 2026, $2) as values', [company, month],
+    )).rows[0]?.values
+    expect(await readValues(10)).toEqual({ status: 'blocked', reason: 'history_proof_unverified' })
+
+    const [legacy] = await seedLegacy([{ label: 'Gabinete de outra venda', month: 8, revenue: 24_000, cost: 12_000 }])
+    await client.query('set local session_replication_role = replica')
+    await client.query("update public.legacy_sales_records set imported_at = now() - interval '1 day' where id = $1", [legacy])
+    await client.query('set local session_replication_role = origin')
+    await seedSales([
+      { titles: ['Placa de vídeo'], date: '2026-08-12', revenue: 150_000, cost: 100_000 },
+      { titles: ['Unidade sem custo'], date: '2026-10-12', cost: null },
+    ])
+    const preview = await reviewRaw(true)
+    const version = `${preview.contentHash}.${preview.reviewContextHash}`
+    await client.query('select * from public.confirm_migration_opening($1, $2, $3, true, $4)', [
+      company, randomUUID(), version, JSON.stringify({ ...review(), includeMonthlyHistoryProof: true }),
+    ])
+    expect(await readValues(8)).toEqual({
+      status: 'candidate', competenceKey: '2026-08', netRevenueCents: '174000', recognizedCostCents: '112000', salesProfitCents: '62000',
+    })
+    expect(await readValues(9)).toEqual({ status: 'no_data' })
+    expect(await readValues(10)).toEqual({ status: 'blocked', reason: 'incomplete_cost_or_revenue' })
+    expect(await readValues(11)).toEqual({ status: 'blocked', reason: 'month_outside_attested_window' })
+    await seedLegacy([{ label: 'Retroativo', month: 8 }])
+    expect(await readValues(8)).toEqual({ status: 'blocked', reason: 'history_proof_unverified' })
+  })
+
   it('preserva a revisão v4 antiga e vincula o digest mensal apenas com opt-in', async () => {
     await client.query("select set_config('request.jwt.claim.sub', $1, true)", [owner])
     expect((await reviewRaw(true)).context.monthlyHistoryProof).toEqual({ status: 'empty' })
