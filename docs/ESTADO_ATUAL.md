@@ -1,6 +1,6 @@
 # Estado atual do Hardware Manager
 
-Atualizado em 12/12/2026. A frente de trabalho é BI-04. O MVP tem 20 de 25 marcos obrigatórios com aceite técnico (80%). Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
+Atualizado em 12/12/2026. O Painel já está integrado no recorte operacional. As frentes abertas são a cobertura do caixa de abertura na BI-04, a preparação da MIG-05 e a reconsulta entre sessões no MVP-01. O MVP tem 20 de 25 marcos obrigatórios com aceite técnico (80%). A `main` está em `273344c` no repositório privado `Cassio06/hardware-manager`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md).
 
 | Entrega | Estado e referência |
 | --- | --- |
@@ -21,7 +21,9 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 | --- | --- | --- |
 | Aceite de Cássio | MIG-03 · Conciliação e abertura | Aceite técnico em `e6a385c`, CI `48942161007` verde. Prévia e confirmação integradas, com recuperação por recibo após perda de resposta. Data de corte e saldos reais ficam para o ensaio privado da MIG-05. [Parecer](REVISOES.md#aceite-técnico-integrado-da-mig-03-e-da-bi-01). |
 | Aceite de Cássio | BI-01 · Métricas mensais | Aceite técnico em `e6a385c`, CI `48942161007` verde. Consulta, fechamento e despesas gerais integrados. Visão conciliada segue na BI-04. [Parecer](REVISOES.md#aceite-técnico-integrado-da-mig-03-e-da-bi-01). |
-| Em execução | BI-04 · Painel, recortes e exportação | Contrato em implementação com Antigravity Neon High. [Preparação](tarefas/BI-04-PREPARACAO.md). |
+| Integrado no recorte operacional | BI-04 · Painel, recortes e exportação | `eb7fd82`, CI `48975011796` verde. Início com comparação de meses, indicadores, atalhos por recorte e exportação CSV/JSON. A cobertura de caixa pós-abertura, o consolidado pré-corte e a posição patrimonial completa seguem em validação. [Parecer](REVISOES.md#validação-do-painel-integrado-bi-04). |
+| Preparado | MIG-05 · Ensaio privado | Roteiro CA-35 e conferência das planilhas preparados. O aceite depende da autorização do acervo real e da conferência de Cássio. [Roteiro](tarefas/MIG-05-PREPARACAO.md). |
+| Em execução | MVP-01 · Reconsulta entre sessões | CA-17 em `fd324e6`, com alteração de preço no desktop e reconsulta no celular emulado. A revisão abriu uma prova adicional para resposta antiga já em curso. |
 | Aceite de Cássio | BI-03 · Desempenho de aquisições | Aceite técnico em `acde274`, CI `48959512658` verde e revisão independente sem bloqueios. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-bi-03). |
 | Aceite de Cássio | BI-02 · Rankings | Aceite técnico em `70a213d`, CI `48947583022` verde e revisão independente sem bloqueios. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-bi-02). |
 | Aceite de Cássio | ALT-01 · Alertas internos | Aceite técnico em `e3f5c54`, CI `48956722505` verde. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-alt-01). |
@@ -50,4 +52,4 @@ Os 30% Codex, 40% Antigravity e 30% Claude orientam responsabilidades. A ordem a
 
 - Preserve React, TypeScript, Vite, Tailwind, Supabase e PostgreSQL, a direção visual D-21 e o mês da venda para lucro. O caixa segue pagamentos efetivos. Confira as [decisões registradas](DECISOES.md) antes de tocar em trocas de várias unidades, estornos, migração ou métricas.
 - Com o Antigravity bloqueado pela cota, Codex pode assumir a tarefa de backend em andamento. Em troca de sessão ou conta autorizada, reconfirme o checkpoint remoto, a branch e o diff local antes de operar. Código escrito pelo Codex requer revisão por outro agente antes do aceite.
-- Retome pela [preparação da BI-04](tarefas/BI-04-PREPARACAO.md) e pela [decisão de alertas](DECISOES.md#decisão-de-trabalho-para-d-08--12122026). Em cada marco, registre SHA, testes, aceite, pendências e o responsável seguinte.
+- Retome pelo [parecer da BI-04](REVISOES.md#validação-do-painel-integrado-bi-04) e pelo [roteiro da MIG-05](tarefas/MIG-05-PREPARACAO.md). Em cada marco, registre SHA, testes, aceite, pendências e o responsável seguinte.

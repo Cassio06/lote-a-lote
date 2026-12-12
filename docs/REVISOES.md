@@ -362,6 +362,16 @@ O painel compara lucro, ROI, recuperação do desembolso e cobertura do contrata
 
 A jornada no Chromium, a 320 e 1280 px, abriu fichas de duas empresas, conferiu valores e escopo nas chamadas e restaurou seleção e foco após navegar até a aquisição. A prova de visualização usa lotes em andamento. O ranking de lotes encerrados foi validado na integração de banco. O leitor usa preço anunciado para projeção e mantém caixa compartilhado sem rateio quando não há prova. Validação em aparelho físico segue no MVP-01.
 
+## Validação do Painel integrado BI-04
+
+O recorte operacional foi verificado em `feat/bi-04-integracao` no SHA `eb7fd82b5f2a9e57df04f970bec51931af7f9adb`. O [CI 48975011796](https://github.com/Cassio06/hardware-manager/actions/runs/48975011796) passou com lint, tipos, build, 1.481 testes unitários, 287 testes de integração e as 12 jornadas no Chromium com Supabase efêmero.
+
+A jornada BI-04 exercitou 320 px, comparação sem consulta adicional, competência e janela de caixa independentes, exportação JSON do recorte, detalhe do ranking com a categoria preservada e retorno ao Painel. A visão mensal recebeu o mesmo filtro de origem e período. A prova isolou duas empresas e preservou os registros operacionais. A exportação em CSV foi verificada na suíte de componentes.
+
+A revisão apontou consultas tardias na saída da sessão, filtro insuficiente no atalho de encargos e perda de arquivos na troca do destino inicial da abertura. Os corretivos preservaram os rascunhos, filtraram encargos independentemente do recebimento e cancelaram as requisições restantes de ranking quando o recorte ou a sessão muda. A prova da MIG-03 passou pelo atalho de Aparência do novo Início.
+
+A contagem de aceite integral permanece pendente da posição patrimonial e da cobertura do caixa de abertura. A visão conciliada admite meses pós-corte apenas quando a leitura prova a ausência de legado naquele mês. O pré-corte sem revalidação e as competências atravessadas pelo corte ficam sinalizados e fora do total. A validação física segue no MVP-01.
+
 ## Evidências de cada revisão futura
 
 | Campo | Registro esperado |
