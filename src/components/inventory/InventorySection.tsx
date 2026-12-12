@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ITEM_CONDITION_LABELS,
   ITEM_CONDITION_OPTIONS,
@@ -96,8 +96,8 @@ interface InventorySectionProps {
 
 type ListState =
   | { readonly status: 'loading' }
-  | { readonly status: 'error'; readonly message: string }
-  | { readonly status: 'loaded'; readonly page: InventoryPage }
+  | { readonly status: 'error'; readonly message: string; readonly scope?: string }
+  | { readonly status: 'loaded'; readonly page: InventoryPage; readonly scope: string }
 
 interface FilterDraft {
   readonly search: string
@@ -154,15 +154,22 @@ export function InventorySection({
   onSessionExpired,
   onPendingMarkerChanged,
 }: InventorySectionProps) {
+  const activeScope = `${userId}:${companyId}`
   const [draft, setDraft] = useState<FilterDraft>(() => queryToDraft(query))
   const [filterError, setFilterError] = useState<string | null>(null)
-  const [originOptions, setOriginOptions] = useState<readonly InventoryOriginOption[]>([])
+  const [originState, setOriginState] = useState<{
+    readonly scope: string
+    readonly options: readonly InventoryOriginOption[]
+  }>({ scope: activeScope, options: [] })
   const [listState, setListState] = useState<ListState>(() =>
     service
       ? { status: 'loading' }
       : { status: 'error', message: 'Serviço de estoque não está disponível neste ambiente.' },
   )
   const [reloadToken, setReloadToken] = useState(0)
+  const queryInFlightRef = useRef(false)
+  const querySeqRef = useRef(0)
+  const originsSeqRef = useRef(0)
   const [pendingMarker, setPendingMarker] = useState<PendingPriceChangeMarker | null>(() =>
     loadPendingPriceChangeMarker(userId, companyId),
   )
@@ -209,18 +216,66 @@ export function InventorySection({
       })
       return
     }
+    queryInFlightRef.current = true
     setListState({ status: 'loading' })
     setReloadToken((prev) => prev + 1)
   }, [service])
+
+  const requestRecoveryReload = useCallback(() => {
+    if (!service || selectedItemId !== null) {
+      return
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return
+    }
+    if (reconciling || abandoning || autoReconciling) {
+      return
+    }
+    if (queryInFlightRef.current) {
+      return
+    }
+    queryInFlightRef.current = true
+    setReloadToken((prev) => prev + 1)
+  }, [abandoning, autoReconciling, reconciling, selectedItemId, service])
+
+  useEffect(() => {
+    if (!service || selectedItemId !== null) {
+      return
+    }
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      return
+    }
+
+    const handleFocus = () => requestRecoveryReload()
+    const handleOnline = () => requestRecoveryReload()
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        requestRecoveryReload()
+      }
+    }
+
+    window.addEventListener('focus', handleFocus)
+    window.addEventListener('online', handleOnline)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      window.removeEventListener('focus', handleFocus)
+      window.removeEventListener('online', handleOnline)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [requestRecoveryReload, selectedItemId, service])
 
   useEffect(() => {
     if (!service || selectedItemId !== null) {
       return
     }
     let active = true
+    const seq = ++originsSeqRef.current
     async function loadOrigins() {
       const res = await service!.listOriginOptions(companyId)
-      if (!active) return
+      if (!active || originsSeqRef.current !== seq) return
       if (!res.ok) {
         if (res.code === 'session_expired') {
           clearAllPendingPriceChangeMarkers()
@@ -228,38 +283,56 @@ export function InventorySection({
         }
         return
       }
-      setOriginOptions(res.data)
+      setOriginState({ scope: activeScope, options: res.data })
     }
     void loadOrigins()
     return () => {
       active = false
     }
-  }, [companyId, onSessionExpired, reloadToken, selectedItemId, service])
+  }, [activeScope, companyId, onSessionExpired, reloadToken, selectedItemId, service, userId])
 
   useEffect(() => {
     if (!service || selectedItemId !== null) {
+      queryInFlightRef.current = false
       return
     }
     let active = true
+    const seq = ++querySeqRef.current
+    queryInFlightRef.current = true
     async function runQuery() {
-      const res = await service!.queryInventory(companyId, query)
-      if (!active) return
-      if (!res.ok) {
-        if (res.code === 'session_expired') {
-          clearAllPendingPriceChangeMarkers()
-          onSessionExpired()
+      try {
+        const res = await service!.queryInventory(companyId, query)
+        if (!active || querySeqRef.current !== seq) return
+        if (!res.ok) {
+          if (res.code === 'session_expired') {
+            clearAllPendingPriceChangeMarkers()
+            onSessionExpired()
+            return
+          }
+          setListState({ status: 'error', message: res.message, scope: activeScope })
           return
         }
-        setListState({ status: 'error', message: res.message })
-        return
+        if (res.data.items.some((entry) => entry.item.company_id !== companyId)) {
+          setListState({
+            status: 'error',
+            message: 'A resposta de estoque pertence a outra empresa e foi descartada.',
+            scope: activeScope,
+          })
+          return
+        }
+        setListState({ status: 'loaded', page: res.data, scope: activeScope })
+      } finally {
+        if (active && querySeqRef.current === seq) {
+          queryInFlightRef.current = false
+        }
       }
-      setListState({ status: 'loaded', page: res.data })
     }
     void runQuery()
     return () => {
       active = false
+      queryInFlightRef.current = false
     }
-  }, [companyId, onSessionExpired, query, reloadToken, selectedItemId, service])
+  }, [activeScope, companyId, onSessionExpired, query, reloadToken, selectedItemId, service, userId])
 
   async function handleVerifyPendingMarker() {
     if (!pendingMarker || !service) {
@@ -616,7 +689,15 @@ export function InventorySection({
 
   const activeFiltersCount = countActiveInventoryFilters(query)
   const isFiltered = activeFiltersCount > 0
-  const pageData = listState.status === 'loaded' ? listState.page : null
+  const originOptions = originState.scope === activeScope ? originState.options : []
+  const scopedListState: ListState = !service
+    ? { status: 'error', message: 'Serviço de estoque não está disponível neste ambiente.' }
+    : listState.status === 'loaded' && listState.scope !== activeScope
+      ? { status: 'loading' }
+      : listState.status === 'error' && listState.scope !== undefined && listState.scope !== activeScope
+        ? { status: 'loading' }
+        : listState
+  const pageData = scopedListState.status === 'loaded' ? scopedListState.page : null
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
@@ -641,7 +722,7 @@ export function InventorySection({
           <button
             type="button"
             onClick={triggerReload}
-            disabled={listState.status === 'loading'}
+            disabled={scopedListState.status === 'loading'}
             className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
           >
             <RefreshIcon className="h-4 w-4 shrink-0" />
@@ -1192,7 +1273,7 @@ export function InventorySection({
       </section>
 
       {/* Estados da listagem */}
-      {listState.status === 'loading' ? (
+      {scopedListState.status === 'loading' ? (
         <section
           role="status"
           aria-live="polite"
@@ -1205,7 +1286,7 @@ export function InventorySection({
         </section>
       ) : null}
 
-      {listState.status === 'error' ? (
+      {scopedListState.status === 'error' ? (
         <section role="alert" className="hm-surface flex flex-col gap-4 rounded-2xl p-6">
           <div className="flex items-start gap-2.5">
             <AlertTriangleIcon className="mt-0.5 h-5 w-5 shrink-0 text-[var(--hm-attention)]" />
@@ -1213,7 +1294,7 @@ export function InventorySection({
               <h2 className="text-base font-bold text-[var(--hm-text)]">
                 Erro ao consultar o estoque
               </h2>
-              <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">{listState.message}</p>
+              <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">{scopedListState.message}</p>
             </div>
           </div>
           <div>
