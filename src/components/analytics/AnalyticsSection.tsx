@@ -1,0 +1,400 @@
+/**
+ * Tela de Inteligência (BI-01): série mensal por competência, evidências por mês, fechamento e
+ * cobertura, recorde com empate, caixa efetivo com janela e escopo, e origem por aquisição.
+ *
+ * Consome somente `AnalyticsService` (contrato `bi-01-contract.v1`). A tela não calcula resultado
+ * financeiro: apresenta o que o contrato devolveu, com cada estado (ausência, parcial, zero
+ * confirmado, prejuízo, fechamento pendente, histórico só com mês, caixa omitido) distinguível.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ANALYTICS_DATA_SOURCE_LABELS,
+  createDefaultMonthlyAnalyticsQuery,
+  enumerateCompetenceMonths,
+  formatCompetenceMonthKey,
+  parseCompetenceMonthKey,
+  type AnalyticsService,
+  type CompetenceMonthKey,
+  type MonthlyAnalyticsQuery,
+  type MonthlyAnalyticsResponse,
+} from '../../analytics'
+import { ITEM_CONDITION_LABELS } from '../../domain/acquisitions'
+import { SALE_CHANNEL_LABELS } from '../../domain/sales'
+import { ReadError } from '../exchanges/exchangeUi'
+import { SECONDARY_BUTTON } from '../finance/financeStyles'
+import { RefreshIcon } from '../Icons'
+import { AnalyticsControls, type SelectOption, type WindowPreset } from './AnalyticsControls'
+import { CashPanel } from './CashPanel'
+import { ChartLegend, MonthlyChart, type ChartCashMode } from './MonthlyChart'
+import { MonthEvidencePanel } from './MonthEvidencePanel'
+import { MonthLedger } from './MonthLedger'
+import { OriginPanel } from './OriginPanel'
+import { ReconciledPanel } from './ReconciledPanel'
+import { RecordPanel } from './RecordPanel'
+import { buildLegacyRows, buildOperationalRows, describeWindow, type MonthRow } from './analyticsModel'
+import { Card, EmptyNote, Notice } from './analyticsUi'
+import { SMALL_TEXT } from './analyticsStyles'
+
+export interface AnalyticsSectionProps {
+  readonly companyId: string
+  readonly service: AnalyticsService | null
+  /** Data de negócio da empresa (`YYYY-MM-DD`); define o mês final da janela padrão. */
+  readonly businessDate: string
+  readonly initialQuery?: MonthlyAnalyticsQuery
+  /** Mês mais antigo oferecido nas listas de janela. Padrão: 72 meses antes do mês da data de negócio. */
+  readonly earliestMonth?: CompetenceMonthKey
+  /** Categorias oferecidas no filtro, além das que a própria consulta já revelou. */
+  readonly categoryOptions?: readonly string[]
+  readonly onSessionExpired: () => void
+  readonly onOpenSale?: (saleId: string) => void
+  readonly onOpenInventoryItem?: (itemId: string) => void
+  readonly onOpenAcquisition?: (acquisitionId: string) => void
+}
+
+export function AnalyticsSection({ service, ...props }: AnalyticsSectionProps) {
+  if (!service) {
+    return (
+      <p role="alert" className="hm-surface mx-auto max-w-5xl rounded-2xl p-6 text-sm">
+        O serviço de inteligência não está disponível neste ambiente.
+      </p>
+    )
+  }
+  // A troca de empresa descarta consulta, seleção e filtros.
+  return <AnalyticsWorkspace key={props.companyId} service={service} {...props} />
+}
+
+interface Load {
+  readonly requestKey: string
+  readonly report: MonthlyAnalyticsResponse | null
+  readonly error: string | null
+}
+
+interface Catalog {
+  readonly acquisitions: ReadonlyMap<string, string>
+  readonly categories: ReadonlySet<string>
+}
+
+function shiftMonth(key: CompetenceMonthKey, delta: number): CompetenceMonthKey {
+  const { competenceYear, competenceMonth } = parseCompetenceMonthKey(key)
+  const index = competenceYear * 12 + (competenceMonth - 1) + delta
+  return formatCompetenceMonthKey(Math.floor(index / 12), (index % 12) + 1)
+}
+
+function AnalyticsWorkspace({
+  companyId,
+  service,
+  businessDate,
+  initialQuery,
+  earliestMonth,
+  categoryOptions = [],
+  onSessionExpired,
+  onOpenSale,
+  onOpenInventoryItem,
+  onOpenAcquisition,
+}: AnalyticsSectionProps & { readonly service: AnalyticsService }) {
+  const [query, setQuery] = useState<MonthlyAnalyticsQuery>(() => initialQuery ?? createDefaultMonthlyAnalyticsQuery(businessDate))
+  const [reloadToken, setReloadToken] = useState(0)
+  const [load, setLoad] = useState<Load | null>(null)
+  const [pickedKey, setPickedKey] = useState<CompetenceMonthKey | null>(null)
+  const [catalog, setCatalog] = useState<Catalog>({ acquisitions: new Map(), categories: new Set() })
+  const evidenceHeadingRef = useRef<HTMLHeadingElement>(null)
+  const requestKey = `${companyId}|${JSON.stringify(query)}|${reloadToken}`
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      const response = await service.queryMonthlyMetrics(companyId, query)
+      if (!active) return
+      if (!response.ok && response.code === 'session_expired') {
+        onSessionExpired()
+        return
+      }
+      if (response.ok && response.data.source === 'operational') {
+        const report = response.data
+        setCatalog((previous) => {
+          const acquisitions = new Map(previous.acquisitions)
+          const categories = new Set(previous.categories)
+          for (const rollup of report.acquisitionRollups) {
+            if (rollup.originAcquisitionId) acquisitions.set(rollup.originAcquisitionId, rollup.originAcquisitionTitle ?? rollup.originAcquisitionId)
+          }
+          for (const unit of report.unitOrigins) categories.add(unit.category)
+          return { acquisitions, categories }
+        })
+      }
+      setLoad((previous) => ({
+        requestKey,
+        report: response.ok ? response.data : (previous?.report ?? null),
+        error: response.ok ? null : response.message,
+      }))
+    })()
+    return () => {
+      active = false
+    }
+  }, [companyId, onSessionExpired, query, requestKey, service])
+
+  const retry = useCallback(() => setReloadToken((previous) => previous + 1), [])
+
+  const businessMonth = useMemo(() => formatCompetenceMonthKey(...monthParts(businessDate)), [businessDate])
+  const monthOptions = useMemo(() => {
+    const first = earliestMonth ?? shiftMonth(businessMonth, -71)
+    try {
+      return enumerateCompetenceMonths(first, businessMonth).map((month) => month.competenceKey)
+    } catch {
+      return [businessMonth]
+    }
+  }, [businessMonth, earliestMonth])
+  const presets = useMemo<Record<WindowPreset, { startMonth: CompetenceMonthKey; endMonth: CompetenceMonthKey }>>(() => {
+    const { competenceYear } = parseCompetenceMonthKey(businessMonth)
+    return {
+      last6: { startMonth: shiftMonth(businessMonth, -5), endMonth: businessMonth },
+      last12: { startMonth: shiftMonth(businessMonth, -11), endMonth: businessMonth },
+      thisYear: { startMonth: formatCompetenceMonthKey(competenceYear, 1), endMonth: businessMonth },
+      previousYear: { startMonth: formatCompetenceMonthKey(competenceYear - 1, 1), endMonth: formatCompetenceMonthKey(competenceYear - 1, 12) },
+    }
+  }, [businessMonth])
+
+  const acquisitionOptions = useMemo<readonly SelectOption[]>(
+    () => Array.from(catalog.acquisitions, ([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, 'pt-BR')),
+    [catalog.acquisitions],
+  )
+  const allCategories = useMemo(() => Array.from(new Set([...categoryOptions, ...catalog.categories])), [categoryOptions, catalog.categories])
+
+  const report = load?.report ?? null
+  const loading = load === null || load.requestKey !== requestKey
+  const error = loading ? null : load.error
+
+  const rows = useMemo<readonly MonthRow[]>(() => {
+    if (!report) return []
+    if (report.source === 'operational') return buildOperationalRows(report)
+    if (report.source === 'legacy') return buildLegacyRows(report)
+    return []
+  }, [report])
+
+  const defaultKey = useMemo(() => {
+    const withData = [...rows].reverse().find((row) => row.coverageStatus !== 'no_data')
+    return (withData ?? rows[rows.length - 1])?.key ?? null
+  }, [rows])
+  const selectedKey = pickedKey && rows.some((row) => row.key === pickedKey) ? pickedKey : defaultKey
+  const selectedRow = rows.find((row) => row.key === selectedKey) ?? null
+
+  const applyQuery = useCallback((next: MonthlyAnalyticsQuery) => {
+    setQuery(next)
+    setPickedKey(null)
+  }, [])
+
+  function selectMonth(key: CompetenceMonthKey, focusEvidence: boolean) {
+    setPickedKey(key)
+    if (focusEvidence) {
+      // O painel já existe; espera a seleção renderizar e leva o foco ao título dele.
+      window.requestAnimationFrame(() => evidenceHeadingRef.current?.focus())
+    }
+  }
+
+  const refreshing = loading && report !== null
+  const operational = report?.source === 'operational' ? report : null
+  const legacy = report?.source === 'legacy' ? report : null
+  const cashMode: ChartCashMode = operational
+    ? operational.cashSeries.status === 'available'
+      ? 'available'
+      : 'omitted'
+    : 'not_applicable'
+  const recordSummary = operational?.recordSummary ?? legacy?.recordSummary ?? null
+  const recordKeys = useMemo(() => new Set(recordSummary?.tiedMonths.map((month) => month.competenceKey) ?? []), [recordSummary])
+  const unitsOfMonth =
+    operational && operational.query.includeUnitOrigins !== false && selectedKey
+      ? operational.unitOrigins.filter((unit) => unit.competenceKey === selectedKey)
+      : null
+
+  return (
+    <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--hm-text)]">Inteligência</h1>
+          <p className="mt-0.5 text-sm text-[var(--hm-text-secondary)]">
+            Resultado mensal por competência, separado do caixa. Cada número diz de que fonte vem e quanto do mês ele cobre.
+          </p>
+        </div>
+        <button type="button" onClick={retry} disabled={loading} className={SECONDARY_BUTTON}>
+          <RefreshIcon className="h-4 w-4 shrink-0" />
+          <span>{refreshing ? 'Atualizando…' : 'Atualizar'}</span>
+        </button>
+      </div>
+
+      <AnalyticsControls
+        query={query}
+        monthOptions={monthOptions}
+        acquisitionOptions={acquisitionOptions}
+        categoryOptions={allCategories}
+        presets={presets}
+        busy={loading}
+        onApply={applyQuery}
+      />
+
+      {!report && loading ? (
+        <p role="status" className="text-sm font-semibold text-[var(--hm-text-secondary)]">
+          Carregando a inteligência mensal…
+        </p>
+      ) : null}
+
+      {error ? (
+        <ReadError
+          title={report ? 'Não foi possível atualizar. Os números abaixo são da última consulta.' : 'Não foi possível carregar a inteligência mensal'}
+          message={error}
+          onRetry={retry}
+        />
+      ) : null}
+
+      {refreshing ? (
+        <p role="status" className="hm-badge-action rounded-xl p-3 text-sm">
+          Consultando a nova janela. Até terminar, os números abaixo ainda são da consulta anterior.
+        </p>
+      ) : null}
+
+      {report ? <QueryScope report={report} acquisitions={catalog.acquisitions} /> : null}
+
+      {report?.source === 'reconciled' ? <ReconciledPanel report={report} /> : null}
+
+      {report && report.source !== 'reconciled' ? (
+        <div aria-busy={refreshing} className="flex min-w-0 flex-col gap-5">
+          <Card
+            id="titulo-bi-serie"
+            title="Série mensal"
+            description={`Meses de ${describeWindow(report.query.startMonth, report.query.endMonth)}, na fonte ${ANALYTICS_DATA_SOURCE_LABELS[report.source]}. Cada mês é um botão; a tabela abaixo traz os mesmos valores.`}
+          >
+            <ChartLegend cashMode={cashMode} />
+            {rows.length === 0 ? (
+              <EmptyNote>Nenhum mês na janela consultada.</EmptyNote>
+            ) : (
+              <>
+                <MonthlyChart
+                  rows={rows}
+                  selectedKey={selectedKey}
+                  onSelect={(key) => selectMonth(key, false)}
+                  cashMode={cashMode}
+                  recordKeys={recordKeys}
+                  recordIsTie={recordSummary?.isTie ?? false}
+                />
+                {selectedRow ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className={SMALL_TEXT}>
+                      Mês selecionado: <strong>{selectedRow.label}</strong>.
+                    </p>
+                    <button type="button" onClick={() => selectMonth(selectedRow.key, true)} className={SECONDARY_BUTTON}>
+                      Ir às evidências de {selectedRow.label}
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </Card>
+
+          {recordSummary ? <RecordPanel summary={recordSummary} onSelectMonth={(key) => selectMonth(key, true)} /> : null}
+
+          <Card
+            id="titulo-bi-meses"
+            title="Meses, fechamento e cobertura"
+            description="Estado explícito de cada mês. Mês sem fechamento informado fica pendente, mês sem registros fica sem dados, e nenhum dos dois vira R$ 0,00."
+          >
+            <MonthLedger
+              rows={rows}
+              selectedKey={selectedKey}
+              showCash={cashMode === 'available'}
+              recordKeys={recordKeys}
+              recordIsTie={recordSummary?.isTie ?? false}
+              onSelect={(key) => selectMonth(key, true)}
+            />
+          </Card>
+
+          <MonthEvidencePanel
+            ref={evidenceHeadingRef}
+            row={selectedRow}
+            units={unitsOfMonth}
+            onOpenSale={onOpenSale}
+            onOpenInventoryItem={onOpenInventoryItem}
+            onOpenAcquisition={onOpenAcquisition}
+          />
+
+          <CashPanel
+            cashSeries={report.cashSeries}
+            onIncludeCash={
+              operational && operational.cashSeries.status === 'omitted_by_query'
+                ? () => applyQuery({ ...query, includeCashSeries: true })
+                : undefined
+            }
+          />
+
+          {operational ? (
+            <OriginPanel
+              rollups={operational.acquisitionRollups}
+              gaps={operational.sliceAttributionGaps}
+              activeAcquisitionId={operational.query.acquisitionId ?? null}
+              onFilterAcquisition={(acquisitionId) => applyQuery({ ...query, acquisitionId })}
+              onOpenAcquisition={onOpenAcquisition}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      {report ? <PendingPolicies /> : null}
+    </div>
+  )
+}
+
+function monthParts(businessDate: string): [number, number] {
+  const [year, month] = businessDate.split('-')
+  return [Number(year), Number(month)]
+}
+
+function QueryScope({
+  report,
+  acquisitions,
+}: {
+  readonly report: MonthlyAnalyticsResponse
+  readonly acquisitions: ReadonlyMap<string, string>
+}) {
+  const q = report.query
+  const chips: string[] = [
+    `Fonte: ${ANALYTICS_DATA_SOURCE_LABELS[q.source]}`,
+    `Janela: ${describeWindow(q.startMonth, q.endMonth)}`,
+  ]
+  if (q.acquisitionId) chips.push(`Aquisição: ${acquisitions.get(q.acquisitionId) ?? q.acquisitionId}`)
+  if (q.category) chips.push(`Categoria: ${q.category}`)
+  if (q.condition && q.condition !== 'all') chips.push(`Condição: ${ITEM_CONDITION_LABELS[q.condition]}`)
+  if (q.salesChannel && q.salesChannel !== 'all') chips.push(`Canal: ${SALE_CHANNEL_LABELS[q.salesChannel]}`)
+  if (report.source === 'operational') {
+    chips.push(
+      report.cashSeries.status === 'available'
+        ? `Caixa: ${report.cashSeries.cashWindow.kind === 'query_period' ? describeWindow(report.cashSeries.cashWindow.startMonth, report.cashSeries.cashWindow.endMonth) : 'todo o histórico carregado'}`
+        : 'Caixa: omitido',
+    )
+  } else if (report.source === 'legacy') {
+    chips.push('Caixa: não se aplica ao legado')
+  }
+  return (
+    <section aria-label="Escopo da consulta exibida" className="flex min-w-0 flex-col gap-1.5">
+      <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">Consulta exibida · {report.businessDate && `dados até ${report.businessDate.split('-').reverse().join('/')}`}</p>
+      <ul className="flex flex-wrap gap-2">
+        {chips.map((chip) => (
+          <li key={chip} className="hm-badge-neutral max-w-full rounded-full px-2.5 py-1 text-xs font-semibold break-words">
+            {chip}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function PendingPolicies() {
+  return (
+    <section aria-labelledby="titulo-bi-pendencias" className="flex min-w-0 flex-col gap-2">
+      <h2 id="titulo-bi-pendencias" className="text-sm font-bold text-[var(--hm-text)]">
+        O que esta tela ainda não decide
+      </h2>
+      <Notice tone="action" role="note">
+        Resultado após despesas gerais e fechamento depois delas seguem pendentes (D-19): as
+        despesas aparecem só como referência, sem entrar no lucro. O limite mínimo de amostra para rankings e a política definitiva de recuperação de
+        capital (BI-03, D-22) também não estão definidos.
+      </Notice>
+    </section>
+  )
+}
