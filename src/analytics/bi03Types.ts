@@ -502,6 +502,8 @@ export type Bi03PendingKind =
   | 'dataset_completeness_unproven'
   | 'returnable_signal_open'
   | 'reservation_signal_unresolved'
+  /** Saldo convertido ou retido sem data de liberação comprovada. */
+  | 'reservation_release_unproven'
   | Bi03CommitmentKind
 
 export interface Bi03PendingItem {
@@ -580,7 +582,6 @@ export type Bi03ExclusionReason =
   | 'recovery_not_covered'
   | 'recovery_coverage_lost'
   | 'recovery_cash_attribution_incomplete'
-  | 'recovery_release_date_unproven'
 
 export const BI03_EXCLUSION_REASON_LABELS: Record<Bi03ExclusionReason, string> = {
   dataset_completeness_unproven: 'Leitura incompleta ou sem declaração de completude',
@@ -599,8 +600,6 @@ export const BI03_EXCLUSION_REASON_LABELS: Record<Bi03ExclusionReason, string> =
   recovery_coverage_lost: 'A cobertura do contratado foi perdida depois do primeiro cruzamento',
   recovery_cash_attribution_incomplete:
     'Caixa compartilhado sem atribuição comprovada: prazo de cobertura não definitivo',
-  recovery_release_date_unproven:
-    'Sinal convertido ou retido sem data de liberação comprovada: prazo de cobertura não definitivo',
 }
 
 export type Bi03RankingValue = AggregateMoneyCents | number

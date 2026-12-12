@@ -1007,6 +1007,32 @@ export function buildBi03AcquisitionPerformance(
     )
     const partOf = (entry: Bi03ClassifiedCashEntry): bigint =>
       entry.parts.find((part) => part.acquisitionId === lotId)!.amountCents
+    // Sinal convertido ou retido, por reserva, na parte do lote. Saldo zero não tem o que liberar.
+    const heldGroups = new Map<string, Bi03ClassifiedCashEntry[]>()
+    for (const entry of classification.entries) {
+      if (!isHeldSignal(entry) || entry.sourceId === null) continue
+      const involvesLot =
+        entry.parts.some((part) => part.acquisitionId === lotId) || entry.candidateAcquisitionIds.includes(lotId)
+      if (!involvesLot) continue
+      const group = heldGroups.get(entry.sourceId) ?? []
+      group.push(entry)
+      heldGroups.set(entry.sourceId, group)
+    }
+    const heldBalances = new Map<string, { net: bigint; allAttributed: boolean; releaseDate: string | null }>()
+    for (const [reservationId, entries] of [...heldGroups.entries()].sort((a, b) => compareCodepoint(a[0], b[0]))) {
+      const allAttributed = entries.every((entry) => entry.status === 'attributed')
+      let net = ZERO
+      for (const entry of entries) {
+        const amount = allAttributed ? partOfIfPresent(entry, lotId) : entry.amountCents
+        net += entry.role === 'recovery_inflow' ? amount : -amount
+      }
+      if (net !== ZERO) heldBalances.set(reservationId, { net, allAttributed, releaseDate: entries[0]!.releaseDate })
+    }
+    const hasHeldBalance = (entry: Bi03ClassifiedCashEntry): boolean =>
+      isHeldSignal(entry) && entry.sourceId !== null && heldBalances.has(entry.sourceId)
+    /** O encerramento não precede a liberação do saldo que o movimento compõe. */
+    const closureDateOf = (entry: Bi03ClassifiedCashEntry): string =>
+      hasHeldBalance(entry) ? releasedOn(entry) : entry.effectiveDate
     const recoveryEffects: { date: string; amountCents: bigint }[] = []
     let inflows = ZERO
     let refunds = ZERO
@@ -1025,18 +1051,16 @@ export function buildBi03AcquisitionPerformance(
       }
       const amount = partOf(entry)
       const signed = entry.role === 'recovery_inflow' ? amount : -amount
-      recoveryEntryDates.push(entry.effectiveDate)
-      const reservationCash = entry.origin === 'reservation_receipt' || entry.origin === 'reservation_refund'
-      if (reservationCash && entry.releaseDate === null) {
+      recoveryEntryDates.push(closureDateOf(entry))
+      const unproven = isHeldSignal(entry) && entry.releaseDate === null
+      if (unproven && hasHeldBalance(entry)) {
         unreleasedCashIds.push(entry.cashEntryId)
         unreleasedNet += signed
         continue
       }
       // O sinal só recupera a partir da liberação: antes dela ainda era devolvível. O lançamento
-      // mantém a data efetiva.
-      const date =
-        entry.releaseDate !== null && entry.releaseDate > entry.effectiveDate ? entry.releaseDate : entry.effectiveDate
-      recoveryEffects.push({ date, amountCents: signed })
+      // mantém a data efetiva. Sinal zerado sem data não entra na linha do tempo.
+      if (!unproven) recoveryEffects.push({ date: releasedOn(entry), amountCents: signed })
       if (entry.role === 'recovery_inflow') inflows += amount
       else if (entry.role === 'recovery_outflow') refunds += amount
       else expenses += amount
@@ -1110,6 +1134,14 @@ export function buildBi03AcquisitionPerformance(
         })
         if (allAttributed) unresolvedSignal += net
       }
+    }
+    for (const [reservationId, balance] of heldBalances) {
+      if (balance.releaseDate !== null) continue
+      pending.push({
+        kind: 'reservation_release_unproven',
+        amountCents: balance.allAttributed ? balance.net : null,
+        refs: [reservationId],
+      })
     }
 
     // Pendências financeiras
@@ -1216,7 +1248,7 @@ export function buildBi03AcquisitionPerformance(
         settlementsUntil(obligation).map((settlement) => settlement.settlementDate),
       ),
       ...recoveryEntryDates,
-      ...unattributedForLot.map((entry) => entry.effectiveDate),
+      ...unattributedForLot.map(closureDateOf),
       ...[...signalGroups.values()].flatMap((entries) => entries.map((entry) => entry.effectiveDate)),
     ]
     const financialClosedDate =
@@ -1469,6 +1501,21 @@ export function buildBi03AcquisitionPerformance(
   }
 }
 
+/** Lançamento de reserva convertida ou retida: já não é sinal devolvível. */
+function isHeldSignal(entry: Bi03ClassifiedCashEntry): boolean {
+  return (
+    (entry.origin === 'reservation_receipt' || entry.origin === 'reservation_refund') &&
+    (entry.role === 'recovery_inflow' || entry.role === 'recovery_outflow')
+  )
+}
+
+/** Data em que o movimento passa a valer: a efetiva ou, se posterior, a da liberação do sinal. */
+function releasedOn(entry: Bi03ClassifiedCashEntry): string {
+  return entry.releaseDate !== null && entry.releaseDate > entry.effectiveDate
+    ? entry.releaseDate
+    : entry.effectiveDate
+}
+
 function partOfIfPresent(entry: Bi03ClassifiedCashEntry, lotId: string): bigint {
   return entry.parts.find((part) => part.acquisitionId === lotId)?.amountCents ?? ZERO
 }
@@ -1510,9 +1557,6 @@ export function resolveBi03Exclusion(
     return 'cost_incomplete'
   }
   const first = lot.recovery.firstCoveredDate
-  if (first.status !== 'available' && first.reason === 'reservation_release_unproven') {
-    return 'recovery_release_date_unproven'
-  }
   if (first.status === 'partial') return 'recovery_cash_attribution_incomplete'
   if (first.status === 'unavailable') {
     if (first.reason === 'not_yet_covered') return 'recovery_not_covered'
