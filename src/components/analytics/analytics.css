@@ -1,0 +1,358 @@
+/*
+ * BI-01 · estilos da tela de Inteligência.
+ *
+ * Parte dos tokens `--hm-*` de src/index.css (D-21) e só acrescenta o que a tela precisa e o
+ * sistema não tem: o estado de prejuízo (`--hm-bi-loss*`) e a geometria do gráfico mensal.
+ * Todo texto e todo marcador gráfico daqui é validado contra as superfícies nos dois temas em
+ * `analyticsContrast.test.ts`; nenhum estado depende só de cor (cada um tem texto e/ou padrão).
+ */
+
+:root {
+  --hm-bi-loss: #b42318;
+  --hm-bi-loss-soft: #fef3f2;
+  --hm-bi-loss-border: #f9a99f;
+  --hm-bi-plot-height: 13rem;
+}
+
+:root[data-theme="dark"] {
+  --hm-bi-loss: #fda29b;
+  --hm-bi-loss-soft: rgba(240, 68, 56, 0.16);
+  --hm-bi-loss-border: rgba(253, 162, 155, 0.4);
+}
+
+.hm-badge-loss {
+  background-color: var(--hm-bi-loss-soft);
+  border: 1px solid var(--hm-bi-loss-border);
+  color: var(--hm-bi-loss);
+}
+
+.hm-badge-neutral {
+  background-color: var(--hm-surface-subtle);
+  border: 1px solid var(--hm-border-strong);
+  color: var(--hm-text-secondary);
+}
+
+.hm-badge-nodata {
+  background-color: transparent;
+  border: 1px dashed var(--hm-text-muted);
+  color: var(--hm-text-secondary);
+}
+
+.hm-bi-loss-text {
+  color: var(--hm-bi-loss);
+}
+
+.hm-bi-gain-text {
+  color: var(--hm-gain);
+}
+
+/* ---------- Gráfico mensal ---------- */
+
+.hm-bi-chart {
+  display: flex;
+  gap: 0.25rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+  scrollbar-gutter: stable;
+}
+
+.hm-bi-axis {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 3.75rem;
+  white-space: nowrap;
+  height: var(--hm-bi-plot-height);
+  margin-top: 1.75rem;
+  background-color: var(--hm-surface);
+  font-size: 0.6875rem;
+  line-height: 1;
+  color: var(--hm-text-secondary);
+  text-align: right;
+  padding-right: 0.25rem;
+}
+
+.hm-bi-col {
+  position: relative;
+  display: flex;
+  flex: 1 0 5.75rem;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.375rem;
+  min-width: 5.75rem;
+  border: 1px solid transparent;
+  border-radius: 0.75rem;
+  background: transparent;
+  padding: 0.25rem 0.125rem 0.5rem;
+  color: var(--hm-text);
+  cursor: pointer;
+  text-align: center;
+}
+
+.hm-bi-col:hover {
+  background-color: var(--hm-surface-subtle);
+}
+
+.hm-bi-col[aria-pressed="true"] {
+  background-color: var(--hm-action-soft);
+  border-color: var(--hm-action-soft-border);
+}
+
+.hm-bi-plot {
+  position: relative;
+  height: var(--hm-bi-plot-height);
+  margin-top: 1.5rem;
+}
+
+.hm-bi-zero {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px solid var(--hm-border-strong);
+}
+
+.hm-bi-bar {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 0.1875rem;
+}
+
+.hm-bi-bar-revenue {
+  left: 8%;
+  width: 84%;
+  background-color: var(--hm-action-soft);
+  border: 1px solid var(--hm-action);
+}
+
+.hm-bi-bar-profit {
+  left: 26%;
+  width: 48%;
+  background-color: var(--hm-gain);
+}
+
+.hm-bi-bar-profit[data-tone="loss"] {
+  background-color: var(--hm-bi-loss);
+}
+
+/* Parcial: hachura e contorno tracejado, para não depender só da cor. */
+.hm-bi-bar-profit[data-partial="true"] {
+  background-color: transparent;
+  border: 2px dashed var(--hm-gain);
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--hm-gain) 0,
+    var(--hm-gain) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+}
+
+.hm-bi-bar-profit[data-partial="true"][data-tone="loss"] {
+  border-color: var(--hm-bi-loss);
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--hm-bi-loss) 0,
+    var(--hm-bi-loss) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+}
+
+.hm-bi-bar-revenue[data-partial="true"] {
+  border-style: dashed;
+}
+
+.hm-bi-cash {
+  position: absolute;
+  left: 50%;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-left: -0.375rem;
+  margin-bottom: -0.375rem;
+  transform: rotate(45deg);
+  background-color: var(--hm-text);
+  border: 2px solid var(--hm-surface);
+  outline: 1px solid var(--hm-text);
+}
+
+.hm-bi-nodata-mark {
+  position: absolute;
+  left: 20%;
+  right: 20%;
+  height: 1.25rem;
+  margin-bottom: -0.625rem;
+  border: 1px dashed var(--hm-text-muted);
+  border-radius: 0.25rem;
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--hm-border-strong) 0,
+    var(--hm-border-strong) 1px,
+    transparent 1px,
+    transparent 5px
+  );
+}
+
+.hm-bi-zero-mark {
+  position: absolute;
+  left: 20%;
+  right: 20%;
+  height: 0;
+  border-top: 3px solid var(--hm-text);
+}
+
+.hm-bi-swatch {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 1.25rem;
+  height: 0.875rem;
+  box-sizing: border-box;
+  border-radius: 0.1875rem;
+}
+
+.hm-bi-swatch-revenue {
+  background-color: var(--hm-action-soft);
+  border: 1px solid var(--hm-action);
+}
+
+.hm-bi-swatch-profit {
+  background-color: var(--hm-gain);
+}
+
+.hm-bi-swatch-loss {
+  background-color: var(--hm-bi-loss);
+}
+
+.hm-bi-swatch-partial {
+  border: 2px dashed var(--hm-gain);
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--hm-gain) 0,
+    var(--hm-gain) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+}
+
+.hm-bi-swatch-nodata {
+  border: 1px dashed var(--hm-text-muted);
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--hm-border-strong) 0,
+    var(--hm-border-strong) 1px,
+    transparent 1px,
+    transparent 5px
+  );
+}
+
+.hm-bi-swatch-cash {
+  width: 0.75rem;
+  height: 0.75rem;
+  margin: 0 0.25rem;
+  transform: rotate(45deg);
+  border-radius: 0;
+  background-color: var(--hm-text);
+}
+
+/* ---------- Tabela mensal: tabela a partir de lg, cartões abaixo ---------- */
+
+.hm-bi-table-wrap {
+  min-width: 0;
+}
+
+@media (max-width: 1023.98px) {
+  .hm-bi-table,
+  .hm-bi-table tbody,
+  .hm-bi-table tr,
+  .hm-bi-table td {
+    display: block;
+  }
+
+  .hm-bi-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .hm-bi-table tr {
+    margin-bottom: 0.625rem;
+    border: 1px solid var(--hm-border);
+    border-radius: 0.75rem;
+    background-color: var(--hm-surface-subtle);
+    padding: 0.5rem 0.75rem;
+  }
+
+  .hm-bi-table td {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25rem 0.75rem;
+    padding: 0.375rem 0;
+    border: 0;
+    text-align: right;
+  }
+
+  .hm-bi-table td[data-label]::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--hm-text-secondary);
+    text-align: left;
+  }
+
+  .hm-bi-table td[data-label=""]::before {
+    content: none;
+  }
+
+  .hm-bi-table th[scope="row"] {
+    display: block;
+    padding: 0.25rem 0 0.375rem;
+    border-bottom: 1px solid var(--hm-border);
+    font-size: 1rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .hm-bi-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .hm-bi-table th,
+  .hm-bi-table td {
+    padding: 0.625rem 0.5rem;
+    border-bottom: 1px solid var(--hm-border);
+    vertical-align: top;
+  }
+
+  .hm-bi-table th {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--hm-text-secondary);
+    text-align: left;
+  }
+
+  .hm-bi-table th[data-numeric="true"],
+  .hm-bi-table td[data-numeric="true"] {
+    text-align: right;
+  }
+
+  .hm-bi-table tr[data-selected="true"] td {
+    background-color: var(--hm-action-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hm-bi-col {
+    transition: none;
+  }
+}
