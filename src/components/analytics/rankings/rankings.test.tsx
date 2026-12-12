@@ -443,6 +443,30 @@ describe('BI-02 · rankings de Inteligência', () => {
       expect(screen.getByText(/Nenhum grupo tem resultado comparável/)).toBeInTheDocument()
     })
 
+    it('mostra a competência e o motivo da cobertura parcial ou ausente', async () => {
+      const service = createFixtureBi02Service({
+        coverage: {
+          declared: 'partial',
+          note: 'O fechamento mudou durante a leitura.',
+          intervals: [{
+            source: 'operational',
+            competenceKey: '2026-06',
+            startDate: '2026-06-01',
+            endDate: '2026-06-30',
+            declared: 'missing',
+            basis: 'closing_invalidated_by_retroactive_change',
+            closingId: 'fixture-closing',
+            closingSequence: 1,
+          }],
+        },
+      })
+      const { user } = renderPanel({}, service)
+      await loaded()
+      expect(screen.getByText('O fechamento mudou durante a leitura.')).toBeVisible()
+      await user.click(screen.getByText('Cobertura por competência'))
+      expect(screen.getByText('06/2026 · Fechamento invalidado por alteração retroativa')).toBeVisible()
+    })
+
     it('identifica os números e posições de um recorte que atingiu o limite de leitura', async () => {
       const fixture = createFixtureBi02Service({ coverage: { declared: 'partial' } })
       const service: Bi02AnalyticsService = {

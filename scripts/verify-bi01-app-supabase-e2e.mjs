@@ -453,13 +453,15 @@ async function verifyRankings(cdp, { companyId, today, start, end, category, net
   await clickButton(cdp, 'Rankings', nav)
   await waitForText(cdp, 'Cobertura e contabilidade do recorte')
 
-  const initial = lastCall(cdp, 'query_bi02_fact_page')
-  if (initial?.p_company_id !== companyId || initial.p_end_date !== today) {
+  const initial = cdp.rpcCalls.slice(firstRequest).find((call) => call.rpc === 'query_bi02_fact_page')?.body
+  const initialStart = new Date(Date.parse(today) - 29 * 86_400_000).toISOString().slice(0, 10)
+  if (initial?.p_company_id !== companyId || initial.p_start_date !== initialStart || initial.p_end_date !== today) {
     throw new Error(`Janela inicial de rankings divergente do dia de negócio: ${JSON.stringify(initial)}`)
   }
 
   await setFieldByLabel(cdp, 'Data inicial', start)
   await setFieldByLabel(cdp, 'Data final', end)
+  const filteredRequest = cdp.rpcCalls.length
   await clickButton(cdp, 'Aplicar consulta', form)
   const dateLabel = (day) => day.split('-').reverse().join('/')
   await waitForText(cdp, `${dateLabel(start)} a ${dateLabel(end)}`)
@@ -470,9 +472,12 @@ async function verifyRankings(cdp, { companyId, today, start, end, category, net
   }
 
   const reads = cdp.rpcCalls.slice(firstRequest).filter((call) => call.rpc.startsWith('query_bi02_'))
-  if (!reads.some((call) => call.rpc === 'query_bi02_period_coverage') ||
-      reads.some((call) => call.body.p_company_id !== companyId)) {
-    throw new Error('Os rankings devem consultar a cobertura e os fatos da mesma empresa.')
+  const filteredReads = cdp.rpcCalls.slice(filteredRequest).filter((call) => call.rpc.startsWith('query_bi02_'))
+  if (reads.some((call) => call.body.p_company_id !== companyId) ||
+      !filteredReads.some((call) => call.rpc === 'query_bi02_fact_page') ||
+      !filteredReads.some((call) => call.rpc === 'query_bi02_period_coverage') ||
+      filteredReads.some((call) => call.body.p_start_date !== start || call.body.p_end_date !== end)) {
+    throw new Error('Os rankings devem consultar fatos e cobertura da empresa no recorte aplicado.')
   }
   await clickButton(cdp, `Ver cálculo de ${category}`, 'main')
   await waitForText(cdp, 'Caixa líquido atribuído')
@@ -480,6 +485,7 @@ async function verifyRankings(cdp, { companyId, today, start, end, category, net
   await assertNoClipping(cdp, 'main', `Rankings (${viewport}px)`)
   await clickButton(cdp, 'Visão mensal', nav)
   await waitForText(cdp, 'Série mensal')
+  return { viewport, category, displayedUnits, initialStart, businessDate: initial.p_end_date }
 }
 
 async function readOnlySnapshot(pgClient, companyId) {
@@ -495,7 +501,13 @@ async function readOnlySnapshot(pgClient, companyId) {
        (select coalesce(sum(amount_cents), 0)::text from public.cash_entries where company_id = $1) as cash_total,
        (select count(*)::int from public.financial_obligations where company_id = $1) as financial_obligations,
        (select count(*)::int from public.import_batches where company_id = $1) as import_batches,
-       (select count(*)::int from public.legacy_sales_records where company_id = $1) as legacy_sales_records`,
+       (select count(*)::int from public.legacy_sales_records where company_id = $1) as legacy_sales_records,
+       (select md5(coalesce(jsonb_agg(to_jsonb(c) order by c.id)::text, '[]'))
+          from public.monthly_period_closings c where c.company_id = $1) as monthly_period_closings,
+       (select md5(coalesce(jsonb_agg(to_jsonb(a) order by a.id)::text, '[]'))
+          from public.sale_adjustments a where a.company_id = $1) as sale_adjustments,
+       (select md5(coalesce(jsonb_agg(to_jsonb(i) order by i.item_id, i.cycle_number)::text, '[]'))
+          from public.inventory_item_cycles i where i.company_id = $1) as inventory_item_cycles`,
     [companyId],
   )
   return res.rows[0]
@@ -1024,7 +1036,7 @@ async function main() {
     await waitForText(cdp, `Evidências de ${monthLong(m3)}`)
 
     // A placa avulsa e uma linha do kit misto somam duas unidades GPU na janela.
-    await verifyRankings(cdp, {
+    const rankingsA = await verifyRankings(cdp, {
       companyId: A.id, today: a.today, start: isoDay(m3, 1), end: isoDay(m2, 28),
       category: 'GPU', netUnits: 2, viewport: 320,
     })
@@ -1070,7 +1082,7 @@ async function main() {
       if (call.body.p_company_id !== B.id) throw new Error('Consulta legada fora da Empresa B.')
     }
     if ((await bodyText(cdp)).includes('Legado Placa E2E')) throw new Error('Legado da Empresa A vazou para B.')
-    await verifyRankings(cdp, {
+    const rankingsB = await verifyRankings(cdp, {
       companyId: B.id, today: b.today, start: isoDay(b1, 1), end: isoDay(b1, 28),
       category: 'SSD', netUnits: 1, viewport: 1280,
     })
@@ -1100,7 +1112,7 @@ async function main() {
           themes,
           desktop1280,
           mobile320,
-          rankingsBI02: { mobile320: true, desktop1280: true, companyIsolation: true },
+          rankingsBI02: { companyA: rankingsA, companyB: rankingsB },
           rpcCalls: cdp.rpcCalls.length,
           readOnlyProof: true,
           consoleErrors: cdp.errors.length,
