@@ -844,6 +844,8 @@ begin
   select pg_catalog.count(*)::integer into v_reopened from logged;
 
   -- 7.6 Cria somente o aviso da faixa atual (sem sequência retroativa após ausência longa).
+  -- Uma saída concorrente resolve os avisos em um gatilho do estoque. Protege as unidades
+  -- candidatas até a inserção terminar e deixa as já bloqueadas para a próxima avaliação.
   with candidates as (
     select
       u.*,
@@ -861,9 +863,15 @@ begin
           )
       ), array[]::text[]) as skipped
     from internal.stock_aging_units(p_company_id, v_today) u
+    join public.inventory_items i
+      on i.company_id = p_company_id
+     and i.id = u.item_id
+     and i.current_cycle_number = u.cycle_number
+     and i.operational_status = u.operational_status
     where u.is_physical
       and u.eligibility = 'eligible'
       and u.band in ('attention', 'stalled', 'critical')
+    for share of i skip locked
   ),
   inserted as (
     insert into public.stock_alerts (

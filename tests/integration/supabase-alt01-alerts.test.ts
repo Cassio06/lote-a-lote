@@ -517,6 +517,81 @@ describe('ALT-01 · Alertas de estoque parado no Supabase real (deduplicação, 
     expect(unknown).toMatchObject({ ok: false, code: 'not_found' })
   })
 
+  it('não cria aviso enquanto a saída da unidade está em outra transação', async () => {
+    const tenant = await newTenant('saida-concorrente')
+    const soldItem = await addItem(tenant, { ageDays: 33 })
+    const availableItem = await addItem(tenant, { ageDays: 33 })
+    const saleTransaction = new PgClient({ connectionString: databaseUrl })
+    await saleTransaction.connect()
+
+    try {
+      await saleTransaction.query('begin')
+      await saleTransaction.query(
+        `update public.inventory_items set operational_status = 'sold'
+          where company_id = $1 and id = $2`,
+        [tenant.companyId, soldItem],
+      )
+
+      // A avaliação deve progredir nas demais peças enquanto a saída ainda não está visível.
+      const result = await evaluate(tenant)
+      await saleTransaction.query('commit')
+
+      expect(await alertRows(tenant, soldItem)).toEqual([])
+      expect(result).toMatchObject({ createdCount: 1, actionableCount: 1 })
+      expect(await listAll(tenant, 'actionable')).toMatchObject([{ itemId: availableItem }])
+      expect(await evaluate(tenant)).toMatchObject({ createdCount: 0, actionableCount: 1 })
+    } finally {
+      await saleTransaction.end()
+    }
+  })
+
+  it('resolve o aviso na saída quando a avaliação mantém a unidade bloqueada primeiro', async () => {
+    const tenant = await newTenant('avaliacao-concorrente')
+    const itemId = await addItem(tenant, { ageDays: 33 })
+    const evaluationTransaction = new PgClient({ connectionString: databaseUrl })
+    const saleTransaction = new PgClient({ connectionString: databaseUrl })
+    await evaluationTransaction.connect()
+    await saleTransaction.connect()
+
+    try {
+      const evaluationPid = (await evaluationTransaction.query<{ pid: number }>(
+        'select pg_backend_pid() as pid',
+      )).rows[0]!.pid
+      const salePid = (await saleTransaction.query<{ pid: number }>(
+        'select pg_backend_pid() as pid',
+      )).rows[0]!.pid
+
+      await evaluationTransaction.query('begin')
+      await evaluationTransaction.query('set local role authenticated')
+      await evaluationTransaction.query("select set_config('request.jwt.claim.sub', $1, true)", [tenant.userId])
+      await evaluationTransaction.query(
+        "select public.evaluate_stock_aging_alerts($1, 'manual_refresh')",
+        [tenant.companyId],
+      )
+      const sale = saleTransaction.query(
+        `update public.inventory_items set operational_status = 'sold'
+          where company_id = $1 and id = $2`,
+        [tenant.companyId, itemId],
+      ).then(() => ({ committed: true }), (error: unknown) => ({ committed: false, error }))
+
+      await expect.poll(async () => {
+        const result = await pgAdmin.query<{ blockers: number[] }>(
+          'select pg_blocking_pids($1) as blockers',
+          [salePid],
+        )
+        return result.rows[0]!.blockers
+      }).toContain(evaluationPid)
+      await evaluationTransaction.query('commit')
+
+      expect(await sale).toEqual({ committed: true })
+      expect(await alertRows(tenant, itemId)).toMatchObject([{ status: 'resolved', resolution_reason: 'sold' }])
+      expect(await listAll(tenant, 'actionable')).toEqual([])
+    } finally {
+      await evaluationTransaction.end()
+      await saleTransaction.end()
+    }
+  })
+
   it('venda, saída em troca e descarte resolvem avisos ativos na mesma transação e mantêm o histórico', async () => {
     const t = await newTenant('saidas')
     const sold = await addItem(t, { ageDays: 33 })

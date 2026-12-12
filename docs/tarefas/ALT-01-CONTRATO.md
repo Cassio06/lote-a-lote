@@ -58,7 +58,8 @@ Serviço: `createSupabaseStockAlertsService(client)` em `src/alerts`, que implem
 ## Evidências
 
 - Unitários: `src/alerts/domain.test.ts` (60 casos) e `src/alerts/supabaseStockAlertsService.test.ts` (8 casos).
-- Integração real: `tests/integration/supabase-alt01-alerts.test.ts` (16 casos: faixas, repetição, ausência longa, escalada, datas, custo nulo contra zero, capital separado, fuso, transições, saídas, ciclo novo, D-08, política, concorrência, recorte parcial, paridade com o domínio puro e isolamento entre empresas) e `tests/integration/supabase-alt01-upgrade.test.ts` (upgrade sobre as 28 migrations anteriores, grants, RLS forçada e execução sobre dados existentes).
+- Integração real: `tests/integration/supabase-alt01-alerts.test.ts` (18 casos: faixas, repetição, ausência longa, escalada, datas, custo nulo contra zero, capital separado, fuso, transições, saídas, ciclo novo, D-08, política, concorrência, recorte parcial, paridade com o domínio puro e isolamento entre empresas) e `tests/integration/supabase-alt01-upgrade.test.ts` (upgrade sobre as 28 migrations anteriores, grants, RLS forçada e execução sobre dados existentes).
+- A criação protege cada unidade candidata até o fim da avaliação. Unidades bloqueadas por outra operação ficam para a próxima avaliação. Os testes cobrem tanto a saída iniciada antes da avaliação quanto a saída que aguarda a criação do aviso e o resolve na própria transação.
 - A lista de evidências de RLS, grants e rotinas do workflow `ci-supabase.yml` inclui as tabelas e RPCs novas.
 
 ## Pendências e pontos para revisão
