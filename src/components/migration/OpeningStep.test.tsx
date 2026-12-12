@@ -571,6 +571,7 @@ describe('MIG-03 · resultados obsoletos, falhas e estados vazios', () => {
       effectSummary: null,
       pendingItems: [],
       consolidated: null,
+      persisted: null,
     }
     const user = setup()
     renderSection(createFakeOpeningService({ state }))

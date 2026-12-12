@@ -436,7 +436,7 @@ describe('MIG-03 · autorização e forma do pedido', () => {
     expect(await serviceAs(owner).getOpeningState(company)).toMatchObject({ ok: false, code: 'forbidden' })
   })
 
-  it('só as duas consultas são executáveis pelo cliente e nenhuma função da revisão pode gravar', async () => {
+  it('só as RPCs da abertura são executáveis pelo cliente e nenhuma função da revisão pode gravar', async () => {
     const functions = await client.query<{ name: string; volatility: string; anon: boolean; authenticated: boolean }>(
       `select n.nspname || '.' || p.proname as name, p.provolatile as volatility,
          has_function_privilege('anon', p.oid, 'execute') as anon,
@@ -445,18 +445,26 @@ describe('MIG-03 · autorização e forma do pedido', () => {
        where n.nspname in ('public', 'internal') and p.proname like '%opening%' order by 1`,
     )
     expect(functions.rows.filter((row) => row.authenticated).map((row) => row.name)).toEqual([
+      'public.confirm_migration_opening',
       'public.get_migration_opening_state',
       'public.review_migration_opening',
     ])
     expect(functions.rows.some((row) => row.anon)).toBe(false)
-    // Nenhuma função da revisão grava. As únicas voláteis são os gatilhos de defesa do esquema de
-    // persistência (20261211002400), que só disparam em escritas e não são executáveis pelo cliente.
+    // A revisão não grava: as consultas continuam estáveis. As voláteis são os gatilhos de defesa do
+    // esquema (20261211002400 e 20261211002500), o avaliador (usa tabela temporária) e o comando de
+    // efetivação, a única função da abertura que grava e a única volátil executável pelo cliente.
     const volatile = functions.rows.filter((row) => row.volatility === 'v')
     expect(volatile.map((row) => row.name)).toEqual([
       'internal.assert_opening_balance_breakdown_exact',
       'internal.assert_opening_child_in_opening_transaction',
+      'internal.evaluate_opening_confirmation',
+      'internal.guard_opening_inputs_write',
+      'public.confirm_migration_opening',
     ])
-    expect(volatile.some((row) => row.authenticated || row.anon)).toBe(false)
+    expect(volatile.filter((row) => row.authenticated).map((row) => row.name)).toEqual(['public.confirm_migration_opening'])
+    expect(volatile.some((row) => row.anon)).toBe(false)
+    const review = functions.rows.filter((row) => row.name === 'public.review_migration_opening' || row.name === 'public.get_migration_opening_state')
+    expect(review.every((row) => row.volatility === 's')).toBe(true)
   })
 
   it('recusa campo do servidor, tipo errado, empresa trocada e lote acima do limite', async () => {

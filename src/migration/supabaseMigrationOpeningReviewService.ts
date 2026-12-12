@@ -1,15 +1,33 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   parseAggregateMoneyCents,
+  parseMoneyCents,
   parseOptionalMoneyCents,
   type ItemCondition,
   type ItemOperationalStatus,
 } from '../domain/contracts'
-import { buildReviewOpeningResult } from './openingDomain'
+import { buildOpeningConsolidatedPreview, buildReviewOpeningResult } from './openingDomain'
 import {
   OPENING_CONTRACT_VERSION,
+  type ConfirmOpeningInput,
+  type ConfirmOpeningResult,
   type ExistingStockUnitSummary,
   type MigrationOpeningReviewService,
+  type MigrationOpeningService,
+  type OpeningCommandAbandonResult,
+  type OpeningCommandCheckResult,
+  type OpeningCommandType,
+  type OpeningFieldValidationError,
+  type OpeningHistoryDigest,
+  type OpeningLookupCoverageDeclaration,
+  type OpeningOverlapPairState,
+  type OpeningPendingItem,
+  type OpeningReceiptCounters,
+  type OpeningReceiptNonEffects,
+  type OpeningSourceKind,
+  type OpeningStraddlingMonthStatus,
+  type OpeningUnitOutcome,
+  type PersistedOpeningState,
   type OpeningCountKind,
   type OpeningErrorCode,
   type OpeningHistoryBucket,
@@ -186,12 +204,17 @@ function parseRecordSlice(raw: JsonRecord, path: string) {
 
 function parseHistoryContext(value: unknown): OpeningHistoryContext {
   const raw = record(value, 'historyContext')
-  const digest = record(raw.digest, 'digest')
-  const straddling = record(digest.straddling, 'digest.straddling')
   return {
     legacyFingerprint: text(raw.legacyFingerprint, 'legacyFingerprint'),
     operationalFingerprint: text(raw.operationalFingerprint, 'operationalFingerprint'),
-    digest: {
+    digest: parseHistoryDigest(raw.digest),
+  }
+}
+
+function parseHistoryDigest(value: unknown): OpeningHistoryDigest {
+  const digest = record(value, 'digest')
+  const straddling = record(digest.straddling, 'digest.straddling')
+  return {
       operational: parseBucket(digest.operational, 'digest.operational'),
       operationalSalesWithAdjustmentsCount: count(
         digest.operationalSalesWithAdjustmentsCount,
@@ -207,7 +230,6 @@ function parseHistoryContext(value: unknown): OpeningHistoryContext {
         ...parseRecordSlice(straddling, 'digest.straddling'),
       },
       afterCutoff: parseRecordSlice(record(digest.afterCutoff, 'digest.afterCutoff'), 'digest.afterCutoff'),
-    },
   }
 }
 
@@ -215,13 +237,17 @@ function parseServerContext(value: unknown): OpeningServerValidationContext {
   const raw = record(value, 'context')
   const coverage = record(raw.lookupCoverage, 'lookupCoverage')
   const overlap = record(raw.overlapDetection, 'overlapDetection')
-  if (raw.existingOpening !== null) {
-    throw new InvalidOpeningResponseError('existingOpening ainda não faz parte desta versão do serviço.')
-  }
+  const existing = raw.existingOpening === null ? null : record(raw.existingOpening, 'existingOpening')
   return {
     serverBusinessDate: text(raw.serverBusinessDate, 'serverBusinessDate'),
     serverTimezone: text(raw.serverTimezone, 'serverTimezone'),
-    existingOpening: null,
+    existingOpening: existing
+      ? {
+          openingId: text(existing.openingId, 'existingOpening.openingId'),
+          companyId: text(existing.companyId, 'existingOpening.companyId'),
+          referenceDate: text(existing.referenceDate, 'existingOpening.referenceDate'),
+        }
+      : null,
     lookupCoverage: {
       stock: oneOf(coverage.stock, COVERAGES, 'lookupCoverage.stock'),
       legacy: oneOf(coverage.legacy, COVERAGES, 'lookupCoverage.legacy'),
@@ -241,6 +267,291 @@ function requireContractVersion(raw: JsonRecord): void {
   if (raw.contractVersion !== OPENING_CONTRACT_VERSION) {
     throw new InvalidOpeningResponseError('Versão de contrato diferente entre aplicativo e servidor.')
   }
+}
+
+// ---------------------------------------------------------------------------
+// Recibo e estado persistidos
+// ---------------------------------------------------------------------------
+
+const COUNTER_KEYS = [
+  'selectedUnits',
+  'createdUnits',
+  'linkedUnits',
+  'keptInReviewUnits',
+  'ignoredUnits',
+  'reservedKeptOrIgnoredUnits',
+  'balances',
+  'balanceItems',
+  'overlapDecisions',
+  'overlapLinked',
+  'overlapPendingValue',
+  'overlapDistinct',
+  'overlapUnreconciled',
+  'straddlingMonths',
+  'unselectedCandidateUnits',
+] as const satisfies readonly (keyof OpeningReceiptCounters)[]
+
+const NON_EFFECT_KEYS = [
+  'cashEntries',
+  'financialObligations',
+  'financialSettlements',
+  'sales',
+  'legacyRecords',
+  'reservations',
+  'deposits',
+  'acquisitions',
+  'existingItemsChanged',
+] as const satisfies readonly (keyof OpeningReceiptNonEffects)[]
+
+const OUTCOMES: readonly OpeningUnitOutcome[] = ['created', 'linked', 'kept_in_review', 'ignored']
+const NATURES = ['cash', 'receivable', 'payable'] as const
+const OVERLAP_DECISIONS = ['link_same_fact', 'distinct_occurrences', 'keep_unreconciled'] as const
+const OVERLAP_STATES: readonly OpeningOverlapPairState[] = ['linked', 'pending_value_decision', 'distinct', 'unreconciled']
+const MONTH_STATUSES: readonly OpeningStraddlingMonthStatus[] = ['pending_reconciliation', 'explicitly_reconciled']
+const SOURCE_KINDS: readonly OpeningSourceKind[] = ['spreadsheet_conference', 'csv_template', 'manual_conference']
+
+function parseCounters(value: unknown, path: string): OpeningReceiptCounters {
+  const raw = record(value, path)
+  return Object.fromEntries(COUNTER_KEYS.map((key) => [key, count(raw[key], `${path}.${key}`)])) as unknown as OpeningReceiptCounters
+}
+
+function parseNonEffects(value: unknown, path: string): OpeningReceiptNonEffects {
+  const raw = record(value, path)
+  return Object.fromEntries(NON_EFFECT_KEYS.map((key) => [key, count(raw[key], `${path}.${key}`)])) as unknown as OpeningReceiptNonEffects
+}
+
+function parseReceipt(value: unknown, replayed: boolean): ConfirmOpeningResult {
+  const raw = record(value, 'recibo')
+  requireContractVersion(raw)
+  return {
+    contractVersion: OPENING_CONTRACT_VERSION,
+    defaultsVersion: text(raw.defaultsVersion, 'recibo.defaultsVersion'),
+    openingId: text(raw.openingId, 'recibo.openingId'),
+    executionId: text(raw.executionId, 'recibo.executionId'),
+    companyId: text(raw.companyId, 'recibo.companyId'),
+    replayed,
+    reviewVersion: text(raw.reviewVersion, 'recibo.reviewVersion'),
+    referenceDate: text(raw.referenceDate, 'recibo.referenceDate'),
+    cutoffSemantics: oneOf(raw.cutoffSemantics, ['end_of_day_inclusive'] as const, 'recibo.cutoffSemantics'),
+    serverTimezone: text(raw.serverTimezone, 'recibo.serverTimezone'),
+    serverBusinessDate: text(raw.serverBusinessDate, 'recibo.serverBusinessDate'),
+    confirmedAt: text(raw.confirmedAt, 'recibo.confirmedAt'),
+    counters: parseCounters(raw.counters, 'recibo.counters'),
+    nonEffects: parseNonEffects(raw.nonEffects, 'recibo.nonEffects'),
+    units: list(raw.units, 'recibo.units', (item, path) => {
+      const unit = record(item, path)
+      return {
+        unitKey: text(unit.unitKey, `${path}.unitKey`),
+        canonicalUnitOriginKey: text(unit.unitOriginKey, `${path}.unitOriginKey`),
+        outcome: oneOf(unit.outcome, OUTCOMES, `${path}.outcome`),
+        itemId: optionalText(unit.itemId, `${path}.itemId`),
+        sku: optionalText(unit.sku, `${path}.sku`),
+      }
+    }),
+    balances: list(raw.balances, 'recibo.balances', (item, path) => parseBalanceIds(item, path)),
+    overlapDecisions: list(raw.overlapDecisions, 'recibo.overlapDecisions', (item, path) => parseOverlapIds(item, path)),
+    straddlingMonths: list(raw.straddlingMonths, 'recibo.straddlingMonths', (item, path) => parseMonthIds(item, path)),
+  }
+}
+
+function parseBalanceIds(item: unknown, path: string) {
+  const balance = record(item, path)
+  return {
+    balanceId: text(balance.balanceId, `${path}.balanceId`),
+    nature: oneOf(balance.nature, NATURES, `${path}.nature`),
+    amountState: oneOf(balance.amountState, ['declared', 'confirmed_zero'] as const, `${path}.amountState`),
+    amountCents: parseMoneyCents(count(balance.amountCents, `${path}.amountCents`)),
+    breakdownItemCount: count(balance.breakdownItemCount, `${path}.breakdownItemCount`),
+  }
+}
+
+function parseOverlapIds(item: unknown, path: string) {
+  const decision = record(item, path)
+  return {
+    decisionId: text(decision.decisionId, `${path}.decisionId`),
+    pairKey: text(decision.pairKey, `${path}.pairKey`),
+    decision: oneOf(decision.decision, OVERLAP_DECISIONS, `${path}.decision`),
+    state: oneOf(decision.state, OVERLAP_STATES, `${path}.state`),
+  }
+}
+
+function parseMonthIds(item: unknown, path: string) {
+  const month = record(item, path)
+  return {
+    monthId: text(month.monthId, `${path}.monthId`),
+    competenceYear: count(month.competenceYear, `${path}.competenceYear`),
+    competenceMonth: count(month.competenceMonth, `${path}.competenceMonth`),
+    status: oneOf(month.status, MONTH_STATUSES, `${path}.status`),
+  }
+}
+
+function parseDueDatePrecision(value: unknown, path: string) {
+  return oneOf(value, ['exact_date', 'month_only', 'unknown'] as const, path)
+}
+
+function parsePersistedOpening(value: unknown): PersistedOpeningState {
+  const raw = record(value, 'abertura')
+  const summary = record(raw.summary, 'abertura.summary')
+  const coverage = record(summary.lookupCoverage, 'abertura.summary.lookupCoverage')
+  const lookupCoverage: OpeningLookupCoverageDeclaration = {
+    stock: oneOf(coverage.stock, COVERAGES, 'lookupCoverage.stock'),
+    legacy: oneOf(coverage.legacy, COVERAGES, 'lookupCoverage.legacy'),
+    operational: oneOf(coverage.operational, COVERAGES, 'lookupCoverage.operational'),
+  }
+  return {
+    openingId: text(raw.openingId, 'abertura.openingId'),
+    executionId: text(raw.executionId, 'abertura.executionId'),
+    defaultsVersion: text(raw.defaultsVersion, 'abertura.defaultsVersion'),
+    referenceDate: text(raw.referenceDate, 'abertura.referenceDate'),
+    cutoffSemantics: oneOf(raw.cutoffSemantics, ['end_of_day_inclusive'] as const, 'abertura.cutoffSemantics'),
+    serverTimezone: text(raw.serverTimezone, 'abertura.serverTimezone'),
+    serverBusinessDate: text(raw.serverBusinessDate, 'abertura.serverBusinessDate'),
+    sourceKind: oneOf(raw.sourceKind, SOURCE_KINDS, 'abertura.sourceKind'),
+    sourceDescription: text(raw.sourceDescription, 'abertura.sourceDescription'),
+    confirmedBy: text(raw.confirmedBy, 'abertura.confirmedBy'),
+    confirmedAt: text(raw.confirmedAt, 'abertura.confirmedAt'),
+    reviewVersion: text(raw.reviewVersion, 'abertura.reviewVersion'),
+    unselectedCandidateUnitsCount: count(raw.unselectedCandidateUnitsCount, 'abertura.unselectedCandidateUnitsCount'),
+    counters: parseCounters(summary.counters, 'abertura.summary.counters'),
+    nonEffects: parseNonEffects(summary.nonEffects, 'abertura.summary.nonEffects'),
+    historyDigest: parseHistoryDigest(summary.historyDigest),
+    lookupCoverage,
+    balances: list(raw.balances, 'abertura.balances', (item, path) => {
+      const balance = record(item, path)
+      return {
+        ...parseBalanceIds(item, path),
+        conferenceNote: optionalText(balance.conferenceNote, `${path}.conferenceNote`),
+        breakdown: list(balance.breakdown, `${path}.breakdown`, (detail, detailPath) => {
+          const row = record(detail, detailPath)
+          return {
+            itemKey: text(row.itemKey, `${detailPath}.itemKey`),
+            label: text(row.label, `${detailPath}.label`),
+            counterpartyLabel: optionalText(row.counterpartyLabel, `${detailPath}.counterpartyLabel`),
+            amountCents: parseMoneyCents(count(row.amountCents, `${detailPath}.amountCents`)),
+            dueDatePrecision: parseDueDatePrecision(row.dueDatePrecision, `${detailPath}.dueDatePrecision`),
+            dueBusinessDate: optionalText(row.dueBusinessDate, `${detailPath}.dueBusinessDate`),
+            dueCompetenceYear: row.dueCompetenceYear === null ? null : count(row.dueCompetenceYear, `${detailPath}.dueCompetenceYear`),
+            dueCompetenceMonth: row.dueCompetenceMonth === null ? null : count(row.dueCompetenceMonth, `${detailPath}.dueCompetenceMonth`),
+          }
+        }),
+      }
+    }),
+    overlapDecisions: list(raw.overlapDecisions, 'abertura.overlapDecisions', (item, path) => {
+      const decision = record(item, path)
+      return {
+        ...parseOverlapIds(item, path),
+        legacyRecordId: text(decision.legacyRecordId, `${path}.legacyRecordId`),
+        operationalSaleId: text(decision.operationalSaleId, `${path}.operationalSaleId`),
+        valuesDiverge: flag(decision.valuesDiverge, `${path}.valuesDiverge`),
+        note: optionalText(decision.note, `${path}.note`),
+      }
+    }),
+    straddlingMonths: list(raw.straddlingMonths, 'abertura.straddlingMonths', (item, path) => {
+      const month = record(item, path)
+      return {
+        ...parseMonthIds(item, path),
+        userConfirmed: flag(month.userConfirmed, `${path}.userConfirmed`),
+        reconciliationNote: optionalText(month.reconciliationNote, `${path}.reconciliationNote`),
+        legacyRecordCount: count(month.legacyRecordCount, `${path}.legacyRecordCount`),
+      }
+    }),
+    receipt: parseReceipt(raw.receipt, false),
+  }
+}
+
+/** Consolidado e pendências nascem só da evidência gravada, nunca do estoque ou histórico atuais. */
+function snapshotFromPersisted(companyId: string, state: PersistedOpeningState, legacyReviews: ReturnType<typeof parseLegacyReviews>): OpeningStateSnapshot {
+  const statesByLegacy = new Map<string, readonly OpeningOverlapPairState[]>(
+    legacyReviews.map((review) => [review.review.legacyRecordId, review.states]),
+  )
+  const consolidated = buildOpeningConsolidatedPreview({
+    digest: state.historyDigest,
+    overlap: {
+      legacyReviews: legacyReviews.map((entry) => entry.review),
+      legacyWithoutCandidates: {
+        verifiedCount: state.historyDigest.legacyVerifiedNoCandidate.count,
+        notReviewedCount: state.historyDigest.legacyNotReviewedCount,
+      },
+      candidatePairs: [],
+      linkedPairs: state.counters.overlapLinked,
+      pendingValueDecisionPairs: state.counters.overlapPendingValue,
+      distinctPairs: state.counters.overlapDistinct,
+      unreconciledPairs: state.counters.overlapUnreconciled,
+    },
+    sourceCoverage: { legacy: state.lookupCoverage.legacy, operational: state.lookupCoverage.operational },
+    persistedStatesByLegacy: statesByLegacy,
+  })
+  const pendingItems: OpeningPendingItem[] = [
+    ...state.receipt.units
+      .filter((unit) => unit.outcome === 'kept_in_review')
+      .map((unit): OpeningPendingItem => ({
+        pendingId: `unit:${unit.unitKey}:review`,
+        kind: 'unit_kept_in_review',
+        status: 'open',
+        blocksConfirmation: false,
+        subjectId: unit.unitKey,
+        decisionId: null,
+        message: 'Unidade mantida em revisão. Não virou estoque e segue consultável na abertura.',
+      })),
+    ...state.overlapDecisions
+      .filter((decision) => decision.state === 'pending_value_decision' || decision.state === 'unreconciled')
+      .map((decision): OpeningPendingItem => ({
+        pendingId: `overlap:${decision.pairKey}:${decision.state}`,
+        kind: decision.state === 'pending_value_decision' ? 'overlap_value_divergence' : 'overlap_unreconciled',
+        status: 'open',
+        blocksConfirmation: false,
+        subjectId: decision.pairKey,
+        decisionId: decision.state === 'pending_value_decision' ? ('MIG03-OVERLAP-VALUE-PRECEDENCE' as const) : null,
+        message:
+          decision.state === 'pending_value_decision'
+            ? 'Valores divergentes ficam fora do consolidado até decisão sobre qual fonte vale.'
+            : 'Par sem conciliação. Fica fora do consolidado e consultável nas duas fontes.',
+      })),
+    ...state.straddlingMonths
+      .filter((month) => month.status === 'pending_reconciliation')
+      .map((month): OpeningPendingItem => {
+        const label = `${month.competenceYear}-${String(month.competenceMonth).padStart(2, '0')}`
+        return {
+          pendingId: `straddling:${label}`,
+          kind: 'straddling_month',
+          status: 'open',
+          blocksConfirmation: false,
+          subjectId: label,
+          decisionId: null,
+          message: 'Mês atravessado pelo corte sem atestação. Fica fora do consolidado.',
+        }
+      }),
+  ]
+  return {
+    contractVersion: OPENING_CONTRACT_VERSION,
+    opening: {
+      openingId: state.openingId,
+      cutoff: {
+        companyId,
+        referenceDate: state.referenceDate,
+        sourceKind: state.sourceKind,
+        sourceDescription: state.sourceDescription,
+        confirmedByUserId: state.confirmedBy,
+        confirmedAt: state.confirmedAt,
+        serverTimezone: state.serverTimezone,
+      },
+    },
+    effectSummary: null,
+    pendingItems,
+    consolidated,
+    persisted: state,
+  }
+}
+
+function parseLegacyReviews(value: unknown) {
+  const summary = record(record(value, 'abertura').summary, 'abertura.summary')
+  return list(summary.legacyReviews, 'abertura.summary.legacyReviews', (item, path) => {
+    const raw = record(item, path)
+    return {
+      review: parseLegacyReview(item, path),
+      states: list(raw.states, `${path}.states`, (state, statePath) => oneOf(state, OVERLAP_STATES, statePath)),
+    }
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -285,10 +596,200 @@ function mapOpeningError(error: unknown, fallbackMessage: string): OpeningFailur
   return failure('unknown', fallbackMessage)
 }
 
+/** SQLSTATE de recusa determinística do comando e o código que a interface recebe. */
+function parseRefusalErrors(hint: unknown): OpeningFieldValidationError[] {
+  if (typeof hint !== 'string') {
+    return []
+  }
+  try {
+    const parsed: unknown = JSON.parse(hint)
+    if (!Array.isArray(parsed)) {
+      return []
+    }
+    return parsed.flatMap((item): OpeningFieldValidationError[] => {
+      const row = item as Record<string, unknown>
+      if (typeof row.code !== 'string' || typeof row.subjectKind !== 'string') {
+        return []
+      }
+      return [
+        {
+          subjectKind: row.subjectKind as OpeningFieldValidationError['subjectKind'],
+          subjectId: typeof row.subjectId === 'string' ? row.subjectId : null,
+          field: typeof row.field === 'string' ? row.field : '',
+          code: row.code as OpeningFieldValidationError['code'],
+          severity: 'error',
+          message: `O servidor recusou este item (${row.code}).`,
+          ...(typeof row.pendingDecisionId === 'string'
+            ? { pendingDecisionId: row.pendingDecisionId as NonNullable<OpeningFieldValidationError['pendingDecisionId']> }
+            : {}),
+        },
+      ]
+    })
+  } catch {
+    return []
+  }
+}
+
+function mapConfirmError(error: unknown, fallbackMessage: string): OpeningFailure {
+  const raw = (error ?? {}) as { readonly code?: unknown; readonly message?: unknown; readonly hint?: unknown; readonly details?: unknown; readonly detail?: unknown }
+  const code = typeof raw.code === 'string' ? raw.code.toUpperCase() : ''
+  switch (code) {
+    case 'P0422':
+    case 'P0428': {
+      const errors = parseRefusalErrors(raw.hint)
+      const pending = errors.find((item) => item.pendingDecisionId !== undefined)?.pendingDecisionId
+      return {
+        ok: false,
+        code: code === 'P0428' ? 'pending_decision_scope' : 'validation',
+        message: 'O servidor recusou a abertura. Nada foi gravado.',
+        fieldErrors: errors.filter((item) => item.subjectKind !== 'batch'),
+        batchErrors: errors.filter((item) => item.subjectKind === 'batch'),
+        ...(pending ? { pendingDecisionId: pending } : {}),
+      }
+    }
+    case 'P0413':
+      return failure('review_version_mismatch', 'O conteúdo revisado mudou. Refaça a revisão antes de confirmar.')
+    case 'P0412': {
+      const detail = typeof raw.detail === 'string' ? raw.detail : typeof raw.details === 'string' ? raw.details : ''
+      let current: string | undefined
+      try {
+        const parsed = JSON.parse(detail) as { currentReviewVersion?: unknown }
+        current = typeof parsed.currentReviewVersion === 'string' ? parsed.currentReviewVersion : undefined
+      } catch {
+        current = undefined
+      }
+      return {
+        ok: false,
+        code: 'concurrent_conflict_detected',
+        message: 'Estoque ou histórico mudou depois da revisão. Refaça a revisão. Nada foi gravado.',
+        ...(current ? { currentReviewVersion: current } : {}),
+      }
+    }
+    case 'P0431':
+      return failure('opening_already_confirmed', 'Esta empresa já tem abertura confirmada.')
+    case 'P0432':
+    case '55P03':
+    case '40001':
+    case '40P01':
+      return failure('opening_busy', 'Há uma gravação de estoque ou histórico em andamento. Nada foi gravado. Repita com a mesma chave.')
+    case 'P0409':
+      return failure('idempotency_conflict', 'A chave já foi usada para outro conteúdo ou usuário. Faça nova revisão com nova chave.')
+    case 'P0410':
+      return failure('command_abandoned', 'Esta chave foi encerrada. Gere nova revisão para enviar de novo.')
+    default:
+      return mapOpeningError(error, fallbackMessage)
+  }
+}
+
+function singleRow(data: unknown, path: string): JsonRecord {
+  const rows = Array.isArray(data) ? data : [data]
+  if (rows.length !== 1) {
+    throw new InvalidOpeningResponseError(`${path} não devolveu exatamente uma linha.`)
+  }
+  return record(rows[0], path)
+}
+
 export function createSupabaseMigrationOpeningReviewService(
   supabase: SupabaseClient,
 ): MigrationOpeningReviewService {
+  const service = createSupabaseMigrationOpeningService(supabase)
+  return { reviewOpening: service.reviewOpening, getOpeningState: service.getOpeningState }
+}
+
+/**
+ * Serviço completo da abertura. A confirmação só existe aqui: a interface segue em prévia e
+ * não recebe este serviço até a revisão e as provas. A autorização é sempre do servidor
+ * (sessão + vínculo \`owner\`): \`canConfirm\` nunca é enviado nem lido como permissão.
+ */
+export function createSupabaseMigrationOpeningService(supabase: SupabaseClient): MigrationOpeningService {
   return {
+    async confirmOpening(input: ConfirmOpeningInput): Promise<OpeningServiceResult<ConfirmOpeningResult>> {
+      const fallback = 'Não foi possível confirmar a abertura. Consulte o resultado com a mesma chave antes de repetir.'
+      if (input.userConfirmedEffect !== true) {
+        return failure('validation', 'Confirme que revisou o efeito da abertura antes de efetivar.')
+      }
+      const key = input.idempotencyKey?.trim() ?? ''
+      if (key.length === 0) {
+        return failure('validation', 'Confirmação exige chave de idempotência não vazia.')
+      }
+      const { idempotencyKey: _key, expectedReviewVersion, userConfirmedEffect, ...content } = input
+      void _key
+      try {
+        const { data, error } = await supabase.rpc('confirm_migration_opening', {
+          p_company_id: input.companyId,
+          p_idempotency_key: key,
+          p_expected_review_version: expectedReviewVersion,
+          p_user_confirmed_effect: userConfirmedEffect,
+          p_review: content,
+        })
+        if (error) {
+          return mapConfirmError(error, fallback)
+        }
+        const row = singleRow(data, 'confirmação')
+        const receipt = parseReceipt(row.response_payload, flag(row.replayed, 'confirmação.replayed'))
+        if (receipt.companyId !== input.companyId || receipt.executionId !== row.execution_id) {
+          throw new InvalidOpeningResponseError('Recibo de outra empresa ou de outra execução.')
+        }
+        return { ok: true, data: receipt }
+      } catch (error) {
+        return mapConfirmError(error, fallback)
+      }
+    },
+
+    async checkOpeningCommandResult(
+      companyId: string,
+      commandType: OpeningCommandType,
+      idempotencyKey: string,
+    ): Promise<OpeningServiceResult<OpeningCommandCheckResult>> {
+      const fallback = 'Não foi possível consultar o resultado da confirmação.'
+      try {
+        const { data, error } = await supabase.rpc('get_idempotent_command_result', {
+          p_company_id: companyId,
+          p_command_type: commandType,
+          p_idempotency_key: idempotencyKey,
+        })
+        if (error) {
+          return mapConfirmError(error, fallback)
+        }
+        const row = singleRow(data, 'resultado')
+        const status = oneOf(row.command_status, ['completed', 'abandoned', 'in_progress', 'not_found'] as const, 'resultado.command_status')
+        if (status === 'completed') {
+          const receipt = parseReceipt(row.response_payload, true)
+          return { ok: true, data: { status, executionId: text(row.execution_id, 'resultado.execution_id'), receipt } }
+        }
+        return { ok: true, data: { status, executionId: optionalText(row.execution_id, 'resultado.execution_id'), receipt: null } }
+      } catch (error) {
+        return mapConfirmError(error, fallback)
+      }
+    },
+
+    async abandonOpeningCommand(
+      companyId: string,
+      commandType: OpeningCommandType,
+      idempotencyKey: string,
+    ): Promise<OpeningServiceResult<OpeningCommandAbandonResult>> {
+      const fallback = 'Não foi possível encerrar a chave da confirmação.'
+      try {
+        const { data, error } = await supabase.rpc('abandon_idempotent_command', {
+          p_company_id: companyId,
+          p_command_type: commandType,
+          p_idempotency_key: idempotencyKey,
+        })
+        if (error) {
+          return mapConfirmError(error, fallback)
+        }
+        const row = singleRow(data, 'abandono')
+        const outcome = oneOf(row.outcome, ['completed', 'abandoned'] as const, 'abandono.outcome')
+        if (outcome === 'completed') {
+          const receipt = parseReceipt(row.response_payload, true)
+          return { ok: true, data: { status: 'completed', executionId: text(row.execution_id, 'abandono.execution_id'), receipt } }
+        }
+        return { ok: true, data: { status: 'abandoned', executionId: optionalText(row.execution_id, 'abandono.execution_id'), receipt: null } }
+      } catch (error) {
+        return mapConfirmError(error, fallback)
+      }
+    },
+
     async reviewOpening(input: ReviewOpeningInput): Promise<OpeningServiceResult<ReviewOpeningResult>> {
       const fallback = 'Não foi possível revisar a abertura no servidor. Nada foi gravado.'
       try {
@@ -320,19 +821,27 @@ export function createSupabaseMigrationOpeningReviewService(
         }
         const raw = record(data, 'estado')
         requireContractVersion(raw)
-        if (raw.companyId !== companyId || raw.opening !== null) {
-          throw new InvalidOpeningResponseError('Estado de abertura fora desta versão do serviço.')
+        if (raw.companyId !== companyId) {
+          throw new InvalidOpeningResponseError('Estado de abertura de outra empresa.')
         }
-        return {
-          ok: true,
-          data: {
-            contractVersion: OPENING_CONTRACT_VERSION,
-            opening: null,
-            effectSummary: null,
-            pendingItems: [],
-            consolidated: null,
-          },
+        if (raw.opening === null) {
+          return {
+            ok: true,
+            data: {
+              contractVersion: OPENING_CONTRACT_VERSION,
+              opening: null,
+              effectSummary: null,
+              pendingItems: [],
+              consolidated: null,
+              persisted: null,
+            },
+          }
         }
+        const persisted = parsePersistedOpening(raw.opening)
+        if (persisted.receipt.companyId !== companyId) {
+          throw new InvalidOpeningResponseError('Recibo de abertura de outra empresa.')
+        }
+        return { ok: true, data: snapshotFromPersisted(companyId, persisted, parseLegacyReviews(raw.opening)) }
       } catch (error) {
         return mapOpeningError(error, fallback)
       }

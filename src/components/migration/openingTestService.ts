@@ -112,7 +112,7 @@ export interface FakeOpeningService extends OpeningReadService {
 }
 
 export function emptyOpeningState(): OpeningStateSnapshot {
-  return { contractVersion: OPENING_CONTRACT_VERSION, opening: null, effectSummary: null, pendingItems: [], consolidated: null }
+  return { contractVersion: OPENING_CONTRACT_VERSION, opening: null, effectSummary: null, pendingItems: [], consolidated: null, persisted: null }
 }
 
 export function createFakeOpeningService(options: FakeOpeningServiceOptions = {}): FakeOpeningService {

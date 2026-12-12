@@ -168,6 +168,7 @@ describe('MIG-03 · serviço Supabase de revisão da abertura', () => {
         effectSummary: null,
         pendingItems: [],
         consolidated: null,
+        persisted: null,
       },
     })
     expect(await stateFrom({ ...state, companyId: LEGACY })).toMatchObject({ ok: false, code: 'unknown' })

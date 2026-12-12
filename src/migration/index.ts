@@ -317,7 +317,13 @@ export {
   type OpeningValidationCode,
   type OperationalSaleSummary,
   type OverlapSimilarityBasis,
+  type OpeningReceiptCounters,
+  type OpeningReceiptNonEffects,
+  type OpeningUnitOutcome,
+  type PersistedOpeningBalanceDetail,
   type PersistedOpeningBalanceIds,
+  type PersistedOpeningState,
+  type PersistedOpeningStraddlingMonthIds,
   type PersistedOpeningOverlapIds,
   type PersistedOpeningUnitIds,
   type ReviewOpeningInput,
@@ -355,4 +361,7 @@ export {
   type StoredOpeningCommandSnapshot,
 } from './openingDomain'
 
-export { createSupabaseMigrationOpeningReviewService } from './supabaseMigrationOpeningReviewService'
+export {
+  createSupabaseMigrationOpeningReviewService,
+  createSupabaseMigrationOpeningService,
+} from './supabaseMigrationOpeningReviewService'

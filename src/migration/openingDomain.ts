@@ -15,6 +15,7 @@ import type {
   ExistingLegacyRecordSummary,
   MigrationAuditFileEntry,
 } from './confirmationTypes'
+import { ITEM_CONDITION_OPTIONS } from '../domain/acquisitions'
 import { normalizeTextToken } from './layoutDetector'
 import { computeSha256Hex } from './security'
 import {
@@ -786,13 +787,19 @@ export function buildOpeningConsolidatedPreview(args: {
   readonly digest: OpeningHistoryDigest
   readonly overlap: OpeningOverlapSummary
   readonly sourceCoverage: Pick<OpeningLookupCoverageDeclaration, 'legacy' | 'operational'>
+  /**
+   * Estado persistido de cada par por registro legado (abertura confirmada). Quando informado,
+   * substitui os pares avaliados: o consolidado vigente nasce da evidência gravada.
+   */
+  readonly persistedStatesByLegacy?: ReadonlyMap<string, readonly OpeningOverlapPairState[]>
 }): OpeningConsolidatedPreview {
   const { digest } = args
-  const statesByLegacy = new Map<string, OpeningOverlapPairState[]>()
-  for (const evaluation of args.overlap.candidatePairs) {
-    const list = statesByLegacy.get(evaluation.pair.legacyRecordId) ?? []
-    list.push(evaluation.state)
-    statesByLegacy.set(evaluation.pair.legacyRecordId, list)
+  const statesByLegacy = new Map<string, readonly OpeningOverlapPairState[]>(args.persistedStatesByLegacy ?? [])
+  if (!args.persistedStatesByLegacy) {
+    for (const evaluation of args.overlap.candidatePairs) {
+      const list = [...(statesByLegacy.get(evaluation.pair.legacyRecordId) ?? []), evaluation.state]
+      statesByLegacy.set(evaluation.pair.legacyRecordId, list)
+    }
   }
 
   const operationalOnlyCount = digest.operational.count
@@ -1086,11 +1093,15 @@ function validateUnitValues(
 ): void {
   validateUnitQuantity(unit, limits, push)
 
-  if (!unit.title?.trim() || unit.title.length > limits.maxFieldTextLength) {
+  if (!unit.title?.trim() || unit.title.length > limits.maxItemTitleLength) {
     push({ field: 'title', code: 'title_missing', severity: 'error', message: 'Informe a identificação da unidade.' })
   }
-  if (!unit.category?.trim() || unit.category.length > limits.maxFieldTextLength) {
+  if (!unit.category?.trim() || unit.category.length > limits.maxItemCategoryLength) {
     push({ field: 'category', code: 'category_missing', severity: 'error', message: 'Informe a categoria da unidade.' })
+  }
+
+  if (!ITEM_CONDITION_OPTIONS.some((option) => option.value === unit.condition)) {
+    push({ field: 'condition', code: 'condition_invalid', severity: 'error', message: 'Condição desconhecida.' })
   }
 
   if (!OPENING_STOCK_STATUSES.includes(unit.status)) {
@@ -1647,6 +1658,16 @@ export function evaluateOpeningReview(
         }
       } else if (unit.disposition === 'link_existing_unit') {
         validateUnitQuantity(unit, limits, push)
+        // Peça reservada não vira vínculo: reserva e sinal dependem de decisão aberta (MIG03-RESERVED-UNITS).
+        if (unit.status === 'reserved') {
+          push({
+            field: 'status',
+            code: 'reserved_unit_pending_decision',
+            severity: 'error',
+            message: 'Unidade reservada na abertura depende de decisão sobre reserva e sinal. Mantenha em revisão ou ignore.',
+            pendingDecisionId: 'MIG03-RESERVED-UNITS',
+          })
+        }
         const targetId = unit.linkTargetItemId?.trim() ?? ''
         const target = existingById.get(targetId)
         if (!targetId) {

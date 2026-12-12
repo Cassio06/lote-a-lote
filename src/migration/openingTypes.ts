@@ -193,6 +193,9 @@ export interface OpeningLimits {
   readonly maxStraddlingDecisionsPerBatch: number
   readonly maxBreakdownItemsPerBalance: number
   readonly maxFieldTextLength: number
+  /** Limites do cadastro de estoque (`inventory_items`): a abertura não cria unidade que o estoque recusa. */
+  readonly maxItemTitleLength: number
+  readonly maxItemCategoryLength: number
   readonly maxNotesLength: number
   readonly maxAcknowledgedCandidatesPerPair: number
   /** Teto de sugestões de unidade existente exibidas por unidade. Precisa ser <= o teto de reconhecimento. */
@@ -219,6 +222,8 @@ export const OPENING_LIMITS: OpeningLimits = {
   maxStraddlingDecisionsPerBatch: 120,
   maxBreakdownItemsPerBalance: 2_000,
   maxFieldTextLength: 2_000,
+  maxItemTitleLength: 160,
+  maxItemCategoryLength: 80,
   maxNotesLength: 2_000,
   maxAcknowledgedCandidatesPerPair: 50,
   maxSuggestionsPerUnit: 20,
@@ -742,6 +747,7 @@ export type OpeningValidationCode =
   | 'unit_ordinal_out_of_range'
   | 'title_missing'
   | 'category_missing'
+  | 'condition_invalid'
   | 'status_not_allowed'
   | 'reserved_unit_pending_decision'
   | 'cost_invalid'
@@ -1027,35 +1033,97 @@ export interface ReviewOpeningResult extends OpeningReviewEvaluation {
   readonly reviewVersion: string
 }
 
+/** Destino persistido de cada unidade selecionada. Sem item físico quando mantida em revisão ou ignorada. */
+export type OpeningUnitOutcome = 'created' | 'linked' | 'kept_in_review' | 'ignored'
+
 export interface PersistedOpeningUnitIds {
   readonly unitKey: string
   readonly canonicalUnitOriginKey: string
-  readonly action: 'created' | 'linked'
-  readonly itemId: string
+  readonly outcome: OpeningUnitOutcome
+  /** `null` quando a unidade ficou em revisão ou foi ignorada. */
+  readonly itemId: string | null
+  /** SKU gerado só para unidade criada. */
+  readonly sku: string | null
 }
 
 export interface PersistedOpeningBalanceIds {
-  readonly nature: OpeningBalanceNature
   readonly balanceId: string
+  readonly nature: OpeningBalanceNature
+  readonly amountState: 'declared' | 'confirmed_zero'
+  readonly amountCents: MoneyCents
+  readonly breakdownItemCount: number
 }
 
 export interface PersistedOpeningOverlapIds {
+  readonly decisionId: string
   readonly pairKey: string
+  readonly decision: OpeningOverlapDecisionKind
   readonly state: OpeningOverlapPairState
-  readonly linkId: string | null
 }
 
+export interface PersistedOpeningStraddlingMonthIds {
+  readonly monthId: string
+  readonly competenceYear: number
+  readonly competenceMonth: number
+  readonly status: OpeningStraddlingMonthStatus
+}
+
+/** Contadores calculados pelo servidor na transação da abertura. Nunca vêm do cliente. */
+export interface OpeningReceiptCounters {
+  readonly selectedUnits: number
+  readonly createdUnits: number
+  readonly linkedUnits: number
+  readonly keptInReviewUnits: number
+  readonly ignoredUnits: number
+  readonly reservedKeptOrIgnoredUnits: number
+  readonly balances: number
+  readonly balanceItems: number
+  readonly overlapDecisions: number
+  readonly overlapLinked: number
+  readonly overlapPendingValue: number
+  readonly overlapDistinct: number
+  readonly overlapUnreconciled: number
+  readonly straddlingMonths: number
+  readonly unselectedCandidateUnits: number
+}
+
+/** Tudo que a abertura NÃO criou, contado pelo servidor (sempre zero nesta versão). */
+export interface OpeningReceiptNonEffects {
+  readonly cashEntries: number
+  readonly financialObligations: number
+  readonly financialSettlements: number
+  readonly sales: number
+  readonly legacyRecords: number
+  readonly reservations: number
+  readonly deposits: number
+  readonly acquisitions: number
+  readonly existingItemsChanged: number
+}
+
+/**
+ * Recibo persistido da abertura. É gravado na mesma transação que a abertura e devolvido igual no
+ * replay. Nunca é reconstruído a partir do estoque ou do histórico atuais.
+ */
 export interface ConfirmOpeningResult {
   readonly contractVersion: typeof OPENING_CONTRACT_VERSION
+  readonly defaultsVersion: string
   readonly openingId: string
+  readonly executionId: string
+  readonly companyId: string
+  /** `true` quando o servidor repetiu o recibo de uma execução anterior da mesma chave. */
   readonly replayed: boolean
   readonly reviewVersion: string
-  readonly cutoff: OpeningCutoffRecord
+  readonly referenceDate: string
+  readonly cutoffSemantics: 'end_of_day_inclusive'
+  readonly serverTimezone: string
+  readonly serverBusinessDate: string
+  readonly confirmedAt: string
+  readonly counters: OpeningReceiptCounters
+  readonly nonEffects: OpeningReceiptNonEffects
   readonly units: readonly PersistedOpeningUnitIds[]
   readonly balances: readonly PersistedOpeningBalanceIds[]
-  readonly overlapLinks: readonly PersistedOpeningOverlapIds[]
-  readonly effectSummary: OpeningEffectSummary
-  readonly pendingItems: readonly OpeningPendingItem[]
+  readonly overlapDecisions: readonly PersistedOpeningOverlapIds[]
+  readonly straddlingMonths: readonly PersistedOpeningStraddlingMonthIds[]
 }
 
 // ---------------------------------------------------------------------------
@@ -1093,9 +1161,61 @@ export interface OpeningStateSnapshot {
     readonly openingId: string
     readonly cutoff: OpeningCutoffRecord
   } | null
+  /** Sempre `null` com abertura confirmada: o resumo vigente é a evidência persistida em `persisted`. */
   readonly effectSummary: OpeningEffectSummary | null
+  /** Pendências deduzidas só da evidência persistida (destino das unidades, decisões e meses). */
   readonly pendingItems: readonly OpeningPendingItem[]
   readonly consolidated: OpeningConsolidatedPreview | null
+  /** Evidência persistida da abertura confirmada, incluindo o recibo do comando. */
+  readonly persisted: PersistedOpeningState | null
+}
+
+export interface PersistedOpeningBalanceDetail {
+  readonly itemKey: string
+  readonly label: string
+  readonly counterpartyLabel: string | null
+  readonly amountCents: MoneyCents
+  readonly dueDatePrecision: 'exact_date' | 'month_only' | 'unknown'
+  readonly dueBusinessDate: string | null
+  readonly dueCompetenceYear: number | null
+  readonly dueCompetenceMonth: number | null
+}
+
+export interface PersistedOpeningState {
+  readonly openingId: string
+  readonly executionId: string
+  readonly defaultsVersion: string
+  readonly referenceDate: string
+  readonly cutoffSemantics: 'end_of_day_inclusive'
+  readonly serverTimezone: string
+  readonly serverBusinessDate: string
+  readonly sourceKind: OpeningSourceKind
+  readonly sourceDescription: string
+  readonly confirmedBy: string
+  readonly confirmedAt: string
+  readonly reviewVersion: string
+  readonly unselectedCandidateUnitsCount: number
+  readonly counters: OpeningReceiptCounters
+  readonly nonEffects: OpeningReceiptNonEffects
+  readonly historyDigest: OpeningHistoryDigest
+  readonly lookupCoverage: OpeningLookupCoverageDeclaration
+  readonly balances: readonly (PersistedOpeningBalanceIds & {
+    readonly conferenceNote: string | null
+    readonly breakdown: readonly PersistedOpeningBalanceDetail[]
+  })[]
+  readonly overlapDecisions: readonly (PersistedOpeningOverlapIds & {
+    readonly legacyRecordId: string
+    readonly operationalSaleId: string
+    readonly valuesDiverge: boolean
+    readonly note: string | null
+  })[]
+  readonly straddlingMonths: readonly (PersistedOpeningStraddlingMonthIds & {
+    readonly userConfirmed: boolean
+    readonly reconciliationNote: string | null
+    readonly legacyRecordCount: number
+  })[]
+  /** Recibo gravado na confirmação. `replayed` é sempre `false` aqui. */
+  readonly receipt: ConfirmOpeningResult
 }
 
 // ---------------------------------------------------------------------------
@@ -1111,6 +1231,8 @@ export type OpeningErrorCode =
   | 'concurrent_conflict_detected'
   | 'pending_decision_scope'
   | 'opening_already_confirmed'
+  /** Gravação de estoque ou histórico em andamento na empresa. Nada foi gravado: repita com a MESMA chave. */
+  | 'opening_busy'
   | 'idempotency_conflict'
   | 'command_abandoned'
   | 'network'
