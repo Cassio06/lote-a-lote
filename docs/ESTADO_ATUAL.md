@@ -19,7 +19,7 @@ Acompanhe os passos e as condições de avanço em [Gestão das entregas](GESTAO
 
 | Coluna | Cartão | Responsável e próxima ação |
 | --- | --- | --- |
-| Em preparação | NEG-04 · Estornos, devoluções e descarte | Contrato técnico e matriz de cenários sobre `4a059bd`. Avaliação das regras de competência, retorno de custo e perdas que dependem de D-14. [Preparação](tarefas/NEG-04-PREPARACAO.md). |
+| Em preparação | NEG-04 · Estornos, devoluções e descarte | Viabilidade verificada sobre `4a059bd`. Proposta de competência, reembolso, retorno de custo e perdas aguarda aceite de Cássio. [Preparação](tarefas/NEG-04-PREPARACAO.md) · [Proposta D-14](tarefas/NEG-04-PROPOSTA-D14.md). |
 | Aceite de Cássio | MIG-02 · Confirmação de histórico | Aceite técnico em `4a059bd`, CI `48909851771` verde. Validação física pendente. [Parecer](REVISOES.md#aceite-técnico-da-mig-02). |
 | Aceite de Cássio | MIG-01 · Preparação de planilhas | Aceite técnico em `4fe471c`. Validação física pendente. A efetivação do histórico e o ensaio privado seguem MIG-02/03/05. |
 | Aceite de Cássio | NEG-03 · Trocas e base visual | Aceite técnico em `90f16bd`. A base grafite/índigo `9a95f6d` foi incorporada via `91297e2` e revalidada no App. Validação física e integração estável pendentes. |
