@@ -114,6 +114,7 @@ export type {
 
 // Contrato aditivo de confirmação, conflitos, revisão em duas etapas e reconciliação (MIG-02)
 export {
+  MIGRATION_BATCH_CONFIRMATION_LIMITS,
   MIGRATION_CONFIRMATION_CONTRACT_VERSION,
   MIGRATION_LEGACY_NON_EFFECTS,
   MIGRATION_PENDING_POLICIES_SNAPSHOT,
@@ -128,6 +129,7 @@ export {
   type LegacyExpenseInputMode,
   type MigrationAuditFileEntry,
   type MigrationAuditProvenance,
+  type MigrationBatchConfirmationLimits,
   type MigrationBatchDetail,
   type MigrationBatchEffectSummary,
   type MigrationBatchListItem,
@@ -189,6 +191,8 @@ export {
   assembleConfirmedBatchResult,
   assertValidCanonicalOrigin,
   buildCanonicalRowOriginKey,
+  canonicalJsonStringify,
+  compareUnicodeCodePoints,
   composeMigrationReviewVersion,
   computeMigrationCommandRequestHash,
   computeMigrationContentHash,
@@ -224,3 +228,5 @@ export {
   type PendingMigrationCommandMarker,
   type PendingMigrationCommandMarkerFilter,
 } from './pendingMigrationCommandStorage'
+
+export { createSupabaseMigrationConfirmationService } from './supabaseMigrationConfirmationService'

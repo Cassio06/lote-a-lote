@@ -41,6 +41,36 @@ import type {
 
 export const MIGRATION_CONFIRMATION_CONTRACT_VERSION = 'mig-02-contract.v1' as const
 
+export interface MigrationBatchConfirmationLimits {
+  readonly maxSalesRowsPerBatch: number
+  readonly maxExpenseRowsPerBatch: number
+  readonly maxAuditFilesPerBatch: number
+  readonly maxRowIdLength: number
+  readonly maxFileNameLength: number
+  readonly maxSheetNameLength: number
+  readonly maxMappingVersionLength: number
+  readonly maxFieldTextLength: number
+  readonly maxNotesLength: number
+  readonly maxAcknowledgedCandidatesPerRow: number
+  readonly maxQuantityPerRow: number
+  readonly maxUnitAmountCents: number
+}
+
+export const MIGRATION_BATCH_CONFIRMATION_LIMITS: MigrationBatchConfirmationLimits = {
+  maxSalesRowsPerBatch: 2_000,
+  maxExpenseRowsPerBatch: 500,
+  maxAuditFilesPerBatch: 24,
+  maxRowIdLength: 256,
+  maxFileNameLength: 512,
+  maxSheetNameLength: 256,
+  maxMappingVersionLength: 64,
+  maxFieldTextLength: 2_000,
+  maxNotesLength: 2_000,
+  maxAcknowledgedCandidatesPerRow: 100,
+  maxQuantityPerRow: 1_000_000,
+  maxUnitAmountCents: 100_000_000_000,
+} as const
+
 export type MigrationCommandType = 'confirm_migration_batch'
 
 export type MigrationPendingDecisionId = 'D-11' | 'D-18' | 'D-11_D-18' | 'PRODUCT'
@@ -218,6 +248,7 @@ export type MigrationRowValidationCode =
   | 'expense_acceptance_required'
   | 'pending_decision_scope'
   | 'empty_batch_selection'
+  | 'batch_limit_exceeded'
   | 'review_version_mismatch'
   | 'effect_confirmation_required'
   | 'missing_idempotency_key'

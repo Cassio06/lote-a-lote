@@ -6,6 +6,7 @@ import {
   type MoneyCents,
 } from '../domain/contracts'
 import {
+  MIGRATION_BATCH_CONFIRMATION_LIMITS,
   MIGRATION_CONFIRMATION_CONTRACT_VERSION,
   MIGRATION_CONTRACT_VERSION,
   MIGRATION_LEGACY_NON_EFFECTS,
@@ -15,9 +16,11 @@ import {
   assembleConfirmedBatchResult,
   assertValidCanonicalOrigin,
   buildCanonicalRowOriginKey,
+  canonicalJsonStringify,
   clearAllPendingMigrationCommandMarkers,
   clearPendingMigrationCommandMarker,
   clearPendingMigrationCommandMarkersForUser,
+  compareUnicodeCodePoints,
   computeMigrationCommandRequestHash,
   computeMigrationContentHash,
   createExpenseRowSubmissionFromPrepared,
@@ -1969,6 +1972,138 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
         startedAt: '2026-12-11T19:32:00.000Z',
       })
       expect(saved).toBe(false)
+    })
+  })
+
+  describe('Limites de lote, canonização Unicode (acentos/ordem alternativa) e busca pré-indexada', () => {
+    it('mantém paridade canônica independente de ordem de linhas, chaves, acentos e locale', async () => {
+      const rowA = makeSalesRow({
+        rowId: 'á-linha-01',
+        provenanceOverrides: {
+          fileName: 'março_edição_ação_2026.xlsx',
+          sheetName: 'Vendas — Março & Ações',
+          rowNumber: 8,
+        },
+        originalOverrides: {
+          rawProductName: 'Placa de Vídeo — Edição Especial çãõéíóú',
+          normalizedProductName: 'Placa de Vídeo — Edição Especial çãõéíóú',
+        },
+        revisedOverrides: {
+          productName: 'Placa de Vídeo — Edição Especial çãõéíóú',
+          notes: 'Conferência técnica com acentuação: é, ê, ã, õ, ç, ü.',
+        },
+      })
+      const rowB = makeSalesRow({
+        rowId: 'z-linha-02',
+        provenanceOverrides: {
+          fileName: 'abril_2026.xlsx',
+          contentSha256: HASH_FILE_2,
+          rowNumber: 9,
+        },
+        originalOverrides: {
+          rawProductName: 'Memória DDR5 32GB',
+          normalizedProductName: 'Memória DDR5 32GB',
+        },
+        revisedOverrides: {
+          productName: 'Memória DDR5 32GB',
+        },
+      })
+
+      const auditA = makeAuditFiles(rowA.provenance)[0]!
+      const auditB = makeAuditFiles(rowB.provenance)[0]!
+
+      const reviewOrder1 = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: [auditA, auditB],
+          salesRows: [rowA, rowB],
+          expenseRows: [],
+        },
+        { serverBusinessDate: '2026-12-11', serverTimezone: 'America/Sao_Paulo' },
+      )
+      const reviewOrder2 = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: [auditB, auditA],
+          salesRows: [rowB, rowA],
+          expenseRows: [],
+        },
+        { serverBusinessDate: '2026-12-11', serverTimezone: 'America/Sao_Paulo' },
+      )
+
+      expect(reviewOrder1.contentHash).toBe(reviewOrder2.contentHash)
+      expect(reviewOrder1.reviewContextHash).toBe(reviewOrder2.reviewContextHash)
+      expect(reviewOrder1.reviewVersion).toBe(reviewOrder2.reviewVersion)
+      expect(compareUnicodeCodePoints('z', 'á')).toBeLessThan(0)
+      expect(canonicalJsonStringify({ b: 1, á: 2, a: 3 })).toBe('{"a":3,"b":1,"á":2}')
+    })
+
+    it('rejeita excesso de limites de tamanho/contagem com batch_limit_exceeded', async () => {
+      const tooLongRow = makeSalesRow({
+        rowId: 'r-limit',
+        revisedOverrides: {
+          productName: 'X'.repeat(MIGRATION_BATCH_CONFIRMATION_LIMITS.maxFieldTextLength + 1),
+          notes: 'N'.repeat(MIGRATION_BATCH_CONFIRMATION_LIMITS.maxNotesLength + 1),
+        },
+      })
+      const reviewTextLimit = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles: makeAuditFiles(),
+        salesRows: [tooLongRow],
+        expenseRows: [],
+      })
+      expect(reviewTextLimit.canConfirm).toBe(false)
+      expect(reviewTextLimit.fieldErrors.filter((e) => e.code === 'batch_limit_exceeded')).toHaveLength(
+        2,
+      )
+
+      const tooManyAuditFiles = Array.from(
+        { length: MIGRATION_BATCH_CONFIRMATION_LIMITS.maxAuditFilesPerBatch + 1 },
+        (_, i) => ({
+          ...makeAuditFiles()[0]!,
+          fileName: `arquivo_${i}.xlsx`,
+        }),
+      )
+      const reviewAuditLimit = await evaluateMigrationBatchReview({
+        companyId: COMPANY_A,
+        auditFiles: tooManyAuditFiles,
+        salesRows: [makeSalesRow()],
+        expenseRows: [],
+      })
+      expect(reviewAuditLimit.canConfirm).toBe(false)
+      expect(reviewAuditLimit.batchErrors.some((e) => e.code === 'batch_limit_exceeded')).toBe(true)
+    })
+
+    it('pré-indexa candidatos sem varredura quadrática em lote grande sintético (500 linhas)', async () => {
+      const largeSales = Array.from({ length: 500 }, (_, i) =>
+        makeSalesRow({
+          rowId: `big-${String(i).padStart(4, '0')}`,
+          provenanceOverrides: { rowNumber: i + 8 },
+          originalOverrides: {
+            rawProductName: `Componente Sintético #${i}`,
+            normalizedProductName: `Componente Sintético #${i}`,
+          },
+          revisedOverrides: {
+            productName: `Componente Sintético #${i}`,
+          },
+        }),
+      )
+
+      const start = performance.now()
+      const review = await evaluateMigrationBatchReview(
+        {
+          companyId: COMPANY_A,
+          auditFiles: makeAuditFiles(),
+          salesRows: largeSales,
+          expenseRows: [],
+        },
+        { serverBusinessDate: '2026-12-11', serverTimezone: 'America/Sao_Paulo' },
+      )
+      const elapsedMs = performance.now() - start
+
+      expect(review.canConfirm).toBe(true)
+      expect(review.effectSummary.salesReadyToConfirmCount).toBe(500)
+      expect(elapsedMs).toBeLessThan(3_000)
     })
   })
 })

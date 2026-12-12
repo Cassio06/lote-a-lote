@@ -13,6 +13,7 @@ import { calculatePercentOfCents, formatPtBrPercent } from './ptBrMoney'
 import { computeSha256Hex } from './security'
 import type { ExpenseConferenceRow, PreparedProvenance, PreparedSalesRow } from './types'
 import {
+  MIGRATION_BATCH_CONFIRMATION_LIMITS,
   MIGRATION_CONFIRMATION_CONTRACT_VERSION,
   MIGRATION_LEGACY_NON_EFFECTS,
   MIGRATION_PENDING_POLICIES_SNAPSHOT,
@@ -24,6 +25,7 @@ import {
   type IntraBatchSimilarRowSummary,
   type MigrationAuditFileEntry,
   type MigrationAuditProvenance,
+  type MigrationBatchConfirmationLimits,
   type MigrationBatchEffectSummary,
   type MigrationCommandType,
   type MigrationCompetenceSummary,
@@ -78,6 +80,50 @@ export function formatExistingCandidateId(recordId: string): string {
 
 export function formatIntraBatchCandidateId(rowId: string): string {
   return `batch:${rowId.trim()}`
+}
+
+/**
+ * Compara strings por ordem de code points Unicode (equivalente à ordem de bytes
+ * UTF-8 / `COLLATE "C"` no PostgreSQL), sem depender do locale do navegador/celular.
+ */
+export function compareUnicodeCodePoints(a: string, b: string): number {
+  let i = 0
+  let j = 0
+  while (i < a.length && j < b.length) {
+    const cpA = a.codePointAt(i)!
+    const cpB = b.codePointAt(j)!
+    if (cpA !== cpB) {
+      return cpA - cpB
+    }
+    i += cpA > 0xffff ? 2 : 1
+    j += cpB > 0xffff ? 2 : 1
+  }
+  return a.length - b.length
+}
+
+/**
+ * Serialização JSON compacta e canônica com chaves ordenadas por code point Unicode,
+ * garantindo paridade bit-a-bit com `internal.canonical_json_text(jsonb)` no PostgreSQL
+ * mesmo com acentos, ordem alternativa de campos e sessões móveis/desktop.
+ */
+export function canonicalJsonStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value)
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJsonStringify(item)).join(',')}]`
+  }
+  const record = value as Record<string, unknown>
+  const keys = Object.keys(record).sort(compareUnicodeCodePoints)
+  const entries: string[] = []
+  for (const key of keys) {
+    const propVal = record[key]
+    if (propVal === undefined) {
+      continue
+    }
+    entries.push(`${JSON.stringify(key)}:${canonicalJsonStringify(propVal)}`)
+  }
+  return `{${entries.join(',')}}`
 }
 
 function safeBigIntToMoneyCents(value: bigint): MoneyCents | null {
@@ -694,7 +740,7 @@ export function detectSalesRowConflict(
           unitSalePriceCents: rec.unitSalePriceCents,
         }),
     )
-    .sort((a, b) => a.recordId.localeCompare(b.recordId))
+    .sort((a, b) => compareUnicodeCodePoints(a.recordId, b.recordId))
 
   const intraBatchSimilarRows: IntraBatchSimilarRowSummary[] = intraBatchPeers
     .filter((peer) => {
@@ -737,7 +783,7 @@ export function detectSalesRowConflict(
         expensePercentBasisPoints: null,
       }
     })
-    .sort((a, b) => a.rowId.localeCompare(b.rowId))
+    .sort((a, b) => compareUnicodeCodePoints(a.rowId, b.rowId))
 
   if (similarRecords.length === 0 && intraBatchSimilarRows.length === 0) {
     return null
@@ -755,7 +801,7 @@ export function detectSalesRowConflict(
       ...similarRecords.map((r) => formatExistingCandidateId(r.recordId)),
       ...intraBatchSimilarRows.map((r) => r.candidateId),
     ]),
-  ).sort()
+  ).sort(compareUnicodeCodePoints)
 
   const primaryExisting = similarRecords[0] ?? null
   const primaryPeer = intraBatchSimilarRows[0] ?? null
@@ -840,7 +886,7 @@ export function detectExpenseRowConflict(
           competence: rec.competence,
         }),
     )
-    .sort((a, b) => a.recordId.localeCompare(b.recordId))
+    .sort((a, b) => compareUnicodeCodePoints(a.recordId, b.recordId))
 
   const intraBatchSimilarRows: IntraBatchSimilarRowSummary[] = intraBatchPeers
     .filter((peer) => {
@@ -880,7 +926,7 @@ export function detectExpenseRowConflict(
         expensePercentBasisPoints: peer.revised.percentBasisPoints,
       }
     })
-    .sort((a, b) => a.rowId.localeCompare(b.rowId))
+    .sort((a, b) => compareUnicodeCodePoints(a.rowId, b.rowId))
 
   if (similarRecords.length === 0 && intraBatchSimilarRows.length === 0) {
     return null
@@ -898,7 +944,7 @@ export function detectExpenseRowConflict(
       ...similarRecords.map((r) => formatExistingCandidateId(r.recordId)),
       ...intraBatchSimilarRows.map((r) => r.candidateId),
     ]),
-  ).sort()
+  ).sort(compareUnicodeCodePoints)
 
   const primaryExisting = similarRecords[0] ?? null
   const primaryPeer = intraBatchSimilarRows[0] ?? null
@@ -1076,6 +1122,15 @@ export function validateReviewedSalesRow(
       severity: 'error',
       message: 'Identificador estável da linha (rowId) não pode estar vazio.',
     })
+  } else if (row.rowId.trim().length > MIGRATION_BATCH_CONFIRMATION_LIMITS.maxRowIdLength) {
+    errors.push({
+      rowId: row.rowId,
+      rowKind: 'sales',
+      field: 'row',
+      code: 'batch_limit_exceeded',
+      severity: 'error',
+      message: `Identificador da linha excede o limite de ${MIGRATION_BATCH_CONFIRMATION_LIMITS.maxRowIdLength} caracteres.`,
+    })
   }
 
   let canonicalOriginKey = ''
@@ -1110,6 +1165,64 @@ export function validateReviewedSalesRow(
       code: 'invalid_provenance',
       severity: 'error',
       message: err instanceof Error ? err.message : 'Proveniência da linha inválida.',
+    })
+  }
+
+  if (
+    row.provenance.fileName.trim().length > MIGRATION_BATCH_CONFIRMATION_LIMITS.maxFileNameLength ||
+    row.provenance.sheetName.trim().length >
+      MIGRATION_BATCH_CONFIRMATION_LIMITS.maxSheetNameLength ||
+    row.provenance.mappingVersion.trim().length >
+      MIGRATION_BATCH_CONFIRMATION_LIMITS.maxMappingVersionLength
+  ) {
+    errors.push({
+      rowId: row.rowId,
+      rowKind: 'sales',
+      field: 'row',
+      code: 'batch_limit_exceeded',
+      severity: 'error',
+      message: 'Metadados de proveniência da linha excedem os limites de tamanho permitidos.',
+    })
+  }
+
+  if (
+    (row.revised.productName ?? '').trim().length >
+    MIGRATION_BATCH_CONFIRMATION_LIMITS.maxFieldTextLength
+  ) {
+    errors.push({
+      rowId: row.rowId,
+      rowKind: 'sales',
+      field: 'productName',
+      code: 'batch_limit_exceeded',
+      severity: 'error',
+      message: `Descrição do produto excede o limite de ${MIGRATION_BATCH_CONFIRMATION_LIMITS.maxFieldTextLength} caracteres.`,
+    })
+  }
+
+  if (
+    (row.revised.notes ?? '').length > MIGRATION_BATCH_CONFIRMATION_LIMITS.maxNotesLength
+  ) {
+    errors.push({
+      rowId: row.rowId,
+      rowKind: 'sales',
+      field: 'row',
+      code: 'batch_limit_exceeded',
+      severity: 'error',
+      message: `Observação da linha excede o limite de ${MIGRATION_BATCH_CONFIRMATION_LIMITS.maxNotesLength} caracteres.`,
+    })
+  }
+
+  if (
+    (row.conflictResolution?.acknowledgedCandidateIds?.length ?? 0) >
+    MIGRATION_BATCH_CONFIRMATION_LIMITS.maxAcknowledgedCandidatesPerRow
+  ) {
+    errors.push({
+      rowId: row.rowId,
+      rowKind: 'sales',
+      field: 'conflictResolution',
+      code: 'batch_limit_exceeded',
+      severity: 'error',
+      message: 'Lista de candidatos reconhecidos excede o limite permitido.',
     })
   }
 
@@ -1547,7 +1660,7 @@ export function validateReviewedSalesRow(
 
   // Regras obrigatórias para confirmar como venda histórica legada (`confirm_legacy_sale`)
   const productTrimmed = (row.revised.productName ?? '').trim()
-  if (productTrimmed.length === 0) {
+  if (productTrimmed.length === 0 || normalizeTextToken(productTrimmed).length === 0) {
     errors.push({
       rowId: row.rowId,
       rowKind: 'sales',
@@ -1736,6 +1849,15 @@ export function validateReviewedExpenseRow(
       severity: 'error',
       message: 'Identificador estável da despesa (rowId) não pode estar vazio.',
     })
+  } else if (row.rowId.trim().length > MIGRATION_BATCH_CONFIRMATION_LIMITS.maxRowIdLength) {
+    errors.push({
+      rowId: row.rowId,
+      rowKind: 'expense',
+      field: 'row',
+      code: 'batch_limit_exceeded',
+      severity: 'error',
+      message: `Identificador da despesa excede o limite de ${MIGRATION_BATCH_CONFIRMATION_LIMITS.maxRowIdLength} caracteres.`,
+    })
   }
 
   let canonicalOriginKey = ''
@@ -1770,6 +1892,63 @@ export function validateReviewedExpenseRow(
       code: 'invalid_provenance',
       severity: 'error',
       message: err instanceof Error ? err.message : 'Proveniência da despesa inválida.',
+    })
+  }
+
+  if (
+    row.provenance.fileName.trim().length > MIGRATION_BATCH_CONFIRMATION_LIMITS.maxFileNameLength ||
+    row.provenance.sheetName.trim().length >
+      MIGRATION_BATCH_CONFIRMATION_LIMITS.maxSheetNameLength ||
+    row.provenance.mappingVersion.trim().length >
+      MIGRATION_BATCH_CONFIRMATION_LIMITS.maxMappingVersionLength
+  ) {
+    errors.push({
+      rowId: row.rowId,
+      rowKind: 'expense',
+      field: 'row',
+      code: 'batch_limit_exceeded',
+      severity: 'error',
+      message: 'Metadados de proveniência da despesa excedem os limites de tamanho permitidos.',
+    })
+  }
+
+  if (
+    row.revised.label.trim().length > MIGRATION_BATCH_CONFIRMATION_LIMITS.maxFieldTextLength
+  ) {
+    errors.push({
+      rowId: row.rowId,
+      rowKind: 'expense',
+      field: 'label',
+      code: 'batch_limit_exceeded',
+      severity: 'error',
+      message: `Descrição da despesa excede o limite de ${MIGRATION_BATCH_CONFIRMATION_LIMITS.maxFieldTextLength} caracteres.`,
+    })
+  }
+
+  if (
+    (row.revised.notes ?? '').length > MIGRATION_BATCH_CONFIRMATION_LIMITS.maxNotesLength
+  ) {
+    errors.push({
+      rowId: row.rowId,
+      rowKind: 'expense',
+      field: 'row',
+      code: 'batch_limit_exceeded',
+      severity: 'error',
+      message: `Observação da despesa excede o limite de ${MIGRATION_BATCH_CONFIRMATION_LIMITS.maxNotesLength} caracteres.`,
+    })
+  }
+
+  if (
+    (row.conflictResolution?.acknowledgedCandidateIds?.length ?? 0) >
+    MIGRATION_BATCH_CONFIRMATION_LIMITS.maxAcknowledgedCandidatesPerRow
+  ) {
+    errors.push({
+      rowId: row.rowId,
+      rowKind: 'expense',
+      field: 'conflictResolution',
+      code: 'batch_limit_exceeded',
+      severity: 'error',
+      message: 'Lista de candidatos reconhecidos excede o limite permitido.',
     })
   }
 
@@ -2147,7 +2326,10 @@ export function validateReviewedExpenseRow(
     })
   }
 
-  if (row.revised.label.trim().length === 0) {
+  if (
+    row.revised.label.trim().length === 0 ||
+    normalizeTextToken(row.revised.label).length === 0
+  ) {
     errors.push({
       rowId: row.rowId,
       rowKind: 'expense',
@@ -2377,7 +2559,8 @@ function canonicalizeIssues(
       message: issue.message,
     }))
     .sort((a, b) =>
-      `${a.code}::${a.severity}::${a.message}`.localeCompare(
+      compareUnicodeCodePoints(
+        `${a.code}::${a.severity}::${a.message}`,
         `${b.code}::${b.severity}::${b.message}`,
       ),
     )
@@ -2393,7 +2576,9 @@ function canonicalizeConflictResolution(
     action: resolution.action,
     targetExistingRecordId: resolution.targetExistingRecordId ?? null,
     acknowledgedCandidateIds: resolution.acknowledgedCandidateIds
-      ? [...resolution.acknowledgedCandidateIds].map((id) => id.trim()).sort()
+      ? [...resolution.acknowledgedCandidateIds]
+          .map((id) => id.trim())
+          .sort(compareUnicodeCodePoints)
       : null,
     note: resolution.note ?? null,
   }
@@ -2497,18 +2682,19 @@ function buildCanonicalContentObject(input: ReviewMigrationBatchInput): Record<s
   const sortedAuditFiles = [...input.auditFiles]
     .map(canonicalizeAuditFile)
     .sort((a, b) =>
-      `${String(a.contentSha256)}::${String(a.sheetIndex)}::${String(a.fileName)}::${String(a.mappingVersion)}`.localeCompare(
-        `${String(b.contentSha256)}::${String(b.sheetIndex)}::${String(b.fileName)}::${String(b.mappingVersion)}`,
+      compareUnicodeCodePoints(
+        `${String(a.contentSha256)}::${String(a.sheetIndex)}::${String(a.fileName)}::${String(a.sheetName)}::${String(a.mappingVersion)}::${String(a.preparedAt)}`,
+        `${String(b.contentSha256)}::${String(b.sheetIndex)}::${String(b.fileName)}::${String(b.sheetName)}::${String(b.mappingVersion)}::${String(b.preparedAt)}`,
       ),
     )
 
   const sortedSales = [...input.salesRows]
     .map(canonicalizeSalesRowForContentHash)
-    .sort((a, b) => String(a.rowId).localeCompare(String(b.rowId)))
+    .sort((a, b) => compareUnicodeCodePoints(String(a.rowId), String(b.rowId)))
 
   const sortedExpenses = [...input.expenseRows]
     .map(canonicalizeExpenseRowForContentHash)
-    .sort((a, b) => String(a.rowId).localeCompare(String(b.rowId)))
+    .sort((a, b) => compareUnicodeCodePoints(String(a.rowId), String(b.rowId)))
 
   return {
     contractVersion: MIGRATION_CONFIRMATION_CONTRACT_VERSION,
@@ -2526,10 +2712,11 @@ function buildCanonicalContentObject(input: ReviewMigrationBatchInput): Record<s
  * Vincula `auditFiles`, `provenance` completa (incluindo `fileName`, `sheetName`,
  * `mappingVersion`, `preparedAt`), `original` completo (incluindo totais informados/cache
  * e `sourceRowKind`), `revised`, seleção, disposições e decisões de conflito com
- * `acknowledgedCandidateIds`.
+ * `acknowledgedCandidateIds`, em JSON compacto com chaves ordenadas por code point
+ * Unicode (paridade bit-a-bit com PostgreSQL `internal.canonical_json_text`).
  */
 export function serializeCanonicalMigrationBatch(input: ReviewMigrationBatchInput): string {
-  return JSON.stringify(buildCanonicalContentObject(input))
+  return canonicalJsonStringify(buildCanonicalContentObject(input))
 }
 
 /**
@@ -2548,7 +2735,7 @@ export async function computeMigrationContentHash(
  * `userConfirmedEffect`.
  */
 export function serializeCanonicalCommandRequest(input: ConfirmMigrationBatchInput): string {
-  return JSON.stringify({
+  return canonicalJsonStringify({
     commandType: 'confirm_migration_batch' as const,
     expectedReviewVersion: input.expectedReviewVersion.trim().toLowerCase(),
     userConfirmedEffect: input.userConfirmedEffect,
@@ -2579,7 +2766,7 @@ function canonicalizeConflictForServerContext(
   return {
     kind: conflict.kind,
     sourceScope: conflict.sourceScope,
-    candidateIds: [...conflict.candidateIds].sort(),
+    candidateIds: [...conflict.candidateIds].sort(compareUnicodeCodePoints),
     revisionDiffersFromExisting: conflict.revisionDiffersFromExisting,
     existingRecord: conflict.existingRecord
       ? {
@@ -2608,20 +2795,20 @@ export async function computeMigrationReviewContextHash(params: {
   readonly salesRows: readonly ReviewedSalesRowResult[]
   readonly expenseRows: readonly ReviewedExpenseRowResult[]
 }): Promise<string> {
-  const canonicalContext = JSON.stringify({
+  const canonicalContext = canonicalJsonStringify({
     contractVersion: MIGRATION_CONFIRMATION_CONTRACT_VERSION,
     companyId: params.companyId.trim(),
     serverBusinessDate: params.serverBusinessDate,
     serverTimezone: params.serverTimezone,
     salesContexts: [...params.salesRows]
-      .sort((a, b) => a.rowId.localeCompare(b.rowId))
+      .sort((a, b) => compareUnicodeCodePoints(a.rowId, b.rowId))
       .map((row) => ({
         rowId: row.rowId,
         canonicalOriginKey: row.canonicalOriginKey,
         conflict: canonicalizeConflictForServerContext(row.conflict),
       })),
     expenseContexts: [...params.expenseRows]
-      .sort((a, b) => a.rowId.localeCompare(b.rowId))
+      .sort((a, b) => compareUnicodeCodePoints(a.rowId, b.rowId))
       .map((row) => ({
         rowId: row.rowId,
         canonicalOriginKey: row.canonicalOriginKey,
@@ -2753,6 +2940,7 @@ export async function evaluateMigrationBatchReview(
   const normalizedCompanyId = input.companyId.trim()
   const resolvedServerBusinessDate = serverContext.serverBusinessDate ?? null
   const resolvedServerTimezone = serverContext.serverTimezone ?? null
+  const batchLimits: MigrationBatchConfirmationLimits = MIGRATION_BATCH_CONFIRMATION_LIMITS
 
   if (normalizedCompanyId.length === 0) {
     batchErrors.push({
@@ -2765,19 +2953,155 @@ export async function evaluateMigrationBatchReview(
     })
   }
 
-  const rowOptions: ValidateRowOptions = {
-    companyId: normalizedCompanyId,
-    existingRecords: serverContext.existingRecords ?? [],
-    intraBatchSalesPeers: input.salesRows,
-    intraBatchExpensePeers: input.expenseRows,
-    serverBusinessDate: resolvedServerBusinessDate,
-    limits: serverContext.limits,
+  if (input.salesRows.length > batchLimits.maxSalesRowsPerBatch) {
+    batchErrors.push({
+      rowId: null,
+      rowKind: 'batch',
+      field: 'batch',
+      code: 'batch_limit_exceeded',
+      severity: 'error',
+      message: `Lote excede o limite de ${batchLimits.maxSalesRowsPerBatch} linhas de venda por revisão/confirmação.`,
+    })
+  }
+  if (input.expenseRows.length > batchLimits.maxExpenseRowsPerBatch) {
+    batchErrors.push({
+      rowId: null,
+      rowKind: 'batch',
+      field: 'batch',
+      code: 'batch_limit_exceeded',
+      severity: 'error',
+      message: `Lote excede o limite de ${batchLimits.maxExpenseRowsPerBatch} despesas por revisão/confirmação.`,
+    })
+  }
+  if (input.auditFiles.length > batchLimits.maxAuditFilesPerBatch) {
+    batchErrors.push({
+      rowId: null,
+      rowKind: 'batch',
+      field: 'batch',
+      code: 'batch_limit_exceeded',
+      severity: 'error',
+      message: `Lote excede o limite de ${batchLimits.maxAuditFilesPerBatch} arquivos de auditoria por confirmação.`,
+    })
   }
 
-  const reviewedSalesRows = input.salesRows.map((row) => validateReviewedSalesRow(row, rowOptions))
-  const reviewedExpenseRows = input.expenseRows.map((row) =>
-    validateReviewedExpenseRow(row, rowOptions),
-  )
+  // Pré-indexação O(N + M) para busca de candidatos sem varredura quadrática
+  const existingByOrigin = new Map<string, ExistingLegacyRecordSummary>()
+  const existingSalesByToken = new Map<string, ExistingLegacyRecordSummary[]>()
+  const existingExpensesByToken = new Map<string, ExistingLegacyRecordSummary[]>()
+
+  for (const rec of serverContext.existingRecords ?? []) {
+    if (rec.companyId.trim() !== normalizedCompanyId) {
+      continue
+    }
+    existingByOrigin.set(rec.canonicalOriginKey, rec)
+    const token = normalizeTextToken(rec.productOrLabel)
+    if (token.length === 0) {
+      continue
+    }
+    const targetMap = rec.recordKind === 'legacy_sale' ? existingSalesByToken : existingExpensesByToken
+    const list = targetMap.get(token)
+    if (list) {
+      list.push(rec)
+    } else {
+      targetMap.set(token, [rec])
+    }
+  }
+
+  const competingSalesByToken = new Map<string, MigrationSalesRowSubmissionInput[]>()
+  for (const row of input.salesRows) {
+    if (!isSalesRowCompetingForConfirmation(row)) {
+      continue
+    }
+    const token = normalizeTextToken(row.revised.productName ?? '')
+    if (token.length === 0) {
+      continue
+    }
+    const list = competingSalesByToken.get(token)
+    if (list) {
+      list.push(row)
+    } else {
+      competingSalesByToken.set(token, [row])
+    }
+  }
+
+  const competingExpensesByToken = new Map<string, MigrationExpenseRowSubmissionInput[]>()
+  for (const row of input.expenseRows) {
+    if (!isExpenseRowCompetingForConfirmation(row)) {
+      continue
+    }
+    const token = normalizeTextToken(row.revised.label)
+    if (token.length === 0) {
+      continue
+    }
+    const list = competingExpensesByToken.get(token)
+    if (list) {
+      list.push(row)
+    } else {
+      competingExpensesByToken.set(token, [row])
+    }
+  }
+
+  const reviewedSalesRows = input.salesRows.map((row) => {
+    let originKey: string
+    try {
+      originKey = buildCanonicalRowOriginKey({
+        companyId: normalizedCompanyId,
+        contentSha256: row.provenance.contentSha256,
+        sheetIndex: row.provenance.sheetIndex,
+        rowNumber: row.provenance.rowNumber,
+      })
+    } catch {
+      originKey = ''
+    }
+    const token = normalizeTextToken(row.revised.productName ?? '')
+    const exactCandidate = originKey.length > 0 ? existingByOrigin.get(originKey) : undefined
+    const similarCandidates = token.length > 0 ? (existingSalesByToken.get(token) ?? []) : []
+    const scopedExisting = exactCandidate
+      ? similarCandidates.some((c) => c.recordId === exactCandidate.recordId)
+        ? similarCandidates
+        : [exactCandidate, ...similarCandidates]
+      : similarCandidates
+    const scopedPeers = token.length > 0 ? (competingSalesByToken.get(token) ?? []) : []
+
+    return validateReviewedSalesRow(row, {
+      companyId: normalizedCompanyId,
+      existingRecords: scopedExisting,
+      intraBatchSalesPeers: scopedPeers,
+      serverBusinessDate: resolvedServerBusinessDate,
+      limits: serverContext.limits,
+    })
+  })
+
+  const reviewedExpenseRows = input.expenseRows.map((row) => {
+    let originKey: string
+    try {
+      originKey = buildCanonicalRowOriginKey({
+        companyId: normalizedCompanyId,
+        contentSha256: row.provenance.contentSha256,
+        sheetIndex: row.provenance.sheetIndex,
+        rowNumber: row.provenance.rowNumber,
+      })
+    } catch {
+      originKey = ''
+    }
+    const token = normalizeTextToken(row.revised.label)
+    const exactCandidate = originKey.length > 0 ? existingByOrigin.get(originKey) : undefined
+    const similarCandidates = token.length > 0 ? (existingExpensesByToken.get(token) ?? []) : []
+    const scopedExisting = exactCandidate
+      ? similarCandidates.some((c) => c.recordId === exactCandidate.recordId)
+        ? similarCandidates
+        : [exactCandidate, ...similarCandidates]
+      : similarCandidates
+    const scopedPeers = token.length > 0 ? (competingExpensesByToken.get(token) ?? []) : []
+
+    return validateReviewedExpenseRow(row, {
+      companyId: normalizedCompanyId,
+      existingRecords: scopedExisting,
+      intraBatchExpensePeers: scopedPeers,
+      serverBusinessDate: resolvedServerBusinessDate,
+      limits: serverContext.limits,
+    })
+  })
 
   // Detecta rowId repetido no lote (P1.2: impede ambiguidade de correspondência por identidade)
   const seenRowIds = new Set<string>()
@@ -3083,7 +3407,7 @@ export async function evaluateMigrationBatchReview(
       if (b.competenceKey === 'unknown') {
         return -1
       }
-      return a.competenceKey.localeCompare(b.competenceKey)
+      return compareUnicodeCodePoints(a.competenceKey, b.competenceKey)
     })
     .map((b) => ({ ...b }))
 

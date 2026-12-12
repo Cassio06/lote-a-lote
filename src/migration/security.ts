@@ -274,7 +274,7 @@ function sha256Pure(bytes: Uint8Array): string {
 export async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
   if (typeof globalThis.crypto?.subtle?.digest === 'function') {
     try {
-      const digestInput: BufferSource =
+      const digestInput: ArrayBuffer | Uint8Array<ArrayBuffer> =
         bytes.buffer instanceof ArrayBuffer &&
         bytes.byteOffset === 0 &&
         bytes.byteLength === bytes.buffer.byteLength
