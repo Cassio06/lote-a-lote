@@ -35,6 +35,7 @@ import { ThemeSelector } from './components/ThemeSelector'
 import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
 import { ExchangesSection } from './components/exchanges/ExchangesSection'
 import { resetAllPendingExchangeControllers } from './components/exchanges/pendingExchangeController'
+import { clearAllAdjustmentSessionState } from './components/adjustments'
 import { FinanceSection } from './components/finance/FinanceSection'
 import { resetAllPendingFinanceControllers } from './components/finance/pendingFinanceController'
 import { InventorySection } from './components/inventory/InventorySection'
@@ -464,6 +465,7 @@ export function App({
       resetAllPendingReservationControllers()
       clearAllPendingSaleCommandMarkers()
       resetAllPendingSaleControllers()
+      clearAllAdjustmentSessionState()
       clearAllPendingExchangeCommandMarkers()
       resetAllPendingExchangeControllers()
       clearAllPendingMigrationCommandMarkers()
@@ -1248,6 +1250,21 @@ export function App({
     setActiveSection('vendas')
   }, [])
 
+  const handleOpenSaleFromInventory = useCallback(
+    (saleId: string) => {
+      activeSaleIdRef.current = saleId
+      setSalesInitialId(saleId)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin(
+        selectedInventoryItemId ? { kind: 'estoque', itemId: selectedInventoryItemId } : null,
+      )
+      setActiveSection('vendas')
+    },
+    [selectedInventoryItemId],
+  )
+
   const handleConvertReservationToSale = useCallback((reservationId: string) => {
     setSalesInitialId(null)
     setSalesInitialItemIds(undefined)
@@ -1491,6 +1508,7 @@ export function App({
     resetAllPendingReservationControllers()
     clearAllPendingSaleCommandMarkers()
     resetAllPendingSaleControllers()
+    clearAllAdjustmentSessionState()
     clearAllPendingExchangeCommandMarkers()
     resetAllPendingExchangeControllers()
     clearAllPendingMigrationCommandMarkers()
@@ -1828,6 +1846,7 @@ export function App({
                 onOpenReservations={handleOpenReservationsFromInventory}
                 onSellItem={handleSellItemFromInventory}
                 onOpenSales={handleOpenSalesFromInventory}
+                onOpenSale={handleOpenSaleFromInventory}
                 onExchangeItem={handleExchangeItemFromInventory}
                 onOpenExchange={handleOpenExchangeFromInventory}
                 onOpenExchanges={handleOpenExchangesFromInventory}
@@ -1922,6 +1941,7 @@ export function App({
                 userId={user.id}
                 companyId={company.companyId}
                 service={salesService}
+                inventoryService={inventoryService}
                 initialSaleId={salesInitialId}
                 initialItemIds={salesInitialItemIds}
                 initialReservationId={salesInitialReservationId}
