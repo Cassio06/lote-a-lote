@@ -514,6 +514,11 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
   await waitForCondition(cdp, `(document.body.innerText ?? '').replace(/\\u00a0/g, ' ').includes(${JSON.stringify(brl(50_000))})`,
     'lucro do recorte exibido no Painel após a volta')
   await sleep(1500) // tempo para qualquer consulta tardia da volta ser registrada
+  // Lido antes de abrir o recorte, que moveria o foco. O app promete foco em #conteudo-principal ao voltar (App.tsx, focusAfterDashboardLink); não restaura rolagem nem o cartão.
+  const returnFocus = await cdp.eval('document.activeElement?.id ?? null')
+  if (returnFocus !== 'conteudo-principal') {
+    throw new Error(`A volta ao Painel deveria focar #conteudo-principal; foco em: ${returnFocus}`)
+  }
   const readWrappedField = (labelText) => cdp.eval(`(() => {
     const label = Array.from(document.querySelectorAll('label')).find((l) => (l.innerText || '').trim() === ${JSON.stringify(labelText)});
     const el = label ? (label.htmlFor ? document.getElementById(label.htmlFor) : label.querySelector('input, select, textarea')) : null;
@@ -537,11 +542,6 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
       call.body.p_start_month !== competenceKey || call.body.p_end_month !== competenceKey))
   if (strayCall) {
     throw new Error(`Consulta após a volta ao Painel usou outro recorte: ${JSON.stringify(strayCall.body)}`)
-  }
-  // O app promete foco em #conteudo-principal ao voltar (App.tsx, focusAfterDashboardLink); não restaura rolagem nem o cartão.
-  const returnFocus = await cdp.eval('document.activeElement?.id ?? null')
-  if (returnFocus !== 'conteudo-principal') {
-    throw new Error(`A volta ao Painel deveria focar #conteudo-principal; foco em: ${returnFocus}`)
   }
   return { layout, competenceKey, cashStart, cashEnd, exportedRows: rows.length, rankingFilter: rankingCategory }
 }
