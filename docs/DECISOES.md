@@ -48,6 +48,16 @@ Com a autorização de Cássio para avançar durante sua ausência, o Codex adot
 - Sinais e complementos efetivos entram no caixa na data de recebimento. Previsões ficam em campo próprio. Devoluções efetivas saem do caixa na data registrada e apontam para o recebimento. Uma retenção mantém e classifica o movimento existente. Esses eventos não reconhecem venda ou lucro de peça.
 - A conversão e o reaproveitamento de pagamentos existentes seguem para NEG-02. Essas regras de trabalho aplicam o RF-04 e os cenários CA-05/07 à primeira entrega de reservas.
 
+## Padrões da versão inicial da abertura (MIG-03) · 12/12/2026 · para revisão de Cássio
+
+Adotados durante a autonomia da madrugada para a primeira persistência da abertura (`mig-03-initial-defaults.v1`). Valem só para a versão inicial, não resolvem D-11/D-18 e estão registrados em [MIG-03-EFETIVACAO](tarefas/MIG-03-EFETIVACAO.md) §1. A **data de corte real e os valores reais de caixa, a receber e a pagar continuam abertos** (`MIG03-CUTOFF-REAL`) e nada aqui os codifica. Cássio pode mudar qualquer padrão: isso gera nova versão de padrões, sem editar aberturas já gravadas.
+
+- Fotografia de fim do dia no fuso da empresa, corte inclusivo. O mês atravessado permanece separado, com atestação explícita e sem dia inventado.
+- Uma abertura por empresa, imutável por operação comum e com recibo auditável. Correção futura exige evento compensatório próprio, sem apagamento nem segunda abertura.
+- Três naturezas de saldo com confirmação explícita e caixa único. Zero só com atestação e caixa de abertura negativo bloqueado. Detalhe a pagar e a receber é opcional e soma exatamente o total. Saldo inicial não é entrada, pagamento nem recebimento.
+- Peça reservada fica em revisão, sem criar reserva, sinal ou caixa. Unidade nova e vínculo de unidade existente são separados, valores da planilha não alteram o estoque vinculado e custo e data nulos são preservados.
+- Vínculo de sobreposição estritamente 1:1. Divergência permanece pendente, fora do total conciliado, com as duas fontes consultáveis. O resultado após ajustes pós-venda fica fora do contrato de gravação.
+
 ## Podem ser fechadas antes da tarefa afetada
 
 | ID | Proposta | Decisão solicitada e momento |

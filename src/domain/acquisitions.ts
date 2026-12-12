@@ -110,6 +110,7 @@ export const EVENT_TYPE_LABELS: Record<InventoryItemEventType, string> = {
   returned: 'Devolvido',
   discarded: 'Descartado',
   adjustment_note: 'Registro de ajuste / alocação',
+  opening_recorded: 'Entrada por abertura',
 }
 
 export const ALLOCATION_METHOD_LABELS: Record<CostAllocationMethod, string> = {

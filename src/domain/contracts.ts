@@ -57,6 +57,7 @@ export type InventoryItemEventType =
   | 'returned'
   | 'discarded'
   | 'adjustment_note'
+  | 'opening_recorded'
 
 export type LegacyDatePrecision = 'exact_date' | 'month_only' | 'unknown'
 

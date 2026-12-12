@@ -2,7 +2,7 @@
 
 Base técnica `c17427e013163c5535042f735625ffa670d5f475` (`origin/feat/neg-04`, NEG-04 aprovada), branch de trabalho `feat/mig-03`. Referências: `origin/docs/equipe-frontend:docs/tarefas/MIG-03-PREPARACAO.md` (sem merge), RF-10 §3.10.4 em [DOCUMENTO_MESTRE.md](../../DOCUMENTO_MESTRE.md), CA-29, CA-31 e CA-43, D-11/D-18 em [DECISOES.md](../DECISOES.md) e o contrato [MIG-02](MIG-02-CONTRATO.md).
 
-O contrato `mig-03-contract.v3` está em `src/migration/` (`openingTypes.ts`, `openingDomain.ts` e `index.ts`). `MigrationOpeningReviewService` expõe somente a prévia e a consulta de estado ao frontend. `createSupabaseMigrationOpeningReviewService` implementa as duas consultas sobre a migration `20261211002200_mig03_opening_review.sql` (§4.2). A ligação no App e a gravação ficam para incrementos próprios. A gravação segue vinculada às decisões da seção 5.
+O contrato `mig-03-contract.v3` está em `src/migration/` (`openingTypes.ts`, `openingDomain.ts` e `index.ts`). `MigrationOpeningReviewService` expõe somente a prévia e a consulta de estado ao frontend. `createSupabaseMigrationOpeningReviewService` implementa as duas consultas sobre a migration `20261211002200_mig03_opening_review.sql` (§4.2). A ligação no App e a gravação ficam para incrementos próprios. A gravação segue vinculada às decisões da seção 5 e, para a versão inicial, aos padrões registrados em [MIG-03-EFETIVACAO](MIG-03-EFETIVACAO.md) §1 (revisão de Cássio pendente). O esquema de persistência (`20261211002400`) e o plano do comando `confirm_migration_opening` estão nesse documento.
 
 ---
 
@@ -113,7 +113,7 @@ Reaproveita o desenho `candidateCoverage` da MIG-02 (`complete` ou `partial_boun
 
 ## 5. Decisões de negócio ainda abertas
 
-Nenhuma é eleita pelo código. `OPENING_PENDING_DECISIONS` traz pergunta e comportamento provisório. `OPENING_PENDING_POLICIES_SNAPSHOT` nunca contém valor resolvido (coberto por teste).
+A coluna de comportamento abaixo é o comportamento do contrato puro. Para a persistência, a versão inicial adota padrões provisórios que coincidem com ele ([MIG-03-EFETIVACAO](MIG-03-EFETIVACAO.md) §1) e **não resolvem** as decisões: a tabela segue como estava, e `MIG03-CUTOFF-REAL` continua aberta e fora desses padrões. Nenhuma é eleita pelo código. `OPENING_PENDING_DECISIONS` traz pergunta e comportamento provisório. `OPENING_PENDING_POLICIES_SNAPSHOT` nunca contém valor resolvido (coberto por teste).
 
 | ID | Origem | Pergunta | Comportamento enquanto aberta |
 | --- | --- | --- | --- |
@@ -168,7 +168,9 @@ Continuam abertas as decisões herdadas de D-11/D-18 (consolidação geral com o
 
 `tests/integration/supabase-mig03-opening-review.test.ts` roda o serviço contra as RPCs reais e compara o resultado com a avaliação pura sobre as listas completas. Cobre autorização, isolamento, alvos, limites, truncamento, mudança de versão e um lote de 5.000 unidades dentro dos 8 s da API, sem alterar nenhuma tabela. `supabase-mig03-opening-review-http.test.ts` repete o caminho com Auth e PostgREST.
 
-Pendente para os próximos incrementos: comando de gravação, concorrência real, rollback e uso no celular.
+Checkpoint de efetivação (`feat/mig-03-efetivacao`): o esquema de persistência está provado em `supabase-mig03-opening-persistence-schema.test.ts` (21 provas) e o comando de gravação tem plano preciso em [MIG-03-EFETIVACAO](MIG-03-EFETIVACAO.md) §3 a §5, sem implementação.
+
+Pendente para os próximos incrementos: comando de gravação, validação em servidor com paridade, concorrência real, rollback e uso no celular.
 
 ## 8. Ownership e ordem
 

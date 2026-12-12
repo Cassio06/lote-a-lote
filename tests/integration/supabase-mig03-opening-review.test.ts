@@ -449,7 +449,14 @@ describe('MIG-03 · autorização e forma do pedido', () => {
       'public.review_migration_opening',
     ])
     expect(functions.rows.some((row) => row.anon)).toBe(false)
-    expect(functions.rows.every((row) => row.volatility !== 'v')).toBe(true)
+    // Nenhuma função da revisão grava. As únicas voláteis são os gatilhos de defesa do esquema de
+    // persistência (20261211002400), que só disparam em escritas e não são executáveis pelo cliente.
+    const volatile = functions.rows.filter((row) => row.volatility === 'v')
+    expect(volatile.map((row) => row.name)).toEqual([
+      'internal.assert_opening_balance_breakdown_exact',
+      'internal.assert_opening_child_in_opening_transaction',
+    ])
+    expect(volatile.some((row) => row.authenticated || row.anon)).toBe(false)
   })
 
   it('recusa campo do servidor, tipo errado, empresa trocada e lote acima do limite', async () => {
