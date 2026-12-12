@@ -2096,6 +2096,24 @@ export function validateReviewedSalesRow(
     (totalCostDivergenceCents !== null && totalCostDivergenceCents !== 0) ||
     (totalRevenueDivergenceCents !== null && totalRevenueDivergenceCents !== 0)
 
+  // D-11: o custo total que a planilha informa é ignorado quando a pessoa declara custo ausente.
+  // Total informado zero ou ausente não exige ciência. Reaproveita subtotalDivergenceConfirmed.
+  if (
+    hasConfirmedAbsentCost &&
+    (row.original.informedTotalCostCents ?? 0) > 0 &&
+    !row.revised.subtotalDivergenceConfirmed
+  ) {
+    errors.push({
+      rowId: row.rowId,
+      rowKind: 'sales',
+      field: 'subtotals',
+      code: 'absent_cost_ignores_informed_total',
+      severity: 'error',
+      message:
+        'A planilha informa um custo total para esta venda, mas ela será confirmada sem custo e esse total será ignorado. Confirme que está ciente.',
+    })
+  }
+
   if (hasSubtotalDivergence && !row.revised.subtotalDivergenceConfirmed) {
     errors.push({
       rowId: row.rowId,

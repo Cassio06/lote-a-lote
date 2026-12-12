@@ -24,6 +24,7 @@ import {
   evaluateOpeningReview,
   findForbiddenOpeningPayloadKeys,
   formatOverlapPairKey,
+  isOverlapPairCostUnknown,
   evaluateOpeningIdempotentCommand,
   buildReviewOpeningResult,
   isUncertainOpeningOutcome,
@@ -744,6 +745,42 @@ describe('MIG-03 · sobreposição de fontes (CA-43)', () => {
       costCoverage: 'complete',
     })
     expect(result.canConfirm).toBe(true)
+  })
+
+  it('custo desconhecido em qualquer lado (ou nos dois) diverge: vincular cai em pending_value_decision (D-11)', () => {
+    const cases: readonly [string, Partial<ExistingLegacyRecordSummary>, Partial<OperationalSaleSummary>][] = [
+      ['legado sem custo', { unitCostCents: null, totalCostCents: null }, {}],
+      ['venda sem custo', {}, { totalCostCents: null }],
+      ['os dois sem custo', { unitCostCents: null, totalCostCents: null }, { totalCostCents: null }],
+    ]
+    for (const [label, legacyOverrides, saleOverrides] of cases) {
+      const unknown = serverContext({
+        existingLegacyRecords: [legacySale('l-1', monthOnly(2026, 11), legacyOverrides)],
+        operationalSales: [operationalSale('s-1', saleOverrides)],
+      })
+      const unreconciled = evaluateOpeningReview(review(), unknown)
+      const pair = unreconciled.effectSummary.overlap.candidatePairs[0]!.pair
+      expect(pair.valuesDiverge, label).toBe(true)
+      expect(isOverlapPairCostUnknown(pair), label).toBe(true)
+      expect(pair.fieldComparisons.find((entry) => entry.field === 'totalRevenueCents')?.comparison, label).toBe('equal')
+      expect(pair.fieldComparisons.find((entry) => entry.field === 'totalCostCents')?.comparison, label).toBe('different')
+
+      const linked = evaluateOpeningReview(review({ overlapDecisions: [decide('link_same_fact')] }), unknown)
+      expect(linked.effectSummary.overlap.pendingValueDecisionPairs, label).toBe(1)
+      expect(linked.effectSummary.overlap.linkedPairs, label).toBe(0)
+      expect(codes(linked), label).toContain('overlap_values_diverge')
+    }
+
+    // Custos conhecidos e iguais seguem como vínculo limpo; conhecidos e diferentes seguem divergentes.
+    const equal = evaluateOpeningReview(review(), context()).effectSummary.overlap.candidatePairs[0]!.pair
+    expect(equal.valuesDiverge).toBe(false)
+    expect(isOverlapPairCostUnknown(equal)).toBe(false)
+    const different = evaluateOpeningReview(
+      review(),
+      context({ operationalSales: [operationalSale('s-1', { totalCostCents: cents(90_000) })] }),
+    ).effectSummary.overlap.candidatePairs[0]!.pair
+    expect(different.valuesDiverge).toBe(true)
+    expect(isOverlapPairCostUnknown(different)).toBe(false)
   })
 
   it('ocorrência distinta soma as duas; mantida sem conciliar exclui o legado', () => {

@@ -14,7 +14,7 @@ import { review, seedLegacySales, serviceAs } from './mig03-opening-fixtures'
  * Invariantes (cada código de bloqueio abaixo corresponde a uma):
  *  - sealed_not_linked          o par selado é `link_same_fact` + `linked` + sem divergência;
  *  - sealed_comparison_unequal  toda comparação selada (receita e custo) é `equal`; a divergência selada
- *                               ignora custo NULL (`coalesce(..., false)`), então só o estado não basta;
+ *                               trata custo NULL como divergente; a comparação selada também é conferida;
  *  - legacy_missing/sale_missing as duas pontas existem (a FK não vale em restauração privilegiada);
  *  - competence_mismatch        mesma competência nas duas pontas;
  *  - legacy_cardinality         o registro legado tem exatamente um candidato e uma decisão;

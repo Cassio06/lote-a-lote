@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { Client } from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { parseLegacyBusinessDate, parseMoneyCents, type LegacyBusinessDate } from '../../src/domain/contracts'
-import { evaluateMigrationBatchReview } from '../../src/migration/confirmationDomain'
+import { buildCanonicalRowOriginKey, evaluateMigrationBatchReview } from '../../src/migration/confirmationDomain'
 import type {
+  ExistingLegacyRecordSummary,
   MigrationAuditFileEntry,
   MigrationSalesRowSubmissionInput,
   ReviewMigrationBatchInput,
@@ -115,6 +116,10 @@ interface RowOptions {
   readonly price?: number | null
   readonly zero?: boolean
   readonly absent?: boolean
+  /** Custo total que a planilha informa para a linha (centavos). */
+  readonly informedTotal?: number
+  /** Ciência explícita (subtotalDivergenceConfirmed). */
+  readonly aware?: boolean
   readonly competence?: LegacyBusinessDate
   readonly disposition?: MigrationSalesRowSubmissionInput['disposition']
   readonly sameFile?: PreparedProvenance
@@ -143,8 +148,8 @@ function sale(options: RowOptions): MigrationSalesRowSubmissionInput {
       rawUnitSalePrice: price === null ? null : 'valor',
       unitSalePriceCents: price === null ? null : cents(price),
       isExplicitZeroSalePrice: price === 0,
-      informedTotalCostCents: null,
-      informedTotalCostSource: 'absent',
+      informedTotalCostCents: options.informedTotal === undefined ? null : cents(options.informedTotal),
+      informedTotalCostSource: options.informedTotal === undefined ? 'absent' : 'formula_cache',
       informedTotalRevenueCents: null,
       informedTotalRevenueSource: 'absent',
       suggestedCompetence: options.competence ?? MARCH_2026,
@@ -161,7 +166,7 @@ function sale(options: RowOptions): MigrationSalesRowSubmissionInput {
         unitSalePriceZeroConfirmed: false,
         ...(options.absent === undefined ? {} : { unitCostAbsentConfirmed: options.absent }),
       },
-      subtotalDivergenceConfirmed: false,
+      subtotalDivergenceConfirmed: options.aware === true,
       competence: options.competence ?? MARCH_2026,
       notes: null,
     },
@@ -197,7 +202,10 @@ interface ServerRow {
   readonly hasConfirmedZeroCost: boolean
   readonly calculatedTotalCostCents: string | number | null
   readonly calculatedTotalRevenueCents: string | number | null
-  readonly conflict: { readonly kind: string } | null
+  readonly conflict: {
+    readonly kind: string
+    readonly fieldComparisons: readonly { readonly field: string; readonly comparison: string; readonly incomingDisplay: string; readonly existingDisplay: string }[]
+  } | null
   readonly fieldErrors: readonly { readonly code: string }[]
 }
 
@@ -462,6 +470,110 @@ describe('MIG-02 · custo ausente declarado (D-11)', () => {
     for (const row of local.salesRows) {
       expect([row.rowId, row.conflict?.kind ?? null]).toEqual([row.rowId, intraConflict.get(row.rowId)])
     }
+  })
+
+  it('custo total informado na planilha: declarar custo ausente exige ciência no servidor, com paridade TS/SQL; total zero ou ausente não exige', async () => {
+    const withoutAwareness = sale({ rowId: 'sem-ciencia', product: 'Fonte com total A', absent: true, informedTotal: 45_000 })
+    const aware = sale({ rowId: 'com-ciencia', product: 'Fonte com total B', absent: true, informedTotal: 45_000, aware: true })
+    const zeroTotal = sale({ rowId: 'total-zero', product: 'Fonte total zero', absent: true, informedTotal: 0 })
+    const noTotal = sale({ rowId: 'total-ausente', product: 'Fonte sem total', absent: true })
+    const blankWithTotal = sale({ rowId: 'branco-com-total', product: 'Fonte em branco', informedTotal: 45_000 })
+    const known = sale({ rowId: 'conhecido', product: 'Fonte conhecida', cost: 45_000, informedTotal: 45_000 })
+    const input = batch(a, [withoutAwareness, aware, zeroTotal, noTotal, blankWithTotal, known])
+
+    const server = await serverReview(a, input)
+    const byId = new Map(server.salesRows.map((row) => [row.rowId, row]))
+    const codes = (id: string) => byId.get(id)!.fieldErrors.map((e) => e.code)
+    expect(codes('sem-ciencia')).toEqual(['absent_cost_ignores_informed_total'])
+    expect(byId.get('sem-ciencia')!.reviewState).toBe('validation_error')
+    expect(codes('com-ciencia')).toEqual([])
+    expect(byId.get('com-ciencia')!.hasConfirmedAbsentCost).toBe(true)
+    expect(codes('total-zero')).toEqual([])
+    expect(codes('total-ausente')).toEqual([])
+    expect(codes('branco-com-total')).toEqual(['missing_unit_cost_blocks_confirmation'])
+    expect(codes('conhecido')).toEqual([])
+    expect(server.canConfirm).toBe(false)
+
+    // Paridade com o TypeScript: mesmo hash, mesmo estado e mesmos códigos.
+    const local = await evaluateMigrationBatchReview(input)
+    expect(local.contentHash).toBe(server.contentHash)
+    for (const row of local.salesRows) {
+      const remote = byId.get(row.rowId)!
+      expect([row.rowId, row.reviewState]).toEqual([row.rowId, remote.reviewState])
+      expect(row.fieldErrors.map((e) => e.code).sort()).toEqual(remote.fieldErrors.map((e) => e.code).sort())
+    }
+
+    // A confirmação recusa o lote com a linha sem ciência e nada é gravado.
+    const refused = await confirmBatch(a, input, 'total-recusa', server.reviewVersion)
+    expect(refused.error?.code).toBe('P0422')
+    expect(await legacyRows(a)).toHaveLength(0)
+
+    // Com ciência (e sem as linhas inválidas), o lote confirma e o total informado não vira custo.
+    const ok = batch(a, [aware, zeroTotal, noTotal, known])
+    const confirmed = await confirmBatch(a, ok, 'total-ok')
+    expect(confirmed.error).toBeNull()
+    const stored = await legacyRows(a)
+    expect(stored).toHaveLength(4)
+    expect(stored.filter((row) => row.unit_cost_cents === null)).toHaveLength(3)
+    expect(stored.filter((row) => row.unit_cost_absent_confirmed)).toHaveLength(3)
+    expect(stored.every((row) => row.unit_cost_cents === null || row.total_cost_cents === row.unit_cost_cents)).toBe(true)
+  })
+
+  it('reimportação da mesma origem: custo ausente dos dois lados compara como igual; ausente contra zero ou conhecido segue diferente, com paridade TS/SQL', async () => {
+    const original = sale({ rowId: 'origem-ausente', product: 'Fonte reimportada', absent: true, price: 60_000 })
+    expect((await confirmBatch(a, batch(a, [original]), 'reimport-base')).error).toBeNull()
+    const record = (
+      await client.query<{ id: string; imported_at: string }>(
+        'select id, imported_at::text from public.legacy_sales_records where company_id = $1',
+        [a.company],
+      )
+    ).rows[0]!
+    const prov = original.provenance
+    const existing: ExistingLegacyRecordSummary = {
+      recordId: record.id,
+      recordKind: 'legacy_sale',
+      companyId: a.company,
+      canonicalOriginKey: buildCanonicalRowOriginKey({
+        companyId: a.company,
+        contentSha256: prov.contentSha256,
+        sheetIndex: prov.sheetIndex,
+        rowNumber: prov.rowNumber,
+      }),
+      provenance: {
+        ...prov,
+        importedByUserId: a.user,
+        importedAt: new Date(record.imported_at).toISOString(),
+      },
+      productOrLabel: 'Fonte reimportada',
+      competence: MARCH_2026,
+      quantity: 1,
+      unitCostCents: null,
+      unitSalePriceCents: cents(60_000),
+      totalCostCents: null,
+      totalRevenueCents: cents(60_000),
+      expenseAmountCents: null,
+      expensePercentBasisPoints: null,
+    }
+
+    const costOf = (row: ServerRow | undefined) =>
+      row?.conflict?.fieldComparisons.find((entry) => entry.field === 'unitCostCents')
+    const variants = [
+      sale({ rowId: 'igual', product: 'Fonte reimportada', absent: true, price: 60_000, sameFile: prov }),
+      sale({ rowId: 'zero', product: 'Fonte reimportada', cost: 0, zero: true, price: 60_000, sameFile: prov }),
+      sale({ rowId: 'conhecido', product: 'Fonte reimportada', cost: 1_000, price: 60_000, sameFile: prov }),
+    ]
+    for (const variant of variants) {
+      const input = batch(a, [variant])
+      const server = await serverReview(a, input)
+      const remote = server.salesRows[0]!
+      expect(remote.conflict?.kind, variant.rowId).toBe('exact_origin_already_confirmed')
+      const local = (await evaluateMigrationBatchReview(input, { existingRecords: [existing] })).salesRows[0]!
+      const localCost = local.conflict?.fieldComparisons.find((entry) => entry.field === 'unitCostCents')
+      expect(localCost?.comparison, variant.rowId).toBe(costOf(remote)?.comparison)
+      expect(costOf(remote)?.comparison, variant.rowId).toBe(variant.rowId === 'igual' ? 'equal' : 'different')
+    }
+    const same = costOf((await serverReview(a, batch(a, [variants[0]!]))).salesRows[0])
+    expect(same).toMatchObject({ incomingDisplay: 'Ausente', existingDisplay: 'Ausente' })
   })
 
   it('isola as empresas: B não confirma na empresa A, não enxerga os registros e a mesma origem existe nas duas', async () => {

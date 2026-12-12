@@ -1167,6 +1167,32 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       expect(receipt.rowOutcomes[0]?.existingRecordId).toBe('legacy-sale-001')
     })
 
+    it('reimportação da mesma origem com custo ausente nos dois lados compara o custo como igual', () => {
+      const existing = makeExistingSaleRecord({ unitCostCents: null, totalCostCents: null })
+      const absentRow = makeSalesRow({
+        originalOverrides: { informedTotalCostCents: null },
+        revisedOverrides: {
+          unitCostCents: null,
+          zeroConfirmations: {
+            unitCostZeroConfirmed: false,
+            unitSalePriceZeroConfirmed: false,
+            unitCostAbsentConfirmed: true,
+          },
+        },
+      })
+      const sameOrigin = validateReviewedSalesRow(absentRow, { companyId: COMPANY_A, existingRecords: [existing] })
+      const cost = sameOrigin.conflict?.fieldComparisons.find((entry) => entry.field === 'unitCostCents')
+      expect(sameOrigin.conflict?.kind).toBe('exact_origin_already_confirmed')
+      expect(cost?.comparison).toBe('equal')
+      // Ausente contra custo conhecido, e zero contra ausente, continuam diferentes.
+      const knownExisting = makeExistingSaleRecord()
+      const againstKnown = validateReviewedSalesRow(absentRow, { companyId: COMPANY_A, existingRecords: [knownExisting] })
+      expect(againstKnown.conflict?.fieldComparisons.find((entry) => entry.field === 'unitCostCents')?.comparison).toBe('different')
+      const zeroExisting = makeExistingSaleRecord({ unitCostCents: cents(0), totalCostCents: cents(0) })
+      const againstZero = validateReviewedSalesRow(absentRow, { companyId: COMPANY_A, existingRecords: [zeroExisting] })
+      expect(againstZero.conflict?.fieldComparisons.find((entry) => entry.field === 'unitCostCents')?.comparison).toBe('different')
+    })
+
     it('bloqueia sobrescrita silenciosa quando mesma origem já confirmada recebe valores revisados diferentes', () => {
       const existing = makeExistingSaleRecord()
       const editedSameOrigin = makeSalesRow({
@@ -1426,6 +1452,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       const absent = validateReviewedSalesRow(
         makeSalesRow({
           rowId: 'ab-ok',
+          originalOverrides: { informedTotalCostCents: null },
           revisedOverrides: {
             ...absentRevised,
             zeroConfirmations: {
@@ -1448,6 +1475,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       const noRevenue = validateReviewedSalesRow(
         makeSalesRow({
           rowId: 'ab-norev',
+          originalOverrides: { informedTotalCostCents: null },
           revisedOverrides: {
             ...absentRevised,
             unitSalePriceCents: null,
@@ -1468,6 +1496,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       const both = validateReviewedSalesRow(
         makeSalesRow({
           rowId: 'ab-both',
+          originalOverrides: { informedTotalCostCents: null },
           revisedOverrides: {
             ...absentRevised,
             zeroConfirmations: {
@@ -1506,10 +1535,67 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       )
     })
 
+    it('custo ausente com total informado na planilha exige ciência própria; total zero ou ausente não exige', async () => {
+      const absentChoice = {
+        unitCostZeroConfirmed: false,
+        unitSalePriceZeroConfirmed: false,
+        unitCostAbsentConfirmed: true,
+      }
+      const build = (
+        rowId: string,
+        informedTotalCostCents: ReturnType<typeof cents> | null,
+        subtotalDivergenceConfirmed = false,
+      ) =>
+        makeSalesRow({
+          rowId,
+          originalOverrides: { informedTotalCostCents },
+          revisedOverrides: {
+            unitCostCents: null,
+            zeroConfirmations: absentChoice,
+            subtotalDivergenceConfirmed,
+          },
+        })
+
+      const ignored = validateReviewedSalesRow(build('inf-1', cents(180_000)), { companyId: COMPANY_A })
+      expect(ignored.reviewState).toBe('validation_error')
+      expect(ignored.fieldErrors).toEqual([
+        expect.objectContaining({ field: 'subtotals', code: 'absent_cost_ignores_informed_total' }),
+      ])
+      expect(ignored.fieldErrors[0]?.message).toMatch(/total será ignorado/)
+
+      // Com a ciência explícita (mesma marca de subtotal), a linha confirma.
+      const aware = validateReviewedSalesRow(build('inf-2', cents(180_000), true), { companyId: COMPANY_A })
+      expect(aware.fieldErrors).toHaveLength(0)
+      expect(aware.hasConfirmedAbsentCost).toBe(true)
+
+      // Total informado zero ou ausente não exige ciência.
+      for (const [rowId, informed] of [['inf-3', cents(0)], ['inf-4', null]] as const) {
+        const row = validateReviewedSalesRow(build(rowId, informed), { companyId: COMPANY_A })
+        expect(row.fieldErrors).toHaveLength(0)
+      }
+
+      // Sem a escolha de ausência a regra não se aplica (o custo em branco já bloqueia por outro motivo).
+      const blank = validateReviewedSalesRow(
+        makeSalesRow({ rowId: 'inf-5', revisedOverrides: { unitCostCents: null } }),
+        { companyId: COMPANY_A },
+      )
+      expect(blank.fieldErrors.map((e) => e.code)).toEqual(['missing_unit_cost_blocks_confirmation'])
+
+      // O pedido antigo (custo conhecido, total informado) mantém o mesmo hash e a mesma avaliação.
+      const known = makeSalesRow({ rowId: 'inf-6' })
+      expect(validateReviewedSalesRow(known, { companyId: COMPANY_A }).fieldErrors).toHaveLength(0)
+    })
+
     it('custo ausente: o resumo conta as vendas sem custo e a forma canônica só muda quando a escolha é verdadeira', async () => {
-      const row = makeSalesRow({ rowId: 'ab-hash', revisedOverrides: { unitCostCents: null } })
+      const noTotal = { informedTotalCostCents: null }
+      const row = makeSalesRow({
+        rowId: 'ab-hash',
+        originalOverrides: noTotal,
+        revisedOverrides: { unitCostCents: null },
+      })
       const explicitFalse = makeSalesRow({
         rowId: 'ab-hash',
+        originalOverrides: noTotal,
         revisedOverrides: {
           unitCostCents: null,
           zeroConfirmations: {
@@ -1521,6 +1607,7 @@ describe('MIG-02 · Contrato aditivo de confirmação, conflitos e reconciliaç�
       })
       const chosen = makeSalesRow({
         rowId: 'ab-hash',
+        originalOverrides: noTotal,
         revisedOverrides: {
           unitCostCents: null,
           zeroConfirmations: {
