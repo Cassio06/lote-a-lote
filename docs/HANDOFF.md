@@ -5,19 +5,20 @@
 ## Base
 
 - Base integrada aceita: `feat/mig05-relatorio-previa` em `9607eba`. CI [49011880653](https://github.com/Cassio06/hardware-manager/actions/runs/49011880653) verde, com lint, typecheck, unitários, build, integração Supabase e E2E Chromium.
-- Em revisão: `test/mvp01-conflito-sessao-expirada` em `bba6c00`. Prova CA-17 de `version_conflict` e sessão expirada (401 simulado), com aviso de sessão expirada no login. Delta revisado sem divergência. CI [49012787284](https://github.com/Cassio06/hardware-manager/actions/runs/49012787284) a confirmar.
-- Governança: `docs/handoff-claude` (sobre `bba6c00`).
+- `test/mvp01-conflito-sessao-expirada` em `bba6c00`: prova CA-17 de `version_conflict` e sessão expirada (401 simulado), com aviso de sessão expirada no login. Revisado e CI [49012787284](https://github.com/Cassio06/hardware-manager/actions/runs/49012787284) verde.
+- `docs/handoff-claude` em `a5b8714` (sobre `bba6c00`): governança do Claude.
+- Em revisão: `test/mvp01-recuperacao-preco` em `e3b8f90` (sobre `a5b8714`). Cenário 8 do CA-17: resposta perdida na alteração de preço, recuperada só por consulta, com 1 execução e 1 evento no banco e marcador em `sessionStorage` removido. Local: tsc, eslint, vitest src (1832) e build verdes. CA-17 completo verde 2× em Supabase descartável. CI a confirmar.
 - 20 de 25 marcos obrigatórios com aceite técnico.
 
 ## Frente ativa: MVP-01
 
 Cobertura E2E do CA-17 (`scripts/verify-mvp01-ca17-app-supabase-e2e.mjs`): reconsulta entre sessões, offline e reconexão, resposta segurada, conflito de versão e sessão expirada. CA-20 (venda em 320, 390 e 1280 px) está em `verify-neg02`. A recuperação após resposta perdida está provada em troca (`verify-neg03`, CA-10) e reserva (`verify-neg01`).
 
-Tarefa atual: [MVP-01-RECUPERACAO-PRECO](tarefas/MVP-01-RECUPERACAO-PRECO.md). Prova de resposta perdida em alteração de preço.
+Última tarefa: [MVP-01-RECUPERACAO-PRECO](tarefas/MVP-01-RECUPERACAO-PRECO.md), entregue em `e3b8f90`. Limites: a queda é simulada via CDP, o teste roda em Chromium headless, e o contrato citava `localStorage`, mas o app usa `sessionStorage`.
 
 ## Próximos passos
 
-1. Confirmar o CI de `bba6c00` e fechar a tarefa de recuperação de preço.
+1. Confirmar o CI de `test/mvp01-recuperacao-preco`.
 2. Avaliar a cobertura E2E de CA-46 (detalhe de ranking do Painel no celular) e da jornada encadeada compra → troca → venda → Painel.
 3. Renovação de sessão por refresh token real (hoje a expiração é simulada na resposta HTTP).
 
