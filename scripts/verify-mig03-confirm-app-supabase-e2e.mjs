@@ -370,6 +370,7 @@ async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, descript
     `Boolean(document.body) && !(document.body.innerText || '').includes('Conferindo a abertura') && (document.body.innerText || '').includes('Resultado da conferência') && (document.body.innerText || '').includes('Entendo o efeito e quero confirmar esta abertura')`,
     'conferência válida concluída e ciência liberada',
   )
+  await waitForText(cdp, 'Lançamentos de caixa até o corte')
 }
 
 async function queryCompanyCounts(pgClient, companyId) {
@@ -377,6 +378,7 @@ async function queryCompanyCounts(pgClient, companyId) {
     'company_openings',
     'opening_stock_units',
     'opening_balances',
+    'opening_cash_coverage_evidence',
     'inventory_items',
     'inventory_item_events',
     'cash_entries',
@@ -391,6 +393,26 @@ async function queryCompanyCounts(pgClient, companyId) {
     out[t] = res.rows[0].n
   }
   return out
+}
+
+async function verifyOpeningCashEvidence(pgClient, companyId, referenceDateIso) {
+  const { rows } = await pgClient.query(
+    `select o.contract_version as "openingVersion", b.amount_cents::text as "openingCents",
+            e.reference_date::text as "cutoffDate", (e.bound_review_version = o.review_version) as bound,
+            e.cutoff_entry_count::text as count, e.cutoff_inflows_cents::text as inflows,
+            e.cutoff_outflows_cents::text as outflows
+       from public.company_openings o
+       join public.opening_cash_coverage_evidence e on e.company_id = o.company_id and e.opening_id = o.id
+       join public.opening_balances b on b.company_id = o.company_id and b.opening_id = o.id and b.nature = 'cash'
+      where o.company_id = $1`,
+    [companyId],
+  )
+  const [evidence] = rows
+  if (rows.length !== 1 || evidence.openingVersion !== 'mig-03-contract.v4' || !evidence.bound ||
+      evidence.cutoffDate !== referenceDateIso || evidence.openingCents !== '250000' ||
+      evidence.count !== '0' || evidence.inflows !== '0' || evidence.outflows !== '0') {
+    throw new Error(`Evidência do caixa de abertura divergente: ${JSON.stringify(rows)}`)
+  }
 }
 
 async function main() {
@@ -555,6 +577,7 @@ async function main() {
     await clickButton(cdp, 'Verificar abertura no servidor', 'main', true)
     await waitForText(cdp, 'Recibo da abertura confirmada')
     await waitForText(cdp, 'recibo foi recuperado sem duplicação')
+    await waitForText(cdp, 'Evidência de caixa da abertura')
 
     const markersAfterRecover = await cdp.eval(`(() => {
       let count = 0;
@@ -577,6 +600,7 @@ async function main() {
       countsA.company_openings !== 1 ||
       countsA.opening_stock_units !== 3 ||
       countsA.opening_balances !== 3 ||
+      countsA.opening_cash_coverage_evidence !== 1 ||
       countsA.inventory_items !== 2 ||
       countsA.inventory_item_events !== 2 ||
       countsA.cash_entries !== 0 ||
@@ -587,9 +611,17 @@ async function main() {
     ) {
       throw new Error(`Contagens inesperadas no Postgres para Empresa A: ${JSON.stringify(countsA)}`)
     }
+    await verifyOpeningCashEvidence(pgClient, companyAId, referenceDateIso)
 
     // === 2. Logout e confirmação direta feliz na Empresa B ===
     const sidebar = 'aside[aria-label="Navegação lateral do aplicativo"]'
+    await clickButton(cdp, 'Início', sidebar, true)
+    await waitForCondition(cdp, `(() => {
+      const tile = Array.from(document.querySelectorAll('#hm-dash-situation dt')).find((dt) => dt.textContent === 'Saldo de caixa');
+      const value = tile?.parentElement?.querySelector('[data-state="value"]');
+      return Boolean(value && value.textContent.includes('2.500,00'));
+    })()`, 'saldo integral da abertura disponível no Painel')
+
     await clickButton(cdp, 'Sair', sidebar, true)
     await waitForText(cdp, 'Entrar no Hardware Manager')
 
@@ -605,11 +637,14 @@ async function main() {
     await clickButton(cdp, 'Confirmar abertura', 'main', true)
     await waitForText(cdp, 'Recibo da abertura confirmada')
     await waitForText(cdp, 'Esta empresa já tem abertura confirmada')
+    await waitForText(cdp, 'Evidência de caixa da abertura')
 
     const countsB = await queryCompanyCounts(pgClient, companyBId)
-    if (countsB.company_openings !== 1 || countsB.inventory_items !== 2 || countsB.cash_entries !== 0) {
+    if (countsB.company_openings !== 1 || countsB.opening_cash_coverage_evidence !== 1 ||
+        countsB.inventory_items !== 2 || countsB.cash_entries !== 0) {
       throw new Error(`Contagens inesperadas no Postgres para Empresa B: ${JSON.stringify(countsB)}`)
     }
+    await verifyOpeningCashEvidence(pgClient, companyBId, referenceDateIso)
 
     await clickButton(cdp, 'Sair', sidebar, true)
     await waitForText(cdp, 'Entrar no Hardware Manager')
@@ -628,6 +663,7 @@ async function main() {
           lostResponseF5Recovered: true,
           opaqueMarkerVerified: true,
           keyboardAckAndSubmit: true,
+          openingCashEvidenceAndDashboardVerified: true,
           countsA,
           countsB,
           desktop1280Receipt,
