@@ -158,3 +158,37 @@ export function monthlyWorkbook(name = 'Lucro_Abril_2026.xlsx'): File {
     { name: 'Rascunho oculto', hidden: true, rows: [['Produto', 'Qtd'], ['Item oculto', '1']] },
   ])
 }
+
+/**
+ * Planilha mensal sintética com seção de custos variáveis: duas vendas, TOTAL e duas despesas
+ * (uma com percentual e valor coerentes, outra com valor informado diferente do calculado).
+ */
+export function expenseWorkbook(name = 'Lucro_Maio_2026.xlsx'): File {
+  return xlsxFile(name, [
+    {
+      name: 'Planilha de Lucro por Venda',
+      rows: [
+        ['Planilha de Lucro por Venda'],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [
+          'Produto Vendido',
+          'Custo Mercadoria Vendida Unitária',
+          'Quantidade Vendida',
+          'Custos Total por Item',
+          'Preço de Venda Unitário',
+          'Preço de Venda por Item',
+        ],
+        ['Processador Sigma', '900,00', '1', '900,00', '1.500,00', '1.500,00'],
+        ['Cooler Tau', '100,00', '2', '200,00', '150,00', '300,00'],
+        ['TOTAL', '', '', '1.100,00', '', '1.800,00'],
+        ['Custos Variáveis'],
+        ['Comissão Plataforma', '10%', '180,00'],
+        ['Taxa Maquininha', '5%', '95,00'],
+      ],
+    },
+  ])
+}

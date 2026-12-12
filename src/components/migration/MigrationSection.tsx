@@ -1,13 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { detectSheetProfile, type SheetLocalSelectionState } from '../../migration'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  detectSheetProfile,
+  type MigrationConfirmationService,
+  type SheetLocalSelectionState,
+} from '../../migration'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
-import { TrashIcon } from '../Icons'
+import { AlertTriangleIcon, CheckCircleIcon, TrashIcon } from '../Icons'
 import { FilesStep, type ReadingState } from './FilesStep'
 import { MappingStep } from './MappingStep'
+import { ConfirmationReport } from './ConfirmationReport'
 import {
   advanceOccurrences,
   buildInitialSheetConfig,
+  buildPreviewForSheet,
   buildSessionContext,
+  createSafeInitialSelection,
   deriveDuplicateGroups,
   listBlockingProblems,
   listSheetRefs,
@@ -19,24 +26,47 @@ import {
   type RejectedFileEntry,
   type SheetConfig,
 } from './migrationModel'
-import { PreviewStep } from './PreviewStep'
+import {
+  getPendingMigrationController,
+  type PendingMigrationController,
+  type PendingMigrationSnapshot,
+} from './pendingMigrationController'
+import { PendingMigrationPanel } from './PendingMigrationPanel'
+import { PreviewStep, type PreviewResult } from './PreviewStep'
+import { countExcludedStockSheets, listReviewSources } from './reviewModel'
+import { ReviewStep } from './ReviewStep'
 import type { SelectionSetter } from './SheetPreviewPanel'
+import { useReviewSession } from './useReviewSession'
 
 export type { MigrationSectionProps, ParseBrowserMigrationBatch } from './migrationModel'
 
-type Step = 'files' | 'mapping' | 'preview'
+type Step = 'files' | 'mapping' | 'preview' | 'review'
 
 const STEPS: readonly { readonly id: Step; readonly label: string }[] = [
   { id: 'files', label: '1. Arquivos e abas' },
   { id: 'mapping', label: '2. Mapeamento' },
   { id: 'preview', label: '3. Prévia em memória' },
+  { id: 'review', label: '4. Revisão e confirmação' },
 ]
 
 const STEP_TITLES: Readonly<Record<Step, string>> = {
   files: 'Selecionar arquivos e abas',
   mapping: 'Conferir o mapeamento e a competência',
   preview: 'Revisar a prévia em memória',
+  review: 'Revisar, corrigir e confirmar o histórico',
 }
+
+const IDLE_SNAPSHOT: PendingMigrationSnapshot = {
+  marker: null,
+  attempt: null,
+  activity: 'idle',
+  detail: null,
+  attention: 0,
+  resolution: null,
+  confirmed: 0,
+}
+const subscribeNothing = () => () => undefined
+const getIdleSnapshot = () => IDLE_SNAPSHOT
 
 export function MigrationSection({ parseBrowserMigrationBatch, ...props }: MigrationSectionProps) {
   if (!parseBrowserMigrationBatch) {
@@ -50,15 +80,30 @@ export function MigrationSection({ parseBrowserMigrationBatch, ...props }: Migra
   return (
     <MigrationWorkspace
       key={`${props.userId}:${props.companyId}`}
+      userId={props.userId}
+      companyId={props.companyId}
       parseBrowserMigrationBatch={parseBrowserMigrationBatch}
+      confirmationService={props.confirmationService}
+      onSessionExpired={props.onSessionExpired}
+      onPendingMarkerChanged={props.onPendingMarkerChanged}
     />
   )
 }
 
 function MigrationWorkspace({
+  userId,
+  companyId,
   parseBrowserMigrationBatch,
+  confirmationService,
+  onSessionExpired,
+  onPendingMarkerChanged,
 }: {
+  readonly userId: string
+  readonly companyId: string
   readonly parseBrowserMigrationBatch: NonNullable<MigrationSectionProps['parseBrowserMigrationBatch']>
+  readonly confirmationService?: MigrationConfirmationService
+  readonly onSessionExpired?: () => void
+  readonly onPendingMarkerChanged?: () => void
 }) {
   const [step, setStep] = useState<Step>('files')
   const [stepFocusTick, setStepFocusTick] = useState(0)
@@ -101,6 +146,54 @@ function MigrationWorkspace({
   const refs = useMemo(() => listSheetRefs(accepted, configs), [accepted, configs])
   const includedRefs = useMemo(() => refs.filter((ref) => ref.config.included), [refs])
   const duplicateGroups = useMemo(() => deriveDuplicateGroups(accepted), [accepted])
+
+  // O marcador pendente é lido já na primeira renderização, antes de qualquer ação possível.
+  const controller: PendingMigrationController | null = useMemo(
+    () => (confirmationService ? getPendingMigrationController(confirmationService, userId, companyId) : null),
+    [companyId, confirmationService, userId],
+  )
+  const pendingSnapshot = useSyncExternalStore(
+    controller?.subscribe ?? subscribeNothing,
+    controller?.getSnapshot ?? getIdleSnapshot,
+  )
+  useEffect(() => {
+    controller?.setHandlers({ onSessionExpired: onSessionExpired ?? (() => undefined), onPendingMarkerChanged })
+  }, [controller, onPendingMarkerChanged, onSessionExpired])
+
+  // A prévia é calculada só quando a pessoa chega a ela e fica toda em memória.
+  const previewsNeeded = step === 'preview' || step === 'review'
+  const previewResults = useMemo<readonly PreviewResult[] | null>(
+    () => (previewsNeeded ? includedRefs.map((ref) => ({ ref, outcome: buildPreviewForSheet(ref) })) : null),
+    [includedRefs, previewsNeeded],
+  )
+  const reviewSources = useMemo(
+    () =>
+      step === 'review' && previewResults
+        ? listReviewSources(
+            previewResults.map(({ ref, outcome }) => ({
+              sheetKey: ref.sheetKey,
+              preview: outcome.ok ? outcome.preview : null,
+              selection:
+                selections[ref.sheetKey] ?? (outcome.ok ? createSafeInitialSelection(outcome.preview) : emptySelection(ref.sheetKey)),
+            })),
+          )
+        : null,
+    [previewResults, selections, step],
+  )
+  const excludedStockSheets = useMemo(
+    () => countExcludedStockSheets((previewResults ?? []).map(({ outcome }) => ({ preview: outcome.ok ? outcome.preview : null }))),
+    [previewResults],
+  )
+  const session = useReviewSession({
+    service: confirmationService ?? null,
+    controller,
+    companyId,
+    sources: reviewSources,
+    resolution: pendingSnapshot.resolution,
+    hasPendingMarker: pendingSnapshot.marker !== null,
+    onSessionExpired,
+  })
+  const resetReviewSession = session.reset
 
   const handleSelectFiles = useCallback(
     async (files: readonly File[]) => {
@@ -254,9 +347,11 @@ function MigrationWorkspace({
     setConfigs({})
     setSelections({})
     occurrencesRef.current = {}
+    resetReviewSession()
+    controller?.dismissResolution()
     setAnnouncement('Preparação limpa. Nenhum arquivo ou dado foi alterado.')
     goToStep('files')
-  }, [goToStep])
+  }, [controller, goToStep, resetReviewSession])
 
   const handleToggleSheet = useCallback((sheetKey: string, included: boolean) => {
     setConfigs((current) => {
@@ -289,6 +384,8 @@ function MigrationWorkspace({
 
   const hasContent = accepted.length > 0 || rejected.length > 0
   const mappingBlocked = includedRefs.some((ref) => listBlockingProblems(ref.profile, ref.config).length > 0)
+  const steps = confirmationService ? STEPS : STEPS.filter((item) => item.id !== 'review')
+  const resolution = pendingSnapshot.resolution
 
   return (
     <div className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-5">
@@ -299,8 +396,10 @@ function MigrationWorkspace({
               Preparar planilhas para importação
             </h1>
             <p className="mt-1 text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-              Leia planilhas XLSX e CSV no navegador, confira o mapeamento e escolha as linhas para revisão. Nada é
-              gravado nesta etapa.
+              Leia planilhas XLSX e CSV no navegador, confira o mapeamento e escolha as linhas para revisão.{' '}
+              {confirmationService
+                ? 'Nada é gravado até a confirmação explícita da última etapa.'
+                : 'Nada é gravado nesta etapa.'}
             </p>
           </div>
           {hasContent || reading !== null ? (
@@ -312,19 +411,24 @@ function MigrationWorkspace({
         </div>
 
         <div role="note" className="hm-badge-action mt-4 flex flex-col gap-1 rounded-xl p-3.5 text-xs leading-relaxed">
-          <p className="font-semibold">Preparação local, somente leitura</p>
+          <p className="font-semibold">
+            {confirmationService ? 'Preparação local até a etapa de confirmação' : 'Preparação local, somente leitura'}
+          </p>
           <p>
-            Os arquivos são lidos no navegador e permanecem intactos; fórmulas e macros nunca são executadas. Esta etapa
-            não altera vendas, estoque, caixa nem indicadores, e a seleção de linhas não é efetivada.
+            Os arquivos são lidos no navegador e permanecem intactos; fórmulas e macros nunca são executadas.{' '}
+            {confirmationService
+              ? 'As etapas 1 a 3 não gravam nada. A etapa 4 só grava histórico legado depois da sua confirmação explícita e nunca altera caixa, estoque, vendas operacionais, garantias nem o lucro operacional.'
+              : 'Esta etapa não altera vendas, estoque, caixa nem indicadores, e a seleção de linhas não é efetivada.'}
           </p>
         </div>
 
         <nav aria-label="Etapas da preparação" className="mt-4">
-          <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {STEPS.map(({ id, label }) => {
+          <ol className={`grid grid-cols-1 gap-2 sm:grid-cols-2 ${steps.length > 3 ? 'lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
+            {steps.map(({ id, label }) => {
               const current = id === step
               const disabled =
-                (id !== 'files' && includedRefs.length === 0) || (id === 'preview' && mappingBlocked)
+                (id !== 'files' && includedRefs.length === 0) ||
+                ((id === 'preview' || id === 'review') && mappingBlocked)
               return (
                 <li key={id}>
                   <button
@@ -347,6 +451,35 @@ function MigrationWorkspace({
           </ol>
         </nav>
       </section>
+
+      {controller ? <PendingMigrationPanel snapshot={pendingSnapshot} controller={controller} /> : null}
+
+      {resolution && resolution.receipt ? (
+        <ConfirmationReport
+          receipt={resolution.receipt}
+          message={resolution.message}
+          labels={resolution.labels}
+          onDismiss={() => controller?.dismissResolution()}
+          onNewPreparation={handleClearAll}
+        />
+      ) : resolution ? (
+        <div
+          role={resolution.tone === 'error' ? 'alert' : 'status'}
+          className={`flex flex-wrap items-start gap-2.5 rounded-xl p-3.5 text-sm leading-relaxed ${
+            resolution.tone === 'info' ? 'hm-badge-action' : 'hm-badge-attention'
+          }`}
+        >
+          {resolution.tone === 'success' ? (
+            <CheckCircleIcon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          ) : (
+            <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          )}
+          <span className="min-w-0 flex-1 basis-48 break-words">{resolution.message}</span>
+          <button type="button" onClick={() => controller?.dismissResolution()} className={SECONDARY_BUTTON}>
+            Dispensar aviso
+          </button>
+        </div>
+      ) : null}
 
       <p role="status" aria-live="polite" className="sr-only">
         {announcement}
@@ -391,14 +524,29 @@ function MigrationWorkspace({
 
         {step === 'preview' ? (
           <PreviewStep
-            refs={includedRefs}
+            results={previewResults ?? []}
             selections={selections}
             onChangeSelection={handleChangeSelection}
             onBackToMapping={() => goToStep('mapping')}
             onBackToFiles={() => goToStep('files')}
+            onContinueToReview={confirmationService ? () => goToStep('review') : undefined}
+          />
+        ) : null}
+
+        {step === 'review' && confirmationService && reviewSources ? (
+          <ReviewStep
+            session={session}
+            sources={reviewSources}
+            excludedStockSheets={excludedStockSheets}
+            snapshot={pendingSnapshot}
+            onBackToPreview={() => goToStep('preview')}
           />
         ) : null}
       </section>
     </div>
   )
+}
+
+function emptySelection(sheetKey: string): SheetLocalSelectionState {
+  return { sheetKey, selectedRowIds: [], confirmedPendingRowIds: [] }
 }
