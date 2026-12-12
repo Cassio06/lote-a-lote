@@ -721,4 +721,64 @@ describe('MIG-03 v3 · contagem exata, limite inferior e agregados do histórico
     expect(within(digest).getByText('Registros no mês atravessado').nextElementSibling).toHaveTextContent('2')
     expect(within(digest).getByText(/As contagens são exatas/)).toBeInTheDocument()
   })
+
+  it('identifica a base de entrega e avisa quando há ajuste pós-venda no recorte', async () => {
+    service = createFakeOpeningService({ context: { ...OPENING_SERVER_CONTEXT, operationalSales: [operationalSale()] } })
+    service.digestPatch = { operationalSalesWithAdjustmentsCount: 2 }
+    const user = setup()
+    renderSection(service)
+    await openOpening(user)
+    await fillCutoff(user)
+    await completeUnits(user)
+    await fillBalances(user)
+    await runReview(user)
+
+    const digest = within(screen.getByRole('region', { name: 'Histórico lido (agregados exatos)' }))
+    expect(digest.getByText('Valor cobrado operacional (base entrega)')).toBeInTheDocument()
+    expect(digest.getByText('Custo operacional (base entrega)')).toBeInTheDocument()
+    expect(digest.getByText(/leitura na entrega, antes de devoluções e descontos pós-venda/)).toBeInTheDocument()
+    expect(digest.getByText(/Não é valor líquido, caixa nem definitivo/)).toBeInTheDocument()
+    expect(digest.getByText(/2 venda\(s\) operacional\(is\) com ajuste pós-venda no recorte: os valores abaixo não os descontam/)).toBeInTheDocument()
+
+    const consolidated = within(screen.getByRole('region', { name: 'Prévia consolidada (cada fato uma vez)' }))
+    expect(consolidated.getByText('Valor cobrado (base entrega)')).toBeInTheDocument()
+    expect(consolidated.getByText('Custo conhecido (base entrega)')).toBeInTheDocument()
+    expect(consolidated.getByText(/2 venda\(s\) operacional\(is\) com ajuste pós-venda/)).toBeInTheDocument()
+    // A base já foi explicada no histórico lido: o consolidado repete só o estado dos ajustes.
+    expect(consolidated.queryByText(/Base dos valores operacionais/)).toBeNull()
+    expect(screen.queryByText(/Receita/)).toBeNull()
+  })
+
+  it('com contagem de ajustes ausente, mostra cobertura não informada e não presume zero', async () => {
+    service = createFakeOpeningService({ context: { ...OPENING_SERVER_CONTEXT, operationalSales: [operationalSale()] } })
+    const user = setup()
+    renderSection(service)
+    await openOpening(user)
+    await fillCutoff(user)
+    await completeUnits(user)
+    await fillBalances(user)
+    await runReview(user)
+
+    const digest = within(screen.getByRole('region', { name: 'Histórico lido (agregados exatos)' }))
+    expect(digest.getByText('Cobertura de ajustes pós-venda não informada: não vale como zero.')).toBeInTheDocument()
+    expect(digest.queryByText('Nenhum ajuste pós-venda no recorte.')).toBeNull()
+    const consolidated = within(screen.getByRole('region', { name: 'Prévia consolidada (cada fato uma vez)' }))
+    expect(consolidated.getByText(/Cobertura de ajustes pós-venda não informada/)).toBeInTheDocument()
+  })
+
+  it('com contagem zero informada, diz que não há ajuste no recorte', async () => {
+    service = createFakeOpeningService({ context: { ...OPENING_SERVER_CONTEXT, operationalSales: [operationalSale()] } })
+    service.digestPatch = { operationalSalesWithAdjustmentsCount: 0 }
+    const user = setup()
+    renderSection(service)
+    await openOpening(user)
+    await fillCutoff(user)
+    await completeUnits(user)
+    await fillBalances(user)
+    await runReview(user)
+
+    const digest = within(screen.getByRole('region', { name: 'Histórico lido (agregados exatos)' }))
+    expect(digest.getByText('Nenhum ajuste pós-venda no recorte.')).toBeInTheDocument()
+    expect(digest.queryByText(/não informada/)).toBeNull()
+  })
 })

@@ -12,6 +12,7 @@ import {
   type ExistingLegacyRecordSummary,
   type ExistingStockUnitSummary,
   type OpeningErrorCode,
+  type OpeningHistoryDigest,
   type OpeningServerValidationContext,
   type OpeningServiceResult,
   type OpeningStateSnapshot,
@@ -100,6 +101,8 @@ export interface FakeOpeningService extends OpeningReadService {
   readonly calls: { readonly review: ReviewOpeningInput[]; readonly state: string[] }
   /** Contexto vigente: pode ser trocado entre conferências (simula mudança no servidor). */
   context: OpeningServerValidationContext
+  /** Sobrepõe campos do digest após a conferência (ex.: contagem de ajustes pós-venda informada pela fonte). */
+  digestPatch: Partial<OpeningHistoryDigest>
   /** Segura a próxima conferência até `release()`. */
   holdNextReview(): { release: () => void }
   failNextReview(code: OpeningErrorCode, message: string): void
@@ -122,6 +125,7 @@ export function createFakeOpeningService(options: FakeOpeningServiceOptions = {}
   const service: FakeOpeningService = {
     calls,
     context: options.context ?? OPENING_SERVER_CONTEXT,
+    digestPatch: {},
     holdNextReview() {
       let release: () => void = () => undefined
       heldReview = new Promise<void>((resolve) => {
@@ -161,7 +165,8 @@ export function createFakeOpeningService(options: FakeOpeningServiceOptions = {}
         nextReviewError = null
         return { ok: false, ...error }
       }
-      return { ok: true, data: await buildReviewOpeningResult(input, service.context) }
+      const built = await buildReviewOpeningResult(input, service.context)
+      return { ok: true, data: { ...built, historyDigest: { ...built.historyDigest, ...service.digestPatch } } }
     },
     async getOpeningState(companyId): Promise<OpeningServiceResult<OpeningStateSnapshot>> {
       calls.state.push(companyId)

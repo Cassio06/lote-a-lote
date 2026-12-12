@@ -99,8 +99,6 @@ export const OPENING_SERVER_ONLY_KEYS: readonly string[] = [
   'overlapDetection',
   'lookupCoverage',
   'limits',
-  'lookupCoverage',
-  'limits',
 ] as const
 
 const PHYSICAL_STATUS_SET: ReadonlySet<ItemOperationalStatus> = new Set<ItemOperationalStatus>([
@@ -332,6 +330,11 @@ export function resolveOpeningLookupCoverage(
 // Sobreposição de fontes
 // ---------------------------------------------------------------------------
 
+/** Limite inferior nunca aparece como total. */
+function describeCount(count: number, kind: OpeningCountKind): string {
+  return kind === 'exact' ? String(count) : `pelo menos ${count}`
+}
+
 function formatCents(value: MoneyCents | null): string {
   return value === null ? 'Não informado' : String(value)
 }
@@ -445,6 +448,8 @@ function buildPair(
  * - Linhas legadas COM candidatos vão para `legacyReviews`, com posição frente ao corte.
  * - Linhas SEM candidatos viram agregados: `legacyVerifiedNoCandidate` só com cobertura
  *   completa e competência conhecida, e `legacyNotReviewedCount` caso contrário.
+ * - Só `maxOverlapLegacyReviews` linhas com candidatos são listadas (antes do corte primeiro).
+ *   O excedente conta como não revisado e `legacyReviewsTruncated` rebaixa a fonte legada.
  * - Mês atravessado e posteriores ao corte são contados de forma exata, com ids em recorte.
  */
 export function buildOpeningHistoryFromLists(args: {
@@ -454,7 +459,11 @@ export function buildOpeningHistoryFromLists(args: {
   readonly operationalSales: readonly OperationalSaleSummary[]
   readonly limits: OpeningLimits
   readonly sourceCoverage: Pick<OpeningLookupCoverageDeclaration, 'legacy' | 'operational'>
-}): { readonly detection: OverlapDetection; readonly digest: OpeningHistoryDigest } {
+}): {
+  readonly detection: OverlapDetection
+  readonly digest: OpeningHistoryDigest
+  readonly legacyReviewsTruncated: boolean
+} {
   const { companyId, referenceDate, limits } = args
   const refParsed = referenceDate ? parseIsoDate(referenceDate) : null
   const sourcesCoverage = combineOpeningCoverage(
@@ -479,8 +488,7 @@ export function buildOpeningHistoryFromLists(args: {
     }
   }
 
-  const pairs: OpeningOverlapCandidatePair[] = []
-  const reviews: OpeningLegacyOverlapReview[] = []
+  const found: { review: OpeningLegacyOverlapReview; pairs: OpeningOverlapCandidatePair[] }[] = []
   const verified = emptyBucket()
   let notReviewed = 0
   const straddlingIds: string[] = []
@@ -525,17 +533,19 @@ export function buildOpeningHistoryFromLists(args: {
         sourcesCoverage,
         matches.length > cap ? 'partial_bounded' : 'complete',
       )
-      pairs.push(...shown)
-      reviews.push({
-        legacyRecordId: legacy.recordId,
-        coverage,
-        totalCandidateCount: matches.length,
-        countKind: sourcesCoverage === 'complete' ? 'exact' : 'lower_bound',
-        shownCandidateCount: shown.length,
-        status: coverage === 'complete' ? 'has_candidates' : 'candidates_truncated',
-        position,
-        legacyTotalRevenueCents: legacy.totalRevenueCents,
-        legacyTotalCostCents: legacy.totalCostCents,
+      found.push({
+        pairs: shown,
+        review: {
+          legacyRecordId: legacy.recordId,
+          coverage,
+          totalCandidateCount: matches.length,
+          countKind: sourcesCoverage === 'complete' ? 'exact' : 'lower_bound',
+          shownCandidateCount: shown.length,
+          status: coverage === 'complete' ? 'has_candidates' : 'candidates_truncated',
+          position,
+          legacyTotalRevenueCents: legacy.totalRevenueCents,
+          legacyTotalCostCents: legacy.totalCostCents,
+        },
       })
       continue
     }
@@ -551,13 +561,29 @@ export function buildOpeningHistoryFromLists(args: {
     }
   }
 
+  // `found` já está em ordem de id. A ordenação estável por posição preserva essa ordem.
+  const byPosition = [...found].sort(
+    (a, b) => POSITION_RANK[a.review.position] - POSITION_RANK[b.review.position],
+  )
+  const listed = byPosition.slice(0, limits.maxOverlapLegacyReviews)
+  for (const { review } of byPosition.slice(limits.maxOverlapLegacyReviews)) {
+    if (review.position === 'after_cutoff') {
+      afterSalesWithout += 1
+    } else if (review.position === 'straddling_month') {
+      straddlingSalesWithout += 1
+    } else {
+      notReviewed += 1
+    }
+  }
+
   const sortedStraddling = [...straddlingIds].sort(compareUnicodeCodePoints)
   const sortedAfter = [...afterIds].sort(compareUnicodeCodePoints)
   return {
     detection: {
-      pairs: pairs.sort((a, b) => compareUnicodeCodePoints(a.pairKey, b.pairKey)),
-      legacyReviews: reviews,
+      pairs: sortedBy(listed.flatMap((item) => item.pairs), (pair) => pair.pairKey),
+      legacyReviews: sortedBy(listed.map((item) => item.review), (review) => review.legacyRecordId),
     },
+    legacyReviewsTruncated: found.length > listed.length,
     digest: {
       operational,
       legacyVerifiedNoCandidate: verified,
@@ -578,6 +604,12 @@ export function buildOpeningHistoryFromLists(args: {
       },
     },
   }
+}
+
+const POSITION_RANK: Readonly<Record<OpeningLegacyCutoffPosition, number>> = {
+  before_cutoff: 0,
+  straddling_month: 1,
+  after_cutoff: 2,
 }
 
 interface OverlapEvaluationOutcome {
@@ -657,7 +689,7 @@ function evaluateOverlapDecisions(
         field: 'decision',
         code: 'overlap_coverage_incomplete',
         severity: 'error',
-        message: `Busca de candidatos incompleta (${review?.totalCandidateCount ?? 0} encontrado(s), ${review?.shownCandidateCount ?? 0} exibido(s)). Confirmar como ocorrência distinta fica bloqueado. Mantenha sem conciliar.`,
+        message: `Busca de candidatos incompleta (${describeCount(review?.totalCandidateCount ?? 0, review?.countKind ?? 'lower_bound')} encontrado(s), ${review?.shownCandidateCount ?? 0} exibido(s)). Confirmar como ocorrência distinta fica bloqueado. Mantenha sem conciliar.`,
       })
       continue
     }
@@ -1333,7 +1365,10 @@ function resolveOpeningLookups(
         sourceCoverage: coverage,
       })
   return {
-    coverage,
+    coverage:
+      'legacyReviewsTruncated' in history && history.legacyReviewsTruncated
+        ? { ...coverage, legacy: combineOpeningCoverage(coverage.legacy, 'partial_bounded') }
+        : coverage,
     limits,
     legacyRecords,
     operationalSales,
@@ -1536,6 +1571,7 @@ export function evaluateOpeningReview(
     const lookup = subjectId !== null ? lookups.unitLookups.get(subjectId) : undefined
     let suggestions: readonly OpeningStockSuggestion[] = []
     let suggestionTotalCount = 0
+    let suggestionCountKind: OpeningCountKind = 'lower_bound'
     let suggestionCoverage: OpeningLookupCoverage = 'not_reviewed'
     let state: OpeningStockUnitReviewState
 
@@ -1568,6 +1604,7 @@ export function evaluateOpeningReview(
       stock.selectedUnits += 1
       suggestions = lookup?.suggestions ?? []
       suggestionTotalCount = lookup?.totalCount ?? 0
+      suggestionCountKind = lookup?.countKind ?? 'lower_bound'
       suggestionCoverage = lookup?.coverage ?? 'not_reviewed'
       let linkTarget: ExistingStockUnitSummary | undefined
 
@@ -1597,7 +1634,7 @@ export function evaluateOpeningReview(
             field: 'acknowledgedSuggestionItemIds',
             code: 'suggestion_coverage_incomplete',
             severity: 'error',
-            message: `A busca de unidades existentes é incompleta (${suggestionTotalCount} encontrada(s), ${suggestions.length} exibida(s), cobertura ${suggestionCoverage}). Criar como unidade nova fica bloqueado. Vincule ou mantenha em revisão.`,
+            message: `A busca de unidades existentes é incompleta (${describeCount(suggestionTotalCount, suggestionCountKind)} encontrada(s), ${suggestions.length} exibida(s), cobertura ${suggestionCoverage}). Criar como unidade nova fica bloqueado. Vincule ou mantenha em revisão.`,
           })
         } else {
           const acknowledged = new Set(unit.acknowledgedSuggestionItemIds ?? [])
@@ -1774,7 +1811,7 @@ export function evaluateOpeningReview(
       canonicalUnitOriginKey: originKey,
       suggestions,
       suggestionTotalCount,
-      suggestionCountKind: lookup?.countKind ?? 'lower_bound',
+      suggestionCountKind,
       suggestionCoverage,
       errors,
     })
@@ -2215,6 +2252,7 @@ export async function computeOpeningReviewContextHash(
     limits: {
       maxSuggestionsPerUnit: lookups.limits.maxSuggestionsPerUnit,
       maxOverlapPairsPerLegacyRecord: lookups.limits.maxOverlapPairsPerLegacyRecord,
+      maxOverlapLegacyReviews: lookups.limits.maxOverlapLegacyReviews,
       maxAcknowledgedCandidatesPerPair: lookups.limits.maxAcknowledgedCandidatesPerPair,
       maxStraddlingRecordIds: lookups.limits.maxStraddlingRecordIds,
       maxAfterCutoffRecordIds: lookups.limits.maxAfterCutoffRecordIds,

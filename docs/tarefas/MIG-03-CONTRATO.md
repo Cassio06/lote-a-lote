@@ -2,7 +2,7 @@
 
 Base técnica `c17427e013163c5535042f735625ffa670d5f475` (`origin/feat/neg-04`, NEG-04 aprovada), branch de trabalho `feat/mig-03`. Referências: `origin/docs/equipe-frontend:docs/tarefas/MIG-03-PREPARACAO.md` (sem merge), RF-10 §3.10.4 em [DOCUMENTO_MESTRE.md](../../DOCUMENTO_MESTRE.md), CA-29, CA-31 e CA-43, D-11/D-18 em [DECISOES.md](../DECISOES.md) e o contrato [MIG-02](MIG-02-CONTRATO.md).
 
-O contrato `mig-03-contract.v3` está em `src/migration/` (`openingTypes.ts`, `openingDomain.ts` e `index.ts`). `MigrationOpeningReviewService` expõe somente a prévia e a consulta de estado ao frontend. O serviço Supabase e a integração no App serão entregues em incrementos próprios. A gravação efetiva segue vinculada às decisões da seção 5.
+O contrato `mig-03-contract.v3` está em `src/migration/` (`openingTypes.ts`, `openingDomain.ts` e `index.ts`). `MigrationOpeningReviewService` expõe somente a prévia e a consulta de estado ao frontend. `createSupabaseMigrationOpeningReviewService` implementa as duas consultas sobre a migration `20261211002200_mig03_opening_review.sql` (§4.2). A ligação no App e a gravação ficam para incrementos próprios. A gravação segue vinculada às decisões da seção 5.
 
 ---
 
@@ -85,16 +85,31 @@ Mesmo desenho da MIG-02. `reviewVersion = ${contentHash}.${reviewContextHash}` (
 
 ### 4.1 Cobertura limitada da busca de candidatos e fronteira de consulta
 
-A migration `20261211002100_mig03_opening_stock_lookup.sql` entrega a busca interna de estoque para a futura consulta de revisão. Ela usa índices por empresa, série e título com condição, prioriza série exata, deduplica pelo ID físico e exclui unidades que já saíram de estoque. O serviço deve expor até 20 sugestões e interpretar a 21ª como evidência de cobertura parcial, com contagem de pelo menos 21. O helper é somente leitura, com execução revogada para `anon` e `authenticated`. A autorização do owner, a leitura de alvos explícitos e a composição com o contexto histórico pertencem à consulta de revisão.
+A migration `20261211002100_mig03_opening_stock_lookup.sql` entrega a busca interna de estoque usada pela consulta de revisão (§4.2). Ela usa índices por empresa, série e título com condição, prioriza série exata, deduplica pelo ID físico e exclui unidades que já saíram de estoque. O serviço deve expor até 20 sugestões e interpretar a 21ª como evidência de cobertura parcial, com contagem de pelo menos 21. O helper é somente leitura, com execução revogada para `anon` e `authenticated`.
 
 Reaproveita o desenho `candidateCoverage` da MIG-02 (`complete` ou `partial_bounded`) e acrescenta `not_reviewed`.
 
 - **Fronteira server-side (`OPENING_LOOKUP_BOUNDARY`).** O servidor não varre a base a cada linha. Estoque: índice por empresa + série exata e por empresa + título e condição normalizados, só estoque físico. Sobreposição: índice por empresa + ano-mês de competência. Cada consulta lê no máximo `cap + 1` resultados para detectar truncamento. O contrato puro reproduz essa fronteira com índices (`buildStockSuggestionIndex`, vendas por mês) sobre as listas fornecidas, sem varredura por linha.
-- **Tetos.** `maxSuggestionsPerUnit = 20` e `maxOverlapPairsPerLegacyRecord = 20`, ambos limitados a `maxAcknowledgedCandidatesPerPair = 50`. Portanto o reconhecimento exigido nunca ultrapassa o teto de chaves. Se há mais resultados, exibe-se o recorte (série exata primeiro) com `totalCount` e cobertura `partial_bounded`.
+- **Tetos.** `maxSuggestionsPerUnit = 20` e `maxOverlapPairsPerLegacyRecord = 20`, ambos limitados a `maxAcknowledgedCandidatesPerPair = 50`. Portanto o reconhecimento exigido nunca ultrapassa o teto de chaves. Se há mais resultados, exibe-se o recorte (série exata primeiro) com cobertura `partial_bounded`. No estoque, `totalCount` sai como 21 com `countKind: 'lower_bound'`. Nos pares, a contagem por linha legada é própria e exata. `maxOverlapLegacyReviews = 500` limita as linhas legadas com candidatos listadas por revisão, com as anteriores ao corte primeiro. O excedente conta em `legacyNotReviewedCount` (ou nos contadores de mês atravessado e pós-corte) e a fonte `legacy` sai `partial_bounded`.
 - **Cobertura declarada pelo servidor** (`OpeningServerValidationContext.lookupCoverage`, server-only): `stock`, `legacy` e `operational`. Ausente significa `not_reviewed`. A cobertura efetiva de cada unidade ou linha legada é a pior entre a fonte e o corte por teto.
 - **O que a cobertura incompleta impede.** Estoque: `create_physical_unit` com cobertura diferente de `complete` é recusado (`suggestion_coverage_incomplete`, estado `candidate_coverage_incomplete`), ainda que todas as exibidas sejam reconhecidas. Alternativas explícitas: `keep_in_review` ou vínculo a unidade conhecida. Sobreposição: `distinct_occurrences` é recusado (`overlap_coverage_incomplete`). Alternativas: `keep_unreconciled` ou vínculo com reconhecimento das exibidas.
 - **Ausência de par não é prova.** A prévia distingue, por linha legada, `no_candidates_verified` (só com cobertura `complete`), `has_candidates`, `candidates_truncated` e `not_reviewed` (inclui competência desconhecida). Só o primeiro entra no consolidado como legado sem sobreposição. `not_reviewed` fica fora (`excludedNotReviewedLegacyCount`) e um item de pendência `overlap_coverage_incomplete` torna a lacuna visível. `overlapReviewCoverage` expõe a cobertura efetiva da prévia.
 - **Divergência de valores** continua sinalizada em qualquer cobertura: o par vinculado fica `pending_value_decision`, fora do consolidado, conforme `MIG03-OVERLAP-VALUE-PRECEDENCE`.
+
+### 4.2 Consulta de revisão no servidor
+
+| RPC (`authenticated`) | Uso | Retorno |
+| --- | --- | --- |
+| `review_migration_opening(p_company_id, p_review)` | `reviewOpening` | `contentHash`, `reviewContextHash` e o contexto derivado do servidor |
+| `get_migration_opening_state(p_company_id)` | `getOpeningState` | `opening: null` enquanto não existe gravação |
+
+- **Ordem.** Sessão, vínculo `owner` ativo, forma e limites do pedido, leitura. Quem não é owner recebe `forbidden` mesmo com pedido inválido. Campo inesperado, ausente ou de tipo errado é recusado com o caminho. Regras de negócio viram erros por campo.
+- **Somente leitura por construção.** As funções são `stable`: o PostgreSQL recusa escrita e todas as consultas usam a mesma fotografia. Não há tabela nova.
+- **Divisão do trabalho.** O SQL deriva o contexto e calcula os dois hashes. As regras por campo, os efeitos e o consolidado rodam só em `openingDomain.ts`, sobre esse contexto. O serviço recalcula os hashes e não entrega a prévia se algum divergir. **A prévia não autoriza gravação:** `canConfirm` é calculado no cliente. O comando futuro precisa validar as mesmas regras no servidor.
+- **Estoque.** Uma busca indexada por chave distinta de título, condição e série, só para unidades a criar ou vincular. Alvos de vínculo são lidos por `company_id` e id, com versão e situação. Alvo de outra empresa é indistinguível de inexistente.
+- **Histórico.** Uma passada por revisão, por conjunto, nunca por unidade. Volta o agregado exato, as impressões digitais e só as linhas com candidatos.
+- **Receita operacional** é o valor cobrado na entrega. Devoluções e descontos posteriores (NEG-04) **não** são descontados do consolidado. `historyDigest.operationalSalesWithAdjustmentsCount` informa quantas vendas têm ajuste, para a interface avisar, e os ajustes entram na impressão digital.
+- **Origem de abertura.** `openingUnitOriginKey` e `existingOpening` são sempre nulos, porque ainda não existe onde gravá-los. `already_existing_same_origin` só passa a ocorrer com a gravação.
 
 ## 5. Decisões de negócio ainda abertas
 
@@ -113,6 +128,22 @@ Nenhuma é eleita pelo código. `OPENING_PENDING_DECISIONS` traz pergunta e comp
 | `MIG03-OVERLAP-CARDINALITY` | D-11/D-18 | Vínculo 1:N ou N:1 | Somente 1:1. |
 | `MIG03-REOPENING` | Produto | Corrigir ou refazer abertura confirmada | Uma abertura por empresa (`opening_already_confirmed`). |
 | `MIG03-NEGATIVE-CASH` | Produto | Caixa de abertura negativo | Rejeitado. |
+
+### Efeito das decisões na gravação
+
+Nenhuma bloqueia a prévia. Estas precisam de resposta antes do comando `confirm_opening`:
+
+| Decisão | O que muda na gravação |
+| --- | --- |
+| `MIG03-REOPENING` | Unicidade da abertura por empresa e necessidade de evento compensatório. |
+| `MIG03-PARTIAL-OPENING` | Obrigatoriedade das três naturezas e possibilidade de completar depois. |
+| `MIG03-CASH-BOXES` | Chave da tabela de saldos: empresa e natureza, ou também caixa. |
+| `MIG03-OBLIGATION-DETAIL` | Tabela de detalhe por documento ou só o total. |
+| `MIG03-RESERVED-UNITS` | Se unidade reservada entra e com qual situação. |
+| `MIG03-NEGATIVE-CASH` | Restrição `check` do saldo de caixa. |
+| `MIG03-OVERLAP-CARDINALITY` | Unicidade dos vínculos entre legado e venda. |
+
+`MIG03-CUTOFF-INCLUSIVITY`, `MIG03-STRADDLING-METHOD` e `MIG03-OVERLAP-VALUE-PRECEDENCE` mudam só a leitura consolidada. `MIG03-CUTOFF-REAL` é necessária antes do ensaio privado. Falta também definir se o consolidado desconta os ajustes pós-venda (§4.2).
 
 Continuam abertas as decisões herdadas de D-11/D-18 (consolidação geral com o operacional, vínculo de operação em andamento, reversão de lote, despesas operacionais) e a política de bulk de zeros, descritas em [MIG-02](MIG-02-CONTRATO.md) §5. O contrato MIG-03 não as resolve.
 
@@ -133,7 +164,11 @@ Continuam abertas as decisões herdadas de D-11/D-18 (consolidação geral com o
 
 `openingContract.test.ts` cobre autorização, campos reservados ao servidor, corte, proveniência, estoque, saldos, sobreposição, cobertura e replay com dados sintéticos. Na v3, os testes comparam os efeitos do contexto resumido com os das listas sintéticas, verificam a invalidação por versão ou impressão digital e impedem que um resumo sem evidências de sobreposição conte como revisado.
 
-Pendente para os próximos incrementos, não coberto aqui: migration, RPC, concorrência real, rollback, upgrade e uso no celular (exigem banco e interface).
+`supabaseMigrationOpeningReviewService.test.ts` cobre resposta fora do contrato, divergência de hash e tradução de erros.
+
+`tests/integration/supabase-mig03-opening-review.test.ts` roda o serviço contra as RPCs reais e compara o resultado com a avaliação pura sobre as listas completas. Cobre autorização, isolamento, alvos, limites, truncamento, mudança de versão e um lote de 5.000 unidades dentro dos 8 s da API, sem alterar nenhuma tabela. `supabase-mig03-opening-review-http.test.ts` repete o caminho com Auth e PostgREST.
+
+Pendente para os próximos incrementos: comando de gravação, concorrência real, rollback e uso no celular.
 
 ## 8. Ownership e ordem
 
