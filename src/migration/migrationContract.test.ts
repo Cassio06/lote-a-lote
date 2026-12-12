@@ -775,6 +775,30 @@ describe('MIG-01 · Contrato compilável e limites de preparação local', () =>
     expect(parseQuantityCell(1_000_001).outOfRange).toBe(true)
   })
 
+  it('exporta o subtotal de estoque em centavos acima do limite de segurança de Number', async () => {
+    const parsed = await parseLocalMigrationPayload({
+      fileName: 'estoque-subtotal-exato.csv',
+      bytes: new TextEncoder().encode([
+        'Produto;Quantidade;Custo Unitário;Preço Anunciado;Data de Entrada',
+        'Lote sintético;1000000;999999999,99;0,00;15/11/2026',
+        'Unidade sintética;1;0,01;0,00;15/11/2026',
+      ].join('\n')),
+    })
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) {
+      return
+    }
+    const { file } = parsed
+    const sheet = file.sheets[0]!
+    const preview = buildSheetPreview(file, sheet, detectSheetProfile(file, sheet), { targetMode: 'initial_stock' })
+    const selection = selectSheetCandidateRows(preview, { includePending: true })
+    const report = buildMigrationPreviewReportFile({ sheets: [{ status: 'prepared', preview, selection }], rejectedFiles: [] })
+    const [reportSheet] = JSON.parse(report.content).sheets
+    const expected = { subtotalCents: '99999999999000001', knownRows: 2, totalRows: 2 }
+    expect(reportSheet.totals.cost).toEqual(expected)
+    expect(reportSheet.selection.cost).toEqual(expected)
+  })
+
   it('prepara estoque inicial com datas preservadas, detecta patrimônio opcional e mantém pendentes desmarcadas na seleção local', async () => {
     const stockCsv = new TextEncoder().encode(
       [

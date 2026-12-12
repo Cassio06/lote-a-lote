@@ -14,8 +14,9 @@ Use este roteiro para produzir a evidência de CA-35 e preparar a transição pa
 1. Em **Importar planilhas**, selecione os XLSX ou CSV das cópias de trabalho. Revise arquivos rejeitados, abas reconhecidas, delimitadores, mapeamento de colunas e competência.
 2. Compare a prévia com o diagnóstico de CA-35. As referências são **72 linhas candidatas**, **9 incompletas** e **um modelo vazio**. Se houver diferença, registre a aba, o número da linha e o motivo. Separe linhas de controle, subtotais e observações de registros de vendas.
 3. Compare os totais por competência e aba, preservando centavos, quantidade ausente, custo desconhecido, zero confirmado e granularidade mensal. Confirme despesas de registro único, fórmulas aceitas apenas pela política existente e divergências em totais de origem.
-4. Abra **Revisão e confirmação**. Examine a origem idêntica, os candidatos semelhantes e a seleção final proposta. Compare o efeito previsto com o resumo do lote. A conferência privada encerra esta passagem antes de confirmar.
-5. Abra **Abertura (prévia)**. Separe estoque físico conferido, vínculos com unidades existentes e pendências. Revise cada saldo e a sobreposição entre histórico e operações. Uma competência atravessada pelo corte fica fora do consolidado enquanto sua regra o exigir.
+4. Use **Baixar relatório da prévia (JSON)** com a seleção que deseja conferir. Guarde o arquivo junto à evidência privada. Ele identifica arquivos, abas, linhas e pendências, e separa as abas ignoradas das que falharam. Os subtotais em centavos são texto decimal. Use `knownRows` e `totalRows` para conferir a cobertura de cada subtotal. Valor ausente aparece como `null`, e zero calculado aparece como `"0"`.
+5. Abra **Revisão e confirmação**. Examine a origem idêntica, os candidatos semelhantes e a seleção final proposta. Compare o efeito previsto com o resumo do lote. A conferência privada encerra esta passagem antes de confirmar.
+6. Abra **Abertura (prévia)**. Separe estoque físico conferido, vínculos com unidades existentes e pendências. Revise cada saldo e a sobreposição entre histórico e operações. Uma competência atravessada pelo corte fica fora do consolidado enquanto sua regra o exigir.
 
 ## Evidência de aceite
 
