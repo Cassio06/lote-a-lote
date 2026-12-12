@@ -258,7 +258,7 @@ function RankingsWorkspace({
         <Card
           id="titulo-bi02-conciliada"
           title="Rankings conciliados indisponíveis"
-          description="A visão que une operações do aplicativo e histórico legado só existe depois da MIG-03."
+          description="A visão conjunta depende da conciliação entre operações do aplicativo e histórico legado."
         >
           <Notice tone="attention" role="note">
             <strong>Nenhum ranking foi calculado.</strong> Somar as duas fontes agora contaria duas vezes uma venda que está nos

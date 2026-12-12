@@ -13,7 +13,7 @@ import type {
 } from './acquisitions/types'
 import { createSupabaseAnalyticsService } from './analytics'
 import { loadPendingPeriodClosingCommandMarker } from './analytics/pendingPeriodClosingCommandStorage'
-import type { AnalyticsService, CompetenceMonthKey, MonthlyAnalyticsQuery } from './analytics'
+import type { AnalyticsService, Bi02AnalyticsService, CompetenceMonthKey, MonthlyAnalyticsQuery } from './analytics'
 import { getAppConfig } from './app/config'
 import { MOBILE_NAV_ITEMS, NAV_ITEMS, type NavSectionId } from './app/navigation'
 import { createSupabaseAuthService } from './auth/supabaseAuthService'
@@ -122,6 +122,7 @@ export interface AppProps {
   readonly migrationConfirmationServiceOverride?: MigrationConfirmationService | null
   readonly migrationOpeningReviewServiceOverride?: MigrationOpeningReviewService | MigrationOpeningService | null
   readonly analyticsServiceOverride?: AnalyticsService | null
+  readonly rankingsServiceOverride?: Bi02AnalyticsService | null
   readonly parseBrowserMigrationBatchOverride?: ParseBrowserMigrationBatch | null
   readonly configurationIssueOverride?: string | null
 }
@@ -245,6 +246,7 @@ export function App({
   migrationConfirmationServiceOverride,
   migrationOpeningReviewServiceOverride,
   analyticsServiceOverride,
+  rankingsServiceOverride,
   parseBrowserMigrationBatchOverride,
   configurationIssueOverride,
 }: AppProps = {}) {
@@ -2303,6 +2305,7 @@ export function App({
                 companyId={company.companyId}
                 timezone={company.timezone}
                 service={analyticsService}
+                rankingsService={rankingsServiceOverride}
                 initialQuery={analyticsView?.scope === analyticsScope ? analyticsView.query : undefined}
                 initialSelectedMonth={
                   analyticsView?.scope === analyticsScope ? analyticsView.selectedMonth : null

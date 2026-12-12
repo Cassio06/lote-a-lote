@@ -6,6 +6,7 @@ import type { AcquisitionsService } from './acquisitions/types'
 import {
   BI01_CLOSING_COMMAND_TYPE,
   type AnalyticsService,
+  type Bi02AnalyticsService,
 } from './analytics'
 import {
   PENDING_PERIOD_CLOSING_STORAGE_KEY_PREFIX,
@@ -14,6 +15,7 @@ import {
 } from './analytics/pendingPeriodClosingCommandStorage'
 import { clearAllPendingPeriodClosingSessionState } from './components/analytics'
 import { createFixturePeriodClosingService } from './components/analytics/periodClosingFixtures'
+import { createFixtureBi02Service } from './components/analytics/rankings/rankingsFixtures'
 import { createFakeOpeningService } from './components/migration/openingTestService'
 import {
   clearAllPendingOpeningCommandMarkers,
@@ -210,6 +212,7 @@ function createAcquisitions(): AcquisitionsService {
 function renderApp(options: {
   readonly auth?: ReturnType<typeof createAuth>
   readonly analytics?: AnalyticsService | null
+  readonly rankings?: Bi02AnalyticsService | null
   readonly migrationOpening?: ReturnType<typeof createFakeOpeningService> | null
 } = {}) {
   const auth = options.auth ?? createAuth()
@@ -233,6 +236,7 @@ function renderApp(options: {
       migrationConfirmationServiceOverride={null}
       migrationOpeningReviewServiceOverride={options.migrationOpening ?? null}
       analyticsServiceOverride={analytics}
+      rankingsServiceOverride={options.rankings}
       configurationIssueOverride={null}
     />,
   )
@@ -295,6 +299,36 @@ describe('App · BI-01 Inteligência', () => {
       const sidebar = screen.getByRole('navigation', { name: 'Navegação principal' })
       expect(within(sidebar).getAllByRole('button')).toHaveLength(10)
       expect(within(sidebar).getByRole('button', { name: 'Inteligência' })).toHaveAttribute('aria-current', 'page')
+      expect(screen.queryByRole('navigation', { name: 'Seções da Inteligência' })).not.toBeInTheDocument()
+    })
+
+    it('abre rankings somente após selecionar a área e preserva a seleção ao voltar da visão mensal', async () => {
+      const rankings = createFixtureBi02Service()
+      const { user } = renderApp({ rankings })
+      await openIntelligence(user)
+
+      const navigation = within(screen.getByRole('navigation', { name: 'Seções da Inteligência' }))
+      const monthlyButton = navigation.getByRole('button', { name: 'Visão mensal' })
+      const rankingsButton = navigation.getByRole('button', { name: 'Rankings' })
+      expect(monthlyButton).toHaveAttribute('aria-pressed', 'true')
+      expect(rankings.calls).toEqual([])
+
+      await user.click(rankingsButton)
+      expect(rankingsButton).toHaveAttribute('aria-pressed', 'true')
+      expect(await screen.findByRole('heading', { level: 1, name: 'Inteligência · rankings' })).toBeVisible()
+      const profitTab = await screen.findByRole('tab', { name: 'Maior lucro total' })
+      await user.click(profitTab)
+      expect(profitTab).toHaveAttribute('aria-selected', 'true')
+      expect(rankings.calls).toHaveLength(1)
+
+      await user.click(monthlyButton)
+      expect(screen.getByRole('heading', { name: 'Série mensal' })).toBeVisible()
+      expect(profitTab).not.toBeVisible()
+
+      await user.click(rankingsButton)
+      expect(profitTab).toBeVisible()
+      expect(profitTab).toHaveAttribute('aria-selected', 'true')
+      expect(rankings.calls).toHaveLength(1)
     })
 
     it('calcula a janela inicial pelo dia de negócio no fuso da empresa, não pelo fuso do computador', async () => {
