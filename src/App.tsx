@@ -95,6 +95,7 @@ import {
   loadPendingMigrationCommandMarker,
   parseBrowserMigrationBatch,
   type MigrationConfirmationService,
+  type MigrationOpeningReviewService,
 } from './migration'
 import { formatPreferenceLabel, formatResolvedThemeLabel } from './theme/theme'
 import { useTheme } from './theme/useTheme'
@@ -108,6 +109,7 @@ export interface AppProps {
   readonly salesServiceOverride?: SalesService | null
   readonly exchangesServiceOverride?: ExchangesService | null
   readonly migrationConfirmationServiceOverride?: MigrationConfirmationService | null
+  readonly migrationOpeningReviewServiceOverride?: MigrationOpeningReviewService | null
   readonly parseBrowserMigrationBatchOverride?: ParseBrowserMigrationBatch | null
   readonly configurationIssueOverride?: string | null
 }
@@ -226,6 +228,7 @@ export function App({
   salesServiceOverride,
   exchangesServiceOverride,
   migrationConfirmationServiceOverride,
+  migrationOpeningReviewServiceOverride,
   parseBrowserMigrationBatchOverride,
   configurationIssueOverride,
 }: AppProps = {}) {
@@ -339,6 +342,15 @@ export function App({
     }
     return createSupabaseMigrationConfirmationService(sharedSupabaseClient)
   }, [migrationConfirmationServiceOverride, sharedSupabaseClient])
+
+  const migrationOpeningReviewService = useMemo<MigrationOpeningReviewService | null>(() => {
+    if (migrationOpeningReviewServiceOverride !== undefined) {
+      return migrationOpeningReviewServiceOverride
+    }
+    // Produção habilita a etapa 5 (prévia MIG-03) somente quando o serviço Supabase real
+    // de leitura/conferência da abertura for entregue e ligado aqui.
+    return null
+  }, [migrationOpeningReviewServiceOverride])
 
   const configurationIssue =
     configurationIssueOverride !== undefined
@@ -2018,6 +2030,7 @@ export function App({
                 userId={user.id}
                 companyId={company.companyId}
                 confirmationService={migrationConfirmationService ?? undefined}
+                openingService={migrationOpeningReviewService ?? undefined}
                 onSessionExpired={handleSessionExpired}
                 onPendingMarkerChanged={handleMigrationPendingMarkerChanged}
                 parseBrowserMigrationBatch={
