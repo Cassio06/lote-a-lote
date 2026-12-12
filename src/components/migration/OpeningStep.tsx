@@ -23,6 +23,7 @@ interface OpeningStepProps {
   readonly sources: readonly OpeningStockSource[]
   readonly pendingSnapshot?: PendingOpeningSnapshot
   readonly onBackToPreview: () => void
+  readonly onBackToFiles?: () => void
 }
 
 function normalize(text: string): string {
@@ -41,7 +42,7 @@ function Card({ title, id, children, hint }: { readonly title: string; readonly 
   )
 }
 
-export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview }: OpeningStepProps) {
+export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview, onBackToFiles }: OpeningStepProps) {
   const uid = useId()
   const { draft, review, validity, state } = session
   const [filter, setFilter] = useState<UnitFilter>('all')
@@ -100,42 +101,9 @@ export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview
   const safePage = Math.min(page, pageCount - 1)
   const visible = filtered.slice(safePage * PAGE_SIZE, safePage * PAGE_SIZE + PAGE_SIZE)
 
-  if (sources.length === 0) {
-    return (
-      <div role="status" className="hm-surface-subtle flex flex-col gap-2 rounded-2xl p-5 text-sm text-[var(--hm-text-secondary)]">
-        <p>Nenhuma aba de estoque inicial na prévia. Volte e inclua uma aba de estoque para preparar a abertura.</p>
-        <div>
-          <button type="button" onClick={onBackToPreview} className={SECONDARY_BUTTON}>
-            Voltar à prévia
-          </button>
-        </div>
-      </div>
-    )
-  }
-
-  const dateError = referenceDateError(draft.referenceDate)
   const opened = state.status === 'ready' ? state.snapshot : null
-
-  return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <div className="hm-surface flex min-w-0 flex-col gap-3 rounded-2xl p-4 sm:p-5">
-        <p className="text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-          {session.writeEnabled
-            ? 'Prepare a fotografia de abertura: data de referência, unidades físicas, saldos independentes e vínculos com o histórico. Nada é gravado até a conferência sem bloqueios e a sua confirmação explícita.'
-            : 'Prepare a fotografia de abertura: data de referência, unidades físicas, saldos e vínculos com o histórico. Esta prévia só confere: nada é gravado e a confirmação da abertura ainda não está disponível.'}
-        </p>
-        <dl aria-label="Resumo da preparação da abertura" className="grid min-w-0 grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <Stat label="Unidades na seleção" value={draft.units.length} />
-          <Stat label="Incluídas na abertura" value={draft.units.filter((unit) => unit.selected).length} />
-          <Stat label="Candidatas fora da seleção da prévia" value={draft.unselectedCandidateUnitsCount} />
-          <Stat
-            label="Impedimentos locais"
-            value={session.localBlockers.length}
-            tone={session.localBlockers.length > 0 ? 'attention' : 'default'}
-          />
-        </dl>
-      </div>
-
+  const openingStateNotice = (
+    <>
       {state.status === 'loading' ? (
         <p role="status" aria-live="polite" className="hm-surface-subtle rounded-xl p-3 text-xs text-[var(--hm-text-secondary)]">
           Consultando a abertura vigente da empresa...
@@ -181,6 +149,53 @@ export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview
           )}
         </section>
       ) : null}
+    </>
+  )
+
+  if (sources.length === 0) {
+    return (
+      <div className="flex min-w-0 flex-col gap-4">
+        {openingStateNotice}
+        <div role="status" className="hm-surface-subtle flex flex-col gap-2 rounded-2xl p-5 text-sm text-[var(--hm-text-secondary)]">
+          <p>Nenhuma aba de estoque inicial na prévia. Volte e inclua uma aba de estoque para preparar a abertura.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={onBackToPreview} className={SECONDARY_BUTTON}>
+              Voltar à prévia
+            </button>
+            {onBackToFiles ? (
+              <button type="button" onClick={onBackToFiles} className={SECONDARY_BUTTON}>
+                Selecionar arquivos
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const dateError = referenceDateError(draft.referenceDate)
+
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <div className="hm-surface flex min-w-0 flex-col gap-3 rounded-2xl p-4 sm:p-5">
+        <p className="text-sm leading-relaxed text-[var(--hm-text-secondary)]">
+          {session.writeEnabled
+            ? 'Prepare a fotografia de abertura: data de referência, unidades físicas, saldos independentes e vínculos com o histórico. Nada é gravado até a conferência sem bloqueios e a sua confirmação explícita.'
+            : 'Prepare a fotografia de abertura: data de referência, unidades físicas, saldos e vínculos com o histórico. Esta prévia só confere: nada é gravado e a confirmação da abertura ainda não está disponível.'}
+        </p>
+        <dl aria-label="Resumo da preparação da abertura" className="grid min-w-0 grid-cols-2 gap-2.5 lg:grid-cols-4">
+          <Stat label="Unidades na seleção" value={draft.units.length} />
+          <Stat label="Incluídas na abertura" value={draft.units.filter((unit) => unit.selected).length} />
+          <Stat label="Candidatas fora da seleção da prévia" value={draft.unselectedCandidateUnitsCount} />
+          <Stat
+            label="Impedimentos locais"
+            value={session.localBlockers.length}
+            tone={session.localBlockers.length > 0 ? 'attention' : 'default'}
+          />
+        </dl>
+      </div>
+
+      {openingStateNotice}
 
       <Card
         id={`${uid}-cutoff`}

@@ -1133,6 +1133,8 @@ export interface SalesSectionProps {
   readonly initialItemIds?: readonly string[]
   readonly initialReservationId?: string | null
   readonly initialView?: 'list' | 'create_direct' | 'convert_reservation'
+  /** Recorte inicial opcional da lista de vendas (ex.: recebíveis em aberto via `receivableStatus`). */
+  readonly initialQuery?: SaleListQuery
   readonly detailBackLabel?: string
   readonly onDetailBackOverride?: () => void
   readonly onOpenInventoryItem?: (itemId: string) => void

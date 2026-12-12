@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_SALE_LIST_QUERY, type SaleListQuery } from '../../domain/sales'
 import {
   loadPendingSaleCommandMarker,
   savePendingSaleCommandMarker,
@@ -1275,6 +1276,48 @@ describe('NEG-02 · detalhe da venda', () => {
 
     expect(await screen.findByRole('button', { name: 'Registrar recebimento' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Liquidar encargo' })).toBeDisabled()
+  })
+})
+
+describe('BI-04 · entrada por initialQuery no SalesSection', () => {
+  it('aplica initialQuery para recebíveis em aberto, reflete no filtro e permite limpar sem regressão', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    const initialQuery: SaleListQuery = {
+      ...DEFAULT_SALE_LIST_QUERY,
+      receivableStatus: 'open_or_partial',
+    }
+
+    renderSection(service, { initialQuery })
+
+    await waitFor(() => expect(service.listSales).toHaveBeenCalledWith('comp-1', initialQuery))
+    const toggle = await screen.findByRole('button', { name: /Mais filtros \(1\)/ })
+    await user.click(toggle)
+    expect(screen.getByLabelText('Recebível')).toHaveValue('open_or_partial')
+
+    await user.selectOptions(screen.getByLabelText('Recebível'), 'all')
+    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
+    await waitFor(() =>
+      expect(service.listSales).toHaveBeenLastCalledWith('comp-1', DEFAULT_SALE_LIST_QUERY),
+    )
+  })
+
+  it('preserva initialSaleId como prioridade visual e mantém initialQuery ao voltar para a lista', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    const initialQuery: SaleListQuery = {
+      ...DEFAULT_SALE_LIST_QUERY,
+      receivableStatus: 'overdue',
+    }
+
+    renderSection(service, { initialSaleId: 'sale-1', initialQuery })
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Venda para Cliente Sintético' }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Voltar às vendas' }))
+    await waitFor(() => expect(service.listSales).toHaveBeenCalledWith('comp-1', initialQuery))
+    expect(screen.getByRole('button', { name: /Mais filtros \(1\)/ })).toBeInTheDocument()
   })
 })
 

@@ -119,15 +119,17 @@ export function MigrationSection({ parseBrowserMigrationBatch, ...props }: Migra
       </div>
     )
   }
-  // A troca de usuário ou de empresa descarta todo o estado da preparação.
+  // A troca de usuário, de empresa ou da etapa inicial válida descarta o estado local da preparação.
+  const resolvedInitialStep: Step = props.initialStep === 'opening' && props.openingService ? 'opening' : 'files'
   return (
     <MigrationWorkspace
-      key={`${props.userId}:${props.companyId}`}
+      key={`${props.userId}:${props.companyId}:${resolvedInitialStep}`}
       userId={props.userId}
       companyId={props.companyId}
       parseBrowserMigrationBatch={parseBrowserMigrationBatch}
       confirmationService={props.confirmationService}
       openingService={props.openingService}
+      initialStep={resolvedInitialStep}
       onSessionExpired={props.onSessionExpired}
       onPendingMarkerChanged={props.onPendingMarkerChanged}
     />
@@ -140,6 +142,7 @@ function MigrationWorkspace({
   parseBrowserMigrationBatch,
   confirmationService,
   openingService,
+  initialStep,
   onSessionExpired,
   onPendingMarkerChanged,
 }: {
@@ -148,10 +151,11 @@ function MigrationWorkspace({
   readonly parseBrowserMigrationBatch: NonNullable<MigrationSectionProps['parseBrowserMigrationBatch']>
   readonly confirmationService?: MigrationConfirmationService
   readonly openingService?: NonNullable<MigrationSectionProps['openingService']>
+  readonly initialStep: Step
   readonly onSessionExpired?: () => void
   readonly onPendingMarkerChanged?: () => void
 }) {
-  const [step, setStep] = useState<Step>('files')
+  const [step, setStep] = useState<Step>(initialStep)
   const [view, setView] = useState<View>('prepare')
   const [stepFocusTick, setStepFocusTick] = useState(0)
   const [accepted, setAccepted] = useState<readonly AcceptedFileEntry[]>([])
@@ -566,7 +570,7 @@ function MigrationWorkspace({
               {steps.map(({ id, label }) => {
                 const current = id === step
                 const disabled =
-                  (id !== 'files' && includedRefs.length === 0) ||
+                  (id !== 'files' && id !== step && includedRefs.length === 0) ||
                   ((id === 'preview' || id === 'review' || id === 'opening') && mappingBlocked)
                 return (
                   <li key={id}>
@@ -708,6 +712,7 @@ function MigrationWorkspace({
               sources={openingSources}
               pendingSnapshot={pendingOpeningSnapshot}
               onBackToPreview={() => goToStep('preview')}
+              onBackToFiles={includedRefs.length === 0 ? () => goToStep('files') : undefined}
             />
           ) : null}
 

@@ -63,6 +63,8 @@ export interface MigrationSectionProps {
    * completo com confirmação idempotente. Sem ele a etapa de abertura não é oferecida.
    */
   readonly openingService?: OpeningSectionService
+  /** Etapa inicial opcional: só abre em `'opening'` quando `openingService` está disponível. */
+  readonly initialStep?: 'opening'
   /** Acesso encerrado durante pré-voo ou confirmação. */
   readonly onSessionExpired?: () => void
   /** O marcador opaco de confirmação pendente foi gravado, resolvido ou limpo. */

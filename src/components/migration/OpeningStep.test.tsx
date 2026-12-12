@@ -20,13 +20,17 @@ type User = ReturnType<typeof userEvent.setup>
 
 const setup = () => userEvent.setup({ applyAccept: false })
 
-function renderSection(service: OpeningReadService | null, extra: { onSessionExpired?: () => void } = {}) {
+function renderSection(
+  service: OpeningReadService | null,
+  extra: { onSessionExpired?: () => void; initialStep?: 'opening' } = {},
+) {
   return render(
     <MigrationSection
       userId="user-1"
       companyId="comp-1"
       parseBrowserMigrationBatch={parseBrowserMigrationBatch}
       openingService={service ?? undefined}
+      initialStep={extra.initialStep}
       onSessionExpired={extra.onSessionExpired}
     />,
   )
@@ -834,5 +838,59 @@ describe('MIG-03 v3 · contagem exata, limite inferior e agregados do histórico
     const consolidated = within(screen.getByRole('region', { name: 'Prévia consolidada (cada fato uma vez)' }))
     expect(consolidated.getByText('Custo conhecido (base entrega)').nextElementSibling).toHaveTextContent('R$ 0,00')
     expect(consolidated.queryByText(/Custo indisponível|indisponível/i)).toBeNull()
+  })
+})
+
+describe('BI-04 · entrada direta por initialStep no MigrationSection', () => {
+  it('abre direto na etapa de abertura quando initialStep="opening" e openingService existe, exibindo abertura vigente e atalho para arquivos', async () => {
+    const user = setup()
+    const confirmedService = createFakeOpeningService({
+      state: {
+        contractVersion: OPENING_CONTRACT_VERSION,
+        opening: {
+          openingId: 'open-bi04-1',
+          cutoff: {
+            companyId: 'comp-1',
+            referenceDate: '2026-11-30',
+            sourceKind: 'spreadsheet_conference' as const,
+            sourceDescription: 'Planilha sintética conferida',
+            confirmedByUserId: 'user-1',
+            confirmedAt: '2026-12-01T10:00:00Z',
+            serverTimezone: 'America/Sao_Paulo',
+          },
+        },
+        effectSummary: null,
+        consolidated: null,
+        pendingItems: [],
+        persisted: null,
+      },
+    })
+
+    renderSection(confirmedService, { initialStep: 'opening' })
+
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Preparar a abertura (estoque e saldos)' }),
+    ).toBeInTheDocument()
+    const openingStepButton = screen.getByRole('button', { name: /5\. Abertura/ })
+    expect(openingStepButton).toHaveAttribute('aria-current', 'step')
+    expect(openingStepButton).toBeEnabled()
+
+    const activeOpening = await screen.findByRole('region', { name: 'Abertura vigente' })
+    expect(activeOpening).toHaveTextContent('2026-11-30')
+    expect(confirmedService.calls.state).toEqual(['comp-1'])
+
+    await user.click(screen.getByRole('button', { name: 'Selecionar arquivos' }))
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Selecionar arquivos e abas' }),
+    ).toBeInTheDocument()
+  })
+
+  it('ignora initialStep="opening" quando openingService não está configurado e mantém etapa inicial de arquivos', () => {
+    renderSection(null, { initialStep: 'opening' })
+
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Selecionar arquivos e abas' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /5\. Abertura/ })).toBeNull()
   })
 })
