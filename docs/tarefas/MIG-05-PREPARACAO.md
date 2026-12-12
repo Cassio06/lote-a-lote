@@ -32,8 +32,10 @@ Compartilhe no registro público apenas o estado do aceite e contagens agregadas
 
 ## Ensaio sintético da prévia
 
-O modo `node scripts/verify-mig01-app-supabase-e2e.mjs --mig05-rehearsal` roda com Chromium e um Supabase de teste descartável. O script gera as planilhas, usa o assistente real e compara o que aparece na tela com os valores esperados em centavos, por aba.
+O modo `node scripts/verify-mig01-app-supabase-e2e.mjs --mig05-rehearsal` roda com Chromium e um Supabase de teste descartável. O script gera as planilhas, usa o assistente real e compara a tela e o JSON baixado com os valores esperados em centavos, por aba.
 
 Na execução de referência, o assistente leu 10 planilhas mensais e identificou um modelo vazio. Das 72 candidatas, 9 tinham campos básicos ausentes. A prévia marcou 56 linhas como prontas e 16 como pendentes, incluindo zeros e outros campos a revisar. O teste conferiu as 40 despesas fora das candidatas, os totais e a proveniência por linha. Entre a seleção dos arquivos e a prévia houve zero chamadas ao Supabase. As contagens operacionais e os hashes dos 11 arquivos ficaram iguais.
+
+O JSON baixado incluiu as 10 abas preparadas e o modelo vazio como aba ignorada. A prova comparou a seleção, os centavos, as despesas e as origens com o manifesto sintético. A auditoria permaneceu ativa durante o download e registrou zero chamadas ao backend.
 
 Esse ensaio prepara a conferência do acervo real, que segue pendente.
