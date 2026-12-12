@@ -1,4 +1,4 @@
-import type { MoneyCents } from '../../domain/contracts'
+import type { ItemOperationalStatus, MoneyCents } from '../../domain/contracts'
 
 /**
  * Modelos de visualização das jornadas de ajuste (NEG-04). São formatos locais de
@@ -103,6 +103,8 @@ export interface ReviewFactView {
   readonly key: string
   readonly label: string
   readonly cents: MoneyCents | null
+  /** Texto no lugar do valor, para fatos que não são dinheiro (por exemplo, cobertura). */
+  readonly text?: string
   readonly note?: string
   /** Texto para `cents === null`; o padrão é "Não apurado". */
   readonly emptyLabel?: string
@@ -181,8 +183,6 @@ export type ChargeRecoveryReviewView = CommandReviewView<ChargeRecoveryDraftView
 
 /* ---------- Peça devolvida em avaliação ---------- */
 
-export type PieceStatus = 'returned_for_inspection' | 'available'
-
 export type InspectionStatus = 'not_started' | 'in_progress' | 'completed'
 
 export interface ReturnedPieceView {
@@ -191,7 +191,7 @@ export interface ReturnedPieceView {
   readonly sku: string | null
   readonly serial: string | null
   readonly cycleNumber: number
-  readonly status: PieceStatus
+  readonly status: ItemOperationalStatus
   readonly returnedOn: string
   readonly originalSaleCode: string
   readonly version: number
@@ -219,23 +219,22 @@ export interface DisposalPieceView {
   readonly cycleNumber: number
   readonly statusLabel: string
   readonly version: number
+  /** Entrada do ciclo atual; a data do descarte não pode ser anterior. */
+  readonly cycleEntryDate: string | null
   readonly remainingCostCents: MoneyCents | null
   readonly costNote?: string
 }
 
 export interface DisposalDraftView {
   readonly date: string
-  readonly reason: string
+  /** Código do motivo escolhido; vazio até a pessoa escolher. */
+  readonly reasonCode: string
+  readonly reasonNote: string
 }
 
-export interface DisposalReviewView {
-  readonly forDraft: DisposalDraftView
-  readonly itemVersion: number
+export interface DisposalReviewView extends CommandReviewView<DisposalDraftView> {
   readonly remainingCostCents: MoneyCents | null
   readonly coverage: 'complete' | 'partial'
-  readonly effects: readonly EffectLineView[]
-  readonly blockers: readonly string[]
-  readonly warnings: readonly string[]
 }
 
 /* ---------- Reconciliação ---------- */

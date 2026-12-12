@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { formatIsoDatePtBr } from '../../domain/acquisitions'
+import type { ItemOperationalStatus } from '../../domain/contracts'
+import { OPERATIONAL_STATUS_LABELS, formatIsoDatePtBr } from '../../domain/acquisitions'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { FACTS_GRID, Fact, Notice, Panel } from '../reservations/reservationUi'
 import { INSPECTION_STATUS_LABELS, describeUnit } from './adjustmentFormat'
@@ -7,13 +8,19 @@ import type { LoadView, OperationView, ReturnedPieceView } from './adjustmentTyp
 import { Badge, CostValue, LoadGate, OperationNotice, StepActions } from './adjustmentUi'
 import { useFocusWhen } from './useFocusWhen'
 
+const EVALUATION_STATUSES: readonly ItemOperationalStatus[] = ['returned_for_inspection', 'pending_inspection', 'in_maintenance']
+
 export interface ReturnedPiecePanelProps {
   readonly piece: LoadView<ReturnedPieceView>
   readonly operation: OperationView
   readonly onRetry: () => void
   /** Abre a avaliação existente (EST-03); ausente, o botão não aparece. */
   readonly onOpenInspection?: (piece: ReturnedPieceView) => void
-  readonly onReturnToAvailable: (piece: ReturnedPieceView) => void
+  /**
+   * Libera a peça quando a avaliação já foi aprovada. Ausente, a liberação acontece só pelo
+   * registro de avaliação (`onOpenInspection`), que é a regra do servidor após uma devolução.
+   */
+  readonly onReturnToAvailable?: (piece: ReturnedPieceView) => void
   /** Leva ao fluxo de descarte desta peça; ausente, o botão não aparece. */
   readonly onStartDisposal?: (piece: ReturnedPieceView) => void
   readonly onReloadPiece?: () => void
@@ -29,12 +36,13 @@ function ReturnedPieceBody({
 }: Omit<ReturnedPiecePanelProps, 'piece' | 'onRetry'> & { readonly piece: ReturnedPieceView }) {
   const [confirming, setConfirming] = useState(false)
   const confirmRef = useFocusWhen<HTMLHeadingElement>(confirming)
-  const inEvaluation = piece.status === 'returned_for_inspection'
+  const inEvaluation = EVALUATION_STATUSES.includes(piece.status)
   const busy = operation.status === 'saving'
   const locked = busy || operation.status === 'uncertain' || operation.status === 'done'
   const inspectionTone =
     piece.inspection.status === 'completed' ? 'gain' : piece.inspection.status === 'in_progress' ? 'action' : 'attention'
-  const canReturn = inEvaluation && piece.canReturnToAvailable && operation.status !== 'version_conflict'
+  const canReturn =
+    onReturnToAvailable !== undefined && inEvaluation && piece.canReturnToAvailable && operation.status !== 'version_conflict'
 
   return (
     <Panel
@@ -43,7 +51,7 @@ function ReturnedPieceBody({
       note="A peça volta da venda para avaliação. Ela só fica disponível depois da sua confirmação explícita."
     >
       <div className="flex flex-wrap items-center gap-2">
-        <Badge tone={inEvaluation ? 'attention' : 'gain'}>{inEvaluation ? 'Em avaliação após devolução' : 'Disponível'}</Badge>
+        <Badge tone={inEvaluation ? 'attention' : 'gain'}>{OPERATIONAL_STATUS_LABELS[piece.status]}</Badge>
         <Badge tone={inspectionTone}>{INSPECTION_STATUS_LABELS[piece.inspection.status]}</Badge>
         <Badge>Ciclo {piece.cycleNumber}</Badge>
       </div>
@@ -78,13 +86,13 @@ function ReturnedPieceBody({
       {inEvaluation && !piece.canReturnToAvailable ? (
         <p id={`bloqueio-${piece.itemId}`} role="status" className="hm-badge-attention rounded-xl p-3 text-sm">
           <strong>Ainda não pode voltar ao disponível. </strong>
-          {piece.blockedReason ?? 'Conclua a avaliação antes de liberar a peça.'}
+          {piece.blockedReason ?? 'Registre uma avaliação aprovada antes de liberar a peça.'}
         </p>
       ) : null}
 
       <OperationNotice operation={operation} noun="A peça" onReload={onReloadPiece} />
 
-      {inEvaluation && confirming && !locked && canReturn ? (
+      {inEvaluation && confirming && !locked && canReturn && onReturnToAvailable ? (
         <section
           aria-labelledby={`confirma-${piece.itemId}`}
           className="flex flex-col gap-3 rounded-xl border border-[var(--hm-border-strong)] p-3.5"
@@ -118,19 +126,26 @@ function ReturnedPieceBody({
             </button>
           ) : null}
           {onOpenInspection ? (
-            <button type="button" disabled={locked} onClick={() => onOpenInspection(piece)} className={SECONDARY_BUTTON}>
+            <button
+              type="button"
+              disabled={locked}
+              onClick={() => onOpenInspection(piece)}
+              className={onReturnToAvailable ? SECONDARY_BUTTON : PRIMARY_BUTTON}
+            >
               {piece.inspection.status === 'not_started' ? 'Iniciar avaliação' : 'Abrir avaliação'}
             </button>
           ) : null}
-          <button
-            type="button"
-            disabled={locked || !canReturn || confirming}
-            aria-describedby={!piece.canReturnToAvailable ? `bloqueio-${piece.itemId}` : undefined}
-            onClick={() => setConfirming(true)}
-            className={PRIMARY_BUTTON}
-          >
-            {busy ? 'Gravando…' : 'Voltar ao disponível'}
-          </button>
+          {onReturnToAvailable ? (
+            <button
+              type="button"
+              disabled={locked || !canReturn || confirming}
+              aria-describedby={!piece.canReturnToAvailable ? `bloqueio-${piece.itemId}` : undefined}
+              onClick={() => setConfirming(true)}
+              className={PRIMARY_BUTTON}
+            >
+              {busy ? 'Gravando…' : 'Voltar ao disponível'}
+            </button>
+          ) : null}
         </StepActions>
       )}
     </Panel>

@@ -49,8 +49,8 @@ describe('ReturnedPiecePanel · leitura', () => {
   it('mostra a peça em avaliação com ciclo, inspeção e custo do ciclo', () => {
     setup(ready())
     expect(screen.getByRole('heading', { name: 'GPU RTX 4070 Teste' })).toBeInTheDocument()
-    expect(screen.getByText('Em avaliação após devolução')).toBeInTheDocument()
-    expect(screen.getByText('Avaliação concluída')).toBeInTheDocument()
+    expect(screen.getByText('Devolvido p/ inspeção')).toBeInTheDocument()
+    expect(screen.getByText('Avaliação registrada')).toBeInTheDocument()
     expect(screen.getByText('Ciclo 2')).toBeInTheDocument()
     expect(screen.getByText('Venda original V-0001')).toBeInTheDocument()
     expect(screen.getByText('Base herdada da venda').nextElementSibling).toHaveTextContent('R$ 650,00')
@@ -165,5 +165,16 @@ describe('ReturnedPiecePanel · gravação', () => {
     setup(ready(), { status: 'done', message: 'Peça disponível para venda.' })
     expect(screen.getByText('Peça disponível para venda.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Voltar ao disponível' })).toBeNull()
+  })
+})
+
+describe('ReturnedPiecePanel · sem retorno direto ao disponível', () => {
+  it('omite o botão de retorno e promove a avaliação a ação principal', async () => {
+    const handlers = setup(ready({ canReturnToAvailable: false }), { status: 'idle' }, { onReturnToAvailable: undefined })
+    expect(screen.queryByRole('button', { name: 'Voltar ao disponível' })).not.toBeInTheDocument()
+    const inspect = screen.getByRole('button', { name: /avaliação/i })
+    await userEvent.setup().click(inspect)
+    expect(handlers.onOpenInspection).toHaveBeenCalledTimes(1)
+    expect(handlers.onReturnToAvailable).not.toHaveBeenCalled()
   })
 })

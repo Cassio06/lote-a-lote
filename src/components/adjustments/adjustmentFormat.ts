@@ -44,7 +44,7 @@ export const SALE_LINE_STATE_LABELS: Readonly<Record<SaleLineState, string>> = {
 export const INSPECTION_STATUS_LABELS: Readonly<Record<InspectionStatus, string>> = {
   not_started: 'Avaliação não iniciada',
   in_progress: 'Avaliação em andamento',
-  completed: 'Avaliação concluída',
+  completed: 'Avaliação registrada',
 }
 
 /** Confere calendário real: rejeita formato fora de AAAA-MM-DD e dias inexistentes. */
@@ -121,5 +121,5 @@ export function sameChargeRecoveryDraft(a: ChargeRecoveryDraftView, b: ChargeRec
 }
 
 export function sameDisposalDraft(a: DisposalDraftView, b: DisposalDraftView): boolean {
-  return a.date === b.date && a.reason.trim() === b.reason.trim()
+  return a.date === b.date && a.reasonCode === b.reasonCode && a.reasonNote.trim() === b.reasonNote.trim()
 }

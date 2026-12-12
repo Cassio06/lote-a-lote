@@ -168,7 +168,7 @@ export function ReviewFacts({ facts }: { readonly facts: readonly ReviewFactView
         <Fact
           key={fact.key}
           label={fact.label}
-          value={formatMoneyOrUnavailable(fact.cents, fact.emptyLabel)}
+          value={fact.text ?? formatMoneyOrUnavailable(fact.cents, fact.emptyLabel)}
           note={fact.note}
         />
       ))}

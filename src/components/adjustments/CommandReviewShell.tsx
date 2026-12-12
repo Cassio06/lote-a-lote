@@ -10,7 +10,7 @@ export interface FieldError {
   readonly message: string
 }
 
-export interface CommandReviewShellProps<TDraft> {
+export interface CommandReviewShellProps<TDraft, TReview extends CommandReviewView<TDraft>> {
   readonly idPrefix: string
   readonly title: string
   readonly note: string
@@ -24,12 +24,16 @@ export interface CommandReviewShellProps<TDraft> {
   readonly onSubmit: () => void
   readonly onRetryReview: () => void
   readonly onCancel: () => void
-  readonly review: ReviewView<CommandReviewView<TDraft>>
+  readonly review: ReviewView<TReview>
   /** `true` quando o rascunho mudou depois da revisão exibida. */
   readonly stale: boolean
   readonly operation: OperationView
-  readonly onConfirm: (review: CommandReviewView<TDraft>) => void
+  readonly onConfirm: (review: TReview) => void
   readonly onReloadBase?: () => void
+  /** Conteúdo extra na revisão, como uma ciência obrigatória, antes da confirmação. */
+  readonly extraReview?: ReactNode
+  /** Bloqueia a confirmação por uma condição própria da jornada. */
+  readonly confirmBlocked?: boolean
   readonly labels: {
     readonly request: string
     readonly confirm: string
@@ -46,7 +50,7 @@ export interface CommandReviewShellProps<TDraft> {
  * confirmação e resultado da gravação. A revisão é sempre o resultado injetado; o shell
  * não calcula valores nem datas de efeito.
  */
-export function CommandReviewShell<TDraft>({
+export function CommandReviewShell<TDraft, TReview extends CommandReviewView<TDraft>>({
   idPrefix,
   title,
   note,
@@ -62,8 +66,10 @@ export function CommandReviewShell<TDraft>({
   operation,
   onConfirm,
   onReloadBase,
+  extraReview,
+  confirmBlocked = false,
   labels,
-}: CommandReviewShellProps<TDraft>) {
+}: CommandReviewShellProps<TDraft, TReview>) {
   const baseId = useId()
   const errorId = `${idPrefix}-erro`
   const result = review.status === 'ready' ? review.result : null
@@ -71,7 +77,7 @@ export function CommandReviewShell<TDraft>({
   const locked = operation.status === 'saving' || operation.status === 'uncertain' || operation.status === 'done'
   const reviewing = review.status === 'loading'
   const canConfirm =
-    result !== null && !stale && result.blockers.length === 0 && operation.status !== 'version_conflict' && !locked
+    result !== null && !stale && result.blockers.length === 0 && !confirmBlocked && operation.status !== 'version_conflict' && !locked
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -142,6 +148,8 @@ export function CommandReviewShell<TDraft>({
 
           <IssueList items={result.blockers} tone="blocker" label="Bloqueios da revisão" />
           <IssueList items={result.warnings} tone="warning" label="Avisos da revisão" />
+
+          {extraReview}
 
           <OperationNotice operation={operation} noun={labels.baseNoun} onReload={onReloadBase} />
 

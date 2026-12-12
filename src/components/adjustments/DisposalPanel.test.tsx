@@ -99,28 +99,42 @@ describe('DisposalPanel · leitura da peça', () => {
 })
 
 describe('DisposalPanel · validação e pedido de revisão', () => {
-  it('exige o motivo e foca o campo', async () => {
+  it('exige o motivo codificado e foca o campo', async () => {
     const user = userEvent.setup()
     const onRequestReview = vi.fn()
-    render(<Harness initialDraft={makeDisposalDraft({ reason: '   ' })} onRequestReview={onRequestReview} />)
+    render(<Harness initialDraft={makeDisposalDraft({ reasonCode: '' })} onRequestReview={onRequestReview} />)
     await user.click(screen.getByRole('button', { name: 'Revisar efeito do descarte' }))
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Informe o motivo do descarte.')
+    expect(screen.getByRole('alert')).toHaveTextContent('Escolha o motivo do descarte.')
     const reason = screen.getByLabelText('Motivo do descarte')
     expect(reason).toHaveFocus()
     expect(reason).toHaveAttribute('aria-invalid', 'true')
     expect(onRequestReview).not.toHaveBeenCalled()
   })
 
-  it('recusa data futura', async () => {
+  it('exige descrição em "outro motivo" e respeita o limite da observação', async () => {
     const user = userEvent.setup()
-    render(<Harness initialDraft={makeDisposalDraft({ date: '2027-01-01' })} />)
+    render(<Harness initialDraft={makeDisposalDraft({ reasonCode: 'other', reasonNote: '  ' })} />)
     await user.click(screen.getByRole('button', { name: 'Revisar efeito do descarte' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('Informe a data do descarte, sem datas futuras.')
-    expect(screen.getByLabelText('Data do descarte')).toHaveFocus()
+    expect(screen.getByRole('alert')).toHaveTextContent(/Descreva o motivo/)
+    expect(screen.getByLabelText('Descreva o motivo')).toHaveFocus()
+    expect(screen.getByLabelText('Descreva o motivo')).toHaveAttribute('maxlength', '240')
   })
 
-  it('pede a revisão com data e motivo informados', async () => {
+  it('recusa data futura e data anterior à entrada do ciclo', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<Harness initialDraft={makeDisposalDraft({ date: '2027-01-01' })} />)
+    await user.click(screen.getByRole('button', { name: 'Revisar efeito do descarte' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('A data do descarte não pode estar no futuro.')
+    expect(screen.getByLabelText('Data do descarte')).toHaveFocus()
+    unmount()
+
+    render(<Harness initialDraft={makeDisposalDraft({ date: '2026-04-01' })} />)
+    await user.click(screen.getByRole('button', { name: 'Revisar efeito do descarte' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/anterior à entrada do ciclo atual/)
+  })
+
+  it('pede a revisão com data e motivo codificado', async () => {
     const user = userEvent.setup()
     const onRequestReview = vi.fn()
     render(<Harness onRequestReview={onRequestReview} />)
@@ -152,10 +166,11 @@ describe('DisposalPanel · efeito gerencial', () => {
     expect(fact('Perda gerencial')).toHaveTextContent('R$ 650,00')
     expect(fact('Perda gerencial')).toHaveTextContent('Sem movimento de caixa')
     expect(fact('Cobertura do resultado')).toHaveTextContent('Completa')
-    const effect = screen.getByRole('list', { name: 'Efeitos do descarte' })
+    const effect = screen.getByRole('list', { name: /Efeitos: Revisão do descarte/ })
     expect(effect).toHaveTextContent('10/06/2026')
     expect(effect).toHaveTextContent('junho de 2026')
-    expect(effect).toHaveTextContent('-R$ 650,00')
+    expect(effect).toHaveTextContent('R$ 650,00')
+    expect(effect).toHaveTextContent('Sem movimento de caixa')
     expect(screen.queryByRole('checkbox')).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Confirmar descarte' }))
@@ -171,6 +186,10 @@ describe('DisposalPanel · efeito gerencial', () => {
         review={ready({
           remainingCostCents: null,
           coverage: 'partial',
+          facts: [
+            { key: 'loss', label: 'Perda gerencial', cents: null, emptyLabel: 'Perda sem valor apurado', note: 'Sem movimento de caixa' },
+            { key: 'coverage', label: 'Cobertura do resultado', cents: null, text: 'Parcial' },
+          ],
           effects: [
             {
               key: 'd1',
@@ -190,7 +209,7 @@ describe('DisposalPanel · efeito gerencial', () => {
     expect(fact('Perda gerencial')).toHaveTextContent('Perda sem valor apurado')
     expect(fact('Perda gerencial')).not.toHaveTextContent('R$ 0,00')
     expect(fact('Cobertura do resultado')).toHaveTextContent('Parcial')
-    expect(screen.getByRole('list', { name: 'Efeitos do descarte' })).toHaveTextContent('Não apurado')
+    expect(screen.getByRole('list', { name: /Efeitos: Revisão do descarte/ })).toHaveTextContent('Não apurado')
 
     const confirm = screen.getByRole('button', { name: 'Confirmar descarte' })
     expect(confirm).toBeDisabled()
@@ -200,16 +219,20 @@ describe('DisposalPanel · efeito gerencial', () => {
     expect(onConfirm).toHaveBeenCalledTimes(1)
   })
 
-  it('custo zero confirmado aparece como zero confirmado e não como ausência', () => {
+  it('custo zero confirmado aparece como zero e não exige ciência de custo desconhecido', () => {
     render(
       <Harness
         piece={{ status: 'ready', data: makeDisposalPiece({ remainingCostCents: parseMoneyCents(0) }) }}
-        review={ready({ remainingCostCents: parseMoneyCents(0) })}
+        review={ready({
+          remainingCostCents: parseMoneyCents(0),
+          facts: [{ key: 'loss', label: 'Perda gerencial', cents: parseMoneyCents(0), note: 'Sem movimento de caixa' }],
+        })}
       />,
     )
     expect(fact('Custo remanescente')).toHaveTextContent('R$ 0,00 · zero confirmado')
-    expect(fact('Perda gerencial')).toHaveTextContent('zero confirmado')
+    expect(fact('Perda gerencial')).toHaveTextContent('R$ 0,00')
     expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Confirmar descarte' })).toBeEnabled()
   })
 
   it('invalida a ciência quando uma nova revisão chega', async () => {
@@ -225,10 +248,10 @@ describe('DisposalPanel · efeito gerencial', () => {
     expect(screen.getByRole('button', { name: 'Confirmar descarte' })).toBeDisabled()
   })
 
-  it('marca revisão desatualizada ao mudar o motivo', async () => {
+  it('marca revisão desatualizada ao mudar a observação', async () => {
     const user = userEvent.setup()
     render(<Harness review={ready()} />)
-    await user.type(screen.getByLabelText('Motivo do descarte'), ' nova informação')
+    await user.type(screen.getByLabelText('Observação (opcional)'), 'nova informação')
     expect(screen.getByRole('alert')).toHaveTextContent('Revisão desatualizada.')
     expect(screen.getByRole('button', { name: 'Confirmar descarte' })).toBeDisabled()
   })
@@ -243,7 +266,7 @@ describe('DisposalPanel · efeito gerencial', () => {
 describe('DisposalPanel · gravação', () => {
   it('trava tudo enquanto grava', () => {
     render(<Harness review={ready()} operation={{ status: 'saving' }} />)
-    expect(screen.getByLabelText('Motivo do descarte')).toBeDisabled()
+    expect(screen.getByLabelText('Observação (opcional)')).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Gravando…' })).toBeDisabled()
   })
 
