@@ -24,6 +24,13 @@
  *   7. Retroativo pós-corte (`available`), retroativo pré-corte (`partial`, trilha intacta),
  *      pagamento futuro recusado pelo FIN-01, mudança de fuso (`cash_cutoff_reconciliation_unproven`)
  *      e isolamento A/B.
+ *   8. Abertura sem saldo de caixa (ex.: só estoque/recebíveis ou caixa `unknown`): não deriva
+ *      `cashCutoffContext`, não invalida revisão/confirmação por mudança em `cash_entries`,
+ *      gera recibo sem `cashCutoffEvidence` e grava 0 linhas em `opening_cash_coverage_evidence`.
+ *   9. Fixture sintética segura com somas > 2^63-1 (1.025 lançamentos válidos no teto por linha):
+ *      revisão, paridade de hash TS+SQL, confirmação, evidência, `query_opening_cash_position` e
+ *      leitor BI-04 preservam `numeric` inteiro exato sem overflow, e CHECKs `23514` recusam
+ *      negativos e escala decimal.
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { Client as PgClient } from 'pg'
@@ -1040,4 +1047,377 @@ describe('BI-04 / MIG-03 · prova técnica e banco v4 (Opção D, D-CAIXA-01 e D
       reason: 'cash_cutoff_reconciliation_unproven',
     })
   }, 90_000)
+
+  it('8. abertura sem saldo de caixa não deriva contexto, ignora mudança em cash_entries entre revisão e confirmação e gera recibo sem evidência', async () => {
+    const { client, companyId, userId } = await signInCompany('no-cash-opening')
+    const openingSvc = createSupabaseMigrationOpeningService(client)
+    const referenceDate = shiftIso(today, -1)
+
+    // Payload só de recebíveis/a pagar (sem saldo de caixa declarado nem zero confirmado).
+    const noCashInput: ReviewOpeningInput = {
+      companyId,
+      cutoff: {
+        referenceDate: parseLegacyBusinessDate({
+          precision: 'exact_date',
+          businessDate: referenceDate,
+        }).businessDate!,
+        sourceKind: 'manual_conference',
+        sourceDescription: 'Abertura sintética somente estoque e recebíveis (sem caixa)',
+      },
+      auditFiles: [],
+      stockUnits: [],
+      unselectedCandidateUnitsCount: 0,
+      balances: [
+        {
+          nature: 'receivable',
+          amount: { kind: 'declared', cents: cents(15_000) },
+          conferredByUser: true,
+          conferenceNote: null,
+          breakdown: null,
+        },
+        {
+          nature: 'payable',
+          amount: { kind: 'confirmed_zero', confirmedByUser: true },
+          conferredByUser: true,
+          conferenceNote: null,
+          breakdown: null,
+        },
+      ],
+      overlapDecisions: [],
+      straddlingMonthDecisions: [],
+    }
+
+    const review1 = must(await openingSvc.reviewOpening(noCashInput), 'revisão sem caixa 1')
+    expect(review1.cashCutoffContext).toBeNull()
+
+    // Caixa com `unknown` também não deriva contexto de caixa.
+    const unknownCashReview = must(
+      await openingSvc.reviewOpening({
+        ...noCashInput,
+        balances: [
+          ...noCashInput.balances,
+          {
+            nature: 'cash',
+            amount: { kind: 'unknown' },
+            conferredByUser: false,
+            conferenceNote: null,
+            breakdown: null,
+          },
+        ],
+      }),
+      'revisão caixa unknown',
+    )
+    expect(unknownCashReview.cashCutoffContext).toBeNull()
+
+    // Lançamento no razão de caixa até o corte ENTRE a revisão e a confirmação NÃO invalida a revisão sem caixa!
+    await payExpense(client, companyId, referenceDate, 4_500)
+
+    const review2 = must(await openingSvc.reviewOpening(noCashInput), 'revisão sem caixa 2')
+    expect(review2.cashCutoffContext).toBeNull()
+    expect(review2.reviewContextHash).toBe(review1.reviewContextHash)
+
+    // Na confirmação real sob regras padrão, passa pela trava de versão (não dá P0412 concurrent_conflict)
+    // e chega apenas na pendência de política MIG03-PARTIAL-OPENING (P0428).
+    const defaultAttempt = await openingSvc.confirmOpening({
+      ...noCashInput,
+      idempotencyKey: key('no-cash-default'),
+      expectedReviewVersion: review1.reviewVersion,
+      userConfirmedEffect: true,
+    })
+    expect(defaultAttempt.ok).toBe(false)
+    if (!defaultAttempt.ok) {
+      expect(defaultAttempt.code).toBe('pending_decision_scope')
+    }
+
+    // Prova em transação descartável (ROLLBACK ao final) o caminho de gravação de `confirm_migration_opening`
+    // sem saldo de caixa quando a política de abertura parcial permitir confirmar:
+    // aceita o `reviewVersion` anterior à alteração de caixa, grava recibo SEM `cashCutoffEvidence`
+    // e NÃO grava linha em `public.opening_cash_coverage_evidence`.
+    const tx = new PgClient({ connectionString: databaseUrl })
+    await tx.connect()
+    try {
+      await tx.query('begin')
+      await tx.query(`
+        create or replace function internal.evaluate_opening_confirmation(p_company_id uuid, p_review jsonb, p_context jsonb)
+        returns jsonb
+        language plpgsql
+        set search_path = pg_catalog
+        as $$
+        begin
+          drop table if exists pg_temp._mig03_eval_units;
+          create temp table _mig03_eval_units (
+            ord bigint primary key, unit_key text, origin_key text, branch text not null, action text not null, ordinal bigint
+          ) on commit drop;
+          return '{"canConfirm":true,"errors":[],"plan":{"units":[],"pairs":[],"months":[]}}'::jsonb;
+        end;
+        $$`)
+      await tx.query(`select set_config('request.jwt.claims', $1, true)`, [
+        JSON.stringify({ sub: userId, role: 'authenticated' }),
+      ])
+      await tx.query('set local role authenticated')
+
+      const confirmedNoCash = (
+        await tx.query<{ replayed: boolean; response_payload: Record<string, unknown> }>(
+          `select replayed, response_payload from public.confirm_migration_opening($1, $2, $3, true, $4::jsonb)`,
+          [companyId, key('no-cash-confirm'), review1.reviewVersion, JSON.stringify(noCashInput)],
+        )
+      ).rows[0]!
+
+      expect(confirmedNoCash.replayed).toBe(false)
+      expect(confirmedNoCash.response_payload.contractVersion).toBe(OPENING_CONTRACT_VERSION)
+      expect(confirmedNoCash.response_payload.cashCutoffEvidence).toBeUndefined()
+
+      const evRows = await tx.query<{ n: string }>(
+        `select count(*)::text as n from public.opening_cash_coverage_evidence where company_id = $1`,
+        [companyId],
+      )
+      expect(Number(evRows.rows[0]!.n)).toBe(0)
+
+      const stateNoCash = (
+        await tx.query<{ state: { opening: { cashCutoffEvidence: unknown } } }>(
+          `select public.get_migration_opening_state($1) as state`,
+          [companyId],
+        )
+      ).rows[0]!.state
+      expect(stateNoCash.opening.cashCutoffEvidence).toBeNull()
+
+      const cashPosNoCash = (
+        await tx.query<{ res: Record<string, unknown> }>(
+          `select public.query_opening_cash_position($1, $2::date) as res`,
+          [companyId, today],
+        )
+      ).rows[0]!.res
+      expect(cashPosNoCash.opening).toBeNull()
+      expect(cashPosNoCash.attestedEvidence).toBeNull()
+      expect(evaluateOpeningCashPositionProof(parseRpcSnapshot(cashPosNoCash))).toEqual({
+        status: 'partial',
+        knownValue: -4_500n,
+        reason: 'opening_cash_balance_unconfirmed',
+        openingCashCents: null,
+        postCutoffNetCents: null,
+        driftCount: null,
+      })
+    } finally {
+      await tx.query('rollback').catch(() => {})
+      await tx.end()
+    }
+  }, 90_000)
+
+  it('9. somas > 2^63-1 (1.025 lançamentos válidos no teto) preservam numeric inteiro exato sem overflow em revisão, hash, confirmação e consulta', async () => {
+    const { client, companyId, userId } = await signInCompany('overflow-int64')
+    const referenceDate = shiftIso(today, -2)
+    const postCutoffDate = shiftIso(today, -1)
+    const maxPerRow = 9_007_199_254_740_991n // teto válido por linha em cash_entries
+    const rowsPerSide = 1025n
+    const expectedSideSum = rowsPerSide * maxPerRow // 9_232_379_236_109_515_775n > 2^63 - 1
+    expect(expectedSideSum > 9_223_372_036_854_775_807n).toBe(true)
+
+    // Semeia 1.025 lançamentos válidos no corte e 1.025 pós-corte respeitando todas as FKs e CHECKs reais.
+    await pg.query(
+      `with params as (
+         select $1::uuid as company_id, $2::uuid as actor_id, $3::date as cut_date, $4::date as post_date,
+                9007199254740991::bigint as max_cents
+       ),
+       series as (
+         select g as idx, 'cut'::text as side, p.cut_date as dt from params p, generate_series(1, 1025) g
+         union all
+         select g as idx, 'post'::text as side, p.post_date as dt from params p, generate_series(1, 1025) g
+       ),
+       ins_exec as (
+         insert into internal.command_executions (
+           id, company_id, command_type, idempotency_key, request_hash, request_payload, response_payload,
+           actor_user_id, actor_source, status
+         )
+         select
+           pg_catalog.gen_random_uuid(),
+           p.company_id,
+           'record_financial_settlement',
+           'bigsum-seed-' || s.side || '-' || s.idx,
+           pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('bigsum-' || s.side || '-' || s.idx, 'UTF8')), 'hex'),
+           '{}'::jsonb,
+           '{}'::jsonb,
+           p.actor_id,
+           'user',
+           'completed'
+         from params p, series s
+         returning id, idempotency_key
+       ),
+       keyed as (
+         select s.idx, s.side, s.dt, e.id as exec_id
+         from series s
+         join ins_exec e on e.idempotency_key = 'bigsum-seed-' || s.side || '-' || s.idx
+       ),
+       ins_obl as (
+         insert into public.financial_obligations (
+           id, company_id, direction, obligation_origin, description, competence_date,
+           original_amount_cents, paid_amount_cents, status, created_by, command_execution_id
+         )
+         select
+           pg_catalog.gen_random_uuid(),
+           p.company_id,
+           'payable',
+           'general_expense',
+           'Obrigação sintética teto ' || k.side || ' #' || k.idx,
+           k.dt,
+           p.max_cents,
+           p.max_cents,
+           'paid',
+           p.actor_id,
+           k.exec_id
+         from params p, keyed k
+         returning id, command_execution_id
+       ),
+       ins_set as (
+         insert into public.financial_settlements (
+           id, company_id, obligation_id, settlement_date, amount_cents, payment_method,
+           actor_user_id, actor_source, command_execution_id
+         )
+         select
+           pg_catalog.gen_random_uuid(),
+           p.company_id,
+           o.id,
+           k.dt,
+           p.max_cents,
+           'pix',
+           p.actor_id,
+           'user',
+           k.exec_id
+         from params p
+         join keyed k on true
+         join ins_obl o on o.command_execution_id = k.exec_id
+         returning id, obligation_id, command_execution_id, settlement_date
+       )
+       insert into public.cash_entries (
+         company_id, entry_direction, entry_origin, settlement_id, obligation_id,
+         effective_date, amount_cents, description, payment_method,
+         actor_user_id, actor_source, command_execution_id
+       )
+       select
+         p.company_id,
+         'outflow',
+         'general_expense',
+         st.id,
+         st.obligation_id,
+         st.settlement_date,
+         p.max_cents,
+         'Lançamento sintético teto',
+         'pix',
+         p.actor_id,
+         'user',
+         st.command_execution_id
+       from params p, ins_set st`,
+      [companyId, userId, referenceDate, postCutoffDate],
+    )
+
+    // 1. Revisão v4 (com saldo de caixa): paridade de hash TS+SQL e soma exata > 2^63-1 sem overflow!
+    const { review, confirmed } = await confirmV4Opening(client, companyId, referenceDate, 100_000)
+    expect(review.cashCutoffContext).toEqual({
+      referenceDate,
+      cutoffSemantics: 'end_of_day_inclusive',
+      entryCount: 1025,
+      inflowsCents: 0n,
+      outflowsCents: expectedSideSum,
+    })
+    expect(confirmed.cashCutoffEvidence?.cutoffEntryCount).toBe(1025)
+    expect(confirmed.cashCutoffEvidence?.cutoffOutflowsCents).toBe(expectedSideSum)
+
+    // 2. Estado persistido (`getOpeningState`) devolve o mesmo `AggregateMoneyCents` exato.
+    const openingSvc = createSupabaseMigrationOpeningService(client)
+    const state = must(await openingSvc.getOpeningState(companyId), 'getOpeningState bigsum')
+    expect(state.persisted?.cashCutoffEvidence?.cutoffOutflowsCents).toBe(expectedSideSum)
+
+    // 3. Snapshot único (`query_opening_cash_position`) e leitor BI-04 entregam soma pós-corte > 2^63-1 sem erro.
+    const rpcRes = await client.rpc('query_opening_cash_position', {
+      p_company_id: companyId,
+      p_position_date: today,
+    })
+    expect(rpcRes.error).toBeNull()
+    const snap = parseRpcSnapshot(rpcRes.data as Record<string, unknown>)
+    expect(snap.liveCutoffLedger?.outflowsCents).toBe(expectedSideSum)
+    expect(snap.postCutoffLedger?.outflowsCents).toBe(expectedSideSum)
+    expect(snap.postCutoffLedger?.netCents).toBe(-expectedSideSum)
+    expect(snap.registeredCompanyNetCents).toBe(-(expectedSideSum * 2n))
+
+    const report = await queryDashboard(client, companyId)
+    expect(report.finance.cashPosition.reconciledCashBalance).toEqual({
+      status: 'available',
+      value: 100_000n - expectedSideSum,
+      isConfirmedZero: false,
+    })
+
+    // 4. CHECKs de precisão/signo em `opening_cash_coverage_evidence` recusam negativo e escala decimal (23514).
+    // Cria uma abertura efêmera dentro da própria transação descartável (ROLLBACK ao final) para satisfazer
+    // o gatilho BEFORE INSERT de selagem (`confirmed_at = now()`) e exercitar diretamente os CHECKs `23514`.
+    const checkTx = new PgClient({ connectionString: databaseUrl })
+    await checkTx.connect()
+    try {
+      await checkTx.query('begin')
+      const tmpCo = await checkTx.query<{ company_id: string; opening_id: string }>(
+        `with co as (
+           insert into public.companies (name, timezone)
+           values ('Empresa sintética check numeric', 'America/Sao_Paulo')
+           returning id
+         ),
+         mem as (
+           insert into public.company_memberships (company_id, user_id, role, status)
+           select co.id, $1::uuid, 'owner', 'active' from co
+           returning company_id
+         ),
+         exec as (
+           insert into internal.command_executions (
+             id, company_id, command_type, idempotency_key, request_hash, request_payload, response_payload,
+             actor_user_id, actor_source, status
+           )
+           select pg_catalog.gen_random_uuid(), mem.company_id, 'confirm_opening', 'check-numeric-key',
+             pg_catalog.encode(pg_catalog.sha256('check-numeric'::bytea), 'hex'),
+             '{}'::jsonb, '{}'::jsonb, $1::uuid, 'user', 'completed'
+           from mem
+           returning id, company_id
+         ),
+         op as (
+           insert into public.company_openings (
+             id, company_id, command_execution_id, idempotency_key, contract_version, defaults_version,
+             content_hash, review_context_hash, review_version, reference_date, server_timezone,
+             server_business_date, source_kind, source_description, audit_files,
+             unselected_candidate_units_count, confirmed_by, confirmed_at, summary
+           )
+           select pg_catalog.gen_random_uuid(), exec.company_id, exec.id, 'check-numeric-key',
+             'mig-03-contract.v4', 'mig-03-initial-defaults.v1',
+             pg_catalog.repeat('a', 64), pg_catalog.repeat('b', 64),
+             pg_catalog.repeat('a', 64) || '.' || pg_catalog.repeat('b', 64),
+             $2::date, 'America/Sao_Paulo', $3::date, 'manual_conference', 'Check numeric', '[]'::jsonb,
+             0, $1::uuid, pg_catalog.now(), '{}'::jsonb
+           from exec
+           returning id, company_id
+         )
+         select company_id::text, id::text as opening_id from op`,
+        [userId, referenceDate, today],
+      )
+      const { company_id: tmpCompanyId, opening_id: tmpOpeningId } = tmpCo.rows[0]!
+      const tmpRevVersion = `${'a'.repeat(64)}.${'b'.repeat(64)}`
+      for (const [inExpr, outExpr] of [
+        ['-1::numeric', '0::numeric'],
+        ['10.5::numeric', '0::numeric'],
+        ['10.00::numeric', '0::numeric'],
+        ['0::numeric', '-1::numeric'],
+        ['0::numeric', '10.5::numeric'],
+        ['0::numeric', '10.00::numeric'],
+      ] as const) {
+        await checkTx.query('savepoint sp')
+        await expect(
+          checkTx.query(
+            `insert into public.opening_cash_coverage_evidence (
+               company_id, opening_id, reference_date, server_timezone, bound_review_version,
+               cutoff_entry_count, cutoff_inflows_cents, cutoff_outflows_cents
+             ) values ($1, $2, $3::date, 'America/Sao_Paulo', $4, 1, ${inExpr}, ${outExpr})`,
+            [tmpCompanyId, tmpOpeningId, referenceDate, tmpRevVersion],
+          ),
+        ).rejects.toMatchObject({ code: '23514' })
+        await checkTx.query('rollback to savepoint sp')
+      }
+    } finally {
+      await checkTx.query('rollback').catch(() => {})
+      await checkTx.end()
+    }
+  }, 120_000)
 })

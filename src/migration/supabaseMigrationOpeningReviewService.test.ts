@@ -440,7 +440,19 @@ describe('MIG-03 · serviço Supabase de confirmação e estado persistido', () 
     expect(state.data.persisted?.receipt.contractVersion).toBe(OPENING_LEGACY_CONTRACT_VERSION)
   })
 
-  it('expõe cashCutoffContext na revisão v4 e altera reviewContextHash mesmo com drift líquido zero (+500/-500)', async () => {
+  it('expõe cashCutoffContext na revisão v4 com caixa, mantém null sem caixa e suporta soma > 2^63-1', async () => {
+    const inputWithCash: ReviewOpeningInput = {
+      ...input,
+      balances: [
+        {
+          nature: 'cash',
+          amount: { kind: 'declared', cents: cents(10_000) },
+          conferredByUser: true,
+          conferenceNote: null,
+          breakdown: null,
+        },
+      ],
+    }
     const cleanContext: OpeningServerValidationContext = {
       ...context,
       cashCutoffContext: {
@@ -462,38 +474,59 @@ describe('MIG-03 · serviço Supabase de confirmação e estado persistido', () 
       },
     }
 
-    const expectedClean = await buildReviewOpeningResult(input, cleanContext)
-    const expectedDrifted = await buildReviewOpeningResult(input, zeroNetDriftContext)
+    // Sem saldo de caixa no payload (`input.balances === []`): contexto de caixa fica nulo e hash não varia.
+    const noCashA = await buildReviewOpeningResult(input, cleanContext)
+    const noCashB = await buildReviewOpeningResult(input, zeroNetDriftContext)
+    expect(noCashA.cashCutoffContext).toBeNull()
+    expect(noCashB.cashCutoffContext).toBeNull()
+    expect(noCashB.reviewContextHash).toBe(noCashA.reviewContextHash)
+
+    // Com saldo de caixa no payload: drift líquido zero (+500/-500) altera reviewContextHash.
+    const expectedClean = await buildReviewOpeningResult(inputWithCash, cleanContext)
+    const expectedDrifted = await buildReviewOpeningResult(inputWithCash, zeroNetDriftContext)
     expect(expectedClean.cashCutoffContext?.entryCount).toBe(0)
     expect(expectedDrifted.reviewContextHash).not.toBe(expectedClean.reviewContextHash)
 
+    // Soma > 2^63-1 (1.025 × 9007199254740991 = 9232379236109515775) preserva precisão exata em BigInt.
+    const aboveInt64 = 9_232_379_236_109_515_775n
+    const hugeContext: OpeningServerValidationContext = {
+      ...context,
+      cashCutoffContext: {
+        referenceDate: '2026-11-30',
+        cutoffSemantics: 'end_of_day_inclusive',
+        entryCount: 1025,
+        inflowsCents: 0n,
+        outflowsCents: aboveInt64,
+      },
+    }
+    const expectedHuge = await buildReviewOpeningResult(inputWithCash, hugeContext)
     const rawBase = await serverResponse()
     const revRes = await serviceWith(async () => ({
       data: {
         contractVersion: OPENING_CONTRACT_VERSION,
-        contentHash: expectedDrifted.contentHash,
-        reviewContextHash: expectedDrifted.reviewContextHash,
+        contentHash: expectedHuge.contentHash,
+        reviewContextHash: expectedHuge.reviewContextHash,
         context: {
           ...rawBase.context,
           cashCutoffContext: {
             referenceDate: '2026-11-30',
             cutoffSemantics: 'end_of_day_inclusive',
-            entryCount: 2,
-            inflowsCents: '50000',
-            outflowsCents: '50000',
+            entryCount: 1025,
+            inflowsCents: '0',
+            outflowsCents: '9232379236109515775',
           },
         },
       },
       error: null,
-    })).reviewOpening(input)
+    })).reviewOpening(inputWithCash)
     expect(revRes.ok).toBe(true)
     if (!revRes.ok) return
     expect(revRes.data.cashCutoffContext).toEqual({
       referenceDate: '2026-11-30',
       cutoffSemantics: 'end_of_day_inclusive',
-      entryCount: 2,
-      inflowsCents: 50_000n,
-      outflowsCents: 50_000n,
+      entryCount: 1025,
+      inflowsCents: 0n,
+      outflowsCents: aboveInt64,
     })
   })
 })
