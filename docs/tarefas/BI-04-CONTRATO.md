@@ -1,15 +1,15 @@
-# BI-04 · Contrato compilável e domínio puro do Painel, filtros e exportação
+# BI-04 · Contrato, domínio puro e leitor do Painel, filtros e exportação
 
 Base técnica: `1a762bb` (`origin/feat/bi-03-integracao`). Branch de trabalho: `feat/bi-04`.
 Referências: `DOCUMENTO_MESTRE.md` (RF-11 §3.11, RF-10, CA-42/43/46), `docs/tarefas/BI-04-PREPARACAO.md` em `origin/docs/equipe-frontend` (`466f069`), `docs/DECISOES.md` (D-11/D-18/D-19/D-21/D-22/D-23) e contratos `BI-01`, `BI-02`, `BI-03`, `ALT-01` e `MIG-03`.
 
-Este primeiro checkpoint entrega somente contrato tipado, domínio puro e matriz de provas sintéticas:
+O primeiro checkpoint (`1811199`, branch `feat/bi-04`) entregou contrato tipado, domínio puro e matriz de provas sintéticas:
 - `src/analytics/bi04Types.ts` — consulta com eixos temporais explícitos, envelope de degradação por fonte (`Bi04SourceInput`), projeções canônicas do Painel/Início, interseção comprovada sobre MIG-03, posição empresarial D-23, fotografias condicionais MIG-04, contrato de exportação e assinatura `Bi04DashboardService`.
 - `src/analytics/bi04Domain.ts` — `buildBi04DashboardReport`, `resolveBi04TemporalAxes`, `evaluateBi04ReconciledIntersection`, `buildBi04BusinessPosition`, `buildBi04ExportDocument`, `sanitizeCsvCell`, `serializeBi04ExportToCsv` e `serializeBi04ExportToJson`.
 - `src/analytics/bi04Contract.test.ts` — matriz sintética de 16 casos reutilizando diretamente os construtores puros de BI-01, BI-02, BI-03 e ALT-01.
 - `src/analytics/index.ts` — duas linhas aditivas de reexportação (nada da BI-01/02/03 foi alterado).
 
-Fora de escopo neste checkpoint: dashboard/UI, `src/App.tsx`, migrations SQL, adaptador Supabase, dados reais, integração e `main`.
+O segundo checkpoint (branch `feat/bi-04-leitores`) acrescenta o leitor `createSupabaseBi04DashboardService` (seção 2-A), sem migration nem SQL próprio. Continuam fora: dashboard/UI, `src/App.tsx`, navegação, dados reais, deploy e `main`.
 
 ---
 
@@ -55,6 +55,44 @@ Todos os valores monetários preservam centavos exatos em `AggregateMoneyCents` 
 
 ---
 
+## 2-A. Leitor do Painel (`src/analytics/supabaseBi04DashboardService.ts`)
+
+`createSupabaseBi04DashboardService(client, { now? })` implementa `Bi04DashboardService.queryDashboard(companyId, query)`. Só compõe leitores já aceitos: não tem SQL próprio, não grava e nunca chama `evaluateOnAppOpen`. Lê o fuso em `public.companies` (sem vínculo ativo: `forbidden`, antes de qualquer fonte) e valida a consulta antes de ler as áreas (`validation`).
+
+| Fonte | `operational` | `legacy` | `reconciled` | Recorte enviado |
+| --- | --- | --- | --- | --- |
+| MIG-03 `getOpeningState` | sim | sim | sim | empresa |
+| BI-01 operacional | sim | não | sem filtro de registro | competência e filtros suportados |
+| BI-01 legado | não | sem filtro | sem filtro e com abertura confirmada | competência |
+| BI-02 | sim | sem filtro | não | primeiro ao último dia da competência |
+| BI-03 | sim | não | não | histórico do lote; aquisição quando filtrada |
+| FIN-01 | sim | não | sim | janela de caixa e aquisição |
+| NEG-02 e NEG-01 | só posição atual | não | só posição atual | totais da empresa (`limit: 1`) |
+| ALT-01 relatório | só posição atual | só posição atual | só posição atual | categoria |
+| ALT-01 contadores | atual e sem categoria | idem | idem | empresa |
+| EST-02 | só se o relatório ALT-01 falhar | idem | idem | empresa, sem categoria |
+
+Regras do leitor:
+- **Posição histórica:** não há leitor por data. Se `positionDate` não é o dia corrente da empresa, vendas, reservas, estoque e alertas não são consultados e saem como `position_history_not_supported`. O fluxo da janela de caixa continua disponível. O domínio puro aplica a mesma regra mesmo que receba a fonte carregada.
+- **Falha por fonte:** `forbidden` vira `permission_denied`; `unsupported_filter_for_source` é preservado; o restante vira `read_failed`. Ausência nunca vira zero.
+- **Sessão expirada em qualquer fonte:** a consulta inteira responde `session_expired`.
+- **Outra empresa na resposta de qualquer fonte que informa empresa:** consulta inteira descartada. Na MIG-03 o próprio serviço recusa e a fonte sai como `read_failed`, sem dado.
+- **Virada de data entre leituras:** vendas, reservas, contadores e EST-02 de dia diferente da posição saem como `scope_mismatch`.
+- **Legado na visão conciliada:** o leitor BI-01 devolve, sem paginação, todos os registros do intervalo, e daí sai `legacyPresenceByMonth`. Se essa leitura falha, o mês pós-corte fica bloqueado.
+
+**Mudanças de contrato sobre `1811199` (avisar o frontend):** motivo `position_history_not_supported`; lacunas `mig03_after_cutoff_absence_unproven` e `mig03_opening_state_unavailable`; campo opcional `legacyPresenceByMonth` e tipo `Bi04LegacyPresenceProof`; novas exportações `createSupabaseBi04DashboardService`, `resolveBi04CompetenceWindow`, `normalizeBi04Filters` e `getBi04UnsupportedLegacyFilters`. Um `Record` exaustivo sobre os motivos ou lacunas precisa das novas chaves.
+
+**Limitações do leitor:**
+- As leituras são independentes, sem fotografia transacional única.
+- `monthlyCashSeries` e `unattributedCash` vêm da BI-01 e cobrem os meses de competência, não a janela de caixa. O total da janela vem da FIN-01.
+- Os contadores da ALT-01 são da empresa inteira e ficam indisponíveis sob filtro de categoria.
+- A BI-03 é o histórico do lote até hoje, fora dos eixos de competência e posição.
+- Competência acima do limite de janela da BI-02 (1830 dias) deixa só o ranking indisponível.
+- Sem fechamento conferido do mês, BI-01 devolve o conhecido como `partial`.
+- Nenhum leitor entrega `byMonth`, `postCutoffCashMovementsNetCents` ou fotografias MIG-04: o pré-corte segue bloqueado, o caixa conciliado indisponível e a MIG-04 como não adotada.
+
+---
+
 ## 3. Consolidado conciliado: provas persistidas pela MIG-03, interseção e lacunas
 
 ### 3.1 O que a MIG-03 realmente persiste (`20261211002400` / `20261211002500`)
@@ -70,13 +108,13 @@ Todos os valores monetários preservam centavos exatos em `AggregateMoneyCents` 
 
 O domínio só calcula valores consolidados (receita, custo conhecido e lucro gerencial de vendas — **nunca** caixa, giro, sell-through ou resultado após despesas gerais) quando todas as provas fecham:
 1. **Competência atravessada (`zone: 'straddling_cutoff'`):** sempre destacada em `straddlingCompetence` e excluída dos totais (`includedInTotals: false`).
-2. **Competência estritamente pós-corte (`zone: 'after_cutoff'`):** reutiliza o ponto operacional da BI-01, desde que não haja anomalia de registros legados pós-corte (`afterCutoffLegacyCount === 0`).
+2. **Competência estritamente pós-corte (`zone: 'after_cutoff'`):** reutiliza o ponto operacional da BI-01 somente com a **ausência de legado comprovada no mês**: `legacyPresenceByMonth` com leitura `complete` e zero registro, ou a prova mensal `byMonth` com `afterCutoffLegacyCount === 0`. Desconhecido não é zero: sem prova ou com leitura incompleta, `mig03_after_cutoff_absence_unproven`; com registro, `mig03_legacy_records_after_cutoff`. Filtro operacional que o legado não suporta também bloqueia. Abertura que não pôde ser lida gera `mig03_opening_state_unavailable`, e não "sem abertura".
 3. **Competência estritamente pré-corte (`zone: 'before_cutoff'`):** somente quando existem: (a) abertura confirmada, (b) `lookupCoverage.legacy === 'complete'` e `operational === 'complete'` com `legacyNotReviewedCount === 0`, (c) `snapshotFreshness === 'verified_unchanged'`, (d) evidência mensal explícita (`byMonth`) sem pares `unreconciled`/`pending_value_decision`/`not_reviewed` e (e) nenhum filtro operacional ativo não suportado pelo legado. Pares `linked` contam a venda operacional uma única vez (sem duplicação); linhas sem custo conhecido tornam o lucro `partial` sem inflar o lucro com a receita sem custo.
 
 ### 3.3 Lacunas que bloqueiam a implementação em produção do consolidado
 
 1. **Snapshot congelado sem revalidação viva (`mig03_snapshot_not_live_revalidated`):** `company_openings` não persiste fingerprints separados de `legacy_sales_records` e `sales` pré-corte para provar que nenhum fato entrou após `confirmed_at`, nem há comando compensatório de reabertura (`MIG03-REOPENING`).
-2. **Sem leitor mensal consolidado (`mig03_history_digest_not_monthly`):** falta RPC somente leitura que cruze `company_openings`, `opening_overlap_decisions`, `opening_straddling_months`, `legacy_sales_records` e `sales` por `YYYY-MM` com prova de integridade pós-abertura.
+2. **Sem leitor mensal consolidado do pré-corte (`mig03_history_digest_not_monthly`):** falta RPC somente leitura que cruze `company_openings`, `opening_overlap_decisions`, `opening_straddling_months`, `legacy_sales_records` e `sales` por `YYYY-MM` com prova de integridade pós-abertura.
 3. **Divergência de base de receita com NEG-04 (`mig03_revenue_basis_excludes_neg04_adjustments`):** MIG-03 compara valor cobrado na entrega; falta definir como ajustes pós-venda, taxas e fretes da NEG-04/BI-01 entram em meses pré-corte consolidados.
 4. **Despesas legadas não reconciliadas (`mig03_legacy_expenses_unreconciled`):** não existe deduplicação entre `legacy_period_expenses` e `financial_obligations` (`general_expense`).
 5. **Decisões de produto abertas:** `MIG03-CUTOFF-REAL`, `MIG03-CUTOFF-INCLUSIVITY`, `MIG03-STRADDLING-METHOD`, `MIG03-OVERLAP-VALUE-PRECEDENCE`, `MIG03-OVERLAP-CARDINALITY`, `MIG03-REOPENING` e `D-11/D-18`.
@@ -97,6 +135,10 @@ O domínio só calcula valores consolidados (receita, custo conhecido e lucro ge
 
 ## 5. Fontes e decisões que ainda exigem atenção antes da integração
 
+### Próxima menor entrega de prova
+
+Isolar o caixa posterior ao corte: uma segunda leitura FIN-01 com `dateFrom = reference_date + 1` e `dateTo = positionDate` (posição atual) alimenta `postCutoffCashMovementsNetCents`, sem migration. Antes de ligar, o CTO precisa confirmar que lançamento registrado depois da abertura com data efetiva até o corte já está no saldo conferido. Depois dela, a entrega seguinte é o leitor mensal somente leitura com revalidação viva do pré-corte (item 3 abaixo).
+
 ### Fontes / leitores pendentes no backend
 1. **Consumo do caixa de abertura no Financeiro (FIN-01 + MIG-03):** `query_financial_overview` ainda retorna `has_opening_balance = false` e não isola movimentos líquidos estritamente posteriores a `company_openings.reference_date` (impede posição de caixa completa pós-abertura).
 2. **Vínculo de liquidação dos saldos iniciais a receber e a pagar (MIG-03):** hoje são fotografias estáticas sem baixa posterior; qualquer saldo inicial > 0 mantém a posição empresarial líquida em `partial`.
@@ -109,14 +151,15 @@ O domínio só calcula valores consolidados (receita, custo conhecido e lucro ge
 ### Decisões de produto pendentes de Cássio
 - **D-23 e D-17:** aprovar dedução de contas a pagar, encargos abertos e sinais devolvíveis na posição empresarial líquida, adoção da MIG-04 e visibilidade de bens pessoais.
 - **D-11 / D-18 e padrões `mig-03-initial-defaults.v1`:** `MIG03-CUTOFF-REAL` (data de corte e saldos reais), `MIG03-CUTOFF-INCLUSIVITY`, `MIG03-STRADDLING-METHOD`, `MIG03-OVERLAP-VALUE-PRECEDENCE`, `MIG03-OVERLAP-CARDINALITY`, `MIG03-REOPENING`, ajustes NEG-04 no consolidado e despesas legadas.
-- **D-19:** validação final do fechamento mensal v1, dedução de despesas gerais e amostra mínima padrão (3 unidades).
-- **D-22:** validação das duas referências de recuperação (principal pago vs contratado) e contraprestação em itens.
+- **D-19 e D-22:** regras aceitas, aplicadas como estão e não reabertas por este marco.
 - **D-21:** confirmação visual das prioridades do Painel/Início quando a UI da BI-04 for implementada (Claude Code).
 
 ---
 
-## 6. Verificações deste checkpoint
+## 6. Verificações
 
-- `npm run typecheck` (`tsc -b --noEmit`): verde, zero erros.
-- `npm run lint` (`eslint .`): verde, zero erros nem avisos.
-- `npx vitest run src/analytics/bi04Contract.test.ts src/analytics/bi01Contract.test.ts src/analytics/bi02Contract.test.ts src/analytics/bi03Contract.test.ts`: 4 arquivos, 183/183 testes passando (16 novos em BI-04 + 21 BI-01 + 74 BI-02 + 72 BI-03, dados 100% sintéticos).
+Todas com dados sintéticos.
+
+- `src/analytics/bi04Contract.test.ts`: domínio puro, incluindo a regressão do mês pós-corte sem prova, posição histórica e abertura não lida.
+- `src/analytics/supabaseBi04DashboardService.test.ts`: chamadas feitas e omitidas, sem escrita, falha por fonte, sessão expirada, outra empresa e consulta inválida.
+- `tests/integration/supabase-bi04-dashboard.test.ts` (Supabase local descartável): janelas independentes, data passada, legado separado, conciliado antes e depois de um legado pós-corte, conteúdo das tabelas da empresa idêntico antes e depois, exportação e isolamento A/B e anônimo.

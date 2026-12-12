@@ -29,3 +29,7 @@ export {
 } from './supabaseBi03AnalyticsService'
 export * from './bi04Types'
 export * from './bi04Domain'
+export {
+  createSupabaseBi04DashboardService,
+  type SupabaseBi04ServiceOptions,
+} from './supabaseBi04DashboardService'
