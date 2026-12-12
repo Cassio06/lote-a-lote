@@ -146,6 +146,83 @@ function OutcomeList({ title, items }: { readonly title: string; readonly items:
   )
 }
 
+/**
+ * Corpo do recibo imutável do servidor: identificação, proveniência por arquivo, efeito, competências
+ * e resultado por linha. Serve ao relatório logo após a confirmação e ao detalhe do histórico.
+ */
+export function BatchReceiptBody({
+  receipt,
+  labels,
+  showReplay = true,
+}: {
+  readonly receipt: ConfirmMigrationBatchResult
+  readonly labels: Readonly<Record<string, string>>
+  /** Só faz sentido logo após enviar: no histórico, "recibo recuperado" não descreve o lote. */
+  readonly showReplay?: boolean
+}) {
+  const items = buildItems(receipt, labels)
+  return (
+    <>
+    <dl className="grid min-w-0 grid-cols-1 gap-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
+      <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
+        <dt className="text-[11px] text-[var(--hm-text-muted)]">Lote</dt>
+        <dd className="break-words font-mono text-[11px] font-semibold text-[var(--hm-text)]">{receipt.batchId}</dd>
+      </div>
+      <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
+        <dt className="text-[11px] text-[var(--hm-text-muted)]">Confirmado em</dt>
+        <dd className="font-semibold text-[var(--hm-text)]">{formatTimestampPtBr(receipt.confirmedAt)}</dd>
+        <dd className="break-words font-mono text-[11px] text-[var(--hm-text-muted)]">
+          por {receipt.confirmedByUserId}
+        </dd>
+      </div>
+      <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
+        <dt className="text-[11px] text-[var(--hm-text-muted)]">Execução e chave</dt>
+        <dd className="break-words font-mono text-[11px] font-semibold text-[var(--hm-text)]">{receipt.executionId}</dd>
+        <dd className="break-words font-mono text-[11px] text-[var(--hm-text-muted)]">
+          chave {receipt.idempotencyKey.slice(0, 8)}
+          {showReplay ? ` · ${receipt.replayed ? 'recibo recuperado' : 'primeira gravação'}` : null}
+        </dd>
+      </div>
+      <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5 sm:col-span-2 lg:col-span-3">
+        <dt className="text-[11px] text-[var(--hm-text-muted)]">Versões da revisão</dt>
+        <dd className="break-all font-mono text-[11px] text-[var(--hm-text)]">
+          conteúdo {shortHash(receipt.contentHash)} · contexto {shortHash(receipt.reviewContextHash)}
+        </dd>
+      </div>
+    </dl>
+
+    <section aria-label="Arquivos de origem" className="flex min-w-0 flex-col gap-2">
+      <h4 className="text-sm font-bold text-[var(--hm-text)]">Arquivos de origem ({receipt.auditFiles.length})</h4>
+      <ul className="flex flex-col gap-1.5">
+        {receipt.auditFiles.map((file) => (
+          <li
+            key={`${file.contentSha256}-${file.sheetIndex}-${file.fileName}`}
+            className="hm-surface-subtle min-w-0 rounded-lg p-2.5 text-[11px] text-[var(--hm-text-secondary)]"
+          >
+            <span className="font-semibold text-[var(--hm-text)]">{file.fileName}</span> · aba “{file.sheetName}” ·
+            SHA-256 <span className="font-mono">{shortHash(file.contentSha256)}</span> · mapeamento{' '}
+            {file.mappingVersion} · preparado em {formatTimestampPtBr(file.preparedAt)}
+          </li>
+        ))}
+      </ul>
+    </section>
+
+    <EffectStats summary={receipt.summary} settled />
+    <CompetenceTable items={receipt.summary.byCompetence} />
+    <NonEffectsList />
+
+    <OutcomeList title="Resultado por venda" items={items.sales} />
+    <OutcomeList title="Resultado por despesa" items={items.expenses} />
+
+    <p className="hm-surface-subtle rounded-xl p-3 text-xs leading-relaxed text-[var(--hm-text-secondary)]">
+      <strong>Desfazer este lote:</strong> {MIGRATION_REVERSAL_PENDING_STATE.reason} Nenhuma reversão é oferecida
+      nesta tela. Exportar o relatório aguarda decisão de produto; os arquivos originais continuam com você.
+    </p>
+    <PendingPoliciesNote />
+    </>
+  )
+}
+
 interface ConfirmationReportProps {
   readonly receipt: ConfirmMigrationBatchResult
   readonly message: string
@@ -157,7 +234,6 @@ interface ConfirmationReportProps {
 /** Relatório auditável do lote: recibo imutável do servidor, por linha, despesa e arquivo. */
 export function ConfirmationReport({ receipt, message, labels, onDismiss, onNewPreparation }: ConfirmationReportProps) {
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const items = buildItems(receipt, labels)
 
   useEffect(() => {
     headingRef.current?.focus()
@@ -185,61 +261,7 @@ export function ConfirmationReport({ receipt, message, labels, onDismiss, onNewP
         </div>
       </div>
 
-      <dl className="grid min-w-0 grid-cols-1 gap-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
-        <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
-          <dt className="text-[11px] text-[var(--hm-text-muted)]">Lote</dt>
-          <dd className="break-words font-mono text-[11px] font-semibold text-[var(--hm-text)]">{receipt.batchId}</dd>
-        </div>
-        <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
-          <dt className="text-[11px] text-[var(--hm-text-muted)]">Confirmado em</dt>
-          <dd className="font-semibold text-[var(--hm-text)]">{formatTimestampPtBr(receipt.confirmedAt)}</dd>
-          <dd className="break-words font-mono text-[11px] text-[var(--hm-text-muted)]">
-            por {receipt.confirmedByUserId}
-          </dd>
-        </div>
-        <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
-          <dt className="text-[11px] text-[var(--hm-text-muted)]">Execução e chave</dt>
-          <dd className="break-words font-mono text-[11px] font-semibold text-[var(--hm-text)]">{receipt.executionId}</dd>
-          <dd className="break-words font-mono text-[11px] text-[var(--hm-text-muted)]">
-            chave {receipt.idempotencyKey.slice(0, 8)} · {receipt.replayed ? 'recibo recuperado' : 'primeira gravação'}
-          </dd>
-        </div>
-        <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5 sm:col-span-2 lg:col-span-3">
-          <dt className="text-[11px] text-[var(--hm-text-muted)]">Versões da revisão</dt>
-          <dd className="break-all font-mono text-[11px] text-[var(--hm-text)]">
-            conteúdo {shortHash(receipt.contentHash)} · contexto {shortHash(receipt.reviewContextHash)}
-          </dd>
-        </div>
-      </dl>
-
-      <section aria-label="Arquivos de origem" className="flex min-w-0 flex-col gap-2">
-        <h4 className="text-sm font-bold text-[var(--hm-text)]">Arquivos de origem ({receipt.auditFiles.length})</h4>
-        <ul className="flex flex-col gap-1.5">
-          {receipt.auditFiles.map((file) => (
-            <li
-              key={`${file.contentSha256}-${file.sheetIndex}-${file.fileName}`}
-              className="hm-surface-subtle min-w-0 rounded-lg p-2.5 text-[11px] text-[var(--hm-text-secondary)]"
-            >
-              <span className="font-semibold text-[var(--hm-text)]">{file.fileName}</span> · aba “{file.sheetName}” ·
-              SHA-256 <span className="font-mono">{shortHash(file.contentSha256)}</span> · mapeamento{' '}
-              {file.mappingVersion} · preparado em {formatTimestampPtBr(file.preparedAt)}
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <EffectStats summary={receipt.summary} />
-      <CompetenceTable items={receipt.summary.byCompetence} />
-      <NonEffectsList />
-
-      <OutcomeList title="Resultado por venda" items={items.sales} />
-      <OutcomeList title="Resultado por despesa" items={items.expenses} />
-
-      <p className="hm-surface-subtle rounded-xl p-3 text-xs leading-relaxed text-[var(--hm-text-secondary)]">
-        <strong>Desfazer este lote:</strong> {MIGRATION_REVERSAL_PENDING_STATE.reason} Nenhuma reversão é oferecida
-        nesta tela. Exportar o relatório aguarda decisão de produto; os arquivos originais continuam com você.
-      </p>
-      <PendingPoliciesNote />
+      <BatchReceiptBody receipt={receipt} labels={labels} />
 
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         <button type="button" onClick={onNewPreparation} className={PRIMARY_BUTTON}>

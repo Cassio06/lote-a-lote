@@ -6,6 +6,7 @@ import {
 } from '../../migration'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { AlertTriangleIcon, CheckCircleIcon, TrashIcon } from '../Icons'
+import { BatchHistoryPanel } from './BatchHistoryPanel'
 import { FilesStep, type ReadingState } from './FilesStep'
 import { MappingStep } from './MappingStep'
 import { ConfirmationReport } from './ConfirmationReport'
@@ -41,6 +42,12 @@ import { useReviewSession } from './useReviewSession'
 export type { MigrationSectionProps, ParseBrowserMigrationBatch } from './migrationModel'
 
 type Step = 'files' | 'mapping' | 'preview' | 'review'
+type View = 'prepare' | 'history'
+
+const VIEWS: readonly { readonly id: View; readonly label: string }[] = [
+  { id: 'prepare', label: 'Preparar planilhas' },
+  { id: 'history', label: 'Histórico de lotes' },
+]
 
 const STEPS: readonly { readonly id: Step; readonly label: string }[] = [
   { id: 'files', label: '1. Arquivos e abas' },
@@ -71,9 +78,23 @@ const getIdleSnapshot = () => IDLE_SNAPSHOT
 export function MigrationSection({ parseBrowserMigrationBatch, ...props }: MigrationSectionProps) {
   if (!parseBrowserMigrationBatch) {
     return (
-      <p role="alert" className="hm-surface mx-auto max-w-5xl rounded-2xl p-6 text-sm">
-        A leitura local de planilhas não está disponível neste ambiente.
-      </p>
+      <div className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-5">
+        <p role="alert" className="hm-surface rounded-2xl p-6 text-sm">
+          A leitura local de planilhas não está disponível neste ambiente.
+        </p>
+        {/* A consulta do histórico não depende da leitura local: lotes já confirmados continuam acessíveis. */}
+        {props.confirmationService ? (
+          <div className="hm-surface min-w-0 rounded-2xl p-4 sm:p-6">
+            <BatchHistoryPanel
+              key={`${props.userId}:${props.companyId}`}
+              service={props.confirmationService}
+              companyId={props.companyId}
+              refreshKey={0}
+              onSessionExpired={props.onSessionExpired}
+            />
+          </div>
+        ) : null}
+      </div>
     )
   }
   // A troca de usuário ou de empresa descarta todo o estado da preparação.
@@ -106,6 +127,7 @@ function MigrationWorkspace({
   readonly onPendingMarkerChanged?: () => void
 }) {
   const [step, setStep] = useState<Step>('files')
+  const [view, setView] = useState<View>('prepare')
   const [stepFocusTick, setStepFocusTick] = useState(0)
   const [accepted, setAccepted] = useState<readonly AcceptedFileEntry[]>([])
   const [rejected, setRejected] = useState<readonly RejectedFileEntry[]>([])
@@ -422,34 +444,60 @@ function MigrationWorkspace({
           </p>
         </div>
 
-        <nav aria-label="Etapas da preparação" className="mt-4">
-          <ol className={`grid grid-cols-1 gap-2 sm:grid-cols-2 ${steps.length > 3 ? 'lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
-            {steps.map(({ id, label }) => {
-              const current = id === step
-              const disabled =
-                (id !== 'files' && includedRefs.length === 0) ||
-                ((id === 'preview' || id === 'review') && mappingBlocked)
-              return (
+        {confirmationService ? (
+          <nav aria-label="Áreas da importação" className="mt-4">
+            <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {VIEWS.map(({ id, label }) => (
                 <li key={id}>
                   <button
                     type="button"
-                    disabled={disabled}
-                    aria-current={current ? 'step' : undefined}
-                    onClick={() => goToStep(id)}
+                    aria-current={id === view ? 'page' : undefined}
+                    onClick={() => setView(id)}
                     className={[
-                      'flex min-h-11 w-full cursor-pointer items-center justify-center rounded-xl px-3 py-2 text-sm font-semibold disabled:cursor-default disabled:opacity-50',
-                      current
-                        ? 'bg-[var(--hm-action)] text-[var(--hm-action-text)]'
-                        : 'border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] text-[var(--hm-text)] hover:border-[var(--hm-border-strong)]',
+                      'flex min-h-11 w-full cursor-pointer items-center justify-center rounded-xl px-3 py-2 text-sm font-semibold',
+                      id === view
+                        ? 'border border-[var(--hm-action)] bg-[var(--hm-surface-subtle)] text-[var(--hm-text)]'
+                        : 'border border-[var(--hm-border)] bg-transparent text-[var(--hm-text-secondary)] hover:border-[var(--hm-border-strong)]',
                     ].join(' ')}
                   >
                     {label}
                   </button>
                 </li>
-              )
-            })}
-          </ol>
-        </nav>
+              ))}
+            </ul>
+          </nav>
+        ) : null}
+
+        <div hidden={view !== 'prepare'}>
+          <nav aria-label="Etapas da preparação" className="mt-4">
+            <ol className={`grid grid-cols-1 gap-2 sm:grid-cols-2 ${steps.length > 3 ? 'lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
+              {steps.map(({ id, label }) => {
+                const current = id === step
+                const disabled =
+                  (id !== 'files' && includedRefs.length === 0) ||
+                  ((id === 'preview' || id === 'review') && mappingBlocked)
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      aria-current={current ? 'step' : undefined}
+                      onClick={() => goToStep(id)}
+                      className={[
+                        'flex min-h-11 w-full cursor-pointer items-center justify-center rounded-xl px-3 py-2 text-sm font-semibold disabled:cursor-default disabled:opacity-50',
+                        current
+                          ? 'bg-[var(--hm-action)] text-[var(--hm-action-text)]'
+                          : 'border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] text-[var(--hm-text)] hover:border-[var(--hm-border-strong)]',
+                      ].join(' ')}
+                    >
+                      {label}
+                    </button>
+                  </li>
+                )
+              })}
+            </ol>
+          </nav>
+        </div>
       </section>
 
       {controller ? <PendingMigrationPanel snapshot={pendingSnapshot} controller={controller} /> : null}
@@ -485,64 +533,78 @@ function MigrationWorkspace({
         {announcement}
       </p>
 
-      <section aria-labelledby="migration-step-title" className="flex min-w-0 flex-col gap-4">
-        <h2
-          id="migration-step-title"
-          ref={headingRef}
-          tabIndex={-1}
-          className="text-base font-bold text-[var(--hm-text)] outline-offset-4 sm:text-lg"
-        >
-          {STEP_TITLES[step]}
-        </h2>
+      <div hidden={view !== 'prepare'}>
+        <section aria-labelledby="migration-step-title" className="flex min-w-0 flex-col gap-4">
+          <h2
+            id="migration-step-title"
+            ref={headingRef}
+            tabIndex={-1}
+            className="text-base font-bold text-[var(--hm-text)] outline-offset-4 sm:text-lg"
+          >
+            {STEP_TITLES[step]}
+          </h2>
 
-        {step === 'files' ? (
-          <FilesStep
-            accepted={accepted}
-            rejected={rejected}
-            notices={notices}
-            duplicateGroups={duplicateGroups}
-            configs={configs}
-            reading={reading}
-            includedSheetCount={includedRefs.length}
-            onSelectFiles={(files) => void handleSelectFiles(files)}
-            onCancelReading={handleCancelReading}
-            onRemoveAccepted={handleRemoveAccepted}
-            onDismissRejected={handleDismissRejected}
-            onToggleSheet={handleToggleSheet}
-            onNext={() => goToStep('mapping')}
-          />
-        ) : null}
+          {step === 'files' ? (
+            <FilesStep
+              accepted={accepted}
+              rejected={rejected}
+              notices={notices}
+              duplicateGroups={duplicateGroups}
+              configs={configs}
+              reading={reading}
+              includedSheetCount={includedRefs.length}
+              onSelectFiles={(files) => void handleSelectFiles(files)}
+              onCancelReading={handleCancelReading}
+              onRemoveAccepted={handleRemoveAccepted}
+              onDismissRejected={handleDismissRejected}
+              onToggleSheet={handleToggleSheet}
+              onNext={() => goToStep('mapping')}
+            />
+          ) : null}
 
-        {step === 'mapping' ? (
-          <MappingStep
-            refs={includedRefs}
-            onChange={handleChangeConfig}
-            onBack={() => goToStep('files')}
-            onNext={() => goToStep('preview')}
-          />
-        ) : null}
+          {step === 'mapping' ? (
+            <MappingStep
+              refs={includedRefs}
+              onChange={handleChangeConfig}
+              onBack={() => goToStep('files')}
+              onNext={() => goToStep('preview')}
+            />
+          ) : null}
 
-        {step === 'preview' ? (
-          <PreviewStep
-            results={previewResults ?? []}
-            selections={selections}
-            onChangeSelection={handleChangeSelection}
-            onBackToMapping={() => goToStep('mapping')}
-            onBackToFiles={() => goToStep('files')}
-            onContinueToReview={confirmationService ? () => goToStep('review') : undefined}
-          />
-        ) : null}
+          {step === 'preview' ? (
+            <PreviewStep
+              results={previewResults ?? []}
+              selections={selections}
+              onChangeSelection={handleChangeSelection}
+              onBackToMapping={() => goToStep('mapping')}
+              onBackToFiles={() => goToStep('files')}
+              onContinueToReview={confirmationService ? () => goToStep('review') : undefined}
+            />
+          ) : null}
 
-        {step === 'review' && confirmationService && reviewSources ? (
-          <ReviewStep
-            session={session}
-            sources={reviewSources}
-            excludedStockSheets={excludedStockSheets}
-            snapshot={pendingSnapshot}
-            onBackToPreview={() => goToStep('preview')}
+          {step === 'review' && confirmationService && reviewSources ? (
+            <ReviewStep
+              session={session}
+              sources={reviewSources}
+              excludedStockSheets={excludedStockSheets}
+              snapshot={pendingSnapshot}
+              onBackToPreview={() => goToStep('preview')}
+            />
+          ) : null}
+        </section>
+      </div>
+
+      {confirmationService && view === 'history' ? (
+        <div className="hm-surface min-w-0 rounded-2xl p-4 sm:p-6">
+          <BatchHistoryPanel
+            service={confirmationService}
+            companyId={companyId}
+            refreshKey={pendingSnapshot.confirmed}
+            onSessionExpired={onSessionExpired}
+            onStartPreparation={() => setView('prepare')}
           />
-        ) : null}
-      </section>
+        </div>
+      ) : null}
     </div>
   )
 }

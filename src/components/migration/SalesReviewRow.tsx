@@ -279,6 +279,7 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
             <ConflictPanel
               idBase={`${uid}-sales`}
               conflict={result.conflict}
+              rowKind="sales"
               resolution={submission.conflictResolution}
               requiresDecision={confirming}
               serverErrors={errorsForField(serverErrors, 'conflictResolution')}

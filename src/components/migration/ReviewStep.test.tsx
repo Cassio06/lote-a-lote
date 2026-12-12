@@ -593,6 +593,51 @@ describe('MIG-02 · identidade de origem e similaridade', () => {
     expect(screen.getByText(/Decisão: importou como ocorrência distinta \(1 candidato/)).toBeInTheDocument()
   })
 
+  it('mostra cobertura parcial vinda do servidor e envia a decisão só com os candidatos vistos', async () => {
+    const user = setup()
+    const seenIds = Array.from({ length: 200 }, (_, index) => `existing:rec-parcial-${String(index).padStart(3, '0')}`)
+    service = createFakeMigrationService({
+      existing: (sent) => {
+        const row = sent.salesRows.find((r) => r.provenance.rowNumber === 3)
+        return row ? [existingSimilar(COMPANY_ID, row, 'rec-parecido-1')] : []
+      },
+      transformReview: (review) => ({
+        ...review,
+        salesRows: review.salesRows.map((row) =>
+          row.conflict
+            ? {
+                ...row,
+                conflict: {
+                  ...row.conflict,
+                  allowedActions: ['discard_as_same_record', 'keep_in_review_decide_later'],
+                  candidateIds: seenIds,
+                  candidateCoverage: 'partial_bounded',
+                  totalCandidateCount: 231,
+                  omittedCandidateCount: 31,
+                },
+              }
+            : row,
+        ),
+      }),
+    })
+    renderSection(service)
+    await openReview(user)
+    await runPreflight(user)
+
+    const row = within(rowItem(3, 'Memória Beta 16GB'))
+    expect(row.getByRole('alert')).toHaveTextContent('Você está vendo 200 de 231 candidato(s) semelhantes; 31 ficaram fora da lista')
+    expect(row.queryByRole('radio', { name: 'É outra ocorrência legítima' })).toBeNull()
+
+    await user.click(row.getByRole('radio', { name: /É o mesmo registro/ }))
+    await runPreflight(user)
+    expect(input(service, 1).salesRows[1]!.conflictResolution).toEqual({
+      action: 'discard_as_same_record',
+      acknowledgedCandidateIds: seenIds,
+    })
+    // A decisão sobrevive à nova conferência, porque o conjunto visto não mudou.
+    expect(within(rowItem(3, 'Memória Beta 16GB')).getByRole('radio', { name: /É o mesmo registro/ })).toBeChecked()
+  })
+
   it('desfaz a decisão quando o conjunto de candidatos muda e exige decidir de novo', async () => {
     const user = setup()
     let calls = 0

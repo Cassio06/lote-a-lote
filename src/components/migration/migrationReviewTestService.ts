@@ -40,6 +40,8 @@ export interface FakeServiceOptions {
   readonly serverBusinessDate?: string
   /** Registros legados já existentes, derivados do conteúdo enviado em cada chamada. */
   readonly existing?: (input: ReviewMigrationBatchInput) => readonly ExistingLegacyRecordSummary[]
+  /** Ajusta o resultado do pré-voo antes de a interface vê-lo (por exemplo, campos aditivos do contrato). */
+  readonly transformReview?: (review: ReviewMigrationBatchResult) => ReviewMigrationBatchResult
 }
 
 export interface Gate {
@@ -175,7 +177,8 @@ export function createFakeMigrationService(options: FakeServiceOptions = {}): Fa
       if (gate) {
         await gate
       }
-      const result = await evaluateMigrationBatchReview(input, serverContext(input))
+      const evaluated = await evaluateMigrationBatchReview(input, serverContext(input))
+      const result = options.transformReview ? options.transformReview(evaluated) : evaluated
       last = result
       return { ok: true, data: result }
     },
