@@ -1,7 +1,7 @@
 /**
  * Verificação E2E real no App + Supabase efêmero + Chromium headless para a confirmação
  * da abertura (MIG-03):
- * - Fluxo real: login → Importação → CSV sintético → mapeamento → prévia → 5. Abertura →
+ * - Fluxo real: login → Importação → CSV sintético → mapeamento → prévia → 5. Estoque e saldos iniciais →
  *   conferência → ciência explícita por teclado (Space) → envio por teclado (Enter).
  * - Resposta perdida (Fetch interceptado em Response após commit no Postgres) → marcador
  *   estritamente opaco em sessionStorage (sem payload) → F5 (Page.reload) → redirecionamento
@@ -562,8 +562,8 @@ async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, descript
 
   await uploadFile(cdp, csvPath)
   await clickButton(cdp, 'Avançar para o mapeamento', 'main', false)
-  await clickButton(cdp, 'Gerar prévia em memória', 'main', true)
-  await waitForText(cdp, 'Revisar a prévia em memória')
+  await clickButton(cdp, 'Gerar prévia (não grava nada)', 'main', true)
+  await waitForText(cdp, 'Revisar a prévia, que não grava nada')
 
   // Inclui também a linha 3 (sem custo/data) e a linha 4 (reservado) na seleção da prévia.
   await cdp.eval(`(() => {
@@ -575,7 +575,7 @@ async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, descript
     }
   })()`)
 
-  await clickButton(cdp, '5. Abertura', 'main', true)
+  await clickButton(cdp, '5. Estoque e saldos iniciais', 'main', true)
   await waitForText(cdp, 'Data de referência e fonte')
 
   await setInputByLabel(cdp, 'Data de referência', referenceDateIso)

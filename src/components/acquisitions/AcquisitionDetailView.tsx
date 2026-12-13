@@ -1046,7 +1046,7 @@ export function AcquisitionDetailView({
 
               <div className="hm-surface rounded-2xl p-4 sm:p-6">
                 <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                  Base distribuível · unidades
+                  Valor a dividir · unidades
                 </dt>
                 <dd className="mt-2 text-xl font-semibold break-words tabular-nums text-[var(--hm-text)]">
                   {formatBrlCents(distributableBaseCents, 'Sem dado')}
@@ -1086,8 +1086,8 @@ export function AcquisitionDetailView({
                   <div>
                     <p className="font-semibold">Alocação inicial de custo pendente</p>
                     <p className="mt-0.5 text-xs sm:text-sm">
-                      As unidades estão com custo alocado nulo. O lucro individual fica indisponível até
-                      que a primeira alocação seja concluída.
+                      As peças estão com o custo ainda não informado. O lucro de cada peça fica
+                      indisponível até você dividir o custo.
                     </p>
                   </div>
                 </div>
@@ -1125,7 +1125,7 @@ export function AcquisitionDetailView({
                 <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>
                   <strong>Custo de aquisição desconhecido:</strong> o valor contratado e os custos
-                  individuais permanecem ausentes (nulo), distintos de zero explícito.
+                  de cada peça ficam como "ainda não informado", o que é diferente de R$ 0,00.
                 </span>
               </div>
             )}
@@ -1197,7 +1197,7 @@ export function AcquisitionDetailView({
                       {
                         value: 'proportional',
                         label: 'Proporcional por pesos positivos',
-                        hint: 'Maior resto com desempate determinístico na ordem das unidades.',
+                        hint: 'Os centavos que sobram vão, um a um, para as peças com maior sobra, e a soma fecha no centavo.',
                       },
                       {
                         value: 'manual',

@@ -375,7 +375,7 @@ export function ConflictPanel({
           {options.map((option) => {
             const optionId = `${idBase}-conflict-${option.action}`
             return (
-              <div key={option.action} className="flex min-w-0 items-start gap-2.5">
+              <div key={option.action} className="relative flex min-h-11 min-w-0 items-start gap-2.5 py-1">
                 <input
                   id={optionId}
                   type="radio"
@@ -385,7 +385,7 @@ export function ConflictPanel({
                   className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
                 />
                 <div className="min-w-0">
-                  <label htmlFor={optionId} className="cursor-pointer text-xs font-semibold text-[var(--hm-text)]">
+                  <label htmlFor={optionId} className="cursor-pointer text-xs font-semibold text-[var(--hm-text)] after:absolute after:inset-0">
                     {option.label}
                   </label>
                   <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">{option.hint}</p>

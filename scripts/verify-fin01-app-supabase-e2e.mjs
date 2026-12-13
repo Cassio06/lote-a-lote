@@ -440,6 +440,7 @@ async function main() {
     await waitForText(cdp, 'Unidades físicas e alocação do custo')
 
     await setInputValueBySelector(cdp, 'input[id^="unit-title-"]', 'RTX 4070 E2E P1.1')
+    await setInputValueBySelector(cdp, 'input[id^="unit-category-"]', 'GPU')
     await clickButtonByText(cdp, 'Revisar antes de confirmar')
     await waitForText(cdp, 'Revisão financeira e saídas efetivas no caixa')
     await assertNoHorizontalOverflow(cdp, 'Wizard compra revisão 320px', true)

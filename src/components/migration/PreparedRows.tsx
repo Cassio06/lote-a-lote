@@ -53,15 +53,17 @@ function RecordCell({ info, checked, onToggle }: { readonly info: RecordInfo; re
   const hintId = `${idBase}-hint`
   return (
     <div className="flex min-w-0 items-start gap-3 min-[641px]:min-w-[13rem]">
-      <input
-        id={`${idBase}-check`}
-        type="checkbox"
-        checked={checked}
-        onChange={onToggle}
-        aria-describedby={hintId}
-        aria-label={`Incluir na revisão: linha ${info.rowNumber} · ${info.title}${info.pending ? ' (pendente)' : ''}`}
-        className="mt-1 h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
-      />
+      <label className="-mx-3 -my-2 flex size-11 shrink-0 cursor-pointer items-center justify-center">
+        <input
+          id={`${idBase}-check`}
+          type="checkbox"
+          checked={checked}
+          onChange={onToggle}
+          aria-describedby={hintId}
+          aria-label={`Incluir na revisão: linha ${info.rowNumber} · ${info.title}${info.pending ? ' (pendente)' : ''}`}
+          className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
+        />
+      </label>
       <div className="min-w-0 flex-1">
         <p className="break-words text-sm font-semibold text-[var(--hm-text)]">{info.title}</p>
         <p className="text-[11px] text-[var(--hm-text-muted)]">{info.subtitle}</p>
