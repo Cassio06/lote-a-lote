@@ -27,7 +27,7 @@ export function AcquisitionList({ items, onOpen }: AcquisitionListProps) {
             </span>
           </>
         ) },
-        { label: 'Competência', cell: ({ acquisition }) => formatIsoDatePtBr(acquisition.competence_date) },
+        { label: 'Mês de referência', cell: ({ acquisition }) => formatIsoDatePtBr(acquisition.competence_date) },
         { label: 'Contratado', numeric: true, cell: ({ acquisition }) => formatBrlCents(acquisition.contracted_amount_cents, 'Sem dado') },
         { label: 'Alocado', numeric: true, cell: ({ allocatedSumCents }) => formatBrlCents(allocatedSumCents, 'Sem dado') },
         { label: 'Unidades', numeric: true, cell: ({ itemCount }) => itemCount },

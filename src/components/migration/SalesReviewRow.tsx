@@ -7,8 +7,7 @@ import {
 } from '../../migration'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ConflictPanel } from './ConflictPanel'
-import { shortHash } from './migrationLabels'
-import { RECORD_CELL, RECORD_ROW, IssueList } from './migrationUi'
+import { RECORD_CELL, RECORD_ROW, IssueList, RowProvenance } from './migrationUi'
 import { REVIEW_STATE_LABELS, SALES_DISPOSITION_LABELS } from './reviewLabels'
 import {
   computeLocalSalesTotals,
@@ -154,7 +153,7 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
 
                 <TextField
                   id={`${uid}-competence`}
-                  label="Competência (mês e ano)"
+                  label="Mês e ano de referência"
                   type="month"
                   value={row.texts.competence}
                   onChange={setText('competence')}
@@ -164,7 +163,7 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
                   stale={stale}
                 >
                   <p className="text-[11px] text-[var(--hm-text-muted)]">
-                    Mês conhecido não registra dia, data de pagamento nem giro. Vazio = sem competência.
+                    Mês conhecido não registra dia, data de pagamento nem giro. Vazio = sem mês de referência.
                   </p>
                 </TextField>
 
@@ -332,10 +331,7 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
             </>
           ) : null}
 
-          <p className="break-words text-[11px] text-[var(--hm-text-muted)]">
-            Fonte: {provenance.fileName} · aba “{provenance.sheetName}” · linha {provenance.rowNumber} · SHA-256{' '}
-            <span className="font-mono">{shortHash(provenance.contentSha256)}</span> · mapeamento {provenance.mappingVersion}
-          </p>
+          <RowProvenance provenance={provenance} />
 
           {revisedByUser || Object.keys(row.textErrors).length > 0 ? (
             <div>

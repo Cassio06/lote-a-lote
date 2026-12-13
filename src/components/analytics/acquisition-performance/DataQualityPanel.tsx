@@ -54,7 +54,7 @@ export function DataQualityPanel({ report }: { readonly report: Bi03PerformanceR
       {gaps.length > 0 ? (
         <div className="min-w-0">
           <h3 className="text-sm font-bold text-[var(--hm-text)]">Provas que não fecham na leitura</h3>
-          <ul aria-label="Lacunas de leitura" className="flex min-w-0 flex-col gap-1">
+          <ul aria-label="Dados indisponíveis" className="flex min-w-0 flex-col gap-1">
             {gaps.map((gap) => (
               <li key={gap.code} className={SMALL_TEXT}>
                 {readGapLabel(gap.code)}: {plural(gap.count, 'registro', 'registros')}
@@ -131,7 +131,7 @@ export function DataQualityPanel({ report }: { readonly report: Bi03PerformanceR
           <ul className="flex flex-col gap-1.5">
             {report.pendingPolicies.map((policy) => (
               <li key={policy.decisionId} className={SMALL_TEXT}>
-                <strong>{policy.decisionId}</strong>: {policy.summary}
+                {policy.summary}
               </li>
             ))}
           </ul>

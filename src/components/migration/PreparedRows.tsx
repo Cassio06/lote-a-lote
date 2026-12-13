@@ -3,12 +3,11 @@ import { DataTable, type DataColumn } from '../ui/DataTable'
 import { formatBrlCents } from '../../domain/acquisitions'
 import {
   formatCompetencePeriod,
-  type PreparedProvenance,
   type PreparedSalesRow,
   type PreparedStockRow,
 } from '../../migration'
-import { describeMoney, describeQuantity, shortHash, sourceLabel } from './migrationLabels'
-import { IssueList } from './migrationUi'
+import { describeMoney, describeQuantity, sourceLabel } from './migrationLabels'
+import { IssueList, RowProvenance } from './migrationUi'
 
 function original(raw: string | null): string {
   return raw === null || raw.trim() === '' ? 'original: vazio' : `original: “${raw}”`
@@ -20,15 +19,6 @@ function Value({ value, note }: { readonly value: ReactNode; readonly note?: Rea
       <span className="block break-words font-semibold tabular-nums text-[var(--hm-text)]">{value}</span>
       {note ? <span className="block break-words text-[11px] font-normal text-[var(--hm-text-muted)]">{note}</span> : null}
     </>
-  )
-}
-
-function Provenance({ provenance }: { readonly provenance: PreparedProvenance }) {
-  return (
-    <p className="break-words text-[11px] text-[var(--hm-text-muted)]">
-      Fonte: {provenance.fileName} · aba “{provenance.sheetName}” · linha {provenance.rowNumber} · SHA-256{' '}
-      <span className="font-mono">{shortHash(provenance.contentSha256)}</span> · mapeamento {provenance.mappingVersion}
-    </p>
   )
 }
 
@@ -97,7 +87,7 @@ function issuesCell(row: PreparedSalesRow | PreparedStockRow) {
   return (
     <div className="flex min-w-0 flex-col gap-2 min-[641px]:min-w-[14rem]">
       <IssueList issues={row.issues} label={`Pendências da linha ${row.provenance.rowNumber}`} />
-      <Provenance provenance={row.provenance} />
+      <RowProvenance provenance={row.provenance} />
     </div>
   )
 }
@@ -174,7 +164,7 @@ function salesColumns(isChecked: (id: string) => boolean, toggle: (id: string) =
         />
       ),
     },
-    { label: 'Competência', cell: (row) => <Value value={formatCompetencePeriod(row.suggestedCompetence)} /> },
+    { label: 'Mês de referência', cell: (row) => <Value value={formatCompetencePeriod(row.suggestedCompetence)} /> },
     { label: 'Pendências', cell: issuesCell },
   ]
 }

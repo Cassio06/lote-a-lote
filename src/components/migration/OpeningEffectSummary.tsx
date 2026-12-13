@@ -1,3 +1,4 @@
+import { describeImportNote } from './migrationModel'
 import { formatBrlCents } from '../../domain/acquisitions'
 import { StatStrip } from '../ui/StatStrip'
 import {
@@ -269,7 +270,7 @@ export function PendingItemsList({ items }: { readonly items: readonly OpeningPe
           >
             <span className="break-words">
               <strong>{item.blocksConfirmation ? 'Bloqueia' : 'Visível'} · {PENDING_KIND_LABELS[item.kind]}:</strong>{' '}
-              {item.message}
+              {describeImportNote(item.message)}
             </span>
             {item.decisionId ? <span>Depende da decisão: {DECISION_LABELS[item.decisionId]}.</span> : null}
           </li>

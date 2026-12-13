@@ -2,7 +2,7 @@ import { openingLines, parseOpeningEffects } from '../../analytics/openingEffect
 /**
  * Fluxo de conferência e fechamento mensal em duas etapas (BI-01 / CA-37 · D-19):
  *
- * Etapa 1 (`reviewPeriodClosing`): lê do servidor a evidência viva da competência, fuso/data de
+ * Etapa 1 (`reviewPeriodClosing`): lê do servidor a evidência viva do mês de referência, fuso/data de
  * negócio, bloqueios (`current_or_future_month_not_closable`, `already_closed_with_current_evidence`),
  * lucro realizado, despesas gerais, projeção após despesas e fingerprints SHA-256 auditáveis.
  *
@@ -201,7 +201,7 @@ export function PeriodClosingFlow({
     if (review.requiresZeroActivityAttestation && !zeroActivityVerified) {
       patchAttestation({
         validationError:
-          'Confirme expressamente que não houve vendas nem atividade nesta competência antes de fechar.',
+          'Confirme expressamente que não houve vendas nem atividade neste mês de referência antes de fechar.',
       })
       return
     }
@@ -293,7 +293,7 @@ export function PeriodClosingFlow({
 
       {loading ? (
         <p role="status" className="text-sm font-semibold text-[var(--hm-text-secondary)]">
-          Conferindo evidências da competência no servidor…
+          Conferindo evidências do mês de referência no servidor…
         </p>
       ) : null}
 
@@ -330,8 +330,8 @@ export function PeriodClosingFlow({
             </p>
             <p className={SMALL_TEXT}>
               {review.isPastMonth
-                ? 'Competência estritamente passada no fuso da empresa.'
-                : 'Competência atual ou futura no fuso da empresa: fechamento bloqueado.'}
+                ? 'O mês já terminou no fuso horário da empresa.'
+                : 'O fechamento só fica disponível depois que o mês termina no fuso horário da empresa.'}
             </p>
           </div>
 
@@ -376,7 +376,7 @@ export function PeriodClosingFlow({
               note={
                 review.emptyActivitySetVerified
                   ? 'Conjunto vazio verificado: exige confirmação expressa de zero.'
-                  : 'Vendas, ajustes, recuperações ou descartes na competência.'
+                  : 'Vendas, ajustes, recuperações ou descartes no mês de referência.'
               }
             >
               {review.evidence.activityFactCount}
@@ -387,7 +387,7 @@ export function PeriodClosingFlow({
               note={
                 review.hasIncompleteCost
                   ? 'Com custo incompleto, o mês fecha mas permanece fora do recorde fechado.'
-                  : 'Cobertura de custo completa para esta competência.'
+                  : 'Cobertura de custo completa para este mês de referência.'
               }
             >
               <span
@@ -400,7 +400,7 @@ export function PeriodClosingFlow({
             </Stat>
 
             <Stat
-              label="Lucro por competência"
+              label="Lucro por mês de referência"
               note={
                 review.evidence.realizedProfitCents !== null
                   ? 'Antes de despesas gerais (base do recorde fechado).'
@@ -408,7 +408,7 @@ export function PeriodClosingFlow({
                     ? `Resultado parcial conhecido: ${formatBrlCents(review.evidence.knownManagerialResultCents)}.`
                     : review.emptyActivitySetVerified
                       ? 'Sem vendas registradas; zero só vale após atestação expressa.'
-                      : 'Indisponível para esta competência.'
+                      : 'Indisponível para este mês de referência.'
               }
             >
               {review.evidence.realizedProfitCents !== null ? (
@@ -432,7 +432,7 @@ export function PeriodClosingFlow({
                   ? 'Despesas históricas no mês'
                   : 'Despesas gerais no mês'
               }
-              note={`${review.evidence.generalExpensesCount} lançamento(s) confirmado(s) na competência.`}
+              note={`${review.evidence.generalExpensesCount} lançamento(s) confirmado(s) no mês de referência.`}
             >
               {formatBrlCents(review.evidence.generalExpensesTotalCents)}
             </Stat>
@@ -446,7 +446,7 @@ export function PeriodClosingFlow({
                 note={
                   review.wouldComputeResultAfterGeneralExpensesIfAttested
                     ? 'Calculado no cartão separado somente se você atestar a cobertura das despesas gerais.'
-                    : 'Indisponível enquanto houver custo incompleto na competência.'
+                    : 'Indisponível enquanto houver custo incompleto no mês de referência.'
                 }
               >
                 {review.wouldComputeResultAfterGeneralExpensesIfAttested &&
@@ -470,7 +470,7 @@ export function PeriodClosingFlow({
 
             <Stat
               label="Elegibilidade ao recorde"
-              note="O recorde sempre compara apenas lucro por competência antes de despesas gerais."
+              note="O recorde sempre compara apenas lucro por mês de referência antes de despesas gerais."
             >
               {review.wouldBeRecordEligibleAfterClose ? 'Elegível após fechar' : 'Fora do recorde'}
             </Stat>
@@ -478,7 +478,7 @@ export function PeriodClosingFlow({
 
           {review.source === 'legacy' ? (
             <Notice tone="action" role="note">
-              O fechamento registra a competência e a cobertura histórica. O Painel deduz as despesas gerais no resultado consolidado.
+              O fechamento registra o mês de referência e a cobertura histórica. O Painel deduz as despesas gerais no resultado consolidado.
             </Notice>
           ) : null}
 
@@ -539,11 +539,11 @@ export function PeriodClosingFlow({
                   />
                   <span className="min-w-0">
                     <span className="block font-semibold">
-                      Confirmo expressamente que não houve vendas nem atividade nesta competência
+                      Confirmo expressamente que não houve vendas nem atividade neste mês de referência
                       (zero verificado)
                     </span>
                     <span className="mt-0.5 block text-xs text-[var(--hm-text-secondary)]">
-                      Obrigatório para fechar um mês vazio sem transformar lacuna em zero por
+                      Obrigatório para fechar um mês vazio sem tratar dados faltantes como zero por
                       omissão.
                     </span>
                   </span>
@@ -565,11 +565,11 @@ export function PeriodClosingFlow({
                   />
                   <span className="min-w-0">
                     <span className="block font-semibold">
-                      Atesto a cobertura das despesas gerais confirmadas desta competência
+                      Atesto a cobertura das despesas gerais confirmadas deste mês de referência
                     </span>
                     <span className="mt-0.5 block text-xs text-[var(--hm-text-secondary)]">
                       Opcional. Habilita o cartão separado “Resultado após despesas gerais” sem
-                      alterar o lucro por competência nem o recorde fechado.
+                      alterar o lucro por mês de referência nem o recorde fechado.
                     </span>
                   </span>
                 </label>
@@ -589,7 +589,7 @@ export function PeriodClosingFlow({
                     setNote(event.target.value)
                     patchAttestation({ validationError: null })
                   }}
-                  placeholder="Ex.: conferido com extratos e despesas fixas da competência"
+                  placeholder="Ex.: conferido com extratos e despesas fixas do mês de referência"
                   className={FIELD}
                 />
                 <span className={SMALL_TEXT}>

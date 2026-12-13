@@ -206,7 +206,7 @@ function Workspace({
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-[var(--hm-text)]">Desempenho das aquisições</h1>
           <p className="mt-0.5 text-sm text-[var(--hm-text-secondary)]">
-            Quanto cada compra já rendeu e recuperou. Lucro segue a competência; recuperação segue o caixa nas datas efetivas.
+            Quanto cada compra já rendeu e recuperou. Lucro segue o mês de referência; recuperação segue o caixa nas datas efetivas.
           </p>
         </div>
         <button type="button" onClick={retry} disabled={loading} className={SECONDARY_BUTTON}>

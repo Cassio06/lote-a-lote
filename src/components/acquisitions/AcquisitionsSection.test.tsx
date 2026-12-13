@@ -1,4 +1,6 @@
-import { render, screen, within } from '@testing-library/react'
+import '../adjustments/dialogTestSetup'
+import { ToastProvider } from '../ui/Toast'
+import { render as renderView, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -20,6 +22,11 @@ import {
 import type { CreateObligationInput, FinanceService } from '../../finance/types'
 import { parseMoneyCents } from '../../domain/contracts'
 import { AcquisitionsSection } from './AcquisitionsSection'
+
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 function createFakeAcquisitionsService(overrides: Partial<AcquisitionsService> = {}) {
   const listAcquisitions = vi.fn(
@@ -423,6 +430,7 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     await user.click(
       screen.getByRole('button', { name: 'Cancelar tentativa anterior e liberar edição' }),
     )
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar cancelamento' }))
     expect(abandonSpy).toHaveBeenCalledTimes(1)
     expect(await screen.findByRole('status')).toHaveTextContent(/cancelada definitivamente no servidor/i)
     expect(screen.getByRole('button', { name: 'Editar unidades' })).toBeEnabled()
@@ -602,7 +610,7 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     expect(await screen.findByText('Kit Pendente D-04')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Ver detalhe de Kit Pendente D-04' }))
 
-    expect(await screen.findByText(/Alocação inicial de custo pendente \(D-04\)/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Alocação inicial de custo pendente/i)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Concluir primeira alocação de custo' }))
 
     await user.click(screen.getByLabelText(/Manual em reais/i))
@@ -623,6 +631,7 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     await user.click(
       screen.getByRole('button', { name: 'Cancelar tentativa anterior e liberar edição' }),
     )
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar cancelamento' }))
     expect(abandonSpy).toHaveBeenCalledTimes(1)
     expect(screen.getByLabelText(/Custo alocado \(R\$\) — #1/i)).toBeEnabled()
 
@@ -786,7 +795,7 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     // Enquanto existir outro marcador pendente na mesma empresa, NÃO sobrescreve nem envia
     await user.click(screen.getByRole('button', { name: 'Confirmar abertura de obrigação' }))
     expect(createObligationSpy).not.toHaveBeenCalled()
-    expect(screen.getByRole('alert')).toHaveTextContent(/Já existe outra confirmação financeira pendente/i)
+    expect(screen.getByRole('alert')).toHaveTextContent(/Já existe outra confirmação financeira que ainda precisa ser verificada/i)
     expect(
       loadPendingFinanceCommandMarker('user-1', 'comp-1', {
         commandType: 'record_financial_settlement',
@@ -856,6 +865,7 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     await user.click(
       screen.getByRole('button', { name: /Cancelar tentativa anterior e liberar edição/i }),
     )
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar cancelamento' }))
     expect(abandonCommandSpy).toHaveBeenCalledWith(
       'comp-1',
       'create_financial_obligation',

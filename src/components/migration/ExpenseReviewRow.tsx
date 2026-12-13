@@ -10,8 +10,8 @@ import {
 } from '../../migration'
 import { FIELD_LABEL, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ConflictPanel } from './ConflictPanel'
-import { shortHash, sourceLabel } from './migrationLabels'
-import { RECORD_CELL, RECORD_ROW, IssueList } from './migrationUi'
+import { sourceLabel } from './migrationLabels'
+import { RECORD_CELL, RECORD_ROW, IssueList, RowProvenance } from './migrationUi'
 import {
   EXPENSE_BASE_LABELS,
   EXPENSE_DISPOSITION_LABELS,
@@ -316,7 +316,7 @@ function ExpenseReviewRowView({ row, result, stale, highlighted, onUpdate }: Exp
 
                 <TextField
                   id={`${uid}-competence`}
-                  label="Competência (mês e ano)"
+                  label="Mês e ano de referência"
                   type="month"
                   value={row.texts.competence}
                   onChange={setText('competence')}
@@ -388,10 +388,7 @@ function ExpenseReviewRowView({ row, result, stale, highlighted, onUpdate }: Exp
             </>
           ) : null}
 
-          <p className="break-words text-[11px] text-[var(--hm-text-muted)]">
-            Fonte: {provenance.fileName} · aba “{provenance.sheetName}” · linha {provenance.rowNumber} · SHA-256{' '}
-            <span className="font-mono">{shortHash(provenance.contentSha256)}</span> · mapeamento {provenance.mappingVersion}
-          </p>
+          <RowProvenance provenance={provenance} />
 
           {revisedByUser || Object.keys(row.textErrors).length > 0 ? (
             <div>

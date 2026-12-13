@@ -85,7 +85,7 @@ export function MappingStep({ refs, onChange, onBack, onNext }: MappingStepProps
     <div className="flex min-w-0 flex-col gap-4">
       <p className="text-sm leading-relaxed text-[var(--hm-text-secondary)]">
         Confira o que foi detectado e ajuste o destino, a linha de cabeçalho, as colunas e o mês de
-        competência de cada aba. Nada é presumido: coluna sem mapeamento fica como ausente.
+        o período de referência de cada aba (competência). Nada é presumido: coluna sem mapeamento fica como ausente.
       </p>
 
       <SheetTabs
@@ -142,7 +142,7 @@ function SheetMappingPanel({
           {file.fileName} · {sheet.name}
         </h3>
         <Notice severity="info">
-          Aba patrimonial: a importação patrimonial é uma opção futura (MIG-04) e esta aba não vira venda nem
+          Aba patrimonial: a importação do histórico de patrimônio está prevista para uma etapa futura e esta aba não vira venda nem
           estoque. Ela aparece na prévia somente como aviso.
         </Notice>
       </article>
@@ -227,7 +227,7 @@ function SheetMappingPanel({
 
       <dl className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-3">
         <div className="hm-surface-subtle min-w-0 rounded-xl p-3">
-          <dt className="text-[11px] font-semibold text-[var(--hm-text-muted)]">Competência sugerida</dt>
+          <dt className="text-[11px] font-semibold text-[var(--hm-text-muted)]">Período sugerido</dt>
           <dd className="mt-0.5 break-words text-sm font-semibold text-[var(--hm-text)]">
             {formatCompetencePeriod(profile.suggestedCompetence)}
             <span className="block text-[11px] font-normal text-[var(--hm-text-muted)]">
@@ -266,7 +266,7 @@ function SheetMappingPanel({
         <Notice severity="info">
           Separador detectado: {file.detectedDelimiter === '\t' ? 'tabulação' : (file.detectedDelimiter ?? 'não detectado')} ·
           codificação: {file.detectedEncoding ?? 'não detectada'}. Trocar o separador ou a codificação exige reler o
-          arquivo e fica como pendência para MIG-02.
+          arquivo e pode ser revista na etapa de revisão.
         </Notice>
       ) : null}
 
@@ -283,7 +283,7 @@ function SheetMappingPanel({
             className={FIELD}
           >
             {config.targetMode === null ? <option value="">Escolha o destino</option> : null}
-            <option value="historical_sales">Vendas históricas (competência mensal)</option>
+            <option value="historical_sales">Vendas históricas (mês de referência)</option>
             <option value="initial_stock">Estoque inicial (sem criar unidades)</option>
           </select>
         </div>
@@ -318,7 +318,7 @@ function SheetMappingPanel({
         {config.targetMode !== 'initial_stock' ? (
           <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor={`${idBase}-month`} className={FIELD_LABEL}>
-              Mês de competência
+              Mês de referência
             </label>
             <input
               id={`${idBase}-month`}
@@ -332,7 +332,7 @@ function SheetMappingPanel({
             <p id={`${idBase}-month-help`} className="text-[11px] text-[var(--hm-text-muted)]">
               {monthError ??
                 (config.competence.kind === 'absent'
-                  ? 'Competência ausente por escolha sua. Nenhuma data é presumida.'
+                  ? 'Mês de referência ausente por escolha sua. Nenhuma data é presumida.'
                   : config.competence.kind === 'month'
                     ? 'Mês informado por você. Somente o mês; nenhuma data de venda ou recebimento é inferida.'
                     : 'Mês sugerido pela detecção. Somente o mês; nenhuma data de venda ou recebimento é inferida.')}
@@ -358,7 +358,7 @@ function SheetMappingPanel({
                 }}
                 className={`${SECONDARY_BUTTON} !min-h-9 !px-2.5 !py-1 !text-xs`}
               >
-                Sem competência
+                Sem mês de referência
               </button>
             </div>
           </div>
@@ -431,7 +431,7 @@ function SheetMappingPanel({
       )}
 
       <p className="text-[11px] leading-relaxed text-[var(--hm-text-muted)]">
-        Alterar valores célula a célula não faz parte desta etapa e fica como pendência para MIG-02: aqui você
+        Nesta etapa você
         escolhe o que ler e o que revisar, sem editar o conteúdo da planilha.
       </p>
     </article>

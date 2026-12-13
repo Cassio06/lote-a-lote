@@ -197,7 +197,7 @@ describe('BI-03 · desempenho das aquisições', () => {
       expect(text(within(detail).getByRole('list', { name: 'Pendências financeiras' }))).toContain('Valor de venda a receber· R$ 1.400,00')
     })
 
-    it('preserva custo zero, custo desconhecido e sinal devolvível, sem transformar lacuna em zero', async () => {
+    it('preserva custo zero, custo desconhecido e sinal devolvível, sem tratar dados faltantes como zero', async () => {
       const { user } = renderPanel()
       await loaded()
       await user.click(screen.getByRole('tab', { name: /Em andamento/ }))
@@ -297,7 +297,7 @@ describe('BI-03 · desempenho das aquisições', () => {
     const card = screen.getByRole('region', { name: 'Excluídos e sem atribuição' })
     expect(text(card)).toContain('entradas R$ 900,00 e saídas R$ 0,00')
     expect(text(card)).toContain(BI03_GAP_REASON_LABELS.shared_cash_without_proven_attribution)
-    expect(text(card)).toContain('D-22')
+    expect(text(card)).toContain('volta')
   })
 
   it('com leitura incompleta, avisa, marca valores conhecidos e não ranqueia ninguém', async () => {
@@ -491,7 +491,7 @@ describe('BI-03 · desempenho das aquisições', () => {
     }
     const { user } = renderPanel({}, createFixtureBi03Service({}, () => Promise.resolve(ok(altered))))
     await loaded()
-    expect(text(screen.getByRole('list', { name: 'Lacunas de leitura' }))).toContain(
+    expect(text(screen.getByRole('list', { name: 'Dados indisponíveis' }))).toContain(
       'Recebimento de venda sem lançamento de caixa: 2 registros (amostra: recibo-1)',
     )
     await user.click(screen.getByRole('tab', { name: /Em andamento/ }))

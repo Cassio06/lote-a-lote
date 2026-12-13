@@ -827,7 +827,7 @@ async function main() {
     })()`)
 
     // Pré-voo inicial antes de confirmar custo zero e aceitar despesa deve bloquear no servidor
-    await clickButtonByText(cdp, 'Conferir o lote (pré-voo)')
+    await clickButtonByText(cdp, 'Conferir o lote')
     await waitForText(cdp, 'O que esta confirmação faz')
     await waitForText(cdp, 'O lote ainda tem pendências')
     await waitForText(cdp, 'Falta confirmar o zero')
@@ -858,6 +858,7 @@ async function main() {
 
     // Inicia nova preparação limpa
     await clickButtonByText(cdp, 'Preparar outro lote')
+    await clickButtonByText(cdp, 'Descartar preparação', 'dialog[open]')
     await waitForText(cdp, 'Nenhum arquivo na sessão ainda.')
 
     // === 3. Desktop 1280px: falha de resposta após commit + F5 + reconciliação sem duplicação ===
@@ -876,7 +877,7 @@ async function main() {
     await clickButtonByText(cdp, 'Continuar para a revisão')
     await waitForText(cdp, 'Revisar, corrigir e confirmar o histórico')
 
-    await clickButtonByText(cdp, 'Conferir o lote (pré-voo)')
+    await clickButtonByText(cdp, 'Conferir o lote')
     await waitForText(cdp, 'O que esta confirmação faz')
     await waitForText(cdp, 'Entendo o efeito e quero confirmar este lote')
     await setCheckboxByLabel(cdp, 'Entendo o efeito e quero confirmar este lote', true)
@@ -1100,7 +1101,7 @@ async function main() {
     }
     await pressKey(cdp, 'Enter')
     await waitForText(cdp, `Detalhe do lote ${oldShortId}`)
-    await waitForText(cdp, 'Período das competências')
+    await waitForText(cdp, 'Período de referência')
     await waitForCondition(
       cdp,
       `document.activeElement && document.activeElement.id === 'titulo-detalhe-lote'`,
@@ -1110,7 +1111,7 @@ async function main() {
     // Detalhe do lote antigo real: identificação, proveniência, competência e valores ao centavo.
     const detail = {
       status: await readDetailStat(cdp, 'Status'),
-      period: await readDetailStat(cdp, 'Período das competências'),
+      period: await readDetailStat(cdp, 'Período de referência'),
       sourceFiles: await readDetailStat(cdp, 'Arquivos de origem'),
       salesWritten: await readDetailStat(cdp, 'Vendas gravadas no histórico'),
       expensesWritten: await readDetailStat(cdp, 'Despesas gravadas no histórico'),
@@ -1137,7 +1138,7 @@ async function main() {
       throw new Error(`Valores esperados do lote antigo mudaram de significado: ${JSON.stringify(expectedDetail)}`)
     }
 
-    const detailText = await cdp.eval(`(document.querySelector('#titulo-detalhe-lote')?.closest('section')?.innerText ?? '').replace(/\\s+/g, ' ')`)
+    const detailText = await cdp.eval(`(document.querySelector('#titulo-detalhe-lote')?.closest('section')?.textContent ?? '').replace(/\\s+/g, ' ')`)
     const sourceSha12 = hashesBefore.firstXlsx.slice(0, 12)
     const mustContain = [
       oldestDbBatch.id,
@@ -1162,7 +1163,7 @@ async function main() {
     if (/recibo recuperado|primeira gravação/.test(detailText)) {
       throw new Error('Detalhe do histórico não deveria exibir "recibo recuperado" nem "primeira gravação".')
     }
-    const detailBlockedActions = await cdp.eval(`Array.from(document.querySelectorAll('#titulo-detalhe-lote ~ button, section[aria-labelledby="titulo-detalhe-lote"] button')).map((b) => (b.innerText || '').trim()).filter((t) => t !== 'Voltar ao histórico')`)
+    const detailBlockedActions = await cdp.eval(`Array.from(document.querySelectorAll('#titulo-detalhe-lote ~ button, section[aria-labelledby="titulo-detalhe-lote"] button:not(.hm-info button)')).map((b) => (b.innerText || '').trim()).filter((t) => t !== 'Voltar ao histórico')`)
     if (detailBlockedActions.length > 0) {
       throw new Error(`Detalhe só pode oferecer "Voltar ao histórico": ${JSON.stringify(detailBlockedActions)}`)
     }

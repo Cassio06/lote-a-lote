@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react'
+import { ToastProvider } from '../ui/Toast'
+import { render as renderView, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { downloadFile } from '../../app/downloadFile'
@@ -11,6 +12,11 @@ import { MigrationSection } from './MigrationSection'
 import { buildPreviewForSheet, type RejectedFileEntry } from './migrationModel'
 import { csvFile, monthlyWorkbook, salesCsvFile } from './migrationTestFixtures'
 import { PreviewStep } from './PreviewStep'
+
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 vi.mock('../../app/downloadFile', () => ({ downloadFile: vi.fn() }))
 vi.mock('../../migration', async (importOriginal) => {

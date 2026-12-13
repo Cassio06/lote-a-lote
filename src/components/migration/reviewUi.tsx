@@ -1,3 +1,4 @@
+import { describeImportNote } from './migrationModel'
 import type { ChangeEvent, ReactNode } from 'react'
 import type { MigrationFieldValidationError } from '../../migration'
 import { AlertTriangleIcon } from '../Icons'
@@ -51,7 +52,7 @@ export function FieldMessages({
           <AlertTriangleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 break-words">
             {stale ? 'Conferência anterior: ' : error.severity === 'warning' ? 'Aviso: ' : 'Erro: '}
-            {error.message}
+            {describeImportNote(error.message)}
           </span>
         </li>
       ))}

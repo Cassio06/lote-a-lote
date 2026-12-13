@@ -1,3 +1,4 @@
+import { describeExchangeRestriction } from './exchangeFormat'
 /**
  * Estado da confirmação de troca pendente por (serviço, usuário, empresa).
  *
@@ -73,6 +74,7 @@ export interface PendingExchangeSnapshot {
 export interface PendingExchangeHandlers {
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void
+  readonly onSaved?: (message: string) => void
 }
 
 export interface PendingExchangeController {
@@ -124,7 +126,7 @@ function describeRejection(res: {
   readonly pendingDecisionId?: string
   readonly scopeGuardReason?: keyof typeof EXCHANGE_SCOPE_GUARD_LABELS
 }): string {
-  const parts = [res.message]
+  const parts = [describeExchangeRestriction(res.message)]
   if (res.code === 'version_conflict' && res.currentVersion !== undefined) {
     parts.push(`Versão atual da unidade: ${res.currentVersion}.`)
   }
@@ -136,8 +138,8 @@ function describeRejection(res: {
   }
   if (res.code === 'pending_decision_scope') {
     const guard = res.scopeGuardReason ? EXCHANGE_SCOPE_GUARD_LABELS[res.scopeGuardReason] : null
-    if (guard) parts.push(guard)
-    if (res.pendingDecisionId) parts.push(`Decisão pendente: ${res.pendingDecisionId}.`)
+    if (guard) parts.push(describeExchangeRestriction(guard))
+    if (res.pendingDecisionId) parts.push('Esta opção ainda está em definição.')
   }
   if (res.code === 'command_abandoned') {
     parts.push('A tentativa anterior foi cancelada e não grava mais; uma nova conferência gera outra tentativa.')
@@ -244,6 +246,7 @@ function createController(
       revision: snapshot.revision + 1,
       confirmed: snapshot.confirmed + (wasRecorded ? 1 : 0),
     })
+    if (wasRecorded) handlers.onSaved?.(commandType === 'confirm_exchange' ? 'Troca registrada.' : 'Venda da peça recebida registrada.')
     handlers.onPendingMarkerChanged?.()
   }
 

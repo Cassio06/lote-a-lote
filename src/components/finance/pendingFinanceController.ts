@@ -72,6 +72,7 @@ export interface PendingFinanceSnapshot {
 export interface PendingFinanceHandlers {
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void
+  readonly onSaved?: (message: string) => void
 }
 
 export interface PendingFinanceController {
@@ -197,6 +198,11 @@ function createController(
       revision: snapshot.revision + 1,
       confirmed: snapshot.confirmed + (wasRecorded ? 1 : 0),
     })
+    if (wasRecorded) handlers.onSaved?.({
+      record_financial_settlement: 'Pagamento registrado.',
+      record_opening_settlement: 'Movimentação de abertura registrada.',
+      create_financial_obligation: 'Obrigação financeira salva.',
+    }[commandType])
     handlers.onPendingMarkerChanged?.()
   }
 

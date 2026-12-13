@@ -317,7 +317,7 @@ export function ExchangeDetailView({
               <RecordValue note={<>
                 {origin.traceabilityKind === 'acquisition'
                   ? origin.originAcquisitionCompetenceDate
-                    ? `Competência ${formatIsoDatePtBr(origin.originAcquisitionCompetenceDate)} · `
+                    ? `Mês de referência ${formatIsoDatePtBr(origin.originAcquisitionCompetenceDate)} · `
                     : ''
                   : 'Rastreada pela própria peça entregue · '}
                 participação {formatBasisPoints(origin.shareBasisPoints)}
@@ -399,7 +399,7 @@ export function ExchangeDetailView({
                 line.resaleCompetenceMonth !== null ? (
                   <dl className="grid gap-2">
                     <Fact
-                      label="Competência do lucro"
+                      label="Mês de referência do lucro"
                       value={formatCompetence(line.resaleCompetenceYear, line.resaleCompetenceMonth)}
                       note={line.resaleDeliveryDate ? `Entrega em ${formatIsoDatePtBr(line.resaleDeliveryDate)}` : undefined}
                     />
@@ -489,11 +489,11 @@ export function ExchangeDetailView({
 
         {summary.realizedProfitByMonth.length > 0 ? (
           <div className="flex flex-col gap-1.5">
-            <h3 className={BLOCK_TITLE}>Lucro por mês de competência</h3>
-            <DataTable label="Lucro por mês de competência" rows={summary.realizedProfitByMonth}
+            <h3 className={BLOCK_TITLE}>Lucro por mês de referência</h3>
+            <DataTable label="Lucro por mês de referência" rows={summary.realizedProfitByMonth}
               rowKey={(slice) => `${slice.competenceYear}-${slice.competenceMonth}`}
               columns={[
-                { label: 'Competência', cell: (slice) => formatCompetence(slice.competenceYear, slice.competenceMonth) },
+                { label: 'Mês de referência', cell: (slice) => formatCompetence(slice.competenceYear, slice.competenceMonth) },
                 { label: 'Revendas', numeric: true, cell: (slice) => slice.resoldItemCount },
                 { label: 'Lucro', numeric: true, cell: (slice) => formatBrlCents(slice.realizedProfitCents, 'Sem dado') },
               ]}
@@ -594,7 +594,7 @@ export function ExchangeDetailView({
                 {lines.map((line) => (
                   <div key={line.saleLineId} className="min-w-0">
                     <p className={BLOCK_TITLE}>
-                      {line.receivedItemSku} · competência {formatCompetence(line.competenceYear, line.competenceMonth)}
+                      {line.receivedItemSku} · mês de referência {formatCompetence(line.competenceYear, line.competenceMonth)}
                     </p>
                     <dl className="grid gap-1 sm:grid-cols-3">
                       <Fact label="Receita líquida" value={formatBrlCents(line.netRevenueAmountCents, 'Sem dado')} />
@@ -615,7 +615,7 @@ export function ExchangeDetailView({
           <li className={ITEM}>
             <span className="flex flex-wrap items-center gap-2">
               <span className={BLOCK_TITLE}>Correção depois de confirmar</span>
-              <PendingDecisionBadge decision="D-07" />
+              <PendingDecisionBadge />
             </span>
             <span className={SMALL}>
               A troca confirmada não pode ser editada nem estornada pelo sistema até a política ser
@@ -625,7 +625,7 @@ export function ExchangeDetailView({
           <li className={ITEM}>
             <span className="flex flex-wrap items-center gap-2">
               <span className={BLOCK_TITLE}>Indicador definitivo de recuperação do investimento</span>
-              <PendingDecisionBadge decision="D-22" />
+              <PendingDecisionBadge />
             </span>
             <span className={SMALL}>
               Aqui aparecem apenas os fatos de caixa e de recuperação. O indicador para compras

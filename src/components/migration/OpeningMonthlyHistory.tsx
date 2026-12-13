@@ -27,7 +27,7 @@ export function MonthlyHistoryReview({
       {proof.status === 'available' ? (
         <>
           <StatStrip items={[
-            { label: 'Competência inicial', value: formatCompetenceMonth(proof.windowFromMonth) },
+            { label: 'Primeiro mês de referência', value: formatCompetenceMonth(proof.windowFromMonth) },
             { label: 'Meses na base', value: proof.monthCount },
             { label: 'Resumo da base (início)', value: shortHash(proof.sourceMonthsDigest) },
           ]} />

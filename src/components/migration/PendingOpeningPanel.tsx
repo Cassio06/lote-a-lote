@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useEffect, useRef } from 'react'
 import { formatTimestampPtBr } from '../../domain/acquisitions'
 import { ATTENTION_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
@@ -15,6 +17,7 @@ interface PendingOpeningPanelProps {
  * conteúdo ainda em memória) e cancelar tentativa com tombstone. Nada acontece sozinho.
  */
 export function PendingOpeningPanel({ snapshot, controller }: PendingOpeningPanelProps) {
+  const [confirmation, setConfirmation] = useState<boolean>(false)
   const { marker, attempt, activity, detail, attention } = snapshot
   const headingRef = useRef<HTMLHeadingElement>(null)
   const seenAttention = useRef(attention)
@@ -115,9 +118,24 @@ export function PendingOpeningPanel({ snapshot, controller }: PendingOpeningPane
               Reenviar a mesma abertura
             </button>
           ) : null}
-          <button type="button" disabled={busy} onClick={() => void controller.abandon()} className={ATTENTION_BUTTON}>
-            Cancelar tentativa da abertura
-          </button>
+          <>
+            <button type="button" disabled={busy} onClick={() => setConfirmation(true)} className={ATTENTION_BUTTON}>
+              Cancelar tentativa da abertura
+            </button>
+            <ConfirmDialog
+              open={confirmation}
+              title="Cancelar esta tentativa?"
+              description="Se ainda estiver pendente, a tentativa será cancelada de forma definitiva. Uma gravação já concluída será preservada."
+              confirmLabel="Confirmar cancelamento"
+              cancelLabel="Voltar"
+              tone="danger"
+              onConfirm={() => {
+                setConfirmation(false)
+                void controller.abandon()
+              }}
+              onCancel={() => setConfirmation(false)}
+            />
+          </>
         </div>
       ) : null}
     </section>

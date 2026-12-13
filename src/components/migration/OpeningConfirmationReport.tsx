@@ -233,7 +233,7 @@ export function OpeningReceiptBody({
             <ul className="flex flex-col gap-1 text-xs text-[var(--hm-text-secondary)]">
               {receipt.straddlingMonths.map((month) => (
                 <li key={month.monthId} className="hm-surface-subtle rounded-lg px-2.5 py-1.5">
-                  Competência {String(month.competenceMonth).padStart(2, '0')}/{month.competenceYear} ·{' '}
+                  Data de referência {String(month.competenceMonth).padStart(2, '0')}/{month.competenceYear} ·{' '}
                   <strong>
                     {month.status === 'explicitly_reconciled' ? 'Conciliação explícita registrada' : 'Pendente de conciliação'}
                   </strong>

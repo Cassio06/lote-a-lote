@@ -1,3 +1,4 @@
+import { describeExchangeRestriction } from './exchangeFormat'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { PendingDecisionBadge } from './exchangeUi'
 import type {
@@ -260,9 +261,9 @@ export function ExchangeCreateView({
                 <span className="font-semibold break-all">
                   {item.sku ?? outcome?.ineligibleLabels.get(item.itemId) ?? item.itemId}
                 </span>
-                <span>{item.message}</span>
+                <span>{describeExchangeRestriction(item.message)}</span>
                 {item.pendingDecisionId ? (
-                  <PendingDecisionBadge decision={item.pendingDecisionId} />
+                  <PendingDecisionBadge />
                 ) : null}
               </li>
             ))}
@@ -276,7 +277,7 @@ export function ExchangeCreateView({
           <ul aria-label="Unidades fora da regra de seleção" className="mt-1 list-disc pl-5">
             {rejected.map((item) => (
               <li key={item.label} className="break-words">
-                <span className="font-semibold break-all">{item.label}</span>: {item.reason}
+                <span className="font-semibold break-all">{item.label}</span>: {describeExchangeRestriction(item.reason)}
               </li>
             ))}
           </ul>

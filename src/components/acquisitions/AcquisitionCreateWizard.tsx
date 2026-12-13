@@ -1,3 +1,4 @@
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { DataTable } from '../ui/DataTable'
 import { PageHeader } from '../layout/PageHeader'
 import './acquisitionTables.css'
@@ -122,6 +123,7 @@ export function AcquisitionCreateWizard({
   onSessionExpired,
   onPendingMarkerChanged,
 }: AcquisitionCreateWizardProps) {
+  const [confirmation, setConfirmation] = useState<boolean>(false)
   const [step, setStep] = useState<WizardStep>(1)
   const [acquisitionType, setAcquisitionType] = useState<AcquisitionType>('lot')
   const [title, setTitle] = useState('')
@@ -401,7 +403,7 @@ export function AcquisitionCreateWizard({
       return { message: 'Informe uma identificação clara para a aquisição.', field: 'acq-title' }
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(competenceDate)) {
-      return { message: 'Informe a data de competência da compra.', field: 'acq-date' }
+      return { message: 'Informe a data de referência da compra.', field: 'acq-date' }
     }
     if (!isUnknownCost) {
       if (!parsedContractedAmount.ok) {
@@ -930,7 +932,7 @@ export function AcquisitionCreateWizard({
               Nova aquisição — Dados da compra
             </h2>
             <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
-              Informe o tipo, a data de competência, o valor contratado dos produtos, o frete direto
+              Informe o tipo, a data de referência, o valor contratado dos produtos, o frete direto
               (quando declarado) e a condição financeira inicial opcional.
             </p>
           </div>
@@ -996,7 +998,7 @@ export function AcquisitionCreateWizard({
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="acq-date" className="text-sm font-semibold text-[var(--hm-text)]">
-                Data de competência da compra
+                Data de referência da compra
               </label>
               <input
                 id="acq-date"
@@ -1535,7 +1537,7 @@ export function AcquisitionCreateWizard({
           {!isUnknownCost ? (
             <fieldset className="flex flex-col gap-2">
               <legend className="text-sm font-semibold text-[var(--hm-text)]">
-                Como alocar o custo contratado entre as unidades (D-04)
+                Como alocar o custo contratado entre as unidades
               </legend>
               <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
                 {(
@@ -1604,7 +1606,7 @@ export function AcquisitionCreateWizard({
             <div className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-xs leading-relaxed sm:text-sm">
               <ClockIcon className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
-                <strong>Alocação pendente (D-04):</strong> o valor contratado será gravado na aquisição e
+                <strong>Alocação pendente:</strong> o valor contratado será gravado na aquisição e
                 as unidades entrarão com custo nulo. O lucro individual fica indisponível até concluir a
                 primeira alocação no detalhe desta aquisição.
               </span>
@@ -1977,7 +1979,7 @@ export function AcquisitionCreateWizard({
             </h2>
             <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
               Confira os totais e cada unidade física antes de gravar. A gravação ocorre em transação
-              única e idempotente.
+              que pode ser retomada sem duplicar registros.
             </p>
           </div>
 
@@ -2219,7 +2221,7 @@ export function AcquisitionCreateWizard({
               <span>
                 Esta aquisição será salva com <strong>alocação pendente</strong>. O lucro individual das
                 unidades ficará indisponível até você concluir a primeira alocação no detalhe da
-                aquisição (D-04).
+                aquisição.
               </span>
             </div>
           ) : null}
@@ -2277,18 +2279,33 @@ export function AcquisitionCreateWizard({
               ) : null}
 
               {lockedSubmission && service.abandonIdempotentCommand ? (
-                <button
-                  type="button"
-                  disabled={submitting || checkingServer || abandoningServer}
-                  onClick={() => void handleAbandonOnServer()}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:bg-[var(--hm-surface-elevated)] disabled:opacity-60 cursor-pointer"
-                >
-                  <span>
-                    {abandoningServer
-                      ? 'Cancelando no servidor...'
-                      : 'Cancelar tentativa anterior e liberar edição'}
-                  </span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={submitting || checkingServer || abandoningServer}
+                    onClick={() => setConfirmation(true)}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:bg-[var(--hm-surface-elevated)] disabled:opacity-60 cursor-pointer"
+                  >
+                    <span>
+                      {abandoningServer
+                        ? 'Cancelando no servidor...'
+                        : 'Cancelar tentativa anterior e liberar edição'}
+                    </span>
+                  </button>
+                  <ConfirmDialog
+                    open={confirmation}
+                    title="Cancelar esta tentativa?"
+                    description="Se ainda estiver pendente, a tentativa será cancelada de forma definitiva. Uma gravação já concluída será preservada."
+                    confirmLabel="Confirmar cancelamento"
+                    cancelLabel="Voltar"
+                    tone="danger"
+                    onConfirm={() => {
+                      setConfirmation(false)
+                      void handleAbandonOnServer()
+                    }}
+                    onCancel={() => setConfirmation(false)}
+                  />
+                </>
               ) : null}
 
               <button

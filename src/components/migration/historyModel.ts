@@ -57,25 +57,25 @@ function movedAnything(item: MigrationCompetenceSummary): boolean {
 }
 
 /**
- * Período de competência do lote, só a partir do recibo do servidor. Considera as competências
+ * Período de referência do lote, só a partir do recibo do servidor. Considera as competências
  * em que algo foi gravado; se nada foi gravado, as que o lote tocou. Competência ausente é dita
  * como tal e nunca vira um mês inventado.
  */
 export function describeBatchPeriod(summary: Pick<MigrationBatchEffectSummary, 'byCompetence'>): string {
   const all = summary.byCompetence
   if (all.length === 0) {
-    return 'Sem competência registrada'
+    return 'Sem mês de referência registrado'
   }
   const considered = all.some(movedAnything) ? all.filter(movedAnything) : all
   const months = considered.map(monthIndex).filter((value): value is number => value !== null)
   const hasUnknown = considered.some((item) => monthIndex(item) === null)
   if (months.length === 0) {
-    return 'Competência ausente'
+    return 'Mês de referência ausente'
   }
   const first = Math.min(...months)
   const last = Math.max(...months)
   const range = first === last ? monthText(first) : `${monthText(first)} a ${monthText(last)}`
-  return hasUnknown ? `${range} · inclui linhas sem competência` : range
+  return hasUnknown ? `${range} · inclui linhas sem mês de referência` : range
 }
 
 export function batchStatusLabel(): string {

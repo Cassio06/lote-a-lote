@@ -173,10 +173,10 @@ export function ManagerialResultPanel({
     <section aria-labelledby="titulo-resultado-gerencial" aria-busy={loading} className="hm-surface flex min-w-0 flex-col gap-6 rounded-2xl p-4 sm:p-6">
       <div>
         <h2 id="titulo-resultado-gerencial" className="text-xl leading-tight font-semibold text-[var(--hm-text)]">
-          Resultado gerencial por competência
+          Resultado gerencial por mês de referência
         </h2>
         <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-          Visão por mês de competência, separada do caixa: aqui não há dinheiro entrando ou saindo. Reembolsos e recuperações em dinheiro
+          Visão por mês de referência, separada do caixa: aqui não há dinheiro entrando ou saindo. Reembolsos e recuperações em dinheiro
           aparecem em “Caixa — movimentos registrados”, na data em que ocorreram. Período: {describePeriod(dateFrom, dateTo)}.
         </p>
       </div>
@@ -248,7 +248,7 @@ function ReportBody({
               : 'Todos apurados'
           }
         />
-        <Stat label="Recuperações de encargo" value={formatBrlCents(summary.chargeRecoveriesTotalCents)} note="Entram no resultado na competência do crédito" />
+        <Stat label="Recuperações de encargo" value={formatBrlCents(summary.chargeRecoveriesTotalCents)} note="Entram no resultado no mês de referência do crédito" />
         <Stat
           label="Perda gerencial de descartes"
           value={summary.disposalKnownCostCount > 0 || summary.disposalCount === 0 ? formatBrlCents(summary.disposalKnownLossCents) : 'Não apurada'}
@@ -268,13 +268,13 @@ function ReportBody({
       ) : null}
 
       {report.byMonth.length > 0 ? (
-        <Group id="titulo-gerencial-meses" title="Por mês de competência" note="Cada fato pertence ao mês da sua data efetiva, não ao da venda original.">
+        <Group id="titulo-gerencial-meses" title="Por mês de referência" note="Cada fato pertence ao mês da sua data efetiva, não ao da venda original.">
           <DataTable
             label="Resultado por mês"
             rows={report.byMonth}
             rowKey={(slice) => `${slice.competenceYear}-${slice.competenceMonth}`}
             columns={[
-              { label: "Competência", cell: (slice) => (
+              { label: "Mês de referência", cell: (slice) => (
                 <>
                   {competence(slice.competenceYear, slice.competenceMonth)}
                   {slice.hasIncompleteCostCoverage ? (
@@ -327,7 +327,7 @@ function ReportBody({
                   {SALE_ADJUSTMENT_KIND_LABELS[entry.adjustmentKind]} · {formatIsoDatePtBr(entry.effectiveDate)}
                 </p>
                 <p className={`${SMALL} tabular-nums`}>
-                  Competência {competence(entry.competenceYear, entry.competenceMonth)} · contra-receita {formatBrlCents(entry.revenueAdjustmentCents)} · saldo
+                  Data de referência {competence(entry.competenceYear, entry.competenceMonth)} · contra-receita {formatBrlCents(entry.revenueAdjustmentCents)} · saldo
                   cancelado {formatBrlCents(entry.cancelledReceivableCents)}
                 </p>
                 <p className={`${SMALL} tabular-nums`}>
@@ -363,7 +363,7 @@ function ReportBody({
                   {SALE_CHARGE_KIND_LABELS[entry.chargeKind]} · {formatBrlCents(entry.amountCents)} · {formatIsoDatePtBr(entry.effectiveDate)}
                 </p>
                 <p className={SMALL}>
-                  Competência {competence(entry.competenceYear, entry.competenceMonth)}
+                  Data de referência {competence(entry.competenceYear, entry.competenceMonth)}
                   {entry.creditReference ? ` · crédito ${entry.creditReference}` : ''}
                 </p>
                 <p className={SMALL}>{entry.reason}</p>
@@ -395,7 +395,7 @@ function ReportBody({
                   {entry.sku} · {entry.title} · ciclo {entry.cycleNumber}
                 </p>
                 <p className={`${SMALL} tabular-nums`}>
-                  {formatIsoDatePtBr(entry.disposalDate)} · competência {competence(entry.competenceYear, entry.competenceMonth)} · perda{' '}
+                  {formatIsoDatePtBr(entry.disposalDate)} · mês de referência {competence(entry.competenceYear, entry.competenceMonth)} · perda{' '}
                   {formatBrlCents(entry.managerialLossCents, 'Sem valor apurado')}
                 </p>
                 <p className={SMALL}>

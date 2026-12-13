@@ -1,5 +1,7 @@
+import '../adjustments/dialogTestSetup'
+import { ToastProvider } from '../ui/Toast'
 import { createFakeOpeningService } from './openingTestService'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseBrowserMigrationBatch, type MigrationConfirmationService } from '../../migration'
@@ -12,6 +14,11 @@ import {
 } from './migrationReviewTestService'
 import { expenseWorkbook, salesCsvFile, stockCsvFile } from './migrationTestFixtures'
 import { resetAllPendingMigrationControllers } from './pendingMigrationController'
+
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 type User = ReturnType<typeof userEvent.setup>
 
@@ -492,6 +499,7 @@ describe('MIG-02 · etapa de revisão e confirmação', () => {
     expect(screen.getByRole('heading', { name: 'Confirmação do lote pendente' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Cancelar tentativa anterior' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar cancelamento' }))
     await screen.findByText(/Tentativa anterior cancelada no servidor/)
     expect(service.calls.abandon).toEqual([key])
     expect(sessionStorage.getItem(MARKER_KEY)).toBeNull()
@@ -525,7 +533,7 @@ describe('MIG-02 · etapa de revisão e confirmação', () => {
     await act(async () => gate.release())
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(screen.queryByText(/O que esta confirmação faz/)).toBeNull()
-    expect(preflightButton()).toHaveTextContent('Conferir o lote (pré-voo)')
+    expect(preflightButton()).toHaveTextContent('Conferir o lote')
     await runPreflight(user)
     expect(screen.getByText(/O que esta confirmação faz/)).toBeInTheDocument()
   })

@@ -41,7 +41,7 @@ export function CashPanel({ cashSeries, onIncludeCash }: CashPanelProps) {
     return (
       <Card id="titulo-bi-caixa" title="Caixa efetivo" description={description}>
         <EmptyNote>
-          <strong>Não se aplica ao histórico legado.</strong> O histórico importado registra vendas e despesas por competência, mas não cria
+          <strong>Não se aplica ao histórico legado.</strong> O histórico importado registra vendas e despesas por mês de referência, mas não cria
           movimentos de caixa. Para ver o caixa, use a fonte “Operações do aplicativo”.
         </EmptyNote>
       </Card>
@@ -52,7 +52,7 @@ export function CashPanel({ cashSeries, onIncludeCash }: CashPanelProps) {
     return (
       <Card id="titulo-bi-caixa" title="Caixa efetivo" description={description}>
         <EmptyNote>
-          <strong>Caixa omitido nesta consulta.</strong> Os meses mostram só competência: nenhum valor de caixa foi zerado ou estimado. Inclua o
+          <strong>Caixa omitido nesta consulta.</strong> Os meses mostram só mês de referência: nenhum valor de caixa foi zerado ou estimado. Inclua o
           caixa para ver a janela e o escopo dos movimentos.
         </EmptyNote>
         {onIncludeCash ? (

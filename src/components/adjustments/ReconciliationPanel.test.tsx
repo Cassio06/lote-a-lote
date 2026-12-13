@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react'
+import './dialogTestSetup'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ReconciliationPanel, type ReconciliationPanelProps } from './ReconciliationPanel'
@@ -36,6 +37,15 @@ describe('ReconciliationPanel', () => {
     await user.click(screen.getByRole('button', { name: 'Verificar no servidor' }))
     await user.click(screen.getByRole('button', { name: 'Reenviar mesma tentativa' }))
     await user.click(screen.getByRole('button', { name: 'Cancelar tentativa anterior' }))
+    const dialog = within(screen.getByRole('alertdialog'))
+    expect(handlers.onAbandon).not.toHaveBeenCalled()
+    expect(dialog.getByRole('button', { name: 'Voltar' })).toHaveFocus()
+    await user.click(dialog.getByRole('button', { name: 'Voltar' }))
+    expect(handlers.onAbandon).not.toHaveBeenCalled()
+    const trigger = screen.getByRole('button', { name: 'Cancelar tentativa anterior' })
+    expect(trigger).toHaveFocus()
+    await user.click(trigger)
+    await user.click(dialog.getByRole('button', { name: 'Confirmar cancelamento' }))
     expect(handlers.onCheck).toHaveBeenCalledTimes(1)
     expect(handlers.onResend).toHaveBeenCalledTimes(1)
     expect(handlers.onAbandon).toHaveBeenCalledTimes(1)

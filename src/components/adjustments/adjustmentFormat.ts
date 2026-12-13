@@ -61,7 +61,7 @@ export function isRealIsoDate(value: string): boolean {
 
 /** `2026-04` → `abril de 2026`. Valores fora do formato voltam como vieram. */
 export function formatCompetenceMonth(value: string | null): string {
-  if (value === null) return 'Sem competência'
+  if (value === null) return 'Sem mês de referência'
   const match = /^(\d{4})-(\d{2})$/.exec(value)
   const name = match ? MONTH_NAMES[Number(match[2]) - 1] : undefined
   return match && name ? `${name} de ${match[1]}` : value
