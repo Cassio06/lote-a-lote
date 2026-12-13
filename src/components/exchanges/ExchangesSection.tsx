@@ -21,7 +21,7 @@ type ExchangesSectionShellProps = ExchangesSectionProps & {
 export function ExchangesSection({ service, ...props }: ExchangesSectionShellProps) {
   if (!service) {
     return (
-      <p role="alert" className="hm-surface mx-auto max-w-5xl rounded-2xl p-6 text-sm">
+      <p role="alert" className="hm-surface mx-auto rounded-2xl p-6 text-sm">
         O serviço de trocas não está disponível neste ambiente.
       </p>
     )
@@ -141,7 +141,7 @@ function ExchangesWorkspace({
   const creating = view.kind === 'create'
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl min-w-0 flex-col gap-5">
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-5">
       <PendingExchangeCommandPanel
         snapshot={snapshot}
         controller={controller}

@@ -82,7 +82,7 @@ export function AnalyticsScreen({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <nav aria-label="Seções da Inteligência" className="mx-auto flex w-full max-w-6xl flex-wrap gap-2">
+      <nav aria-label="Seções da Inteligência" className="mx-auto flex w-full flex-wrap gap-2">
         <button type="button" className={navButton} aria-pressed={monthlyOpen} onClick={() => setView('monthly')}>
           Visão mensal
         </button>

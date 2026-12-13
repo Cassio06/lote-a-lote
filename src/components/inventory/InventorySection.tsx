@@ -794,7 +794,7 @@ export function InventorySection({
     }
 
     return (
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
+      <div className="mx-auto flex w-full flex-col gap-5">
         {disposalController && disposalSnapshot ? (
           <PendingDisposalPanel
             snapshot={disposalSnapshot}
@@ -852,7 +852,7 @@ export function InventorySection({
   const pageData = scopedListState.status === 'loaded' ? scopedListState.page : null
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
+    <div className="mx-auto flex w-full flex-col gap-5">
       {disposalController && disposalSnapshot ? (
         <PendingDisposalPanel
           snapshot={disposalSnapshot}
