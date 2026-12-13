@@ -1,3 +1,4 @@
+import { openingLines } from '../../analytics/openingEffects'
 /**
  * Evidências do mês selecionado: de onde vêm os números. Mostra período, fonte, contagens, validade
  * do fechamento e cobertura, resultado após despesas gerais separado do lucro por competência,
@@ -271,6 +272,9 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
               </span>
             ) : null}
           </Stat>
+          {openingLines(row.openingEffects).map(line => (
+            <Stat key={line.key} label={line.label}>{formatBrlCents(line.amount)}</Stat>
+          ))}
           {row.source === 'operational' ? (
             <Stat
               label="Resultado após despesas gerais"

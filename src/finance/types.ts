@@ -20,6 +20,7 @@ import type {
 import type { PreSaleCostOrigin } from '../domain/technicalEvents'
 
 export interface OpeningEvent {
+  readonly writeOff: boolean
   readonly id: string
   readonly amountCents: MoneyCents
   readonly effectiveDate: string
@@ -50,11 +51,13 @@ export interface OpeningStatement {
 }
 
 export type OpeningSettlementInput = {
+  readonly expectedVersion: number
   readonly companyId: string
   readonly idempotencyKey: string
   readonly balanceId: string
   readonly itemId: string | null
 } & (
+  | { readonly kind: 'write_off'; readonly amountCents: MoneyCents; readonly effectiveDate: string; readonly reason: string }
   | { readonly kind: 'settle'; readonly amountCents: MoneyCents; readonly effectiveDate: string }
   | { readonly kind: 'reverse'; readonly reversalOf: string; readonly reason: string }
 )
@@ -505,6 +508,7 @@ export interface CashExportRow {
 export interface ObligationExportRow {
   readonly id: string
   readonly obligationOrigin: FinancialObligationOrigin | 'opening_payable'
+  readonly forgiveness?: readonly { date: string; amount: MoneyCents; reversed: boolean; reason: string }[]
   readonly status: FinancialObligationStatus
   readonly isOverdue: boolean | null
   readonly description: string

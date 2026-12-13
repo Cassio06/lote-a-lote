@@ -270,7 +270,7 @@ beforeEach(() => {
 })
 
 describe('FIN-01 · visão geral do Financeiro', () => {
-  it('recupera a baixa do item só por consulta após perda da resposta, sem persistir o valor', async () => {
+  it.each([false, true])('recupera a baixa só por consulta sem persistir valores ou motivo (perdão = %s)', async (forgiveness) => {
     const user = userEvent.setup()
     const service = {
       ...createService(),
@@ -291,20 +291,25 @@ describe('FIN-01 · visão geral do Financeiro', () => {
       ok: true, data: { status: 'completed', commandType: 'record_opening_settlement' },
     })
     renderSection(service)
-    await user.click(await screen.findByRole('button', { name: 'Registrar pagamento' }))
+    await user.click(await screen.findByRole('button', { name: forgiveness ? 'Dívida perdoada' : 'Registrar pagamento' }))
     expect(screen.getByText(/12\/2026 .dia desconhecido/)).toBeInTheDocument()
     await user.type(screen.getByLabelText('Valor da baixa (R$)'), '341,28')
-    await user.click(screen.getByRole('button', { name: 'Confirmar pagamento' }))
+    if (forgiveness) {
+      expect(screen.getByText(/aumenta o resultado após despesas gerais/)).toBeInTheDocument()
+      await user.type(screen.getByLabelText('Motivo da baixa'), 'Acordo sintético')
+    }
+    await user.click(screen.getByRole('button', { name: forgiveness ? 'Confirmar perdão' : 'Confirmar pagamento' }))
     const key = storedKey()
     expect(key).toBeTruthy()
     expect(service.recordOpeningSettlement).toHaveBeenCalledWith({
-      kind: 'settle', companyId: 'comp-1', amountCents: 34128, effectiveDate: '2026-12-11',
+      ...(forgiveness ? { kind: 'write_off', reason: 'Acordo sintético' } : { kind: 'settle' }),
+      expectedVersion: 0, companyId: 'comp-1', amountCents: 34128, effectiveDate: '2026-12-11',
       balanceId: 'abertura', itemId: 'item-especifico', idempotencyKey: key,
     })
-    expect(JSON.stringify(window.sessionStorage)).not.toContain('item-especifico')
+    expect(JSON.stringify(window.sessionStorage)).not.toMatch(/item-especifico|Acordo sintético|34128/)
     await user.click(within(pendingPanel()).getByRole('button', { name: 'Verificar no servidor' }))
     expect(service.checkCommandResult).toHaveBeenCalledWith('comp-1', 'record_opening_settlement', key)
-    expect(await screen.findByText('Movimento de abertura confirmado no caixa.')).toBeInTheDocument()
+    expect(await screen.findByText('Movimento de abertura confirmado.')).toBeInTheDocument()
     expect(storedKey()).toBeUndefined()
     expect(service.recordOpeningSettlement).toHaveBeenCalledTimes(1)
   })

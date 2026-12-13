@@ -1,3 +1,4 @@
+import type { OpeningEffects } from '../../analytics/openingEffects'
 /**
  * Modelo de apresentação da BI-01.
  *
@@ -473,6 +474,7 @@ export interface MonthRow {
   readonly hasNegativeResult: boolean
   readonly tags: readonly StateTag[]
   /** Despesas gerais registradas, mantidas separadas do lucro por competência. */
+  readonly openingEffects?: OpeningEffects
   readonly generalExpensesReferenceCents: AggregateMoneyCents
   readonly generalExpensesReferenceCount: number | null
   /** Resultado após despesas gerais v1 (disponível somente no operacional fechado e atestado, sem filtro estreito). */
@@ -516,6 +518,7 @@ export function buildOperationalRows(report: OperationalMonthlyAnalyticsReport):
       closingInvalidated:
         point.closingEvidence?.validationStatus === 'invalidated_by_retroactive_change',
     }),
+    openingEffects: point.openingEffects,
     generalExpensesReferenceCents: point.recordedGeneralExpensesReferenceCents,
     generalExpensesReferenceCount: point.originRefs.generalExpenseObligationIds.length,
     resultAfterGeneralExpenses: point.resultAfterGeneralExpenses,

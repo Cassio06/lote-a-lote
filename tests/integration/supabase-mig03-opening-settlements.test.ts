@@ -1,8 +1,11 @@
+import { buildOperationalMonthlyAnalytics } from '../../src/analytics/domain'
+import { normalizeOperationalDatasetPayload } from '../../src/analytics/supabaseAnalyticsService'
+import { evaluateLiveMonth, parseLiveMonths } from '../../src/analytics/bi04ReconciledMonths'
 import { randomUUID } from 'node:crypto'
 import { Client } from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
 import { parseLegacyBusinessDate } from '../../src/domain/contracts'
-import { callRpc, cents, confirmFor, createOwner, REFERENCE, review } from './mig03-opening-fixtures'
+import { callRpc, cents, confirmFor, createOwner, REFERENCE, review, seedSales } from './mig03-opening-fixtures'
 
 const connectionString = process.env.DATABASE_URL
 const db = new Client({ connectionString })
@@ -64,7 +67,7 @@ function record(args: Record<string, unknown> = {}, client = db, user = owner) {
   })
 }
 
-async function position(cashChange: number, remainingIn: number, remainingOut: number) {
+async function position(cashChange: number, remainingIn: number, remainingOut: number, net = 300000) {
   const { data, error } = await callRpc<{
     cash: { proof: { postCutoffLedger: { netCents: string } } }
     openingBalances: { receivable: { remainingCents: string }; payable: { remainingCents: string } }
@@ -80,8 +83,121 @@ async function position(cashChange: number, remainingIn: number, remainingOut: n
   })
   expect(250000 + Number(data!.cash.proof.postCutoffLedger.netCents)
     + Number(data!.openingBalances.receivable.remainingCents)
-    - Number(data!.openingBalances.payable.remainingCents)).toBe(300000)
+    - Number(data!.openingBalances.payable.remainingCents)).toBe(net)
 }
+
+const writeOff = { p_write_off: true, p_reason: 'Crédito incobrável' }
+
+it('D-25 · perda parcial e total, perdão e estornos sem caixa, com resultado e recorde independentes', async () => {
+  await db.query('set local session_replication_role = replica')
+  await seedSales(db, company, [{ titles: ['GPU'], date: '2026-11-21', revenue: 150000, cost: 100000 }])
+  await db.query('set local session_replication_role = origin')
+  const period = { p_company_id: company, p_source: 'operational', p_competence_year: 2026, p_competence_month: 11 }
+  const reviewMonth = async () => {
+    const response = await callRpc<{ evidence: { evidence_fingerprint: string; projected_result_after_general_expenses_cents: string } }>(
+      db, owner, 'review_bi01_period_closing', period)
+    expect(response.error).toBeNull()
+    return response.data!.evidence
+  }
+  const close = (fingerprint: string) => callRpc(db, owner, 'confirm_bi01_period_closing', {
+    ...period, p_expected_evidence_fingerprint: fingerprint, p_general_expenses_coverage_attested: true,
+    p_idempotency_key: randomUUID(),
+  })
+  const check = async (loss: number, gain: number, closed = true) => {
+    const live = await callRpc(db, owner, 'query_bi04_reconciled_months', {
+      p_company_id: company, p_from_month: '2026-11-01', p_to_month: '2026-12-01',
+    })
+    expect(live.error).toBeNull()
+    const [november, december] = parseLiveMonths(live.data)!.months
+    expect(december?.openingEffects).toBeUndefined()
+    const expected = 50000n - BigInt(loss) + BigInt(gain)
+    expect(evaluateLiveMonth('2026-11', '2026-11', november, false)).toMatchObject({
+      realizedProfit: { value: 50000n }, result: { value: expected },
+    })
+    const dataset = await callRpc(db, owner, 'query_bi01_operational_dataset', {
+      p_company_id: company, p_start_month: '2026-11', p_end_month: '2026-11',
+    })
+    expect(dataset.error).toBeNull()
+    const report = buildOperationalMonthlyAnalytics(normalizeOperationalDatasetPayload(dataset.data), {
+      source: 'operational', startMonth: '2026-11', endMonth: '2026-11',
+    })
+    if (closed) {
+      expect(report.competenceSeries[0]).toMatchObject({ resultAfterGeneralExpenses: { value: expected } })
+      expect(report.recordSummary.recordProfitCents).toBe(50000n)
+    }
+    expect((await db.query('select count(*) from public.cash_entries where company_id=$1', [company])).rows[0].count).toBe('0')
+    await position(0, 80000 - loss, 30000 - gain, 300000 - loss + gain)
+  }
+  const initial = await reviewMonth()
+  const input = { ...writeOff, p_expected_version: 0, p_idempotency_key: randomUUID(), p_amount_cents: 20001 }
+  const loss = await record(input)
+  expect(loss.error).toBeNull()
+  expect(await record(input)).toEqual(loss)
+  expect((await record({ ...input, p_write_off: false })).error?.code).toBe('P0409')
+  expect((await record({ p_expected_version: 0 })).error?.code).toBe('P0411')
+  expect((await close(initial.evidence_fingerprint)).error?.code).toBe('P0409')
+  await check(20001, 0, false)
+  const evidence = await reviewMonth()
+  expect(evidence.projected_result_after_general_expenses_cents).toBe('29999')
+  const confirmed = await close(evidence.evidence_fingerprint)
+  expect(confirmed.error).toBeNull()
+  expect(confirmed.data).toMatchObject({ result_after_general_expenses_cents: '29999' })
+  const rest = await record({ ...writeOff, p_expected_version: 1, p_amount_cents: 59999 })
+  expect(rest.error).toBeNull()
+  await check(80000, 0)
+  expect((await record({ ...writeOff, p_amount_cents: 1 })).error?.message).toBe('opening_balance_exceeded')
+  const target = { p_balance_id: payable, p_item_id: item }
+  const forgiven = await record({ ...writeOff, ...target, p_amount_cents: 10000, p_reason: 'Dispensa formal' })
+  expect(forgiven.error).toBeNull()
+  await check(80000, 10000)
+  expect((await read('2026-11-19')).balances.map(b => b.remainingCents)).toEqual([80000,10000,20000])
+  expect((await read()).balances[1]).toMatchObject({ history: [{ writeOff: true, reason: 'Dispensa formal' }] })
+  const reverse = async (id: string, args = {}) => {
+    const request = { ...args, p_reversal_of: id, p_amount_cents: null, p_effective_date: null, p_idempotency_key: randomUUID() }
+    expect((await record(request)).error?.code).toBe('22023')
+    const valid = { ...request, p_reason: 'Correção' }
+    const result = await record(valid)
+    expect(result.error).toBeNull()
+    expect(await record(valid)).toEqual(result)
+  }
+  await reverse(forgiven.data!.eventId, target)
+  const exported = (kind: string) => callRpc<{ items: unknown[] }>(db, owner, 'export_company_financial_entries',
+    { p_company_id: company, p_kind: kind })
+  expect((await exported('cash')).data?.items).toEqual([])
+  expect((await exported('obligations')).data?.items).toContainEqual(expect.objectContaining({
+    remaining_amount_cents: 10000, forgiveness: [
+      { amount: 10000, date: '2026-11-20', reason: 'Dispensa formal', reversed: false },
+      { amount: 10000, date: '2026-11-20', reason: 'Correção', reversed: true },
+    ],
+  }))
+  await reverse(loss.data!.eventId)
+  await check(59999, 0)
+  await reverse(rest.data!.eventId)
+  await check(0, 0)
+})
+
+it('D-25 · recusa motivo vazio, datas inválidas, excesso e acesso cruzado', async () => {
+  for (const invalid of [{ p_reason: null }, { p_reason: ' \t' }, { p_reason: 'x'.repeat(501) },
+    { p_effective_date: REFERENCE }, { p_effective_date: '2026-11-17' }, { p_effective_date: '2099-01-01' },
+    { p_amount_cents: 0 }, { p_amount_cents: 80001 }]) {
+    expect((await record({ ...writeOff, ...invalid })).error?.code).toBe('22023')
+  }
+  const outsider = await createOwner(db, 'Outra empresa')
+  expect((await record(writeOff, db, outsider.user)).error?.code).toBe('42501')
+  for (const user of [outsider.user, null]) {
+    expect((await callRpc(db, user, 'query_bi04_reconciled_months', {
+      p_company_id: company, p_from_month: '2026-11-01', p_to_month: '2026-12-01',
+    })).error?.code).toBe('42501')
+  }
+  const grants = await db.query(`select proname, has_function_privilege('anon',oid,'EXECUTE') as anon,
+    has_function_privilege('service_role',oid,'EXECUTE') as service,
+    has_function_privilege('authenticated',oid,'EXECUTE') as member from pg_proc
+    where proname in ('record_opening_settlement','query_opening_settlements')`)
+  expect(grants.rows).toHaveLength(2)
+  for (const row of grants.rows) expect(row).toMatchObject({ anon: false, service: false, member: true })
+  expect((await record({ ...writeOff, p_company_id: outsider.company }, db, outsider.user)).error?.code).toBe('22023')
+  await position(0, 80000, 30000)
+})
 
 it('preserva líquido, prova v4, competência e datas nas baixas e na correção', async () => {
   const report = () => callRpc(db, owner, 'query_company_managerial_result', { p_company_id: company })
@@ -198,13 +314,13 @@ it('preserva os recibos dos comandos anteriores e bloqueia a chegada de uma baix
   await position(0, 80000, 30000)
 })
 
-it('duas sessões com chaves distintas não ultrapassam o valor do item', async () => {
+it.each([false, true])('duas sessões não ultrapassam o saldo com perda concorrente = %s', async (loss) => {
   await db.query('commit')
   await Promise.all([db.query('begin'), other.query('begin')])
-  const args = { p_balance_id: payable, p_item_id: item, p_amount_cents: 6000 }
+  const args = loss ? { p_amount_cents: 50000 } : { p_balance_id: payable, p_item_id: item, p_amount_cents: 6000 }
   expect((await record(args)).error).toBeNull()
   const pid = (await other.query('select pg_backend_pid() as pid')).rows[0].pid
-  const competing = record(args, other)
+  const competing = record(loss ? { ...args, ...writeOff } : args, other)
   const limit = Date.now() + 5000
   let waiting: boolean
   do {
@@ -215,5 +331,6 @@ it('duas sessões com chaves distintas não ultrapassam o valor do item', async 
   expect(waiting).toBe(true)
   expect((await competing).error?.message).toBe('opening_balance_exceeded')
   await db.query('begin')
-  await position(-6000, 80000, 24000)
+  if (loss) await position(50000, 30000, 30000)
+  else await position(-6000, 80000, 24000)
 })

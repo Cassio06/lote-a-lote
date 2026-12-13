@@ -1,3 +1,4 @@
+import { openingNet, parseOpeningEffects, type OpeningEffects } from './openingEffects'
 import { formatBrlCents } from '../domain/acquisitions'
 import type { PersistedOpeningState } from '../migration/openingTypes'
 import type { CompetenceMonthKey, MetricValue } from './types'
@@ -15,6 +16,7 @@ export interface MonthPart {
 
 export interface LiveMonth {
   month: string
+  openingEffects?: OpeningEffects
   history: MonthPart | null
   operation: MonthPart | null
   closed: boolean
@@ -102,7 +104,7 @@ function parseMonth(raw: unknown): LiveMonth {
     }
   }
   return { month, closed, zero, attested, linked: count(raw.linked), history: parsePart(raw.history),
-    operation: parsePart(raw.operation), conflicts, events }
+    operation: parsePart(raw.operation), openingEffects: parseOpeningEffects(raw.openingEffects), conflicts, events }
 }
 
 export function parseLiveMonths(raw: unknown): LiveMonths | null {
@@ -149,21 +151,40 @@ export function evaluateLiveMonth(key: CompetenceMonthKey, cutoff: CompetenceMon
   }
   const realizedProfit = amount('profit')
   const expenses = (history?.expenses ?? 0n) + (operation?.expenses ?? 0n)
+  const openingEffects = data?.openingEffects
+  const adjustment = openingNet(openingEffects) - expenses
   const result: MetricValue<bigint> = realizedProfit.status === 'available'
-    ? { status: 'available', value: realizedProfit.value - expenses }
+    ? { status: 'available', value: realizedProfit.value + adjustment }
     : realizedProfit.status === 'partial'
-      ? { ...realizedProfit, knownValue: realizedProfit.knownValue - expenses }
-      : realizedProfit
+      ? { ...realizedProfit, knownValue: realizedProfit.knownValue + adjustment }
+      // Um efeito conhecido sem vendas ainda compõe o resultado provisório.
+      // Isso não atesta lucro zero nem habilita o mês para o recorde.
+      : openingEffects && !facts && !blocked ? { status: 'available', value: adjustment } : realizedProfit
   return {
     competenceKey: key, zone,
     status: blocked ? 'blocked_by_overlap_or_coverage' : key === cutoff ? 'transition'
       : key < cutoff ? 'history' : 'operational_post_cutoff',
     includedInTotals: !blocked && (facts > 0 || !!zero), isStraddlingCompetence: key === cutoff,
-    history, operation, missing, conflicts, events: data?.events ?? [], deduplicatedLinkedCount: data?.linked ?? 0,
+    history, operation, openingEffects, missing, conflicts, events: data?.events ?? [], deduplicatedLinkedCount: data?.linked ?? 0,
     netRevenue: amount('revenue'), recognizedCost: amount('cost'), realizedProfit, result,
-    provisional: result.status !== 'unavailable' && (key <= cutoff || !data?.attested),
-    eligible: key > cutoff && !!data?.closed && realizedProfit.status === 'available',
+    provisional: result.status !== 'unavailable' && (key <= cutoff || !data?.attested || realizedProfit.status === 'unavailable'),
+    eligible: !!data?.closed && realizedProfit.status === 'available',
     blockingReasons: unsupported ? ['unsupported_operational_filters_for_legacy']
       : !data ? ['live_read_unavailable'] : conflicts.length ? ['live_conflict'] : [],
   }
+}
+
+export function bestClosedMonths(evaluated: readonly Bi04ReconciledMonthEvaluation[]) {
+  const bestMonths: CompetenceMonthKey[] = []
+  let best: bigint | null = null
+  for (const m of evaluated) {
+    if (!m.eligible || m.realizedProfit.status !== 'available') continue
+    const profit = m.realizedProfit.value
+    if (best === null || profit > best) {
+      best = profit
+      bestMonths.length = 0
+    }
+    if (profit === best) bestMonths.push(m.competenceKey)
+  }
+  return bestMonths
 }

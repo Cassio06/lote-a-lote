@@ -1318,10 +1318,11 @@ describe('BI-04 · Consolidado conciliado sobre provas persistidas pela MIG-03 (
     })
   }
 
-  it('corte em 15/11 soma as partes, deduz despesas uma vez e mantém o recorde só após a transição', () => {
+  it('corte em 15/11 soma as partes, deduz despesas uma vez e permite o recorde da transição', () => {
     const report = live()
     const r = report.reconciled
-    expect(r.bestMonths).toEqual(['2026-12'])
+    expect(r.bestMonths).toEqual(['2026-11'])
+    expect(buildBi04ExportDocument(report).rows.find(row => row.metricKey === 'reconciled_best_month')?.rawValue).toBe('2026-11')
     expect(r.months[0]).toMatchObject({ realizedProfit: { value: 30_000n }, result: { value: 23_000n }, provisional: true })
     expect(r.months[1]).toMatchObject({ status: 'transition', realizedProfit: { value: 50_000n }, result: { value: 43_000n } })
     expect(r.months[2]).toMatchObject({ result: { value: 1_000n }, provisional: false })
@@ -1335,7 +1336,18 @@ describe('BI-04 · Consolidado conciliado sobre provas persistidas pela MIG-03 (
     expect(rows.find((row) => row.metricKey === 'reconciled_operation_expenses')?.rawValue).toBe('3000')
     expect(serializeBi04ExportToCsv(document).content).toContain('Mês de transição')
     expect(serializeBi04ExportToJson(document)).toContain('Resultado provisório')
-    expect(live({}, [october, november, { ...december, closed: false, attested: false }]).reconciled.bestMonths).toEqual([])
+    expect(live({}, months.map(m => ({ ...m, closed: false, attested: false }))).reconciled.bestMonths).toEqual([])
+  })
+
+  it('D-25 · separa perda e perdão no resultado e na exportação, sem mudar lucro nem recorde', () => {
+    const effects = { loss: 15_001n, gain: 2_000n }
+    const report = live({}, [october, { ...november, openingEffects: effects }, december])
+    expect(report.reconciled.bestMonths).toEqual(['2026-11'])
+    expect(report.reconciled.months[1]).toMatchObject({ realizedProfit: { value: 50_000n }, result: { value: 29_999n } })
+    const rows = buildBi04ExportDocument(report).rows.filter(row => row.dimensionKey === '2026-11')
+    expect(rows.find(row => row.metricKey === 'reconciled_opening_loss')?.rawValue).toBe('-15001')
+    expect(rows.find(row => row.metricKey === 'reconciled_opening_gain')?.rawValue).toBe('2000')
+    expect(rows.find(row => row.metricKey === 'reconciled_month_result')?.rawValue).toBe('29999')
   })
 
   it('preserva centavos grandes, custo ausente, custo zero e despesas sem venda', () => {

@@ -10,8 +10,8 @@ import { provisionOwner } from './provision-owner.mjs'
 
 const REPO_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const VITE_BIN = resolve(REPO_DIR, 'node_modules', 'vite', 'bin', 'vite.js')
-const APP_PORT = 4178
-const CDP_PORT = 9228
+const APP_PORT = Number(process.env.FIN01_E2E_APP_PORT || 4178)
+const CDP_PORT = Number(process.env.FIN01_E2E_CDP_PORT || 9228)
 
 function requireEnv(name, fallbackName) {
   const value = process.env[name]?.trim() || (fallbackName ? process.env[fallbackName]?.trim() : '')
