@@ -12,7 +12,9 @@
   .hm-inventory-list .hm-table tbody td[data-label]:not(:first-child)::before { font-size: .6875rem; line-height: 1.2; }
   .hm-inventory-list .hm-inv-note { display: none; }
   .hm-inventory-list .hm-price-btn p { white-space: nowrap; }
-  .hm-inventory-list .hm-price-btn svg { display: none; }
+  /* O ícone ao lado do valor é o único sinal, no toque, de que o preço pode ser alterado. */
+  .hm-inventory-list .hm-price-btn { justify-content: flex-start; }
+  .hm-inventory-list .hm-price-btn svg { color: var(--hm-action); }
   .hm-inventory-list .hm-table tbody td.hm-table-actions { grid-column: 1 / -1; padding-block: .1rem 0; }
   .hm-inventory-list .hm-inv-actions { flex-wrap: nowrap; gap: .4rem; }
   .hm-inventory-list .hm-inv-actions button { padding-inline: .6rem; }
