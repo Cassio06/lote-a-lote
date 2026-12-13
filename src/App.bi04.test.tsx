@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
 import type { AuthService } from './auth/types'
 import { createFixtureAnalyticsService, FIXTURE_COMPANY_ID } from './components/analytics/analyticsFixtures'
@@ -56,6 +56,16 @@ function renderDashboard(service = createFixtureDashboardService(), reservations
   )
   return { analyticsService, authService, service, user: userEvent.setup() }
 }
+
+// As seções são carregadas sob demanda. Sem isto, o primeiro teste gasta o segundo de espera do
+// `findBy` compilando os módulos e falha quando a suíte inteira disputa a CPU.
+beforeAll(async () => {
+  await Promise.all([
+    import('./components/dashboard/DashboardSection'),
+    import('./components/reservations/ReservationsSection'),
+    import('./components/inventory/InventorySection'),
+  ])
+})
 
 beforeEach(() => {
   vi.setSystemTime(new Date(`${FIXTURE_BUSINESS_DATE}T15:00:00Z`))
