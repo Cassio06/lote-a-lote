@@ -345,7 +345,10 @@ export function FinanceOverviewView({
     finish({
       status: 'done',
       kind,
-      message: `${csv.file.rowCount} ${exported} em ${csv.file.filename}.`,
+      message:
+        kind === 'receivables' && csv.file.rowCount === 0
+          ? 'Nenhuma conta a receber no recorte.'
+          : `${csv.file.rowCount} ${exported} em ${csv.file.filename}.`,
     })
   }
 
@@ -993,7 +996,7 @@ export function FinanceOverviewView({
                 Limpar recorte
               </button>
             ) : null}
-            <button type="submit" className={PRIMARY_BUTTON}>
+            <button type="submit" className={SECONDARY_BUTTON}>
               Aplicar recorte
             </button>
           </div>
@@ -1063,11 +1066,11 @@ export function FinanceOverviewView({
                   note={`${plural(data.cashFiltered.entryCount, 'movimento', 'movimentos')} · entradas ${formatBrlCents(data.cashFiltered.totalInflowsCents)}`}
                 />
               </dl>
-              <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+              <dl className="grid grid-cols-1 gap-x-6 text-xs sm:grid-cols-2">
                 {ORIGINS.map((origin) => (
-                  <div key={origin} className="flex min-w-0 flex-wrap justify-between gap-x-2">
-                    <dt className="text-[var(--hm-text-secondary)]">{CASH_ENTRY_ORIGIN_LABELS[origin]}</dt>
-                    <dd className="font-semibold tabular-nums text-[var(--hm-text)]">
+                  <div key={origin} className="flex min-w-0 items-baseline justify-between gap-3 border-b border-[var(--hm-border)] py-1.5">
+                    <dt className="min-w-0 text-[var(--hm-text-secondary)]">{CASH_ENTRY_ORIGIN_LABELS[origin]}</dt>
+                    <dd className="shrink-0 font-semibold whitespace-nowrap tabular-nums text-[var(--hm-text)]">
                       {formatBrlCents(data.cashFiltered.byOrigin[origin] ?? 0n)}
                     </dd>
                   </div>
