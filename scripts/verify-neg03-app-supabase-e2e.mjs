@@ -521,7 +521,7 @@ async function main() {
           ...process.env,
           VITE_SUPABASE_URL: supabaseUrl,
           VITE_SUPABASE_PUBLISHABLE_KEY: publishableKey,
-          VITE_APP_NAME: 'Hardware Manager',
+          VITE_APP_NAME: 'Lote a Lote',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
@@ -570,7 +570,7 @@ async function main() {
       mobile: true,
     })
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${APP_PORT}/` })
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
 
     await setInputValueBySelector(cdp, 'input[type="email"]', email)
     await setInputValueBySelector(cdp, 'input[type="password"]', password)

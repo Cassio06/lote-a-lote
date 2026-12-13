@@ -13,7 +13,7 @@ Base `4a059bd`, estoque integrado de `e61e07b` (001900). A migration `2026121100
 
 ## Validação
 
-Supabase local padrão (`hardware-manager`, portas 54321/54322), `npm run test:integration`: 22 arquivos, 92 testes. `npm test` 471, `npm run lint`, `npm run typecheck` e `npm run build` limpos.
+Supabase local padrão (`lote-a-lote`, portas 54321/54322), `npm run test:integration`: 22 arquivos, 92 testes. `npm test` 471, `npm run lint`, `npm run typecheck` e `npm run build` limpos.
 
 `tests/integration/supabase-neg04-sales.test.ts` cobre CA-36 (sinal, taxa retida, cancelamento sem caixa, estorno em outra competência, reembolsos parcelados por origem, teto, recuperação), CA-16 (kit parcial, corrida da mesma linha, avaliação, reparo, revenda por ciclo, segunda devolução), Trocas com unidade de segundo ciclo, corrida entre reembolso e devolução e entre recebimento e cancelamento, replay, divergência, rollback, tombstone, descarte com custo desconhecido e RLS. `supabase-neg04-upgrade.test.ts` prova o upgrade aditivo desde 001800, RLS, grants e rollback atômico.
 

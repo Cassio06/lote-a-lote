@@ -490,7 +490,7 @@ async function main() {
 
     // === 1. Celular 390 px: login, arquivo, prévia e revisão ===
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
     await setInputByLabel(cdp, 'E-mail', email)
     await setInputByLabel(cdp, 'Senha', password)
     await clickButtonByText(cdp, 'Entrar', 'form', true)

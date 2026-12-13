@@ -1584,7 +1584,7 @@ async function main() {
       deviceScaleFactor: 2,
       mobile: true,
     })
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
     await setInputByLabel(cdp, 'E-mail', email)
     await setInputByLabel(cdp, 'Senha', password)
     await clickButtonByText(cdp, 'Entrar', 'form', true)
@@ -1617,7 +1617,7 @@ async function main() {
 
       // Logout descarta a preparação em memória.
       await clickButtonByText(cdp, 'Sair', 'aside[aria-label="Navegação lateral do aplicativo"]', true)
-      await waitForText(cdp, 'Entrar no Hardware Manager')
+      await waitForText(cdp, 'Entrar no Lote a Lote')
       await setInputByLabel(cdp, 'E-mail', email)
       await setInputByLabel(cdp, 'Senha', password)
       await clickButtonByText(cdp, 'Entrar', 'form', true)
@@ -1868,7 +1868,7 @@ async function main() {
 
     // === 4. Logout limpa completamente a preparação em memória ===
     await clickButtonByText(cdp, 'Sair', 'aside[aria-label="Navegação lateral do aplicativo"]', true)
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
     await setInputByLabel(cdp, 'E-mail', email)
     await setInputByLabel(cdp, 'Senha', password)
     await clickButtonByText(cdp, 'Entrar', 'form', true)

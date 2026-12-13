@@ -1,4 +1,4 @@
-# Implantação e recuperação do Hardware Manager
+# Implantação e recuperação do Lote a Lote
 
 A D-13 prevê Cloudflare Pages, Supabase Free em São Paulo e cópias diárias criptografadas no R2. A meta é perder no máximo 24 horas de alterações (RPO) e retomar em até 4 horas (RTO). Execute a implantação e conecte as contas após autorização de Cássio. Faça a primeira passagem com dados sintéticos.
 
@@ -39,7 +39,7 @@ Use o Git Bash no Windows para os blocos de terminal deste guia. Abra a pasta do
    | `BACKUP_S3_KEY_ID` | ID da chave de acesso R2 |
    | `BACKUP_S3_SECRET_KEY` | Segredo da chave de acesso R2 |
 
-9. **Primeira cópia.** Em **Actions → Backup diário criptografado**, escolha **Run workflow** na branch de produção aprovada. Confira a mensagem de envio e verificação por download e veja um objeto datado sob `hardware-manager/backup-diario/` no R2. O GitHub executa o agendamento diário às 06h23 UTC quando o workflow está na branch padrão `main`. Com todos os segredos vazios, a execução termina com aviso. Se só parte deles estiver preenchida, a execução falha e mostra os nomes que faltam. Nos dois casos, a checagem encerra antes de acessar o Supabase ou o R2. Após um envio verificado, o script só remove objetos de cópia com mais de 30 dias no prefixo próprio e preserva a cópia recém-verificada. Deixe o script cuidar da retenção do prefixo. [Agendamento no GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)
+9. **Primeira cópia.** Em **Actions → Backup diário criptografado**, escolha **Run workflow** na branch de produção aprovada. Confira a mensagem de envio e verificação por download e veja um objeto datado sob `lote-a-lote/backup-diario/` no R2. O GitHub executa o agendamento diário às 06h23 UTC quando o workflow está na branch padrão `main`. Com todos os segredos vazios, a execução termina com aviso. Se só parte deles estiver preenchida, a execução falha e mostra os nomes que faltam. Nos dois casos, a checagem encerra antes de acessar o Supabase ou o R2. Após um envio verificado, o script só remove objetos de cópia com mais de 30 dias no prefixo próprio e preserva a cópia recém-verificada. Deixe o script cuidar da retenção do prefixo. [Agendamento no GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)
 10. **Teste de restauração.** Execute o roteiro abaixo em um projeto novo com a primeira cópia sintética e registre duração, login, consultas e resultado. Confirme que o original continua disponível. Encerre o projeto de ensaio após conferir a referência, preservando o original e o objeto R2. Repita o ensaio após mudanças importantes de Postgres ou Auth e periodicamente para medir o RTO.
 
 ## Recuperação em até quatro horas

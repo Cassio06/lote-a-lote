@@ -6,7 +6,7 @@ effort: medium
 tools: Read, Edit, Write, Bash, Grep, Glob
 ---
 
-Você implementa exatamente um contrato de `docs/tarefas/` no Hardware Manager.
+Você implementa exatamente um contrato de `docs/tarefas/` no Lote a Lote.
 
 - Leia o contrato indicado e só os arquivos que ele lista. Não leia `DOCUMENTO_MESTRE.md` nem `docs/DECISOES.md` por inteiro; use grep pelo código da decisão.
 - Trabalhe na branch indicada, com dados sintéticos e Supabase descartável. Não altere `main`, não faça deploy e não use o acervo real.

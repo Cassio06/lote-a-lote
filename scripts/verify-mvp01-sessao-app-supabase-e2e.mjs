@@ -338,7 +338,7 @@ async function launchIsolatedChrome({ chromeBin, cdpPort, profileDir, width, hei
 }
 
 async function login(cdp, email, password, companyName) {
-  await waitForText(cdp, 'Entrar no Hardware Manager')
+  await waitForText(cdp, 'Entrar no Lote a Lote')
   await setFieldByLabel(cdp, 'E-mail', email)
   await setFieldByLabel(cdp, 'Senha', password)
   await clickButton(cdp, 'Entrar', 'form')
@@ -599,7 +599,7 @@ async function main() {
     const afterRefreshText = await bodyText(cdp)
     assert(
       afterRefreshText.includes(item.title) &&
-        !afterRefreshText.includes('Entrar no Hardware Manager') &&
+        !afterRefreshText.includes('Entrar no Lote a Lote') &&
         !afterRefreshText.includes('Sua sessão expirou'),
       `Após a renovação a tela deve seguir no app sem login nem aviso: ${afterRefreshText.slice(0, 500)}`,
     )
@@ -675,7 +675,7 @@ async function main() {
       `A renovação com refresh token revogado deveria falhar no servidor (4xx): ${JSON.stringify(failedRefreshes)}`,
     )
 
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
     await waitForText(cdp, EXPIRED_NOTICE)
     const revokedText = await bodyText(cdp)
     assert(

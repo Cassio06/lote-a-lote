@@ -1,4 +1,4 @@
-# Estado atual do Hardware Manager
+# Estado atual do Lote a Lote
 
 Atualizado em 11/12/2026. A frente de trabalho é NEG-02, primeira venda completa, sobre a NEG-01 aprovada. Fonte central: repositório privado `Cassio06/hardware-manager`. A `main` está no marco documental `273344c`. Consulte os [pareceres](REVISOES.md) e o [backlog](BACKLOG.md) conforme a tarefa.
 

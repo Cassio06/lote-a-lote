@@ -1,6 +1,6 @@
 ---
 name: financial-integrity
-description: Valida custos, vendas, reservas, trocas, pagamentos, recuperação de capital, lucro e ROI do Hardware Manager. Use em mudanças de cálculo, estoque com efeito financeiro, importação histórica ou reconciliação.
+description: Valida custos, vendas, reservas, trocas, pagamentos, recuperação de capital, lucro e ROI do Lote a Lote. Use em mudanças de cálculo, estoque com efeito financeiro, importação histórica ou reconciliação.
 ---
 
 # Integridade financeira

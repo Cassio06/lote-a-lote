@@ -251,7 +251,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     )
 
     expect(
-      screen.getByRole('heading', { level: 1, name: /Hardware Manager indisponível no momento/i }),
+      screen.getByRole('heading', { level: 1, name: /Lote a Lote indisponível no momento/i }),
     ).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent(
       /Serviço de autenticação não configurado neste ambiente/i,
@@ -271,7 +271,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
 
     render(<App authServiceOverride={fake.service} configurationIssueOverride={null} />)
 
-    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Lote a Lote/i })).toBeInTheDocument()
     expect(screen.queryByText(/criar conta|cadastrar/i)).not.toBeInTheDocument()
     expect(() => fake.service.rejectPublicSignUp()).toThrow(/Cadastro público desabilitado/i)
 
@@ -305,7 +305,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     await user.click(signOutButtons[0]!)
 
     expect(fake.spies.signOutLocal).toHaveBeenCalledTimes(1)
-    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Lote a Lote/i })).toBeInTheDocument()
     expect(document.documentElement.dataset.theme).toBe('dark')
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
   })
@@ -339,7 +339,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
       fake.emit('SIGNED_OUT', null)
     })
 
-    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Lote a Lote/i })).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent(/Sua sessão expirou/i)
   })
 
@@ -350,7 +350,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
 
     const { unmount } = render(<App authServiceOverride={fake.service} configurationIssueOverride={null} />)
 
-    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Lote a Lote/i })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Esqueci minha senha' }))
 
     await user.type(screen.getByLabelText('E-mail'), 'inexistente@exemplo.invalid')
@@ -484,7 +484,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     })
 
     expect(
-      await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i }),
+      await screen.findByRole('heading', { level: 1, name: /Entrar no Lote a Lote/i }),
     ).toBeInTheDocument()
 
     // A resposta antiga chega atrasada com empresa autorizada, mas deve ser descartada
@@ -502,7 +502,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     })
 
     expect(
-      screen.getByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i }),
+      screen.getByRole('heading', { level: 1, name: /Entrar no Lote a Lote/i }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('heading', { level: 1, name: 'Loja Teste Hardware' })).not.toBeInTheDocument()
   })
@@ -865,7 +865,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
     await user.click(signOutButtons[0]!)
     expect(
-      await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i }),
+      await screen.findByRole('heading', { level: 1, name: /Entrar no Lote a Lote/i }),
     ).toBeInTheDocument()
     expect(loadPendingFinanceCommandMarker('user-1', 'comp-1')).toBeNull()
     expect(loadPendingReservationCommandMarker('user-1', 'comp-1')).toBeNull()
@@ -2402,7 +2402,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     // Logout durante leitura em curso aborta o AbortSignal e desmonta a preparação
     const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
     await user.click(signOutButtons[0]!)
-    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Lote a Lote/i })).toBeInTheDocument()
     expect(capturedSignals[0]?.aborted).toBe(true)
 
     // Resposta tardia da leitura abortada não vaza para a nova sessão (outra empresa)
@@ -2487,7 +2487,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
     await user.click(signOutButtons[0]!)
     expect(
-      await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i }),
+      await screen.findByRole('heading', { level: 1, name: /Entrar no Lote a Lote/i }),
     ).toBeInTheDocument()
     expect(loadPendingMigrationCommandMarker('u-mig-02', 'comp-mig-02')).toBeNull()
     expect(migController.getSnapshot().marker).toBeNull()

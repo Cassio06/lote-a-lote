@@ -1,4 +1,4 @@
-# UX-01 · Wireframes navegáveis das jornadas do Hardware Manager
+# UX-01 · Wireframes navegáveis das jornadas do Lote a Lote
 
 Protótipo visual de baixa/média fidelidade, **local e independente**, construído para validação das seis jornadas principais por Cássio antes do início de `EST-01`.
 
@@ -40,4 +40,4 @@ Abra o arquivo [`index.html`](index.html) diretamente no navegador (funciona via
 5. **D-14 · Devoluções, estornos e descarte:** você aprova lançar o efeito gerencial no mês do evento compensatório (preservando a venda original), qual base de custo usar ao reintegrar o item ao estoque após avaliação e como registrar perdas de descarte?
 6. **D-11 / D-18 / D-17 / D-23 · Importação e patrimônio:** o fluxo de prévia editável com separação entre zero explícito (`R$ 0,00`), ausência (vazio) e ausência de caixa fictício está claro? Você deseja manter a importação opcional de **Patrimônio histórico** com bens pessoais ocultos por padrão e posição empresarial líquida deduzindo contas a pagar e sinais devolvíveis?
 7. **D-19 / D-22 · Dashboard, rankings e recuperação:** o critério de mês fechado (após conciliação expressa) e a sugestão inicial de **3 unidades elegíveis** como amostra mínima padrão nos rankings atendem sua leitura? Na recuperação de capital, faz sentido exibir sempre os dois referenciais (sobre valor já pago e sobre custo contratado) e excluir sinais devolvíveis da data definitiva de recuperação?
-8. **D-01 / D-21 · Identidade e ergonomia:** a organização do menu lateral no PC/notebook e da barra inferior com botão central **Nova** no celular (pensando no Galaxy S25 Ultra e no seu notebook) está confortável para o uso diário? Deseja manter o nome *Hardware Manager* ou definir outro nome?
+8. **D-01 / D-21 · Identidade e ergonomia:** a organização do menu lateral no PC/notebook e da barra inferior com botão central **Nova** no celular (pensando no Galaxy S25 Ultra e no seu notebook) está confortável para o uso diário? Deseja manter o nome *Lote a Lote* ou definir outro nome?

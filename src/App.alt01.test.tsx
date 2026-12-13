@@ -331,7 +331,7 @@ describe('App · ALT-01 Alertas de estoque', () => {
     await screen.findByRole('button', { name: 'Alertas, 5 avisos na fila' })
 
     await user.click(screen.getAllByRole('button', { name: 'Sair' })[0]!)
-    await screen.findByText('Entrar no Hardware Manager')
+    await screen.findByText('Entrar no Lote a Lote')
     expect(screen.queryByTestId('alertas-contador-nav')).not.toBeInTheDocument()
 
     // Novo acesso: a verificação recomeça do zero e uma resposta lenta não mostra o contador antigo.
@@ -353,7 +353,7 @@ describe('App · ALT-01 Alertas de estoque', () => {
     await screen.findByRole('heading', { level: 1, name: 'Loja Alertas ALT-01' })
 
     await user.click(screen.getAllByRole('button', { name: 'Sair' })[0]!)
-    await screen.findByText('Entrar no Hardware Manager')
+    await screen.findByText('Entrar no Lote a Lote')
     await act(async () => {
       slow.release()
     })

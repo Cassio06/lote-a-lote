@@ -42,7 +42,7 @@ Não entram: `storage` e objetos privados (D-13), demais schemas gerenciados pel
 
 | Código | Prova |
 | --- | --- |
-| `RECUSA-NAO-EFEMERO` | A guarda `assertEphemeralPostgres` recusa 8 alvos inválidos, cada um com seu código: host remoto, porta padrão (54322 e 5432), porta que a execução não alocou, contêiner que não é o próprio (`supabase_db_hardware-manager`), contêiner inexistente ou sem o rótulo da execução. |
+| `RECUSA-NAO-EFEMERO` | A guarda `assertEphemeralPostgres` recusa 8 alvos inválidos, cada um com seu código: host remoto, porta padrão (54322 e 5432), porta que a execução não alocou, contêiner que não é o próprio (`supabase_db_lote-a-lote`), contêiner inexistente ou sem o rótulo da execução. |
 | `ORIGEM-EFEMERA`, `DESTINO-EFEMERO-VAZIO` | A guarda aprova origem e destino: loopback, porta alocada agora, contêiner com o rótulo `com.supabase.cli.project` ou `hm.mvp02.run` da execução e a porta publicada por ele. O destino começa sem tabelas do app. |
 | `SEMEADURA` | Dados sintéticos criados pelas RPCs. |
 | `BACKUP`, `RESTAURACAO` | Os dois comandos terminam sem erro (restauração em transação única). |

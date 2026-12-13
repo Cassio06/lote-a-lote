@@ -292,7 +292,7 @@ const setViewport = (cdp, width, height, mobile) =>
   cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile })
 
 async function login(cdp, email, password, companyName) {
-  await waitForText(cdp, 'Entrar no Hardware Manager')
+  await waitForText(cdp, 'Entrar no Lote a Lote')
   await setFieldByLabel(cdp, 'E-mail', email)
   await setFieldByLabel(cdp, 'Senha', password)
   await clickButton(cdp, 'Entrar', 'form')
@@ -1305,7 +1305,7 @@ async function main() {
     // === 13. Isolamento: sair, entrar na Empresa B (outro fuso) e conferir que nada de A aparece ===
     const aTitles = ['RTX 4070 Operacional E2E', 'Lote X do Kit Misto E2E', 'Legado Placa E2E', 'Fonte sem custo apurado E2E', 'Brinde custo zero confirmado E2E']
     await clickButton(cdp, 'Sair', sidebar)
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
     const callsBeforeB = cdp.rpcCalls.length
     const browserTzForB = 'Pacific/Pago_Pago'
     await cdp.send('Emulation.setTimezoneOverride', { timezoneId: browserTzForB })
@@ -1354,7 +1354,7 @@ async function main() {
       receivedCents: 90_000, viewport: 1280,
     })
     await clickButton(cdp, 'Sair', sidebar)
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
 
     // === 14. A tela não grava nada ===
     const snapshotAAfter = await readOnlySnapshot(pgClient, A.id)

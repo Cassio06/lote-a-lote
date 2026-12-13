@@ -1,6 +1,6 @@
 ---
 name: visual-quality-review
-description: Revisa visualmente interfaces do Hardware Manager com screenshots e validação no navegador de alinhamento, acessibilidade, ergonomia e acabamento.
+description: Revisa visualmente interfaces do Lote a Lote com screenshots e validação no navegador de alinhamento, acessibilidade, ergonomia e acabamento.
 ---
 
 Identifique o SHA e a jornada alterada. Exercite a interface em ambiente local autorizado com dados sintéticos. Use o Playwright fixado em [Agent Skills](../../README.md) e as larguras pertinentes ao fluxo.

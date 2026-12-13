@@ -676,7 +676,7 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
     const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
     await user.click(signOutButtons[0]!)
     expect(
-      await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i }),
+      await screen.findByRole('heading', { level: 1, name: /Entrar no Lote a Lote/i }),
     ).toBeInTheDocument()
 
     // Resposta tardia da Empresa Alfa não vaza para o login nem para a Empresa Beta.
@@ -708,7 +708,7 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
     openingService.failNextReview('session_expired', 'Sessão expirada.')
     await user.click(screen.getByRole('button', { name: 'Conferir a abertura' }))
     expect(
-      await screen.findByRole('heading', { level: 1, name: /Entrar no Hardware Manager/i }),
+      await screen.findByRole('heading', { level: 1, name: /Entrar no Lote a Lote/i }),
     ).toBeInTheDocument()
     expect(fakeAuth.spies.signOutLocal).toHaveBeenCalledTimes(2)
     // A saída por expiração no meio do uso explica o motivo na tela de entrada.

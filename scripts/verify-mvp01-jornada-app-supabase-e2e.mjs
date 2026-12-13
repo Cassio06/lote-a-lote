@@ -280,7 +280,7 @@ async function setFieldByLabel(cdp, labelText, value) {
 }
 
 async function login(cdp, email, password, companyName) {
-  await waitForText(cdp, 'Entrar no Hardware Manager')
+  await waitForText(cdp, 'Entrar no Lote a Lote')
   await setFieldByLabel(cdp, 'E-mail', email)
   await setFieldByLabel(cdp, 'Senha', password)
   await clickButton(cdp, 'Entrar', 'form')
@@ -605,7 +605,7 @@ async function main() {
           ...process.env,
           VITE_SUPABASE_URL: supabaseUrl,
           VITE_SUPABASE_PUBLISHABLE_KEY: publishableKey,
-          VITE_APP_NAME: 'Hardware Manager',
+          VITE_APP_NAME: 'Lote a Lote',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       },

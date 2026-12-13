@@ -548,7 +548,7 @@ async function assertLayout(cdp, label, mobileNav) {
 }
 
 async function login(cdp, email, password, companyName) {
-  await waitForText(cdp, 'Entrar no Hardware Manager')
+  await waitForText(cdp, 'Entrar no Lote a Lote')
   await setInputByLabel(cdp, 'E-mail', email)
   await setInputByLabel(cdp, 'Senha', password)
   await clickButton(cdp, 'Entrar', 'form', true)
@@ -1966,7 +1966,7 @@ async function main() {
     await verifyPositionCard(cdp, expectedA, 'Empresa A, filtro removido')
     assertNoCashProofRequests(cdp, 'Painel sem filtro de categoria (Empresa A, v4)')
     await clickButton(cdp, 'Sair', sidebar, true)
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
 
     const positionCallsBeforeB = cdp.positionCalls.length
     await login(cdp, emailB, password, nameB)
@@ -2088,7 +2088,7 @@ async function main() {
 
     await verifyOpeningSettlements(cdp, sidebar, positionCardB.net.text, pgClient, companyBId, todayIso)
     await clickButton(cdp, 'Sair', sidebar, true)
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
 
     // === 3. Inclusão retroativa: isca em B não move A; linha retroativa em A muda a RPC para changed ===
     const batchB = await createLegacyBatch(pgClient, companyBId, provB.userId)
@@ -2254,7 +2254,7 @@ async function main() {
       throw new Error(`Consultas da prova mensal com parâmetros inesperados: ${JSON.stringify(cdp.evidenceRequests)}`)
     }
     await clickButton(cdp, 'Sair', sidebar, true)
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
 
     const shaAfter = await sha256File(fixture.csvPath)
     if (shaAfter !== fixture.sha256) throw new Error('Arquivo CSV sintético foi alterado!')

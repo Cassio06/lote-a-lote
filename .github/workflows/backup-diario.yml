@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: hardware-manager-backup-diario
+  group: lote-a-lote-backup-diario
   cancel-in-progress: false
 
 jobs:

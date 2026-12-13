@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: Revisa diffs, commits e PRs do Hardware Manager com foco em bugs, regressões, controles de segurança, integridade de dados, arquitetura e critérios de aceite. Use quando houver uma entrega ou correção pronta para parecer independente.
+description: Revisa diffs, commits e PRs do Lote a Lote com foco em bugs, regressões, controles de segurança, integridade de dados, arquitetura e critérios de aceite. Use quando houver uma entrega ou correção pronta para parecer independente.
 ---
 
 # Revisão incremental

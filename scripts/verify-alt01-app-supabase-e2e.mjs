@@ -255,7 +255,7 @@ const setViewport = (cdp, width, height, mobile) =>
   cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile })
 
 async function login(cdp, email, password, companyName) {
-  await waitForText(cdp, 'Entrar no Hardware Manager')
+  await waitForText(cdp, 'Entrar no Lote a Lote')
   await setFieldByLabel(cdp, 'E-mail', email)
   await setFieldByLabel(cdp, 'Senha', password)
   await clickButton(cdp, 'Entrar', 'form')
@@ -1031,7 +1031,7 @@ async function main() {
 
     // === 12. Isolamento entre empresas e entre sessões ===
     await clickByLabel(cdp, SIDEBAR, '^Sair')
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
     assert((await navCounter(cdp)) === null, 'O contador de A não pode sobreviver ao logout.')
     const callsBeforeB = cdp.rpcCalls.length
     await login(cdp, B.email, password, B.name)
@@ -1058,7 +1058,7 @@ async function main() {
 
     // Volta à empresa A: o contador é o de A, nunca o de B.
     await clickByLabel(cdp, SIDEBAR, '^Sair')
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
     await login(cdp, A.email, password, A.name)
     await waitCounter(cdp, 6, 'contador de A depois de trocar de empresa')
 

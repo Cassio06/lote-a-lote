@@ -1,6 +1,6 @@
 ---
 name: responsive-design
-description: Adapta jornadas do Hardware Manager ao Galaxy S25 Ultra, PC e notebook com navegação responsiva, toque, teclado e tabelas.
+description: Adapta jornadas do Lote a Lote ao Galaxy S25 Ultra, PC e notebook com navegação responsiva, toque, teclado e tabelas.
 ---
 
 Preserve D-21 em [decisões](../../../docs/DECISOES.md). Mantenha barra lateral em telas largas e navegação inferior em mobile. Para alterações de navegação ou formulário, confira Chromium a 320, 390, 1024 e 1280 px conforme a área alterada.

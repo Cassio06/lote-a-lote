@@ -115,7 +115,7 @@ function refusalSelfTest(own) {
     ['NAO_EFEMERO_PORTA_PADRAO', { ...good, port: 54322 }, noContainer],
     ['NAO_EFEMERO_PORTA_PADRAO', { ...good, port: 5432 }, noContainer],
     ['NAO_EFEMERO_PORTA_DESCONHECIDA', { ...good, port: own.ports.origem + 1 }, noContainer],
-    ['NAO_EFEMERO_CONTEINER', { ...good, container: 'supabase_db_hardware-manager' }, noContainer],
+    ['NAO_EFEMERO_CONTEINER', { ...good, container: 'supabase_db_lote-a-lote' }, noContainer],
     ['NAO_EFEMERO_INEXISTENTE', good, noContainer],
     ['NAO_EFEMERO_SEM_ROTULO', good, wrongLabel],
   ]
@@ -128,7 +128,7 @@ function refusalSelfTest(own) {
       if (error.code !== expected) allRefused = false
     }
   }
-  const destBad = { host: '127.0.0.1', port: own.ports.destino, container: 'supabase_db_hardware-manager' }
+  const destBad = { host: '127.0.0.1', port: own.ports.destino, container: 'supabase_db_lote-a-lote' }
   try {
     assertEphemeralPostgres('destino', destBad, own, noContainer)
     allRefused = false

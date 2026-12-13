@@ -1,6 +1,6 @@
 ---
 name: dashboard-design
-description: Projeta dashboards, gráficos, rankings e relatórios financeiros do Hardware Manager com noção de período, cobertura e origem dos dados.
+description: Projeta dashboards, gráficos, rankings e relatórios financeiros do Lote a Lote com noção de período, cobertura e origem dos dados.
 ---
 
 Consulte RF-11, a seção 4.5 e os critérios de aceite BI pertinentes no [documento mestre](../../../DOCUMENTO_MESTRE.md). Use os contratos de métricas revisados pelo Codex e os dados entregues pelo Antigravity.

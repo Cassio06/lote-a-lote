@@ -1,6 +1,6 @@
 # Gestão das entregas
 
-O Hardware Manager usa **Kanban com marcos de produto**. Cada cartão representa um resultado que Cássio consegue validar. O trabalho segue de forma contínua, com uma conversa curta de prioridades quando um marco termina ou uma decisão bloqueia a próxima entrega. Consulte o [quadro vivo](ESTADO_ATUAL.md#quadro-de-trabalho), os [requisitos](../DOCUMENTO_MESTRE.md) e o [backlog](BACKLOG.md).
+O Lote a Lote usa **Kanban com marcos de produto**. Cada cartão representa um resultado que Cássio consegue validar. O trabalho segue de forma contínua, com uma conversa curta de prioridades quando um marco termina ou uma decisão bloqueia a próxima entrega. Consulte o [quadro vivo](ESTADO_ATUAL.md#quadro-de-trabalho), os [requisitos](../DOCUMENTO_MESTRE.md) e o [backlog](BACKLOG.md).
 
 ## Como o cartão avança
 

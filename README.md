@@ -1,4 +1,4 @@
-# Hardware Manager
+# Lote a Lote
 
 Gestão da revenda de hardware, da compra de um PC, kit ou lote à saída de cada peça e à apuração do resultado da operação.
 
@@ -63,7 +63,7 @@ Variáveis efetivamente lidas pela interface (todas públicas):
 
 | Variável | Padrão | Finalidade |
 |---|---|---|
-| `VITE_APP_NAME` | `Hardware Manager` | Nome exibido na barra lateral, cabeçalho e título principal |
+| `VITE_APP_NAME` | `Lote a Lote` | Nome exibido na barra lateral, cabeçalho e título principal |
 | `VITE_SUPABASE_URL` | *(sem padrão)* | URL pública da API do Supabase (ex.: `http://127.0.0.1:54321`) |
 | `VITE_SUPABASE_PUBLISHABLE_KEY` | *(sem padrão)* | Chave pública (`publishable` ou `anon`) do Supabase |
 

@@ -9,7 +9,7 @@ export interface AppConfig {
   readonly configurationIssue: string | null
 }
 
-const DEFAULT_APP_NAME = 'Hardware Manager'
+const DEFAULT_APP_NAME = 'Lote a Lote'
 const PLACEHOLDER_MARKERS = ['exemplo_local_substituir', 'your-project', 'seu-projeto']
 
 function sanitizePublicValue(value: string | undefined, fallback: string): string {

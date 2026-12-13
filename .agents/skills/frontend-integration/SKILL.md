@@ -1,6 +1,6 @@
 ---
 name: frontend-integration
-description: Integra telas React do Hardware Manager aos contratos do Antigravity quando uma tarefa envolve serviços, autenticação, catálogo de estados ou gravação.
+description: Integra telas React do Lote a Lote aos contratos do Antigravity quando uma tarefa envolve serviços, autenticação, catálogo de estados ou gravação.
 ---
 
 Leia o contrato e os testes da tarefa, os tipos e o serviço afetado. Use a integração Supabase existente. Mudança em cálculo, schema, política de acesso, semântica de erro ou contrato deve ser coordenada com Codex e Antigravity.

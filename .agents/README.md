@@ -1,4 +1,4 @@
-# Agent Skills do Hardware Manager
+# Agent Skills do Lote a Lote
 
 Abra a raiz do repositório no agente escolhido. Codex e Antigravity descobrem as skills em `.agents/skills/`. O Claude Code encontra as entradas de frontend em `.claude/skills/`, que apontam para o conteúdo compartilhado. As entradas funcionam em checkouts Windows com `core.symlinks=false`. Use somente as skills pertinentes à tarefa. Para invocação explícita, use `$nome-da-skill` no Codex ou `/nome-da-skill` no Antigravity e no Claude Code.
 
@@ -13,7 +13,7 @@ Abra a raiz do repositório no agente escolhido. Codex e Antigravity descobrem a
 | `web-design-guidelines` | Revisão de interface, acessibilidade, foco, formulários e responsividade. |
 | `frontend-design` | Proposta visual ou reformulação de uma interface. |
 | `playwright-cli` | Verificação de jornadas e estados em navegador de desenvolvimento ou testes. |
-| `hardware-manager-design-system` | Tokens, temas, tipografia, componentes e identidade visual do Hardware Manager. |
+| `lote-a-lote-design-system` | Tokens, temas, tipografia, componentes e identidade visual do Lote a Lote. |
 | `dashboard-design` | Métricas verificáveis, filtros, gráficos, rankings, exportações e origem dos valores. |
 | `responsive-design` | Uso no Galaxy S25 Ultra, no PC e no notebook, com práticas de toque e teclado. |
 | `frontend-integration` | Consumo de contratos, estados de erro, sessão e reconciliação de gravações. |
