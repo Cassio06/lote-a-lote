@@ -71,6 +71,10 @@ export function useAuth(
     return { status: 'loading' }
   })
 
+  const stateRef = useRef(state)
+  useEffect(() => {
+    stateRef.current = state
+  }, [state])
   const explicitSignOutRef = useRef(false)
   const hadSessionRef = useRef(false)
   const inRecoveryRef = useRef(false)
@@ -86,8 +90,15 @@ export function useAuth(
         return
       }
 
+      // Revalidação silenciosa: o Supabase emite SIGNED_IN ao voltar para a aba
+      // e TOKEN_REFRESHED periodicamente. Com o mesmo usuário já autenticado,
+      // a tela fica montada para não perder o trabalho em andamento.
+      const current = stateRef.current
+      const silent = current.status === 'authenticated' && current.user.id === user.id
       const generation = ++accessGenerationRef.current
-      setState({ status: 'loading' })
+      if (!silent) {
+        setState({ status: 'loading' })
+      }
       const access = await authService.getAuthorizedCompany(user.id)
 
       if (generation !== accessGenerationRef.current) {
@@ -96,6 +107,16 @@ export function useAuth(
 
       if (access.status === 'authorized') {
         hadSessionRef.current = true
+        const latest = stateRef.current
+        if (
+          silent &&
+          latest.status === 'authenticated' &&
+          latest.user.id === user.id &&
+          latest.company.companyId === access.company.companyId &&
+          latest.company.companyName === access.company.companyName
+        ) {
+          return
+        }
         setState({
           status: 'authenticated',
           user,
@@ -125,6 +146,12 @@ export function useAuth(
           status: 'unauthenticated',
           notice: 'Sua sessão expirou. Entre novamente para continuar.',
         })
+        return
+      }
+
+      if (silent) {
+        // Falha transitória ao revalidar não derruba a sessão em uso; o banco
+        // continua aplicando o acesso por empresa em cada operação.
         return
       }
 

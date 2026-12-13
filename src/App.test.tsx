@@ -343,6 +343,49 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(screen.getByRole('status')).toHaveTextContent(/Sua sessão expirou/i)
   })
 
+  it('mantém a tela aberta ao voltar para a aba (SIGNED_IN/TOKEN_REFRESHED do mesmo usuário) e só recarrega com outro usuário', async () => {
+    mockMatchMedia(false)
+    const user = userEvent.setup()
+    const owner = { id: 'user-1', email: 'owner@exemplo.invalid' }
+    const fake = createFakeAuthService({ initialUser: owner })
+
+    render(<App authServiceOverride={fake.service} configurationIssueOverride={null} />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Loja Teste Hardware' })).toBeInTheDocument()
+
+    const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
+    await user.click(within(mainNav).getByRole('button', { name: 'Aparência' }))
+    const appearance = screen.getByRole('heading', { level: 1, name: /^Aparência$/i })
+    const checksBefore = vi.mocked(fake.service.getAuthorizedCompany).mock.calls.length
+
+    act(() => {
+      fake.emit('SIGNED_IN', owner)
+    })
+    expect(screen.queryByText(/Verificando/i)).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(vi.mocked(fake.service.getAuthorizedCompany).mock.calls.length).toBe(checksBefore + 1),
+    )
+    expect(screen.getByRole('heading', { level: 1, name: /^Aparência$/i })).toBe(appearance)
+
+    // Falha transitória na revalidação não derruba a tela em uso.
+    fake.setCompanyAccess({ status: 'error', message: 'Rede instável' })
+    act(() => {
+      fake.emit('TOKEN_REFRESHED', owner)
+    })
+    await waitFor(() =>
+      expect(vi.mocked(fake.service.getAuthorizedCompany).mock.calls.length).toBe(checksBefore + 2),
+    )
+    expect(screen.getByRole('heading', { level: 1, name: /^Aparência$/i })).toBe(appearance)
+
+    // Vínculo removido continua fechando o acesso mesmo na revalidação silenciosa.
+    fake.setCompanyAccess({ status: 'no_company' })
+    act(() => {
+      fake.emit('TOKEN_REFRESHED', owner)
+    })
+    expect(
+      await screen.findByRole('heading', { level: 1, name: /Conta sem empresa vinculada/i }),
+    ).toBeInTheDocument()
+  })
+
   it('dá resposta neutra no pedido de recuperação e trata link inválido/expirado e redefinição válida', async () => {
     mockMatchMedia(false)
     const user = userEvent.setup()
