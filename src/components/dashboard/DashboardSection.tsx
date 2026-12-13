@@ -77,7 +77,7 @@ export function DashboardSection({ service, ...props }: DashboardSectionProps) {
   const scopeKey = `${props.userId}:${props.companyId}`
   if (!service) {
     return (
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
+      <div className="mx-auto flex w-full flex-col gap-4">
         <h1 className="text-2xl font-bold tracking-tight text-[var(--hm-text)]">Painel</h1>
         <p role="alert" className="hm-surface rounded-2xl p-5 text-sm">
           O resumo do Painel não está disponível neste ambiente. Os cadastros continuam funcionando.
@@ -272,7 +272,7 @@ function Workspace({
   const axes = report?.temporalAxes
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-5">
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-5">
       <header className="flex min-w-0 flex-col gap-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">

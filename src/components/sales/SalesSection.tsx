@@ -54,7 +54,7 @@ function serializeSaleListQuery(query?: SaleListQuery): string {
 export function SalesSection({ service, ...props }: SalesSectionShellProps) {
   if (!service) {
     return (
-      <p role="alert" className="hm-surface mx-auto max-w-5xl rounded-2xl p-6 text-sm">
+      <p role="alert" className="hm-surface mx-auto rounded-2xl p-6 text-sm">
         O serviço de vendas não está disponível neste ambiente.
       </p>
     )
@@ -207,7 +207,7 @@ function SalesWorkspace({
   const composing = view.kind === 'direct' || view.kind === 'conversion'
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl min-w-0 flex-col gap-5">
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-5">
       <PendingSaleCommandPanel
         snapshot={snapshot}
         controller={controller}

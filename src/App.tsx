@@ -2083,7 +2083,7 @@ export function App({
         Pular para o conteúdo principal
       </a>
 
-      <div className="mx-auto flex min-h-dvh w-full max-w-[1440px] flex-col lg:flex-row">
+      <div className="flex min-h-dvh w-full flex-col lg:flex-row">
         {/* Navegação lateral: PC e notebook */}
         <aside
           aria-label="Navegação lateral do aplicativo"
@@ -2219,7 +2219,7 @@ export function App({
             className="flex-1 px-3 pt-5 pb-24 focus:outline-none sm:px-6 lg:px-8 lg:py-8"
           >
             {destinationLink ? (
-              <div className="mx-auto mb-4 flex max-w-6xl flex-wrap items-center gap-3">
+              <div className="mx-auto mb-4 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   className="min-h-11 rounded-lg border border-[var(--hm-border)] px-3 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)]"
@@ -2278,7 +2278,7 @@ export function App({
               />
             ) :
             activeSection === 'inicio' ? (
-              <div className="mx-auto flex max-w-5xl flex-col gap-5">
+              <div className="mx-auto flex flex-col gap-5">
                 <section
                   aria-labelledby="titulo-inicio"
                   className="hm-surface rounded-2xl p-5 sm:p-6 lg:p-7"
@@ -2445,7 +2445,7 @@ export function App({
             ) : activeSection === 'estoque' ? (
               <>
               {returnItemOrigin?.kind === 'alertas' && selectedInventoryItemId === null ? (
-                <div className="mx-auto mb-4 max-w-6xl">
+                <div className="mx-auto mb-4">
                   <button
                     type="button"
                     onClick={handleReturnFromOriginInventoryItem}

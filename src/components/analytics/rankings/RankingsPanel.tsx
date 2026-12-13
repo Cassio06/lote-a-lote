@@ -66,7 +66,7 @@ const FALLBACK_SESSION_USER_SCOPE = '__session__'
 export function Bi02RankingsPanel({ service, ...props }: Bi02RankingsPanelProps) {
   if (!service) {
     return (
-      <p role="alert" className="hm-surface mx-auto max-w-5xl rounded-2xl p-6 text-sm">
+      <p role="alert" className="hm-surface mx-auto rounded-2xl p-6 text-sm">
         O serviço de rankings não está disponível neste ambiente.
       </p>
     )
@@ -206,7 +206,7 @@ function RankingsWorkspace({
     : []
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-5">
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-[var(--hm-text)]">Inteligência · rankings</h1>

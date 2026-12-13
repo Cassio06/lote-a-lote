@@ -413,7 +413,7 @@ export function AcquisitionsSection({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+    <div className="mx-auto flex w-full flex-col gap-5">
       <section className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">

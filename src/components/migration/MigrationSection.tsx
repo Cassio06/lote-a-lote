@@ -100,7 +100,7 @@ const getIdleOpeningSnapshot = () => IDLE_OPENING_SNAPSHOT
 export function MigrationSection({ parseBrowserMigrationBatch, ...props }: MigrationSectionProps) {
   if (!parseBrowserMigrationBatch) {
     return (
-      <div className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-5">
+      <div className="mx-auto flex w-full min-w-0 flex-col gap-5">
         <p role="alert" className="hm-surface rounded-2xl p-6 text-sm">
           A leitura local de planilhas não está disponível neste ambiente.
         </p>
@@ -506,7 +506,7 @@ function MigrationWorkspace({
     openingSession.state.status === 'ready' ? openingSession.state.snapshot.pendingItems : []
 
   return (
-    <div className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-5">
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-5">
       <section aria-labelledby="migration-title" className="hm-surface min-w-0 rounded-2xl p-4 sm:p-6">
         <div className="flex min-w-0 flex-col items-start gap-3 sm:flex-row sm:justify-between">
           <div className="min-w-0 flex-1">

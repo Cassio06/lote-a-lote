@@ -911,7 +911,7 @@ export function AcquisitionDetailView({
   }, [detail])
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
+    <div className="mx-auto flex w-full flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
