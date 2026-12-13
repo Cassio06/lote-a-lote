@@ -136,17 +136,19 @@ export function TextField({
 
 export function PaymentMethodField({
   id,
+  label = 'Meio de pagamento (opcional)',
   value,
   onChange,
 }: {
   readonly id: string
+  readonly label?: string
   readonly value: PaymentMethod | ''
   readonly onChange: (value: PaymentMethod | '') => void
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className={FIELD_LABEL}>
-        Meio de pagamento (opcional)
+        {label}
       </label>
       <select
         id={id}

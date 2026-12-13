@@ -93,12 +93,12 @@ export function SaleReceiptForm({
     }
     const fee = readCents(withheldFee, 0)
     if (fee === null || fee > feeRemaining) {
-      reject('fee', `A retenção de taxa vai até ${formatBrlCents(feeRemaining)}.`)
+      reject('fee', `A taxa descontada do pagamento pode ser de até ${formatBrlCents(feeRemaining)}.`)
       return
     }
     const freight = readCents(withheldFreight, 0)
     if (freight === null || freight > freightRemaining) {
-      reject('freight', `A retenção de frete vai até ${formatBrlCents(freightRemaining)}.`)
+      reject('freight', `O frete descontado do pagamento pode ser de até ${formatBrlCents(freightRemaining)}.`)
       return
     }
     if (fee + freight > gross) {
@@ -117,7 +117,7 @@ export function SaleReceiptForm({
       reject(
         'installment',
         unscheduledRemaining <= 0
-          ? 'Todo o saldo a receber está comprometido nas previsões em aberto. Selecione a previsão que este recebimento quita.'
+          ? 'Todo o saldo a receber já tem data prevista. Escolha a parcela que o cliente pagou.'
           : `Sem vínculo, este recebimento vai até ${formatBrlCents(parseMoneyCents(unscheduledRemaining))} (saldo fora das previsões). Acima disso, selecione uma previsão em aberto.`,
       )
       return
@@ -166,7 +166,7 @@ export function SaleReceiptForm({
     <ActionShell
       id="titulo-recebimento"
       title="Registrar recebimento"
-      note="O valor pago pelo cliente abate o recebível; só o líquido entra no caixa."
+      note="O pagamento reduz o saldo do cliente. O valor que entra no caixa já vem descontado da taxa e do frete retidos."
       locked={locked}
       onClose={onClose}
     >
@@ -193,7 +193,7 @@ export function SaleReceiptForm({
               }
             />
             <Fact
-              label="Data efetiva / meio"
+              label="Data e forma de pagamento"
               value={formatIsoDatePtBr(reviewed.effectiveDate)}
               note={describeMethod(reviewed.paymentMethod)}
             />
@@ -250,7 +250,7 @@ export function SaleReceiptForm({
             {feeRemaining > 0 ? (
               <TextField
                 id="receipt-fee"
-                label="Taxa retida na fonte (R$)"
+                label="Taxa descontada do pagamento (R$)"
                 inputMode="decimal"
                 value={withheldFee}
                 onChange={change(setWithheldFee)}
@@ -261,7 +261,7 @@ export function SaleReceiptForm({
             {freightRemaining > 0 ? (
               <TextField
                 id="receipt-freight"
-                label="Frete retido na fonte (R$)"
+                label="Frete descontado do pagamento (R$)"
                 inputMode="decimal"
                 value={withheldFreight}
                 onChange={change(setWithheldFreight)}

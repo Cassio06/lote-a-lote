@@ -120,7 +120,7 @@ function EligibleReservationList({
     <Panel compact
       id="titulo-reservas-elegiveis"
       title="Escolha a reserva"
-      note="Somente reservas abertas e dentro do prazo. A conversão consome a reserva inteira."
+      note="Só reservas abertas e dentro do prazo. A venda inclui todas as peças da reserva."
     >
       <form onSubmit={applySearch} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
         <TextField
@@ -153,7 +153,7 @@ function EligibleReservationList({
       {page && page.items.length === 0 ? (
         <Notice>
           {search
-            ? 'Nenhuma reserva elegível corresponde à busca.'
+            ? 'Nenhuma reserva desta busca pode virar venda.'
             : 'Não há reservas abertas e vigentes para converter. Reservas vencidas são tratadas na área de Reservas.'}
         </Notice>
       ) : null}
@@ -286,7 +286,7 @@ function ReservationConversion({
         <p role="alert" className="hm-badge-attention rounded-xl p-3 text-sm">
           {detail.ineligibilityReason
             ? RESERVATION_SALE_INELIGIBILITY_LABELS[detail.ineligibilityReason]
-            : 'A reserva não está elegível para conversão.'}
+            : 'Esta reserva já não pode virar venda.'}
         </p>
         {actions}
       </Panel>

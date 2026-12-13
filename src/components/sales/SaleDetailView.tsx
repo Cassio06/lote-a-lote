@@ -183,7 +183,7 @@ export function SaleDetailView({
         <PageHeader
           title={`Venda para ${sale.customerName ?? 'cliente não informado'}`}
           headingRef={headingRef}
-          context={<>Entrega em {formatIsoDatePtBr(sale.deliveryDate)} · competência{' '}
+          context={<>Entrega em {formatIsoDatePtBr(sale.deliveryDate)} · mês da venda{' '}
               {formatCompetence(sale.competenceYear, sale.competenceMonth)}</>}
           actions={navigationActions}
         />
@@ -234,9 +234,9 @@ export function SaleDetailView({
 
             <div className="grid min-w-0 gap-4 xl:grid-cols-2">
               <div className="flex min-w-0 flex-col gap-2 xl:row-span-2">
-                <h2 className={BLOCK_TITLE}>Resultado por competência</h2>
+                <h2 className={BLOCK_TITLE}>Resultado no mês da entrega</h2>
                 <StatStrip items={[
-                  { label: 'Bruto', value: formatBrlCents(sale.grossAmountCents, 'Sem dado') },
+                  { label: 'Antes do desconto', value: formatBrlCents(sale.grossAmountCents, 'Sem dado') },
                   { label: 'Desconto', value: formatBrlCents(sale.discountAmountCents, 'Sem dado') },
                   { label: 'Valor cobrado', value: formatBrlCents(sale.chargedAmountCents, 'Sem dado') },
                   { label: 'Taxa', value: formatBrlCents(sale.feeAmountCents, 'Sem dado') },
@@ -251,7 +251,7 @@ export function SaleDetailView({
               </div>
 
               <div className="flex min-w-0 flex-col gap-2">
-                <h2 className={BLOCK_TITLE}>Recebível do cliente</h2>
+                <h2 className={BLOCK_TITLE}>A receber do cliente</h2>
                 <StatStrip items={[
                   { label: 'Sinal já creditado', value: formatBrlCents(sale.carriedReservationDepositCents, 'Sem dado'), note: sale.carriedReservationDepositCents > 0 ? 'Entrou nas datas originais' : undefined },
                   { label: 'Recebido nesta venda', value: formatBrlCents(sale.directReceiptsGrossCents, 'Sem dado') },
@@ -267,7 +267,7 @@ export function SaleDetailView({
                 <StatStrip items={[
                   { label: 'Entradas líquidas', value: formatBrlCents(sale.totalCashCollectedCents, 'Sem dado'), note: 'Sinal creditado e recebimentos' },
                   { label: 'Retido na fonte', value: formatBrlCents(sale.chargesWithheldTotalCents, 'Sem dado') },
-                  { label: 'Encargos pagos à parte', value: formatBrlCents(sale.chargesPaidSeparatelyTotalCents, 'Sem dado') },
+                  { label: 'Taxa e frete pagos à parte', value: formatBrlCents(sale.chargesPaidSeparatelyTotalCents, 'Sem dado') },
                   { label: 'Efeito no caixa', value: formatBrlCents(sale.netCashEffectCents, 'Sem dado') },
                 ]} />
               </div>
@@ -427,13 +427,13 @@ export function SaleDetailView({
 
           <Panel compact
             id="titulo-encargos"
-            title={`Encargos (${detail.charges.length})`}
+            title={`Taxa e frete (${detail.charges.length})`}
             note="Já descontados da receita líquida. O pagamento só afeta o caixa quando acontece."
           >
-            <DataTable label="Encargos" rows={detail.charges} rowKey={(charge) => charge.id}
+            <DataTable label="Taxa e frete" rows={detail.charges} rowKey={(charge) => charge.id}
               empty="Esta venda não tem taxa nem frete suportado."
               columns={[
-                { label: 'Encargo', cell: (charge) => (
+                { label: 'Despesa', cell: (charge) => (
                   <RecordValue note={<>
                     {charge.counterpartyName ?? 'Favorecido não informado'}
                     {charge.dueDate ? ` · vence em ${formatIsoDatePtBr(charge.dueDate)}` : ''}
@@ -454,7 +454,7 @@ export function SaleDetailView({
               rowActions={detail.charges.some((charge) => charge.remainingAmountCents > 0) ? (charge) => (
                 charge.remainingAmountCents > 0 ? (
                   <button type="button" id={`liquidar-${charge.id}`} disabled={locked}
-                    aria-label={`Liquidar encargo: ${SALE_CHARGE_KIND_LABELS[charge.chargeKind]}`}
+                    aria-label={`Pagar despesa: ${SALE_CHARGE_KIND_LABELS[charge.chargeKind]}`}
                     onClick={(event) => openAction({ kind: 'charge', chargeId: charge.id }, event.currentTarget)}
                     className={SECONDARY_BUTTON}>
                     Liquidar
@@ -463,9 +463,9 @@ export function SaleDetailView({
               ) : undefined}
             />
             {detail.chargeSettlements.length > 0 ? (
-              <DataTable label="Liquidações em separado" rows={detail.chargeSettlements} rowKey={(settlement) => settlement.id}
+              <DataTable label="Pagamentos feitos à parte" rows={detail.chargeSettlements} rowKey={(settlement) => settlement.id}
                 columns={[
-                  { label: 'Encargo', cell: (settlement) => SALE_CHARGE_KIND_LABELS[settlement.chargeKind] },
+                  { label: 'Despesa', cell: (settlement) => SALE_CHARGE_KIND_LABELS[settlement.chargeKind] },
                   { label: 'Data efetiva', cell: (settlement) => formatIsoDatePtBr(settlement.effectiveDate) },
                   { label: 'Pagamento', cell: (settlement) => (
                     <RecordValue note={settlement.notes ?? undefined}>{describeMethod(settlement.paymentMethod)}</RecordValue>
@@ -501,7 +501,7 @@ export function SaleDetailView({
               summary={
                 <>
                   <SummaryItem label="A receber" value={formatBrlCents(sale.receivableRemainingCents)} />
-                  <SummaryItem label="Encargos a pagar" value={formatBrlCents(sale.chargesRemainingTotalCents)} />
+                  <SummaryItem label="Taxa e frete a pagar" value={formatBrlCents(sale.chargesRemainingTotalCents)} />
                   <SummaryItem label="Lucro" value={formatProfit(sale.profitCents)} />
                 </>
               }
@@ -527,7 +527,7 @@ export function SaleDetailView({
                   }
                   className={sale.receivableRemainingCents > 0 ? SECONDARY_BUTTON : PRIMARY_BUTTON}
                 >
-                  Liquidar encargo
+                  Pagar taxa ou frete
                 </button>
               ) : null}
             </ActionBar>
@@ -554,7 +554,7 @@ function SaleLineActions({
           Composição e origem de {line.sku}
         </summary>
         <dl className="grid gap-2 sm:grid-cols-2">
-          <Fact label="Bruto" value={formatBrlCents(line.grossAmountCents)} />
+          <Fact label="Antes do desconto" value={formatBrlCents(line.grossAmountCents)} />
           <Fact label="Desconto" value={formatBrlCents(line.discountAmountCents)} />
           <Fact label="Taxa" value={formatBrlCents(line.feeAmountCents)} />
           <Fact label="Frete" value={formatBrlCents(line.sellerFreightAmountCents)} />
@@ -567,11 +567,11 @@ function SaleLineActions({
           <Fact label="Anunciado (referência)" value={formatBrlCents(line.listedPriceCents, 'Não informado')} />
           <Fact label="Entrada no estoque" value={formatIsoDatePtBr(line.itemEntryDate)} />
           <Fact
-            label="Competência da compra"
+            label="Mês da compra"
             value={formatIsoDatePtBr(line.originAcquisitionCompetenceDate)}
           />
           <Fact
-            label="Competência da venda"
+            label="Mês da venda"
             value={formatCompetence(line.competenceYear, line.competenceMonth)}
           />
         </dl>

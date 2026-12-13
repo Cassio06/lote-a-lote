@@ -61,7 +61,7 @@ export function SaleChargeForm({
       return
     }
     if (value > charge.remainingAmountCents) {
-      reject('amount', `O valor excede o saldo do encargo (${formatBrlCents(charge.remainingAmountCents)}).`)
+      reject('amount', `O valor excede o valor que falta pagar (${formatBrlCents(charge.remainingAmountCents)}).`)
       return
     }
     const effectiveDate = date ?? businessDate
@@ -91,7 +91,7 @@ export function SaleChargeForm({
   return (
     <ActionShell
       id="titulo-liquidacao"
-      title="Liquidar encargo em separado"
+      title="Registrar pagamento de taxa ou frete"
       note="Gera uma única saída no caixa. O que já foi retido no recebimento não é pago de novo."
       locked={locked}
       onClose={onClose}
@@ -101,13 +101,13 @@ export function SaleChargeForm({
           headingRef={headingRef}
           stale={sale.version !== reviewed.expectedVersion}
           disabled={outdated}
-          confirmLabel="Confirmar liquidação"
+          confirmLabel="Confirmar pagamento"
           onEdit={edit}
           onConfirm={() => controller.submit(review)}
         >
           <dl className={FACTS_GRID}>
             <Fact
-              label="Encargo"
+              label="Despesa"
               value={reviewedCharge ? SALE_CHARGE_KIND_LABELS[reviewedCharge.chargeKind] : 'Não identificado'}
               note={reviewedCharge?.counterpartyName ?? undefined}
             />
@@ -118,7 +118,7 @@ export function SaleChargeForm({
               note={describeMethod(reviewed.paymentMethod)}
             />
             <Fact
-              label="Saldo do encargo hoje"
+              label="Falta pagar hoje"
               value={formatBrlCents(reviewedCharge?.remainingAmountCents)}
               note="O novo saldo é calculado ao confirmar"
             />
@@ -126,13 +126,13 @@ export function SaleChargeForm({
           </dl>
         </SaleReviewStep>
       ) : !charge ? (
-        <p className="text-sm text-[var(--hm-text-secondary)]">Não há encargo em aberto nesta venda.</p>
+        <p className="text-sm text-[var(--hm-text-secondary)]">Não há taxa nem frete a pagar nesta venda.</p>
       ) : (
         <form noValidate onSubmit={handleReview} className="flex flex-col gap-4">
           <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div className="flex min-w-0 flex-col gap-1.5">
               <label htmlFor="settlement-charge" className={FIELD_LABEL}>
-                Encargo
+                Despesa
               </label>
               <select
                 id="settlement-charge"
@@ -202,7 +202,7 @@ export function SaleChargeForm({
           <FormError id="settlement-error" message={error?.message ?? null} />
           <div className="flex justify-end">
             <button type="submit" disabled={outdated} className={PRIMARY_BUTTON}>
-              Revisar liquidação
+              Revisar pagamento
             </button>
           </div>
         </form>

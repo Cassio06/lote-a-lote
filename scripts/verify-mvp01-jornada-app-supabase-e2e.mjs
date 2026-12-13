@@ -760,6 +760,8 @@ async function main() {
     await waitForText(cdp, 'Vender unidade')
     await clickButton(cdp, 'Vender unidade', 'body', { exact: false })
     await waitForText(cdp, 'Nova venda')
+    await waitForText(cdp, '1 unidade selecionada')
+    await clickButton(cdp, 'Mais opções')
     await waitForText(cdp, `Valor de venda de ${receivedSku}`)
     await setInputByLabel(cdp, `Valor de venda de ${receivedSku}`, '900,00')
     await setInputValueBySelector(cdp, '#sale-delivery-date', saleDate)

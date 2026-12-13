@@ -8,7 +8,6 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatBrlCents, formatIsoDatePtBr } from '../../domain/acquisitions'
 import {
   DEFAULT_SALE_LIST_QUERY,
-  SALE_CHARGE_FILTER_LABELS,
   SALE_COST_COMPLETENESS_FILTER_LABELS,
   SALE_ORIGIN_FILTER_LABELS,
   SALE_RECEIVABLE_FILTER_LABELS,
@@ -53,7 +52,13 @@ interface ListLoad {
 
 const RECEIVABLE_FILTERS = Object.keys(SALE_RECEIVABLE_FILTER_LABELS) as SaleReceivableFilter[]
 const ORIGIN_FILTERS = Object.keys(SALE_ORIGIN_FILTER_LABELS) as SaleOriginFilter[]
-const CHARGE_FILTERS = Object.keys(SALE_CHARGE_FILTER_LABELS) as SaleChargeFilter[]
+const CHARGE_FILTER_LABELS: Record<SaleChargeFilter, string> = {
+  all: 'Qualquer situação',
+  pending: 'Com taxa ou frete a pagar',
+  settled: 'Com taxa e frete pagos',
+  none: 'Sem taxa nem frete',
+}
+const CHARGE_FILTERS = Object.keys(CHARGE_FILTER_LABELS) as SaleChargeFilter[]
 const COST_FILTERS = Object.keys(SALE_COST_COMPLETENESS_FILTER_LABELS) as SaleCostCompletenessFilter[]
 
 function SelectField<T extends string>({
@@ -96,7 +101,7 @@ function recordColumns(showProfit: boolean): DataColumn<SaleSummary>[] {
   const columns: DataColumn<SaleSummary>[] = [
     { label: 'Cliente', cell: (sale) => (
       <div id={`sale-row-${sale.id}`}>
-        <RecordValue note={`Entrega em ${formatIsoDatePtBr(sale.deliveryDate)} · competência ${formatCompetence(sale.competenceYear, sale.competenceMonth)}`}>
+        <RecordValue note={`Entrega em ${formatIsoDatePtBr(sale.deliveryDate)} · mês da venda ${formatCompetence(sale.competenceYear, sale.competenceMonth)}`}>
           {sale.customerName ?? 'Cliente não informado'}
         </RecordValue>
       </div>
@@ -137,7 +142,7 @@ function recordColumns(showProfit: boolean): DataColumn<SaleSummary>[] {
         {formatBrlCents(sale.receivableRemainingCents)}
       </RecordValue>
     ) },
-    { label: 'Encargos a pagar', numeric: true, cell: (sale) => <RecordValue>{formatBrlCents(sale.chargesRemainingTotalCents)}</RecordValue> },
+    { label: 'Taxa e frete a pagar', numeric: true, cell: (sale) => <RecordValue>{formatBrlCents(sale.chargesRemainingTotalCents)}</RecordValue> },
   ]
   return showProfit ? columns : columns.filter(({ label }) => label !== 'Lucro')
 }
@@ -251,9 +256,9 @@ export function SaleListView({
 
   const chips: FilterChip[] = []
   if (query.search) chips.push({ id: 'search', label: `Busca: ${query.search}` })
-  if (query.receivableStatus !== 'all') chips.push({ id: 'receivableStatus', label: `Recebível: ${SALE_RECEIVABLE_FILTER_LABELS[query.receivableStatus]}` })
+  if (query.receivableStatus !== 'all') chips.push({ id: 'receivableStatus', label: `A receber: ${SALE_RECEIVABLE_FILTER_LABELS[query.receivableStatus]}` })
   if (query.originKind !== 'all') chips.push({ id: 'originKind', label: `Origem: ${SALE_ORIGIN_FILTER_LABELS[query.originKind]}` })
-  if (query.chargeStatus !== 'all') chips.push({ id: 'chargeStatus', label: `Encargos: ${SALE_CHARGE_FILTER_LABELS[query.chargeStatus]}` })
+  if (query.chargeStatus !== 'all') chips.push({ id: 'chargeStatus', label: `Taxa e frete: ${CHARGE_FILTER_LABELS[query.chargeStatus]}` })
   if (query.costCompleteness !== 'all') chips.push({ id: 'costCompleteness', label: `Custo: ${SALE_COST_COMPLETENESS_FILTER_LABELS[query.costCompleteness]}` })
   if (query.dateFrom !== '') chips.push({ id: 'dateFrom', label: `Entrega a partir de: ${formatIsoDatePtBr(query.dateFrom)}` })
   if (query.dateTo !== '') chips.push({ id: 'dateTo', label: `Entrega até: ${formatIsoDatePtBr(query.dateTo)}` })
@@ -292,7 +297,7 @@ export function SaleListView({
           <div className="hm-hint-heading flex items-center gap-1 text-sm font-semibold">
             Totais do recorte
             <InfoHint label="Sobre os totais de vendas">
-              Competência (pela entrega) reúne cobrança, receita e lucro. Previsão e caixa pendente reúnem valores a receber e encargos a pagar.
+              O mês da entrega reúne o valor cobrado, a receita e o lucro. Veja também o que falta receber dos clientes e pagar em taxas e fretes.
             </InfoHint>
             <span className="text-xs font-normal text-[var(--hm-text-secondary)]">
               Somam {plural(totals.totalCount, 'venda', 'vendas')} · {plural(totals.directCount, 'direta', 'diretas')},{' '}
@@ -311,8 +316,8 @@ export function SaleListView({
             { label: 'A receber', value: formatBrlCents(totals.receivableRemainingTotalCents, 'Sem dado'),
               note: totals.overdueReceivableCount > 0
                 ? plural(totals.overdueReceivableCount, 'venda com parcela vencida', 'vendas com parcela vencida') : undefined },
-            { label: 'Encargos a pagar', value: formatBrlCents(totals.chargeRemainingTotalCents, 'Sem dado'),
-              note: plural(totals.pendingChargeCount, 'venda com encargo pendente', 'vendas com encargo pendente') },
+            { label: 'Taxa e frete a pagar', value: formatBrlCents(totals.chargeRemainingTotalCents, 'Sem dado'),
+              note: plural(totals.pendingChargeCount, 'venda com taxa ou frete a pagar', 'vendas com taxa ou frete a pagar') },
           ]} />
         </section>
       ) : null}
@@ -329,7 +334,7 @@ export function SaleListView({
         <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <SelectField
             id="sale-filter-receivable"
-            label="Recebível"
+            label="A receber"
             value={draft.receivableStatus}
             options={RECEIVABLE_FILTERS}
             labels={SALE_RECEIVABLE_FILTER_LABELS}
@@ -345,10 +350,10 @@ export function SaleListView({
           />
           <SelectField
             id="sale-filter-charge"
-            label="Encargos"
+            label="Taxa e frete"
             value={draft.chargeStatus}
             options={CHARGE_FILTERS}
-            labels={SALE_CHARGE_FILTER_LABELS}
+            labels={CHARGE_FILTER_LABELS}
             onChange={(chargeStatus) => patch({ chargeStatus })}
           />
           <SelectField
@@ -404,7 +409,7 @@ export function SaleListView({
               </Notice>
             ) : (
               <div className="flex flex-col items-start gap-3">
-                <Notice>Nenhuma venda neste recorte de busca e filtros.</Notice>
+                <Notice>Nenhuma venda corresponde à busca e aos filtros.</Notice>
               </div>
             )
           ) : (

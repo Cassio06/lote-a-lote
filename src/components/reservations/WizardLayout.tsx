@@ -31,7 +31,7 @@ export function WizardEditor({ children, summary, actions, alert, issue }: {
 }) {
   return (
     <div role="group" aria-label="Resumo e ação principal"
-      className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(14rem,18rem)]">
+      className={`grid min-w-0 items-start gap-4 ${summary ? 'xl:grid-cols-[minmax(0,1fr)_minmax(14rem,18rem)]' : ''}`}>
       <section aria-label="Preenchimento" className="hm-surface min-w-0 rounded-2xl p-4 sm:p-6">
         <FieldIssueContext value={issue ?? null}>
           <div className="flex min-w-0 flex-col gap-4">{children}</div>
@@ -41,10 +41,10 @@ export function WizardEditor({ children, summary, actions, alert, issue }: {
           <div className="flex flex-wrap justify-end gap-2 max-sm:[&>button]:flex-1">{actions}</div>
         </footer>
       </section>
-      <aside aria-label="Resumo de valores" className="hm-surface rounded-2xl p-4 xl:sticky xl:top-6 sm:p-6">
+      {summary ? <aside aria-label="Resumo de valores" className="hm-surface rounded-2xl p-4 xl:sticky xl:top-6 sm:p-6">
         <h2 className="mb-4 text-xl font-semibold">Resumo de valores</h2>
         <dl className="grid gap-4 sm:grid-cols-3 xl:grid-cols-1">{summary}</dl>
-      </aside>
+      </aside> : null}
     </div>
   )
 }

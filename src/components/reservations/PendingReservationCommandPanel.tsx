@@ -88,7 +88,7 @@ function AttemptPreview({ attempt }: { readonly attempt: ReservationAttempt }) {
           <Fact label="Ação" value={RESERVATION_CLOSE_ACTION_LABELS[payload.action]} />
           <Fact label="Motivo" value={payload.reason} />
           <Fact
-            label="Retenção confirmada"
+            label="Valor do sinal que ficou com a loja"
             value={payload.retainedAmountCents ? formatBrlCents(payload.retainedAmountCents) : 'Nenhuma'}
             note={payload.retentionReason ?? undefined}
           />
