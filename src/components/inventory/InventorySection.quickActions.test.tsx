@@ -1,0 +1,201 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { parseMoneyCents } from '../../domain/contracts'
+import { DEFAULT_INVENTORY_QUERY } from '../../domain/inventory'
+import { clearAllPendingPriceChangeMarkers, loadPendingPriceChangeMarker } from '../../inventory/pendingPriceChangeStorage'
+import { clearAllPendingTechnicalEventMarkers, loadPendingTechnicalEventMarker } from '../../inventory/pendingTechnicalEventStorage'
+import type { InventoryListItem, InventoryPage, InventoryService } from '../../inventory/types'
+import { InventorySection } from './InventorySection'
+
+function makeItem(id: string, sku: string, status: InventoryListItem['item']['operational_status'], price: number | null): InventoryListItem {
+  return {
+    item: {
+      id,
+      company_id: 'comp-1',
+      origin_acquisition_id: 'acq-1',
+      sku,
+      category: 'GPU',
+      title: `Placa ${sku}`,
+      brand: null,
+      model: null,
+      serial_number: null,
+      condition: 'like_new',
+      operational_status: status,
+      entry_date: '2026-12-01',
+      currency_code: 'BRL',
+      allocated_cost_cents: parseMoneyCents(100000),
+      listed_price_cents: price === null ? null : parseMoneyCents(price),
+      notes: null,
+      recorded_by_source: 'user',
+      created_by: 'user-1',
+      recorded_at: '2026-12-01T10:00:00Z',
+      updated_at: '2026-12-01T10:00:00Z',
+      version: 3,
+    },
+    origin: null,
+    costState: 'declared',
+    isPhysical: true,
+    isAvailable: status === 'available',
+    ageState: 'known',
+    ageDays: 5,
+  }
+}
+
+const TRIAGE_A = makeItem('i-a', 'TRI-A', 'pending_inspection', null)
+const TRIAGE_B = makeItem('i-b', 'TRI-B', 'pending_inspection', null)
+const FREE = makeItem('i-c', 'DISP-C', 'available', 150000)
+const SOLD = makeItem('i-d', 'VEND-D', 'sold', 90000)
+
+function makePage(items: readonly InventoryListItem[]): InventoryPage {
+  const counts = { total: items.length, physical: items.length, available: 1, costMissing: 0, priceMissing: 0, ageUnavailable: 0 }
+  return { items, filtered: counts, company: counts, businessDate: '2026-12-11', timezone: 'America/Sao_Paulo', limit: 25, offset: 0, page: 0, pageCount: 1 }
+}
+
+function makeService(extra: Partial<InventoryService> = {}) {
+  const service: InventoryService = {
+    queryInventory: vi.fn(async () => ({ ok: true as const, data: makePage([TRIAGE_A, TRIAGE_B, FREE, SOLD]) })),
+    listOriginOptions: vi.fn(async () => ({ ok: true as const, data: [] })),
+    getItemDetail: vi.fn(),
+    changeListedPrice: vi.fn(),
+    checkPriceChange: vi.fn(),
+    abandonPriceChange: vi.fn(),
+    ...extra,
+  }
+  return service
+}
+
+function techResult(itemId: string) {
+  return { replayed: false, executionId: 'e', itemId, sku: 's', recordKind: 'inspection' as const } as never
+}
+
+function renderSection(service: InventoryService, extra: Record<string, unknown> = {}) {
+  const onSellItem = vi.fn()
+  const onReserveItem = vi.fn()
+  const onSelectItem = vi.fn()
+  render(
+    <InventorySection
+      userId="user-1"
+      companyId="comp-1"
+      service={service}
+      query={DEFAULT_INVENTORY_QUERY}
+      onQueryChange={vi.fn()}
+      selectedItemId={null}
+      onSelectItem={onSelectItem}
+      onOpenAcquisition={vi.fn()}
+      onSellItem={onSellItem}
+      onReserveItem={onReserveItem}
+      onSessionExpired={vi.fn()}
+      {...extra}
+    />,
+  )
+  return { onSellItem, onReserveItem, onSelectItem }
+}
+
+describe('InventorySection · ações rápidas na lista', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear()
+    clearAllPendingPriceChangeMarkers()
+    clearAllPendingTechnicalEventMarkers()
+  })
+
+  it('libera uma unidade em triagem com o mesmo payload de inspeção do registro técnico', async () => {
+    const recordTechnicalEvent = vi.fn(async (input: { itemId: string }) => ({ ok: true as const, data: techResult(input.itemId) }))
+    const service = makeService({ recordTechnicalEvent })
+    renderSection(service)
+    await userEvent.click(await screen.findByRole('button', { name: 'Liberar TRI-A' }))
+    await waitFor(() => expect(recordTechnicalEvent).toHaveBeenCalledTimes(1))
+    expect(recordTechnicalEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        companyId: 'comp-1',
+        itemId: 'i-a',
+        expectedVersion: 3,
+        recordKind: 'inspection',
+        targetStatus: 'available',
+        businessDate: '2026-12-11',
+        idempotencyKey: expect.stringMatching(/^est03-tech-/),
+      }),
+    )
+    expect(loadPendingTechnicalEventMarker('user-1', 'comp-1')).toBeNull()
+  })
+
+  it('não mostra Liberar quando o serviço não registra eventos técnicos', async () => {
+    renderSection(makeService())
+    await screen.findByRole('checkbox', { name: 'Selecionar TRI-A' })
+    expect(screen.queryByRole('button', { name: /Liberar/ })).not.toBeInTheDocument()
+  })
+
+  it('libera em lote, segue após falha e relata o problema; a caixa não abre o detalhe', async () => {
+    const recordTechnicalEvent = vi.fn(async (input: { itemId: string }) =>
+      input.itemId === 'i-a'
+        ? { ok: false as const, code: 'version_conflict' as const, message: 'Unidade mudou.' }
+        : { ok: true as const, data: techResult(input.itemId) },
+    )
+    const { onSelectItem } = renderSection(makeService({ recordTechnicalEvent }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Selecionar TRI-A' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Selecionar TRI-B' }))
+    expect(onSelectItem).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: /Liberar 2 selecionadas/ }))
+    const dialog = screen.getByRole('dialog')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Liberar' }))
+    await waitFor(() => expect(recordTechnicalEvent).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText(/1 de 2 liberadas; 1 com problema/)).toBeInTheDocument()
+    expect(screen.getByText(/Unidade mudou\./)).toBeInTheDocument()
+  })
+
+  it('edita o preço na tabela: Enter salva com changeListedPrice e Esc cancela', async () => {
+    const changeListedPrice = vi.fn(async (input: { itemId: string; newListedPriceCents: number }) => ({
+      ok: true as const,
+      data: { replayed: false, listedPriceCents: input.newListedPriceCents } as never,
+    }))
+    renderSection(makeService({ changeListedPrice }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Alterar preço de DISP-C' }))
+    const input = screen.getByLabelText(/Novo preço \(R\$\) de DISP-C/)
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByLabelText(/Novo preço/)).not.toBeInTheDocument()
+    expect(changeListedPrice).not.toHaveBeenCalled()
+    void input
+
+    await userEvent.click(screen.getByRole('button', { name: 'Alterar preço de DISP-C' }))
+    const field = screen.getByLabelText(/Novo preço \(R\$\) de DISP-C/)
+    await userEvent.clear(field)
+    await userEvent.type(field, '1.800,00{Enter}')
+    await waitFor(() => expect(changeListedPrice).toHaveBeenCalledTimes(1))
+    expect(changeListedPrice).toHaveBeenCalledWith(
+      expect.objectContaining({ itemId: 'i-c', expectedVersion: 3, newListedPriceCents: 180000, idempotencyKey: expect.stringMatching(/^est02-price-/) }),
+    )
+    expect(loadPendingPriceChangeMarker('user-1', 'comp-1')).toBeNull()
+  })
+
+  it('não oferece preço nem seleção para unidade que já saiu do estoque', async () => {
+    renderSection(makeService())
+    await screen.findByText('VEND-D')
+    expect(screen.queryByRole('button', { name: 'Alterar preço de VEND-D' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Selecionar VEND-D' })).not.toBeInTheDocument()
+  })
+
+  it('aplica um preço único em lote e relata o resultado', async () => {
+    const changeListedPrice = vi.fn(async (input: { newListedPriceCents: number }) => ({
+      ok: true as const,
+      data: { replayed: false, listedPriceCents: input.newListedPriceCents } as never,
+    }))
+    renderSection(makeService({ changeListedPrice }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Selecionar TRI-A' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Selecionar DISP-C' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Definir preço (2)' }))
+    await userEvent.type(screen.getByLabelText('Preço (R$)'), '2.000,00')
+    await userEvent.click(screen.getByRole('button', { name: 'Aplicar preço' }))
+    await waitFor(() => expect(changeListedPrice).toHaveBeenCalledTimes(2))
+    expect(changeListedPrice).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'i-a', newListedPriceCents: 200000 }))
+    expect(await screen.findByText(/2 de 2 com preço alterado/)).toBeInTheDocument()
+  })
+
+  it('mostra Vender e Reservar só para unidade disponível e chama as props existentes', async () => {
+    const { onSellItem, onReserveItem } = renderSection(makeService())
+    await userEvent.click(await screen.findByRole('button', { name: 'Vender DISP-C' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Reservar DISP-C' }))
+    expect(onSellItem).toHaveBeenCalledWith('i-c')
+    expect(onReserveItem).toHaveBeenCalledWith('i-c')
+    expect(screen.queryByRole('button', { name: 'Vender TRI-A' })).not.toBeInTheDocument()
+  })
+})

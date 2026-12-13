@@ -546,10 +546,10 @@ export function TechnicalRecordPanel({
           >
             {reviewSnapshot
               ? 'Revisar registro de inspeção, avaria ou manutenção'
-              : 'Registrar inspeção, avaria ou manutenção (EST-03)'}
+              : 'Registrar inspeção, avaria ou manutenção'}
           </h2>
           <InfoHint label="Sobre o registro técnico">
-            Grava evento imutável e eventual custo direto pré-venda (D-05) na mesma transação. Preserva
+            Grava evento imutável e eventual custo direto antes da venda de uma só vez. Preserva
             o custo atribuído da compra e não cria lançamentos de caixa. Exemplos de registro: abertura física,
             limpeza interna e troca de pasta térmica.
           </InfoHint>
@@ -1168,7 +1168,7 @@ export function TechnicalRecordPanel({
           {supportsCost ? (
             <div className="hm-surface-subtle flex flex-col gap-3 rounded-xl p-3.5">
               <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">
-                Custo direto pré-venda na unidade (D-05 · opcional, sem caixa/frete/rateio)
+                Custo direto antes da venda na unidade (opcional, sem caixa, frete ou rateio)
               </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
