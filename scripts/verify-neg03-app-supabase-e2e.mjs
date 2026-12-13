@@ -701,6 +701,8 @@ async function main() {
     await clickButtonByText(cdp, 'Nova venda')
     await waitForText(cdp, 'RTX 4070 Recebida CA51')
     await setCheckboxByLabel(cdp, 'GPU-CA51-REC', true)
+    await clickButtonByText(cdp, 'Mais opções')
+    await setCheckboxByLabel(cdp, 'Já recebi um valor do cliente', false)
     await setInputByLabel(cdp, 'Valor de venda de GPU-CA51-REC', '1.050,00')
     await setInputValueBySelector(cdp, '#sale-customer', 'Comprador Revenda Prazo E2E')
     // Sem recebimento imediato -> revenda 100% a prazo (saldo a receber R$ 1.050,00)

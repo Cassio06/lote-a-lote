@@ -1,6 +1,5 @@
 import type { ReactNode, Ref } from 'react'
 import {
-  SALE_CHARGE_SUMMARY_LABELS,
   SALE_ORIGIN_LABELS,
   SALE_RECEIVABLE_STATUS_LABELS,
   type SaleChargeSettlementSummaryStatus,
@@ -11,6 +10,11 @@ import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 
 const BADGE = 'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold'
 const NEUTRAL = 'hm-surface-subtle text-[var(--hm-text-secondary)]'
+const CHARGE_SUMMARY_LABELS = {
+  open: 'Taxa ou frete a pagar',
+  partially_settled: 'Taxa ou frete pago em parte',
+  settled: 'Taxa e frete pagos',
+}
 
 export function OriginBadge({ origin }: { readonly origin: SaleOriginKind }) {
   return <span className={`${BADGE} ${NEUTRAL}`}>{SALE_ORIGIN_LABELS[origin]}</span>
@@ -35,7 +39,7 @@ export function ReceivableBadge({
 export function ChargeBadge({ status }: { readonly status: SaleChargeSettlementSummaryStatus }) {
   if (status === 'none') return null
   const tone = status === 'settled' ? NEUTRAL : 'hm-badge-attention'
-  return <span className={`${BADGE} ${tone}`}>{SALE_CHARGE_SUMMARY_LABELS[status]}</span>
+  return <span className={`${BADGE} ${tone}`}>{CHARGE_SUMMARY_LABELS[status]}</span>
 }
 
 export function SummaryItem({ label, value }: { readonly label: string; readonly value: string }) {

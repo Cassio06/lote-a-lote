@@ -56,7 +56,7 @@ function HistoryRows({ page }: { page: LegacySalesPage }) {
         {!hasCost ? <span className="block">Custo e lucro · Sem dado</span> : null}
       </>}>{item.product}</RecordValue>
     ) },
-    { label: 'Competência', cell: (item) => formatCompetence(item.year, item.month) },
+    { label: 'Mês da venda', cell: (item) => formatCompetence(item.year, item.month) },
     { label: 'Quantidade', numeric: true, cell: (item) => item.quantity.toLocaleString('pt-BR') },
     { label: 'Receita total', numeric: true, cell: (item) => money(item.revenueCents) },
   ]
@@ -96,12 +96,12 @@ export function LegacySalesView({ companyId, read, controller }: Props) {
   return (
     <>
       <PageHeader title="Histórico de vendas" headingRef={heading}
-        hint={<InfoHint label="Sobre o histórico">Vendas das planilhas por competência, sem movimentar caixa ou estoque.</InfoHint>} />
+        hint={<InfoHint label="Sobre o histórico">Vendas antigas agrupadas por mês. Consultá-las não altera o caixa nem o estoque.</InfoHint>} />
       {result?.ok && result.data.items.length > 0 ? <HistoryTotals page={result.data} /> : null}
       <FilterBar search={draft.search} searchLabel="Produto"
         onSearchChange={(search) => setDraft({ ...draft, search: search.slice(0, 2000) })}
         chips={[
-          ...(query.month ? [{ id: 'month', label: `Competência: ${query.month}` }] : []),
+          ...(query.month ? [{ id: 'month', label: `Mês da venda: ${query.month}` }] : []),
           ...(query.search ? [{ id: 'search', label: `Produto: ${query.search}` }] : []),
         ]}
         onApply={(event) => {
@@ -119,7 +119,7 @@ export function LegacySalesView({ companyId, read, controller }: Props) {
         }}
       >
         <label className={`${FIELD_LABEL} flex min-w-0 flex-col gap-1.5`}>
-          Competência
+          Mês da venda
           <input type="month" min="1970-01" max="2100-12" className={FIELD} value={draft.month}
             onChange={(event) => setDraft({ ...draft, month: event.target.value })} />
         </label>

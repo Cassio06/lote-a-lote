@@ -643,9 +643,9 @@ describe('NEG-01 · detalhe, recebimento, devolução e encerramento', () => {
     await user.click(screen.getByRole('checkbox', { name: /Confirmo a retenção/ }))
     await user.click(screen.getByRole('button', { name: 'Revisar encerramento' }))
     expect(screen.getByRole('alert')).toHaveTextContent('Informe o motivo da retenção')
-    expect(screen.getByLabelText('Motivo da retenção')).toHaveFocus()
+    expect(screen.getByLabelText('Motivo para ficar com parte do sinal')).toHaveFocus()
 
-    await user.type(screen.getByLabelText('Motivo da retenção'), 'Combinado com o cliente')
+    await user.type(screen.getByLabelText('Motivo para ficar com parte do sinal'), 'Combinado com o cliente')
     await user.click(screen.getByRole('button', { name: 'Revisar encerramento' }))
     expect(service.closeReservation).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Confirmar cancelamento' }))
@@ -712,7 +712,7 @@ describe('NEG-01 · detalhe, recebimento, devolução e encerramento', () => {
     await user.click(await screen.findByRole('button', { name: 'Cancelar reserva' }))
     await user.type(screen.getByLabelText('Motivo do encerramento'), 'Desistência')
     await user.click(screen.getByRole('checkbox', { name: /Confirmo a retenção/ }))
-    await user.type(screen.getByLabelText('Motivo da retenção'), 'Combinado')
+    await user.type(screen.getByLabelText('Motivo para ficar com parte do sinal'), 'Combinado')
     await user.click(screen.getByRole('button', { name: 'Revisar encerramento' }))
 
     // Outra operação devolveu parte do sinal e o prazo passou.
@@ -740,7 +740,7 @@ describe('NEG-01 · detalhe, recebimento, devolução e encerramento', () => {
     expect(screen.queryByRole('button', { name: /^Confirmar/ })).toBeNull()
 
     await user.click(retain)
-    expect(screen.getByLabelText('Motivo da retenção')).toHaveValue('Combinado')
+    expect(screen.getByLabelText('Motivo para ficar com parte do sinal')).toHaveValue('Combinado')
     await user.click(screen.getByRole('button', { name: 'Revisar encerramento' }))
     await user.click(screen.getByRole('button', { name: 'Confirmar encerramento' }))
 

@@ -28,9 +28,9 @@ const COMMAND_COPY: Record<
     resend: 'Reenviar mesmo recebimento',
   },
   record_sale_charge_settlement: {
-    title: 'Liquidação de encargo',
-    sending: 'Enviando liquidação',
-    resend: 'Reenviar mesma liquidação',
+    title: 'Pagamento de taxa ou frete',
+    sending: 'Enviando pagamento',
+    resend: 'Reenviar o mesmo pagamento',
   },
 }
 
