@@ -290,6 +290,31 @@ describe('NEG-02 · lista de vendas', () => {
   })
 })
 
+describe('AUD-C · lista e resumo da venda', () => {
+  it('põe Nova venda como primeira ação da lista, antes de Atualizar, Garantias e Converter reserva', async () => {
+    renderSection(createService())
+    const names = (await screen.findAllByRole('button'))
+      .map((button) => button.textContent?.trim())
+      .filter((name) => ['Nova venda', 'Atualizar', 'Converter reserva'].includes(name ?? ''))
+    expect(names).toEqual(['Nova venda', 'Atualizar', 'Converter reserva'])
+  })
+
+  it('mantém saldo a receber, recebimento e conferência pendente à vista com todos os blocos recolhidos', async () => {
+    const service = createService()
+    service.getSaleDetail.mockResolvedValue({ ok: true, data: convertedDetail() })
+    renderSection(service, { initialSaleId: 'sale-1' })
+
+    const summary = await screen.findByRole('region', { name: 'Resumo da venda' })
+    expect(within(summary).getByText('A receber', { selector: 'dt' }).nextElementSibling).toHaveTextContent(/R\$\s1\.000,00/)
+    expect(within(summary).getByRole('button', { name: 'Registrar recebimento' })).toBeEnabled()
+    expect(summary).toHaveTextContent('1 movimento de pagamento a conferir')
+    expect(summary).not.toHaveTextContent(/[0-9a-f]{8}-[0-9a-f]{4}-/)
+    for (const name of ['Recebimentos, taxas e frete', 'Histórico e detalhes da venda']) {
+      expect(screen.getByText(name, { selector: 'summary' }).closest('details')).not.toHaveAttribute('open')
+    }
+  })
+})
+
 describe('NEG-02 · venda direta', () => {
   it('devolve o foco ao título da lista ao desistir', async () => {
     const user = userEvent.setup()
@@ -507,13 +532,13 @@ describe('NEG-02 · venda direta', () => {
     await user.type(screen.getByLabelText('Vencimento'), '2027-01-10')
     await user.click(screen.getByRole('checkbox', { name: /Já recebi um valor/ }))
     await user.type(screen.getByLabelText('Valor pago pelo cliente (R$)'), '300,00')
-    await user.type(screen.getByLabelText('Taxa retida neste recebimento (R$)'), '30,00')
+    await user.type(screen.getByLabelText('Taxa descontada deste pagamento (R$)'), '30,00')
     await user.selectOptions(screen.getByLabelText('Vincular a uma previsão'), '1')
     await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
 
     const cash = screen.getByRole('region', { name: 'Caixa nesta confirmação' })
     expect(cash).toHaveTextContent(money('R$ 270,00'))
-    expect(cash).toHaveTextContent('retido')
+    expect(cash).toHaveTextContent('descontado do pagamento')
     const plan = screen.getByRole('region', { name: 'Valores a receber' })
     expect(plan).toHaveTextContent(money('R$ 600,00'))
     expect(plan).toHaveTextContent('não movimentam o caixa')
@@ -563,11 +588,11 @@ describe('NEG-02 · venda direta', () => {
 
     await user.clear(screen.getByLabelText('Valor pago pelo cliente (R$)'))
     await user.type(screen.getByLabelText('Valor pago pelo cliente (R$)'), '50,00')
-    await user.type(screen.getByLabelText('Taxa retida neste recebimento (R$)'), '15,00')
+    await user.type(screen.getByLabelText('Taxa descontada deste pagamento (R$)'), '15,00')
     await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
     expect(screen.getByRole('alert')).toHaveTextContent('não pode superar a taxa da venda')
 
-    await user.clear(screen.getByLabelText('Taxa retida neste recebimento (R$)'))
+    await user.clear(screen.getByLabelText('Taxa descontada deste pagamento (R$)'))
     await user.click(screen.getByRole('checkbox', { name: /Já paguei a taxa em separado/ }))
     await user.type(screen.getByLabelText('Taxa paga (R$)'), '12,00')
     await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
@@ -981,6 +1006,8 @@ describe('NEG-02 · detalhe da venda', () => {
     renderSection(createService(), { ...open, ...handlers, detailBackLabel: 'Voltar ao estoque' })
 
     expect(await screen.findByText(/Entrega em 10\/12\/2026 · mês da venda 12\/2026/)).toBeInTheDocument()
+    await user.click(screen.getByText('Histórico e detalhes da venda', { selector: 'summary' }))
+    await user.click(screen.getByText('Recebimentos, taxas e frete', { selector: 'summary' }))
     expect(screen.getByRole('heading', { name: 'Resultado no mês da entrega' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'A receber do cliente' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Caixa efetivo' })).toBeInTheDocument()
@@ -1011,6 +1038,7 @@ describe('NEG-02 · detalhe da venda', () => {
     service.getSaleDetail.mockResolvedValue({ ok: true, data: convertedDetail() })
     renderSection(service, { ...open, onOpenReservation })
 
+    await user.click(await screen.findByText('Recebimentos, taxas e frete', { selector: 'summary' }))
     const source = await screen.findByRole('region', { name: 'Reserva convertida' })
     expect(source).toHaveTextContent('a conversão não criou nova entrada')
     const receipts = within(source).getByRole('table', { name: 'Recibos da reserva' })
@@ -1056,9 +1084,37 @@ describe('NEG-02 · detalhe da venda', () => {
     })
     renderSection(service, open)
 
-    expect(await screen.findByText('1 de 2 unidades sem custo conhecido')).toBeInTheDocument()
-    expect(screen.getAllByText('Lucro')[0]!.nextElementSibling).toHaveTextContent('Sem dado')
+    const summary = await screen.findByRole('region', { name: 'Resumo da venda' })
+    expect(within(summary).getByText('1 de 2 unidades sem custo conhecido')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Resumo da venda' })).getByText('Lucro').nextElementSibling).toHaveTextContent('Indisponível')
+    await userEvent.click(screen.getByText('Histórico e detalhes da venda', { selector: 'summary' }))
+    const result = screen.getByRole('heading', { name: 'Resultado no mês da entrega' }).parentElement!
+    expect(within(result).getByText('Lucro').nextElementSibling).toHaveTextContent('Sem dado')
     expect(screen.getAllByText('Custo desconhecido').length).toBeGreaterThan(0)
+  })
+
+  it('exibe o resumo sem cliente, mantém o saldo visível e permite começar outra venda', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    service.getSaleDetail.mockResolvedValue({
+      ok: true,
+      data: saleDetail({ charges: [feeCharge({ dueDate: '2026-12-10', isOverdue: true })] }, { customerName: null }),
+    })
+    const onOpenInventoryItem = vi.fn()
+    renderSection(service, { ...open, onOpenInventoryItem })
+
+    await screen.findByRole('heading', { name: 'Venda sem cliente informado' })
+    const summary = screen.getByRole('region', { name: 'Resumo da venda' })
+    expect(summary).toHaveTextContent('SKU-0001')
+    expect(within(summary).getByText('1 pagamento vencido')).toBeVisible()
+    expect(within(summary).getByText('A receber', { selector: 'dt' }).nextElementSibling).toHaveTextContent(money('R$ 900,00'))
+    for (const name of ['Recebimentos, taxas e frete', 'Histórico e detalhes da venda']) {
+      expect(screen.getByText(name, { selector: 'summary' }).closest('details')).not.toHaveAttribute('open')
+    }
+    await user.click(within(summary).getByRole('button', { name: 'Voltar ao estoque' }))
+    expect(onOpenInventoryItem).toHaveBeenCalledWith('item-1')
+    await user.click(within(summary).getByRole('button', { name: 'Nova venda' }))
+    await screen.findByRole('heading', { name: 'Nova venda' })
   })
 
   it('distingue erro recuperável de carregamento e relê pelo botão', async () => {
@@ -1114,7 +1170,7 @@ describe('NEG-02 · detalhe da venda', () => {
     renderSection(service, open)
 
     await openReceiptReview(user, '30,00', '30,00')
-    expect(screen.getByText(/Valor todo retido: nenhuma entrada/)).toBeInTheDocument()
+    expect(screen.getByText(/Todo o valor foi descontado do pagamento: nenhuma entrada/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Confirmar recebimento' }))
     expect(await screen.findByText(/nenhuma entrada no caixa/)).toBeInTheDocument()
   })

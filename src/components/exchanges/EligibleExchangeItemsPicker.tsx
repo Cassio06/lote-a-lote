@@ -103,7 +103,7 @@ export function EligibleExchangeItemsPicker({
     <Panel compact
       id="titulo-unidades-troca"
       title="Unidades a entregar"
-      note="Somente unidades disponíveis com custo-base conhecido. Várias unidades exigem a mesma aquisição; unidade sem aquisição vinculada sai sozinha, em troca 1:1."
+      note="Somente unidades disponíveis com custo de entrada conhecido. Várias unidades exigem a mesma aquisição; unidade sem aquisição vinculada sai sozinha, em troca 1:1."
     >
       <form onSubmit={applySearch} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
         <TextField
@@ -144,7 +144,7 @@ export function EligibleExchangeItemsPicker({
         <Notice>
           {search
             ? 'Nenhuma unidade disponível corresponde à busca.'
-            : 'Não há unidades disponíveis com custo-base conhecido para trocar.'}
+            : 'Não há unidades disponíveis com custo de entrada conhecido para trocar.'}
         </Notice>
       ) : null}
 
@@ -177,7 +177,7 @@ export function EligibleExchangeItemsPicker({
                       {row.origin?.title ?? 'sem aquisição vinculada'}
                     </span>
                     <span className="block text-xs tabular-nums text-[var(--hm-text-secondary)]">
-                      Custo-base {formatBrlCents(row.item.allocated_cost_cents, 'não informado')}
+                      Custo de entrada {formatBrlCents(row.item.allocated_cost_cents, 'não informado')}
                       {row.directCostCents != null && row.directCostCents > 0
                         ? ` + custos diretos ${formatBrlCents(row.directCostCents)}`
                         : ''}

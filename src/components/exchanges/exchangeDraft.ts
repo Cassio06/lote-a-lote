@@ -244,7 +244,7 @@ export function validateExchangeDraft(
     const fieldId = agreedOutFieldId(unit.itemId)
     if (!parsed.ok) return fail(fieldId, parsed.error)
     if (parsed.value === null) {
-      return fail(fieldId, `Informe o valor atribuído de ${unit.sku} na troca.`)
+      return fail(fieldId, `Informe o valor combinado de ${unit.sku} na troca.`)
     }
     delivered.push({ unit, agreedValueCents: parsed.value })
   }
@@ -289,7 +289,7 @@ export function validateExchangeDraft(
     const agreed = readMoney(line.agreed)
     if (!agreed.ok) return fail(receivedFieldId(line.key, 'agreed'), agreed.error)
     if (agreed.value === null) {
-      return fail(receivedFieldId(line.key, 'agreed'), `Informe o valor atribuído da ${label}.`)
+      return fail(receivedFieldId(line.key, 'agreed'), `Informe o valor combinado da ${label}.`)
     }
     const listed = readMoney(line.listed)
     if (!listed.ok) return fail(receivedFieldId(line.key, 'listed'), listed.error)
@@ -507,7 +507,7 @@ export function reviewProblems(snapshot: ExchangeReviewSnapshot): readonly strin
       )
     }
     if (item.allocatedCostCents === null) {
-      problems.push(`${item.sku}: custo-base desconhecido; a troca não é aceita.`)
+      problems.push(`${item.sku}: custo de entrada desconhecido; a troca não é aceita.`)
     }
   }
   for (const item of snapshot.receivedItems) {

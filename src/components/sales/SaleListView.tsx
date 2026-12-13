@@ -274,6 +274,10 @@ export function SaleListView({
         context={data ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})` : undefined}
         hint={<InfoHint label="Sobre vendas">A venda é reconhecida na entrega. O caixa só muda quando o valor entra ou sai. A busca aceita cliente ou SKU.</InfoHint>}
         actions={<>
+          <button type="button" onClick={onCreateDirect} disabled={locked} className={PRIMARY_BUTTON}>
+            <PlusIcon className="h-4 w-4 shrink-0" />
+            <span>Nova venda</span>
+          </button>
           <button type="button" onClick={reload} disabled={refreshing} className={SECONDARY_BUTTON}>
             <RefreshIcon className="h-4 w-4 shrink-0" />
             <span>{refreshing && data ? 'Atualizando...' : 'Atualizar'}</span>
@@ -281,10 +285,6 @@ export function SaleListView({
           {onWarranties && <button type="button" onClick={onWarranties} className={SECONDARY_BUTTON}>Garantias</button>}
           <button type="button" onClick={onConvertReservation} disabled={locked} className={SECONDARY_BUTTON}>
             Converter reserva
-          </button>
-          <button type="button" onClick={onCreateDirect} disabled={locked} className={PRIMARY_BUTTON}>
-            <PlusIcon className="h-4 w-4 shrink-0" />
-            <span>Nova venda</span>
           </button>
         </>}
       />

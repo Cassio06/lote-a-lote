@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react'
+import { useState, type ReactNode, type Ref } from 'react'
 import {
   SALE_ORIGIN_LABELS,
   SALE_RECEIVABLE_STATUS_LABELS,
@@ -137,5 +137,36 @@ export function SaleReviewStep({
         </button>
       </div>
     </div>
+  )
+}
+
+/**
+ * Bloco recolhido da ficha da venda. `forceOpen` mantém aberto o que tem pendência, erro ou fluxo em
+ * andamento: nada que exija ação fica escondido, e o usuário não consegue fechá-lo enquanto isso vale.
+ */
+export function Disclosure({
+  summary,
+  forceOpen = false,
+  children,
+}: {
+  readonly summary: ReactNode
+  readonly forceOpen?: boolean
+  readonly children: ReactNode
+}) {
+  const [userOpen, setUserOpen] = useState(false)
+  return (
+    <details
+      open={userOpen || forceOpen}
+      onToggle={(event) => setUserOpen(event.currentTarget.open)}
+      className="hm-surface rounded-2xl px-4"
+    >
+      <summary
+        onClick={forceOpen ? (event) => event.preventDefault() : undefined}
+        className="min-h-11 cursor-pointer py-3 text-sm font-bold"
+      >
+        {summary}
+      </summary>
+      {children}
+    </details>
   )
 }

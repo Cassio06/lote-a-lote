@@ -380,11 +380,11 @@ export function validateSaleDraft(
     }
     const feeHeld = readCents(draft.receiptWithheldFee, 0)
     if (feeHeld === null || feeHeld > fee) {
-      return fail('sale-receipt-fee', 'A taxa retida não pode superar a taxa da venda.')
+      return fail('sale-receipt-fee', 'A taxa descontada do pagamento não pode superar a taxa da venda.')
     }
     const freightHeld = readCents(draft.receiptWithheldFreight, 0)
     if (freightHeld === null || freightHeld > freight) {
-      return fail('sale-receipt-freight', 'O frete retido não pode superar o frete da venda.')
+      return fail('sale-receipt-freight', 'O frete descontado do pagamento não pode superar o frete da venda.')
     }
     if (amount > receivable) {
       return fail(

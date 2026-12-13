@@ -230,10 +230,10 @@ export const SALE_COST_COMPLETENESS_FILTER_LABELS: Record<SaleCostCompletenessFi
 
 export const SALE_LINE_COST_ORIGIN_LABELS: Record<SaleLineCostOrigin, string> = {
   acquisition_allocation: 'Custo atribuído da aquisição',
-  acquisition_plus_direct_costs: 'Custo da aquisição + custos diretos (EST-03)',
-  exchange_carried_cost: 'Custo carregado de troca (NEG-03)',
-  exchange_carried_plus_direct_costs: 'Custo carregado de troca + custos diretos pós-troca (EST-03)',
-  direct_costs_without_base: 'Apenas custo direto (custo-base desconhecido)',
+  acquisition_plus_direct_costs: 'Custo da aquisição + custos diretos',
+  exchange_carried_cost: 'Custo carregado de troca',
+  exchange_carried_plus_direct_costs: 'Custo carregado de troca + custos diretos pós-troca',
+  direct_costs_without_base: 'Apenas custo direto (custo de entrada desconhecido)',
   unknown: 'Custo desconhecido',
 }
 
@@ -274,7 +274,7 @@ export const RESERVATION_SALE_INELIGIBILITY_LABELS: Record<
   ReservationSaleIneligibilityReason,
   string
 > = {
-  expired_pending: 'Reserva vencida — trate o encerramento pela tela de Reservas (NEG-01)',
+  expired_pending: 'Reserva vencida — trate o encerramento pela tela de Reservas',
   not_open: 'Reserva não está mais aberta para conversão',
   missing_items: 'Reserva sem unidades vinculadas elegíveis para venda',
 }
@@ -789,19 +789,19 @@ export function computeSaleReceiptBreakdown(input: {
   }
   if (withheldFee > feeRemaining) {
     throw new RangeError(
-      'A taxa retida na fonte supera o saldo ainda em aberto do encargo de taxa.',
+      'A taxa descontada do pagamento supera o saldo ainda em aberto do encargo de taxa.',
     )
   }
   if (withheldFreight > freightRemaining) {
     throw new RangeError(
-      'O frete retido na fonte supera o saldo ainda em aberto do encargo de frete suportado.',
+      'O frete descontado do pagamento supera o saldo ainda em aberto do encargo de frete suportado.',
     )
   }
 
   const totalWithheldBig = BigInt(withheldFee) + BigInt(withheldFreight)
   if (totalWithheldBig > BigInt(gross)) {
     throw new RangeError(
-      'A soma das retenções na fonte não pode superar o valor bruto deste recebimento.',
+      'A soma da taxa e do frete descontados do pagamento não pode superar o valor bruto deste recebimento.',
     )
   }
 
@@ -1364,7 +1364,7 @@ export function computeSaleChargeRecoveryPreview(input: {
   const remainingBefore = effectiveSettledCents - priorRecovered
   if (amount > remainingBefore) {
     throw new RangeError(
-      'A recuperação informada supera o valor efetivamente pago ou retido ainda recuperável deste encargo.',
+      'A recuperação informada supera o valor efetivamente pago ou descontado do pagamento ainda recuperável deste encargo.',
     )
   }
 

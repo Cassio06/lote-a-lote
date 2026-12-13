@@ -123,7 +123,7 @@ function historyOf(detail: SaleDetail): readonly SaleHistoryEntryView[] {
       label: 'Recebimento do cliente',
       date: receipt.effectiveDate,
       amountCents: receipt.grossAmountCents,
-      note: withheld > 0 ? `Retido na fonte: ${formatBrlCents(parseMoneyCents(withheld))}` : undefined,
+      note: withheld > 0 ? `Taxa e frete descontados do pagamento: ${formatBrlCents(parseMoneyCents(withheld))}` : undefined,
     })
   }
   for (const settlement of detail.chargeSettlements) {

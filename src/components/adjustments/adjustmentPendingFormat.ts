@@ -45,6 +45,8 @@ export const ADJUSTMENTS_HEADING_ID = 'ajustes-pos-venda-titulo'
 export function focusAdjustmentsHeading(): void {
   const heading = document.getElementById(ADJUSTMENTS_HEADING_ID)
   if (!heading) return
+  const disclosure = heading.closest('details')
+  if (disclosure) disclosure.open = true
   heading.tabIndex = -1
   heading.focus()
 }

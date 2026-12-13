@@ -68,7 +68,7 @@ function AttemptPreview({ attempt }: { readonly attempt: SaleAttempt }) {
         <dl className={FACTS_GRID}>
           <Fact label="Valor pago pelo cliente" value={formatBrlCents(payload.grossAmountCents)} />
           <Fact
-            label="Retido na fonte"
+            label="Taxa e frete descontados do pagamento"
             value={formatBrlCents(
               parseMoneyCents((payload.withheldFeeCents ?? 0) + (payload.withheldFreightCents ?? 0)),
             )}

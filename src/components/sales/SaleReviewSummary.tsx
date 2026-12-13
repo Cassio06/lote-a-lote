@@ -109,7 +109,7 @@ export function SaleReviewSummary({
               <Fact
                 label="Entra no caixa"
                 value={formatBrlCents(netIn)}
-                note={`${formatIsoDatePtBr(receipt.effectiveDate)} · ${describeMethod(receipt.paymentMethod)}${withheld > 0 ? ` · pago ${formatBrlCents(receipt.grossAmountCents)}, retido ${formatBrlCents(parseMoneyCents(withheld))}` : ''}${receipt.installmentSequence ? ` · previsão ${receipt.installmentSequence}` : ''}`}
+                note={`${formatIsoDatePtBr(receipt.effectiveDate)} · ${describeMethod(receipt.paymentMethod)}${withheld > 0 ? ` · pago ${formatBrlCents(receipt.grossAmountCents)}, descontado do pagamento ${formatBrlCents(parseMoneyCents(withheld))}` : ''}${receipt.installmentSequence ? ` · previsão ${receipt.installmentSequence}` : ''}`}
               />
             ) : null}
             {sale.initialChargeSettlements.map((settlement) => (
