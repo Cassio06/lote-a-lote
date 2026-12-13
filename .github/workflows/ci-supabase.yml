@@ -65,7 +65,7 @@ jobs:
             echo "Erro: revisão e confirmação de histórico legado (MIG-02) não encontrada no bundle dist/assets/."
             exit 1
           fi
-          if ! grep -rq "5. Abertura (prévia)" dist/assets/; then
+          if ! grep -rq "5. Estoque e saldos iniciais (só prévia)" dist/assets/; then
             echo "Erro: prévia de abertura (MIG-03) não encontrada no bundle dist/assets/."
             exit 1
           fi
