@@ -1,3 +1,4 @@
+import { DataTable } from '../ui/DataTable'
 import { PageHeader } from '../layout/PageHeader'
 import './acquisitionTables.css'
 import { useEffect, useMemo, useState } from 'react'
@@ -2227,32 +2228,23 @@ export function AcquisitionCreateWizard({
             <h2 id="revisao-unidades" className="text-sm font-semibold text-[var(--hm-text)]">
               Unidades a registrar ({units.length})
             </h2>
-            <div className="acquisition-table-scroll">
-              <table className="acquisition-table" aria-labelledby="revisao-unidades">
-                <thead>
-                  <tr>
-                    <th scope="col">Unidade</th>
-                    <th scope="col" className="text-right">Custo alocado</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {units.map((unit, index) => (
-                    <tr key={unit.localId}>
-                      <th scope="row" className="w-2/3 font-normal">
-                        <p className="font-semibold">#{index + 1} · {unit.title.trim()}</p>
-                        <p className="mt-1 text-xs text-[var(--hm-text-secondary)]">
-                          {unit.category.trim()} · {ITEM_CONDITION_LABELS[unit.condition]} · SKU:{' '}
-                          <span className="font-mono">{unit.sku.trim() || 'Automático'}</span>
-                        </p>
-                      </th>
-                      <td className="text-right font-semibold">
-                        {formatBrlCents(reviewCosts[index] ?? null, 'Sem dado')}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <DataTable
+              label="Unidades a registrar"
+              rows={units.map((unit, index) => ({ unit, index }))}
+              rowKey={({ unit }) => unit.localId}
+              columns={[
+                { label: 'Unidade', cell: ({ unit, index }) => (
+                  <>
+                    <p className="font-semibold">#{index + 1} · {unit.title.trim()}</p>
+                    <p className="mt-1 text-xs text-[var(--hm-text-secondary)]">
+                      {unit.category.trim()} · {ITEM_CONDITION_LABELS[unit.condition]} · SKU:{' '}
+                      <span className="font-mono">{unit.sku.trim() || 'Automático'}</span>
+                    </p>
+                  </>
+                ) },
+                { label: 'Custo alocado', numeric: true, cell: ({ index }) => formatBrlCents(reviewCosts[index] ?? null, 'Sem dado') },
+              ]}
+            />
           </div>
 
           <div className="acquisition-wizard-footer justify-between">

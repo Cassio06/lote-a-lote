@@ -1,5 +1,5 @@
+import { DataTable } from '../ui/DataTable'
 import { PageHeader } from '../layout/PageHeader'
-import './acquisitionTables.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   clearAllPendingCommandMarkers,
@@ -1881,48 +1881,33 @@ export function AcquisitionDetailView({
               </p>
             </div>
 
-            {detail.items.length === 0 ? (
-              <p className="hm-surface-subtle rounded-xl p-4 text-sm text-[var(--hm-text-secondary)]">
-                Nenhuma unidade física vinculada a esta aquisição.
-              </p>
-            ) : (
-              <div className="acquisition-table-scroll">
-                <table className="acquisition-table acquisition-table-cards" role="table" aria-labelledby="titulo-unidades-vinculadas">
-                  <thead role="rowgroup">
-                    <tr role="row">
-                      <th role="columnheader" scope="col">Unidade</th>
-                      <th role="columnheader" scope="col">Status</th>
-                      <th role="columnheader" scope="col" className="text-right">Custo alocado</th>
-                    </tr>
-                  </thead>
-                  <tbody role="rowgroup">
-                    {detail.items.map((item, index) => (
-                      <tr key={item.id} role="row">
-                        <th role="rowheader" scope="row" className="font-normal">
-                          <p className="font-semibold">#{index + 1} · {item.title}</p>
-                          <p className="mt-1 text-xs text-[var(--hm-text-secondary)]">
-                            {item.category} · {ITEM_CONDITION_LABELS[item.condition]}
-                            {item.brand ? ` · ${item.brand}` : ''}
-                            {item.model ? ` ${item.model}` : ''}
-                          </p>
-                          <p className="mt-1 font-mono text-xs text-[var(--hm-text-muted)]">
-                            {item.sku} · ID: {item.id}
-                          </p>
-                        </th>
-                        <td role="cell" data-label="Status">
-                          <span className="hm-surface-subtle inline-block rounded-full px-2.5 py-1 text-xs font-semibold">
-                            {OPERATIONAL_STATUS_LABELS[item.operational_status]}
-                          </span>
-                        </td>
-                        <td role="cell" data-label="Custo alocado" className="text-right font-semibold">
-                          {formatBrlCents(item.allocated_cost_cents, 'Sem dado')}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            <DataTable
+              label="Unidades vinculadas"
+              rows={detail.items.map((item, index) => ({ item, index }))}
+              rowKey={({ item }) => item.id}
+              empty="Nenhuma unidade física vinculada a esta aquisição."
+              columns={[
+                { label: 'Unidade', cell: ({ item, index }) => (
+                  <>
+                    <p className="font-semibold">#{index + 1} · {item.title}</p>
+                    <p className="mt-1 text-xs text-[var(--hm-text-secondary)]">
+                      {item.category} · {ITEM_CONDITION_LABELS[item.condition]}
+                      {item.brand ? ` · ${item.brand}` : ''}
+                      {item.model ? ` ${item.model}` : ''}
+                    </p>
+                    <p className="mt-1 font-mono text-xs text-[var(--hm-text-muted)]">
+                      {item.sku} · ID: {item.id}
+                    </p>
+                  </>
+                ) },
+                { label: 'Status', cell: ({ item }) => (
+                  <span className="hm-surface-subtle inline-block rounded-full px-2.5 py-1 text-xs font-semibold">
+                    {OPERATIONAL_STATUS_LABELS[item.operational_status]}
+                  </span>
+                ) },
+                { label: 'Custo alocado', numeric: true, cell: ({ item }) => formatBrlCents(item.allocated_cost_cents, 'Sem dado') },
+              ]}
+            />
           </section>
 
           <section

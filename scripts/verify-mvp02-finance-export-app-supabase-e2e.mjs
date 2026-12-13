@@ -720,7 +720,7 @@ async function main() {
       () => clickButton(cdp, 'Exportar contas a receber (CSV)'),
       async () => {
         await clickButton(cdp, 'Estoque', SIDEBAR, { exact: false })
-        await waitForText(cdp, 'Aplicar busca e filtros')
+        await waitForText(cdp, 'Filtros')
       },
     )
     assert(cdp.errors.length === 0, `Erros de console: ${JSON.stringify(cdp.errors)}`)

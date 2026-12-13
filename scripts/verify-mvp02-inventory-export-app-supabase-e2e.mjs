@@ -460,8 +460,9 @@ async function main() {
     // === 3. Login, Estoque, filtro (Condição = Usado) e ordenação por SKU ===
     await login(cdp, A.email, password, A.name)
     await clickButton(cdp, 'Estoque', SIDEBAR, { exact: false })
-    await waitForText(cdp, 'Aplicar busca e filtros')
+    await waitForText(cdp, 'Filtros')
     await waitForText(cdp, 'Página 1 de 9')
+    await clickButton(cdp, 'Filtros')
     await setFieldByLabel(cdp, 'Condição', 'used')
     await clickButton(cdp, 'Aplicar busca e filtros')
     await waitForText(cdp, 'Página 1 de 6')

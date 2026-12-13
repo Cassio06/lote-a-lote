@@ -884,8 +884,8 @@ async function main() {
     await clickByLabel(cdp, 'main', '^Abrir GPU no estoque')
     await waitForText(cdp, 'Voltar aos alertas')
     // A categoria é um filtro exato próprio: a busca textual fica vazia e u5, de outra categoria, só cita GPU no título.
-    await waitForText(cdp, 'Categoria aplicada:')
-    const searchValue = await cdp.eval(`document.querySelector('main #estoque-busca')?.value ?? null`)
+    await waitForText(cdp, 'Categoria: GPU')
+    const searchValue = await cdp.eval(`document.querySelector('main input[type="search"]')?.value ?? null`)
     assert(searchValue === '', `A busca textual deveria começar vazia com a categoria aplicada: ${JSON.stringify(searchValue)}`)
     // As opções de origem podem carregar antes da lista e contêm os títulos das compras.
     const inventoryResults = `Array.from(document.querySelectorAll('main button[aria-label^="Ver detalhe de "]'), (button) => button.getAttribute('aria-label'))`

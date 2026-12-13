@@ -729,7 +729,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
 
     // Aplica filtro de busca, abre detalhe do item, navega até aquisição de origem e volta preservando o filtro
     await user.type(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), '4070')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
     const detailBtns = await screen.findAllByRole('button', { name: /Ver detalhe de RTX 4070 Super/i })
     await user.click(detailBtns[0]!)
     await user.click(await screen.findByRole('button', { name: /Abrir aquisição de origem/i }))

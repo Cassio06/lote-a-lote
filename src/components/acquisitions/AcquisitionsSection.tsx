@@ -1,3 +1,6 @@
+import { formatBrlCents } from '../../domain/acquisitions'
+import { InfoHint } from '../ui/InfoHint'
+import { StatStrip } from '../ui/StatStrip'
 import { useCallback, useEffect, useState } from 'react'
 import {
   clearAllPendingCommandMarkers,
@@ -408,11 +411,21 @@ export function AcquisitionsSection({
     )
   }
 
+  const loaded = listState.status === 'loaded' ? listState : null
+  const items = loaded?.items ?? []
+  const partialNote = loaded && items.length < loaded.totalCount ? 'Aquisições carregadas' : undefined
+  const contracted = items.every(({ acquisition }) => acquisition.contracted_amount_cents !== null)
+    ? items.reduce((sum, { acquisition }) => sum + BigInt(acquisition.contracted_amount_cents ?? 0), 0n)
+    : null
+  const allocated = items.every(({ allocatedSumCents }) => allocatedSumCents !== null)
+    ? items.reduce((sum, { allocatedSumCents }) => sum + BigInt(allocatedSumCents ?? 0), 0n)
+    : null
+
   return (
     <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
       <PageHeader
         title="Aquisições"
-        context="Compras, unidades físicas e alocação de custo."
+        hint={<InfoHint label="Sobre aquisições">Compras, unidades físicas e alocação de custo.</InfoHint>}
         actions={
           <>
             <button
@@ -471,7 +484,7 @@ export function AcquisitionsSection({
                 type="button"
                 disabled={reconciling || abandoning || autoReconciling}
                 onClick={() => void handleVerifyPendingCommand()}
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-action)] disabled:opacity-60 cursor-pointer"
               >
                 <RefreshIcon className="h-4 w-4 shrink-0" />
                 <span>
@@ -543,7 +556,7 @@ export function AcquisitionsSection({
             <button
               type="button"
               onClick={triggerListReload}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-action)] cursor-pointer"
             >
               Tentar novamente
             </button>
@@ -551,43 +564,26 @@ export function AcquisitionsSection({
         </section>
       ) : null}
 
-      {listState.status === 'loaded' && listState.items.length === 0 ? (
-        <section
-          aria-labelledby="titulo-aquisicoes-vazio"
-          className="hm-surface flex flex-col items-start gap-3 rounded-2xl p-6"
-        >
-          <h2
-            id="titulo-aquisicoes-vazio"
-            className="text-lg font-bold text-[var(--hm-text)]"
-          >
-            Nenhuma aquisição cadastrada ainda
-          </h2>
-          <p className="max-w-xl text-sm leading-relaxed text-[var(--hm-text-secondary)]">
+      {loaded && <StatStrip items={[
+        { label: 'Aquisições registradas', value: loaded.totalCount,
+          note: partialNote ? `Exibindo ${items.length} de ${loaded.totalCount}` : undefined },
+        { label: 'Total contratado', value: formatBrlCents(contracted, 'Sem dado'), note: partialNote },
+        { label: 'Total alocado', value: formatBrlCents(allocated, 'Sem dado'), note: partialNote },
+        { label: 'Unidades', value: items.reduce((sum, item) => sum + item.itemCount, 0), note: partialNote },
+      ]} />}
+
+      {loaded && items.length === 0 && (
+        <div className="flex items-center gap-2">
+          <h2 className="font-semibold">Nenhuma aquisição cadastrada ainda</h2>
+          <InfoHint label="Sobre a primeira aquisição">
             Registre sua primeira compra de PC, kit, lote ou peça avulsa para gerar as unidades
             físicas no estoque com rastreabilidade de origem e alocação de custo.
-          </p>
-          <button
-            type="button"
-            disabled={pendingMarker !== null}
-            onClick={() => setView({ kind: 'create' })}
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
-          >
-            <PlusIcon className="h-4 w-4 shrink-0" />
-            <span>Registrar primeira aquisição</span>
-          </button>
-        </section>
-      ) : null}
+          </InfoHint>
+        </div>
+      )}
 
       {listState.status === 'loaded' && listState.items.length > 0 ? (
         <>
-          <dl className="hm-surface self-start rounded-2xl p-4 sm:p-6">
-            <dt className="text-sm text-[var(--hm-text-secondary)]">Aquisições registradas</dt>
-            <dd className="mt-2 text-2xl font-semibold tabular-nums">{listState.totalCount}</dd>
-            <dd className="mt-1 text-xs text-[var(--hm-text-muted)] tabular-nums">
-              Exibindo {listState.items.length} de {listState.totalCount}
-            </dd>
-          </dl>
-
           <AcquisitionList
             items={listState.items}
             onOpen={(acquisitionId) => setView({ kind: 'detail', acquisitionId })}

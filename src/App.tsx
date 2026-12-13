@@ -2109,7 +2109,6 @@ export function App({
   }
 
   const { company, user } = auth.state
-  const activeNavItem = NAV_ITEMS.find((item) => item.id === activeSection) ?? NAV_ITEMS[0]!
 
   return (
     <div className="min-h-dvh bg-[var(--hm-bg)] text-[var(--hm-text)]">
@@ -2206,28 +2205,22 @@ export function App({
 
         {/* Coluna principal */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className={`sticky top-0 z-30 border-b border-[var(--hm-border)] bg-[var(--hm-sidebar)]/95 backdrop-blur-xs ${activeSection === 'inicio' ? 'lg:hidden' : ''}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-6 lg:px-8">
-              <div className="flex min-w-0 items-center gap-2.5">
+          <header className="sticky top-0 z-30 border-b border-[var(--hm-border)] bg-[var(--hm-sidebar)]/95 backdrop-blur-xs lg:hidden">
+            <div className="flex items-center justify-between gap-2 px-3 py-2 sm:px-6">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <LogoMark size={36} className="shrink-0 lg:hidden" />
                 <div className="min-w-0">
                   <p className="truncate text-sm font-bold text-[var(--hm-text)] lg:hidden">
                     {company.companyName}
                   </p>
-                  <p className="hidden text-sm font-semibold text-[var(--hm-text)] lg:block">
-                    {activeNavItem.label}
-                  </p>
-                  {activeSection !== 'inicio' ? (
-                    <p className="truncate text-xs text-[var(--hm-text-secondary)]">{activeNavItem.description}</p>
-                  ) : null}
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
                   onClick={handleOpenNewAcquisition}
-                  className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg bg-[var(--hm-action)] px-3 py-2 text-xs font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] lg:hidden cursor-pointer"
+                  className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border border-[var(--hm-control-border)] px-3 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-action)] lg:hidden cursor-pointer"
                 >
                   <PlusIcon className="h-4 w-4 shrink-0" />
                   <span>Nova</span>
