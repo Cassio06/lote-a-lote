@@ -789,7 +789,7 @@ async function main() {
 
     // Inclui a linha de custo zero para validar confirmação explícita de zero na Etapa 4 (CA-26)
     await cdp.eval(`(() => {
-      const checks = Array.from(document.querySelectorAll('ul[aria-label="Linhas da prévia"] input[type="checkbox"]'));
+      const checks = Array.from(document.querySelectorAll('table[aria-label="Linhas da prévia"] input[type="checkbox"]'));
       const zero = checks.find(c => (c.getAttribute('aria-label') || '').includes('SSD Custo Zero'));
       if (!zero) throw new Error('Checkbox SSD Custo Zero não encontrado na prévia');
       if (!zero.checked) zero.click();
@@ -812,7 +812,7 @@ async function main() {
     // Troca a disposição de "SSD Custo Zero çãõ" para confirmar no histórico legado ANTES do pré-voo,
     // provando que o servidor bloqueia quando o zero ainda não foi confirmado e a despesa não foi aceita.
     await cdp.eval(`(() => {
-      const items = Array.from(document.querySelectorAll('ul[aria-label="Linhas e despesas em revisão"] > li'));
+      const items = Array.from(document.querySelectorAll('table[aria-label="Linhas e despesas em revisão"] tbody > tr'));
       const row = items.find((li) => (li.innerText || '').includes('SSD Custo Zero'));
       if (!row) throw new Error('Linha SSD Custo Zero não encontrada na revisão.');
       const labels = Array.from(row.querySelectorAll('label'));

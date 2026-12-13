@@ -1038,7 +1038,7 @@ async function main() {
 
     // 4d. Vincula explicitamente RTX à unidade existente de A, mantém SSD truncado em revisão e atesta mês atravessado.
     await cdp.eval(`(() => {
-      const rtxItem = Array.from(document.querySelectorAll('ul[aria-label="Unidades em preparação"] > li')).find((li) =>
+      const rtxItem = Array.from(document.querySelectorAll('table[aria-label="Unidades em preparação"] tbody > tr')).find((li) =>
         li.innerText.includes('RTX 4070 Abertura MIG-03'),
       );
       if (!rtxItem) throw new Error('Cartão da RTX 4070 não encontrado.');
@@ -1062,7 +1062,7 @@ async function main() {
       setter.call(targetSelect, ${JSON.stringify(existingRtxAId)});
       targetSelect.dispatchEvent(new Event('change', { bubbles: true }));
 
-      const ssdItem = Array.from(document.querySelectorAll('ul[aria-label="Unidades em preparação"] > li')).find((li) =>
+      const ssdItem = Array.from(document.querySelectorAll('table[aria-label="Unidades em preparação"] tbody > tr')).find((li) =>
         li.innerText.includes('SSD Lote Truncado MIG-03'),
       );
       const ssdSelect = Array.from(ssdItem.querySelectorAll('select')).find((s) =>

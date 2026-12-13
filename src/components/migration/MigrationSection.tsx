@@ -5,6 +5,7 @@ import {
   type SheetLocalSelectionState,
 } from '../../migration'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
+import { PageHeader } from '../layout/PageHeader'
 import { AlertTriangleIcon, CheckCircleIcon, TrashIcon } from '../Icons'
 import { BatchHistoryPanel } from './BatchHistoryPanel'
 import { FilesStep, type ReadingState } from './FilesStep'
@@ -100,7 +101,8 @@ const getIdleOpeningSnapshot = () => IDLE_OPENING_SNAPSHOT
 export function MigrationSection({ parseBrowserMigrationBatch, ...props }: MigrationSectionProps) {
   if (!parseBrowserMigrationBatch) {
     return (
-      <div className="mx-auto flex w-full min-w-0 flex-col gap-5">
+      <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
+        <PageHeader title="Preparar planilhas para importação" />
         <p role="alert" className="hm-surface rounded-2xl p-6 text-sm">
           A leitura local de planilhas não está disponível neste ambiente.
         </p>
@@ -156,6 +158,7 @@ function MigrationWorkspace({
   readonly onPendingMarkerChanged?: () => void
 }) {
   const [step, setStep] = useState<Step>(initialStep)
+  const [completedSteps, setCompletedSteps] = useState<readonly Step[]>([])
   const [view, setView] = useState<View>('prepare')
   const [stepFocusTick, setStepFocusTick] = useState(0)
   const [accepted, setAccepted] = useState<readonly AcceptedFileEntry[]>([])
@@ -188,11 +191,16 @@ function MigrationWorkspace({
     }
   }, [stepFocusTick])
 
-  const goToStep = useCallback((next: Step) => {
+  const markStepComplete = useCallback((completed: Step) => {
+    setCompletedSteps((current) => current.includes(completed) ? current : [...current, completed])
+  }, [])
+
+  const goToStep = useCallback((next: Step, completed?: Step) => {
+    if (completed) markStepComplete(completed)
     setStep(next)
     // Leva o foco ao título da etapa logo após o commit, sem corrida tardia de requestAnimationFrame.
     setStepFocusTick((current) => current + 1)
-  }, [])
+  }, [markStepComplete])
 
   const refs = useMemo(() => listSheetRefs(accepted, configs), [accepted, configs])
   const includedRefs = useMemo(() => refs.filter((ref) => ref.config.included), [refs])
@@ -461,6 +469,7 @@ function MigrationWorkspace({
         ? 'Preparação local limpa. A confirmação já enviada continua pendente de reconciliação pela mesma chave.'
         : 'Preparação limpa. Nenhum arquivo ou dado foi alterado.',
     )
+    setCompletedSteps([])
     goToStep('files')
   }, [controller, goToStep, openingController, resetOpeningSession, resetReviewSession])
 
@@ -495,7 +504,11 @@ function MigrationWorkspace({
 
   const hasContent = accepted.length > 0 || rejected.length > 0
   const mappingBlocked = includedRefs.some((ref) => listBlockingProblems(ref.profile, ref.config).length > 0)
-  const steps = STEPS.filter((item) => (item.id === 'review' ? confirmationService : item.id === 'opening' ? openingService : true)).map(
+  const isStepUnavailable = (id: Step) => (id === 'review' && !confirmationService) || (id === 'opening' && !openingService)
+  const isStepDisabled = (id: Step) => isStepUnavailable(id) ||
+    (id !== 'files' && id !== step && includedRefs.length === 0) ||
+    ((id === 'preview' || id === 'review' || id === 'opening') && mappingBlocked)
+  const steps = STEPS.map(
     (item) => (item.id === 'opening' && openingWriteService ? { ...item, label: '5. Abertura' } : item),
   )
   const resolution = pendingSnapshot.resolution
@@ -506,43 +519,22 @@ function MigrationWorkspace({
     openingSession.state.status === 'ready' ? openingSession.state.snapshot.pendingItems : []
 
   return (
-    <div className="mx-auto flex w-full min-w-0 flex-col gap-5">
-      <section aria-labelledby="migration-title" className="hm-surface min-w-0 rounded-2xl p-4 sm:p-6">
-        <div className="flex min-w-0 flex-col items-start gap-3 sm:flex-row sm:justify-between">
-          <div className="min-w-0 flex-1">
-            <h1 id="migration-title" className="text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl">
-              Preparar planilhas para importação
-            </h1>
-            <p className="mt-1 text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-              Leia planilhas XLSX e CSV no navegador, confira o mapeamento e escolha as linhas para revisão.{' '}
-              {confirmationService
-                ? 'Nada é gravado até a confirmação explícita da última etapa.'
-                : 'Nada é gravado nesta etapa.'}
-            </p>
-          </div>
-          {hasContent || reading !== null ? (
-            <button type="button" onClick={handleClearAll} className={SECONDARY_BUTTON}>
-              <TrashIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              Limpar preparação
-            </button>
-          ) : null}
-        </div>
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
+      <PageHeader
+        title="Preparar planilhas para importação"
+        context="Leia planilhas XLSX e CSV no navegador, confira o mapeamento e escolha as linhas para revisão."
+        actions={hasContent || reading !== null ? (
+          <button type="button" onClick={handleClearAll} className={SECONDARY_BUTTON}>
+            <TrashIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+            Limpar preparação
+          </button>
+        ) : undefined}
+      />
 
-        <div role="note" className="hm-badge-action mt-4 flex flex-col gap-1 rounded-xl p-3.5 text-xs leading-relaxed">
-          <p className="font-semibold">
-            {confirmationService ? 'Preparação local até a etapa de confirmação' : 'Preparação local, somente leitura'}
-          </p>
-          <p>
-            Os arquivos são lidos no navegador e permanecem intactos; fórmulas e macros nunca são executadas.{' '}
-            {confirmationService
-              ? 'As etapas 1 a 3 não gravam nada. A etapa 4 só grava histórico legado depois da sua confirmação explícita e nunca altera caixa, estoque, vendas operacionais, garantias nem o lucro operacional.'
-              : 'Esta etapa não altera vendas, estoque, caixa nem indicadores, e a seleção de linhas não é efetivada.'}
-          </p>
-        </div>
-
+      <div className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-6">
         {confirmationService ? (
-          <nav aria-label="Áreas da importação" className="mt-4">
-            <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <nav aria-label="Áreas da importação">
+            <ul className="grid grid-cols-2 gap-2">
               {VIEWS.map(({ id, label }) => (
                 <li key={id}>
                   <button
@@ -553,7 +545,7 @@ function MigrationWorkspace({
                       'flex min-h-11 w-full cursor-pointer items-center justify-center rounded-xl px-3 py-2 text-sm font-semibold',
                       id === view
                         ? 'border border-[var(--hm-action)] bg-[var(--hm-surface-subtle)] text-[var(--hm-text)]'
-                        : 'border border-[var(--hm-border)] bg-transparent text-[var(--hm-text-secondary)] hover:border-[var(--hm-border-strong)]',
+                        : 'border border-[var(--hm-control-border)] bg-transparent text-[var(--hm-text-secondary)] hover:border-[var(--hm-action)]',
                     ].join(' ')}
                   >
                     {label}
@@ -565,36 +557,46 @@ function MigrationWorkspace({
         ) : null}
 
         <div hidden={view !== 'prepare'}>
-          <nav aria-label="Etapas da preparação" className="mt-4">
-            <ol className={`grid grid-cols-1 gap-2 sm:grid-cols-2 ${steps.length > 3 ? 'lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
+          <nav aria-label="Etapas da preparação">
+            <ol className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
               {steps.map(({ id, label }) => {
                 const current = id === step
-                const disabled =
-                  (id !== 'files' && id !== step && includedRefs.length === 0) ||
-                  ((id === 'preview' || id === 'review' || id === 'opening') && mappingBlocked)
+                const completed = completedSteps.includes(id) ||
+                  (id === 'review' && !!resolution?.receipt) ||
+                  (id === 'opening' && !!openingResolution?.receipt)
                 return (
                   <li key={id}>
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      aria-current={current ? 'step' : undefined}
-                      onClick={() => goToStep(id)}
-                      className={[
-                        'flex min-h-11 w-full cursor-pointer items-center justify-center rounded-xl px-3 py-2 text-sm font-semibold disabled:cursor-default disabled:opacity-50',
-                        current
-                          ? 'bg-[var(--hm-action)] text-[var(--hm-action-text)]'
-                          : 'border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] text-[var(--hm-text)] hover:border-[var(--hm-border-strong)]',
-                      ].join(' ')}
-                    >
-                      {label}
-                    </button>
+                    {isStepUnavailable(id) ? (
+                      <span className="flex min-h-11 items-center justify-center rounded-xl border border-[var(--hm-border)] px-2 py-2 text-center text-sm text-[var(--hm-text-muted)]">
+                        {label}<span className="sr-only"> · Indisponível</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isStepDisabled(id)}
+                        aria-current={current ? 'step' : undefined}
+                        aria-description={completed ? 'Etapa concluída' : undefined}
+                        onClick={() => goToStep(id)}
+                        className={[
+                          'flex min-h-11 w-full cursor-pointer items-center justify-center gap-1 rounded-xl px-2 py-2 text-center text-sm font-semibold disabled:cursor-default disabled:opacity-50',
+                          current
+                            ? 'bg-[var(--hm-action)] text-[var(--hm-action-text)]'
+                            : 'border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] text-[var(--hm-text)] hover:border-[var(--hm-action)]',
+                        ].join(' ')}
+                      >
+                        {completed && !current ? (
+                          <CheckCircleIcon className="h-4 w-4 shrink-0 text-[var(--hm-gain)]" aria-hidden="true" />
+                        ) : null}
+                        {label}
+                      </button>
+                    )}
                   </li>
                 )
               })}
             </ol>
           </nav>
         </div>
-      </section>
+      </div>
 
       {controller ? <PendingMigrationPanel snapshot={pendingSnapshot} controller={controller} /> : null}
       {openingController ? <PendingOpeningPanel snapshot={pendingOpeningSnapshot} controller={openingController} /> : null}
@@ -605,7 +607,10 @@ function MigrationWorkspace({
           persisted={openingPersisted}
           pendingItems={openingPendingItems}
           message={openingResolution.message}
-          onDismiss={() => openingController?.dismissResolution()}
+          onDismiss={() => {
+            markStepComplete('opening')
+            openingController?.dismissResolution()
+          }}
         />
       ) : openingResolution ? (
         <div
@@ -631,8 +636,14 @@ function MigrationWorkspace({
           receipt={resolution.receipt}
           message={resolution.message}
           labels={resolution.labels}
-          onDismiss={() => controller?.dismissResolution()}
+          onDismiss={() => {
+            markStepComplete('review')
+            controller?.dismissResolution()
+          }}
           onNewPreparation={handleClearAll}
+          onContinueToOpening={step === 'review' && view === 'prepare' && excludedStockSheets > 0 && !isStepDisabled('opening')
+            ? () => goToStep('opening', 'review')
+            : undefined}
         />
       ) : resolution ? (
         <div
@@ -658,12 +669,12 @@ function MigrationWorkspace({
       </p>
 
       <div hidden={view !== 'prepare'}>
-        <section aria-labelledby="migration-step-title" className="flex min-w-0 flex-col gap-4">
+        <section aria-labelledby="migration-step-title" className="hm-surface flex min-w-0 flex-col gap-6 rounded-2xl p-4 sm:p-6">
           <h2
             id="migration-step-title"
             ref={headingRef}
             tabIndex={-1}
-            className="text-base font-bold text-[var(--hm-text)] outline-offset-4 sm:text-lg"
+            className="font-title text-xl font-semibold text-[var(--hm-text)] outline-offset-4"
           >
             {STEP_TITLES[step]}
           </h2>
@@ -682,7 +693,7 @@ function MigrationWorkspace({
               onRemoveAccepted={handleRemoveAccepted}
               onDismissRejected={handleDismissRejected}
               onToggleSheet={handleToggleSheet}
-              onNext={() => goToStep('mapping')}
+              onNext={() => goToStep('mapping', 'files')}
             />
           ) : null}
 
@@ -691,7 +702,7 @@ function MigrationWorkspace({
               refs={includedRefs}
               onChange={handleChangeConfig}
               onBack={() => goToStep('files')}
-              onNext={() => goToStep('preview')}
+              onNext={() => goToStep('preview', 'mapping')}
             />
           ) : null}
 
@@ -704,7 +715,7 @@ function MigrationWorkspace({
               onChangeSelection={handleChangeSelection}
               onBackToMapping={() => goToStep('mapping')}
               onBackToFiles={() => goToStep('files')}
-              onContinueToReview={confirmationService ? () => goToStep('review') : undefined}
+              onContinueToReview={confirmationService ? () => goToStep('review', 'preview') : undefined}
             />
           ) : null}
 
@@ -727,6 +738,18 @@ function MigrationWorkspace({
               onBackToPreview={() => goToStep('preview')}
             />
           ) : null}
+
+          <div role="note" className="hm-badge-action flex flex-col gap-1 rounded-xl p-3.5 text-xs leading-relaxed">
+            <p className="font-semibold">
+              {confirmationService ? 'Preparação local até a etapa de confirmação' : 'Preparação local, somente leitura'}
+            </p>
+            <p>
+              Os arquivos são lidos no navegador e permanecem intactos; fórmulas e macros nunca são executadas.{' '}
+              {confirmationService
+                ? 'As etapas 1 a 3 não gravam nada. A etapa 4 só grava histórico legado depois da sua confirmação explícita e nunca altera caixa, estoque, vendas operacionais, garantias nem o lucro operacional.'
+                : 'Esta etapa não altera vendas, estoque, caixa nem indicadores, e a seleção de linhas não é efetivada.'}
+            </p>
+          </div>
         </section>
       </div>
 

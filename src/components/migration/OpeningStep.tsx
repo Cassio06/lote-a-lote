@@ -2,7 +2,7 @@ import { useId, useMemo, useState, type ReactNode } from 'react'
 import type { OpeningUnitEvaluation } from '../../migration'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ChevronLeftIcon, ChevronRightIcon, SearchIcon } from '../Icons'
-import { Notice, Stat } from './migrationUi'
+import { MigrationTable, Notice, Stat } from './migrationUi'
 import { CashCutoffReview } from './OpeningCashCutoff'
 import { describeCashCutoff } from './openingCashCutoffText'
 import { MonthlyHistoryReview } from './OpeningMonthlyHistory'
@@ -310,7 +310,7 @@ export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview
         </p>
 
         {visible.length > 0 ? (
-          <ul aria-label="Unidades em preparação" className="flex min-w-0 flex-col gap-3">
+          <MigrationTable label="Unidades em preparação" detail="Conferência">
             {visible.map((unit) => (
               <OpeningUnitRow
                 key={unit.unitKey}
@@ -320,7 +320,7 @@ export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview
                 onPatch={session.patchUnit}
               />
             ))}
-          </ul>
+          </MigrationTable>
         ) : null}
 
         {pageCount > 1 ? (

@@ -90,7 +90,7 @@ async function completeUnits(user: User) {
 
 function unitItem(title: string, ordinal = 1): HTMLElement {
   const box = screen.getByRole('checkbox', { name: new RegExp(`Incluir na abertura: ${title} · unidade ${ordinal} `) })
-  return box.closest('li')!
+  return box.closest('tr')!
 }
 
 async function runReview(user: User) {

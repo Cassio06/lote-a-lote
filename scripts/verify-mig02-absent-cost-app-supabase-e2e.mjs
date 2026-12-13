@@ -386,7 +386,7 @@ async function createFixtures(dir) {
 /** Marca a linha de revisão do produto como "Confirmar no histórico legado" (gesto da pessoa). */
 async function confirmRowDisposition(cdp, product) {
   await cdp.eval(`(() => {
-    const items = Array.from(document.querySelectorAll('ul[aria-label="Linhas e despesas em revisão"] > li'));
+    const items = Array.from(document.querySelectorAll('table[aria-label="Linhas e despesas em revisão"] tbody > tr'));
     const row = items.find((li) => (li.innerText || '').includes(${JSON.stringify(product)}));
     if (!row) throw new Error('Linha não encontrada na revisão: ${product}');
     const label = Array.from(row.querySelectorAll('label')).find((l) => (l.innerText || '').includes('O que fazer com esta linha'));
@@ -402,7 +402,7 @@ async function confirmRowDisposition(cdp, product) {
 /** Localiza o checkbox de uma linha da revisão pelo texto do rótulo; devolve o id para foco e teclado. */
 async function findRowCheckboxId(cdp, product, labelText) {
   const id = await cdp.eval(`(() => {
-    const items = Array.from(document.querySelectorAll('ul[aria-label="Linhas e despesas em revisão"] > li'));
+    const items = Array.from(document.querySelectorAll('table[aria-label="Linhas e despesas em revisão"] tbody > tr'));
     const row = items.find((li) => (li.innerText || '').includes(${JSON.stringify(product)}));
     if (!row) return null;
     const label = Array.from(row.querySelectorAll('label')).find((l) => (l.innerText || '').trim() === ${JSON.stringify(labelText)});
@@ -509,7 +509,7 @@ async function main() {
     // Inclui na revisão as linhas que a prévia deixa pendentes (sem custo e custo zero).
     for (const product of [PRODUCT_ABSENT_ROW, PRODUCT_ABSENT_BULK, PRODUCT_ZERO]) {
       await cdp.eval(`(() => {
-        const checks = Array.from(document.querySelectorAll('ul[aria-label="Linhas da prévia"] input[type="checkbox"]'));
+        const checks = Array.from(document.querySelectorAll('table[aria-label="Linhas da prévia"] input[type="checkbox"]'));
         const box = checks.find((c) => (c.getAttribute('aria-label') || '').includes(${JSON.stringify(product)}));
         if (!box) throw new Error('Checkbox da prévia não encontrado: ${product}');
         if (!box.checked) box.click();
@@ -544,7 +544,7 @@ async function main() {
     )
     // O custo continua vazio: ausente nunca vira zero.
     const costFieldValue = await cdp.eval(`(() => {
-      const items = Array.from(document.querySelectorAll('ul[aria-label="Linhas e despesas em revisão"] > li'));
+      const items = Array.from(document.querySelectorAll('table[aria-label="Linhas e despesas em revisão"] tbody > tr'));
       const row = items.find((li) => (li.innerText || '').includes(${JSON.stringify(PRODUCT_ABSENT_ROW)}));
       const label = Array.from(row.querySelectorAll('label')).find((l) => (l.innerText || '').trim() === 'Custo unitário');
       return document.getElementById(label.getAttribute('for')).value;

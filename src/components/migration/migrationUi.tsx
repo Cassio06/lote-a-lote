@@ -66,9 +66,9 @@ export function Stat({
   const color =
     tone === 'gain' ? 'text-[var(--hm-gain)]' : tone === 'attention' ? 'text-[var(--hm-attention)]' : 'text-[var(--hm-text)]'
   return (
-    <div className="hm-surface-subtle min-w-0 rounded-xl p-3">
-      <dt className="text-[11px] text-[var(--hm-text-muted)]">{label}</dt>
-      <dd className={`mt-0.5 break-words text-base font-bold tabular-nums ${color}`}>{value}</dd>
+    <div className={`hm-surface-subtle min-w-0 rounded-2xl p-4 sm:p-6 ${value == null ? 'hm-home-gap border-dashed' : ''}`}>
+      <dt className="text-sm text-[var(--hm-text-secondary)]">{label}</dt>
+      <dd className={`mt-2 font-title break-words text-2xl font-semibold tabular-nums ${color}`}>{value ?? 'Sem dado'}</dd>
     </div>
   )
 }
@@ -176,3 +176,32 @@ export function SheetTabs({
     </div>
   )
 }
+
+export function MigrationTable({ label, detail, children }: {
+  readonly label: string
+  readonly detail: string
+  readonly children: ReactNode
+}) {
+  return (
+    <div className="min-w-0 overflow-x-auto rounded-xl" tabIndex={0} role="region" aria-label={label}>
+      <table
+        role="table"
+        aria-label={label}
+        className="w-full table-fixed border-collapse text-left text-sm tabular-nums max-sm:block"
+      >
+        <thead className="max-sm:sr-only">
+          <tr className="text-xs text-[var(--hm-text-muted)] [&>th]:px-3 [&>th]:py-2 [&>th]:font-medium">
+            <th scope="col" className="w-[30%]">Registro</th>
+            <th scope="col">{detail}</th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup" className="max-sm:flex max-sm:flex-col max-sm:gap-2">
+          {children}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+export const RECORD_ROW = 'min-w-0 border-b border-[var(--hm-border-strong)] text-xs max-sm:flex max-sm:flex-col max-sm:rounded-xl max-sm:border max-sm:bg-[var(--hm-surface-subtle)]'
+export const RECORD_CELL = 'min-w-0 break-words px-3 py-4 align-top max-sm:block'

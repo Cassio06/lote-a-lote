@@ -213,7 +213,7 @@ function unitCard(title: string, ordinal = 1): HTMLElement {
   const checkbox = screen.getByRole('checkbox', {
     name: new RegExp(`Incluir na abertura: ${title} · unidade ${ordinal} `),
   })
-  return checkbox.closest('li')!
+  return checkbox.closest('tr')!
 }
 
 describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {

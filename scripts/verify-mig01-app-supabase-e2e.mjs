@@ -961,7 +961,7 @@ const MIG05_READ_TAB_EXPRESSION = String.raw`(() => {
   };
   const section = document.querySelector('section[aria-label^="Prévia da aba"]');
   const stats = pairs(document.querySelector('div[role="group"][aria-label="Resumo da seleção da aba"]'));
-  const rows = Array.from(document.querySelectorAll('ul[aria-label="Linhas da prévia"] > li')).map((li) => {
+  const rows = Array.from(document.querySelectorAll('table[aria-label="Linhas da prévia"] tbody > tr')).map((li) => {
     const cb = li.querySelector('input[type="checkbox"]');
     const label = cb ? cb.getAttribute('aria-label') || '' : '';
     const m = /^Incluir na revisão: linha (\d+) · (.*?)( \(pendente\))?$/.exec(label);
@@ -1708,7 +1708,7 @@ async function main() {
 
     // Valida estado padrão das caixas de seleção (prontas marcadas, pendentes desmarcadas) e ausência de botão de efetivação
     const initialPreviewState = await cdp.eval(`(() => {
-      const checks = Array.from(document.querySelectorAll('ul[aria-label="Linhas da prévia"] input[type="checkbox"]'));
+      const checks = Array.from(document.querySelectorAll('table[aria-label="Linhas da prévia"] input[type="checkbox"]'));
       const byLabel = Object.fromEntries(checks.map(c => [c.getAttribute('aria-label') || '', Boolean(c.checked)]));
       const hasCommitButton = Array.from(document.querySelectorAll('button')).some((b) =>
         /efetivar|confirmar importação|gravar importação/i.test((b.innerText || '').trim()),
@@ -1745,7 +1745,7 @@ async function main() {
 
     // Altera seleção em memória: desmarca RTX e marca SSD Custo Zero
     await cdp.eval(`(() => {
-      const checks = Array.from(document.querySelectorAll('ul[aria-label="Linhas da prévia"] input[type="checkbox"]'));
+      const checks = Array.from(document.querySelectorAll('table[aria-label="Linhas da prévia"] input[type="checkbox"]'));
       const rtx = checks.find(c => (c.getAttribute('aria-label') || '').includes('RTX 4060 Sintética'));
       const zero = checks.find(c => (c.getAttribute('aria-label') || '').includes('SSD Custo Zero'));
       rtx?.click();
@@ -1801,7 +1801,7 @@ async function main() {
     await waitForText(cdp, 'Memória DDR5 32GB Sintética')
 
     const checkboxFocusBefore = await cdp.eval(`(() => {
-      const cb = document.querySelector('ul[aria-label="Linhas da prévia"] input[type="checkbox"]');
+      const cb = document.querySelector('table[aria-label="Linhas da prévia"] input[type="checkbox"]');
       if (!cb) return { ok: false };
       cb.focus();
       return { ok: true, checkedBefore: Boolean(cb.checked) };
@@ -1813,7 +1813,7 @@ async function main() {
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 })
     await new Promise((r) => setTimeout(r, 120))
     const checkboxCheckedAfter = await cdp.eval(`(() => {
-      const cb = document.querySelector('ul[aria-label="Linhas da prévia"] input[type="checkbox"]');
+      const cb = document.querySelector('table[aria-label="Linhas da prévia"] input[type="checkbox"]');
       return Boolean(cb?.checked);
     })()`)
     if (checkboxCheckedAfter === checkboxFocusBefore.checkedBefore) {

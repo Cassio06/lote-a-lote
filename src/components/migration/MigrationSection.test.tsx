@@ -445,16 +445,16 @@ describe('MigrationSection · prévia e seleção', () => {
     expect(statValue('Incluídas na revisão')).toBe('2')
     expect(statValue('Pendentes fora')).toBe('3')
 
-    const gamma = rowCheckbox(4, 'Fonte Gama').closest('li')!
-    expect(within(gamma).getByText('Quantidade').nextElementSibling).toHaveTextContent('Ausente')
-    expect(within(gamma).getByText('Custo unitário').nextElementSibling).toHaveTextContent('Ausente')
+    const gamma = rowCheckbox(4, 'Fonte Gama').closest('tr')!
+    expect(within(gamma).getByText('Quantidade').nextElementSibling).toHaveTextContent('Sem dado')
+    expect(within(gamma).getByText('Custo unitário').nextElementSibling).toHaveTextContent('Sem dado')
     expect(within(gamma).getByText('Pendente de confirmação')).toBeInTheDocument()
     expect(within(gamma).getByText(/Fonte: vendas_marco_2026\.csv · aba “CSV” · linha 4/)).toBeInTheDocument()
 
-    const delta = rowCheckbox(5, 'Cabo Delta').closest('li')!
+    const delta = rowCheckbox(5, 'Cabo Delta').closest('tr')!
     expect(within(delta).getByText('Custo unitário').nextElementSibling).toHaveTextContent('(zero informado)')
 
-    const numeric = rowCheckbox(6, '12345').closest('li')!
+    const numeric = rowCheckbox(6, '12345').closest('tr')!
     expect(within(numeric).getByText('Nome numérico preservado')).toBeInTheDocument()
 
     // Competência vem do nome do arquivo e não vira data de venda.
@@ -528,11 +528,11 @@ describe('MigrationSection · prévia e seleção', () => {
 
     expect(screen.getByText(/Estoque inicial: revisão antes de qualquer efetivação/)).toBeInTheDocument()
     expect(screen.getByText('Não se aplica ao estoque')).toBeInTheDocument()
-    const first = rowCheckbox(2, 'RTX 4070 Sintética').closest('li')!
+    const first = rowCheckbox(2, 'RTX 4070 Sintética').closest('tr')!
     expect(within(first).getByText('Data de entrada').nextElementSibling).toHaveTextContent('15/11/2026')
-    const second = rowCheckbox(3, 'Memória DDR5 32GB').closest('li')!
-    expect(within(second).getByText('Custo unitário').nextElementSibling).toHaveTextContent('Ausente')
-    expect(within(second).getByText('Data de entrada').nextElementSibling).toHaveTextContent('Ausente')
+    const second = rowCheckbox(3, 'Memória DDR5 32GB').closest('tr')!
+    expect(within(second).getByText('Custo unitário').nextElementSibling).toHaveTextContent('Sem dado')
+    expect(within(second).getByText('Data de entrada').nextElementSibling).toHaveTextContent('Sem dado')
     expect(rowCheckbox(3, 'Memória DDR5 32GB')).not.toBeChecked()
   })
 
@@ -591,7 +591,7 @@ describe('MigrationSection · prévia e seleção', () => {
     await goToPreview(user)
 
     expect(screen.queryByRole('tab', { name: /Rascunho oculto/ })).toBeNull()
-    const ssd = rowCheckbox(9, 'SSD Zeta 1TB').closest('li')!
+    const ssd = rowCheckbox(9, 'SSD Zeta 1TB').closest('tr')!
     expect(within(ssd).getByText(/cache de fórmula, a conferir/)).toBeInTheDocument()
     const coverage = screen.getByRole('region', { name: 'Cobertura da leitura da aba' })
     expect(within(coverage).getByText(/Linha 10 · TOTAL/)).toBeInTheDocument()

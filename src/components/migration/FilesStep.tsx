@@ -70,12 +70,6 @@ export function FilesStep({
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-5">
-        <p className="text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-          Escolha um ou mais arquivos <code>.xlsx</code> ou <code>.csv</code>. Um arquivo recusado não
-          derruba os demais, e nada é gravado: a leitura acontece no navegador e o arquivo original
-          permanece intacto.
-        </p>
-
         <div className="relative flex min-w-0 flex-col gap-2">
           <input
             id="migration-file-input"
@@ -104,6 +98,12 @@ export function FilesStep({
             conteúdo ativo são recusados.
           </p>
         </div>
+
+        <p className="text-sm leading-relaxed text-[var(--hm-text-secondary)]">
+          Escolha um ou mais arquivos <code>.xlsx</code> ou <code>.csv</code>. Um arquivo recusado não
+          derruba os demais, e nada é gravado: a leitura acontece no navegador e o arquivo original
+          permanece intacto.
+        </p>
 
         {reading ? (
           <div role="status" aria-live="polite" className="hm-surface-subtle flex flex-col gap-2 rounded-xl p-3 text-xs">
