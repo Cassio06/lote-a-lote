@@ -1,3 +1,4 @@
+import { PageHeader } from '../layout/PageHeader'
 import { useEffect, useRef, useState } from 'react'
 import {
   ITEM_CONDITION_LABELS,
@@ -128,7 +129,10 @@ export function SaleDetailView({
   useEffect(() => {
     if (detail && !focusedHeading.current) {
       focusedHeading.current = true
-      headingRef.current?.focus()
+      if (headingRef.current) {
+        headingRef.current.id = 'titulo-detalhe-venda'
+        headingRef.current.focus()
+      }
     }
   }, [detail])
 
@@ -158,18 +162,30 @@ export function SaleDetailView({
     ? computeSaleMarginPercent(sale.profitCents, sale.netRevenueAmountCents)
     : null
 
+  const navigationActions = (
+    <>
+      <button type="button" onClick={onBack} className={SECONDARY_BUTTON}>
+        <ArrowLeftIcon className="h-4 w-4 shrink-0" />
+        <span>{backLabel}</span>
+      </button>
+      <button type="button" onClick={reload} disabled={reloading} className={SECONDARY_BUTTON}>
+        <RefreshIcon className="h-4 w-4 shrink-0" />
+        <span>{reloading && detail ? 'Atualizando...' : 'Atualizar'}</span>
+      </button>
+    </>
+  )
+
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <button type="button" onClick={onBack} className={SECONDARY_BUTTON}>
-          <ArrowLeftIcon className="h-4 w-4 shrink-0" />
-          <span>{backLabel}</span>
-        </button>
-        <button type="button" onClick={reload} disabled={reloading} className={SECONDARY_BUTTON}>
-          <RefreshIcon className="h-4 w-4 shrink-0" />
-          <span>{reloading && detail ? 'Atualizando...' : 'Atualizar'}</span>
-        </button>
-      </div>
+    <div className="flex min-w-0 flex-col gap-6">
+      {detail && sale ? (
+        <PageHeader
+          title={`Venda para ${sale.customerName ?? 'cliente não informado'}`}
+          headingRef={headingRef}
+          context={<>Entrega em {formatIsoDatePtBr(sale.deliveryDate)} · competência{' '}
+              {formatCompetence(sale.competenceYear, sale.competenceMonth)}</>}
+          actions={navigationActions}
+        />
+      ) : <div className="flex flex-wrap gap-2">{navigationActions}</div>}
 
       {!detail && !loadError ? (
         <p role="status" className="hm-surface rounded-2xl p-6 text-sm text-[var(--hm-text-secondary)]">
@@ -192,7 +208,7 @@ export function SaleDetailView({
       {detail && sale ? (
         <>
           <section
-            aria-labelledby="titulo-detalhe-venda"
+            aria-label={`Venda para ${sale.customerName ?? 'cliente não informado'}`}
             className="hm-surface flex flex-col gap-5 rounded-2xl p-4 sm:p-6"
           >
             <div className="min-w-0">
@@ -204,19 +220,8 @@ export function SaleDetailView({
                 />
                 <ChargeBadge status={sale.chargeSettlementStatus} />
               </div>
-              <h1
-                id="titulo-detalhe-venda"
-                ref={headingRef}
-                tabIndex={-1}
-                className="mt-2 text-xl font-bold tracking-tight break-words text-[var(--hm-text)] sm:text-2xl"
-              >
-                Venda para {sale.customerName ?? 'cliente não informado'}
-              </h1>
+
               {sale.customerContact ? <p className={SMALL}>{sale.customerContact}</p> : null}
-              <p className="mt-0.5 text-sm text-[var(--hm-text-secondary)]">
-                Entrega em {formatIsoDatePtBr(sale.deliveryDate)} · competência{' '}
-                {formatCompetence(sale.competenceYear, sale.competenceMonth)}
-              </p>
               <p className="text-xs text-[var(--hm-text-muted)]">
                 Data da empresa: {formatIsoDatePtBr(detail.businessDate)} ({detail.timezone})
                 {sale.salesChannel ? ` · Canal: ${SALE_CHANNEL_LABELS[sale.salesChannel]}` : ''}

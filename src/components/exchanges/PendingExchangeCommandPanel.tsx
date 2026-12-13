@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatBrlCents, formatIsoDatePtBr, formatTimestampPtBr } from '../../domain/acquisitions'
-import { ATTENTION_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { AlertTriangleIcon, RefreshIcon } from '../Icons'
 import { FACTS_GRID, Fact } from '../reservations/reservationUi'
 import type {
@@ -169,7 +169,7 @@ export function PendingExchangeCommandPanel({
                 setConfirmingAbandon(false)
                 void controller.abandon()
               }}
-              className={ATTENTION_BUTTON}
+              className={SECONDARY_BUTTON}
             >
               Cancelar tentativa agora
             </button>
@@ -205,7 +205,7 @@ export function PendingExchangeCommandPanel({
                 ref={abandonRef}
                 disabled={busy}
                 onClick={() => setConfirmingAbandon(true)}
-                className={ATTENTION_BUTTON}
+                className={SECONDARY_BUTTON}
               >
                 Cancelar tentativa anterior
               </button>

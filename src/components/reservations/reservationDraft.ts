@@ -58,7 +58,7 @@ export type TermsValidation =
   | { readonly ok: true; readonly terms: ReviewedTerms }
   | { readonly ok: false; readonly fieldId: string; readonly message: string }
 
-function positiveCents(raw: string): MoneyCents | null {
+export function positiveCents(raw: string): MoneyCents | null {
   const parsed = parseBrlInputToCents(raw)
   return parsed.ok && parsed.value !== null && parsed.value > 0 ? parsed.value : null
 }

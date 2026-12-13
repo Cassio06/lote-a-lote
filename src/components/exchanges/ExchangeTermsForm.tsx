@@ -1,3 +1,4 @@
+import { FieldIssueMessage } from '../reservations/reservationUi'
 import type { FormEvent } from 'react'
 import { ITEM_CONDITION_OPTIONS, formatBrlCents } from '../../domain/acquisitions'
 import {
@@ -188,7 +189,7 @@ function ReceivedCard({
                 onChange({ condition: event.target.value as ReceivedDraft['condition'] })
               }
               aria-invalid={invalid('condition')}
-              aria-describedby={invalid('condition') ? EXCHANGE_ERROR_ID : undefined}
+              aria-describedby={invalid('condition') ? `${id('condition')}-error` : undefined}
               className={FIELD}
             >
               <option value="">Selecione</option>
@@ -198,6 +199,7 @@ function ReceivedCard({
                 </option>
               ))}
             </select>
+          <FieldIssueMessage fieldId={id('condition')} />
           </div>
           <MoneyField
             id={id('agreed')}
@@ -317,9 +319,9 @@ export function ExchangeTermsForm({
       onSubmit={onSubmit}
       noValidate
       aria-label="Dados da troca"
-      className="flex flex-col gap-5"
+      className="flex flex-col gap-6"
     >
-      <Panel
+      <Panel embedded
         id="titulo-entregues"
         title="Valores das unidades entregues"
         note="O valor atribuído é uma conferência comercial da troca. Não é receita, não entra no caixa e não substitui o custo."
@@ -344,7 +346,7 @@ export function ExchangeTermsForm({
         )}
       </Panel>
 
-      <Panel
+      <Panel embedded
         id="titulo-recebidas"
         title="Unidades recebidas"
         note="Cada unidade recebida vira uma peça nova no estoque, sem criar compra. Ela herda a origem e o custo carregado da troca."
@@ -370,12 +372,13 @@ export function ExchangeTermsForm({
             id="exchange-add-received"
             onClick={onAddReceived}
             disabled={atLimit}
-            aria-describedby={atLimit ? 'exchange-add-received-note' : undefined}
+            aria-describedby={errorFieldId === 'exchange-add-received' ? 'exchange-add-received-error' : atLimit ? 'exchange-add-received-note' : undefined}
             className={SECONDARY_BUTTON}
           >
             <PlusIcon className="h-4 w-4 shrink-0" />
             <span>Adicionar unidade recebida</span>
           </button>
+          <FieldIssueMessage fieldId="exchange-add-received" />
           {atLimit ? (
             <p id="exchange-add-received-note" className="text-xs text-[var(--hm-text-secondary)]">
               Unidade entregue sem aquisição vinculada só troca 1:1: uma única unidade recebida.
@@ -384,7 +387,7 @@ export function ExchangeTermsForm({
         </div>
       </Panel>
 
-      <Panel
+      <Panel embedded
         id="titulo-data-volta"
         title="Data e volta em dinheiro"
         note="A data efetiva da volta é a do caixa e não é copiada da data da troca."
@@ -469,7 +472,7 @@ export function ExchangeTermsForm({
         ) : null}
       </Panel>
 
-      <Panel id="titulo-contraparte" title="Contraparte e observações">
+      <Panel embedded id="titulo-contraparte" title="Contraparte e observações">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <TextField
             id="exchange-counterparty"

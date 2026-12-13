@@ -1,3 +1,4 @@
+import { FieldIssueMessage } from '../reservations/reservationUi'
 import type { FormEvent } from 'react'
 import { formatBrlCents, formatCentsForInput } from '../../domain/acquisitions'
 import { parseMoneyCents, type MoneyCents } from '../../domain/contracts'
@@ -81,9 +82,9 @@ export function SaleTermsForm({
       id={SALE_FORM_ID}
       noValidate
       onSubmit={onSubmit}
-      className="flex flex-col gap-5 [&_:is(input,select,button)]:scroll-mb-56"
+      className="flex flex-col gap-6"
     >
-      <Panel
+      <Panel embedded
         id="titulo-precos-venda"
         title="Preço por unidade"
         note="O anúncio é só referência. Desconto, taxa e frete são rateados pelo servidor em centavos exatos."
@@ -170,7 +171,7 @@ export function SaleTermsForm({
         </ul>
       </Panel>
 
-      <Panel
+      <Panel embedded
         id="titulo-entrega-valores"
         title="Entrega, desconto e encargos"
         note="A data da entrega define a competência da venda. Encargos reduzem a receita líquida uma única vez."
@@ -244,7 +245,7 @@ export function SaleTermsForm({
         </div>
       </Panel>
 
-      <Panel id="titulo-cliente-venda" title="Cliente e canal" note="Tudo opcional.">
+      <Panel embedded id="titulo-cliente-venda" title="Cliente e canal" note="Tudo opcional.">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <TextField
             id="sale-customer"
@@ -295,7 +296,7 @@ export function SaleTermsForm({
         />
       </Panel>
 
-      <Panel
+      <Panel embedded
         id="titulo-previsoes-venda"
         title="Previsões de recebimento"
         note="Previsão informa o vencimento e não movimenta o caixa."
@@ -349,15 +350,17 @@ export function SaleTermsForm({
         <button
           type="button"
           id="sale-add-installment"
+          aria-describedby={errorFieldId === 'sale-add-installment' ? 'sale-add-installment-error' : undefined}
           onClick={onAddInstallment}
           className={`${SECONDARY_BUTTON} self-start`}
         >
           <PlusIcon className="h-4 w-4 shrink-0" />
           <span>Adicionar previsão</span>
         </button>
+        <FieldIssueMessage fieldId="sale-add-installment" />
       </Panel>
 
-      <Panel
+      <Panel embedded
         id="titulo-recebimento-venda"
         title="Recebimento agora"
         note="Só o que já entrou. A data é a do caixa, não a da entrega."
@@ -420,7 +423,7 @@ export function SaleTermsForm({
                 value={draft.receiptInstallment}
                 onChange={(event) => onChange({ receiptInstallment: event.target.value })}
                 aria-invalid={errorFieldId === 'sale-receipt-installment' || undefined}
-                aria-describedby={errorFieldId === 'sale-receipt-installment' ? SALE_ERROR_ID : undefined}
+                aria-describedby={errorFieldId === 'sale-receipt-installment' ? 'sale-receipt-installment-error' : undefined}
                 className={FIELD}
               >
                 <option value="">Não vincular</option>
@@ -431,13 +434,14 @@ export function SaleTermsForm({
                   </option>
                 ))}
               </select>
+              <FieldIssueMessage fieldId="sale-receipt-installment" />
             </div>
           </div>
         ) : null}
       </Panel>
 
       {fee > 0 || freight > 0 ? (
-        <Panel
+        <Panel embedded
           id="titulo-encargos-pagos"
           title="Encargos já pagos em separado"
           note="Marque apenas o que saiu do caixa à parte. O que foi retido no recebimento não é pago de novo."

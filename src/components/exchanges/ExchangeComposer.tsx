@@ -1,3 +1,4 @@
+import { WizardEditor, WizardSteps } from '../reservations/WizardLayout'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   formatBrlCents,
@@ -6,7 +7,7 @@ import {
 } from '../../domain/acquisitions'
 import type { ExchangeResult, ExchangeReviewSnapshot, ExchangesService } from '../../exchanges/types'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
-import { FormError, Notice } from '../reservations/reservationUi'
+import { Notice } from '../reservations/reservationUi'
 import {
   EMPTY_EXCHANGE_DRAFT,
   allocationEntriesOf,
@@ -27,8 +28,8 @@ import {
   type ValidatedExchange,
 } from './exchangeDraft'
 import { ExchangeReviewPanel } from './ExchangeReviewPanel'
-import { EXCHANGE_ERROR_ID, EXCHANGE_FORM_ID, ExchangeTermsForm } from './ExchangeTermsForm'
-import { ActionBar, SummaryItem } from './exchangeUi'
+import { EXCHANGE_FORM_ID, ExchangeTermsForm } from './ExchangeTermsForm'
+import { SummaryItem } from './exchangeUi'
 import type { PendingExchangeController, PendingExchangeSnapshot } from './pendingExchangeController'
 
 interface ExchangeComposerProps {
@@ -261,36 +262,39 @@ export function ExchangeComposer({
 
   if (review) {
     return (
-      <section
-        aria-labelledby="titulo-revisao-troca"
-        className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
-      >
-        <h2 id="titulo-revisao-troca" className="text-lg font-bold text-[var(--hm-text)]">
-          Revisão da troca
-        </h2>
-        <ExchangeReviewPanel
-          review={review}
-          headingRef={reviewHeadingRef}
-          stale={isReviewStale(review, units)}
-          busy={reviewing}
-          error={reviewError}
-          manual={manual}
-          manualCheck={manualCheck}
-          manualDirty={manualDirty}
-          manualErrorFieldId={manualCheck?.fieldError?.fieldId ?? null}
-          acknowledged={acknowledged}
-          onAcknowledge={setAcknowledged}
-          onStartManual={handleStartManual}
-          onManualChange={(next) => {
-            setManual(next)
-            setAcknowledged(false)
-          }}
-          onApplyManual={handleApplyManual}
-          onBackToProportional={handleBackToProportional}
-          onEdit={handleEdit}
-          onConfirm={handleConfirm}
-        />
-      </section>
+      <>
+        <WizardSteps review />
+          <section
+          aria-labelledby="titulo-revisao-troca"
+          className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
+        >
+          <h2 id="titulo-revisao-troca" className="text-lg font-bold text-[var(--hm-text)]">
+            Revisão da troca
+          </h2>
+          <ExchangeReviewPanel
+            review={review}
+            headingRef={reviewHeadingRef}
+            stale={isReviewStale(review, units)}
+            busy={reviewing}
+            error={reviewError}
+            manual={manual}
+            manualCheck={manualCheck}
+            manualDirty={manualDirty}
+            manualErrorFieldId={manualCheck?.fieldError?.fieldId ?? null}
+            acknowledged={acknowledged}
+            onAcknowledge={setAcknowledged}
+            onStartManual={handleStartManual}
+            onManualChange={(next) => {
+              setManual(next)
+              setAcknowledged(false)
+            }}
+            onApplyManual={handleApplyManual}
+            onBackToProportional={handleBackToProportional}
+            onEdit={handleEdit}
+            onConfirm={handleConfirm}
+          />
+        </section>
+      </>
     )
   }
 
@@ -299,25 +303,12 @@ export function ExchangeComposer({
   const difference = receivedSide !== null && preview.out !== null ? receivedSide - preview.out : null
 
   return (
-    <div className="flex flex-col gap-5">
-      {children}
-
-      <ExchangeTermsForm
-        draft={draft}
-        onChange={update}
-        units={units}
-        businessDate={businessDate}
-        errorFieldId={error?.fieldId ?? null}
-        onSubmit={handleReview}
-        onAddReceived={addReceived}
-        onRemoveUnit={onRemoveUnit}
-      />
-
-      <ActionBar
+    <>
+      <WizardSteps review={false} />
+      <WizardEditor
+        issue={error}
         alert={
-          error ? (
-            <FormError id={EXCHANGE_ERROR_ID} message={error.message} />
-          ) : reviewError ? (
+          !error && reviewError ? (
             <p role="alert" className="hm-badge-attention rounded-xl p-3 text-sm break-words">
               {reviewError} Nada foi gravado.
             </p>
@@ -343,25 +334,39 @@ export function ExchangeComposer({
             />
           </>
         }
-      >
-        {error ? (
+        actions={<>
+          {error ? (
+            <button
+              type="button"
+              onClick={() => document.getElementById(error.fieldId)?.focus()}
+              className={SECONDARY_BUTTON}
+            >
+              Ir ao campo
+            </button>
+          ) : null}
           <button
-            type="button"
-            onClick={() => document.getElementById(error.fieldId)?.focus()}
-            className={SECONDARY_BUTTON}
+            type="submit"
+            form={EXCHANGE_FORM_ID}
+            disabled={!businessDate || outdated || reviewing}
+            className={PRIMARY_BUTTON}
           >
-            Ir ao campo
+            {reviewing ? 'Conferindo...' : 'Revisar troca'}
           </button>
-        ) : null}
-        <button
-          type="submit"
-          form={EXCHANGE_FORM_ID}
-          disabled={!businessDate || outdated || reviewing}
-          className={PRIMARY_BUTTON}
-        >
-          {reviewing ? 'Conferindo...' : 'Revisar troca'}
-        </button>
-      </ActionBar>
-    </div>
+        </>}
+      >
+        {children}
+
+        <ExchangeTermsForm
+          draft={draft}
+          onChange={update}
+          units={units}
+          businessDate={businessDate}
+          errorFieldId={error?.fieldId ?? null}
+          onSubmit={handleReview}
+          onAddReceived={addReceived}
+          onRemoveUnit={onRemoveUnit}
+        />
+      </WizardEditor>
+    </>
   )
 }

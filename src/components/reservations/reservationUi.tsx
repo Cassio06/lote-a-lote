@@ -1,4 +1,5 @@
-import type { ReactNode, Ref } from 'react'
+import { useContext, type ReactNode, type Ref } from 'react'
+import { FieldIssueContext } from './fieldIssueContext'
 import { PAYMENT_METHOD_OPTIONS, type PaymentMethod } from '../../domain/finance'
 import { RESERVATION_DISPLAY_STATE_LABELS, type ReservationDisplayState } from '../../domain/reservations'
 import { FIELD, FIELD_LABEL } from '../finance/financeStyles'
@@ -21,17 +22,21 @@ export function Panel({
   id,
   title,
   note,
+  embedded = false,
   children,
 }: {
   readonly id: string
   readonly title: string
   readonly note?: string
+  readonly embedded?: boolean
   readonly children: ReactNode
 }) {
   return (
     <section
       aria-labelledby={id}
-      className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-6"
+      className={embedded
+        ? "flex min-w-0 flex-col gap-4 border-t border-[var(--hm-border-strong)] pt-6"
+        : "hm-surface flex min-w-0 flex-col gap-6 rounded-2xl p-4 sm:p-6"}
     >
       <div>
         <h2 id={id} className="text-lg font-bold tracking-tight text-[var(--hm-text)]">
@@ -71,6 +76,23 @@ export function Fact({
   )
 }
 
+export function Indicator({ label, value, note }: {
+  readonly label: string
+  readonly value: ReactNode
+  readonly note?: ReactNode
+}) {
+  const missing = value === null || value === 'Sem dado'
+  return (
+    <div className={`hm-surface flex min-w-0 flex-col gap-2 rounded-2xl p-4 sm:p-6 ${missing ? 'hm-home-gap border-dashed' : ''}`}>
+      <dt className="text-sm text-[var(--hm-text-secondary)]">{label}</dt>
+      <dd className="text-xl leading-tight font-semibold [overflow-wrap:anywhere] tabular-nums sm:text-[clamp(1.125rem,2vw,1.875rem)]">
+        {value ?? 'Sem dado'}
+      </dd>
+      {note ? <dd className="text-xs break-words text-[var(--hm-text-muted)]">{note}</dd> : null}
+    </div>
+  )
+}
+
 export const FACTS_GRID = 'grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 lg:grid-cols-4'
 
 interface TextFieldProps {
@@ -100,6 +122,8 @@ export function TextField({
   inputRef,
   ...input
 }: TextFieldProps) {
+  const issue = useContext(FieldIssueContext)
+  const hasIssue = issue?.fieldId === id
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className={FIELD_LABEL}>
@@ -113,10 +137,11 @@ export function TextField({
         autoComplete="off"
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        aria-invalid={invalid}
-        aria-describedby={invalid ? describedBy : undefined}
+        aria-invalid={invalid || hasIssue}
+        aria-describedby={hasIssue ? `${id}-error` : invalid ? describedBy : undefined}
         className={FIELD}
       />
+      {hasIssue ? <FormError id={`${id}-error`} message={issue.message} /> : null}
     </div>
   )
 }
@@ -158,4 +183,9 @@ export function FormError({ id, message }: { readonly id: string; readonly messa
       {message}
     </p>
   ) : null
+}
+
+export function FieldIssueMessage({ fieldId }: { readonly fieldId: string }) {
+  const issue = useContext(FieldIssueContext)
+  return issue?.fieldId === fieldId ? <FormError id={`${fieldId}-error`} message={issue.message} /> : null
 }

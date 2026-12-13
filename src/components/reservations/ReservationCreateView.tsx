@@ -1,3 +1,5 @@
+import { WizardEditor, WizardSteps } from './WizardLayout'
+import { PageHeader } from '../layout/PageHeader'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatBrlCents, formatIsoDatePtBr, generateIdempotencyKey } from '../../domain/acquisitions'
 import { computeReservationBalanceCents } from '../../domain/reservations'
@@ -14,6 +16,7 @@ import type {
 } from './pendingReservationController'
 import {
   EMPTY_TERMS,
+  positiveCents,
   validateTerms,
   type InstallmentDraft,
   type TermsDraft,
@@ -22,7 +25,6 @@ import { describeMethod, plural } from './reservationFormat'
 import {
   FACTS_GRID,
   Fact,
-  FormError,
   Notice,
   Panel,
   PaymentMethodField,
@@ -261,26 +263,31 @@ export function ReservationCreateView({
       ).remainingAgreedCents
     : null
 
+  const draftPrice = positiveCents(draft.price)
+  const draftSignal = draft.hasSignal ? positiveCents(draft.signalAmount) : 0n
+  const draftBalance = draftPrice !== null && draftSignal !== null && draftSignal <= draftPrice
+    ? computeReservationBalanceCents(draftPrice, BigInt(draftSignal), 0n).remainingAgreedCents
+    : null
+
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-col items-start gap-3">
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Nova reserva"
+        headingRef={headingRef}
+        context={companyDay ? (
+          <>
+            Data da empresa: {formatIsoDatePtBr(companyDay.businessDate)} ({companyDay.timezone})
+          </>
+        ) : null}
+        actions={(
         <button type="button" onClick={onBack} className={SECONDARY_BUTTON}>
           <ArrowLeftIcon className="h-4 w-4 shrink-0" />
           <span>Voltar às reservas</span>
         </button>
-        <h1
-          ref={headingRef}
-          tabIndex={-1}
-          className="text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl"
-        >
-          Nova reserva
-        </h1>
-        {companyDay ? (
-          <p className="text-xs text-[var(--hm-text-secondary)] sm:text-sm">
-            Data da empresa: {formatIsoDatePtBr(companyDay.businessDate)} ({companyDay.timezone})
-          </p>
-        ) : null}
-      </div>
+        )}
+      />
+
+      {!locked ? <WizardSteps review={review !== null} /> : null}
 
       {locked ? (
         <Notice>
@@ -420,211 +427,215 @@ export function ReservationCreateView({
             </div>
           ) : null}
 
-          <EligibleItemsPicker
-            companyId={companyId}
-            service={service}
-            controller={controller}
-            revision={snapshot.revision}
-            selected={selected}
-            onToggle={toggleItem}
-            onRemove={removeItem}
-            onPageLoaded={handlePageLoaded}
-          />
-
-          <Panel
-            id="titulo-condicoes-reserva"
-            title="Condições"
-            note="Valor, validade e recebimentos. Previsões não movimentam o caixa."
+          <WizardEditor
+            issue={formError}
+            summary={<>
+              <Fact label="Valor combinado" value={formatBrlCents(draftPrice, 'Sem dado')} />
+              <Fact label="Sinal recebido" value={formatBrlCents(draftSignal, 'Sem dado')} />
+              <Fact label="Saldo da reserva (prévia)" value={formatBrlCents(draftBalance, 'Sem dado')} />
+            </>}
+            actions={<button
+              type="submit"
+              form="reservation-create-form"
+              disabled={!businessDate || lookingUp}
+              className={PRIMARY_BUTTON}
+            >
+              Revisar reserva
+            </button>}
           >
-            <form noValidate onSubmit={handlePrepareReview} className="flex flex-col gap-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <TextField
-                  id="reservation-price"
-                  label="Valor combinado (R$)"
-                  inputMode="decimal"
-                  value={draft.price}
-                  onChange={(price) => updateDraft({ price })}
-                  invalid={invalid('reservation-price')}
-                  describedBy="reservation-form-error"
-                />
-                <TextField
-                  id="reservation-expires"
-                  label="Válida até (inclusive)"
-                  type="date"
-                  min={businessDate ?? undefined}
-                  value={draft.expiresOn}
-                  onChange={(expiresOn) => updateDraft({ expiresOn })}
-                  invalid={invalid('reservation-expires')}
-                  describedBy="reservation-form-error"
-                />
-                <TextField
-                  id="reservation-customer"
-                  label="Cliente (opcional)"
-                  maxLength={120}
-                  value={draft.customerName}
-                  onChange={(customerName) => updateDraft({ customerName })}
-                />
-                <TextField
-                  id="reservation-contact"
-                  label="Contato (opcional)"
-                  maxLength={120}
-                  value={draft.customerContact}
-                  onChange={(customerContact) => updateDraft({ customerContact })}
-                />
-              </div>
-              <TextField
-                id="reservation-notes"
-                label="Observações (opcional)"
-                maxLength={240}
-                value={draft.notes}
-                onChange={(notes) => updateDraft({ notes })}
-              />
+            <EligibleItemsPicker
+              companyId={companyId}
+              service={service}
+              controller={controller}
+              revision={snapshot.revision}
+              selected={selected}
+              onToggle={toggleItem}
+              onRemove={removeItem}
+              onPageLoaded={handlePageLoaded}
+            />
 
-              <fieldset className="flex min-w-0 flex-col gap-3">
-                <legend className="text-sm font-bold text-[var(--hm-text)]">
-                  Previsões de recebimento (opcional)
-                </legend>
-                {draft.installments.map((installment, index) => (
-                  <div
-                    key={installment.key}
-                    role="group"
-                    aria-label={`Previsão ${index + 1}`}
-                    className="hm-surface-subtle grid grid-cols-1 items-end gap-3 rounded-xl p-3 sm:grid-cols-[1fr_1fr_1fr_auto]"
-                  >
-                    <TextField
-                      id={`installment-amount-${installment.key}`}
-                      label="Valor previsto (R$)"
-                      inputMode="decimal"
-                      value={installment.amount}
-                      onChange={(amount) => updateInstallment(installment.key, { amount })}
-                      invalid={invalid(`installment-amount-${installment.key}`)}
-                      describedBy="reservation-form-error"
-                    />
-                    <TextField
-                      id={`installment-date-${installment.key}`}
-                      label="Vencimento"
-                      type="date"
-                      value={installment.dueDate}
-                      onChange={(dueDate) => updateInstallment(installment.key, { dueDate })}
-                      invalid={invalid(`installment-date-${installment.key}`)}
-                      describedBy="reservation-form-error"
-                    />
-                    <TextField
-                      id={`installment-label-${installment.key}`}
-                      label="Descrição (opcional)"
-                      maxLength={80}
-                      value={installment.label}
-                      onChange={(label) => updateInstallment(installment.key, { label })}
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateDraft({
-                          installments: draft.installments.filter(
-                            (item) => item.key !== installment.key,
-                          ),
-                          signalInstallment:
-                            draft.signalInstallment === String(installment.key)
-                              ? ''
-                              : draft.signalInstallment,
-                        })
-                      }
-                      aria-label={`Remover previsão ${index + 1}`}
-                      className={SECONDARY_BUTTON}
-                    >
-                      <TrashIcon className="h-4 w-4 shrink-0" />
-                    </button>
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => {
-                    installmentKey.current += 1
-                    updateDraft({
-                      installments: [
-                        ...draft.installments,
-                        { key: installmentKey.current, amount: '', dueDate: '', label: '' },
-                      ],
-                    })
-                  }}
-                  className={`${SECONDARY_BUTTON} self-start`}
-                >
-                  <PlusIcon className="h-4 w-4 shrink-0" />
-                  <span>Adicionar previsão</span>
-                </button>
-              </fieldset>
-
-              <fieldset className="flex min-w-0 flex-col gap-3">
-                <legend className="text-sm font-bold text-[var(--hm-text)]">Sinal</legend>
-                <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-[var(--hm-text)]">
-                  <input
-                    type="checkbox"
-                    checked={draft.hasSignal}
-                    onChange={(event) => updateDraft({ hasSignal: event.target.checked })}
-                    className="h-5 w-5 shrink-0 accent-[var(--hm-action)]"
+            <Panel embedded
+              id="titulo-condicoes-reserva"
+              title="Condições"
+              note="Valor, validade e recebimentos. Previsões não movimentam o caixa."
+            >
+              <form id="reservation-create-form" noValidate onSubmit={handlePrepareReview} className="flex flex-col gap-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <TextField
+                    id="reservation-price"
+                    label="Valor combinado (R$)"
+                    inputMode="decimal"
+                    value={draft.price}
+                    onChange={(price) => updateDraft({ price })}
+                    invalid={invalid('reservation-price')}
                   />
-                  Já recebi um sinal (entra no caixa ao confirmar)
-                </label>
-                {draft.hasSignal ? (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <TextField
-                      id="signal-amount"
-                      label="Valor do sinal (R$)"
-                      inputMode="decimal"
-                      value={draft.signalAmount}
-                      onChange={(signalAmount) => updateDraft({ signalAmount })}
-                      invalid={invalid('signal-amount')}
-                      describedBy="reservation-form-error"
-                    />
-                    <TextField
-                      id="signal-date"
-                      label="Data em que o sinal entrou"
-                      type="date"
-                      max={businessDate ?? undefined}
-                      value={draft.signalDate ?? businessDate ?? ''}
-                      onChange={(signalDate) => updateDraft({ signalDate })}
-                      invalid={invalid('signal-date')}
-                      describedBy="reservation-form-error"
-                    />
-                    <PaymentMethodField
-                      id="signal-method"
-                      value={draft.signalMethod}
-                      onChange={(signalMethod) => updateDraft({ signalMethod })}
-                    />
-                    <div className="flex min-w-0 flex-col gap-1.5">
-                      <label htmlFor="signal-installment" className={FIELD_LABEL}>
-                        Vincular o sinal a uma previsão
-                      </label>
-                      <select
-                        id="signal-installment"
-                        value={draft.signalInstallment}
-                        onChange={(event) =>
-                          updateDraft({ signalInstallment: event.target.value })
+                  <TextField
+                    id="reservation-expires"
+                    label="Válida até (inclusive)"
+                    type="date"
+                    min={businessDate ?? undefined}
+                    value={draft.expiresOn}
+                    onChange={(expiresOn) => updateDraft({ expiresOn })}
+                    invalid={invalid('reservation-expires')}
+                  />
+                  <TextField
+                    id="reservation-customer"
+                    label="Cliente (opcional)"
+                    maxLength={120}
+                    value={draft.customerName}
+                    onChange={(customerName) => updateDraft({ customerName })}
+                  />
+                  <TextField
+                    id="reservation-contact"
+                    label="Contato (opcional)"
+                    maxLength={120}
+                    value={draft.customerContact}
+                    onChange={(customerContact) => updateDraft({ customerContact })}
+                  />
+                </div>
+                <TextField
+                  id="reservation-notes"
+                  label="Observações (opcional)"
+                  maxLength={240}
+                  value={draft.notes}
+                  onChange={(notes) => updateDraft({ notes })}
+                />
+
+                <fieldset className="flex min-w-0 flex-col gap-3">
+                  <legend className="text-sm font-bold text-[var(--hm-text)]">
+                    Previsões de recebimento (opcional)
+                  </legend>
+                  {draft.installments.map((installment, index) => (
+                    <div
+                      key={installment.key}
+                      role="group"
+                      aria-label={`Previsão ${index + 1}`}
+                      className="hm-surface-subtle grid grid-cols-1 items-end gap-3 rounded-xl p-3 sm:grid-cols-[1fr_1fr_1fr_auto]"
+                    >
+                      <TextField
+                        id={`installment-amount-${installment.key}`}
+                        label="Valor previsto (R$)"
+                        inputMode="decimal"
+                        value={installment.amount}
+                        onChange={(amount) => updateInstallment(installment.key, { amount })}
+                        invalid={invalid(`installment-amount-${installment.key}`)}
+                      />
+                      <TextField
+                        id={`installment-date-${installment.key}`}
+                        label="Vencimento"
+                        type="date"
+                        value={installment.dueDate}
+                        onChange={(dueDate) => updateInstallment(installment.key, { dueDate })}
+                        invalid={invalid(`installment-date-${installment.key}`)}
+                      />
+                      <TextField
+                        id={`installment-label-${installment.key}`}
+                        label="Descrição (opcional)"
+                        maxLength={80}
+                        value={installment.label}
+                        onChange={(label) => updateInstallment(installment.key, { label })}
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateDraft({
+                            installments: draft.installments.filter(
+                              (item) => item.key !== installment.key,
+                            ),
+                            signalInstallment:
+                              draft.signalInstallment === String(installment.key)
+                                ? ''
+                                : draft.signalInstallment,
+                          })
                         }
-                        className={FIELD}
+                        aria-label={`Remover previsão ${index + 1}`}
+                        className={SECONDARY_BUTTON}
                       >
-                        <option value="">Não vincular</option>
-                        {draft.installments.map((installment, index) => (
-                          <option key={installment.key} value={String(installment.key)}>
-                            Previsão {index + 1}
-                            {installment.amount ? ` · R$ ${installment.amount}` : ''}
-                          </option>
-                        ))}
-                      </select>
+                        <TrashIcon className="h-4 w-4 shrink-0" />
+                      </button>
                     </div>
-                  </div>
-                ) : null}
-              </fieldset>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      installmentKey.current += 1
+                      updateDraft({
+                        installments: [
+                          ...draft.installments,
+                          { key: installmentKey.current, amount: '', dueDate: '', label: '' },
+                        ],
+                      })
+                    }}
+                    className={`${SECONDARY_BUTTON} self-start`}
+                  >
+                    <PlusIcon className="h-4 w-4 shrink-0" />
+                    <span>Adicionar previsão</span>
+                  </button>
+                </fieldset>
 
-              <FormError id="reservation-form-error" message={formError?.message ?? null} />
+                <fieldset className="flex min-w-0 flex-col gap-3">
+                  <legend className="text-sm font-bold text-[var(--hm-text)]">Sinal</legend>
+                  <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-[var(--hm-text)]">
+                    <input
+                      type="checkbox"
+                      checked={draft.hasSignal}
+                      onChange={(event) => updateDraft({ hasSignal: event.target.checked })}
+                      className="h-5 w-5 shrink-0 accent-[var(--hm-action)]"
+                    />
+                    Já recebi um sinal (entra no caixa ao confirmar)
+                  </label>
+                  {draft.hasSignal ? (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <TextField
+                        id="signal-amount"
+                        label="Valor do sinal (R$)"
+                        inputMode="decimal"
+                        value={draft.signalAmount}
+                        onChange={(signalAmount) => updateDraft({ signalAmount })}
+                        invalid={invalid('signal-amount')}
+                      />
+                      <TextField
+                        id="signal-date"
+                        label="Data em que o sinal entrou"
+                        type="date"
+                        max={businessDate ?? undefined}
+                        value={draft.signalDate ?? businessDate ?? ''}
+                        onChange={(signalDate) => updateDraft({ signalDate })}
+                        invalid={invalid('signal-date')}
+                      />
+                      <PaymentMethodField
+                        id="signal-method"
+                        value={draft.signalMethod}
+                        onChange={(signalMethod) => updateDraft({ signalMethod })}
+                      />
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <label htmlFor="signal-installment" className={FIELD_LABEL}>
+                          Vincular o sinal a uma previsão
+                        </label>
+                        <select
+                          id="signal-installment"
+                          value={draft.signalInstallment}
+                          onChange={(event) =>
+                            updateDraft({ signalInstallment: event.target.value })
+                          }
+                          className={FIELD}
+                        >
+                          <option value="">Não vincular</option>
+                          {draft.installments.map((installment, index) => (
+                            <option key={installment.key} value={String(installment.key)}>
+                              Previsão {index + 1}
+                              {installment.amount ? ` · R$ ${installment.amount}` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  ) : null}
+                </fieldset>
 
-              <div className="flex justify-end">
-                <button type="submit" disabled={!businessDate || lookingUp} className={PRIMARY_BUTTON}>
-                  Revisar reserva
-                </button>
-              </div>
-            </form>
-          </Panel>
+              </form>
+            </Panel>
+          </WizardEditor>
         </>
       )}
     </div>

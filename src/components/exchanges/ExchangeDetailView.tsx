@@ -1,3 +1,4 @@
+import { PageHeader } from '../layout/PageHeader'
 import { useEffect, useRef, useState } from 'react'
 import {
   ITEM_CONDITION_LABELS,
@@ -266,32 +267,27 @@ export function ExchangeDetailView({
   )
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-col items-start gap-3">
-        {backButton}
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <BootBadge kind={exchange.bootKind} />
-            <ChainStatusBadge status={exchange.resaleStatus} />
-          </div>
-          <h1
-            ref={headingRef}
-            tabIndex={-1}
-            className="mt-1.5 text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl"
-          >
-            Troca de {formatIsoDatePtBr(exchange.exchangeDate)}
-          </h1>
-          <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)] sm:text-sm">
-            {exchange.counterpartyName ?? 'Contraparte não informada'}
-            {exchange.counterpartyContact ? ` · ${exchange.counterpartyContact}` : ''} ·{' '}
-            {EXCHANGE_ALLOCATION_MODE_LABELS[exchange.allocationMode]} · registrada em{' '}
-            {formatTimestampPtBr(exchange.recordedAt)}
-          </p>
-        </div>
-        <button type="button" onClick={reload} disabled={reloading} className={SECONDARY_BUTTON}>
-          <RefreshIcon className="h-4 w-4 shrink-0" />
-          <span>{reloading ? 'Atualizando...' : 'Atualizar'}</span>
-        </button>
+    <div className="flex min-w-0 flex-col gap-6">
+      <PageHeader
+        title={`Troca de ${formatIsoDatePtBr(exchange.exchangeDate)}`}
+        headingRef={headingRef}
+        context={<>
+          {exchange.counterpartyName ?? 'Contraparte não informada'}
+          {exchange.counterpartyContact ? ` · ${exchange.counterpartyContact}` : ''} ·{' '}
+          {EXCHANGE_ALLOCATION_MODE_LABELS[exchange.allocationMode]} · registrada em{' '}
+          {formatTimestampPtBr(exchange.recordedAt)}
+        </>}
+        actions={<>
+          {backButton}
+          <button type="button" onClick={reload} disabled={reloading} className={SECONDARY_BUTTON}>
+            <RefreshIcon className="h-4 w-4 shrink-0" />
+            <span>{reloading ? 'Atualizando...' : 'Atualizar'}</span>
+          </button>
+        </>}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <BootBadge kind={exchange.bootKind} />
+        <ChainStatusBadge status={exchange.resaleStatus} />
       </div>
 
       {loadError ? (

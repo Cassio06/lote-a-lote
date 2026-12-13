@@ -1,3 +1,5 @@
+import { PageHeader } from '../layout/PageHeader'
+import { RecordRow, RecordsTable, RecordValue, type RecordColumn } from '../reservations/RecordsTable'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatBrlCents, formatIsoDatePtBr } from '../../domain/acquisitions'
 import {
@@ -17,7 +19,7 @@ import type { SaleListPage, SaleSummary, SalesService } from '../../sales/types'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, RefreshIcon } from '../Icons'
 import { plural } from '../reservations/reservationFormat'
-import { Fact, Notice, Panel, TextField } from '../reservations/reservationUi'
+import { Indicator, Notice, Panel, TextField } from '../reservations/reservationUi'
 import type { PendingSaleController } from './pendingSaleController'
 import { describeProfitGap, formatCompetence, formatProfit } from './saleFormat'
 import { WarrantyAlerts } from './Warranties'
@@ -97,66 +99,68 @@ function countActiveFilters(query: SaleListQuery): number {
   ].filter(Boolean).length
 }
 
+const RECORD_COLUMNS: readonly RecordColumn[] = [
+  { label: 'Cliente' },
+  { label: 'Itens' },
+  { label: 'Situação' },
+  { label: 'Valor cobrado', numeric: true },
+  { label: 'Receita líquida', numeric: true },
+  { label: 'Lucro', numeric: true },
+  { label: 'A receber', numeric: true },
+  { label: 'Encargos a pagar', numeric: true },
+  { label: 'Ações' },
+]
+
 function SaleRow({
   sale,
+  columns,
   openRef,
   onOpen,
 }: {
   readonly sale: SaleSummary
+  readonly columns: readonly RecordColumn[]
   readonly openRef?: React.Ref<HTMLButtonElement>
   readonly onOpen: () => void
 }) {
   const name = sale.customerName ?? 'Cliente não informado'
   const skus = sale.itemSkus.join(', ')
+  const showProfit = columns.some(({ label }) => label === 'Lucro')
+  const profitGap = describeProfitGap(sale.costCompleteness, sale.unknownCostItemCount, sale.itemCount)
   return (
-    <li className="hm-surface-subtle flex min-w-0 flex-col gap-3 rounded-xl p-3.5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 basis-56">
-          <div className="flex flex-wrap items-center gap-2">
-            <OriginBadge origin={sale.originKind} />
-            <ReceivableBadge status={sale.receivableStatus} overdue={sale.overdueInstallmentCount > 0} />
-            <ChargeBadge status={sale.chargeSettlementStatus} />
-          </div>
-          <h3 className="mt-1.5 text-sm font-bold break-words text-[var(--hm-text)]">{name}</h3>
-          <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-            {plural(sale.itemCount, 'unidade', 'unidades')}
-            {skus ? ` · ${skus}` : ''}
-          </p>
-          <p className="text-xs text-[var(--hm-text-secondary)]">
-            Entrega em {formatIsoDatePtBr(sale.deliveryDate)} · competência{' '}
-            {formatCompetence(sale.competenceYear, sale.competenceMonth)}
-          </p>
-        </div>
-        <button
-          type="button"
-          ref={openRef}
-          onClick={onOpen}
-          aria-label={`Abrir venda: ${name} · ${skus}`}
-          className={SECONDARY_BUTTON}
-        >
-          Abrir
-        </button>
-      </div>
-      <dl className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 lg:grid-cols-5">
-        <Fact label="Valor cobrado" value={formatBrlCents(sale.chargedAmountCents)} />
-        <Fact label="Receita líquida" value={formatBrlCents(sale.netRevenueAmountCents)} />
-        <Fact
-          label="Lucro"
-          value={formatProfit(sale.profitCents)}
-          note={describeProfitGap(sale.costCompleteness, sale.unknownCostItemCount, sale.itemCount)}
-        />
-        <Fact
-          label="A receber"
-          value={formatBrlCents(sale.receivableRemainingCents)}
-          note={
-            sale.nextDueDate && sale.receivableRemainingCents > 0
-              ? `Previsão: ${formatIsoDatePtBr(sale.nextDueDate)}`
-              : undefined
-          }
-        />
-        <Fact label="Encargos a pagar" value={formatBrlCents(sale.chargesRemainingTotalCents)} />
-      </dl>
-    </li>
+    <RecordRow columns={columns} values={[
+      <RecordValue note={`Entrega em ${formatIsoDatePtBr(sale.deliveryDate)} · competência ${formatCompetence(sale.competenceYear, sale.competenceMonth)}`}>
+        {name}
+      </RecordValue>,
+      <span>{plural(sale.itemCount, 'unidade', 'unidades')}{skus ? ` · ${skus}` : ''}</span>,
+      <div className="flex flex-wrap gap-1">
+        <OriginBadge origin={sale.originKind} />
+        <ReceivableBadge status={sale.receivableStatus} overdue={sale.overdueInstallmentCount > 0} />
+        <ChargeBadge status={sale.chargeSettlementStatus} />
+      </div>,
+      <RecordValue>{formatBrlCents(sale.chargedAmountCents)}</RecordValue>,
+      <RecordValue note={!showProfit ? <>
+        Lucro <span className="lowercase">{formatProfit(sale.profitCents)}</span>
+        {profitGap ? <span className="block">{profitGap}</span> : null}
+      </> : undefined}>{formatBrlCents(sale.netRevenueAmountCents)}</RecordValue>,
+      ...(showProfit ? [
+        <RecordValue note={profitGap}>
+          {formatProfit(sale.profitCents)}
+        </RecordValue>,
+      ] : []),
+      <RecordValue note={sale.nextDueDate && sale.receivableRemainingCents > 0 ? `Previsão: ${formatIsoDatePtBr(sale.nextDueDate)}` : undefined}>
+        {formatBrlCents(sale.receivableRemainingCents)}
+      </RecordValue>,
+      <RecordValue>{formatBrlCents(sale.chargesRemainingTotalCents)}</RecordValue>,
+      <button
+        type="button"
+        ref={openRef}
+        onClick={onOpen}
+        aria-label={`Abrir venda: ${name} · ${skus}`}
+        className={SECONDARY_BUTTON}
+      >
+        Abrir
+      </button>,
+    ]} />
   )
 }
 
@@ -265,24 +269,18 @@ export function SaleListView({
   const hasActiveSearchOrFilters = active > 0 || query.search.trim() !== ''
   const pageCount = data ? Math.max(1, Math.ceil(data.filteredTotalCount / query.limit)) : 1
 
+  const columns = data?.items.some(({ profitCents }) => profitCents !== null)
+    ? RECORD_COLUMNS : RECORD_COLUMNS.filter(({ label }) => label !== 'Lucro')
+
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1
-            ref={headingRef}
-            tabIndex={-1}
-            className="text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl"
-          >
-            Vendas e recebíveis
-          </h1>
-          <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)] sm:text-sm">
-            {data
+    <div className="flex min-w-0 flex-col gap-6">
+      <PageHeader
+        title="Vendas e recebíveis"
+        headingRef={headingRef}
+        context={data
               ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})`
               : 'A venda é reconhecida na entrega. O caixa só muda quando o valor entra ou sai.'}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
+        actions={<>
           <button type="button" onClick={reload} disabled={refreshing} className={SECONDARY_BUTTON}>
             <RefreshIcon className="h-4 w-4 shrink-0" />
             <span>{refreshing && data ? 'Atualizando...' : 'Atualizar'}</span>
@@ -295,14 +293,14 @@ export function SaleListView({
             <PlusIcon className="h-4 w-4 shrink-0" />
             <span>Nova venda</span>
           </button>
-        </div>
-      </div>
+        </>}
+      />
 
       {onWarranties && <WarrantyAlerts key={`${reloadToken}:${revision}`} companyId={companyId} service={service}
         controller={controller} onOpen={onWarranties} />}
 
       {totals ? (
-        <section aria-labelledby="titulo-totais-vendas" className="hm-surface rounded-2xl p-4 sm:p-5">
+        <section aria-labelledby="titulo-totais-vendas" className="hm-surface rounded-2xl p-4 sm:p-6">
           <h2 id="titulo-totais-vendas" className="text-base font-bold text-[var(--hm-text)]">
             Totais do recorte
           </h2>
@@ -315,10 +313,10 @@ export function SaleListView({
               <h3 className="text-xs font-semibold text-[var(--hm-text-secondary)]">
                 Competência (pela entrega)
               </h3>
-              <dl className="mt-2 grid grid-cols-1 gap-3 min-[380px]:grid-cols-2">
-                <Fact label="Valor cobrado" value={formatBrlCents(totals.chargedTotalCents)} />
-                <Fact label="Receita líquida" value={formatBrlCents(totals.netRevenueTotalCents)} />
-                <Fact
+              <dl className="mt-2 grid grid-cols-1 gap-4 min-[380px]:grid-cols-2">
+                <Indicator label="Valor cobrado" value={formatBrlCents(totals.chargedTotalCents)} />
+                <Indicator label="Receita líquida" value={formatBrlCents(totals.netRevenueTotalCents)} />
+                <Indicator
                   label="Lucro conhecido"
                   value={formatBrlCents(totals.knownProfitTotalCents)}
                   note={
@@ -333,8 +331,8 @@ export function SaleListView({
               <h3 className="text-xs font-semibold text-[var(--hm-text-secondary)]">
                 Previsão e caixa pendente
               </h3>
-              <dl className="mt-2 grid grid-cols-1 gap-3 min-[380px]:grid-cols-2">
-                <Fact
+              <dl className="mt-2 grid grid-cols-1 gap-4 min-[380px]:grid-cols-2">
+                <Indicator
                   label="A receber"
                   value={formatBrlCents(totals.receivableRemainingTotalCents)}
                   note={
@@ -343,7 +341,7 @@ export function SaleListView({
                       : undefined
                   }
                 />
-                <Fact
+                <Indicator
                   label="Encargos a pagar"
                   value={formatBrlCents(totals.chargeRemainingTotalCents)}
                   note={plural(totals.pendingChargeCount, 'venda com encargo pendente', 'vendas com encargo pendente')}
@@ -357,7 +355,7 @@ export function SaleListView({
       <form
         onSubmit={applyFilters}
         aria-label="Filtrar vendas"
-        className="hm-surface flex flex-col gap-3 rounded-2xl p-4 sm:p-5"
+        className="hm-surface flex flex-col gap-3 rounded-2xl p-4 sm:p-6"
       >
         <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[1fr_auto_auto]">
           <TextField
@@ -476,16 +474,17 @@ export function SaleListView({
                 Exibindo {data.offset + 1}–{data.offset + data.items.length} de{' '}
                 {plural(data.filteredTotalCount, 'venda', 'vendas')}
               </p>
-              <ul className="flex flex-col gap-2.5">
+              <RecordsTable label="Vendas" columns={columns}>
                 {data.items.map((sale) => (
                   <SaleRow
                     key={sale.id}
                     sale={sale}
+                    columns={columns}
                     openRef={sale.id === restoreFocusId ? restoreRef : undefined}
                     onOpen={() => onOpenSale(sale.id)}
                   />
                 ))}
-              </ul>
+              </RecordsTable>
             </>
           )}
 

@@ -1,8 +1,10 @@
+import { PageHeader } from '../layout/PageHeader'
+import { RecordRow, RecordsTable, RecordValue } from '../reservations/RecordsTable'
 import { useEffect, useRef, useState } from 'react'
 import { formatBrlCents } from '../../domain/acquisitions'
 import type { LegacySalesPage, SaleResult, SalesService } from '../../sales/types'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
-import { Fact, FACTS_GRID, Notice, Panel } from '../reservations/reservationUi'
+import { Indicator, FACTS_GRID, Notice, Panel } from '../reservations/reservationUi'
 import type { PendingSaleController } from './pendingSaleController'
 import { formatCompetence } from './saleFormat'
 import { ReadError } from './saleUi'
@@ -20,48 +22,58 @@ function money(value: bigint | null) {
   return formatBrlCents(value, 'Sem dado')
 }
 
-function HistoryRows({ page }: { page: LegacySalesPage }) {
-  const { totals, items } = page
-  if (!items.length) return <Notice>Nenhuma venda encontrada no histórico para este recorte.</Notice>
+function HistoryTotals({ page }: { page: LegacySalesPage }) {
+  const { totals } = page
   return (
-    <>
-      <Panel id="history-totals" title="Totais do recorte">
-        <dl className={FACTS_GRID}>
-          <Fact label="Vendas" value={totals.sales.toLocaleString('pt-BR')} note="Registros da planilha" />
-          <Fact label="Receita" value={money(totals.revenueCents)} />
-          <Fact label="Custo" value={money(totals.costCents)} />
-          <Fact label="Lucro" value={money(totals.profitCents)} />
-        </dl>
-        {totals.missingCost > 0 && (
-          <Notice>
-            {totals.missingCost === 1 ? '1 venda sem custo informado ficou' :
-              `${totals.missingCost} vendas sem custo informado ficaram`} fora dos totais de custo e lucro.
-            A receita inclui todas as vendas.
-          </Notice>
-        )}
-      </Panel>
-      <ul aria-label="Vendas das planilhas" className="flex min-w-0 flex-col gap-3">
+    <Panel id="history-totals" title="Totais do recorte">
+      <dl className={FACTS_GRID}>
+        <Indicator label="Vendas" value={totals.sales.toLocaleString('pt-BR')} note="Registros da planilha" />
+        <Indicator label="Receita" value={money(totals.revenueCents)} />
+        <Indicator label="Custo" value={money(totals.costCents)} />
+        <Indicator label="Lucro" value={money(totals.profitCents)} />
+      </dl>
+      {totals.missingCost > 0 && (
+        <Notice>
+          {totals.missingCost === 1 ? '1 venda sem custo informado ficou' :
+            `${totals.missingCost} vendas sem custo informado ficaram`} fora dos totais de custo e lucro.
+          A receita inclui todas as vendas.
+        </Notice>
+      )}
+    </Panel>
+  )
+}
+
+function HistoryRows({ page }: { page: LegacySalesPage }) {
+  const { items } = page
+  if (!items.length) return <Notice>Nenhuma venda encontrada no histórico para este recorte.</Notice>
+  const hasCost = items.some(({ costCents }) => costCents !== null)
+  const columns = [
+    { label: 'Produto' },
+    { label: 'Competência' },
+    { label: 'Quantidade', numeric: true },
+    { label: 'Receita total', numeric: true },
+    ...(hasCost ? [{ label: 'Custo total', numeric: true }, { label: 'Lucro', numeric: true }] : []),
+  ]
+  return (
+    <Panel id="history-records" title="Vendas das planilhas">
+      <RecordsTable label="Vendas das planilhas" columns={columns}>
         {items.map((item) => (
-          <li key={item.id} className="hm-surface min-w-0 rounded-2xl p-4 sm:p-5">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="min-w-0 break-words font-bold">{item.product}</h2>
-              <span className="hm-badge-neutral rounded-full px-3 py-1 text-sm">
-                {formatCompetence(item.year, item.month)}
-              </span>
-            </div>
-            <dl className={`${FACTS_GRID} my-3`}>
-              <Fact label="Quantidade" value={item.quantity.toLocaleString('pt-BR')} />
-              <Fact label="Receita total" value={money(item.revenueCents)} />
-              <Fact label="Custo total" value={money(item.costCents)} />
-              <Fact label="Lucro" value={money(item.costCents === null ? null : item.revenueCents - item.costCents)} />
-            </dl>
-            <p className="break-words text-xs text-[var(--hm-text-secondary)]">
+          <RecordRow key={item.id} columns={columns} values={[
+            <RecordValue note={<>
               {item.fileName} · Lote de importação {item.batchId}
-            </p>
-          </li>
+              {!hasCost ? <span className="block">Custo e lucro · Sem dado</span> : null}
+            </>}>{item.product}</RecordValue>,
+            formatCompetence(item.year, item.month),
+            item.quantity.toLocaleString('pt-BR'),
+            money(item.revenueCents),
+            ...(hasCost ? [
+              money(item.costCents),
+              money(item.costCents === null ? null : item.revenueCents - item.costCents),
+            ] : []),
+          ]} />
         ))}
-      </ul>
-    </>
+      </RecordsTable>
+    </Panel>
   )
 }
 
@@ -92,18 +104,20 @@ export function LegacySalesView({ companyId, read, controller }: Props) {
   const { cursors } = query
   return (
     <>
-      <h1 ref={heading} tabIndex={-1} className="text-xl font-bold tracking-tight sm:text-2xl">Histórico de vendas</h1>
-      <Panel id="history-filters" title="Filtros" note="Vendas das planilhas por competência, sem movimentar caixa ou estoque.">
+      <PageHeader title="Histórico de vendas" headingRef={heading}
+        context="Vendas das planilhas por competência, sem movimentar caixa ou estoque." />
+      {result?.ok && result.data.items.length > 0 ? <HistoryTotals page={result.data} /> : null}
+      <Panel id="history-filters" title="Filtros">
         <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
           event.preventDefault()
           setQuery({ ...draft, cursors: [] })
         }}>
-          <label className={FIELD_LABEL}>
+          <label className={`${FIELD_LABEL} flex min-w-0 flex-col gap-1.5`}>
             Competência
             <input type="month" min="1970-01" max="2100-12" className={FIELD} value={draft.month}
               onChange={(event) => setDraft({ ...draft, month: event.target.value })} />
           </label>
-          <label className={`${FIELD_LABEL} min-w-0 flex-1 basis-52`}>
+          <label className={`${FIELD_LABEL} flex min-w-0 flex-1 basis-52 flex-col gap-1.5`}>
             Produto
             <input type="search" maxLength={2000} className={FIELD} value={draft.search}
               onChange={(event) => setDraft({ ...draft, search: event.target.value })} />
