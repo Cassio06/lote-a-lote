@@ -1820,12 +1820,12 @@ async function main() {
       throw new Error('Tecla Espaço não alternou a seleção do checkbox focado na prévia.')
     }
 
-    // Valida tema escuro fixo na Importação (sem overflow e com foco visível em campo)
+    // Prepara outro arquivo pela ação explícita do importador, ainda sob a auditoria de rede.
     const themeChecks = []
     const expectedTheme = 'dark'
     {
-      await clickButtonByText(cdp, 'Importação', 'nav[aria-label="Navegação principal"]')
-      await waitForText(cdp, 'Preparar planilhas para importação')
+      await clickButtonByText(cdp, 'Limpar preparação', 'main', true)
+      await waitForText(cdp, 'Nenhum arquivo na sessão ainda.')
       await attachFilesToInput(cdp, '#migration-file-input', [fixturePaths.validCsv])
       await waitForText(cdp, 'lote-sintetico-2026-08.csv')
       await waitForEnabledButton(cdp, 'Avançar para o mapeamento')
