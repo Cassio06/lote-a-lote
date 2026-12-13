@@ -51,6 +51,12 @@ export function shiftIsoDay(day: string, delta: number): string {
   return toIso(date)
 }
 
+export const RANKING_SOURCES = {
+  operational: 'Só operação',
+  legacy: 'Só histórico',
+  reconciled: 'Operação + histórico',
+}
+
 export type RankingsWindowPreset = 'last30' | 'last90' | 'currentMonth' | 'previousMonth'
 
 export const RANKINGS_PRESET_LABELS: Record<RankingsWindowPreset, string> = {

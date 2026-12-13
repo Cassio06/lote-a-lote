@@ -321,7 +321,35 @@ describe('BI-02 · validação de consulta e isolamento', () => {
     ).toThrow(Bi02QueryValidationError)
   })
 
-  it('mantém a visão conciliada indisponível até a MIG-03', () => {
+  it('soma nomes idênticos por competência, sem atribuir caixa ou giro ao histórico', () => {
+    const productName = 'RTX 3060 12GB'
+    const input = {
+      companyId: COMPANY,
+      query: query({ source: 'reconciled', groupBy: 'product', minSample: 1 }),
+      operational: operational({ saleFacts: [makeFact({ line: '1', item: 'gpu' }, { cash: 12345 })] }),
+      legacy: legacyDataset([
+        legacyRecord('a', { productName }),
+        legacyRecord('b', { productName: 'RTX 3060 8GB' }),
+      ]),
+    }
+    const result = buildBi02Rankings(input)
+    if (!result.available) throw new Error('Produto indisponível')
+    expect(result.groups).toHaveLength(2)
+    const group = groupOf(result, 'product:' + productName)
+    expect(group.volume.bySource).toEqual({ operationalUnits: 1, legacyUnits: 1 })
+    expect(group.profitability).toMatchObject({
+      cashReceivedCents: { status: 'available', value: 12345n },
+      recognizedRevenueCents: { status: 'available', value: 200000n },
+      totalProfitCents: { status: 'available', value: 80000n },
+    })
+    expect(group.turnover.observedDays).toEqual([7])
+    expect(result.rankings.volume.ranked[0]?.groupKey).toBe(group.groupKey)
+    const partial = buildBi02Rankings({ ...input, legacy: { ...input.legacy, coverage: undefined } })
+    expect(partial).toMatchObject({ coverage: { verified: false, declared: 'partial' } })
+    expect(() => buildBi02Rankings({ ...input, legacy: { ...input.legacy, companyId: OTHER_COMPANY } })).toThrow(/outra empresa/)
+  })
+
+  it('mantém a visão conciliada indisponível fora do agrupamento por produto', () => {
     const response = buildBi02Rankings({
       companyId: COMPANY,
       query: query({ source: 'reconciled' }),

@@ -6,7 +6,6 @@
  */
 import { useId, useRef, useState, type FormEvent } from 'react'
 import {
-  ANALYTICS_DATA_SOURCE_LABELS,
   BI02_DEFAULT_MIN_SAMPLE,
   BI02_GROUP_BY_LABELS,
   validateBi02Query,
@@ -21,6 +20,7 @@ import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../../fina
 import { Notice } from '../analyticsUi'
 import {
   RANKINGS_PRESET_LABELS,
+  RANKING_SOURCES,
   type RankingsWindowPreset,
 } from './rankingsModel'
 
@@ -81,8 +81,8 @@ function draftToQuery(draft: Draft): Bi02RankingQuery {
 
 const SOURCE_DETAILS: readonly { readonly value: AnalyticsDataSource; readonly hint: string }[] = [
   { value: 'operational', hint: 'Vendas, ajustes, movimentos e coorte de estoque registrados no aplicativo.' },
-  { value: 'legacy', hint: 'Planilhas históricas confirmadas. Volume e valores compatíveis; sem giro nem sell-through.' },
-  { value: 'reconciled', hint: 'Consolidado mensal disponível no Painel.' },
+  { value: 'legacy', hint: 'Planilhas confirmadas, sem giro nem percentual de venda do estoque.' },
+  { value: 'reconciled', hint: 'Por produto. Caixa, giro e percentual de venda do estoque usam só a operação.' },
 ]
 
 export function RankingsControls({
@@ -181,11 +181,14 @@ export function RankingsControls({
                   name={`${ids}-source`}
                   value={source.value}
                   checked={checked}
-                  onChange={() => patch({ source: source.value })}
+                  onChange={() => patch({
+                    source: source.value,
+                    groupBy: source.value === 'operational' ? draft.groupBy : 'product',
+                  })}
                   className="mt-0.5 h-4 w-4 shrink-0"
                 />
                 <span className="min-w-0">
-                  <span className="block text-sm font-bold text-[var(--hm-text)]">{ANALYTICS_DATA_SOURCE_LABELS[source.value]}</span>
+                  <span className="block text-sm font-bold text-[var(--hm-text)]">{RANKING_SOURCES[source.value]}</span>
                   <span className="block text-xs text-[var(--hm-text-secondary)]">{source.hint}</span>
                 </span>
               </label>
@@ -245,6 +248,7 @@ export function RankingsControls({
             </label>
             <select
               id={`${ids}-group`}
+              disabled={draft.source === 'reconciled' && draft.groupBy === 'product'}
               className={FIELD}
               value={draft.groupBy}
               onChange={(event) => patch({ groupBy: event.target.value as Bi02GroupBy })}
@@ -277,10 +281,10 @@ export function RankingsControls({
             </p>
           </div>
         </div>
-        {draft.source === 'legacy' ? (
+        {!operational ? (
           <Notice tone="action" role="note">
-            No legado, categoria e marca só existem quando há alias oficial confirmado. Sem alias, as linhas ficam no grupo
-            Classificação pendente, e a condição não existe nesta fonte. Nenhum agrupamento é inferido pelo texto.
+            O histórico mensal entra apenas quando o intervalo inclui o mês inteiro. Em Produto, só nomes idênticos
+            somam na mesma linha. Nos demais agrupamentos, os registros sem classificação ficam pendentes.
           </Notice>
         ) : null}
         {error ? (
@@ -294,9 +298,8 @@ export function RankingsControls({
         <legend className={`${FIELD_LABEL} mb-1`}>Filtros</legend>
         {!operational ? (
           <Notice tone="action" role="note">
-            {draft.source === 'legacy'
-              ? 'O histórico legado não tem categoria, marca, condição nem canal por registro. Estes filtros ficam indisponíveis nesta fonte, e o total legado nunca é mostrado como se estivesse filtrado.'
-              : 'A visão conciliada ainda não existe, então não há o que filtrar.'}
+            O histórico não tem categoria, marca, condição nem canal por registro.
+            Estes filtros ficam indisponíveis nesta fonte.
           </Notice>
         ) : null}
         <div className="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2 lg:grid-cols-4">

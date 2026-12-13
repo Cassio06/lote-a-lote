@@ -1,6 +1,6 @@
 # Handoff
 
-**Atualizado:** 12/12/2026 · Claude (Opus) coordena e revisa. Codex implementa pelo Orca em worktree próprio, com o Claude Sonnet como apoio.
+**Atualizado:** 13/12/2026 · Claude (Opus) coordena e revisa. Codex implementa pelo Orca em worktree próprio, com o Claude Sonnet como apoio.
 
 ## Base
 
@@ -11,6 +11,8 @@
 
 ## Entregue por último
 
+- VEN-HIST (D-27) em `Cassio06/ven-hist`, base `c9e345e`, aguarda revisão de Claude. Vendas consulta planilhas por competência via `query_legacy_sales` (migration `20261213080000`). Rankings combinam nomes exatos de produto e preservam caixa e estoque operacionais.
+- VEN-HIST passou em tsc, ESLint, 1970 testes de src, 20 de integração no Supabase descartável e build com aviso de tamanho de pacote.
 - Painel com posição líquida (D-23), histórico e mês de transição (D-11 e D-18).
 - Importação de venda antiga sem custo, revisada pelo Codex, com três defeitos corrigidos em `7b858f2`.
 - Baixa e estorno dos saldos de abertura, garantias básicas (GAR-01) e exportações CSV.
