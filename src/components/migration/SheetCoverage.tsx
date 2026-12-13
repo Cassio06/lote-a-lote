@@ -31,7 +31,7 @@ function ReconciliationLine({
       <dd className="mt-1 grid grid-cols-1 gap-1 text-xs tabular-nums text-[var(--hm-text)] sm:grid-cols-3">
         <span>Recalculado das linhas: {formatBrlCents(calculated, 'Indisponível')}</span>
         <span>
-          TOTAL da planilha: {formatBrlCents(informed, 'Ausente')} ({sourceLabel(source)})
+          TOTAL da planilha: {formatBrlCents(informed, 'Sem dado')} ({sourceLabel(source)})
         </span>
         <span>
           Diferença:{' '}
@@ -86,7 +86,7 @@ function ExpenseItem({ expense }: { readonly expense: ExpenseConferenceRow }) {
           <dt className="text-[11px] text-[var(--hm-text-muted)]">Valor informado</dt>
           <dd className="font-semibold tabular-nums text-[var(--hm-text)]">
             {expense.informedAmountCents === null
-              ? 'Ausente'
+              ? 'Sem dado'
               : `${formatBrlCents(expense.informedAmountCents)} (${sourceLabel(expense.informedAmountSource)})`}
           </dd>
         </div>

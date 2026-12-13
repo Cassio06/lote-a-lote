@@ -7,7 +7,7 @@ import {
   type PreparedStockRow,
 } from '../../migration'
 import { describeMoney, describeQuantity, shortHash, sourceLabel } from './migrationLabels'
-import { IssueList } from './migrationUi'
+import { RECORD_CELL, RECORD_ROW, IssueList } from './migrationUi'
 
 function original(raw: string | null): string {
   return raw === null || raw.trim() === '' ? 'original: vazio' : `original: “${raw}”`
@@ -15,17 +15,19 @@ function original(raw: string | null): string {
 
 function Field({
   label,
+  monetary = false,
   value,
   note,
   wide = false,
 }: {
   readonly label: string
+  readonly monetary?: boolean
   readonly value: ReactNode
   readonly note?: ReactNode
   readonly wide?: boolean
 }) {
   return (
-    <div className={`min-w-0 ${wide ? 'col-span-2 lg:col-span-1' : ''}`}>
+    <div className={`min-w-0 ${wide ? 'col-span-2 lg:col-span-1' : ''} ${monetary ? 'sm:text-right' : ''}`}>
       <dt className="text-[11px] text-[var(--hm-text-muted)]">{label}</dt>
       <dd className="break-words text-sm font-semibold tabular-nums text-[var(--hm-text)]">{value}</dd>
       {note ? <dd className="break-words text-[11px] font-normal text-[var(--hm-text-muted)]">{note}</dd> : null}
@@ -69,46 +71,52 @@ function RowShell({
 }) {
   const hintId = `${idBase}-hint`
   return (
-    <li className="hm-surface-subtle flex min-w-0 flex-col gap-2.5 rounded-xl p-3 text-xs">
-      <div className="flex min-w-0 items-start gap-3">
-        <input
-          id={`${idBase}-check`}
-          type="checkbox"
-          checked={checked}
-          onChange={onToggle}
-          aria-describedby={hintId}
-          aria-label={`Incluir na revisão: linha ${rowNumber} · ${title}${pending ? ' (pendente)' : ''}`}
-          className="mt-1 h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
-        />
-        <div className="min-w-0 flex-1">
-          <p className="break-words text-sm font-semibold text-[var(--hm-text)]">{title}</p>
-          <p className="text-[11px] text-[var(--hm-text-muted)]">{subtitle}</p>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            {pending ? (
-              <span className="hm-badge-attention rounded-full px-2 py-0.5 text-[11px] font-semibold">
-                Pendente de confirmação
-              </span>
-            ) : (
-              <span className="hm-badge-gain rounded-full px-2 py-0.5 text-[11px] font-semibold">Pronta</span>
-            )}
-            {checked ? (
-              <span className="hm-badge-action rounded-full px-2 py-0.5 text-[11px] font-semibold">
-                {pending ? 'Incluída por você' : 'Incluída'}
-              </span>
-            ) : null}
-            {badges}
+    <tr role="row" className={RECORD_ROW}>
+      <td role="cell" className={RECORD_CELL}>
+        <div className="flex min-w-0 items-start gap-3">
+          <input
+            id={`${idBase}-check`}
+            type="checkbox"
+            checked={checked}
+            onChange={onToggle}
+            aria-describedby={hintId}
+            aria-label={`Incluir na revisão: linha ${rowNumber} · ${title}${pending ? ' (pendente)' : ''}`}
+            className="mt-1 h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="break-words text-sm font-semibold text-[var(--hm-text)]">{title}</p>
+            <p className="text-[11px] text-[var(--hm-text-muted)]">{subtitle}</p>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {pending ? (
+                <span className="hm-badge-attention rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                  Pendente de confirmação
+                </span>
+              ) : (
+                <span className="hm-badge-gain rounded-full px-2 py-0.5 text-[11px] font-semibold">Pronta</span>
+              )}
+              {checked ? (
+                <span className="hm-badge-action rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                  {pending ? 'Incluída por você' : 'Incluída'}
+                </span>
+              ) : null}
+              {badges}
+            </div>
+            <p id={hintId} className="mt-1 text-[11px] text-[var(--hm-text-muted)]">
+              {pending
+                ? 'Marcar confirma que você revisou as pendências desta linha. Segue só como revisão local.'
+                : 'Marcar mantém a linha na revisão local.'}
+            </p>
           </div>
-          <p id={hintId} className="mt-1 text-[11px] text-[var(--hm-text-muted)]">
-            {pending
-              ? 'Marcar confirma que você revisou as pendências desta linha. Segue só como revisão local.'
-              : 'Marcar mantém a linha na revisão local.'}
-          </p>
         </div>
-      </div>
-      <dl className="grid min-w-0 grid-cols-2 gap-x-3 gap-y-2 lg:grid-cols-6">{children}</dl>
-      <Provenance provenance={provenance} />
-      <IssueList issues={issues} label={`Pendências da linha ${rowNumber}`} />
-    </li>
+      </td>
+      <td role="cell" className={RECORD_CELL}>
+        <div className="flex min-w-0 flex-col gap-3">
+          <dl className="grid min-w-0 grid-cols-2 gap-x-3 gap-y-2 lg:grid-cols-3">{children}</dl>
+          <Provenance provenance={provenance} />
+          <IssueList issues={issues} label={`Pendências da linha ${rowNumber}`} />
+        </div>
+      </td>
+    </tr>
   )
 }
 
@@ -145,12 +153,12 @@ export function SalesRowItem({
       onToggle={onToggle}
     >
       <Field label="Quantidade" value={describeQuantity(row.quantity)} note={original(row.rawQuantity)} />
-      <Field
+      <Field monetary
         label="Custo unitário"
         value={describeMoney(row.unitCostCents, row.isExplicitZeroCost)}
         note={original(row.rawUnitCost)}
       />
-      <Field
+      <Field monetary
         label="Custo total calculado"
         value={row.calculatedTotalCostCents === null ? 'Indisponível' : formatBrlCents(row.calculatedTotalCostCents)}
         note={
@@ -164,12 +172,12 @@ export function SalesRowItem({
         }
         wide
       />
-      <Field
+      <Field monetary
         label="Preço unitário"
         value={describeMoney(row.unitSalePriceCents, row.isExplicitZeroSalePrice)}
         note={original(row.rawUnitSalePrice)}
       />
-      <Field
+      <Field monetary
         label="Receita total calculada"
         value={
           row.calculatedTotalRevenueCents === null ? 'Indisponível' : formatBrlCents(row.calculatedTotalRevenueCents)
@@ -192,7 +200,7 @@ export function SalesRowItem({
 
 function describeEntryDate(row: PreparedStockRow): string {
   if (row.entryDate.precision === 'unknown') {
-    return 'Ausente'
+    return 'Sem dado'
   }
   return formatCompetencePeriod(row.entryDate)
 }
@@ -226,12 +234,12 @@ export function StockRowItem({
       onToggle={onToggle}
     >
       <Field label="Quantidade" value={describeQuantity(row.quantity)} note={original(row.rawQuantity)} />
-      <Field
+      <Field monetary
         label="Custo unitário"
         value={describeMoney(row.unitCostCents, row.isExplicitZeroCost)}
         note={original(row.rawUnitCost)}
       />
-      <Field
+      <Field monetary
         label="Preço anunciado"
         value={describeMoney(row.listedPriceCents, row.isExplicitZeroListedPrice)}
         note={original(row.rawListedPrice)}

@@ -1,3 +1,4 @@
+import { createFakeOpeningService } from './openingTestService'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,7 +10,7 @@ import {
   existingSimilar,
   type FakeMigrationService,
 } from './migrationReviewTestService'
-import { expenseWorkbook, salesCsvFile } from './migrationTestFixtures'
+import { expenseWorkbook, salesCsvFile, stockCsvFile } from './migrationTestFixtures'
 import { resetAllPendingMigrationControllers } from './pendingMigrationController'
 
 type User = ReturnType<typeof userEvent.setup>
@@ -24,7 +25,7 @@ function setup() {
 
 function renderSection(
   service: MigrationConfirmationService | null,
-  extra: { readonly onSessionExpired?: () => void } = {},
+  extra: { readonly onSessionExpired?: () => void; readonly openingService?: ReturnType<typeof createFakeOpeningService> } = {},
 ) {
   return render(
     <MigrationSection
@@ -33,6 +34,7 @@ function renderSection(
       parseBrowserMigrationBatch={parseBrowserMigrationBatch}
       confirmationService={service ?? undefined}
       onSessionExpired={extra.onSessionExpired}
+      openingService={extra.openingService}
     />,
   )
 }
@@ -77,7 +79,7 @@ function rowItem(line: number, product: string | RegExp = /.*/): HTMLElement {
       name.startsWith(`Incluir no lote: linha ${line} · `) &&
       (typeof product === 'string' ? name.endsWith(product) : product.test(name)),
   })
-  return boxes[0]!.closest('li')!
+  return boxes[0]!.closest('tr')!
 }
 
 async function chooseDisposition(user: User, row: HTMLElement, label: string) {
@@ -126,6 +128,22 @@ describe('MIG-02 · etapa de revisão e confirmação', () => {
     unmount()
     renderSection(service)
     expect(screen.getByRole('button', { name: /4\. Revisão e confirmação/ })).toBeDisabled()
+  })
+
+  it('vai para a abertura pelo recibo da etapa 4 quando há uma aba de estoque', async () => {
+    const user = setup()
+    renderSection(service, { openingService: createFakeOpeningService() })
+    await openReview(user, [salesCsvFile(), stockCsvFile()])
+
+    expect(screen.queryByRole('button', { name: 'Ir para 5. Abertura' })).toBeNull()
+    await runPreflight(user)
+    await acknowledgeAndConfirm(user)
+    await user.click(await screen.findByRole('button', { name: 'Ir para 5. Abertura' }))
+
+    const steps = within(screen.getByRole('navigation', { name: 'Etapas da preparação' }))
+    expect(steps.getByRole('button', { name: /5\. Abertura/ })).toHaveAttribute('aria-current', 'step')
+    expect(steps.getByRole('button', { name: /4\. Revisão/ })).toHaveAccessibleDescription('Etapa concluída')
+    expect(screen.getByRole('heading', { name: /Preparar a abertura/ })).toHaveFocus()
   })
 
   it('mostra o valor original ao lado de cada campo editável e conta as candidatas fora da seleção', async () => {
@@ -801,7 +819,7 @@ describe('MIG-02 · conferência de despesas', () => {
     renderSection(service)
     await openReview(user, [expenseWorkbook()])
 
-    const commission = within(screen.getByRole('checkbox', { name: /Incluir despesa no lote: linha 12/ }).closest('li')!)
+    const commission = within(screen.getByRole('checkbox', { name: /Incluir despesa no lote: linha 12/ }).closest('tr')!)
     expect(commission.getByText('Percentual na planilha').nextElementSibling).toHaveTextContent('10,00%')
     expect(commission.getByRole('radio', { name: /Percentual sobre uma base/ })).toBeChecked()
     expect(commission.getByText(/Um único registro calculado pelo percentual/)).toBeInTheDocument()
@@ -811,7 +829,7 @@ describe('MIG-02 · conferência de despesas', () => {
 
     // Despesa com divergência parte fora do lote e pede confirmação própria.
     await user.click(screen.getByRole('checkbox', { name: /Incluir despesa no lote: linha 13/ }))
-    const machineItem = screen.getByRole('checkbox', { name: /Incluir despesa no lote: linha 13/ }).closest('li')!
+    const machineItem = screen.getByRole('checkbox', { name: /Incluir despesa no lote: linha 13/ }).closest('tr')!
     await chooseDisposition(user, machineItem, 'Confirmar no histórico legado')
     const machine = within(machineItem)
     expect(machine.getByRole('checkbox', { name: /Confirmo a divergência de valor desta despesa/ })).toBeInTheDocument()
@@ -847,7 +865,7 @@ describe('MIG-02 · conferência de despesas', () => {
     const user = setup()
     renderSection(service)
     await openReview(user, [expenseWorkbook()])
-    const commission = within(screen.getByRole('checkbox', { name: /Incluir despesa no lote: linha 12/ }).closest('li')!)
+    const commission = within(screen.getByRole('checkbox', { name: /Incluir despesa no lote: linha 12/ }).closest('tr')!)
 
     await user.click(commission.getByRole('radio', { name: /Valor fixo em R\$/ }))
     expect(commission.queryByLabelText('Percentual')).toBeNull()

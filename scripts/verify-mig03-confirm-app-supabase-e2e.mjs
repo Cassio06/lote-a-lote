@@ -584,7 +584,7 @@ async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, descript
   // Peça reservada fica em revisão (não vira unidade criada nem reserva); saldos independentes preenchidos.
   await cdp.eval(`(() => {
     const selectSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set;
-    for (const li of document.querySelectorAll('ul[aria-label="Unidades em preparação"] > li')) {
+    for (const li of document.querySelectorAll('table[aria-label="Unidades em preparação"] tbody > tr')) {
       if ((li.innerText || '').includes('SSD Reservado Revisao E2E')) {
         const dispSelect = Array.from(li.querySelectorAll('select')).find((s) =>
           (document.querySelector('label[for="' + s.id + '"]')?.innerText || '').includes('O que fazer com esta unidade'),

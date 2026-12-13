@@ -68,14 +68,14 @@ export function sourceLabel(source: InformedAmountSource): string {
 /** Dinheiro sem converter ausência em zero e sem confundir zero informado com ausente. */
 export function describeMoney(cents: MoneyCents | null, isExplicitZero: boolean): string {
   if (cents === null) {
-    return 'Ausente'
+    return 'Sem dado'
   }
   return isExplicitZero ? `${formatBrlCents(cents)} (zero informado)` : formatBrlCents(cents)
 }
 
 export function describeQuantity(quantity: number | null): string {
   if (quantity === null) {
-    return 'Ausente'
+    return 'Sem dado'
   }
   return quantity === 0 ? '0 (zero informado)' : String(quantity)
 }

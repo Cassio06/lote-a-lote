@@ -21,7 +21,7 @@ import {
   selectAllReadyKeepingConfirmed,
   type RowStatusFilter,
 } from './migrationModel'
-import { IssueList, Notice, Stat } from './migrationUi'
+import { MigrationTable, IssueList, Notice, Stat } from './migrationUi'
 import { SalesRowItem, StockRowItem } from './PreparedRows'
 import { SheetCoverage } from './SheetCoverage'
 
@@ -235,7 +235,7 @@ export function SheetPreviewPanel({ preview, selection, onChangeSelection }: She
           </p>
 
           {visible.length > 0 ? (
-            <ul aria-label="Linhas da prévia" className="flex min-w-0 flex-col gap-2.5">
+            <MigrationTable label="Linhas da prévia" detail="Valores e pendências">
               {isStock
                 ? (visible as readonly PreparedStockRow[]).map((row) => (
                     <StockRowItem
@@ -253,7 +253,7 @@ export function SheetPreviewPanel({ preview, selection, onChangeSelection }: She
                       onToggle={() => toggle(row.id)}
                     />
                   ))}
-            </ul>
+            </MigrationTable>
           ) : null}
 
           {pageCount > 1 ? (

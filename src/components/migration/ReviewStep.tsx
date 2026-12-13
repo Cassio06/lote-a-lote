@@ -11,7 +11,7 @@ import {
   PendingPoliciesNote,
 } from './EffectSummary'
 import { ExpenseReviewRow } from './ExpenseReviewRow'
-import { Notice, SheetTabs, Stat } from './migrationUi'
+import { MigrationTable, Notice, SheetTabs, Stat } from './migrationUi'
 import type { PendingMigrationSnapshot } from './pendingMigrationController'
 import {
   canMarkCostAbsent,
@@ -333,7 +333,7 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
             </p>
 
             {visible.length > 0 ? (
-              <ul aria-label="Linhas e despesas em revisão" className="flex min-w-0 flex-col gap-3">
+              <MigrationTable label="Linhas e despesas em revisão" detail="Conferência">
                 {visible.map((item) =>
                   item.kind === 'sales' ? (
                     <SalesReviewRow
@@ -355,7 +355,7 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
                     />
                   ),
                 )}
-              </ul>
+              </MigrationTable>
             ) : null}
 
             {pageCount > 1 ? (

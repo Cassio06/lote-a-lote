@@ -232,11 +232,12 @@ interface ConfirmationReportProps {
   readonly message: string
   readonly labels: Readonly<Record<string, string>>
   readonly onDismiss: () => void
+  readonly onContinueToOpening?: () => void
   readonly onNewPreparation: () => void
 }
 
 /** Relatório auditável do lote: recibo imutável do servidor, por linha, despesa e arquivo. */
-export function ConfirmationReport({ receipt, message, labels, onDismiss, onNewPreparation }: ConfirmationReportProps) {
+export function ConfirmationReport({ receipt, message, labels, onDismiss, onNewPreparation, onContinueToOpening }: ConfirmationReportProps) {
   const headingRef = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
@@ -268,7 +269,12 @@ export function ConfirmationReport({ receipt, message, labels, onDismiss, onNewP
       <BatchReceiptBody receipt={receipt} labels={labels} />
 
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-        <button type="button" onClick={onNewPreparation} className={PRIMARY_BUTTON}>
+        {onContinueToOpening ? (
+          <button type="button" onClick={onContinueToOpening} className={PRIMARY_BUTTON}>
+            Ir para 5. Abertura
+          </button>
+        ) : null}
+        <button type="button" onClick={onNewPreparation} className={onContinueToOpening ? SECONDARY_BUTTON : PRIMARY_BUTTON}>
           Preparar outro lote
         </button>
         <button type="button" onClick={onDismiss} className={SECONDARY_BUTTON}>
