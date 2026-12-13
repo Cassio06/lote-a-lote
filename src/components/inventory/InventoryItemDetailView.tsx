@@ -1307,11 +1307,6 @@ export function InventoryItemDetailView({
                     </div>
                   ) : null}
 
-                  <p className="text-xs leading-relaxed text-[var(--hm-text-muted)]">
-                    Escopo atual (EST-01 a EST-03 e NEG-04): fotos privadas (EST-04), caixa e
-                    pagamentos (FIN-01), reservas, vendas, trocas e faixas de alerta de giro (D-08 /
-                    ALT-01) pertencem às tarefas próprias.
-                  </p>
                 </section>
 
                 {/* Peça devolvida e descarte (NEG-04): liberar a peça continua sendo só pela avaliação (EST-03) */}
@@ -1750,7 +1745,7 @@ export function InventoryItemDetailView({
                   )}
                 </section>
 
-                {/* Custos diretos pré-venda (D-05) */}
+                {/* Custos diretos antes da venda */}
                 <section
                   aria-labelledby="titulo-custos-diretos"
                   className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
@@ -1760,7 +1755,7 @@ export function InventoryItemDetailView({
                       id="titulo-custos-diretos"
                       className="text-base font-bold text-[var(--hm-text)] sm:text-lg"
                     >
-                      Custos diretos pré-venda (D-05)
+                      Custos diretos antes da venda
                     </h2>
                     <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
                       Lançamentos imutáveis vinculados uma única vez ao evento de teste ou reparo

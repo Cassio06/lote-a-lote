@@ -69,6 +69,7 @@ import {
 } from '../adjustments'
 import { InventoryItemDetailView } from './InventoryItemDetailView'
 import { InventoryStatusBadge } from './InventoryStatusBadge'
+import { useInventoryQuickActions } from './useInventoryQuickActions'
 
 interface InventorySectionProps {
   readonly userId: string
@@ -785,6 +786,19 @@ export function InventorySection({
     })
   }
 
+  const quickActions = useInventoryQuickActions({
+    service,
+    userId,
+    companyId,
+    page: listState.status === 'loaded' && listState.scope === activeScope ? listState.page : null,
+    locked: pendingMarker !== null || pendingTechnicalMarker !== null || reconciling || abandoning || autoReconciling,
+    onSellItem,
+    onReserveItem,
+    onMarkersChanged: syncPendingMarker,
+    onSessionExpired,
+    onReload: triggerReload,
+  })
+
   if (selectedItemId !== null) {
     if (!service) {
       return (
@@ -1471,8 +1485,11 @@ export function InventorySection({
             </span>
           </div>
 
+          {quickActions.bulkBar}
+
           <DataTable
             label="Unidades em estoque"
+            rowActions={(row) => quickActions.rowActions(row)}
             rows={pageData.items}
             rowKey={({ item }) => item.id}
             openRow={({ item }) => ({
@@ -1561,7 +1578,7 @@ export function InventorySection({
                 } },
               { label: 'Preço anunciado', numeric: true, cell: (row) => {
                   const priceDesc = describeListedPrice(row.item.listed_price_cents)
-                  return (
+                  return quickActions.priceCell(row, (
                   <>
                     <p
                       className={[
@@ -1577,7 +1594,7 @@ export function InventorySection({
                       {priceDesc.note}
                     </p>
                   </>
-                )
+                  ))
                 } },
             ]}
           />
