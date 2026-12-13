@@ -279,7 +279,7 @@ function MonthComparison({
         <section id={panelId} aria-label="Comparação entre meses" className="flex min-w-0 flex-col gap-3">
           <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
             <label htmlFor={leftId} className="flex min-w-0 flex-col gap-1">
-              <span className={FIELD_LABEL}>Competência A (base)</span>
+              <span className={FIELD_LABEL}>Mês de referência</span>
               <select
                 id={leftId}
                 className={FIELD}
@@ -294,7 +294,7 @@ function MonthComparison({
               </select>
             </label>
             <label htmlFor={rightId} className="flex min-w-0 flex-col gap-1">
-              <span className={FIELD_LABEL}>Competência B (comparada)</span>
+              <span className={FIELD_LABEL}>Mês comparado</span>
               <select
                 id={rightId}
                 className={FIELD}
@@ -310,8 +310,8 @@ function MonthComparison({
             </label>
           </div>
           <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
-            <ComparisonColumn roleLabel="Competência A (base)" point={left} />
-            <ComparisonColumn roleLabel="Competência B (comparada)" point={right} />
+            <ComparisonColumn roleLabel="Mês de referência" point={left} />
+            <ComparisonColumn roleLabel="Mês comparado" point={right} />
           </div>
           <dl className="grid min-w-0 grid-cols-1">
             <Fact

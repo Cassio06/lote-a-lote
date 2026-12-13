@@ -1,6 +1,7 @@
+import { useToast } from '../ui/Toast'
 import './operationsLayout.css'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { DEFAULT_RESERVATION_LIST_QUERY, type ReservationListQuery } from '../../domain/reservations'
+import { DEFAULT_RESERVATION_LIST_QUERY } from '../../domain/reservations'
 import type { ReservationsSectionProps, ReservationsService } from '../../reservations/types'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { AlertTriangleIcon, CheckCircleIcon } from '../Icons'
@@ -8,14 +9,20 @@ import { PendingReservationCommandPanel } from './PendingReservationCommandPanel
 import { getPendingReservationController } from './pendingReservationController'
 import { ReservationCreateView } from './ReservationCreateView'
 import { ReservationDetailView } from './ReservationDetailView'
+import type { TodayReservationFilter } from '../dashboard/todayReservations'
 import { ReservationListView } from './ReservationListView'
+import type { ReservationScreenQuery } from './reservationListQuery'
+
+type ReservationScreenProps = ReservationsSectionProps & {
+  readonly initialFilter?: TodayReservationFilter
+}
 
 type View =
   | { readonly kind: 'list' }
   | { readonly kind: 'create'; readonly itemIds: readonly string[] }
   | { readonly kind: 'detail'; readonly reservationId: string }
 
-export function ReservationsSection({ service, ...props }: ReservationsSectionProps) {
+export function ReservationsSection({ service, ...props }: ReservationScreenProps) {
   if (!service) {
     return (
       <p role="alert" className="hm-surface mx-auto rounded-2xl p-6 text-sm">
@@ -29,6 +36,8 @@ export function ReservationsSection({ service, ...props }: ReservationsSectionPr
     props.companyId,
     props.initialReservationId ?? '',
     props.initialView ?? '',
+    props.initialFilter?.status ?? '',
+    props.initialFilter?.status === 'open' ? props.initialFilter.expiresThrough : '',
     props.initialItemIds?.join(',') ?? '',
   ].join(':')
   return <ReservationsWorkspace key={key} service={service} {...props} />
@@ -55,6 +64,7 @@ function ReservationsWorkspace({
   initialReservationId = null,
   initialItemIds,
   initialView,
+  initialFilter,
   detailBackLabel,
   onDetailBackOverride,
   onOpenInventoryItem,
@@ -64,7 +74,7 @@ function ReservationsWorkspace({
   onOpenSale,
   onSessionExpired,
   onPendingMarkerChanged,
-}: ReservationsSectionProps & { readonly service: ReservationsService }) {
+}: ReservationScreenProps & { readonly service: ReservationsService }) {
   // O marcador pendente é lido já na primeira renderização, antes de qualquer ação possível.
   const controller = useMemo(
     () => getPendingReservationController(service, userId, companyId),
@@ -75,7 +85,7 @@ function ReservationsWorkspace({
     initialViewFor({ initialReservationId, initialView, initialItemIds }),
   )
   const [returnFocusId, setReturnFocusId] = useState<string | null>(null)
-  const [query, setQuery] = useState<ReservationListQuery>(DEFAULT_RESERVATION_LIST_QUERY)
+  const [query, setQuery] = useState<ReservationScreenQuery>(() => ({ ...DEFAULT_RESERVATION_LIST_QUERY, ...initialFilter }))
   const [seenConfirmed, setSeenConfirmed] = useState(snapshot.confirmed)
 
   useEffect(() => {
@@ -97,15 +107,27 @@ function ReservationsWorkspace({
   }
 
   const resolutionRef = useRef<HTMLDivElement>(null)
+  const { show } = useToast()
+  const notifiedConfirmation = useRef(snapshot.confirmed)
   const seenResolutionId = useRef(resolution?.id ?? null)
 
   useEffect(() => {
+    if (resolution && notifiedConfirmation.current !== snapshot.confirmed) {
+      notifiedConfirmation.current = snapshot.confirmed
+      const message = {
+        create_reservation: 'Reserva salva.',
+        record_reservation_payment: 'Pagamento salvo.',
+        record_reservation_refund: 'Devolução salva.',
+        close_reservation: 'Encerramento salvo.',
+      }[resolution.commandType]
+      show(message, 'success')
+    }
     const id = resolution?.id ?? null
     if (seenResolutionId.current !== id) {
       seenResolutionId.current = id
       resolutionRef.current?.focus()
     }
-  }, [resolution])
+  }, [resolution, show, snapshot.confirmed])
 
   const viewedId = view.kind === 'detail' ? view.reservationId : null
 

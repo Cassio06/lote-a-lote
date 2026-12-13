@@ -1,6 +1,7 @@
 import { MAX_RESERVATION_PAGE_SIZE } from '../../domain/reservations'
 import type { ReservationsService } from '../../reservations/types'
 import { addDaysToBusinessDate } from '../alerts/alertsModel'
+import { isOpenThrough } from '../reservations/reservationListQuery'
 
 export type TodayReservationFilter =
   | { readonly status: 'expired_pending' }
@@ -27,9 +28,7 @@ export async function readTodayReservations(
       firstDate = data.businessDate
       expiresThrough = addDaysToBusinessDate(firstDate, 3)
     }
-    dueSoon += data.items.filter(({ displayState, expiresOn }) =>
-      displayState === 'open' && expiresOn >= data.businessDate && expiresOn <= expiresThrough,
-    ).length
+    dueSoon += data.items.filter((item) => isOpenThrough(item, data.businessDate, expiresThrough)).length
     if (!data.hasMore) {
       return { ok: true, data: { dueSoon, expiresThrough, expired: data.totals.expiredPendingCount } } as const
     }

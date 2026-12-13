@@ -1,3 +1,4 @@
+import { CancelAttemptButton } from '../ui/ConfirmDialog'
 import { useEffect, useRef } from 'react'
 import { formatBrlCents, formatIsoDatePtBr, formatTimestampPtBr } from '../../domain/acquisitions'
 import { parseMoneyCents } from '../../domain/contracts'
@@ -213,14 +214,13 @@ export function PendingSaleCommandPanel({
                 {copy.resend}
               </button>
             ) : null}
-            <button
-              type="button"
+            <CancelAttemptButton
               disabled={busy}
-              onClick={() => void controller.abandon()}
+              onConfirm={() => void controller.abandon()}
               className={SECONDARY_BUTTON}
             >
               Cancelar tentativa anterior
-            </button>
+            </CancelAttemptButton>
           </>
         ) : null}
         {saleId && saleId !== viewedSaleId ? (

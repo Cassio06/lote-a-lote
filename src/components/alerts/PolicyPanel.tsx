@@ -1,3 +1,4 @@
+import { useToast } from '../ui/Toast'
 import { DataTable } from '../ui/DataTable'
 /**
  * Política de envelhecimento por categoria (RF-09 / D-08): limites crescentes de atenção, parado e
@@ -75,6 +76,7 @@ function flagLabel(on: boolean, subject: string): string {
 }
 
 export function PolicyPanel({ service, categoryOptions, timezone, onSessionExpired, onPolicyChanged }: PolicyPanelProps) {
+  const { show } = useToast()
   const [load, setLoad] = useState<PoliciesLoad>({ kind: 'loading' })
   const [reloadToken, setReloadToken] = useState(0)
   const [editing, setEditing] = useState<Editing | null>(null)
@@ -159,6 +161,7 @@ export function PolicyPanel({ service, categoryOptions, timezone, onSessionExpir
     setEditing(null)
     setConflict(null)
     await refreshPolicies()
+    show('Prazo da categoria salvo.', 'success')
     announce(`Política de ${result.data.policy.category} salva (versão ${result.data.policy.version}). Fila reavaliada: ${describeEvaluation(result.data.evaluation)}.`)
     onPolicyChanged(result.data.evaluation)
     return null
@@ -186,6 +189,7 @@ export function PolicyPanel({ service, categoryOptions, timezone, onSessionExpir
     }
     setRemoving(null)
     await refreshPolicies()
+    show('Prazo da categoria removido.', 'success')
     announce(`Política de ${result.data.deletedCategory} removida. A categoria volta aos limites padrão. Fila reavaliada: ${describeEvaluation(result.data.evaluation)}.`)
     onPolicyChanged(result.data.evaluation)
   }

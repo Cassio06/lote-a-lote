@@ -1,5 +1,8 @@
+import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { useToast } from '../ui/Toast'
 import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { formatCentsForInput, parseBrlInputToCents } from '../../domain/acquisitions'
+import { formatBrlCents, formatCentsForInput, parseBrlInputToCents } from '../../domain/acquisitions'
+import type { MoneyCents } from '../../domain/contracts'
 import { validateListedPriceInput } from '../../domain/inventory'
 import type { InventoryListItem, InventoryPage, InventoryService } from '../../inventory/types'
 import { BookmarkIcon, CheckCircleIcon, ShoppingBagIcon, TagIcon } from '../Icons'
@@ -31,7 +34,11 @@ interface Options {
   readonly onReload: () => void
 }
 
-type Dialog = { readonly kind: BatchKind } | null
+type BatchReview = { readonly targets: readonly InventoryListItem[] } & (
+  | { readonly kind: 'release' }
+  | { readonly kind: 'price'; readonly priceCents: MoneyCents }
+)
+
 interface Progress {
   readonly kind: BatchKind
   readonly done: number
@@ -45,8 +52,10 @@ const btnPrimary =
 
 export function useInventoryQuickActions(opts: Options) {
   const { service, userId, companyId, page, locked, onSellItem, onReserveItem } = opts
+  const { show } = useToast()
+  const [review, setReview] = useState<BatchReview | null>(null)
   const [selectedIds, setSelected] = useState<ReadonlySet<string>>(new Set())
-  const [dialog, setDialog] = useState<Dialog>(null)
+  const [priceDialogOpen, setPriceDialogOpen] = useState(false)
   const [bulkPriceInput, setBulkPriceInput] = useState('')
   const [dialogError, setDialogError] = useState<string | null>(null)
   const [progress, setProgress] = useState<Progress | null>(null)
@@ -108,6 +117,7 @@ export function useInventoryQuickActions(opts: Options) {
     const outcome = await releaseFromTriage(ctx, row)
     busyRef.current = false
     setRowBusyId(null)
+    if (outcome.status === 'done') show(outcome.message, 'success')
     setNotice(messageFor(outcome))
     opts.onReload()
   }
@@ -131,6 +141,7 @@ export function useInventoryQuickActions(opts: Options) {
       return
     }
     setEditingId(null)
+    if (outcome.status === 'done') show(outcome.message, 'success')
     setNotice(messageFor(outcome))
     opts.onReload()
   }
@@ -142,29 +153,30 @@ export function useInventoryQuickActions(opts: Options) {
     setEditingId(row.item.id)
   }
 
-  async function runBulk(kind: BatchKind) {
-    if (!ctx || busyRef.current) return
-    let targets: readonly InventoryListItem[]
-    let run: (row: InventoryListItem) => Promise<QuickOutcome>
-    if (kind === 'release') {
-      targets = releasable
-      run = (row) => releaseFromTriage(ctx, row)
-    } else {
-      const parsed = parseBrlInputToCents(bulkPriceInput)
-      if (!parsed.ok || parsed.value === null) {
-        setDialogError(parsed.ok ? 'Informe o preço em reais (use 0,00 para zero declarado).' : parsed.error)
-        return
-      }
-      const cents = parsed.value
-      targets = priceable.filter((row) => row.item.listed_price_cents !== cents)
-      if (targets.length === 0) {
-        setDialogError('Todas as unidades selecionadas já estão com esse preço.')
-        return
-      }
-      run = (row) => changeRowPrice(ctx, row, cents)
+  function reviewPrice() {
+    const parsed = parseBrlInputToCents(bulkPriceInput)
+    if (!parsed.ok || parsed.value === null) {
+      setDialogError(parsed.ok ? 'Informe o preço em reais (use 0,00 para preço zero).' : parsed.error)
+      return
     }
+    const cents = parsed.value
+    const targets = priceable.filter((row) => row.item.listed_price_cents !== cents)
+    if (targets.length === 0) {
+      setDialogError('Todas as unidades selecionadas já estão com esse preço.')
+      return
+    }
+    setPriceDialogOpen(false)
+    setReview({ kind: 'price', targets, priceCents: cents })
+  }
+
+  async function runBulk(batch: BatchReview) {
+    if (!ctx || busyRef.current || blocked) return
+    const { kind, targets } = batch
+    const run = batch.kind === 'release'
+      ? (row: InventoryListItem) => releaseFromTriage(ctx, row)
+      : (row: InventoryListItem) => changeRowPrice(ctx, row, batch.priceCents)
+    setReview(null)
     busyRef.current = true
-    setDialog(null)
     setDialogError(null)
     setNotice(null)
     setReport(null)
@@ -173,6 +185,7 @@ export function useInventoryQuickActions(opts: Options) {
     busyRef.current = false
     setProgress(null)
     setReport({ kind, data })
+    if (data.succeeded > 0) show(kind === 'release' ? 'Liberações registradas.' : 'Preços salvos.', 'success')
     const failedIds = new Set(data.failures.map((failure) => failure.itemId))
     setSelected(failedIds)
     opts.onReload()
@@ -192,7 +205,7 @@ export function useInventoryQuickActions(opts: Options) {
             {selectedRows.length} {selectedRows.length === 1 ? 'selecionada' : 'selecionadas'}
           </span>
           {releasable.length > 0 ? (
-            <button type="button" className={btnPrimary} disabled={bulkDisabled} onClick={() => setDialog({ kind: 'release' })}>
+            <button type="button" className={btnPrimary} disabled={bulkDisabled} onClick={() => setReview({ kind: 'release', targets: releasable })}>
               <CheckCircleIcon className="h-4 w-4 shrink-0" />
               Liberar {releasable.length} {releasable.length === 1 ? 'selecionada' : 'selecionadas'}
             </button>
@@ -205,7 +218,7 @@ export function useInventoryQuickActions(opts: Options) {
               onClick={() => {
                 setBulkPriceInput('')
                 setDialogError(null)
-                setDialog({ kind: 'price' })
+                setPriceDialogOpen(true)
               }}
             >
               <TagIcon className="h-4 w-4 shrink-0" />
@@ -267,18 +280,32 @@ export function useInventoryQuickActions(opts: Options) {
         </p>
       ) : null}
 
-      {dialog ? (
+      {priceDialogOpen ? (
         <BulkDialog
-          kind={dialog.kind}
-          count={dialog.kind === 'release' ? releasable.length : priceable.length}
+          count={priceable.length}
           priceInput={bulkPriceInput}
           onPriceInput={setBulkPriceInput}
           error={dialogError}
           onCancel={() => {
-            setDialog(null)
+            setPriceDialogOpen(false)
             setDialogError(null)
           }}
-          onConfirm={() => void runBulk(dialog.kind)}
+          onReview={reviewPrice}
+        />
+      ) : null}
+      {review ? (
+        <ConfirmDialog
+          open
+          title={review.kind === 'release' ? 'Liberar para venda?' : 'Aplicar o novo preço?'}
+          description={review.kind === 'release'
+            ? `Unidades a liberar: ${review.targets.length}. Cada unidade recebe um registro de inspeção.`
+            : `Novo preço: ${formatBrlCents(review.priceCents)}. Unidades afetadas: ${review.targets.length}.`}
+          confirmLabel={review.kind === 'release' ? 'Liberar' : 'Aplicar preço'}
+          cancelLabel="Cancelar"
+          tone="default"
+          confirmDisabled={blocked || !ctx}
+          onCancel={() => setReview(null)}
+          onConfirm={() => void runBulk(review)}
         />
       ) : null}
     </>
