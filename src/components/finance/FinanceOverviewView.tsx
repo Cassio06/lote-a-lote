@@ -33,7 +33,7 @@ import { buildFinanceCsv } from '../../finance/financeCsv'
 import { OpeningBalancesPanel } from './OpeningBalancesPanel'
 import { PlusIcon, RefreshIcon } from '../Icons'
 import { PageHeader } from '../layout/PageHeader'
-import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from './financeStyles'
+import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, TABLE, TBODY, TD, TH, THEAD, TR, dueTone } from './financeStyles'
 import type {
   ObligationAttempt,
   PendingFinanceController,
@@ -98,25 +98,6 @@ const STATUS_FILTER_LABELS: Record<FinanceObligationStatusFilter, string> = {
 }
 
 const ORIGINS = Object.keys(CASH_ENTRY_ORIGIN_LABELS) as CashEntryOrigin[]
-
-const TABLE = 'w-full min-w-0 border-collapse text-left'
-const THEAD = 'sr-only sm:not-sr-only sm:table-header-group'
-const TH = 'px-3 py-2 text-xs font-medium text-[var(--hm-text-muted)] sm:border-b sm:border-[var(--hm-border)]'
-const TBODY = 'flex flex-col gap-3 sm:table-row-group'
-const TR = 'hm-surface-subtle flex min-w-0 flex-col gap-2 rounded-xl p-4 sm:table-row sm:rounded-none sm:bg-transparent sm:p-0 sm:[&>td]:border-b sm:[&>td]:border-[var(--hm-border)]'
-const TD = 'min-w-0 sm:table-cell sm:px-3 sm:py-3 sm:align-top'
-
-/** Vencimento destacado: vermelho quando vencida; âmbar quando vence em até 7 dias. Só apresentação. */
-function dueTone(
-  obligation: { readonly isOverdue: boolean; readonly dueDate: string | null; readonly status: string },
-  businessDate: string,
-): 'overdue' | 'soon' | null {
-  if (obligation.status === 'paid') return null
-  if (obligation.isOverdue) return 'overdue'
-  if (!obligation.dueDate) return null
-  const days = (Date.parse(`${obligation.dueDate}T00:00:00Z`) - Date.parse(`${businessDate}T00:00:00Z`)) / 86_400_000
-  return days >= 0 && days <= 7 ? 'soon' : null
-}
 
 function describePeriod({ dateFrom, dateTo }: FinanceQuery): string {
   if (dateFrom && dateTo) {
@@ -1100,7 +1081,7 @@ export function FinanceOverviewView({
               controller={controller} query={service.queryOpeningSettlements} locked={locked} />
           )}
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
+          <div className="grid grid-cols-1 gap-6">
             <Panel
               id="titulo-obrigacoes"
               title="Obrigações"
@@ -1256,6 +1237,7 @@ export function FinanceOverviewView({
                       <thead className={THEAD}>
                         <tr>
                           <th scope="col" className={TH}>Movimento</th>
+                          <th scope="col" className={`${TH} sm:text-right`}>Valor</th>
                           <th scope="col" className={TH}>Origem e meio</th>
                           <th scope="col" className={TH}>Ações</th>
                         </tr>
@@ -1264,12 +1246,18 @@ export function FinanceOverviewView({
                         {data.cashEntries.map((entry) => (
                           <tr key={entry.id} className={TR}>
                             <td className={`${TD} tabular-nums`}>
-                              <p className={`text-sm font-semibold break-words ${entry.entryDirection === 'outflow' ? 'text-[var(--hm-text)]' : 'text-[var(--hm-gain)]'}`}>
-                                {entry.entryDirection === 'outflow' ? 'Saída' : 'Entrada'} de{' '}
-                                {formatBrlCents(entry.amountCents)} em{' '}
-                                {formatIsoDatePtBr(entry.effectiveDate)}
+                              <p className="text-sm font-semibold text-[var(--hm-text)] sm:text-xs sm:text-[var(--hm-text-secondary)]">
+                                <span aria-hidden="true">{formatIsoDatePtBr(entry.effectiveDate)}</span>
+                                <span className="sr-only">
+                                  {entry.entryDirection === 'outflow' ? 'Saída' : 'Entrada'} de{' '}
+                                  {formatBrlCents(entry.amountCents)} em{' '}
+                                  {formatIsoDatePtBr(entry.effectiveDate)}
+                                </span>
                               </p>
                               <p className="text-sm break-words text-[var(--hm-text)]">{entry.description}</p>
+                            </td>
+                            <td className={`${TD} text-sm font-semibold tabular-nums sm:text-right ${entry.entryDirection === 'outflow' ? 'text-[var(--hm-text)]' : 'text-[var(--hm-gain)]'}`}>
+                              <span aria-hidden="true">{entry.entryDirection === 'outflow' ? '−' : '+'}{formatBrlCents(entry.amountCents)}</span>
                             </td>
                             <td className={`${TD} text-xs break-words text-[var(--hm-text-secondary)]`}>
                               {CASH_ENTRY_ORIGIN_LABELS[entry.entryOrigin]} ·{' '}

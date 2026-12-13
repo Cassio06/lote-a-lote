@@ -3,10 +3,10 @@
  * Cada posição mostra lucro, ROI, prazos e capital juntos e abre a ficha da aquisição.
  */
 import { useId, type MouseEvent } from 'react'
-import type { Bi03LotPerformance, Bi03PerformanceReport, Bi03RankingMetric } from '../../../analytics'
+import type { Bi03PerformanceReport, Bi03RankingMetric } from '../../../analytics'
 import { SECONDARY_BUTTON } from '../../finance/financeStyles'
 import { describeMoney, describePercent } from '../analyticsModel'
-import { EmptyNote, Stat } from '../analyticsUi'
+import { EmptyNote } from '../analyticsUi'
 import {
   RANKING_DEFINITIONS,
   RANKING_ORDER,
@@ -27,39 +27,6 @@ export interface RankingsViewProps {
   readonly metric: Bi03RankingMetric
   readonly onMetricChange: (metric: Bi03RankingMetric) => void
   readonly onOpenLot: OpenLot
-}
-
-function Comparison({ lot, ranked }: { readonly lot: Bi03LotPerformance; readonly ranked: Bi03RankingMetric }) {
-  return (
-    <dl className="grid grid-cols-1 gap-2 min-[560px]:grid-cols-2 lg:grid-cols-3">
-      {ranked !== 'realizedProfit' ? (
-        <Stat label="Lucro realizado">
-          <Figure display={describeMoney(lot.realized.accumulatedRealizedProfit)} />
-        </Stat>
-      ) : null}
-      {ranked !== 'knownRoi' ? (
-        <Stat label="ROI conhecido">
-          <Figure display={describePercent(lot.realized.roiPercent)} />
-        </Stat>
-      ) : null}
-      {ranked !== 'recoveryDays' ? (
-        <Stat label="Dias até cobrir o contratado">
-          <Figure display={describeDayCount(lot.recovery.recoveryDays)} />
-        </Stat>
-      ) : null}
-      {ranked !== 'closureDays' ? (
-        <Stat label="Dias até o encerramento">
-          <Figure display={describeDayCount(lot.closureDays)} />
-        </Stat>
-      ) : null}
-      <Stat label="Valor contratado">
-        <Figure display={describeAmount(lot.recovery.contractedComparableCents)} />
-      </Stat>
-      <Stat label="Principal pago">
-        <Figure display={describeKnownAmount(lot.recovery.principalPaidCents, lot.recovery.principalIncompleteReason)} />
-      </Stat>
-    </dl>
-  )
 }
 
 export function RankingsView({ report, metric, onMetricChange, onOpenLot }: RankingsViewProps) {
@@ -90,43 +57,79 @@ export function RankingsView({ report, metric, onMetricChange, onOpenLot }: Rank
         {ranking.ranked.length === 0 ? (
           <EmptyNote>Nenhuma aquisição tem evidência suficiente para este ranking. Os motivos aparecem abaixo.</EmptyNote>
         ) : (
-          <ol aria-label={`Ranking: ${definition.title}`} className="flex min-w-0 flex-col gap-3">
-            {ranking.ranked.map((entry) => {
-              const lot = lots.get(entry.acquisitionId)
-              return (
-                <li key={entry.acquisitionId} data-ranked={entry.acquisitionId} className="hm-surface-subtle flex min-w-0 flex-col gap-3 rounded-xl p-3.5">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold break-words text-[var(--hm-text)]">
-                        <span className="tabular-nums">{entry.rank}º</span> · {titleOf(entry.acquisitionId)}
-                      </p>
-                      {entry.isTied ? (
-                        <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-                          Empate com {entry.tiedAcquisitionIds.map(titleOf).join(', ')}
-                        </p>
-                      ) : null}
-                    </div>
-                    <p className="min-w-0 text-right">
-                      <span className="block text-xs text-[var(--hm-text-secondary)]">{definition.valueLabel}</span>
-                      <span className="block text-lg font-bold break-words text-[var(--hm-text)] tabular-nums">
+          <div className="hm-bi-table-wrap">
+            <table className="hm-bi-table text-sm" data-ranking={metric}>
+              <caption className="sr-only">Ranking: {definition.title}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Posição</th>
+                  <th scope="col">Aquisição</th>
+                  <th scope="col" data-numeric="true">{definition.valueLabel}</th>
+                  {metric !== 'realizedProfit' ? <th scope="col" data-numeric="true">Lucro realizado</th> : null}
+                  {metric !== 'knownRoi' ? <th scope="col" data-numeric="true">ROI conhecido</th> : null}
+                  {metric !== 'recoveryDays' ? <th scope="col" data-numeric="true">Dias até cobrir o contratado</th> : null}
+                  {metric !== 'closureDays' ? <th scope="col" data-numeric="true">Dias até o encerramento</th> : null}
+                  <th scope="col" data-numeric="true">Valor contratado</th>
+                  <th scope="col" data-numeric="true">Principal pago</th>
+                  <th scope="col"><span className="sr-only">Ações</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {ranking.ranked.map((entry) => {
+                  const lot = lots.get(entry.acquisitionId)
+                  return (
+                    <tr key={entry.acquisitionId} data-ranked={entry.acquisitionId}>
+                      <th scope="row" className="font-bold text-[var(--hm-text)]">
+                        <span className="tabular-nums">{entry.rank}º</span>
+                      </th>
+                      <td data-label="Aquisição" className="text-left">
+                        <span className="block min-w-0 font-bold break-words text-[var(--hm-text)]">{titleOf(entry.acquisitionId)}</span>
+                        {entry.isTied ? (
+                          <span className="block text-xs break-words text-[var(--hm-text-secondary)]">
+                            Empate com {entry.tiedAcquisitionIds.map(titleOf).join(', ')}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td data-label={definition.valueLabel} data-numeric="true" className="font-semibold tabular-nums">
                         {formatRankingValue(metric, entry.value)}
-                      </span>
-                    </p>
-                  </div>
-                  {lot ? <Comparison lot={lot} ranked={metric} /> : null}
-                  <button
-                    type="button"
-                    onClick={(event) => onOpenLot(entry.detailRef, event)}
-                    data-open-lot={entry.detailRef}
-                    className={`${SECONDARY_BUTTON} self-start`}
-                    aria-label={`Ver ficha de ${titleOf(entry.acquisitionId)}`}
-                  >
-                    Ver ficha
-                  </button>
-                </li>
-              )
-            })}
-          </ol>
+                      </td>
+                      {lot && metric !== 'realizedProfit' ? (
+                        <td data-label="Lucro realizado" data-numeric="true"><Figure display={describeMoney(lot.realized.accumulatedRealizedProfit)} /></td>
+                      ) : null}
+                      {lot && metric !== 'knownRoi' ? (
+                        <td data-label="ROI conhecido" data-numeric="true"><Figure display={describePercent(lot.realized.roiPercent)} /></td>
+                      ) : null}
+                      {lot && metric !== 'recoveryDays' ? (
+                        <td data-label="Dias até cobrir o contratado" data-numeric="true"><Figure display={describeDayCount(lot.recovery.recoveryDays)} /></td>
+                      ) : null}
+                      {lot && metric !== 'closureDays' ? (
+                        <td data-label="Dias até o encerramento" data-numeric="true"><Figure display={describeDayCount(lot.closureDays)} /></td>
+                      ) : null}
+                      {lot ? (
+                        <>
+                          <td data-label="Valor contratado" data-numeric="true"><Figure display={describeAmount(lot.recovery.contractedComparableCents)} /></td>
+                          <td data-label="Principal pago" data-numeric="true">
+                            <Figure display={describeKnownAmount(lot.recovery.principalPaidCents, lot.recovery.principalIncompleteReason)} />
+                          </td>
+                        </>
+                      ) : null}
+                      <td data-label="">
+                        <button
+                          type="button"
+                          onClick={(event) => onOpenLot(entry.detailRef, event)}
+                          data-open-lot={entry.detailRef}
+                          className={`${SECONDARY_BUTTON} w-full sm:w-auto`}
+                          aria-label={`Ver ficha de ${titleOf(entry.acquisitionId)}`}
+                        >
+                          Ver ficha
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
 
         {ranking.excluded.length > 0 ? (

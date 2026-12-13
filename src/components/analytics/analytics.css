@@ -256,9 +256,10 @@
 
 .hm-bi-table-wrap {
   min-width: 0;
+  overflow-x: auto;
 }
 
-@media (max-width: 1023.98px) {
+@media (max-width: 639.98px) {
   .hm-bi-table,
   .hm-bi-table tbody,
   .hm-bi-table tr,
@@ -315,7 +316,7 @@
   }
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 640px) {
   .hm-bi-table {
     width: 100%;
     border-collapse: collapse;
