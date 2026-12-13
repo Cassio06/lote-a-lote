@@ -732,6 +732,13 @@ describe('BI-02 · Rankings, rentabilidade e giro no Supabase real (competência
     expect(legacyGroup.turnover.meanDays.status).toBe('unavailable')
     expect(legacyGroup.sellThrough.ratePercent).toMatchObject({ status: 'unavailable', reason: 'legacy_cohort_unknown' })
 
+    const combined = asReport(await bi02().queryRankings(companyAId, {
+      source: 'reconciled', groupBy: 'product', startDate: m2.first, endDate: m1.last,
+    }))
+    expect(groupOf(combined, 'product:Placa legada sintética BI-02').volume.bySource.legacyUnits).toBe(2)
+    expect(combined.groups.some((group) => group.volume.bySource.operationalUnits > 0)).toBe(true)
+    expect(combined.retrieval?.sections).toHaveLength(5)
+
     // Recorte que corta o mês: o registro mensal não é distribuído em dias e a cobertura fica parcial.
     const partialWindow = asReport(await bi02().queryRankings(companyAId, legacyQuery(m2.day(10), m2.day(20))))
     expect(partialWindow.coverage).toMatchObject({ declared: 'partial', verified: false, reason: 'partial_period_coverage' })
@@ -829,7 +836,7 @@ describe('BI-02 · Rankings, rentabilidade e giro no Supabase real (competência
     const anonCoverage = await fetch(`${restBase}/query_bi02_period_coverage`, { method: 'POST', headers: { apikey: publishableKey, 'Content-Type': 'application/json' }, body: coverageBody })
     expect([401, 403]).toContain(anonCoverage.status)
 
-    // Conciliada continua indisponível até a MIG-03, sem consultar dados.
+    // D-27 só combina fontes por produto, sem inferir categoria.
     const reconciled = await bi02().queryRankings(companyAId, { source: 'reconciled', startDate: m1.first, endDate: m1.last, groupBy: 'category' })
     expect(reconciled.ok).toBe(true)
     if (reconciled.ok) expect(reconciled.data).toMatchObject({ available: false, status: 'unavailable_pending_mig03' })

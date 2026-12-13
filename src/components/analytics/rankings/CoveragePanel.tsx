@@ -49,7 +49,8 @@ export function CoveragePanel({ report, groups }: CoveragePanelProps) {
             <summary className="cursor-pointer py-2 font-semibold">Cobertura por competência</summary>
             <ul className="list-disc space-y-1 pl-5">
               {report.coverage.intervals.map((interval) => (
-                <li key={interval.competenceKey}>
+                <li key={interval.source + interval.competenceKey}>
+                  {report.scope.source === 'reconciled' && (interval.source === 'legacy' ? 'Histórico · ' : 'Operação · ')}
                   {interval.competenceKey.split('-').reverse().join('/')} · {COVERAGE_BASIS_LABELS[interval.basis]}
                 </li>
               ))}

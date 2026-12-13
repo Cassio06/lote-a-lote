@@ -357,7 +357,7 @@ function ok(result: Awaited<ReturnType<ReturnType<typeof createSupabaseBi02Analy
 }
 
 describe('BI-02 · adaptador Supabase (unitário)', () => {
-  it('a visão conciliada não consulta o banco', async () => {
+  it('a visão conciliada fora de Produto não consulta o banco', async () => {
     const rpc = vi.fn()
     const result = await createSupabaseBi02AnalyticsService(client(rpc)).queryRankings(COMPANY_ID, { ...FEB_QUERY, source: 'reconciled' })
     expect(rpc).not.toHaveBeenCalled()

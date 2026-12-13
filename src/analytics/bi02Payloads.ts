@@ -266,7 +266,7 @@ export function buildBi02LegacyDataset(params: {
   return {
     companyId: params.companyId,
     timezone: params.timezone,
-    // Sem tabela de alias oficial confirmado: o legado permanece no grupo de classificação pendente.
+    // O agrupamento por produto usa o nome original. Não há alias de taxonomia confirmado.
     sales: params.saleRows.map((row) => ({ record: normalizeLegacySaleRow(row), alias: null })),
     coverage: params.coverage,
   }

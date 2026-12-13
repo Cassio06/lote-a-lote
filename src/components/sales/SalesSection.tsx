@@ -10,7 +10,8 @@ import {
   useAdjustmentSnapshot,
   type ItemVersionSource,
 } from '../adjustments'
-import { SECONDARY_BUTTON } from '../finance/financeStyles'
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
+import { LegacySalesView } from './LegacySalesView'
 import { AlertTriangleIcon, ArrowLeftIcon, CheckCircleIcon } from '../Icons'
 import { ConversionSaleView } from './ConversionSaleView'
 import { DirectSaleView } from './DirectSaleView'
@@ -21,6 +22,7 @@ import { SaleListView } from './SaleListView'
 import { WarrantyList, type WarrantyQuery } from './Warranties'
 
 type View =
+  | { readonly kind: 'history' }
   | { readonly kind: 'warranties' }
   | { readonly kind: 'list' }
   | { readonly kind: 'direct'; readonly itemIds: readonly string[] }
@@ -278,7 +280,20 @@ function SalesWorkspace({
         </div>
       ) : null}
 
-      {view.kind === 'warranties' ? (
+      {service.listLegacySales && (view.kind === 'list' || view.kind === 'history') ? (
+        <div role="group" aria-label="Origem das vendas" className="flex flex-wrap gap-2">
+          <button type="button" aria-pressed={view.kind === 'list'}
+            className={view.kind === 'list' ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+            onClick={() => setView({ kind: 'list' })}>Vendas</button>
+          <button type="button" aria-pressed={view.kind === 'history'}
+            className={view.kind === 'history' ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+            onClick={() => setView({ kind: 'history' })}>Histórico (planilhas)</button>
+        </div>
+      ) : null}
+
+      {view.kind === 'history' && service.listLegacySales ? (
+        <LegacySalesView companyId={companyId} read={service.listLegacySales} controller={controller} />
+      ) : view.kind === 'warranties' ? (
         <WarrantyList key={snapshot.revision} companyId={companyId} service={service} controller={controller}
           query={warrantyQuery} onChange={setWarrantyQuery} onBack={backToList} onOpen={openSale} />
       ) : view.kind === 'detail' ? (
