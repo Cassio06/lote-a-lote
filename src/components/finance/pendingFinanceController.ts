@@ -236,7 +236,7 @@ function createController(
 
   function resolveOpening(key: string) {
     resolve('record_opening_settlement', key, {
-      tone: 'success', obligationId: null, message: 'Movimento de abertura confirmado no caixa.',
+      tone: 'success', obligationId: null, message: 'Movimento de abertura confirmado.',
     }, true)
   }
 

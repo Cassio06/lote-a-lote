@@ -44,8 +44,8 @@ const SCRIPT_DIR = fileURLToPath(new URL('.', import.meta.url))
 const REPO_DIR = resolve(SCRIPT_DIR, '..')
 const VITE_BIN = resolve(REPO_DIR, 'node_modules', 'vite', 'bin', 'vite.js')
 
-const APP_PORT = 4179
-const CDP_PORT = 9228
+const APP_PORT = Number(process.env.MIG03_CONFIRM_E2E_APP_PORT || 4179)
+const CDP_PORT = Number(process.env.MIG03_CONFIRM_E2E_CDP_PORT || 9228)
 const CONFIRM_RPC_PATTERN = '/rest/v1/rpc/confirm_migration_opening'
 const MONTHLY_REGION = 'section[aria-label="Base mensal até o corte"]'
 const LEGACY_SHA = 'a'.repeat(64)
@@ -892,7 +892,7 @@ async function seedCompanyBPosition(pgClient, companyId, ownerId) {
     await pgClient.query(
       `insert into public.financial_obligations (company_id, obligation_origin, description, competence_date,
          original_amount_cents, paid_amount_cents, status, command_execution_id)
-       values ($1, 'general_expense', 'Obrigação sintética E2E B', current_date, 100000, 0, 'open', $2)`,
+       values ($1, 'general_expense', 'Obrigação sintética E2E B', (now() at time zone 'America/Sao_Paulo')::date, 100000, 0, 'open', $2)`,
       [companyId, await execution()],
     )
     await pgClient.query(
@@ -1016,20 +1016,21 @@ async function verifyPositionCard(cdp, expected, label) {
 }
 
 /** Na empresa com cobertura completa, cada movimento troca saldo por caixa ou vice-versa. */
-async function verifyOpeningSettlements(cdp, sidebar, net, db, companyId) {
+async function verifyOpeningSettlements(cdp, sidebar, net, db, companyId, today) {
+  const netCents = BigInt(net.replace(/[^0-9-]/g, ''))
   const panel = 'section[aria-labelledby="opening-accounts"]'
   const openFinance = async () => {
     await clickButton(cdp, 'Financeiro', sidebar)
     await waitForText(cdp, 'Vencimento desconhecido')
   }
-  const checkPosition = async (cash, incoming, outgoing) => {
+  const checkPosition = async (cash, incoming, outgoing, expectedNet = net) => {
     await setViewport(cdp, 1280, 900, false)
     const calls = cdp.positionCalls.length
     await openDashboard(cdp, sidebar)
     await waitForPositionCalls(cdp, calls + 1, 'Após baixa da abertura')
     await waitForText(cdp, 'Abertura ainda a receber')
     const card = await readPositionCard(cdp)
-    if (card.net?.text !== net || card.incomplete || card.facts.Caixa.text !== brl(cash) ||
+    if (card.net?.text !== expectedNet || card.incomplete || card.facts.Caixa.text !== brl(cash) ||
         card.facts['Abertura ainda a receber'].text !== brl(incoming) ||
         card.facts['Abertura ainda a pagar'].text !== brl(outgoing)) {
       throw new Error('Posição incorreta após movimento de abertura: ' + JSON.stringify(card.facts))
@@ -1043,7 +1044,7 @@ async function verifyOpeningSettlements(cdp, sidebar, net, db, companyId) {
     await assertLayout(cdp, 'Baixa de abertura em ' + width, width < 600)
   }
   await clickButton(cdp, 'Confirmar recebimento', panel)
-  await waitForText(cdp, 'Movimento de abertura confirmado no caixa.')
+  await waitForText(cdp, 'Movimento de abertura confirmado.')
   await waitForText(cdp, 'Restante R$ 449,99')
   await checkPosition(160001, 44999, 20000)
   await openFinance()
@@ -1059,6 +1060,50 @@ async function verifyOpeningSettlements(cdp, sidebar, net, db, companyId) {
   await waitForText(cdp, 'Motivo do estorno · Pagamento lançado por engano')
   await waitForText(cdp, 'Estorno de pagamento de abertura')
   await checkPosition(160001, 44999, 20000)
+  // D-25. A posição cai pelo valor da perda, sem nova saída de caixa.
+  const month = today.slice(0, 7)
+  const confirmResult = async (loss) => {
+    await selectDashboardSource(cdp, 'Consolidado conciliado')
+    const selector = JSON.stringify(`li[data-competence="${month}"]`)
+    await waitForCondition(cdp, `Boolean(document.querySelector(${selector})?.querySelector('dt'))`, 'competência da baixa')
+    const facts = await cdp.eval(`Object.fromEntries(Array.from(document.querySelector(${selector}).querySelectorAll('dt'),
+      dt => [dt.textContent, dt.nextElementSibling.textContent]))`)
+    if (loss) {
+      if (!facts['Perda de saldo de abertura']?.includes(brl(-12001)) ||
+          !facts['Resultado provisório']?.includes(brl(-112001))) {
+        throw new Error('Perda ou resultado após despesas divergente no Painel: ' + JSON.stringify(facts))
+      }
+      const csv = await downloadExport(cdp, 'Perda na abertura', 'csv')
+      const raw = key => csv.rows.find(row => row.dimensionKey === month && row.metricKey === key)?.rawValue
+      if (raw('reconciled_opening_loss') !== '-12001' || raw('reconciled_month_result') !== '-112001') {
+        throw new Error('Perda ou resultado divergente na exportação do Painel')
+      }
+    } else if (facts['Perda de saldo de abertura'] || facts['Resultado provisório']?.includes(brl(-112001))) {
+      throw new Error('Estorno não retirou a perda no Painel')
+    }
+    await selectDashboardSource(cdp, 'Operações do aplicativo')
+    await waitForText(cdp, 'Resultado por competência')
+  }
+  await openFinance()
+  await clickButton(cdp, 'Não vou receber', panel)
+  await setInputByLabel(cdp, 'Valor da baixa (R$)', '120,01')
+  await clickButton(cdp, 'Confirmar perda', panel)
+  await waitForText(cdp, 'Informe o motivo da baixa.')
+  await setInputByLabel(cdp, 'Motivo da baixa', 'Cliente não localizado')
+  await setViewport(cdp, 320, 800, true)
+  await assertLayout(cdp, 'Perda da abertura em 320', true)
+  await clickButton(cdp, 'Confirmar perda', panel)
+  await waitForText(cdp, 'Restante R$ 329,98')
+  await setViewport(cdp, 1280, 900, false)
+  await checkPosition(160001, 32998, 20000, brl(netCents - 12001n))
+  await confirmResult(true)
+  await openFinance()
+  await clickButton(cdp, 'Estornar perda', panel)
+  await setInputByLabel(cdp, 'Motivo do estorno', 'Cliente localizado')
+  await clickButton(cdp, 'Confirmar estorno', panel)
+  await waitForText(cdp, 'Motivo do estorno · Cliente localizado')
+  await checkPosition(160001, 44999, 20000)
+  await confirmResult(false)
   const movements = await db.query(
     `select c.entry_origin from public.cash_entries c join public.opening_settlements e
        on e.company_id = c.company_id and e.id = c.opening_settlement_id
@@ -2041,7 +2086,7 @@ async function main() {
       }
     }
 
-    await verifyOpeningSettlements(cdp, sidebar, positionCardB.net.text, pgClient, companyBId)
+    await verifyOpeningSettlements(cdp, sidebar, positionCardB.net.text, pgClient, companyBId, todayIso)
     await clickButton(cdp, 'Sair', sidebar, true)
     await waitForText(cdp, 'Entrar no Hardware Manager')
 
@@ -2294,6 +2339,7 @@ async function main() {
             sixComponentsMatchDatabase: true,
             missingCostPartialVersusDeclaredZeroComplete: true,
             openingSettlementsAndReversal: true,
+            openingLossResultAndReversal: true,
             unchangedNetPosition: true,
             companyIsolationAandB: true,
             historicalAndFutureDatesRejected: true,

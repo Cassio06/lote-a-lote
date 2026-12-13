@@ -1339,6 +1339,17 @@ describe('BI-04 · Consolidado conciliado sobre provas persistidas pela MIG-03 (
     expect(live({}, months.map(m => ({ ...m, closed: false, attested: false }))).reconciled.bestMonths).toEqual([])
   })
 
+  it('D-25 · separa perda e perdão no resultado e na exportação, sem mudar lucro nem recorde', () => {
+    const effects = { loss: 15_001n, gain: 2_000n }
+    const report = live({}, [october, { ...november, openingEffects: effects }, december])
+    expect(report.reconciled.bestMonths).toEqual(['2026-11'])
+    expect(report.reconciled.months[1]).toMatchObject({ realizedProfit: { value: 50_000n }, result: { value: 29_999n } })
+    const rows = buildBi04ExportDocument(report).rows.filter(row => row.dimensionKey === '2026-11')
+    expect(rows.find(row => row.metricKey === 'reconciled_opening_loss')?.rawValue).toBe('-15001')
+    expect(rows.find(row => row.metricKey === 'reconciled_opening_gain')?.rawValue).toBe('2000')
+    expect(rows.find(row => row.metricKey === 'reconciled_month_result')?.rawValue).toBe('29999')
+  })
+
   it('preserva centavos grandes, custo ausente, custo zero e despesas sem venda', () => {
     const missing = { ...november.history, revenue: 9007199254740993n, missing: 1, cost: null, profit: null }
     const expensesOnly = { ...october.history, count: 0, revenue: null, cost: null, profit: null }

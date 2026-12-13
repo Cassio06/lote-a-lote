@@ -426,7 +426,7 @@ jobs:
           SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
-          node scripts/verify-mig03-confirm-app-supabase-e2e.mjs
+          node scripts/verify-mig03-confirm-app-supabase-e2e.mjs # Inclui perda e estorno no Financeiro e no Painel (D-25)
 
           SUPABASE_URL="$API_URL" \
           DATABASE_URL="$DB_URL" \

@@ -1,3 +1,4 @@
+import { openingLines, parseOpeningEffects } from '../../analytics/openingEffects'
 /**
  * Histórico auditável recolhível de fechamentos da competência (`listPeriodClosings`).
  *
@@ -207,6 +208,12 @@ export function PeriodClosingHistory({
                             {entry.generalExpensesCount})
                           </dd>
                         </div>
+                        {openingLines(parseOpeningEffects(entry.snapshotSummary.openingEffects)).map(line => (
+                          <div key={line.key} className="min-w-0">
+                            <dt className="text-[var(--hm-text-secondary)]">{line.label}</dt>
+                            <dd className="font-semibold tabular-nums">{formatBrlCents(line.amount)}</dd>
+                          </div>
+                        ))}
                         <div className="min-w-0">
                           <dt className="text-[var(--hm-text-secondary)]">
                             Resultado após despesas
