@@ -1,6 +1,6 @@
 ---
 name: project-checkpoint
-description: Registra checkpoints Git auditáveis do Hardware Manager. Use ao preparar commits, branches, pushes, pareceres ou atualizações de changelog vinculados a uma entrega.
+description: Registra checkpoints Git auditáveis do Lote a Lote. Use ao preparar commits, branches, pushes, pareceres ou atualizações de changelog vinculados a uma entrega.
 ---
 
 # Checkpoint do projeto

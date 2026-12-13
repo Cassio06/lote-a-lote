@@ -240,7 +240,7 @@ async function main(dir) {
     const keys = () => (JSON.parse(aws('s3api', 'list-objects-v2', '--bucket', bucket, '--output', 'json')).Contents ?? []).map((entry) => entry.Key)
     const now = new Date()
     const old = newKey(new Date(+now - 31 * DAY)), recent = newKey(new Date(+now - 29 * DAY))
-    const boundary = newKey(new Date(+now - 30 * DAY)), other = old.replace('hardware-manager/', 'outro/')
+    const boundary = newKey(new Date(+now - 30 * DAY)), other = old.replace('lote-a-lote/', 'outro/')
     assert.deepEqual(expiredKeys([old, boundary, recent, other], recent, now), [old])
     assert.deepEqual(expiredKeys([old], old, now), [])
     const fixture = join(dir, 'old-object.txt')

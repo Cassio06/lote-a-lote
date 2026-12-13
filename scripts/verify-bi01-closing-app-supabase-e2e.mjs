@@ -372,7 +372,7 @@ const setViewport = (cdp, width, height, mobile) =>
   })
 
 async function login(cdp, email, password, companyName) {
-  await waitForText(cdp, 'Entrar no Hardware Manager')
+  await waitForText(cdp, 'Entrar no Lote a Lote')
   await setFieldByLabel(cdp, 'E-mail', email)
   await setFieldByLabel(cdp, 'Senha', password)
   await clickButton(cdp, 'Entrar', 'form')
@@ -1243,7 +1243,7 @@ async function main() {
     }
 
     await clickButton(cdp, 'Sair', sidebar)
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
     const markersAfterLogout = await readClosingStorageEntries(cdp)
     if (markersAfterLogout.length !== 0) {
       throw new Error(`Logout não limpou os marcadores de fechamento: ${JSON.stringify(markersAfterLogout)}`)
@@ -1283,7 +1283,7 @@ async function main() {
     }
 
     await clickButton(cdp, 'Sair', sidebar)
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
 
     // === 12. Prova auditável no PostgreSQL ===
     const closingsA = (

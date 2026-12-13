@@ -3,8 +3,8 @@ import { devNull } from 'node:os'
 import { BackupError, command, loopback } from './runtime.mjs'
 
 export const STORAGE_VARIABLES = ['BACKUP_S3_ENDPOINT', 'BACKUP_S3_BUCKET', 'BACKUP_S3_KEY_ID', 'BACKUP_S3_SECRET_KEY']
-const PREFIX = 'hardware-manager/backup-diario/'
-const KEY_PATTERN = /^hardware-manager\/backup-diario\/(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tar\.age$/
+const PREFIX = 'lote-a-lote/backup-diario/'
+const KEY_PATTERN = /^lote-a-lote\/backup-diario\/(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tar\.age$/
 const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000
 const keyDate = (date) => date.toISOString().replaceAll(':', '-')
 

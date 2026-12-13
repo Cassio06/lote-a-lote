@@ -79,7 +79,7 @@ Adotados durante a autonomia da madrugada para a primeira persistência da abert
 
 | ID | Proposta | Decisão solicitada e momento |
 |---|---|---|
-| D-01, D-21 | Manter Hardware Manager como nome provisório. Direção visual aprovada para o início. | Validar nome definitivo e jornadas completas desktop/celular em UX-01, antes do acabamento. |
+| D-01, D-21 | Manter Lote a Lote como nome provisório. Direção visual aprovada para o início. | Validar nome definitivo e jornadas completas desktop/celular em UX-01, antes do acabamento. |
 | D-08 | Alertas internos nas transições de 16, 31 e 46 dias, configuráveis por categoria. | Confirmar faixas e se itens reservados ou em manutenção geram o mesmo aviso, antes de ALT-01. |
 | D-12, D-16 | Incluir cadastro manual da garantia e vencimentos básicos e fotos essenciais privadas se couberem na fundação. | Confirmar prioridade, quais fotos/documentos e seus limites de retenção antes de EST-04/GAR-01. |
 | D-13 | **Aprovada em 12/12/2026**: Cloudflare Pages e Supabase São Paulo no plano Free, com teto de R$ 0; backup próprio diário criptografado no R2, retenção de 30 dias, RPO de 24 h e RTO de 4 h. Ver as confirmações de 12/12/2026. | Autorizar o deploy e a conexão das contas no momento da execução. |

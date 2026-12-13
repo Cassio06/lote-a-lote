@@ -1,6 +1,6 @@
 ---
 name: efficient-orchestration
-description: Agrupa entregas e devolutivas do Hardware Manager entre Codex, Antigravity e Claude Code. Use ao planejar uma tarefa, delegar implementação ou encaminhar correções após revisão.
+description: Agrupa entregas e devolutivas do Lote a Lote entre Codex, Antigravity e Claude Code. Use ao planejar uma tarefa, delegar implementação ou encaminhar correções após revisão.
 ---
 
 # Orquestração eficiente

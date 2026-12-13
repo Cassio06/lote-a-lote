@@ -1,6 +1,6 @@
 ---
 name: project-context
-description: Reconstrói ou registra o estado do Hardware Manager com tarefa, decisões, SHAs e pendências. Use ao retomar trabalho após uma pausa, trocar de agente ou fechar um marco.
+description: Reconstrói ou registra o estado do Lote a Lote com tarefa, decisões, SHAs e pendências. Use ao retomar trabalho após uma pausa, trocar de agente ou fechar um marco.
 ---
 
 # Contexto do projeto

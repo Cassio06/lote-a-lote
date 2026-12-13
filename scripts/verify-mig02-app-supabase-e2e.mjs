@@ -766,7 +766,7 @@ async function main() {
       deviceScaleFactor: 2,
       mobile: true,
     })
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
     await setInputByLabel(cdp, 'E-mail', email)
     await setInputByLabel(cdp, 'Senha', password)
     await clickButtonByText(cdp, 'Entrar', 'form', true)
@@ -1238,7 +1238,7 @@ async function main() {
 
     // Logout limpa sessão e não deixa resíduo
     await clickButtonByText(cdp, 'Sair', 'aside[aria-label="Navegação lateral do aplicativo"]', true)
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
 
     // === 4. Prova direta no PostgreSQL: lotes, vendas, despesas, ausência de dia inventado e zero efeito operacional ===
     const dbBatches = await pgClient.query(

@@ -107,7 +107,7 @@ function refusalSelfTest(own) {
     ['NAO_EFEMERO_PORTA_PADRAO', { ...good, apiUrl: 'http://127.0.0.1:54321' }, none],
     ['NAO_EFEMERO_PORTA_DESCONHECIDA', { ...good, dbPort: own.origem.dbPort + 1 }, none],
     ['NAO_EFEMERO_PORTA_API_DESCONHECIDA', { ...good, apiUrl: `http://127.0.0.1:${own.origem.apiPort + 1}` }, none],
-    ['NAO_EFEMERO_CONTEINER', { ...good, container: 'supabase_db_hardware-manager' }, none],
+    ['NAO_EFEMERO_CONTEINER', { ...good, container: 'supabase_db_lote-a-lote' }, none],
     ['NAO_EFEMERO_INEXISTENTE', good, none],
     ['NAO_EFEMERO_SEM_ROTULO', good, () => ({ labels: {}, published: [] })],
     ['NAO_EFEMERO_PORTA_NAO_PUBLICADA', good, () => published()],

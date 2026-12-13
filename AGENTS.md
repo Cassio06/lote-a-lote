@@ -1,4 +1,4 @@
-# Trabalho no Hardware Manager
+# Trabalho no Lote a Lote
 
 Cássio define produto, prioridades e aceita entregas. O Codex é CTO, arquiteto e auditor técnico. Mantém uma frente por vez, define contratos e critérios de aceite e revisa de forma independente. Os leads implementam o código na rotina.
 

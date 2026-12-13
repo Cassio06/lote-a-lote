@@ -3600,7 +3600,7 @@
                 <thead>
                   <tr>
                     <th>Coluna na planilha</th>
-                    <th>Destino no Hardware Manager</th>
+                    <th>Destino no Lote a Lote</th>
                     <th>Regra de validação</th>
                   </tr>
                 </thead>

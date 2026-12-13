@@ -1,6 +1,6 @@
 ---
-name: hardware-manager-design-system
-description: Aplica a identidade visual do Hardware Manager ao criar telas, componentes ou tokens e ao manter os temas claro e escuro.
+name: lote-a-lote-design-system
+description: Aplica a identidade visual do Lote a Lote ao criar telas, componentes ou tokens e ao manter os temas claro e escuro.
 ---
 
 Em [D-21](../../../docs/DECISOES.md), preserve grafite no tema escuro, cobalto nas ações, verde para ganhos e âmbar para atenção. Use os tokens `--hm-*` e a tipografia de sistema de [src/index.css](../../../src/index.css). Preserve os modos Sistema, Claro e Escuro e os padrões que já funcionam no aplicativo.

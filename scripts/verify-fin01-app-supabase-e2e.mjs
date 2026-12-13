@@ -363,7 +363,7 @@ async function main() {
           ...process.env,
           VITE_SUPABASE_URL: supabaseUrl,
           VITE_SUPABASE_PUBLISHABLE_KEY: publishableKey,
-          VITE_APP_NAME: 'Hardware Manager',
+          VITE_APP_NAME: 'Lote a Lote',
         },
         stdio: 'pipe',
       },

@@ -86,7 +86,7 @@ describe('App · Painel', () => {
     const { authService } = renderDashboard(service)
 
     await waitFor(() => expect(authService.signOutLocal).toHaveBeenCalledTimes(1))
-    expect(await screen.findByRole('heading', { name: /Entrar no Hardware Manager/i })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: /Entrar no Lote a Lote/i })).toBeVisible()
   })
 
   it('desmonta a Inteligência e evita novas leituras enquanto a saída da sessão está pendente', async () => {
@@ -107,6 +107,6 @@ describe('App · Painel', () => {
     expect(service.calls).toHaveLength(1)
 
     await act(async () => { finishLogout() })
-    expect(await screen.findByRole('heading', { name: /Entrar no Hardware Manager/i })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: /Entrar no Lote a Lote/i })).toBeVisible()
   })
 })

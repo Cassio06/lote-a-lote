@@ -557,7 +557,7 @@ async function seedLegacySaleViaMig02({
 }
 
 async function loginInBrowser(cdp, email, password, expectedCompanyName) {
-  await waitForText(cdp, 'Entrar no Hardware Manager')
+  await waitForText(cdp, 'Entrar no Lote a Lote')
   await setInputByLabel(cdp, 'E-mail', email)
   await setInputByLabel(cdp, 'Senha', password)
   await clickButtonByText(cdp, 'Entrar', 'form', true)
@@ -1156,7 +1156,7 @@ async function main() {
       throw new Error('Estado da Empresa A vazou para a sessão da Empresa B!')
     }
     await clickButtonByText(cdp, 'Sair', 'aside[aria-label="Navegação lateral do aplicativo"]', true)
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
 
     // === 7. Prova direta no PostgreSQL: zero mutações operacionais e legadas ===
     const snapshotAAfter = await queryFullReadOnlySnapshot(pgClient, companyAId)

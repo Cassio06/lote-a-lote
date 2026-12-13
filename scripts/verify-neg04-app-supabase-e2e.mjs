@@ -585,7 +585,7 @@ async function main() {
           ...process.env,
           VITE_SUPABASE_URL: supabaseUrl,
           VITE_SUPABASE_PUBLISHABLE_KEY: publishableKey,
-          VITE_APP_NAME: 'Hardware Manager',
+          VITE_APP_NAME: 'Lote a Lote',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
@@ -628,7 +628,7 @@ async function main() {
     // === A. Login (390px) e devolução parcial do kit: só a GPU volta ===
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${APP_PORT}/` })
-    await waitForText(cdp, 'Entrar no Hardware Manager')
+    await waitForText(cdp, 'Entrar no Lote a Lote')
     await setInputValueBySelector(cdp, 'input[type="email"]', email)
     await setInputValueBySelector(cdp, 'input[type="password"]', password)
     await clickButtonByText(cdp, 'Entrar')

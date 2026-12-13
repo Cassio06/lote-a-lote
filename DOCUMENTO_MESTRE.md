@@ -1,4 +1,4 @@
-# Hardware Manager — Documento mestre do projeto
+# Lote a Lote — Documento mestre do projeto
 
 **Versão:** 0.3.7 · decisões do MVP aprovadas
 **Data:** 11/12/2026  
@@ -731,7 +731,7 @@ Restrições:
 
 ### 12.1 Inicialização do GitHub pelo Codex (autorizada)
 
-- Confirmar acesso autenticado e conta/organização autorizada, verificar se existe repositório dedicado e evitar duplicata ou alteração de projeto não relacionado. Nome provisório recomendado: hardware-manager; se indisponível ou ambíguo, apresentar alternativas sem inventar proprietário. Criar repositório privado no GitHub e verificar visibilidade, URL, branch principal e autorização. Se o acesso não permitir criação, registrar o bloqueio concreto; não afirmar que criou.
+- Confirmar acesso autenticado e conta/organização autorizada, verificar se existe repositório dedicado e evitar duplicata ou alteração de projeto não relacionado. Nome provisório recomendado: lote-a-lote; se indisponível ou ambíguo, apresentar alternativas sem inventar proprietário. Criar repositório privado no GitHub e verificar visibilidade, URL, branch principal e autorização. Se o acesso não permitir criação, registrar o bloqueio concreto; não afirmar que criou.
 - Inicializar apenas documentação e estrutura necessária ao planejamento, sem código de aplicação. Preparar README.md profissional em português com descrição, objetivos, status real, mapa da documentação, roadmap e instruções de colaboração; não inventar screenshots, badges de build ou funcionalidades prontas.
 - Organizar documentação de requisitos, decisões, backlog, revisões e operação. Criar CONTRIBUTING.md (fluxo de contribuições e revisão), CHANGELOG.md (mudanças relevantes por marco), .gitignore adequado e, quando tecnologia for definida, instruções de configuração e .env.example sem segredos. Templates de issue/PR e labels por prioridade/domínio, quando úteis e suportados.
 - Proteger dados: não versionar planilhas reais/ZIP, backups, fotos de clientes, tokens, chaves, credenciais, arquivos de ambiente preenchidos ou artefatos gerados desnecessários; verificar o diff e os arquivos rastreados antes de cada push. Não copiar o documento com detalhes privados para repositório público.
@@ -741,7 +741,7 @@ Restrições:
 Estrutura inicial ilustrativa (documentação; código será implementado posteriormente):
 
 ```text
-hardware-manager/
+lote-a-lote/
 ├── README.md
 ├── DOCUMENTO_MESTRE.md
 ├── PROMPT_CODEX.md
@@ -898,7 +898,7 @@ Possíveis incrementos: simulador de proposta de compra com margem-alvo, histór
 
 | ID | Decisão | Proposta inicial |
 |---|---|---|
-| D-01 | Nome e identidade visual | Hardware Manager (provisório), visual limpo profissional |
+| D-01 | Nome e identidade visual | Lote a Lote (provisório), visual limpo profissional |
 | D-02 | Plataforma inicial — formato aprovado | Acesso online pelo navegador, com o mesmo login e dados sincronizados no Galaxy S25 Ultra, no PC atual e no notebook |
 | D-03 | Stack | React + TypeScript + Vite + Tailwind + Supabase/Postgres, após revisão de viabilidade |
 | D-04 | Custos de lote — aprovado | Alocação manual ou proporcional com ajuste exato em centavos. O cadastro aceita alocação pendente e o lucro da peça fica indisponível até a atribuição do custo. |
@@ -917,7 +917,7 @@ Possíveis incrementos: simulador de proposta de compra com margem-alvo, histór
 | D-17 | Histórico patrimonial — aprovado em 12/12/2026 | Fotografias históricas (MIG-04) após o MVP; evolução a partir do corte; bens pessoais fora da posição da empresa |
 | D-18 | Despesas legadas e registros incompletos — aprovado em 12/12/2026 | Despesas antigas sem vínculo entram como despesas gerais do mês, sem abater o lucro das peças; não presumir pagamento ou lançamento de caixa |
 | D-19 | Inteligência comercial — aprovado em 12/12/2026 | Lucro e resultado após despesas gerais separados; mês fechado só após conferência confirmada; recordes só com meses fechados; mínimo de 3 unidades, ajustável, em rankings de médias e percentuais |
-| D-20 | Controle GitHub (requisito/ação autorizada) | Codex cria repositório privado, documentação, branches e checkpoints constantes; hardware-manager é nome provisório; validar conta/destino, política de integração e versões |
+| D-20 | Controle GitHub (requisito/ação autorizada) | Codex cria repositório privado, documentação, branches e checkpoints constantes; lote-a-lote é nome provisório; validar conta/destino, política de integração e versões |
 | D-21 | Identidade visual e experiência | Interface intuitiva, design system, dashboard e wireframes desktop/mobile; validar direção visual com proprietário |
 
 ---

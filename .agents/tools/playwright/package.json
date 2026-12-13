@@ -1,5 +1,5 @@
 {
-  "name": "hardware-manager-playwright-tools",
+  "name": "lote-a-lote-playwright-tools",
   "private": true,
   "scripts": {
     "cli": "playwright-cli"

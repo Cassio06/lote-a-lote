@@ -354,7 +354,7 @@ async function launchIsolatedChrome({ chromeBin, cdpPort, profileDir, width, hei
 }
 
 async function login(cdp, email, password, companyName) {
-  await waitForText(cdp, 'Entrar no Hardware Manager')
+  await waitForText(cdp, 'Entrar no Lote a Lote')
   await setFieldByLabel(cdp, 'E-mail', email)
   await setFieldByLabel(cdp, 'Senha', password)
   await clickButton(cdp, 'Entrar', 'form')
@@ -900,7 +900,7 @@ async function main() {
 
     // === 6. Cenário 4: Isolamento usuário/empresa após trocar para Empresa B ===
     await clickButton(mobile.cdp, 'Sair', 'body')
-    await waitForText(mobile.cdp, 'Entrar no Hardware Manager')
+    await waitForText(mobile.cdp, 'Entrar no Lote a Lote')
 
     const mobileRpcStartB = mobile.cdp.rpcCalls.length
     await login(mobile.cdp, B.email, password, B.name)
@@ -970,7 +970,7 @@ async function main() {
       },
     ])
     await mobile.cdp.eval(`(() => { window.dispatchEvent(new Event('focus')); })()`)
-    await waitForText(mobile.cdp, 'Entrar no Hardware Manager')
+    await waitForText(mobile.cdp, 'Entrar no Lote a Lote')
     await waitForText(mobile.cdp, 'Sua sessão expirou. Entre novamente para continuar.')
     await mobile.cdp.send('Fetch.disable')
     mobile.cdp.listeners.delete('Fetch.requestPaused')
