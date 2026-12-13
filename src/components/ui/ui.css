@@ -1,5 +1,7 @@
 .hm-table-container {
   min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
   background: var(--hm-surface);
   border: 1px solid var(--hm-border);
   border-radius: 12px;
