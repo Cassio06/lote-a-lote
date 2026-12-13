@@ -4,12 +4,10 @@
 
 ## Base
 
-- **VIS-01:** branch `Cassio06/vis-01`, base `c9e345e`. Codex implementou D-26 (tema escuro, casca e Início). Typecheck, lint, 1933 testes e build passaram. Aceite e integração ficam com Claude e Cássio.
+- **VIS-01:** branch `Cassio06/vis-01`, base de revisão `7db69f1`. Codex implementou D-26 (tema escuro, casca e Início). Typecheck, lint, 1941 testes, build e os 19 E2E do CI passaram no Supabase descartável. No PR #8, a nova carga do MIG-01 usa «Limpar preparação» e a leitura acessível do gráfico do Início preserva a largura de 320 px. Aceite e integração ficam com Claude e Cássio.
 - O Início usa BI-04/BI-03 e os filtros de idade do Estoque. O resumo de lotes omite código comercial, vendidas/total e valor recuperado em reais, ausentes do resumo BI-04.
 - **`main` em `969974f`:** MVP integrado pelo [PR #1](https://github.com/Cassio06/hardware-manager/pull/1) em 12/12/2026, com autorização de Cássio. CI verde no commit integrado `3d6191e`: [push](https://github.com/Cassio06/hardware-manager/actions/runs/49044345932) e [PR](https://github.com/Cassio06/hardware-manager/actions/runs/49044351906). A execução do PR passou na segunda tentativa, porque na primeira o Chrome não abriu em 20 s.
-- Local na ponta: tsc, eslint, vitest src (1959) e build verdes.
 - Daqui em diante, cada mudança sai de `main` em branch própria, com PR pequeno (D-20). O CI não roda em push na `main`.
-- O histórico das entregas anteriores está no git e nos contratos de `docs/tarefas/`.
 
 ## Entregue por último
 

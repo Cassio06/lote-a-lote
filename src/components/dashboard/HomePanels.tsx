@@ -133,18 +133,13 @@ export function HomeProfitChart({ result, businessDate }: { result: Bi04ResultSe
         </div>
       )}
       {points.length > 0 ? (
-        <table className="sr-only">
-          <caption>Valores de lucro realizado por mês</caption>
-          <thead><tr><th scope="col">Mês</th><th scope="col">Lucro realizado</th></tr></thead>
-          <tbody>
-            {points.map(({ month, partial, value }) => (
-              <tr key={month.competenceKey}>
-                <th scope="row">{monthLabelLong(month.competenceKey)}{partial && value !== null ? ' (parcial)' : ''}</th>
-                <td>{displayValue(value, formatBrlCents)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ul aria-label="Valores de lucro realizado por mês" className="sr-only">
+          {points.map(({ month, partial, value }) => (
+            <li key={month.competenceKey}>
+              {monthLabelLong(month.competenceKey)}{partial && value !== null ? ' (parcial)' : ''} · {displayValue(value, formatBrlCents)}
+            </li>
+          ))}
+        </ul>
       ) : null}
     </section>
   )
