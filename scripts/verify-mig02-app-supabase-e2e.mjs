@@ -739,7 +739,7 @@ async function main() {
       { stdio: ['ignore', 'pipe', 'pipe'] },
     )
 
-    const targetsRes = await waitForUrl(`http://127.0.0.1:${CDP_PORT}/json/list`)
+    const targetsRes = await waitForUrl(`http://127.0.0.1:${CDP_PORT}/json/list`, 60_000)
     const targets = await targetsRes.json()
     const pageTarget = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)
     if (!pageTarget) {

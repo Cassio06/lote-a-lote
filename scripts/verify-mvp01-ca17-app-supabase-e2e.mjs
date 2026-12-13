@@ -334,7 +334,7 @@ async function launchIsolatedChrome({ chromeBin, cdpPort, profileDir, width, hei
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   )
-  const targets = await (await waitForUrl(`http://127.0.0.1:${cdpPort}/json/list`)).json()
+  const targets = await (await waitForUrl(`http://127.0.0.1:${cdpPort}/json/list`, 60_000)).json()
   const pageTarget = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)
   if (!pageTarget) throw new Error(`[${label}] Alvo CDP page não encontrado: ${JSON.stringify(targets)}`)
   const ws = new WebSocket(pageTarget.webSocketDebuggerUrl)
