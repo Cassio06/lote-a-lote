@@ -6,14 +6,12 @@ type Tone = 'success' | 'error' | 'info'
 type ToastMessage = { id: number; message: string; tone: Tone }
 type ToastActions = { show: (message: string, tone?: Tone) => void }
 
-const ToastContext = createContext<ToastActions | null>(null)
+const ToastContext = createContext<ToastActions>({ show: () => {} })
 
 // O provedor e o hook compartilham este contexto privado.
 // eslint-disable-next-line react-refresh/only-export-components
 export function useToast(): ToastActions {
-  const toast = useContext(ToastContext)
-  if (!toast) throw new Error('useToast requer ToastProvider.')
-  return toast
+  return useContext(ToastContext)
 }
 
 function ToastItem({ item, dismiss }: { item: ToastMessage; dismiss: (id: number) => void }) {

@@ -58,7 +58,7 @@ describe('Painel · conferência de despesas pré-corte', () => {
     expect(within(panel).getByText(/Exibindo 1 de 2 correspondências/)).toBeInTheDocument()
     expect(panel.textContent).not.toContain(formatBrlCents(360_000n))
 
-    await userEvent.setup().selectOptions(within(panel).getByLabelText('Competência das despesas'), '2026-10')
+    await userEvent.setup().selectOptions(within(panel).getByLabelText('Mês a que as despesas pertencem'), '2026-10')
     expect(within(panel).getAllByText('Sem despesas nesta fonte')).toHaveLength(2)
     expect(within(panel).getByText('Nenhuma correspondência sugerida neste mês.')).toBeInTheDocument()
   })

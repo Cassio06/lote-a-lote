@@ -1,3 +1,8 @@
+Object.defineProperties(HTMLDialogElement.prototype, {
+  showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
+  close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
+})
+
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -739,6 +744,7 @@ describe('NEG-02 · retomada após recarga e reconciliação', () => {
     renderSection(service)
 
     await user.click(await screen.findByRole('button', { name: 'Cancelar tentativa anterior' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar cancelamento' }))
     expect(await screen.findByText(/não gravou e não poderá mais gravar/)).toBeInTheDocument()
     expect(service.abandonCommand).toHaveBeenCalledWith(
       'comp-1',

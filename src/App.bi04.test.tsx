@@ -8,6 +8,8 @@ import {
   createFixtureDashboardService,
   FIXTURE_BUSINESS_DATE,
 } from './components/dashboard/dashboardFixtures'
+import { createService, listPage, summary } from './components/reservations/reservationTestFixtures'
+import type { ReservationsService } from './reservations/types'
 
 const salesModule = vi.hoisted(() => {
   let finish = () => {}
@@ -20,7 +22,7 @@ vi.mock('./components/sales/SalesSection', async () => {
   return { SalesSection: () => <h1>Vendas carregadas</h1> }
 })
 
-function renderDashboard(service = createFixtureDashboardService()) {
+function renderDashboard(service = createFixtureDashboardService(), reservations?: ReservationsService) {
   const analyticsService = createFixtureAnalyticsService()
   const authService: AuthService = {
     getSessionUser: async () => ({ id: 'user-1', email: 'owner@exemplo.invalid' }),
@@ -48,6 +50,7 @@ function renderDashboard(service = createFixtureDashboardService()) {
       authServiceOverride={authService}
       configurationIssueOverride={null}
       dashboardServiceOverride={service}
+      reservationsServiceOverride={reservations}
       analyticsServiceOverride={analyticsService}
     />,
   )
@@ -70,6 +73,36 @@ afterEach(() => {
 })
 
 describe('App · Painel', () => {
+  it('abre Reservas pelo Início com o vencimento inclusivo e separa as vencidas', async () => {
+    const reservations = createService()
+    const near = summary({ id: 'near', customerName: 'Cliente do prazo', expiresOn: '2027-01-02' })
+    const later = summary({ id: 'later', customerName: 'Cliente do mês seguinte', expiresOn: '2027-01-03' })
+    const expired = summary({ id: 'expired', customerName: 'Cliente com reserva vencida', displayState: 'expired_pending', expiresOn: '2026-12-29' })
+    const base = listPage({ companyId: FIXTURE_COMPANY_ID, businessDate: '2026-12-30' })
+    reservations.listReservations.mockImplementation(async (_companyId, query) => ({
+      ok: true,
+      data: {
+        ...base,
+        totals: { ...base.totals, expiredPendingCount: 1 },
+        items: query?.status === 'expired_pending' ? [expired] : query?.page === 0 ? [later] : [near],
+        hasMore: query?.status === 'open' && query.page === 0,
+      },
+    }))
+    const { user } = renderDashboard(undefined, reservations)
+    await user.click(await screen.findByRole('button', { name: /1 reserva vence em até 3 dias/ }))
+    expect(await screen.findByText('Cliente do prazo')).toBeVisible()
+    expect(screen.queryByText('Cliente do mês seguinte')).not.toBeInTheDocument()
+    expect(screen.getByText('Vence até 02/01/2027')).toBeVisible()
+    const nav = screen.getByRole('navigation', { name: 'Navegação inferior' })
+    await user.click(within(nav).getByRole('button', { name: 'Início' }))
+    await user.click(await screen.findByRole('button', { name: /1 reserva vencida aguardando decisão/ }))
+    expect(await screen.findByText('Cliente com reserva vencida')).toBeVisible()
+    expect(reservations.listReservations).toHaveBeenLastCalledWith(
+      FIXTURE_COMPANY_ID, expect.objectContaining({ status: 'expired_pending', page: 0 }),
+    )
+    expect(screen.queryByText('Cliente do prazo')).not.toBeInTheDocument()
+  })
+
   it('mantém a navegação visível enquanto carrega uma seção', async () => {
     const { user } = renderDashboard()
     const nav = await screen.findByRole('navigation', { name: 'Navegação inferior' })

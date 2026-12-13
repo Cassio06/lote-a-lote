@@ -1,3 +1,5 @@
+import { useToast } from '../ui/Toast'
+import { CancelAttemptButton } from '../ui/ConfirmDialog'
 import { DataTable } from '../ui/DataTable'
 import { FilterBar, type FilterChip } from '../ui/FilterBar'
 import { InfoHint } from '../ui/InfoHint'
@@ -200,6 +202,7 @@ export function InventorySection({
       loadPendingTechnicalEventMarker(userId, companyId),
     )
   const [reconciling, setReconciling] = useState(false)
+  const { show } = useToast()
   const [abandoning, setAbandoning] = useState(false)
   const [reconcileMessage, setReconcileMessage] = useState<string | null>(() =>
     initialReconcileFeedback?.kind === 'status' ? initialReconcileFeedback.message : null,
@@ -214,6 +217,12 @@ export function InventorySection({
     [companyId, service, userId],
   )
   const disposalSnapshot = useDisposalSnapshot(disposalController)
+  const notifiedDisposal = useRef(disposalSnapshot?.confirmed ?? 0)
+  useEffect(() => {
+    if (!disposalSnapshot || disposalSnapshot.confirmed === notifiedDisposal.current) return
+    notifiedDisposal.current = disposalSnapshot.confirmed
+    show('Descarte registrado.', 'success')
+  }, [disposalSnapshot, show])
 
   useEffect(() => {
     disposalController?.setHandlers({ onSessionExpired, onPendingMarkerChanged })
@@ -507,6 +516,7 @@ export function InventorySection({
     }
 
     if (res.data.status === 'completed') {
+      show('Preço anunciado salvo.', 'success')
       clearPendingPriceChangeMarker(userId, companyId)
       syncPendingMarker()
       onSelectItem(
@@ -601,6 +611,7 @@ export function InventorySection({
     }
 
     if (res.data.status === 'completed') {
+      show('Registro técnico salvo.', 'success')
       clearPendingTechnicalEventMarker(userId, companyId)
       syncPendingMarker()
       onSelectItem(
@@ -1056,10 +1067,9 @@ export function InventorySection({
                   : 'Verificar alteração pendente'}
               </span>
             </button>
-            <button
-              type="button"
+            <CancelAttemptButton
               disabled={reconciling || abandoning || autoReconciling}
-              onClick={() => void handleAbandonPendingMarker()}
+              onConfirm={() => void handleAbandonPendingMarker()}
               className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
             >
               <span>
@@ -1067,7 +1077,7 @@ export function InventorySection({
                   ? 'Cancelando no servidor...'
                   : 'Cancelar tentativa anterior no servidor'}
               </span>
-            </button>
+            </CancelAttemptButton>
           </div>
         </section>
       ) : null}
@@ -1114,10 +1124,9 @@ export function InventorySection({
                   : 'Verificar registro pendente'}
               </span>
             </button>
-            <button
-              type="button"
+            <CancelAttemptButton
               disabled={reconciling || abandoning || autoReconciling}
-              onClick={() => void handleAbandonPendingTechnicalMarker()}
+              onConfirm={() => void handleAbandonPendingTechnicalMarker()}
               className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
             >
               <span>
@@ -1125,7 +1134,7 @@ export function InventorySection({
                   ? 'Cancelando no servidor...'
                   : 'Cancelar tentativa anterior no servidor'}
               </span>
-            </button>
+            </CancelAttemptButton>
           </div>
         </section>
       ) : null}

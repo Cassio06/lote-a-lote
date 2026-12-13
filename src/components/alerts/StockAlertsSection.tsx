@@ -1,3 +1,4 @@
+import { useToast } from '../ui/Toast'
 import { PageHeader } from '../layout/PageHeader'
 /**
  * Alertas de estoque parado (ALT-01 · RF-09, CA-13, CA-14, D-08).
@@ -139,6 +140,7 @@ function StockAlertsWorkspace({
   onOpenInventoryItem,
   onOpenInventoryCategory,
 }: StockAlertsSectionProps & { readonly service: StockAlertsService }) {
+  const { show } = useToast()
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -322,10 +324,12 @@ function StockAlertsWorkspace({
   async function settle<T>(
     promise: Promise<StockAlertResult<T>>,
     successText: string,
+    toastText: string,
   ): Promise<AlertActionOutcome> {
     const result = await promise
     if (!alive.current) return { ok: true }
     if (result.ok) {
+      show(toastText, 'success')
       announce(successText)
       reloadAll()
       return { ok: true }
@@ -343,18 +347,20 @@ function StockAlertsWorkspace({
   }
 
   const handleMarkRead = (item: StockAlertListItem) =>
-    settle(service.markAlertRead({ companyId, alertId: item.id }), `Aviso de ${item.itemSku} marcado como lido.`)
+    settle(service.markAlertRead({ companyId, alertId: item.id }), `Aviso de ${item.itemSku} marcado como lido.`, 'Leitura registrada.')
 
   const handleSnooze = (item: StockAlertListItem, until: string) =>
     settle(
       service.snoozeAlert({ companyId, alertId: item.id, snoozedUntilBusinessDate: until }),
       `Aviso de ${item.itemSku} adiado até ${formatIsoDatePtBr(until)}.`,
+      'Adiamento salvo.',
     )
 
   const handleResolve = (item: StockAlertListItem, note: string) =>
     settle(
       service.resolveAlert({ companyId, alertId: item.id, note: note === '' ? null : note }),
       `Aviso de ${item.itemSku} resolvido. Ele continua no histórico.`,
+      'Resolução registrada.',
     )
 
   async function handleRefresh() {

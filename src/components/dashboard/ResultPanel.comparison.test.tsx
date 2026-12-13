@@ -31,8 +31,8 @@ function renderSeries(result: Bi04ResultSection) {
 
 function getComparisonControls() {
   const region = screen.getByRole('region', { name: 'Comparação entre meses' })
-  const leftSelect = within(region).getByLabelText('Competência A (base)') as HTMLSelectElement
-  const rightSelect = within(region).getByLabelText('Competência B (comparada)') as HTMLSelectElement
+  const leftSelect = within(region).getByLabelText('Mês de referência') as HTMLSelectElement
+  const rightSelect = within(region).getByLabelText('Mês comparado') as HTMLSelectElement
   return { region, leftSelect, rightSelect }
 }
 
@@ -82,13 +82,13 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
     await user.selectOptions(leftSelect, '2026-03')
     await user.selectOptions(rightSelect, '2026-05')
 
-    const colA = within(region).getByRole('article', { name: /Competência A \(base\): março de 2026/i })
+    const colA = within(region).getByRole('article', { name: /Mês de referência: março de 2026/i })
     expect(plain(colA)).toContain('Mês fechado (conciliado)')
     expect(plain(colA)).toContain('Cobertura completa')
     expect(plain(colA)).toContain(brl(240_000n))
     expect(plain(colA)).toContain('37,38%')
 
-    const colB = within(region).getByRole('article', { name: /Competência B \(comparada\): maio de 2026/i })
+    const colB = within(region).getByRole('article', { name: /Mês comparado: maio de 2026/i })
     expect(plain(colB)).toContain('Mês fechado (conciliado)')
     expect(plain(colB)).toContain('Cobertura completa')
     expect(plain(colB)).toContain(brl(-47_000n))
@@ -115,7 +115,7 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
     await user.selectOptions(leftSelect, '2026-02')
     await user.selectOptions(rightSelect, '2026-03')
 
-    const colFeb = within(region).getByRole('article', { name: /Competência A \(base\): fevereiro de 2026/i })
+    const colFeb = within(region).getByRole('article', { name: /Mês de referência: fevereiro de 2026/i })
     expect(plain(colFeb)).toContain('Sem vendas confirmadas no período (zero verificado)')
     const febProfit = within(colFeb).getByText('Lucro realizado').closest('div')!
     expect(febProfit.querySelector('[data-state]')).toHaveAttribute('data-state', 'confirmed_zero')
@@ -145,7 +145,7 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
     // 1) Mês aberto/parcial com custo incompleto (jul/2026)
     await user.selectOptions(leftSelect, '2026-03')
     await user.selectOptions(rightSelect, '2026-07')
-    const colJul = within(region).getByRole('article', { name: /Competência B \(comparada\): julho de 2026/i })
+    const colJul = within(region).getByRole('article', { name: /Mês comparado: julho de 2026/i })
     expect(plain(colJul)).toContain('Mês em andamento / parcial')
     expect(plain(colJul)).toContain('Cobertura parcial (período em andamento e custo incompleto)')
     expect(within(colJul).getByText('Lucro realizado').closest('div')!.querySelector('[data-state]')).toHaveAttribute(
@@ -174,7 +174,7 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
 
     // 4) Mês sem dados (dez/2025) — não converte ausência em zero
     await user.selectOptions(rightSelect, '2025-12')
-    const colDec = within(region).getByRole('article', { name: /Competência B \(comparada\): dezembro de 2025/i })
+    const colDec = within(region).getByRole('article', { name: /Mês comparado: dezembro de 2025/i })
     expect(plain(colDec)).toContain('Sem cobertura / sem registros no período')
     expect(within(colDec).getByText('Lucro realizado').closest('div')!.querySelector('[data-state]')).toHaveAttribute(
       'data-state',

@@ -109,7 +109,7 @@ export function PrecutoffExpensesPanel({ review }: { readonly review: Bi04Source
       {month && data ? (
         <>
           <label className="flex grow flex-col gap-1 text-sm font-semibold text-[var(--hm-text)]">
-            Competência das despesas
+            Mês a que as despesas pertencem
             <select
               className="min-h-11 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3"
               value={month.competenceKey}

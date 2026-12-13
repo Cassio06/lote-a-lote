@@ -392,7 +392,7 @@ function ResolveForm({
       className="hm-surface-subtle flex flex-col gap-3 rounded-xl p-3.5"
     >
       <p className="text-xs text-[var(--hm-text-secondary)]">
-        O aviso sai da fila e fica no histórico como resolvido manualmente. O aviso fica no histórico enquanto a unidade estiver na mesma faixa de tempo desde que entrou no estoque. Uma venda, troca ou descarte resolve o aviso sozinho.
+        O aviso sai da fila e fica no histórico como resolvido manualmente. Enquanto a unidade continuar na mesma faixa de tempo, ele não volta. Uma venda, troca ou descarte resolve o aviso sozinho.
       </p>
       <div className="flex flex-col gap-1">
         <label htmlFor={noteId} className={FIELD_LABEL}>

@@ -1,3 +1,8 @@
+Object.defineProperties(HTMLDialogElement.prototype, {
+  showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
+  close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
+})
+
 import { useState } from 'react'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -468,6 +473,7 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
 
     // 3. Cancelamento definitivo no servidor libera a trava
     await user.click(screen.getByRole('button', { name: /Cancelar tentativa anterior no servidor/i }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar cancelamento' }))
     expect(abandonSpy).toHaveBeenCalledTimes(1)
     expect(loadPendingPriceChangeMarker('user-1', 'comp-1')).toBeNull()
     expect(await screen.findByRole('status')).toHaveTextContent(/cancelada definitivamente no servidor/i)
@@ -925,6 +931,7 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
     expect(rawStorage).not.toContain('Inspeção inicial GPU')
 
     await user.click(screen.getByRole('button', { name: /Cancelar tentativa anterior no servidor/i }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar cancelamento' }))
     expect(abandonSpy).toHaveBeenCalledTimes(1)
     expect(loadPendingTechnicalEventMarker('user-1', 'comp-1')).toBeNull()
   })

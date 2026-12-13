@@ -1,3 +1,4 @@
+import type { TodayReservationFilter } from './components/dashboard/todayReservations'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   clearAllPendingCommandMarkers,
@@ -530,6 +531,7 @@ function AppContent({
     | { readonly kind: 'alertas' }
   >(null)
   const [selectedObligationId, setSelectedObligationId] = useState<string | null>(null)
+  const [reservationsInitialFilter, setReservationsInitialFilter] = useState<TodayReservationFilter>()
   const [reservationsInitialId, setReservationsInitialId] = useState<string | null>(null)
   const [reservationsInitialItemIds, setReservationsInitialItemIds] = useState<
     readonly string[] | undefined
@@ -1257,6 +1259,7 @@ function AppContent({
       setInventoryReconcileFeedback(null)
     }
     if (sectionId === 'reservas') {
+      setReservationsInitialFilter(undefined)
       setReservationsInitialId(null)
       setReservationsInitialItemIds(undefined)
       setReservationsInitialView(undefined)
@@ -1500,6 +1503,7 @@ function AppContent({
   }, [returnItemOrigin])
 
   const handleReserveItemFromInventory = useCallback((itemId: string) => {
+    setReservationsInitialFilter(undefined)
     setReservationsInitialId(null)
     setReservationsInitialItemIds([itemId])
     setReservationsInitialView('create')
@@ -1507,7 +1511,13 @@ function AppContent({
     setActiveSection('reservas')
   }, [])
 
+  const handleOpenReservationsFromDashboard = useCallback((filter: TodayReservationFilter) => {
+    handleSelectNavSection('reservas')
+    setReservationsInitialFilter(filter)
+  }, [handleSelectNavSection])
+
   const handleOpenReservationsFromInventory = useCallback(() => {
+    setReservationsInitialFilter(undefined)
     setReservationsInitialId(null)
     setReservationsInitialItemIds(undefined)
     setReservationsInitialView('list')
@@ -1516,6 +1526,7 @@ function AppContent({
   }, [])
 
   const handleOpenReservationFromFinance = useCallback((reservationId: string) => {
+    setReservationsInitialFilter(undefined)
     setReservationsInitialId(reservationId)
     setReservationsInitialItemIds(undefined)
     setReservationsInitialView(undefined)
@@ -1525,6 +1536,7 @@ function AppContent({
 
   const handleOpenOriginReservationFromSale = useCallback((reservationId: string) => {
     clearOneShotSaleComposerProps()
+    setReservationsInitialFilter(undefined)
     setReservationsInitialId(reservationId)
     setReservationsInitialItemIds(undefined)
     setReservationsInitialView(undefined)
@@ -1536,6 +1548,7 @@ function AppContent({
     if (reservationsReturnOrigin?.kind === 'estoque') {
       const targetItemId = reservationsReturnOrigin.itemId
       setReservationsReturnOrigin(null)
+      setReservationsInitialFilter(undefined)
       setReservationsInitialId(null)
       setReservationsInitialItemIds(undefined)
       setReservationsInitialView(undefined)
@@ -1547,6 +1560,7 @@ function AppContent({
     }
     if (reservationsReturnOrigin?.kind === 'vendas') {
       setReservationsReturnOrigin(null)
+      setReservationsInitialFilter(undefined)
       setReservationsInitialId(null)
       setReservationsInitialItemIds(undefined)
       setReservationsInitialView(undefined)
@@ -1554,6 +1568,7 @@ function AppContent({
       return
     }
     setReservationsReturnOrigin(null)
+    setReservationsInitialFilter(undefined)
     setReservationsInitialId(null)
     setReservationsInitialItemIds(undefined)
     setReservationsInitialView(undefined)
@@ -1671,6 +1686,7 @@ function AppContent({
       setSalesInitialItemIds(undefined)
       setSalesInitialReservationId(null)
       setSalesInitialView(undefined)
+      setReservationsInitialFilter(undefined)
       setReservationsInitialId(targetResId)
       setReservationsInitialItemIds(undefined)
       setReservationsInitialView(undefined)
@@ -2014,6 +2030,7 @@ function AppContent({
     setReturnAcqOrigin(null)
     setReturnItemOrigin(null)
     setSelectedObligationId(null)
+    setReservationsInitialFilter(undefined)
     setReservationsInitialId(null)
     setReservationsInitialItemIds(undefined)
     setReservationsInitialView(undefined)
@@ -2302,6 +2319,8 @@ function AppContent({
                 timezone={company.timezone}
                 service={dashboardService}
                 stock={homeStock}
+                reservationsService={reservationsService}
+                onOpenReservations={handleOpenReservationsFromDashboard}
                 onOpenStockItem={openHomeStockItem}
                 onRefreshStock={refreshStock}
                 categoryOptions={ITEM_CATEGORY_SUGGESTIONS}
@@ -2468,22 +2487,12 @@ function AppContent({
                     id="titulo-operacao-disponivel"
                     className="text-base font-semibold text-[var(--hm-text)]"
                   >
-                    Operações disponíveis nesta etapa (EST-01 a EST-03, FIN-01, NEG-01 a NEG-03 e MIG-01)
+                    O que você pode fazer
                   </h2>
                   <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-                    Os módulos de <strong>Aquisições</strong>, <strong>Estoque</strong>,{' '}
-                    <strong>Reservas</strong>, <strong>Vendas</strong>, <strong>Trocas</strong> e{' '}
-                    <strong>Financeiro</strong> operam sobre o banco autorizado com cadastro de
-                    lotes, alocação de custo em centavos, busca e filtros combinados, histórico
-                    auditável de preço anunciado, inspeções e custos diretos pré-venda, reservas com
-                    sinal e conversão integral em venda, vendas diretas e em kit com recebíveis,
-                    retenção na fonte e liquidação de encargos, e trocas rastreáveis 1:1 ou
-                    multi-unidade com volta, custo carregado líquido e linhagem multi-salto. O
-                    módulo de <strong>Importação</strong> (MIG-01) oferece prévia local em memória
-                    de planilhas XLSX e CSV sem gravação operacional. Estornos (NEG-04), efetivação
-                    de importação (MIG-02/03) e módulos complementares chegam nas próximas etapas. O
-                    módulo de <strong>Inteligência</strong> (BI-01) mostra o resultado mensal por
-                    competência, com o caixa efetivo separado e a fonte de cada número.
+                    Registre compras, acompanhe as unidades em estoque, faça reservas e registre vendas
+                    ou trocas. No Financeiro, consulte o que entrou e saiu do caixa. Em Inteligência,
+                    veja o resultado de cada mês. Em Importação, revise seus dados antes de gravar.
                   </p>
                 </section>
               </div>
@@ -2618,6 +2627,7 @@ function AppContent({
                 initialReservationId={reservationsInitialId}
                 initialItemIds={reservationsInitialItemIds}
                 initialView={reservationsInitialView}
+                initialFilter={reservationsInitialFilter}
                 detailBackLabel={
                   reservationsReturnOrigin?.kind === 'financeiro'
                     ? 'Voltar ao financeiro'

@@ -1,3 +1,8 @@
+Object.defineProperties(HTMLDialogElement.prototype, {
+  showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
+  close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
+})
+
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -136,7 +141,8 @@ describe('InventorySection · ações rápidas na lista', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Selecionar TRI-B' }))
     expect(onSelectItem).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: /Liberar 2 selecionadas/ }))
-    const dialog = screen.getByRole('dialog')
+    expect(recordTechnicalEvent).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('alertdialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Liberar' }))
     await waitFor(() => expect(recordTechnicalEvent).toHaveBeenCalledTimes(2))
     expect(await screen.findByText(/1 de 2 liberadas; 1 com problema/)).toBeInTheDocument()
@@ -184,7 +190,9 @@ describe('InventorySection · ações rápidas na lista', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Selecionar DISP-C' }))
     await userEvent.click(screen.getByRole('button', { name: 'Definir preço (2)' }))
     await userEvent.type(screen.getByLabelText('Preço (R$)'), '2.000,00')
-    await userEvent.click(screen.getByRole('button', { name: 'Aplicar preço' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Revisar preço' }))
+    expect(changeListedPrice).not.toHaveBeenCalled()
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Aplicar preço' }))
     await waitFor(() => expect(changeListedPrice).toHaveBeenCalledTimes(2))
     expect(changeListedPrice).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'i-a', newListedPriceCents: 200000 }))
     expect(await screen.findByText(/2 de 2 com preço alterado/)).toBeInTheDocument()
