@@ -11,15 +11,11 @@ import type {
   CreateAcquisitionResult,
 } from '../../acquisitions/types'
 import type { FinanceService } from '../../finance/types'
-import {
-  ACQUISITION_TYPE_LABELS,
-  formatBrlCents,
-  formatIsoDatePtBr,
-} from '../../domain/acquisitions'
 import { AlertTriangleIcon, CheckCircleIcon, PlusIcon, RefreshIcon } from '../Icons'
 import { AcquisitionCreateWizard } from './AcquisitionCreateWizard'
 import { AcquisitionDetailView } from './AcquisitionDetailView'
-import { AllocationStatusBadge } from './AllocationStatusBadge'
+import { PageHeader } from '../layout/PageHeader'
+import { AcquisitionList } from './AcquisitionList'
 
 const LIST_UI_PAGE_SIZE = 50
 
@@ -413,23 +409,17 @@ export function AcquisitionsSection({
   }
 
   return (
-    <div className="mx-auto flex w-full flex-col gap-5">
-      <section className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-2xl font-bold tracking-tight text-[var(--hm-text)]">Aquisições</h1>
-            <p className="mt-1 text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-              Cadastre compras de PC completo, kit, lote ou peça avulsa, gere unidades físicas
-              individuais e gerencie a alocação inicial de custo em centavos (D-04).
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
+      <PageHeader
+        title="Aquisições"
+        context="Compras, unidades físicas e alocação de custo."
+        actions={
+          <>
             <button
               type="button"
               onClick={triggerListReload}
               disabled={listState.status === 'loading'}
-              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
             >
               <RefreshIcon className="h-4 w-4 shrink-0" />
               <span>Atualizar</span>
@@ -443,9 +433,9 @@ export function AcquisitionsSection({
               <PlusIcon className="h-4 w-4 shrink-0" />
               <span>Nova aquisição</span>
             </button>
-          </div>
-        </div>
-      </section>
+          </>
+        }
+      />
 
       {pendingMarker ? (
         <section
@@ -497,7 +487,7 @@ export function AcquisitionsSection({
                 type="button"
                 disabled={reconciling || abandoning || autoReconciling}
                 onClick={() => void handleAbandonPendingCommand()}
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:bg-[var(--hm-surface-elevated)] disabled:opacity-60 cursor-pointer"
               >
                 <span>
                   {abandoning
@@ -590,74 +580,18 @@ export function AcquisitionsSection({
 
       {listState.status === 'loaded' && listState.items.length > 0 ? (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs font-medium text-[var(--hm-text-secondary)]">
-            <span>
-              Exibindo <strong className="text-[var(--hm-text)]">{listState.items.length}</strong> de{' '}
-              <strong className="text-[var(--hm-text)]">{listState.totalCount}</strong>{' '}
-              {listState.totalCount === 1 ? 'aquisição' : 'aquisições'}
-            </span>
-          </div>
+          <dl className="hm-surface self-start rounded-2xl p-4 sm:p-6">
+            <dt className="text-sm text-[var(--hm-text-secondary)]">Aquisições registradas</dt>
+            <dd className="mt-2 text-2xl font-semibold tabular-nums">{listState.totalCount}</dd>
+            <dd className="mt-1 text-xs text-[var(--hm-text-muted)] tabular-nums">
+              Exibindo {listState.items.length} de {listState.totalCount}
+            </dd>
+          </dl>
 
-          <ul className="flex flex-col gap-3" aria-label="Lista de aquisições">
-            {listState.items.map((summary) => (
-              <li
-                key={summary.acquisition.id}
-                className="hm-surface flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="hm-badge-action inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold">
-                      {ACQUISITION_TYPE_LABELS[summary.acquisition.acquisition_type]}
-                    </span>
-                    <AllocationStatusBadge status={summary.allocationStatus} />
-                  </div>
-
-                  <h2 className="mt-2 break-words text-base font-bold text-[var(--hm-text)] sm:text-lg">
-                    {summary.acquisition.title}
-                  </h2>
-
-                  <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[var(--hm-text-secondary)] sm:text-sm">
-                    <span>Competência: {formatIsoDatePtBr(summary.acquisition.competence_date)}</span>
-                    <span>
-                      {summary.itemCount} {summary.itemCount === 1 ? 'unidade' : 'unidades'}
-                    </span>
-                    <span>
-                      Contratado:{' '}
-                      <strong className="text-[var(--hm-text)]">
-                        {formatBrlCents(
-                          summary.acquisition.contracted_amount_cents,
-                          'Desconhecido (nulo)',
-                        )}
-                      </strong>
-                    </span>
-                    {summary.allocatedSumCents !== null ? (
-                      <span>
-                        Alocado:{' '}
-                        <strong className="text-[var(--hm-text)]">
-                          {formatBrlCents(summary.allocatedSumCents)}
-                        </strong>
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-
-                <div className="flex shrink-0 items-center">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setView({
-                        kind: 'detail',
-                        acquisitionId: summary.acquisition.id,
-                      })
-                    }
-                    className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] sm:w-auto cursor-pointer"
-                  >
-                    Ver detalhe
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <AcquisitionList
+            items={listState.items}
+            onOpen={(acquisitionId) => setView({ kind: 'detail', acquisitionId })}
+          />
 
           {listState.hasMore ? (
             <div className="flex justify-center pt-1">
@@ -665,7 +599,7 @@ export function AcquisitionsSection({
                 type="button"
                 disabled={listState.loadingMore}
                 onClick={() => void handleLoadMore()}
-                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-5 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-5 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
               >
                 {listState.loadingMore ? 'Carregando mais...' : 'Carregar mais aquisições'}
               </button>

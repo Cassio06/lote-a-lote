@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react'
+import { PageHeader } from '../layout/PageHeader'
+import './acquisitionTables.css'
+import { useEffect, useMemo, useState } from 'react'
 import {
   clearAllPendingCommandMarkers,
   clearPendingCommandMarker,
@@ -85,6 +87,11 @@ interface AcquisitionCreateWizardProps {
 
 type WizardStep = 1 | 2 | 3
 
+interface StepError {
+  readonly message: string
+  readonly field?: string
+}
+
 let draftUnitCounter = 1
 function createEmptyUnit(overrides: Partial<Omit<DraftUnit, 'localId'>> = {}): DraftUnit {
   const localId = `unit-${draftUnitCounter}`
@@ -139,7 +146,7 @@ export function AcquisitionCreateWizard({
     'proportional',
   )
   const [units, setUnits] = useState<readonly DraftUnit[]>(() => [createEmptyUnit()])
-  const [stepError, setStepError] = useState<string | null>(null)
+  const [stepError, setStepError] = useState<StepError | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [reconciliationNotice, setReconciliationNotice] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -149,6 +156,14 @@ export function AcquisitionCreateWizard({
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
     generateIdempotencyKey('est01-acq'),
   )
+
+  useEffect(() => {
+    document.getElementById(`titulo-passo-${step}`)?.focus()
+  }, [step])
+
+  useEffect(() => {
+    if (stepError?.field) document.getElementById(stepError.field)?.focus()
+  }, [stepError])
 
   const effectiveAllocationMode: AcquisitionAllocationMode = isUnknownCost
     ? 'unknown_cost'
@@ -364,26 +379,42 @@ export function AcquisitionCreateWizard({
     setUnits((prev) => prev.filter((unit) => unit.localId !== localId))
   }
 
-  function validateStep1(): string | null {
+  function errorProps(field: string, hint?: string) {
+    const invalid = stepError?.field === field
+    return {
+      'aria-invalid': invalid || undefined,
+      'aria-describedby': invalid ? [hint, 'acq-field-error'].filter(Boolean).join(' ') : hint,
+    }
+  }
+
+  function fieldError(field: string) {
+    return stepError?.field === field ? (
+      <p id="acq-field-error" role="alert" className="text-sm text-[var(--hm-attention)]">
+        {stepError.message}
+      </p>
+    ) : null
+  }
+
+  function validateStep1(): StepError | null {
     if (title.trim().length === 0) {
-      return 'Informe uma identificação clara para a aquisição.'
+      return { message: 'Informe uma identificação clara para a aquisição.', field: 'acq-title' }
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(competenceDate)) {
-      return 'Informe a data de competência da compra.'
+      return { message: 'Informe a data de competência da compra.', field: 'acq-date' }
     }
     if (!isUnknownCost) {
       if (!parsedContractedAmount.ok) {
-        return parsedContractedAmount.error
+        return { message: parsedContractedAmount.error, field: 'acq-amount' }
       }
       if (parsedContractedAmount.value === null) {
-        return 'Informe o valor contratado (use 0,00 para zero explícito) ou marque "Custo de aquisição desconhecido".'
+        return { message: 'Informe o valor contratado (use 0,00 para zero explícito) ou marque "Custo de aquisição desconhecido".', field: 'acq-amount' }
       }
     }
     if (!parsedDirectFreight.ok) {
-      return parsedDirectFreight.error
+      return { message: parsedDirectFreight.error, field: 'acq-freight' }
     }
     if (!distributableBaseEval.ok) {
-      return distributableBaseEval.error
+      return { message: distributableBaseEval.error, field: 'acq-freight' }
     }
 
     if (!isUnknownCost && supplierPaymentMode !== 'none') {
@@ -394,39 +425,42 @@ export function AcquisitionCreateWizard({
             : null
           : distributableBaseCents
       if (!supplierTargetCents || supplierTargetCents <= 0) {
-        return 'Só é possível abrir obrigação financeira ao fornecedor quando o valor devido for maior que zero.'
+        return {
+          message: 'Só é possível abrir obrigação financeira ao fornecedor quando o valor devido for maior que zero.',
+          field: distributableBaseCents === 0 ? 'acq-amount' : 'acq-supplier-pay-mode',
+        }
       }
       if (supplierPaymentMode === 'paid_now' || supplierPaymentMode === 'partial_now') {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(supplierPaymentDate)) {
-          return 'Informe a data efetiva do pagamento ao fornecedor.'
+          return { message: 'Informe a data efetiva do pagamento ao fornecedor.', field: 'acq-supplier-pay-date' }
         }
       }
       if (supplierPaymentMode === 'partial_now') {
         const parsedPaid = parseBrlInputToCents(supplierPaidInput)
         if (!parsedPaid.ok || parsedPaid.value === null || parsedPaid.value <= 0) {
-          return 'Informe um valor positivo para o pagamento parcial inicial ao fornecedor.'
+          return { message: 'Informe um valor positivo para o pagamento parcial inicial ao fornecedor.', field: 'acq-supplier-paid' }
         }
         if (parsedPaid.value >= supplierTargetCents) {
-          return 'Para quitar integralmente agora, selecione "Pago à vista (confirmado)".'
+          return { message: 'Para quitar integralmente agora, selecione "Pago à vista (confirmado)".', field: 'acq-supplier-paid' }
         }
       }
     }
 
     if (canSeparateFreightObligation && separateFreightObligation && freightPaymentMode === 'paid_now') {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(freightPaymentDate)) {
-        return 'Informe a data efetiva do pagamento do frete a terceiro.'
+        return { message: 'Informe a data efetiva do pagamento do frete a terceiro.', field: 'acq-freight-pay-date' }
       }
     }
 
     return null
   }
 
-  function validateStep2(): string | null {
+  function validateStep2(): StepError | null {
     if (units.length < 1) {
-      return 'Adicione ao menos uma unidade física.'
+      return { message: 'Adicione ao menos uma unidade física.' }
     }
     if (acquisitionType === 'single_item' && units.length !== 1) {
-      return 'Peça avulsa deve registrar exatamente 1 unidade física.'
+      return { message: 'Peça avulsa deve registrar exatamente 1 unidade física.' }
     }
 
     const seenSkus = new Set<string>()
@@ -434,19 +468,19 @@ export function AcquisitionCreateWizard({
       const unit = units[index]!
       const position = index + 1
       if (unit.title.trim().length === 0) {
-        return `Informe o nome ou identificação da unidade #${position}.`
+        return { message: `Informe o nome ou identificação da unidade #${position}.`, field: `unit-title-${unit.localId}` }
       }
       if (unit.category.trim().length === 0) {
-        return `Informe a categoria da unidade #${position}.`
+        return { message: `Informe a categoria da unidade #${position}.`, field: `unit-category-${unit.localId}` }
       }
       const trimmedSku = unit.sku.trim()
       if (trimmedSku.length > 64) {
-        return `O SKU da unidade #${position} não pode ultrapassar 64 caracteres.`
+        return { message: `O SKU da unidade #${position} não pode ultrapassar 64 caracteres.`, field: `unit-sku-${unit.localId}` }
       }
       if (trimmedSku.length > 0) {
         const lowerSku = trimmedSku.toLowerCase()
         if (seenSkus.has(lowerSku)) {
-          return `O SKU "${trimmedSku}" está repetido na unidade #${position}. Use SKUs distintos ou deixe em branco para geração automática.`
+          return { message: `O SKU "${trimmedSku}" está repetido na unidade #${position}. Use SKUs distintos ou deixe em branco para geração automática.`, field: `unit-sku-${unit.localId}` }
         }
         seenSkus.add(lowerSku)
       }
@@ -454,22 +488,24 @@ export function AcquisitionCreateWizard({
 
     if (effectiveAllocationMode === 'manual') {
       if (!manualEvaluation) {
-        return 'Verifique o valor contratado no Passo 1.'
+        return { message: 'Verifique o valor contratado no Passo 1.' }
       }
       if (manualEvaluation.hasParseError || manualEvaluation.summary.hasMissingItems) {
-        return 'Preencha um valor válido em reais (0,00 ou maior) para cada unidade na alocação manual.'
+        return { message: 'Preencha um valor válido em reais (0,00 ou maior) para cada unidade na alocação manual.' }
       }
       if (!manualEvaluation.summary.matchesContracted) {
         const diff = manualEvaluation.summary.differenceCents
-        return diff > 0
-          ? `A soma da alocação manual ainda está ${formatBrlCents(parseMoneyCents(diff))} abaixo da base distribuível.`
-          : `A soma da alocação manual excedeu a base distribuível em ${formatBrlCents(parseMoneyCents(Math.abs(diff)))}.`
+        return {
+          message: diff > 0
+            ? `A soma da alocação manual ainda está ${formatBrlCents(parseMoneyCents(diff))} abaixo da base distribuível.`
+            : `A soma da alocação manual excedeu a base distribuível em ${formatBrlCents(parseMoneyCents(Math.abs(diff)))}.`,
+        }
       }
     }
 
     if (effectiveAllocationMode === 'proportional') {
       if (!proportionalEvaluation.valid) {
-        return 'Informe pesos ou estimativas estritamente positivos (> 0) para todas as unidades.'
+        return { message: 'Informe pesos ou estimativas estritamente positivos (> 0) para todas as unidades.' }
       }
     }
 
@@ -501,7 +537,7 @@ export function AcquisitionCreateWizard({
     const error1 = validateStep1()
     const error2 = validateStep2()
     if (error1 || error2) {
-      setSubmitError(error1 ?? error2)
+      setSubmitError(error1?.message ?? error2?.message ?? null)
       return null
     }
 
@@ -811,31 +847,31 @@ export function AcquisitionCreateWizard({
   }, [distributableBaseCents, effectiveAllocationMode, manualEvaluation, proportionalEvaluation])
 
   const stepLabels: readonly { readonly id: WizardStep; readonly title: string }[] = [
-    { id: 1, title: '1. Dados da compra' },
-    { id: 2, title: '2. Unidades e alocação' },
-    { id: 3, title: '3. Revisão e confirmação' },
+    { id: 1, title: 'Dados da compra' },
+    { id: 2, title: 'Unidades e alocação' },
+    { id: 3, title: 'Revisão e confirmação' },
   ]
 
   return (
-    <div className="mx-auto flex w-full flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
-        >
-          <ArrowLeftIcon className="h-4 w-4 shrink-0" />
-          <span>Voltar às aquisições</span>
-        </button>
-
-        <span className="text-xs font-medium text-[var(--hm-text-muted)]">
-          Passo {step} de 3 · Base distribuível: valor contratado + frete adicional (quando declarado)
-        </span>
-      </div>
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
+      <PageHeader
+        title="Nova aquisição"
+        context="Cadastro de compra e unidades físicas."
+        actions={
+          <button
+            type="button"
+            onClick={onCancel}
+            className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-[var(--hm-control-border)] px-4 py-2 text-sm font-semibold hover:bg-[var(--hm-surface-elevated)]"
+          >
+            <ArrowLeftIcon className="h-4 w-4 shrink-0" />
+            <span>Voltar às aquisições</span>
+          </button>
+        }
+      />
 
       {/* Indicador de passos */}
       <nav aria-label="Etapas do cadastro de aquisição" className="hm-surface rounded-2xl p-3 sm:p-4">
-        <ol className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <ol className="grid grid-cols-3 gap-2">
           {stepLabels.map((item) => {
             const isActive = step === item.id
             const isCompleted = step > item.id
@@ -844,16 +880,19 @@ export function AcquisitionCreateWizard({
                 key={item.id}
                 aria-current={isActive ? 'step' : undefined}
                 className={[
-                  'flex items-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold sm:text-sm',
+                  'flex min-w-0 flex-col items-start gap-2 rounded-xl p-2 text-xs font-semibold sm:flex-row sm:items-center sm:px-4 sm:py-3 sm:text-sm',
                   isActive
-                    ? 'bg-[var(--hm-action-soft)] text-[var(--hm-action-soft-text)] ring-1 ring-inset ring-[var(--hm-action-soft-border)]'
+                    ? 'bg-[var(--hm-action)] text-[var(--hm-action-text)]'
                     : isCompleted
                       ? 'hm-badge-gain'
                       : 'hm-surface-subtle text-[var(--hm-text-secondary)]',
                 ].join(' ')}
               >
                 {isCompleted ? (
-                  <CheckCircleIcon className="h-4 w-4 shrink-0" />
+                  <>
+                    <CheckCircleIcon className="size-5 shrink-0" />
+                    <span className="sr-only">Concluída</span>
+                  </>
                 ) : (
                   <span
                     className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-current text-[11px] font-bold"
@@ -862,20 +901,20 @@ export function AcquisitionCreateWizard({
                     {item.id}
                   </span>
                 )}
-                <span className="truncate">{item.title}</span>
+                <span>{item.title}</span>
               </li>
             )
           })}
         </ol>
       </nav>
 
-      {stepError ? (
+      {stepError && !stepError.field ? (
         <div
           role="alert"
           className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-sm leading-relaxed"
         >
           <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{stepError}</span>
+          <span>{stepError.message}</span>
         </div>
       ) : null}
 
@@ -883,12 +922,12 @@ export function AcquisitionCreateWizard({
       {step === 1 ? (
         <section
           aria-labelledby="titulo-passo-1"
-          className="hm-surface flex flex-col gap-5 rounded-2xl p-4 sm:p-6"
+          className="hm-surface flex min-w-0 flex-col gap-6 rounded-2xl p-4 sm:p-6"
         >
           <div>
-            <h1 id="titulo-passo-1" className="text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl">
+            <h2 id="titulo-passo-1" tabIndex={-1} className="text-xl leading-tight font-semibold">
               Nova aquisição — Dados da compra
-            </h1>
+            </h2>
             <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
               Informe o tipo, a data de competência, o valor contratado dos produtos, o frete direto
               (quando declarado) e a condição financeira inicial opcional.
@@ -939,6 +978,7 @@ export function AcquisitionCreateWizard({
               </label>
               <input
                 id="acq-title"
+                {...errorProps('acq-title')}
                 type="text"
                 required
                 maxLength={160}
@@ -948,8 +988,9 @@ export function AcquisitionCreateWizard({
                   setTitle(event.target.value)
                 }}
                 placeholder="Ex.: PC Gamer Ryzen 5 + RTX 3060 (Lote #12)"
-                className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2.5 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+                className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3.5 py-2.5 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
               />
+              {fieldError('acq-title')}
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -958,6 +999,7 @@ export function AcquisitionCreateWizard({
               </label>
               <input
                 id="acq-date"
+                {...errorProps('acq-date')}
                 type="date"
                 required
                 value={competenceDate}
@@ -965,8 +1007,9 @@ export function AcquisitionCreateWizard({
                   rotateIdempotencyKey()
                   setCompetenceDate(event.target.value)
                 }}
-                className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2.5 text-sm text-[var(--hm-text)]"
+                className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3.5 py-2.5 text-sm text-[var(--hm-text)]"
               />
+              {fieldError('acq-date')}
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -975,6 +1018,7 @@ export function AcquisitionCreateWizard({
               </label>
               <input
                 id="acq-amount"
+                {...errorProps('acq-amount', 'acq-amount-hint')}
                 type="text"
                 inputMode="decimal"
                 disabled={isUnknownCost}
@@ -983,10 +1027,10 @@ export function AcquisitionCreateWizard({
                   rotateIdempotencyKey()
                   setContractedAmountInput(event.target.value)
                 }}
-                placeholder={isUnknownCost ? 'Desconhecido (nulo)' : 'Ex.: 3.500,00 ou 0,00'}
-                aria-describedby="acq-amount-hint"
-                className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2.5 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)] disabled:cursor-not-allowed disabled:opacity-60"
+                placeholder={isUnknownCost ? 'Sem dado' : 'Ex.: 3.500,00 ou 0,00'}
+                className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3.5 py-2.5 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)] disabled:cursor-not-allowed disabled:opacity-60"
               />
+              {fieldError('acq-amount')}
               <p id="acq-amount-hint" className="text-xs text-[var(--hm-text-secondary)]">
                 {isUnknownCost
                   ? 'Será gravado como ausente (nulo), nunca convertido em R$ 0,00.'
@@ -1037,6 +1081,7 @@ export function AcquisitionCreateWizard({
                 </label>
                 <input
                   id="acq-freight"
+                  {...errorProps('acq-freight')}
                   type="text"
                   inputMode="decimal"
                   value={directFreightInput}
@@ -1046,8 +1091,9 @@ export function AcquisitionCreateWizard({
                     setStepError(null)
                   }}
                   placeholder="Vazio = não informado (ou 0,00 / 50,00)"
-                  className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2.5 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+                  className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3.5 py-2.5 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
                 />
+                {fieldError('acq-freight')}
               </div>
 
               {parsedDirectFreight.ok && parsedDirectFreight.value !== null ? (
@@ -1070,7 +1116,7 @@ export function AcquisitionCreateWizard({
                     ).map((opt) => (
                       <label
                         key={opt.value}
-                        className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-xs font-medium text-[var(--hm-text)]"
+                        className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-xs font-medium text-[var(--hm-text)]"
                       >
                         <input
                           type="radio"
@@ -1137,19 +1183,21 @@ export function AcquisitionCreateWizard({
                   </label>
                   <select
                     id="acq-supplier-pay-mode"
+                    {...errorProps('acq-supplier-pay-mode')}
                     value={supplierPaymentMode}
                     onChange={(event) => {
                       rotateIdempotencyKey()
                       setSupplierPaymentMode(event.target.value as InitialObligationSetupMode)
                       setStepError(null)
                     }}
-                    className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                    className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                   >
                     <option value="none">Não abrir obrigação agora</option>
                     <option value="open">Abrir em aberto (a pagar)</option>
                     <option value="paid_now">Pago à vista (confirmado no caixa)</option>
                     <option value="partial_now">Pagamento parcial confirmado agora</option>
                   </select>
+                  {fieldError('acq-supplier-pay-mode')}
                 </div>
 
                 {supplierPaymentMode !== 'none' ? (
@@ -1170,7 +1218,7 @@ export function AcquisitionCreateWizard({
                         setSupplierCounterparty(event.target.value)
                       }}
                       placeholder="Ex.: Fornecedor / loja"
-                      className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                      className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                     />
                   </div>
                 ) : null}
@@ -1191,7 +1239,7 @@ export function AcquisitionCreateWizard({
                         rotateIdempotencyKey()
                         setSupplierDueDate(event.target.value)
                       }}
-                      className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                      className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                     />
                   </div>
                 ) : null}
@@ -1206,6 +1254,7 @@ export function AcquisitionCreateWizard({
                     </label>
                     <input
                       id="acq-supplier-paid"
+                      {...errorProps('acq-supplier-paid')}
                       type="text"
                       inputMode="decimal"
                       value={supplierPaidInput}
@@ -1214,8 +1263,9 @@ export function AcquisitionCreateWizard({
                         setSupplierPaidInput(event.target.value)
                       }}
                       placeholder="Ex.: 400,00"
-                      className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                      className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                     />
+                    {fieldError('acq-supplier-paid')}
                   </div>
                 ) : null}
 
@@ -1230,14 +1280,16 @@ export function AcquisitionCreateWizard({
                       </label>
                       <input
                         id="acq-supplier-pay-date"
+                        {...errorProps('acq-supplier-pay-date')}
                         type="date"
                         value={supplierPaymentDate}
                         onChange={(event) => {
                           rotateIdempotencyKey()
                           setSupplierPaymentDate(event.target.value)
                         }}
-                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                        className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                       />
+                      {fieldError('acq-supplier-pay-date')}
                     </div>
                     <div className="flex flex-col gap-1.5">
                       <label
@@ -1253,7 +1305,7 @@ export function AcquisitionCreateWizard({
                           rotateIdempotencyKey()
                           setSupplierPaymentMethod(event.target.value as PaymentMethod | '')
                         }}
-                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                        className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                       >
                         <option value="">Não informado</option>
                         {PAYMENT_METHOD_OPTIONS.map((opt) => (
@@ -1269,7 +1321,7 @@ export function AcquisitionCreateWizard({
 
               {canSeparateFreightObligation ? (
                 <div className="flex flex-col gap-2.5 border-t border-[var(--hm-border)] pt-3">
-                  <label className="flex min-h-10 cursor-pointer items-start gap-2.5 text-xs text-[var(--hm-text)] sm:text-sm">
+                  <label className="flex min-h-11 cursor-pointer items-start gap-2.5 text-xs text-[var(--hm-text)] sm:text-sm">
                     <input
                       type="checkbox"
                       checked={separateFreightObligation}
@@ -1302,7 +1354,7 @@ export function AcquisitionCreateWizard({
                             rotateIdempotencyKey()
                             setFreightPaymentMode(event.target.value as 'open' | 'paid_now')
                           }}
-                          className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                          className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                         >
                           <option value="open">Em aberto (a pagar)</option>
                           <option value="paid_now">Pago à vista (confirmado no caixa)</option>
@@ -1325,7 +1377,7 @@ export function AcquisitionCreateWizard({
                             setFreightCounterparty(event.target.value)
                           }}
                           placeholder="Ex.: Correios / Jadlog"
-                          className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                          className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                         />
                       </div>
                       {freightPaymentMode === 'open' ? (
@@ -1344,7 +1396,7 @@ export function AcquisitionCreateWizard({
                               rotateIdempotencyKey()
                               setFreightDueDate(event.target.value)
                             }}
-                            className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                            className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                           />
                         </div>
                       ) : (
@@ -1358,14 +1410,16 @@ export function AcquisitionCreateWizard({
                             </label>
                             <input
                               id="acq-freight-pay-date"
+                              {...errorProps('acq-freight-pay-date')}
                               type="date"
                               value={freightPaymentDate}
                               onChange={(event) => {
                                 rotateIdempotencyKey()
                                 setFreightPaymentDate(event.target.value)
                               }}
-                              className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                              className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                             />
+                            {fieldError('acq-freight-pay-date')}
                           </div>
                           <div className="flex flex-col gap-1.5">
                             <label
@@ -1381,7 +1435,7 @@ export function AcquisitionCreateWizard({
                                 rotateIdempotencyKey()
                                 setFreightPaymentMethod(event.target.value as PaymentMethod | '')
                               }}
-                              className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                              className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                             >
                               <option value="">Não informado</option>
                               {PAYMENT_METHOD_OPTIONS.map((opt) => (
@@ -1418,11 +1472,11 @@ export function AcquisitionCreateWizard({
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--hm-border)] pt-4">
+          <div className="acquisition-wizard-footer justify-between">
             <button
               type="button"
               onClick={onCancel}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
             >
               Cancelar
             </button>
@@ -1441,13 +1495,13 @@ export function AcquisitionCreateWizard({
       {step === 2 ? (
         <section
           aria-labelledby="titulo-passo-2"
-          className="hm-surface flex flex-col gap-5 rounded-2xl p-4 sm:p-6"
+          className="hm-surface flex min-w-0 flex-col gap-6 rounded-2xl p-4 sm:p-6"
         >
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h1 id="titulo-passo-2" className="text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl">
+              <h2 id="titulo-passo-2" tabIndex={-1} className="text-xl leading-tight font-semibold">
                 Unidades físicas e alocação do custo
-              </h1>
+              </h2>
               <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
                 Cada unidade recebe ID e SKU distintos, mesmo para componentes idênticos. Base
                 distribuível:{' '}
@@ -1469,7 +1523,7 @@ export function AcquisitionCreateWizard({
               <button
                 type="button"
                 onClick={handleAddUnit}
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+                className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-[var(--hm-control-border)] px-4 py-2.5 text-sm font-semibold hover:bg-[var(--hm-surface-elevated)]"
               >
                 <PlusIcon className="h-4 w-4 shrink-0" />
                 <span>Adicionar unidade</span>
@@ -1652,7 +1706,7 @@ export function AcquisitionCreateWizard({
                         <button
                           type="button"
                           onClick={() => handleDuplicateUnit(unit)}
-                          className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
                           <CopyIcon className="h-3.5 w-3.5 shrink-0" />
                           <span>Duplicar</span>
@@ -1662,7 +1716,7 @@ export function AcquisitionCreateWizard({
                             type="button"
                             onClick={() => handleRemoveUnit(unit.localId)}
                             aria-label={`Remover unidade ${unitNumber}`}
-                            className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-2.5 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                           >
                             <TrashIcon className="h-3.5 w-3.5 shrink-0" />
                             <span>Remover</span>
@@ -1682,6 +1736,7 @@ export function AcquisitionCreateWizard({
                       </label>
                       <input
                         id={`unit-title-${unit.localId}`}
+                        {...errorProps(`unit-title-${unit.localId}`)}
                         type="text"
                         required
                         maxLength={160}
@@ -1690,8 +1745,9 @@ export function AcquisitionCreateWizard({
                           handleUpdateUnit(unit.localId, { title: event.target.value })
                         }
                         placeholder="Ex.: Memória DDR4 8GB 3200MHz"
-                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+                        className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
                       />
+                      {fieldError(`unit-title-${unit.localId}`)}
                     </div>
 
                     <div className="flex flex-col gap-1">
@@ -1703,6 +1759,7 @@ export function AcquisitionCreateWizard({
                       </label>
                       <input
                         id={`unit-category-${unit.localId}`}
+                        {...errorProps(`unit-category-${unit.localId}`)}
                         type="text"
                         list="hm-category-suggestions"
                         required
@@ -1712,8 +1769,9 @@ export function AcquisitionCreateWizard({
                           handleUpdateUnit(unit.localId, { category: event.target.value })
                         }
                         placeholder="Ex.: GPU, Memória RAM"
-                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+                        className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
                       />
+                      {fieldError(`unit-category-${unit.localId}`)}
                     </div>
 
                     <div className="flex flex-col gap-1">
@@ -1731,7 +1789,7 @@ export function AcquisitionCreateWizard({
                             condition: event.target.value as ItemCondition,
                           })
                         }
-                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                        className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                       >
                         {ITEM_CONDITION_OPTIONS.map((cond) => (
                           <option key={cond.value} value={cond.value}>
@@ -1750,6 +1808,7 @@ export function AcquisitionCreateWizard({
                       </label>
                       <input
                         id={`unit-sku-${unit.localId}`}
+                        {...errorProps(`unit-sku-${unit.localId}`)}
                         type="text"
                         maxLength={64}
                         value={unit.sku}
@@ -1757,8 +1816,9 @@ export function AcquisitionCreateWizard({
                           handleUpdateUnit(unit.localId, { sku: event.target.value })
                         }
                         placeholder="Automático se em branco"
-                        className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+                        className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
                       />
+                      {fieldError(`unit-sku-${unit.localId}`)}
                     </div>
 
                     {effectiveAllocationMode === 'manual' ? (
@@ -1778,7 +1838,7 @@ export function AcquisitionCreateWizard({
                             handleUpdateUnit(unit.localId, { manualCostInput: event.target.value })
                           }
                           placeholder="Ex.: 500,00 ou 0,00"
-                          className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+                          className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
                         />
                         {unitFieldError ? (
                           <p className="text-xs font-medium text-[var(--hm-attention)]">
@@ -1805,7 +1865,7 @@ export function AcquisitionCreateWizard({
                             handleUpdateUnit(unit.localId, { weightInput: event.target.value })
                           }
                           placeholder="Ex.: 1 ou 1.200,00"
-                          className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
+                          className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
                         />
                         {unitFieldError ? (
                           <p className="text-xs font-medium text-[var(--hm-attention)]">
@@ -1836,7 +1896,7 @@ export function AcquisitionCreateWizard({
                           onChange={(event) =>
                             handleUpdateUnit(unit.localId, { brand: event.target.value })
                           }
-                          className="min-h-10 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-sm text-[var(--hm-text)]"
+                          className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-sm text-[var(--hm-text)]"
                         />
                       </div>
                       <div className="flex flex-col gap-1">
@@ -1854,7 +1914,7 @@ export function AcquisitionCreateWizard({
                           onChange={(event) =>
                             handleUpdateUnit(unit.localId, { model: event.target.value })
                           }
-                          className="min-h-10 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-sm text-[var(--hm-text)]"
+                          className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-sm text-[var(--hm-text)]"
                         />
                       </div>
                       <div className="flex flex-col gap-1">
@@ -1872,7 +1932,7 @@ export function AcquisitionCreateWizard({
                           onChange={(event) =>
                             handleUpdateUnit(unit.localId, { serialNumber: event.target.value })
                           }
-                          className="min-h-10 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-sm text-[var(--hm-text)]"
+                          className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-sm text-[var(--hm-text)]"
                         />
                       </div>
                     </div>
@@ -1882,14 +1942,14 @@ export function AcquisitionCreateWizard({
             })}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--hm-border)] pt-4">
+          <div className="acquisition-wizard-footer justify-between">
             <button
               type="button"
               onClick={() => {
                 setStepError(null)
                 setStep(1)
               }}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
             >
               Voltar aos dados da compra
             </button>
@@ -1908,12 +1968,12 @@ export function AcquisitionCreateWizard({
       {step === 3 ? (
         <section
           aria-labelledby="titulo-passo-3"
-          className="hm-surface flex flex-col gap-5 rounded-2xl p-4 sm:p-6"
+          className="hm-surface flex min-w-0 flex-col gap-6 rounded-2xl p-4 sm:p-6"
         >
           <div>
-            <h1 id="titulo-passo-3" className="text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl">
+            <h2 id="titulo-passo-3" tabIndex={-1} className="text-xl leading-tight font-semibold">
               Revisão e confirmação da aquisição
-            </h1>
+            </h2>
             <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
               Confira os totais e cada unidade física antes de gravar. A gravação ocorre em transação
               única e idempotente.
@@ -1955,8 +2015,8 @@ export function AcquisitionCreateWizard({
             </div>
           ) : null}
 
-          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="hm-surface-subtle rounded-xl p-3.5">
+          <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 xl:gap-6">
+            <div className="hm-surface rounded-2xl p-4 sm:p-6">
               <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">Aquisição</dt>
               <dd className="mt-1 text-sm font-bold text-[var(--hm-text)]">{title.trim()}</dd>
               <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
@@ -1964,13 +2024,13 @@ export function AcquisitionCreateWizard({
               </dd>
             </div>
 
-            <div className="hm-surface-subtle rounded-xl p-3.5">
-              <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+            <div className="hm-surface rounded-2xl p-4 sm:p-6">
+              <dt className="text-sm text-[var(--hm-text-secondary)]">
                 Valor contratado (produtos)
               </dt>
-              <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
+              <dd className="mt-2 text-xl font-semibold break-words tabular-nums text-[var(--hm-text)]">
                 {isUnknownCost
-                  ? 'Desconhecido (nulo)'
+                  ? 'Sem dado'
                   : formatBrlCents(parsedContractedAmount.ok ? parsedContractedAmount.value : null)}
               </dd>
               <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
@@ -1981,12 +2041,12 @@ export function AcquisitionCreateWizard({
               </dd>
             </div>
 
-            <div className="hm-surface-subtle rounded-xl p-3.5">
+            <div className="hm-surface rounded-2xl p-4 sm:p-6">
               <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
                 Base distribuível e unidades
               </dt>
-              <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
-                {isUnknownCost ? 'Desconhecida (nula)' : formatBrlCents(distributableBaseCents)}
+              <dd className="mt-2 text-xl font-semibold break-words tabular-nums text-[var(--hm-text)]">
+                {isUnknownCost ? 'Sem dado' : formatBrlCents(distributableBaseCents)}
               </dd>
               <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
                 {units.length} {units.length === 1 ? 'unidade física' : 'unidades físicas'} ·{' '}
@@ -2011,16 +2071,12 @@ export function AcquisitionCreateWizard({
               </dd>
             </div>
 
-            <div className="hm-surface-subtle rounded-xl p-3.5">
+            <div className="hm-surface rounded-2xl p-4 sm:p-6">
               <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
                 Total alocado nas unidades
               </dt>
-              <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
-                {effectiveAllocationMode === 'pending'
-                  ? 'Pendente (nulo)'
-                  : effectiveAllocationMode === 'unknown_cost'
-                    ? 'Desconhecido (nulo)'
-                    : formatBrlCents(reviewAllocatedTotalCents)}
+              <dd className="mt-2 text-xl font-semibold break-words tabular-nums text-[var(--hm-text)]">
+                {formatBrlCents(reviewAllocatedTotalCents, 'Sem dado')}
               </dd>
             </div>
           </dl>
@@ -2168,42 +2224,38 @@ export function AcquisitionCreateWizard({
           ) : null}
 
           <div className="flex flex-col gap-2.5">
-            <h2 className="text-sm font-semibold text-[var(--hm-text)]">
+            <h2 id="revisao-unidades" className="text-sm font-semibold text-[var(--hm-text)]">
               Unidades a registrar ({units.length})
             </h2>
-            <ul className="flex flex-col gap-2">
-              {units.map((unit, index) => {
-                const cost = reviewCosts[index] ?? null
-                return (
-                  <li
-                    key={unit.localId}
-                    className="hm-surface-subtle flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-3 text-sm"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-semibold text-[var(--hm-text)]">
-                        #{index + 1} · {unit.title.trim()}
-                      </p>
-                      <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-                        {unit.category.trim()} · {ITEM_CONDITION_LABELS[unit.condition]} · SKU:{' '}
-                        <span className="font-mono">{unit.sku.trim() || 'Automático'}</span>
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <span className="block text-sm font-bold text-[var(--hm-text)]">
-                        {effectiveAllocationMode === 'pending'
-                          ? 'Pendente (nulo)'
-                          : effectiveAllocationMode === 'unknown_cost'
-                            ? 'Desconhecido (nulo)'
-                            : formatBrlCents(cost)}
-                      </span>
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
+            <div className="acquisition-table-scroll">
+              <table className="acquisition-table" aria-labelledby="revisao-unidades">
+                <thead>
+                  <tr>
+                    <th scope="col">Unidade</th>
+                    <th scope="col" className="text-right">Custo alocado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {units.map((unit, index) => (
+                    <tr key={unit.localId}>
+                      <th scope="row" className="w-2/3 font-normal">
+                        <p className="font-semibold">#{index + 1} · {unit.title.trim()}</p>
+                        <p className="mt-1 text-xs text-[var(--hm-text-secondary)]">
+                          {unit.category.trim()} · {ITEM_CONDITION_LABELS[unit.condition]} · SKU:{' '}
+                          <span className="font-mono">{unit.sku.trim() || 'Automático'}</span>
+                        </p>
+                      </th>
+                      <td className="text-right font-semibold">
+                        {formatBrlCents(reviewCosts[index] ?? null, 'Sem dado')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--hm-border)] pt-4">
+          <div className="acquisition-wizard-footer justify-between">
             <button
               type="button"
               disabled={isEditingLocked}
@@ -2212,7 +2264,7 @@ export function AcquisitionCreateWizard({
                 setStepError(null)
                 setStep(2)
               }}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
             >
               Editar unidades
             </button>
@@ -2223,7 +2275,7 @@ export function AcquisitionCreateWizard({
                   type="button"
                   disabled={submitting || checkingServer || abandoningServer}
                   onClick={() => void handleVerifyOnServer()}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
                 >
                   <RefreshIcon className="h-4 w-4 shrink-0" />
                   <span>
@@ -2237,7 +2289,7 @@ export function AcquisitionCreateWizard({
                   type="button"
                   disabled={submitting || checkingServer || abandoningServer}
                   onClick={() => void handleAbandonOnServer()}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-attention-soft)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:bg-[var(--hm-surface-elevated)] disabled:opacity-60 cursor-pointer"
                 >
                   <span>
                     {abandoningServer
