@@ -78,7 +78,7 @@ export function AlertRow({ item, businessDate, busy, onMarkRead, onSnooze, onRes
         data-alert-id={item.id}
         data-band={item.band}
         data-dim={isDimmed ? 'true' : 'false'}
-        className="hm-surface hm-alt-row flex min-w-0 flex-col gap-3 rounded-2xl p-4"
+        className="hm-surface hm-alt-row flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-6"
       >
         <header className="flex min-w-0 flex-col gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -177,7 +177,7 @@ export function AlertRow({ item, businessDate, busy, onMarkRead, onSnooze, onRes
             <button
               ref={resolveTrigger}
               type="button"
-              className={SECONDARY_BUTTON}
+              className={PRIMARY_BUTTON}
               disabled={working}
               aria-label={`Resolver: ${title}`}
               onClick={() => {

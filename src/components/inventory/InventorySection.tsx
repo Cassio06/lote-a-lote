@@ -1,3 +1,4 @@
+import { PageHeader } from '../layout/PageHeader'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useCsvExport } from '../../app/useCsvExport'
 import {
@@ -794,7 +795,7 @@ export function InventorySection({
     }
 
     return (
-      <div className="mx-auto flex w-full flex-col gap-5">
+      <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
         {disposalController && disposalSnapshot ? (
           <PendingDisposalPanel
             snapshot={disposalSnapshot}
@@ -852,33 +853,19 @@ export function InventorySection({
   const pageData = scopedListState.status === 'loaded' ? scopedListState.page : null
 
   return (
-    <div className="mx-auto flex w-full flex-col gap-5">
-      {disposalController && disposalSnapshot ? (
-        <PendingDisposalPanel
-          snapshot={disposalSnapshot}
-          controller={disposalController}
-          viewedItemId={null}
-          onOpenItem={(itemId) => onSelectItem(itemId, null)}
-        />
-      ) : null}
-      <section className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-2xl font-bold tracking-tight text-[var(--hm-text)]">Estoque</h1>
-            <p className="mt-1 text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-              Consulte unidades físicas reais por modelo, marca, categoria ou SKU, acompanhe estoque
-              físico e disponível separadamente e audite alterações de preço anunciado.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
+      <PageHeader
+        title="Estoque"
+        context="Consulte unidades físicas, disponibilidade e preços anunciados."
+        actions={(
+          <>
             {exportInventory ? (
               <button
                 type="button"
                 onClick={() => void handleExportCsv()}
                 disabled={exportState.status === 'loading' || scopedListState.status === 'loading'}
                 aria-busy={exportState.status === 'loading'}
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
               >
                 <span>{exportState.status === 'loading' ? 'Exportando...' : 'Exportar CSV'}</span>
               </button>
@@ -887,127 +874,135 @@ export function InventorySection({
               type="button"
               onClick={triggerReload}
               disabled={scopedListState.status === 'loading'}
-              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
             >
               <RefreshIcon className="h-4 w-4 shrink-0" />
               <span>Atualizar</span>
             </button>
-          </div>
-        </div>
-        {exportState.status === 'blocked' || exportState.status === 'error' ? (
-          <p
-            role="alert"
-            data-testid="inventory-export-message"
-            className="hm-badge-attention rounded-lg px-3 py-2 text-xs sm:text-sm"
-          >
-            {exportState.message}
-          </p>
-        ) : null}
-        {exportState.status === 'done' ? (
-          <p
-            role="status"
-            data-testid="inventory-export-message"
-            className="text-xs text-[var(--hm-text-secondary)] sm:text-sm"
-          >
-            {exportState.message}
-          </p>
-        ) : null}
+          </>
+        )}
+      />
+      {disposalController && disposalSnapshot ? (
+        <PendingDisposalPanel
+          snapshot={disposalSnapshot}
+          controller={disposalController}
+          viewedItemId={null}
+          onOpenItem={(itemId) => onSelectItem(itemId, null)}
+        />
+      ) : null}
+      {exportState.status === 'blocked' || exportState.status === 'error' ? (
+        <p
+          role="alert"
+          data-testid="inventory-export-message"
+          className="hm-badge-attention rounded-lg px-3 py-2 text-xs sm:text-sm"
+        >
+          {exportState.message}
+        </p>
+      ) : null}
+      {exportState.status === 'done' ? (
+        <p
+          role="status"
+          data-testid="inventory-export-message"
+          className="text-xs text-[var(--hm-text-secondary)] sm:text-sm"
+        >
+          {exportState.message}
+        </p>
+      ) : null}
 
-        {/* Totais com escopo explícito (filtrado vs empresa) e sinalização de campos ausentes */}
-        {pageData ? (
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="hm-badge-action inline-flex items-center rounded-full px-2.5 py-1 font-semibold">
+      {/* Totais com escopo explícito (filtrado vs empresa) e sinalização de campos ausentes */}
+      {pageData ? (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="hm-surface-subtle inline-flex max-w-full items-center rounded-full break-all px-2.5 py-1 font-semibold">
+              {isFiltered
+                ? `Escopo dos totais: conjunto filtrado (${activeFiltersCount} ${activeFiltersCount === 1 ? 'filtro ativo' : 'filtros ativos'})`
+                : 'Escopo dos totais: estoque completo da empresa'}
+            </span>
+            <span className="text-[var(--hm-text-muted)] tabular-nums">
+              Idade calculada em {formatIsoDatePtBr(pageData.businessDate)} ({pageData.timezone})
+            </span>
+          </div>
+
+          <dl className="grid min-w-0 grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-6">
+            <div className="hm-surface min-w-0 rounded-2xl p-4 sm:p-6">
+              <dt className="break-words text-sm text-[var(--hm-text-secondary)]">
+                Estoque físico ({isFiltered ? 'filtrado' : 'empresa'})
+              </dt>
+              <dd className="mt-2 text-xl leading-tight font-semibold sm:text-[clamp(1.125rem,2vw,1.875rem)] text-[var(--hm-text)] tabular-nums">
+                {pageData.filtered.physical}
+              </dd>
+              <dd className="mt-2 text-xs text-[var(--hm-text-secondary)] tabular-nums">
                 {isFiltered
-                  ? `Escopo dos totais: conjunto filtrado (${activeFiltersCount} ${activeFiltersCount === 1 ? 'filtro ativo' : 'filtros ativos'})`
-                  : 'Escopo dos totais: estoque completo da empresa'}
-              </span>
-              <span className="text-[var(--hm-text-muted)] tabular-nums">
-                Idade calculada em {formatIsoDatePtBr(pageData.businessDate)} ({pageData.timezone})
-              </span>
+                  ? `Total da empresa: ${pageData.company.physical} físicos`
+                  : 'Em posse (inclui reservado, manutenção e avaliação)'}
+              </dd>
             </div>
 
-            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="hm-surface-subtle rounded-xl p-3.5">
-                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                  Estoque físico ({isFiltered ? 'filtrado' : 'empresa'})
-                </dt>
-                <dd className="mt-1 text-2xl font-bold text-[var(--hm-text)] tabular-nums">
-                  {pageData.filtered.physical}
-                </dd>
-                <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)] tabular-nums">
-                  {isFiltered
-                    ? `Total da empresa: ${pageData.company.physical} físicos`
-                    : 'Em posse (inclui reservado, manutenção e avaliação)'}
-                </p>
-              </div>
+            <div className="hm-surface min-w-0 rounded-2xl p-4 sm:p-6">
+              <dt className="break-words text-sm text-[var(--hm-text-secondary)]">
+                Disponível ({isFiltered ? 'filtrado' : 'empresa'})
+              </dt>
+              <dd className="mt-2 text-xl leading-tight font-semibold sm:text-[clamp(1.125rem,2vw,1.875rem)] text-[var(--hm-text)] tabular-nums">
+                {pageData.filtered.available}
+              </dd>
+              <dd className="mt-2 text-xs text-[var(--hm-text-secondary)] tabular-nums">
+                {isFiltered
+                  ? `Total da empresa: ${pageData.company.available} disponíveis`
+                  : 'Pronto para venda (exclui reservado e manutenção)'}
+              </dd>
+            </div>
 
-              <div className="hm-surface-subtle rounded-xl p-3.5">
-                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                  Disponível ({isFiltered ? 'filtrado' : 'empresa'})
-                </dt>
-                <dd className="mt-1 text-2xl font-bold text-[var(--hm-gain)] tabular-nums">
-                  {pageData.filtered.available}
-                </dd>
-                <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)] tabular-nums">
-                  {isFiltered
-                    ? `Total da empresa: ${pageData.company.available} disponíveis`
-                    : 'Pronto para venda (exclui reservado e manutenção)'}
-                </p>
-              </div>
+            <div className="hm-surface min-w-0 rounded-2xl p-4 sm:p-6">
+              <dt className="break-words text-sm text-[var(--hm-text-secondary)]">
+                Registros no escopo
+              </dt>
+              <dd className="mt-2 text-xl leading-tight font-semibold sm:text-[clamp(1.125rem,2vw,1.875rem)] text-[var(--hm-text)] tabular-nums">
+                {pageData.filtered.total}
+              </dd>
+              <dd className="mt-2 text-xs text-[var(--hm-text-secondary)] tabular-nums">
+                {isFiltered
+                  ? `De ${pageData.company.total} ${pageData.company.total === 1 ? 'unidade' : 'unidades'} na empresa`
+                  : 'Vendidos, trocados e descartados ficam fora dos totais físico/disponível'}
+              </dd>
+            </div>
 
-              <div className="hm-surface-subtle rounded-xl p-3.5">
-                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                  Registros no escopo
-                </dt>
-                <dd className="mt-1 text-2xl font-bold text-[var(--hm-text)] tabular-nums">
-                  {pageData.filtered.total}
-                </dd>
-                <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)] tabular-nums">
-                  {isFiltered
-                    ? `De ${pageData.company.total} ${pageData.company.total === 1 ? 'unidade' : 'unidades'} na empresa`
-                    : 'Vendidos, trocados e descartados ficam fora dos totais físico/disponível'}
-                </p>
-              </div>
-
-              <div className="hm-surface-subtle rounded-xl p-3.5">
-                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                  Campos ausentes ({isFiltered ? 'filtrado' : 'empresa'})
-                </dt>
-                <dd className="mt-1 flex flex-col gap-0.5 text-xs font-semibold text-[var(--hm-text)] tabular-nums">
-                  <span
-                    className={
-                      pageData.filtered.costMissing > 0
-                        ? 'text-[var(--hm-attention)]'
-                        : 'text-[var(--hm-text-secondary)]'
-                    }
-                  >
-                    Sem custo atribuído: {pageData.filtered.costMissing}
-                  </span>
-                  <span
-                    className={
-                      pageData.filtered.priceMissing > 0
-                        ? 'text-[var(--hm-attention)]'
-                        : 'text-[var(--hm-text-secondary)]'
-                    }
-                  >
-                    Sem preço anunciado: {pageData.filtered.priceMissing}
-                  </span>
-                  <span
-                    className={
-                      pageData.filtered.ageUnavailable > 0
-                        ? 'text-[var(--hm-attention)]'
-                        : 'text-[var(--hm-text-secondary)]'
-                    }
-                  >
-                    Idade indisponível: {pageData.filtered.ageUnavailable}
-                  </span>
-                </dd>
-              </div>
-            </dl>
-          </div>
-        ) : null}
-      </section>
+            <div className="hm-surface min-w-0 rounded-2xl p-4 sm:p-6">
+              <dt className="break-words text-sm text-[var(--hm-text-secondary)]">
+                Campos ausentes ({isFiltered ? 'filtrado' : 'empresa'})
+              </dt>
+              <dd className="mt-1 flex flex-col gap-0.5 text-xs font-semibold text-[var(--hm-text)] tabular-nums">
+                <span
+                  className={
+                    pageData.filtered.costMissing > 0
+                      ? 'text-[var(--hm-attention)]'
+                      : 'text-[var(--hm-text-secondary)]'
+                  }
+                >
+                  Sem custo atribuído: {pageData.filtered.costMissing}
+                </span>
+                <span
+                  className={
+                    pageData.filtered.priceMissing > 0
+                      ? 'text-[var(--hm-attention)]'
+                      : 'text-[var(--hm-text-secondary)]'
+                  }
+                >
+                  Sem preço anunciado: {pageData.filtered.priceMissing}
+                </span>
+                <span
+                  className={
+                    pageData.filtered.ageUnavailable > 0
+                      ? 'text-[var(--hm-attention)]'
+                      : 'text-[var(--hm-text-secondary)]'
+                  }
+                >
+                  Idade indisponível: {pageData.filtered.ageUnavailable}
+                </span>
+              </dd>
+            </div>
+          </dl>
+        </div>
+      ) : null}
 
       {pendingMarker ? (
         <section
@@ -1055,7 +1050,7 @@ export function InventorySection({
               type="button"
               disabled={reconciling || abandoning || autoReconciling}
               onClick={() => void handleAbandonPendingMarker()}
-              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
             >
               <span>
                 {abandoning
@@ -1113,7 +1108,7 @@ export function InventorySection({
               type="button"
               disabled={reconciling || abandoning || autoReconciling}
               onClick={() => void handleAbandonPendingTechnicalMarker()}
-              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
             >
               <span>
                 {abandoning
@@ -1141,14 +1136,14 @@ export function InventorySection({
         className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="titulo-filtros-estoque" className="text-base font-bold text-[var(--hm-text)]">
+          <h2 id="titulo-filtros-estoque" className="font-title text-xl leading-tight font-semibold text-[var(--hm-text)]">
             Busca e filtros
           </h2>
           {isFiltered ? (
             <button
               type="button"
               onClick={handleClearFilters}
-              className="inline-flex min-h-11 items-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+              className="inline-flex min-h-11 items-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
             >
               Limpar filtros ({activeFiltersCount})
             </button>
@@ -1167,7 +1162,7 @@ export function InventorySection({
             <button
               type="button"
               onClick={handleRemoveCategory}
-              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
             >
               Remover categoria
             </button>
@@ -1191,7 +1186,7 @@ export function InventorySection({
                   value={draft.search}
                   onChange={(e) => setDraft((prev) => ({ ...prev, search: e.target.value }))}
                   placeholder="Ex.: RTX 4070, ASUS, GPU ou SKU-0001"
-                  className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] py-2 pr-3.5 pl-9 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+                  className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] py-2 pr-3.5 pl-9 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
                 />
               </div>
             </div>
@@ -1207,7 +1202,7 @@ export function InventorySection({
                 id="estoque-ordenacao"
                 value={draft.sort}
                 onChange={(e) => handleSortChange(e.target.value as InventorySort)}
-                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
               >
                 {INVENTORY_SORT_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -1230,7 +1225,7 @@ export function InventorySection({
                 id="estoque-filtro-origem"
                 value={draft.origin}
                 onChange={(e) => setDraft((prev) => ({ ...prev, origin: e.target.value }))}
-                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
               >
                 <option value="all">Todas as origens</option>
                 <option value="none">Sem aquisição vinculada</option>
@@ -1258,7 +1253,7 @@ export function InventorySection({
                     condition: e.target.value as ItemCondition | 'all',
                   }))
                 }
-                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
               >
                 <option value="all">Todas as condições</option>
                 {ITEM_CONDITION_OPTIONS.map((opt) => (
@@ -1285,7 +1280,7 @@ export function InventorySection({
                     status: e.target.value as InventoryStatusFilter,
                   }))
                 }
-                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
               >
                 {INVENTORY_STATUS_FILTER_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -1318,7 +1313,7 @@ export function InventorySection({
                       ageMaxInput: nextMode === 'range' ? prev.ageMaxInput : '',
                     }))
                   }}
-                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
                 >
                   <option value="any">Qualquer idade</option>
                   <option value="range">Faixa em dias</option>
@@ -1344,7 +1339,7 @@ export function InventorySection({
                         setDraft((prev) => ({ ...prev, ageMinInput: e.target.value }))
                       }
                       placeholder="Ex.: 0"
-                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
+                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
                     />
                   </div>
                   <div>
@@ -1363,7 +1358,7 @@ export function InventorySection({
                         setDraft((prev) => ({ ...prev, ageMaxInput: e.target.value }))
                       }
                       placeholder="Ex.: 30"
-                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
+                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
                     />
                   </div>
                 </div>
@@ -1391,7 +1386,7 @@ export function InventorySection({
                       priceMaxInput: nextMode === 'range' ? prev.priceMaxInput : '',
                     }))
                   }}
-                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
+                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] focus:border-[var(--hm-action)]"
                 >
                   <option value="any">Qualquer preço</option>
                   <option value="range">Faixa de preço (R$)</option>
@@ -1418,7 +1413,7 @@ export function InventorySection({
                         setDraft((prev) => ({ ...prev, priceMinInput: e.target.value }))
                       }
                       placeholder="Ex.: 0,00"
-                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
+                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
                     />
                   </div>
                   <div>
@@ -1437,7 +1432,7 @@ export function InventorySection({
                         setDraft((prev) => ({ ...prev, priceMaxInput: e.target.value }))
                       }
                       placeholder="Ex.: 2.500,00"
-                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
+                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
                     />
                   </div>
                 </div>
@@ -1466,7 +1461,7 @@ export function InventorySection({
             <button
               type="button"
               onClick={handleClearFilters}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
             >
               Limpar filtros
             </button>
@@ -1556,9 +1551,9 @@ export function InventorySection({
             </span>
           </div>
 
-          {/* Tabela desktop/notebook (>= md) */}
-          <div className="hm-surface hidden overflow-x-auto rounded-2xl md:block">
-            <table className="w-full border-collapse text-left text-sm">
+          {/* Tabela acima de 640 px */}
+          <div role="region" aria-label="Unidades em estoque" tabIndex={0} className="hm-surface hidden min-w-0 overflow-x-auto rounded-2xl min-[641px]:block">
+            <table className="w-full min-w-[48rem] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] text-xs font-semibold text-[var(--hm-text-secondary)]">
                   <th scope="col" className="px-4 py-3">
@@ -1595,7 +1590,7 @@ export function InventorySection({
                   return (
                     <tr key={item.id} className="hover:bg-[var(--hm-surface-subtle)]/50">
                       <td className="px-4 py-3.5 align-top">
-                        <span className="hm-badge-action inline-flex items-center rounded-full px-2 py-0.5 font-mono text-xs font-semibold">
+                        <span className="hm-surface-subtle inline-flex max-w-full items-center rounded-full break-all px-2 py-0.5 font-mono text-xs font-semibold">
                           {item.sku}
                         </span>
                         <p className="mt-1 font-bold text-[var(--hm-text)]">{item.title}</p>
@@ -1675,7 +1670,7 @@ export function InventorySection({
                           type="button"
                           onClick={() => onSelectItem(item.id, null)}
                           aria-label={`Ver detalhe de ${item.title} (${item.sku})`}
-                          className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                          className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
                           Ver detalhe
                         </button>
@@ -1687,8 +1682,8 @@ export function InventorySection({
             </table>
           </div>
 
-          {/* Cartões mobile (< md) sem rolagem horizontal */}
-          <ul className="flex flex-col gap-3 md:hidden" aria-label="Lista de unidades em estoque">
+          {/* Cartões até 640 px */}
+          <ul className="flex min-w-0 flex-col gap-6 min-[641px]:hidden" aria-label="Lista de unidades em estoque">
             {pageData.items.map((row) => {
               const { item } = row
               const costDesc = describeCost(row.costState, item.allocated_cost_cents)
@@ -1699,10 +1694,10 @@ export function InventorySection({
               return (
                 <li
                   key={item.id}
-                  className="hm-surface flex flex-col gap-3 rounded-2xl p-4"
+                  className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4"
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="hm-badge-action inline-flex items-center rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold">
+                    <span className="hm-surface-subtle inline-flex max-w-full items-center rounded-full break-all px-2.5 py-0.5 font-mono text-xs font-semibold">
                       {item.sku}
                     </span>
                     <InventoryStatusBadge status={item.operational_status} />
@@ -1781,7 +1776,7 @@ export function InventorySection({
                     type="button"
                     onClick={() => onSelectItem(item.id, null)}
                     aria-label={`Ver detalhe de ${item.title} (${item.sku})`}
-                    className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                    className="inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                   >
                     Ver detalhe
                   </button>
@@ -1800,7 +1795,7 @@ export function InventorySection({
                 type="button"
                 disabled={pageData.page <= 0}
                 onClick={() => handlePageChange(pageData.page - 1)}
-                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
               >
                 <ChevronLeftIcon className="h-4 w-4 shrink-0" />
                 <span>Anterior</span>
@@ -1814,7 +1809,7 @@ export function InventorySection({
                 type="button"
                 disabled={pageData.page + 1 >= pageData.pageCount}
                 onClick={() => handlePageChange(pageData.page + 1)}
-                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
               >
                 <span>Próxima</span>
                 <ChevronRightIcon className="h-4 w-4 shrink-0" />

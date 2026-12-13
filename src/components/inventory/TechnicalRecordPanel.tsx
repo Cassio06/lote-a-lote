@@ -625,7 +625,7 @@ export function TechnicalRecordPanel({
                 value={recordKind}
                 disabled={isLocked}
                 onChange={(e) => handleSelectKind(e.target.value as TechnicalRecordKind)}
-                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
               >
                 <option value="inspection">Inspeção / teste / abertura física</option>
                 <option value="defect_reported">Registrar avaria (estética ou funcional)</option>
@@ -653,7 +653,7 @@ export function TechnicalRecordPanel({
                 max={businessDate}
                 disabled={isLocked}
                 onChange={(e) => setEventDate(e.target.value)}
-                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
+                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
               />
             </div>
           </div>
@@ -672,7 +672,7 @@ export function TechnicalRecordPanel({
               disabled={isLocked}
               onChange={(e) => setSummary(e.target.value)}
               placeholder="Ex.: Abertura física, limpeza interna e troca de pasta térmica"
-              className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
+              className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
             />
           </div>
 
@@ -690,7 +690,7 @@ export function TechnicalRecordPanel({
                   value={testedStatus}
                   disabled={isLocked}
                   onChange={(e) => setTestedStatus(e.target.value as TestedStatus)}
-                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
                 >
                   {(Object.keys(TESTED_STATUS_LABELS) as TestedStatus[]).map((key) => (
                     <option key={key} value={key}>
@@ -711,7 +711,7 @@ export function TechnicalRecordPanel({
                   value={inspectionResult}
                   disabled={isLocked}
                   onChange={(e) => setInspectionResult(e.target.value as '' | InspectionResult)}
-                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
                 >
                   <option value="">Sem resultado informado</option>
                   {(Object.keys(INSPECTION_RESULT_LABELS) as InspectionResult[]).map((key) => (
@@ -739,7 +739,7 @@ export function TechnicalRecordPanel({
                     value={defectCategory}
                     disabled={isLocked}
                     onChange={(e) => setDefectCategory(e.target.value as DefectCategory)}
-                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                   >
                     {(Object.keys(DEFECT_CATEGORY_LABELS) as DefectCategory[]).map((key) => (
                       <option key={key} value={key}>
@@ -760,7 +760,7 @@ export function TechnicalRecordPanel({
                     value={defectSeverity}
                     disabled={isLocked}
                     onChange={(e) => setDefectSeverity(e.target.value as DefectSeverity)}
-                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                   >
                     {(Object.keys(DEFECT_SEVERITY_LABELS) as DefectSeverity[]).map((key) => (
                       <option key={key} value={key}>
@@ -803,7 +803,7 @@ export function TechnicalRecordPanel({
                   disabled={isLocked}
                   onChange={(e) => setPricingImpact(e.target.value)}
                   placeholder="Ex.: Desconto estimado de R$ 100 se não reparada"
-                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                 />
               </div>
             </div>
@@ -824,7 +824,7 @@ export function TechnicalRecordPanel({
                     value={relatedDefectId}
                     disabled={isLocked}
                     onChange={(e) => setRelatedDefectId(e.target.value)}
-                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                   >
                     {defects.map((def) => (
                       <option key={def.eventId} value={def.eventId}>
@@ -846,7 +846,7 @@ export function TechnicalRecordPanel({
                     value={resolutionAction}
                     disabled={isLocked}
                     onChange={(e) => setResolutionAction(e.target.value as DefectResolutionAction)}
-                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                   >
                     <option value="resolved">Resolver avaria</option>
                     <option value="reclassified">Reclassificar avaria</option>
@@ -868,7 +868,7 @@ export function TechnicalRecordPanel({
                       value={defectCategory}
                       disabled={isLocked}
                       onChange={(e) => setDefectCategory(e.target.value as DefectCategory)}
-                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                     >
                       {(Object.keys(DEFECT_CATEGORY_LABELS) as DefectCategory[]).map((key) => (
                         <option key={key} value={key}>
@@ -889,7 +889,7 @@ export function TechnicalRecordPanel({
                       value={defectSeverity}
                       disabled={isLocked}
                       onChange={(e) => setDefectSeverity(e.target.value as DefectSeverity)}
-                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                      className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                     >
                       {(Object.keys(DEFECT_SEVERITY_LABELS) as DefectSeverity[]).map((key) => (
                         <option key={key} value={key}>
@@ -915,7 +915,7 @@ export function TechnicalRecordPanel({
                   disabled={isLocked}
                   onChange={(e) => setResolutionNote(e.target.value)}
                   placeholder="Ex.: Ventoinha substituída e ruído eliminado em bancada"
-                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                 />
               </div>
             </div>
@@ -936,7 +936,7 @@ export function TechnicalRecordPanel({
                     value={physicalOpening}
                     disabled={isLocked}
                     onChange={(e) => setPhysicalOpening(e.target.value as PhysicalOpeningState)}
-                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                   >
                     {(Object.keys(PHYSICAL_OPENING_LABELS) as PhysicalOpeningState[]).map((key) => (
                       <option key={key} value={key}>
@@ -961,7 +961,7 @@ export function TechnicalRecordPanel({
                         disabled={isLocked}
                         onChange={(e) => setOpeningReason(e.target.value)}
                         placeholder="Ex.: Troca de pasta térmica"
-                        className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                        className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                       />
                     </div>
                     <div>
@@ -978,7 +978,7 @@ export function TechnicalRecordPanel({
                         disabled={isLocked}
                         onChange={(e) => setOpeningExecutor(e.target.value)}
                         placeholder="Ex.: Proprietário / técnico"
-                        className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                        className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                       />
                     </div>
                   </>
@@ -1007,7 +1007,7 @@ export function TechnicalRecordPanel({
                     disabled={isLocked}
                     onChange={(e) => setTestName(e.target.value)}
                     placeholder="Ex.: FurMark / 3DMark"
-                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                   />
                 </div>
                 <div>
@@ -1022,7 +1022,7 @@ export function TechnicalRecordPanel({
                     value={testResult}
                     disabled={isLocked}
                     onChange={(e) => setTestResult(e.target.value as '' | InspectionResult)}
-                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                   >
                     <option value="">Não informado</option>
                     {(Object.keys(INSPECTION_RESULT_LABELS) as InspectionResult[]).map((key) => (
@@ -1047,7 +1047,7 @@ export function TechnicalRecordPanel({
                     disabled={isLocked}
                     onChange={(e) => setTestDurationInput(e.target.value)}
                     placeholder="Ex.: 30"
-                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
+                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
                   />
                 </div>
                 <div>
@@ -1065,7 +1065,7 @@ export function TechnicalRecordPanel({
                     disabled={isLocked}
                     onChange={(e) => setTestTempInput(e.target.value)}
                     placeholder="Ex.: 68,5"
-                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
+                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
                   />
                 </div>
               </div>
@@ -1084,7 +1084,7 @@ export function TechnicalRecordPanel({
                   disabled={isLocked}
                   onChange={(e) => setWarrantyLimitations(e.target.value)}
                   placeholder="Ex.: Lacre do parafuso rompido para troca de pasta térmica"
-                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                 />
               </div>
             </div>
@@ -1104,7 +1104,7 @@ export function TechnicalRecordPanel({
                 value={newCondition}
                 disabled={isLocked}
                 onChange={(e) => setNewCondition(e.target.value as '' | ItemCondition)}
-                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
               >
                 <option value="">Manter condição atual ({ITEM_CONDITION_LABELS[item.condition]})</option>
                 {ITEM_CONDITION_OPTIONS.map((opt) => (
@@ -1125,7 +1125,7 @@ export function TechnicalRecordPanel({
               {recordKind === 'maintenance_start' ? (
                 <p
                   id="est03-situacao-alvo"
-                  className="mt-1 flex min-h-11 items-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm font-semibold text-[var(--hm-text)]"
+                  className="mt-1 flex min-h-11 items-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm font-semibold text-[var(--hm-text)]"
                 >
                   Em manutenção (permanece no estoque físico, fora do disponível)
                 </p>
@@ -1135,7 +1135,7 @@ export function TechnicalRecordPanel({
                   value={targetStatus}
                   disabled={isLocked}
                   onChange={(e) => setTargetStatus(e.target.value as '' | TechnicalTargetStatus)}
-                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                  className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
                 >
                   {recordKind !== 'maintenance_complete' ? (
                     <option value="">
@@ -1177,7 +1177,7 @@ export function TechnicalRecordPanel({
                     disabled={isLocked}
                     onChange={(e) => setDirectCostInput(e.target.value)}
                     placeholder="Deixe vazio para sem custo ou informe 0,00 / 50,00"
-                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm font-semibold text-[var(--hm-text)] tabular-nums"
+                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm font-semibold text-[var(--hm-text)] tabular-nums"
                   />
                 </div>
                 <div>
@@ -1194,7 +1194,7 @@ export function TechnicalRecordPanel({
                     disabled={isLocked}
                     onChange={(e) => setCostDescription(e.target.value)}
                     placeholder="Ex.: Pasta térmica e limpeza técnica"
-                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                    className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                   />
                 </div>
               </div>
@@ -1213,7 +1213,7 @@ export function TechnicalRecordPanel({
               type="button"
               disabled={isLocked}
               onClick={onClose}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
             >
               Cancelar
             </button>
@@ -1343,7 +1343,7 @@ export function TechnicalRecordPanel({
                   type="button"
                   disabled={submitting || checking || abandoning}
                   onClick={() => void handleVerifyPending()}
-                  className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
                 >
                   <RefreshIcon className="h-4 w-4 shrink-0" />
                   <span>
@@ -1354,7 +1354,7 @@ export function TechnicalRecordPanel({
                   type="button"
                   disabled={submitting || checking || abandoning}
                   onClick={() => void handleAbandonPending()}
-                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
                 >
                   {abandoning
                     ? 'Cancelando no servidor...'
@@ -1370,7 +1370,7 @@ export function TechnicalRecordPanel({
                     setReviewSnapshot(null)
                     setError(null)
                   }}
-                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
                 >
                   Voltar e editar
                 </button>
@@ -1378,7 +1378,7 @@ export function TechnicalRecordPanel({
                   type="button"
                   disabled={submitting}
                   onClick={onClose}
-                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text-secondary)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text-secondary)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
                 >
                   Cancelar
                 </button>

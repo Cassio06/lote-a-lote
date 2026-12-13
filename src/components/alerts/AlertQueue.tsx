@@ -107,12 +107,12 @@ export function AlertQueue({
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-6">
       <section aria-label="Fila por faixa" className="flex flex-col gap-2">
         <p className="text-xs text-[var(--hm-text-secondary)]">
           Fila da empresa inteira, por faixa. As contagens não mudam com a busca por categoria.
         </p>
-        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <ul className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3 lg:gap-6">
           {ALERT_BANDS_DESC.map((band) => {
             const count = page ? page.counts.actionableByBand[band] : null
             const active = filters.band === band
@@ -122,18 +122,18 @@ export function AlertQueue({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onBandChange(active ? 'all' : band)}
-                  className={`flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-xl border p-3 text-left ${
+                  className={`flex min-h-11 w-full cursor-pointer flex-wrap items-center justify-between gap-4 rounded-2xl border p-4 text-left sm:p-6 ${
                     active
                       ? 'border-[var(--hm-action-soft-border)] bg-[var(--hm-action-soft)]'
-                      : 'border-[var(--hm-border)] bg-[var(--hm-surface)] hover:border-[var(--hm-border-strong)]'
+                      : 'border-[var(--hm-control-border)] bg-[var(--hm-surface)] hover:border-[var(--hm-border-strong)]'
                   }`}
                 >
                   <span className="flex min-w-0 flex-col gap-1">
                     <BandBadge band={band} className="w-fit" />
                     <span className="text-xs text-[var(--hm-text-secondary)]">{BAND_META[band].rangeHint}</span>
                   </span>
-                  <span className="text-2xl font-bold text-[var(--hm-text)] tabular-nums">
-                    {count === null ? '—' : count}
+                  <span className="text-xl font-semibold text-[var(--hm-text)] tabular-nums sm:text-2xl">
+                    {count === null ? 'Sem dado' : count}
                     <span className="sr-only"> na fila</span>
                   </span>
                 </button>
@@ -143,7 +143,7 @@ export function AlertQueue({
         </ul>
       </section>
 
-      <form onSubmit={submitCategory} role="search" aria-label="Buscar avisos por categoria" className="hm-surface flex flex-col gap-2 rounded-2xl p-3.5 sm:flex-row sm:items-end">
+      <form onSubmit={submitCategory} role="search" aria-label="Buscar avisos por categoria" className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:flex-row sm:p-6 sm:items-end">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <label htmlFor={`${listId}-categoria`} className={FIELD_LABEL}>
             Categoria
@@ -226,19 +226,33 @@ export function AlertQueue({
             {load.page.items.length === 0 ? (
               <EmptyNote>{emptyMessageFor(filters.status, hasFilter)}</EmptyNote>
             ) : (
-              <ul aria-label={`Avisos: ${activeTab.label}`} className="flex flex-col gap-3">
-                {load.page.items.map((item) => (
-                  <AlertRow
-                    key={item.id}
-                    item={item}
-                    businessDate={load.page.businessDate}
-                    busy={load.refreshing}
-                    onMarkRead={onMarkRead}
-                    onSnooze={onSnooze}
-                    onResolve={onResolve}
-                    onOpenInventoryItem={onOpenInventoryItem}
-                  />
-                ))}
+              <ul aria-label={"Avisos: " + activeTab.label} className="flex min-w-0 flex-col gap-6">
+                {ALERT_BANDS_DESC.map((band) => {
+                  const items = load.page.items.filter((item) => item.band === band)
+                  if (items.length === 0) return null
+                  const headingId = [listId, "faixa", band].join("-")
+                  return (
+                    <li key={band} aria-labelledby={headingId} className="flex min-w-0 flex-col gap-4">
+                      <h2 id={headingId}>
+                        <BandBadge band={band} />
+                      </h2>
+                      <ul className="flex flex-col gap-4">
+                        {items.map((item) => (
+                          <AlertRow
+                            key={item.id}
+                            item={item}
+                            businessDate={load.page.businessDate}
+                            busy={load.refreshing}
+                            onMarkRead={onMarkRead}
+                            onSnooze={onSnooze}
+                            onResolve={onResolve}
+                            onOpenInventoryItem={onOpenInventoryItem}
+                          />
+                        ))}
+                      </ul>
+                    </li>
+                  )
+                })}
               </ul>
             )}
 
