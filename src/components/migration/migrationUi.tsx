@@ -54,25 +54,6 @@ export function IssueList({ issues, label }: { readonly issues: readonly RowIssu
   )
 }
 
-export function Stat({
-  label,
-  value,
-  tone = 'default',
-}: {
-  readonly label: string
-  readonly value: ReactNode
-  readonly tone?: 'default' | 'gain' | 'attention'
-}) {
-  const color =
-    tone === 'gain' ? 'text-[var(--hm-gain)]' : tone === 'attention' ? 'text-[var(--hm-attention)]' : 'text-[var(--hm-text)]'
-  return (
-    <div className={`hm-surface-subtle min-w-0 rounded-2xl p-4 sm:p-6 ${value == null ? 'hm-home-gap border-dashed' : ''}`}>
-      <dt className="text-sm text-[var(--hm-text-secondary)]">{label}</dt>
-      <dd className={`mt-2 font-title break-words text-2xl font-semibold tabular-nums ${color}`}>{value ?? 'Sem dado'}</dd>
-    </div>
-  )
-}
-
 export interface SheetTabItem {
   readonly key: string
   readonly label: string

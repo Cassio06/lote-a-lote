@@ -427,6 +427,12 @@ describe('MigrationSection · mapeamento e competência', () => {
   })
 })
 
+function cellOf(row: HTMLElement, label: string): HTMLElement {
+  const cell = row.querySelector<HTMLElement>(`td[data-label="${label}"]`)
+  if (!cell) throw new Error(`Coluna ausente: ${label}`)
+  return cell
+}
+
 describe('MigrationSection · prévia e seleção', () => {
   it('parte só com as linhas prontas e não converte ausente em zero', async () => {
     const user = setup()
@@ -446,19 +452,19 @@ describe('MigrationSection · prévia e seleção', () => {
     expect(statValue('Pendentes fora')).toBe('3')
 
     const gamma = rowCheckbox(4, 'Fonte Gama').closest('tr')!
-    expect(within(gamma).getByText('Quantidade').nextElementSibling).toHaveTextContent('Sem dado')
-    expect(within(gamma).getByText('Custo unitário').nextElementSibling).toHaveTextContent('Sem dado')
+    expect(cellOf(gamma, 'Quantidade')).toHaveTextContent('Sem dado')
+    expect(cellOf(gamma, 'Custo unitário')).toHaveTextContent('Sem dado')
     expect(within(gamma).getByText('Pendente de confirmação')).toBeInTheDocument()
     expect(within(gamma).getByText(/Fonte: vendas_marco_2026\.csv · aba “CSV” · linha 4/)).toBeInTheDocument()
 
     const delta = rowCheckbox(5, 'Cabo Delta').closest('tr')!
-    expect(within(delta).getByText('Custo unitário').nextElementSibling).toHaveTextContent('(zero informado)')
+    expect(cellOf(delta, 'Custo unitário')).toHaveTextContent('(zero informado)')
 
     const numeric = rowCheckbox(6, '12345').closest('tr')!
     expect(within(numeric).getByText('Nome numérico preservado')).toBeInTheDocument()
 
     // Competência vem do nome do arquivo e não vira data de venda.
-    expect(within(gamma).getByText('Competência').nextElementSibling).toHaveTextContent('somente mês')
+    expect(cellOf(gamma, 'Competência')).toHaveTextContent('somente mês')
   })
 
   it('só inclui uma pendente por ação explícita e a ação é reversível', async () => {
@@ -529,10 +535,10 @@ describe('MigrationSection · prévia e seleção', () => {
     expect(screen.getByText(/Estoque inicial: revisão antes de qualquer efetivação/)).toBeInTheDocument()
     expect(screen.getByText('Não se aplica ao estoque')).toBeInTheDocument()
     const first = rowCheckbox(2, 'RTX 4070 Sintética').closest('tr')!
-    expect(within(first).getByText('Data de entrada').nextElementSibling).toHaveTextContent('15/11/2026')
+    expect(cellOf(first, 'Data de entrada')).toHaveTextContent('15/11/2026')
     const second = rowCheckbox(3, 'Memória DDR5 32GB').closest('tr')!
-    expect(within(second).getByText('Custo unitário').nextElementSibling).toHaveTextContent('Sem dado')
-    expect(within(second).getByText('Data de entrada').nextElementSibling).toHaveTextContent('Sem dado')
+    expect(cellOf(second, 'Custo unitário')).toHaveTextContent('Sem dado')
+    expect(cellOf(second, 'Data de entrada')).toHaveTextContent('Sem dado')
     expect(rowCheckbox(3, 'Memória DDR5 32GB')).not.toBeChecked()
   })
 
@@ -650,6 +656,8 @@ describe('MigrationSection · teclado, foco e abas', () => {
     renderSection()
     await user.tab()
     expect(screen.getByRole('button', { name: '1. Arquivos e abas' })).toHaveFocus()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Sobre a preparação local' })).toHaveFocus()
     await user.tab()
     expect(screen.getByLabelText('Selecionar arquivos XLSX ou CSV')).toHaveFocus()
 

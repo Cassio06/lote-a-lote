@@ -966,10 +966,10 @@ const MIG05_READ_TAB_EXPRESSION = String.raw`(() => {
     const label = cb ? cb.getAttribute('aria-label') || '' : '';
     const m = /^Incluir na revisão: linha (\d+) · (.*?)( \(pendente\))?$/.exec(label);
     const fields = {};
-    for (const div of li.querySelectorAll('dl > div')) {
-      const dt = div.querySelector('dt');
-      const dd = div.querySelector('dd');
-      if (dt && dd) fields[norm(dt.textContent)] = norm(dd.innerText);
+    for (const td of li.querySelectorAll('td[data-label]')) {
+      const label = td.getAttribute('data-label');
+      if (label === 'Registro' || label === 'Pendências') continue;
+      fields[label] = norm((td.querySelector('span') || td).innerText);
     }
     const provenance = Array.from(li.querySelectorAll('p'))
       .map((p) => norm(p.textContent))
@@ -1033,7 +1033,7 @@ const MIG05_READ_TAB_EXPRESSION = String.raw`(() => {
     stats,
     rows,
     coverage,
-    summary: pairs(document.querySelector('dl[aria-label="Resumo da prévia"]')),
+    summary: pairs(document.querySelector('dl.hm-stat-strip')),
     tabs: Array.from(document.querySelectorAll('[role="tablist"][aria-label="Abas da prévia"] [role="tab"]')).map((t) => ({
       text: norm(t.innerText),
       selected: t.getAttribute('aria-selected') === 'true',

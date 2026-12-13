@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { InfoHint } from './ui/InfoHint'
 import type { ActionResult, AuthScreenState } from '../auth/types'
 import {
   AlertTriangleIcon,
@@ -460,9 +461,11 @@ export function AuthScreen({
                 <h1 className="font-title text-[28px] leading-tight font-semibold text-[var(--hm-text)]">
                   Recuperar acesso
                 </h1>
-                <p className="text-sm text-[var(--hm-text-secondary)]">
-                  Informe seu e-mail para receber o link de redefinição de senha. Abra o link no
-                  mesmo navegador utilizado para o pedido.
+                <p className="flex items-center gap-1 text-sm text-[var(--hm-text-secondary)]">
+                  Informe seu e-mail para receber o link de redefinição de senha.
+                  <InfoHint label="Sobre o link de redefinição">
+                    Abra o link no mesmo navegador utilizado para o pedido.
+                  </InfoHint>
                 </p>
               </div>
 

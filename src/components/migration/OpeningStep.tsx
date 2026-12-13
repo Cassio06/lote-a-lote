@@ -1,8 +1,9 @@
 import { useId, useMemo, useState, type ReactNode } from 'react'
+import { StatStrip } from '../ui/StatStrip'
 import type { OpeningUnitEvaluation } from '../../migration'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ChevronLeftIcon, ChevronRightIcon, SearchIcon } from '../Icons'
-import { MigrationTable, Notice, Stat } from './migrationUi'
+import { MigrationTable, Notice } from './migrationUi'
 import { CashCutoffReview } from './OpeningCashCutoff'
 import { describeCashCutoff } from './openingCashCutoffText'
 import { MonthlyHistoryReview } from './OpeningMonthlyHistory'
@@ -187,16 +188,12 @@ export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview
             ? 'Prepare a fotografia de abertura: data de referência, unidades físicas, saldos independentes e vínculos com o histórico. Nada é gravado até a conferência sem bloqueios e a sua confirmação explícita.'
             : 'Prepare a fotografia de abertura: data de referência, unidades físicas, saldos e vínculos com o histórico. Esta prévia só confere: nada é gravado e a confirmação da abertura ainda não está disponível.'}
         </p>
-        <dl aria-label="Resumo da preparação da abertura" className="grid min-w-0 grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <Stat label="Unidades na seleção" value={draft.units.length} />
-          <Stat label="Incluídas na abertura" value={draft.units.filter((unit) => unit.selected).length} />
-          <Stat label="Candidatas fora da seleção da prévia" value={draft.unselectedCandidateUnitsCount} />
-          <Stat
-            label="Impedimentos locais"
-            value={session.localBlockers.length}
-            tone={session.localBlockers.length > 0 ? 'attention' : 'default'}
-          />
-        </dl>
+        <StatStrip items={[
+          { label: 'Unidades na seleção', value: draft.units.length },
+          { label: 'Incluídas na abertura', value: draft.units.filter((unit) => unit.selected).length },
+          { label: 'Candidatas fora da seleção da prévia', value: draft.unselectedCandidateUnitsCount },
+          { label: 'Impedimentos locais', value: session.localBlockers.length },
+        ]} />
       </div>
 
       {openingStateNotice}
