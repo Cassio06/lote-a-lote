@@ -1,3 +1,4 @@
+import { useToast } from '../ui/Toast'
 import '../reservations/operationsLayout.css'
 import { PageHeader } from '../layout/PageHeader'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -169,15 +170,38 @@ function SalesWorkspace({
   }
 
   const resolutionRef = useRef<HTMLDivElement>(null)
+  const { show } = useToast()
+  const notifiedConfirmation = useRef(snapshot.confirmed)
+  const notifiedAdjustment = useRef(adjustmentSnapshot?.confirmed ?? 0)
   const seenResolutionId = useRef(resolution?.id ?? null)
 
   useEffect(() => {
+    if (!adjustmentSnapshot?.resolution || adjustmentSnapshot.confirmed === notifiedAdjustment.current) return
+    notifiedAdjustment.current = adjustmentSnapshot.confirmed
+    show({
+      record_sale_adjustment: 'Ajuste da venda salvo.',
+      record_sale_refund: 'Devolução da venda salva.',
+      record_sale_charge_recovery: 'Recuperação da taxa salva.',
+    }[adjustmentSnapshot.resolution.commandType], 'success')
+  }, [adjustmentSnapshot, show])
+
+  useEffect(() => {
+    if (resolution && notifiedConfirmation.current !== snapshot.confirmed) {
+      notifiedConfirmation.current = snapshot.confirmed
+      const message = {
+        confirm_sale: 'Venda salva.',
+        record_sale_receipt: 'Recebimento salvo.',
+        record_sale_charge_settlement: 'Pagamento de taxa salvo.',
+        record_sale_warranty: 'Garantia atualizada.',
+      }[resolution.commandType]
+      show(message, 'success')
+    }
     const id = resolution?.id ?? null
     if (seenResolutionId.current !== id) {
       seenResolutionId.current = id
       resolutionRef.current?.focus()
     }
-  }, [resolution])
+  }, [resolution, show, snapshot.confirmed])
 
   useEffect(() => {
     if (view.kind === 'direct' || view.kind === 'conversion') {

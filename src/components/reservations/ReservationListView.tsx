@@ -10,7 +10,6 @@ import {
   DEFAULT_RESERVATION_LIST_QUERY,
   RESERVATION_DEPOSIT_HANDLING_LABELS,
   RESERVATION_STATUS_FILTER_LABELS,
-  type ReservationListQuery,
   type ReservationStatusFilter,
 } from '../../domain/reservations'
 import type {
@@ -21,6 +20,7 @@ import type {
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, RefreshIcon } from '../Icons'
 import type { PendingReservationController } from './pendingReservationController'
+import { readReservationList, type ReservationScreenQuery } from './reservationListQuery'
 import { plural } from './reservationFormat'
 import { Notice, Panel, ReservationStateBadge } from './reservationUi'
 
@@ -30,8 +30,8 @@ interface ReservationListViewProps {
   readonly controller: PendingReservationController
   readonly revision: number
   readonly locked: boolean
-  readonly query: ReservationListQuery
-  readonly onQueryChange: (query: ReservationListQuery) => void
+  readonly query: ReservationScreenQuery
+  readonly onQueryChange: (query: ReservationScreenQuery) => void
   readonly restoreFocusId: string | null
   readonly onOpenReservation: (reservationId: string) => void
   readonly onCreate: () => void
@@ -119,14 +119,14 @@ export function ReservationListView({
   const headingRef = useRef<HTMLHeadingElement>(null)
   const pendingFocus = useRef(true)
 
-  const queryKey = [query.status, query.search, query.page].join('|')
+  const queryKey = [query.status, query.search, query.expiresThrough, query.page].join('|')
   const requestKey = `${queryKey}#${reloadToken}#${revision}`
 
   useEffect(() => {
-    let active = true
+    const request = new AbortController()
     async function run() {
-      const res = await service.listReservations(companyId, query)
-      if (!active) return
+      const res = await readReservationList(service, companyId, query, request.signal)
+      if (request.signal.aborted || !res) return
       if (!res.ok && res.code === 'session_expired') {
         controller.expireSession()
         return
@@ -152,9 +152,7 @@ export function ReservationListView({
       }))
     }
     void run()
-    return () => {
-      active = false
-    }
+    return () => request.abort()
   }, [companyId, controller, onQueryChange, query, queryKey, requestKey, service])
 
   // Dados de outro recorte nunca aparecem sob o rótulo do recorte atual.
@@ -179,7 +177,7 @@ export function ReservationListView({
 
   function applyFilters(event: FormEvent) {
     event.preventDefault()
-    const next = { ...query, status: statusDraft, search: searchDraft.trim(), page: 0 }
+    const next = { ...query, status: statusDraft, expiresThrough: statusDraft === 'open' ? query.expiresThrough : undefined, search: searchDraft.trim(), page: 0 }
     if (next.status === query.status && next.search === query.search && query.page === 0) {
       reload()
       return
@@ -194,15 +192,21 @@ export function ReservationListView({
   }
 
   function removeFilter(id: string) {
+    if (id === 'expiresThrough') {
+      onQueryChange({ ...query, expiresThrough: undefined, page: 0 })
+      return
+    }
     const key = id as 'status' | 'search'
     if (key === 'search') setSearchDraft('')
     if (key === 'status') setStatusDraft('all')
-    onQueryChange({ ...query, [key]: DEFAULT_RESERVATION_LIST_QUERY[key], page: 0 })
+    onQueryChange({ ...query, [key]: DEFAULT_RESERVATION_LIST_QUERY[key], expiresThrough: key === 'status' ? undefined : query.expiresThrough, page: 0 })
   }
 
   const chips: FilterChip[] = []
   if (query.search) chips.push({ id: 'search', label: `Busca: ${query.search}` })
   if (query.status !== 'all') chips.push({ id: 'status', label: `Situação: ${RESERVATION_STATUS_FILTER_LABELS[query.status]}` })
+
+  if (query.expiresThrough) chips.push({ id: 'expiresThrough', label: `Vence até ${formatIsoDatePtBr(query.expiresThrough)}` })
 
   const totals = data?.totals
   const pageCount = data ? Math.max(1, Math.ceil(data.filteredTotalCount / query.limit)) : 1

@@ -20,7 +20,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   {
     id: 'inicio',
     label: 'Início',
-    description: 'Visão inicial do aplicativo',
+    description: 'O que pede atenção hoje',
   },
   {
     id: 'estoque',
@@ -30,7 +30,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   {
     id: 'aquisicoes',
     label: 'Aquisições',
-    description: 'Compras, frete direto, unidades físicas e alocação de custo',
+    description: 'Compras, fretes e custo de cada unidade',
   },
   {
     id: 'reservas',
@@ -40,32 +40,32 @@ export const NAV_ITEMS: readonly NavItem[] = [
   {
     id: 'vendas',
     label: 'Vendas',
-    description: 'Vendas diretas, kits, conversão de reservas, recebíveis e encargos',
+    description: 'Vendas de unidades ou kits, pagamentos e taxas',
   },
   {
     id: 'trocas',
     label: 'Trocas',
-    description: 'Trocas rastreáveis, volta recebida, custo carregado e linhagem',
+    description: 'Unidades entregues e recebidas, valores e histórico de trocas',
   },
   {
     id: 'financeiro',
     label: 'Financeiro',
-    description: 'Obrigações a pagar, pagamentos, despesas gerais e caixa',
+    description: 'Contas a pagar e a receber, despesas e caixa',
   },
   {
     id: 'inteligencia',
     label: 'Inteligência',
-    description: 'Resultado mensal por competência, caixa separado, recordes e origem',
+    description: 'Resultado de cada mês, entradas e saídas de caixa e recordes',
   },
   {
     id: 'alertas',
     label: 'Alertas',
-    description: 'Unidades paradas por faixa de idade, capital parado e limites por categoria',
+    description: 'Tempo e dinheiro em unidades paradas, com prazos por categoria',
   },
   {
     id: 'importacao',
     label: 'Importação',
-    description: 'Prévia local de planilhas XLSX e CSV em memória',
+    description: 'Revise os dados das planilhas antes de gravar',
   },
 ] as const
 

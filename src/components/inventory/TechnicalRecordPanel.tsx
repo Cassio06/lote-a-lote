@@ -1,3 +1,5 @@
+import { useToast } from '../ui/Toast'
+import { CancelAttemptButton } from '../ui/ConfirmDialog'
 import { InfoHint } from '../ui/InfoHint'
 import { useState } from 'react'
 import {
@@ -138,6 +140,7 @@ export function TechnicalRecordPanel({
     readonly currentVersion?: number
   } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const { show } = useToast()
   const [notice, setNotice] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [checking, setChecking] = useState(false)
@@ -405,6 +408,7 @@ export function TechnicalRecordPanel({
     const banner = result.data.replayed
       ? `${TECHNICAL_RECORD_KIND_LABELS[result.data.recordKind]} reaproveitado sem duplicar eventos ou custos.`
       : `${TECHNICAL_RECORD_KIND_LABELS[result.data.recordKind]} registrado${costSuffix}.`
+    show('Registro técnico salvo.', 'success')
     onRecorded(banner)
   }
 
@@ -453,6 +457,7 @@ export function TechnicalRecordPanel({
       onPendingMarkerChanged?.()
       setLockedSubmission(null)
       setReviewSnapshot(null)
+      show('Registro técnico salvo.', 'success')
       onRecorded(
         `${TECHNICAL_RECORD_KIND_LABELS[res.data.result.recordKind]} recuperado com segurança: já havia sido gravado no banco sem duplicação.`,
       )
@@ -510,6 +515,7 @@ export function TechnicalRecordPanel({
     setLockedSubmission(null)
 
     if (res.data.outcome === 'completed') {
+      show('Registro técnico salvo.', 'success')
       setReviewSnapshot(null)
       onRecorded(
         'O registro técnico anterior concluiu no servidor antes do cancelamento — recuperado sem duplicação.',
@@ -1359,16 +1365,15 @@ export function TechnicalRecordPanel({
                     {checking ? 'Verificando no servidor...' : 'Verificar se já foi confirmada'}
                   </span>
                 </button>
-                <button
-                  type="button"
+                <CancelAttemptButton
                   disabled={submitting || checking || abandoning}
-                  onClick={() => void handleAbandonPending()}
+                  onConfirm={() => void handleAbandonPending()}
                   className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
                 >
                   {abandoning
                     ? 'Cancelando no servidor...'
                     : 'Cancelar tentativa anterior no servidor'}
-                </button>
+                </CancelAttemptButton>
               </>
             ) : (
               <>

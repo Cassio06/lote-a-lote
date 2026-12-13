@@ -1,3 +1,5 @@
+import { useToast } from '../ui/Toast'
+import { CancelAttemptButton } from '../ui/ConfirmDialog'
 import { InfoHint } from '../ui/InfoHint'
 import { PageHeader } from '../layout/PageHeader'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -163,6 +165,7 @@ export function InventoryItemDetailView({
   const nextLoadSourceRef = useRef<'standard' | 'recovery'>('standard')
   const mutationBusyRef = useRef(false)
   const detailSeqRef = useRef(0)
+  const { show } = useToast()
   const [banner, setBanner] = useState<string | null>(initialBanner)
 
   const [pendingMarker, setPendingMarker] = useState<PendingPriceChangeMarker | null>(() =>
@@ -513,6 +516,7 @@ export function InventoryItemDetailView({
     setLockedSubmission(null)
     setReviewDraft(null)
     setEditorOpen(false)
+    show('Preço anunciado salvo.', 'success')
     setBanner(
       result.data.replayed
         ? `Alteração anterior reaproveitada sem duplicar eventos: preço anunciado em ${formatBrlCents(result.data.listedPriceCents)}.`
@@ -578,6 +582,7 @@ export function InventoryItemDetailView({
       setLockedSubmission(null)
       setReviewDraft(null)
       setEditorOpen(false)
+      show('Preço anunciado salvo.', 'success')
       setBanner(
         `Alteração de preço recuperada com segurança: já havia sido confirmada no banco (${formatBrlCents(checkRes.data.result.listedPriceCents)}).`,
       )
@@ -641,6 +646,7 @@ export function InventoryItemDetailView({
     if (abandonRes.data.outcome === 'completed') {
       setReviewDraft(null)
       setEditorOpen(false)
+      show('Preço anunciado salvo.', 'success')
       setBanner(
         `A alteração anterior concluiu no servidor antes do cancelamento — recuperada sem duplicação (${formatBrlCents(abandonRes.data.result.listedPriceCents)}).`,
       )
@@ -675,6 +681,7 @@ export function InventoryItemDetailView({
     if (res.data.status === 'completed') {
       clearPendingTechnicalEventMarker(userId, companyId)
       syncPendingMarker()
+      show('Registro técnico salvo.', 'success')
       setBanner(
         `${TECHNICAL_RECORD_KIND_LABELS[res.data.result.recordKind]} anterior recuperado com segurança (sem duplicação).`,
       )
@@ -720,6 +727,7 @@ export function InventoryItemDetailView({
     clearPendingTechnicalEventMarker(userId, companyId)
     syncPendingMarker()
     if (res.data.outcome === 'completed') {
+      show('Registro técnico salvo.', 'success')
       setBanner(
         'O registro técnico anterior concluiu no servidor antes do cancelamento — recuperado sem duplicação.',
       )
@@ -793,16 +801,15 @@ export function InventoryItemDetailView({
               <RefreshIcon className="h-4 w-4 shrink-0" />
               <span>{checking ? 'Verificando no servidor...' : 'Verificar alteração pendente'}</span>
             </button>
-            <button
-              type="button"
+            <CancelAttemptButton
               disabled={checking || abandoning}
-              onClick={() => void handleAbandonPending(pendingMarker.idempotencyKey)}
+              onConfirm={() => void handleAbandonPending(pendingMarker.idempotencyKey)}
               className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
             >
               <span>
                 {abandoning ? 'Cancelando no servidor...' : 'Cancelar tentativa anterior no servidor'}
               </span>
-            </button>
+            </CancelAttemptButton>
           </div>
         </section>
       ) : null}
@@ -841,10 +848,9 @@ export function InventoryItemDetailView({
                 {techReconciling ? 'Verificando no servidor...' : 'Verificar registro pendente'}
               </span>
             </button>
-            <button
-              type="button"
+            <CancelAttemptButton
               disabled={techReconciling || techAbandoning}
-              onClick={() => void handleAbandonExternalTechnicalMarker()}
+              onConfirm={() => void handleAbandonExternalTechnicalMarker()}
               className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
             >
               <span>
@@ -852,7 +858,7 @@ export function InventoryItemDetailView({
                   ? 'Cancelando no servidor...'
                   : 'Cancelar tentativa anterior no servidor'}
               </span>
-            </button>
+            </CancelAttemptButton>
           </div>
         </section>
       ) : null}
@@ -1261,7 +1267,7 @@ export function InventoryItemDetailView({
                             {origin.title}
                           </p>
                           <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-                            {ACQUISITION_TYPE_LABELS[origin.acquisition_type]} · Competência{' '}
+                            {ACQUISITION_TYPE_LABELS[origin.acquisition_type]} · Mês da compra{' '}
                             {formatIsoDatePtBr(origin.competence_date)} · Contratado:{' '}
                             <span className="font-semibold text-[var(--hm-text)] tabular-nums">
                               {formatBrlCents(origin.contracted_amount_cents, 'Desconhecido')}
@@ -1575,16 +1581,15 @@ export function InventoryItemDetailView({
                                     : 'Verificar se já foi confirmada'}
                                 </span>
                               </button>
-                              <button
-                                type="button"
+                              <CancelAttemptButton
                                 disabled={submitting || checking || abandoning}
-                                onClick={() => void handleAbandonPending()}
+                                onConfirm={() => void handleAbandonPending()}
                                 className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
                               >
                                 {abandoning
                                   ? 'Cancelando no servidor...'
                                   : 'Cancelar tentativa anterior no servidor'}
-                              </button>
+                              </CancelAttemptButton>
                             </>
                           ) : (
                             <>
