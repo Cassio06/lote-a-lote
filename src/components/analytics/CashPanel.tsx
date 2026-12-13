@@ -1,3 +1,4 @@
+import { DataTable } from '../ui/DataTable'
 /**
  * Caixa efetivo: dinheiro que entrou e saiu nas datas reais. Sempre mostra a janela e o escopo
  * (empresa inteira ou só o que é verificável para a aquisição filtrada), e distingue os quatro
@@ -132,31 +133,17 @@ export function CashPanel({ cashSeries, onIncludeCash }: CashPanelProps) {
         <h3 id="titulo-bi-caixa-meses" className="text-sm font-bold text-[var(--hm-text)]">
           Caixa por mês de efeito
         </h3>
-        <div className="min-w-0 overflow-x-auto">
-          <table className="w-full min-w-[22rem] border-collapse text-sm">
-            <caption className="sr-only">Entradas, saídas e saldo de caixa por mês, na data efetiva do movimento</caption>
-            <thead>
-              <tr className="text-left text-xs text-[var(--hm-text-secondary)]">
-                <th scope="col" className="py-2 pr-3 font-semibold">Mês</th>
-                <th scope="col" className="px-2 py-2 text-right font-semibold">Entradas</th>
-                <th scope="col" className="px-2 py-2 text-right font-semibold">Saídas</th>
-                <th scope="col" className="py-2 pl-2 text-right font-semibold">Saldo</th>
-              </tr>
-            </thead>
-            <tbody>
-              {cashSeries.byMonth.map((point) => (
-                <tr key={point.competenceKey} className="border-t border-[var(--hm-border)]">
-                  <th scope="row" className="py-2 pr-3 text-left font-semibold text-[var(--hm-text)]">
-                    {monthLabel(point.competenceKey)}
-                  </th>
-                  <td className="px-2 py-2 text-right tabular-nums">{formatBrlCents(point.inflowsCents)}</td>
-                  <td className="px-2 py-2 text-right tabular-nums">{formatBrlCents(point.outflowsCents)}</td>
-                  <td className="py-2 pl-2 text-right font-semibold tabular-nums">{formatBrlCents(point.netCashFlowCents)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          label="Entradas, saídas e saldo de caixa por mês, na data efetiva do movimento"
+          rows={cashSeries.byMonth}
+          rowKey={(point) => point.competenceKey}
+          columns={[
+            { label: "Mês", cell: (point) => monthLabel(point.competenceKey) },
+            { label: "Entradas", numeric: true, cell: (point) => formatBrlCents(point.inflowsCents) },
+            { label: "Saídas", numeric: true, cell: (point) => formatBrlCents(point.outflowsCents) },
+            { label: "Saldo", numeric: true, cell: (point) => formatBrlCents(point.netCashFlowCents) },
+          ]}
+        />
       </section>
     </Card>
   )

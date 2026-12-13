@@ -562,9 +562,10 @@ async function main() {
     await clickButton(cdp, 'Financeiro', SIDEBAR, { exact: false })
     await waitForText(cdp, 'Movimentos de caixa')
     await waitForText(cdp, 'Exportar caixa efetivo (CSV)')
+    await clickButton(cdp, 'Filtros')
     await setFieldByLabel(cdp, 'Caixa de', periodFrom)
     await setFieldByLabel(cdp, 'Caixa até', periodTo)
-    await clickButton(cdp, 'Aplicar recorte')
+    await clickButton(cdp, 'Aplicar busca e filtros')
     await waitForText(cdp, `Mostrando 200 de ${expectedCash.length} movimentos`)
     await waitForText(cdp, `Mostrando 200 de ${expectedOb.length} obrigações`)
     // Rascunho ainda não aplicado: não pode afetar a exportação.

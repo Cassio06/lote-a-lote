@@ -399,7 +399,7 @@ async function lowContrastTexts(cdp, scopeSelector) {
 /** Linhas do razão mensal pela chave do mês: { texto, células } com NBSP normalizado. */
 async function ledgerRow(cdp, key) {
   return cdp.eval(`(() => {
-    const row = document.querySelector('table tr[data-month-key="${key}"]');
+    const row = document.querySelector('table [data-month-key="${key}"]')?.closest('tr');
     if (!row) return null;
     const cells = {};
     for (const td of row.querySelectorAll('td[data-label]')) cells[td.getAttribute('data-label')] = td.innerText.replace(/\\u00a0/g, ' ').trim();
@@ -408,22 +408,26 @@ async function ledgerRow(cdp, key) {
 }
 
 async function ledgerKeys(cdp) {
-  return cdp.eval(`Array.from(document.querySelectorAll('table tr[data-month-key]')).map((r) => r.getAttribute('data-month-key'))`)
+  return cdp.eval(`Array.from(document.querySelectorAll('table [data-month-key]')).map((r) => r.getAttribute('data-month-key'))`)
 }
 
 async function cashTable(cdp) {
   return cdp.eval(`(() => {
-    const table = Array.from(document.querySelectorAll('table')).find((t) => (t.querySelector('caption')?.textContent || '').includes('Entradas, saídas e saldo de caixa por mês'));
+    const table = Array.from(document.querySelectorAll('table')).find((t) => (t.getAttribute('aria-label') || '').includes('Entradas, saídas e saldo de caixa por mês'));
     if (!table) return null;
     return Array.from(table.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.children).map((c) => c.innerText.replace(/\\u00a0/g, ' ').trim()));
   })()`)
 }
 
 async function applyQuery(cdp) {
-  await clickButton(cdp, 'Aplicar consulta', 'form[aria-label="Consulta de inteligência"]')
+  const controls = '[aria-label="Consulta de inteligência"]'
+  if (await cdp.eval('Boolean(document.querySelector(\'[aria-label="Consulta de inteligência"] button[aria-expanded="false"]\'))')) {
+    await clickButton(cdp, 'Filtros', controls, { exact: false })
+  }
+  await clickButton(cdp, 'Aplicar busca e filtros', '[aria-label="Consulta de inteligência"]')
   await waitForCondition(
     cdp,
-    `Boolean(document.body) && !document.querySelector('form[aria-label="Consulta de inteligência"] button[type="submit"]')?.disabled && !/Consultando/.test(document.body.innerText ?? '')`,
+    `Boolean(document.body) && !document.querySelector('[aria-label="Consulta de inteligência"] button[type="submit"]')?.disabled && !/Consultando/.test(document.body.innerText ?? '')`,
     'consulta aplicada',
   )
 }
@@ -431,7 +435,7 @@ async function applyQuery(cdp) {
 async function waitSeries(cdp) {
   await waitForCondition(
     cdp,
-    `Boolean(document.body) && Boolean(document.querySelector('table tr[data-month-key]')) && !/Consultando|Carregando a inteligência/.test(document.body.innerText ?? '')`,
+    `Boolean(document.body) && Boolean(document.querySelector('table [data-month-key]')) && !/Consultando|Carregando a inteligência/.test(document.body.innerText ?? '')`,
     'série mensal carregada',
     20_000,
   )
@@ -564,7 +568,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
   await waitForText(cdp, 'Inteligência · rankings')
   await clickButton(cdp, 'Ver cálculo de GPU', 'main')
   await waitForText(cdp, 'Detalhe do cálculo')
-  const rankingCategory = await cdp.eval(`document.querySelector('form[aria-label="Consulta de rankings"] input[id$="-cat"]')?.value`)
+  const rankingCategory = await cdp.eval(`document.querySelector('[aria-label="Consulta de rankings"] input[id$="-cat"]')?.value`)
   const rankingCall = cdp.rpcCalls.slice(rankingsRequestStart).find(
     (call) => call.rpc === 'query_bi02_fact_page',
   )
@@ -624,7 +628,7 @@ function lastCall(cdp, rpc) {
 
 async function verifyRankings(cdp, { companyId, today, start, end, category, netUnits, viewport }) {
   const nav = 'nav[aria-label="Seções da Inteligência"]'
-  const form = 'form[aria-label="Consulta de rankings"]'
+  const form = '[aria-label="Consulta de rankings"]'
   const firstRequest = cdp.rpcCalls.length
   await clickButton(cdp, 'Rankings', nav)
   await waitForText(cdp, 'Cobertura e contabilidade do recorte')
@@ -635,14 +639,15 @@ async function verifyRankings(cdp, { companyId, today, start, end, category, net
     throw new Error(`Janela inicial de rankings divergente do dia de negócio: ${JSON.stringify(initial)}`)
   }
 
+  await clickButton(cdp, 'Filtros', form)
   await setFieldByLabel(cdp, 'Data inicial', start)
   await setFieldByLabel(cdp, 'Data final', end)
   const filteredRequest = cdp.rpcCalls.length
-  await clickButton(cdp, 'Aplicar consulta', form)
+  await clickButton(cdp, 'Aplicar busca e filtros', form)
   const dateLabel = (day) => day.split('-').reverse().join('/')
   await waitForText(cdp, `${dateLabel(start)} a ${dateLabel(end)}`)
-  const rankingCell = `table[data-ranking="volume"] tr[data-group-key="category:${category}"] td[data-label="Mais vendidos"]`
-  const displayedUnits = await cdp.eval(`document.querySelector(${JSON.stringify(rankingCell)})?.textContent.trim()`)
+  const rankingGroup = `[data-ranking="volume"] [data-group-key="category:${category}"]`
+  const displayedUnits = await cdp.eval(`document.querySelector(${JSON.stringify(rankingGroup)})?.closest('tr')?.querySelector('td[data-label="Mais vendidos"]')?.textContent.trim()`)
   if (displayedUnits !== `${netUnits} un.`) {
     throw new Error(`Ranking de ${category}: esperado "${netUnits} un.", exibido "${displayedUnits}".`)
   }
@@ -1150,16 +1155,17 @@ async function main() {
     if (!zeroUnit || !zeroUnit.includes(brl(20_000))) throw new Error(`Custo zero confirmado deveria apurar lucro de ${brl(20_000)}: ${zeroUnit}`)
 
     // === 6. Filtro de competência ===
+    await clickButton(cdp, 'Filtros', '[aria-label="Consulta de inteligência"]')
     await setFieldByLabel(cdp, 'Mês inicial', monthKey(m3))
     await setFieldByLabel(cdp, 'Mês final', monthKey(m2))
     await applyQuery(cdp)
-    await waitForCondition(cdp, `document.querySelectorAll('table tr[data-month-key]').length === 2`, 'janela de dois meses')
+    await waitForCondition(cdp, `document.querySelectorAll('table [data-month-key]').length === 2`, 'janela de dois meses')
     const filtered = lastCall(cdp, 'query_bi01_operational_dataset')
     if (filtered.p_start_month !== monthKey(m3) || filtered.p_end_month !== monthKey(m2)) throw new Error(`Filtro de competência não chegou ao servidor: ${JSON.stringify(filtered)}`)
     const keysFiltered = await ledgerKeys(cdp)
     if (JSON.stringify(keysFiltered) !== JSON.stringify([m3, m2].map(monthKey))) throw new Error(`Meses filtrados inesperados: ${keysFiltered}`)
-    await clickButton(cdp, 'Últimos 6 meses', 'form[aria-label="Consulta de inteligência"]')
-    await waitForCondition(cdp, `document.querySelectorAll('table tr[data-month-key]').length === 6`, 'janela de seis meses restaurada')
+    await clickButton(cdp, 'Últimos 6 meses', '[aria-label="Consulta de inteligência"]')
+    await waitForCondition(cdp, `document.querySelectorAll('table [data-month-key]').length === 6`, 'janela de seis meses restaurada')
 
     // === 7. Kit misto: caixa sem atribuição ao filtrar uma das aquisições ===
     await clickButton(cdp, 'Filtrar a tela por Lote X do Kit Misto E2E', 'main', { exact: false })
@@ -1169,7 +1175,7 @@ async function main() {
     if (!/Movimentos de caixa sem atribuição/.test(gapsText)) throw new Error(`Lacuna do kit misto não exibida: ${gapsText}`)
     const xFilter = lastCall(cdp, 'query_bi01_operational_dataset')
     if (!xFilter.p_acquisition_id) throw new Error('O filtro de aquisição não chegou ao servidor.')
-    await clickButton(cdp, 'Limpar filtros', 'form[aria-label="Consulta de inteligência"]')
+    await clickButton(cdp, 'Limpar filtros', '[aria-label="Consulta de inteligência"]')
     await waitForCondition(cdp, `Boolean(document.body) && !(document.body.innerText ?? '').includes('Só o que é verificável para a aquisição filtrada')`, 'filtro de aquisição removido')
 
     // === 8. Fonte legada separada da operacional ===
@@ -1191,7 +1197,7 @@ async function main() {
     await selectSource(cdp, 'reconciled')
     await applyQuery(cdp)
     await waitForText(cdp, 'Consolidado conciliado no Painel')
-    if (await cdp.eval(`Boolean(document.querySelector('table tr[data-month-key]'))`)) throw new Error('A visão conciliada não pode mostrar série somada.')
+    if (await cdp.eval(`Boolean(document.querySelector('table [data-month-key]'))`)) throw new Error('A visão conciliada não pode mostrar série somada.')
     await selectSource(cdp, 'operational')
     await applyQuery(cdp)
     await waitSeries(cdp)
@@ -1226,7 +1232,7 @@ async function main() {
 
     // === 10. Teclado ===
     await cdp.eval(`document.activeElement?.blur?.()`)
-    await cdp.eval(`document.querySelector('table tr[data-month-key="${monthKey(m2)}"] button')?.focus()`)
+    await cdp.eval(`document.querySelector('table [data-month-key="${monthKey(m2)}"]')?.closest('tr')?.querySelector('button.hm-table-open')?.focus()`)
     await pressKey(cdp, 'Enter', 'Enter', 13, '\r')
     await waitForText(cdp, `Evidências de ${monthLong(m2)}`)
     await waitForCondition(cdp, `document.activeElement?.tagName === 'H2' || document.activeElement?.tagName === 'H3'`, 'foco no título das evidências')

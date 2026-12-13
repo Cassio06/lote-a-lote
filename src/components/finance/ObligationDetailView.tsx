@@ -1,3 +1,4 @@
+import { DataTable } from '../ui/DataTable'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   formatBrlCents,
@@ -18,7 +19,7 @@ import {
 } from '../../domain/finance'
 import type { FinanceService, FinancialObligationDetail } from '../../finance/types'
 import { ArrowLeftIcon, RefreshIcon } from '../Icons'
-import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, TABLE, TBODY, TD, TH, THEAD, TR, dueTone } from './financeStyles'
+import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, dueTone } from './financeStyles'
 import type {
   PendingFinanceController,
   PendingFinanceSnapshot,
@@ -584,47 +585,35 @@ export function ObligationDetailView({
                 Nenhum pagamento registrado para esta obrigação.
               </p>
             ) : (
-              <div className="min-w-0 overflow-x-auto">
-                <table className={TABLE}>
-                  <caption className="sr-only">Pagamentos registrados</caption>
-                  <thead className={THEAD}>
-                    <tr>
-                      <th scope="col" className={TH}>Data efetiva</th>
-                      <th scope="col" className={TH}>Meio e situação</th>
-                      <th scope="col" className={`${TH} sm:text-right`}>Valor</th>
-                      <th scope="col" className={TH}>Gravado em</th>
-                    </tr>
-                  </thead>
-                  <tbody className={TBODY}>
-                    {detail.settlements.map((settlement) => (
-                      <tr key={settlement.id} className={TR}>
-                        <td className={`${TD} text-sm tabular-nums text-[var(--hm-text)]`}>
-                          <span className="sm:sr-only">Data efetiva </span>
-                          {formatIsoDatePtBr(settlement.settlementDate)}
-                        </td>
-                        <td className={TD}>
-                          <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-                            {settlement.paymentMethod
-                              ? PAYMENT_METHOD_LABELS[settlement.paymentMethod]
-                              : 'Meio não informado'}{' '}
-                            · {RECONCILIATION_STATUS_LABELS[settlement.reconciliationStatus]}
-                            {settlement.notes ? ` · ${settlement.notes}` : ''}
-                          </p>
-                          <p className="mt-0.5 font-mono text-[11px] break-all text-[var(--hm-text-muted)]">
-                            Saída de caixa: {settlement.cashEntryId}
-                          </p>
-                        </td>
-                        <td className={`${TD} text-sm font-semibold tabular-nums text-[var(--hm-text)] sm:text-right`}>
-                          {formatBrlCents(settlement.amountCents)}
-                        </td>
-                        <td className={`${TD} text-xs text-[var(--hm-text-muted)]`}>
-                          {formatTimestampPtBr(settlement.recordedAt)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <DataTable
+                label="Pagamentos registrados"
+                rows={detail.settlements}
+                rowKey={(settlement) => settlement.id}
+                columns={[
+                  { label: "Data efetiva", cell: (settlement) => (
+                    <>
+                      <span className="sm:sr-only">Data efetiva </span>
+                      {formatIsoDatePtBr(settlement.settlementDate)}
+                    </>
+                  ) },
+                  { label: "Meio e situação", cell: (settlement) => (
+                    <>
+                      <p className="text-xs break-words text-[var(--hm-text-secondary)]">
+                        {settlement.paymentMethod
+                          ? PAYMENT_METHOD_LABELS[settlement.paymentMethod]
+                          : 'Meio não informado'}{' '}
+                        · {RECONCILIATION_STATUS_LABELS[settlement.reconciliationStatus]}
+                        {settlement.notes ? ` · ${settlement.notes}` : ''}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11px] break-all text-[var(--hm-text-muted)]">
+                        Saída de caixa: {settlement.cashEntryId}
+                      </p>
+                    </>
+                  ) },
+                  { label: "Valor", numeric: true, cell: (settlement) => formatBrlCents(settlement.amountCents) },
+                  { label: "Gravado em", cell: (settlement) => formatTimestampPtBr(settlement.recordedAt) },
+                ]}
+              />
             )}
           </section>
         </>

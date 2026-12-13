@@ -1,3 +1,4 @@
+import { InfoHint } from '../ui/InfoHint'
 import { useState, type ReactNode, type SVGProps } from 'react'
 import { AlertTriangleIcon, CheckCircleIcon, ClockIcon } from '../Icons'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
@@ -168,23 +169,27 @@ export function Card({
   id,
   title,
   description,
+  descriptionAsHint = false,
   actions,
   children,
 }: {
   readonly id: string
   readonly title: string
   readonly description?: ReactNode
+  readonly descriptionAsHint?: boolean
   readonly actions?: ReactNode
   readonly children: ReactNode
 }) {
   return (
     <section aria-labelledby={id} className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
+        <div className={descriptionAsHint ? "flex min-w-0 items-center gap-2" : "min-w-0"}>
           <h2 id={id} className="text-xl leading-tight font-semibold text-[var(--hm-text)]">
             {title}
           </h2>
-          {description ? <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">{description}</p> : null}
+          {description ? (descriptionAsHint
+            ? <InfoHint label={'Sobre ' + title}>{description}</InfoHint>
+            : <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">{description}</p>) : null}
         </div>
         {actions}
       </div>

@@ -1,3 +1,4 @@
+import { InfoHint } from '../ui/InfoHint'
 import { PageHeader } from '../layout/PageHeader'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -920,10 +921,17 @@ export function InventoryItemDetailView({
               isEligibleForTechnicalWorkflow(item.operational_status) &&
               Boolean(service.recordTechnicalEvent)
 
+            const needsTriage = canRecordTechnical && item.operational_status === 'pending_inspection'
+
             return (
               <>
                 <PageHeader
                   title={item.title}
+                  hint={needsTriage ? (
+                    <InfoHint label="Como concluir a triagem">
+                      Abra Inspeção / manutenção e registre uma inspeção com situação operacional Disponível.
+                    </InfoHint>
+                  ) : undefined}
                   context={(
                     <>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1042,7 +1050,12 @@ export function InventoryItemDetailView({
                               relatedDefectId: null,
                             })
                           }
-                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                          className={[
+                            'inline-flex min-h-11 items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer',
+                            needsTriage
+                              ? 'bg-[var(--hm-action)] text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)]'
+                              : 'border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] text-[var(--hm-text)] hover:border-[var(--hm-border-strong)]',
+                          ].join(' ')}
                         >
                           <WrenchIcon className="h-4 w-4 shrink-0" />
                           <span>Inspeção / manutenção</span>
@@ -1056,7 +1069,7 @@ export function InventoryItemDetailView({
                           onClick={openPriceEditor}
                           className={[
                             'inline-flex min-h-11 items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer',
-                            canSell
+                            canSell || needsTriage
                               ? 'border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] text-[var(--hm-text)] hover:border-[var(--hm-action)]'
                               : 'bg-[var(--hm-action)] text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)]',
                           ].join(' ')}
@@ -1072,6 +1085,33 @@ export function InventoryItemDetailView({
                     </>
                   )}
                 />
+                {/* Painel de inspeção, avarias, testes e manutenção (EST-03) */}
+                {techPanelState.open ? (
+                  <TechnicalRecordPanel
+                    key={`${techPanelState.kind}:${techPanelState.relatedDefectId ?? 'none'}`}
+                    userId={userId}
+                    companyId={companyId}
+                    detail={detail}
+                    service={service}
+                    defects={defects}
+                    initialKind={techPanelState.kind}
+                    initialRelatedDefectId={techPanelState.relatedDefectId}
+                    externalLocked={pendingTechnicalMarker !== null}
+                    onClose={() =>
+                      setTechPanelState({ open: false, kind: 'inspection', relatedDefectId: null })
+                    }
+                    onRecorded={(successBanner) => {
+                      setTechPanelState({ open: false, kind: 'inspection', relatedDefectId: null })
+                      setBanner(successBanner)
+                      onItemUpdated?.()
+                      triggerReload()
+                    }}
+                    onRequestReload={triggerReload}
+                    onSessionExpired={onSessionExpired}
+                    onPendingMarkerChanged={syncPendingMarker}
+                  />
+                ) : null}
+
                 <section aria-label="Dados da unidade" className="hm-surface flex min-w-0 flex-col gap-6 rounded-2xl p-4 sm:p-6">
                   <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     <div className="hm-surface-subtle rounded-xl p-3.5">
@@ -1299,33 +1339,6 @@ export function InventoryItemDetailView({
                       onItemUpdated?.()
                       triggerReload()
                     }}
-                  />
-                ) : null}
-
-                {/* Painel de inspeção, avarias, testes e manutenção (EST-03) */}
-                {techPanelState.open ? (
-                  <TechnicalRecordPanel
-                    key={`${techPanelState.kind}:${techPanelState.relatedDefectId ?? 'none'}`}
-                    userId={userId}
-                    companyId={companyId}
-                    detail={detail}
-                    service={service}
-                    defects={defects}
-                    initialKind={techPanelState.kind}
-                    initialRelatedDefectId={techPanelState.relatedDefectId}
-                    externalLocked={pendingTechnicalMarker !== null}
-                    onClose={() =>
-                      setTechPanelState({ open: false, kind: 'inspection', relatedDefectId: null })
-                    }
-                    onRecorded={(successBanner) => {
-                      setTechPanelState({ open: false, kind: 'inspection', relatedDefectId: null })
-                      setBanner(successBanner)
-                      onItemUpdated?.()
-                      triggerReload()
-                    }}
-                    onRequestReload={triggerReload}
-                    onSessionExpired={onSessionExpired}
-                    onPendingMarkerChanged={syncPendingMarker}
                   />
                 ) : null}
 

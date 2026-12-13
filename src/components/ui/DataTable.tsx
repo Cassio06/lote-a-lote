@@ -12,7 +12,7 @@ interface DataTableProps<Row> {
   readonly columns: readonly DataColumn<Row>[]
   readonly rows: readonly Row[]
   readonly rowKey: (row: Row) => string
-  readonly openRow?: (row: Row) => { label: string; onClick: () => void }
+  readonly openRow?: (row: Row) => { label: string; onClick: () => void } | undefined
   readonly rowActions?: (row: Row) => ReactNode
   readonly empty?: ReactNode
 }

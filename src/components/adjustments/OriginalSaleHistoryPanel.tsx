@@ -1,8 +1,11 @@
+import { DataTable } from '../ui/DataTable'
+import { StatStrip } from '../ui/StatStrip'
+import { InfoHint } from '../ui/InfoHint'
 import { useId } from 'react'
 import { formatBrlCents, formatIsoDatePtBr } from '../../domain/acquisitions'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { LockIcon } from '../Icons'
-import { FACTS_GRID, Fact, Notice, Panel } from '../reservations/reservationUi'
+import { Notice, Panel } from '../reservations/reservationUi'
 import { SALE_LINE_STATE_LABELS, describeUnit, formatMoneyOrUnavailable } from './adjustmentFormat'
 import type { LoadView, OriginalSaleView, SaleLineView } from './adjustmentTypes'
 import { Badge, CostValue, LoadGate } from './adjustmentUi'
@@ -116,14 +119,15 @@ export function OriginalSaleHistoryPanel({
           <Panel
             id={`venda-original-${data.saleId}`}
             title={`Venda original ${data.saleCode}`}
-            note="A venda original fica como está. Devolução, estorno e reembolso entram como ajustes ligados a ela."
+
           >
-            <dl className={FACTS_GRID}>
-              <Fact label="Data da venda" value={formatIsoDatePtBr(data.saleDate)} />
-              <Fact label="Cliente" value={data.customerLabel ?? 'Não informado'} />
-              <Fact label="Valor cobrado" value={formatBrlCents(data.chargedAmountCents)} />
-              <Fact label="Versão da venda" value={String(data.version)} />
-            </dl>
+            <InfoHint label="Sobre os ajustes da venda">A venda original fica como está. Devolução, estorno e reembolso entram como ajustes ligados a ela.</InfoHint>
+            <StatStrip items={[
+              { label: 'Data da venda', value: formatIsoDatePtBr(data.saleDate) },
+              { label: 'Cliente', value: data.customerLabel },
+              { label: 'Valor cobrado', value: formatBrlCents(data.chargedAmountCents) },
+              { label: 'Versão da venda', value: String(data.version) },
+            ]} />
 
             <section aria-labelledby={`historico-${data.saleId}`} className="flex flex-col gap-2">
               <h3 id={`historico-${data.saleId}`} className="text-sm font-bold text-[var(--hm-text)]">
@@ -132,21 +136,21 @@ export function OriginalSaleHistoryPanel({
               {data.history.length === 0 ? (
                 <Notice>Ainda não há outros fatos registrados além da venda.</Notice>
               ) : (
-                <ol aria-label="Histórico da venda original" className="flex flex-col gap-1.5">
-                  {data.history.map((entry) => (
-                    <li
-                      key={entry.key}
-                      className="hm-surface-subtle flex min-w-0 flex-col gap-0.5 rounded-lg p-2.5 text-xs min-[380px]:flex-row min-[380px]:items-baseline min-[380px]:justify-between min-[380px]:gap-3"
-                    >
-                      <span className="min-w-0">
-                        <span className="font-semibold break-words text-[var(--hm-text)]">{entry.label}</span>
-                        <span className="text-[var(--hm-text-secondary)]"> · {formatIsoDatePtBr(entry.date)}</span>
-                        {entry.note ? <span className="block break-words text-[var(--hm-text-secondary)]">{entry.note}</span> : null}
-                      </span>
-                      <span className="font-bold tabular-nums text-[var(--hm-text)]">{formatMoneyOrUnavailable(entry.amountCents)}</span>
-                    </li>
-                  ))}
-                </ol>
+                <DataTable
+                  label="Histórico da venda original"
+                  rows={data.history}
+                  rowKey={(entry) => entry.key}
+                  columns={[
+                    { label: 'Registro', cell: (entry) => (
+                      <>
+                        <strong>{entry.label}</strong>
+                        {entry.note && <span className="block text-xs text-[var(--hm-text-secondary)]">{entry.note}</span>}
+                      </>
+                    ) },
+                    { label: 'Data', cell: (entry) => formatIsoDatePtBr(entry.date) },
+                    { label: 'Valor', numeric: true, cell: (entry) => formatMoneyOrUnavailable(entry.amountCents) },
+                  ]}
+                />
               )}
             </section>
 

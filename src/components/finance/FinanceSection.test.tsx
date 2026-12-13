@@ -320,13 +320,13 @@ describe('FIN-01 · visão geral do Financeiro', () => {
     renderSection(createService(), { onOpenAcquisition })
 
     expect(screen.getByRole('status')).toHaveTextContent('Carregando o financeiro')
-    const expected = await screen.findByRole('region', { name: /Previsto/ })
+    const expected = (await screen.findByText('A pagar previsto')).closest('.hm-stat-strip') as HTMLElement
     expect(within(expected).getByText(money('R$ 1.200,00'))).toBeInTheDocument()
     expect(within(expected).getByText(money('R$ 600,00'))).toBeInTheDocument()
     expect(within(expected).getByText('1 obrigação vencida')).toBeInTheDocument()
     expect(within(expected).getByText(/1 sem vencimento/)).toBeInTheDocument()
 
-    const cash = screen.getByRole('region', { name: /Caixa — movimentos registrados/ })
+    const cash = screen.getByText('Líquido registrado (empresa)').closest('.hm-stat') as HTMLElement
     expect(within(cash).getByText(money('-R$ 400,00'))).toBeInTheDocument()
     expect(within(cash).getByText(/não é saldo bancário/)).toBeInTheDocument()
     expect(screen.getByText(/Data da empresa: 11\/12\/2026/)).toBeInTheDocument()
@@ -350,16 +350,17 @@ describe('FIN-01 · visão geral do Financeiro', () => {
     expect(await screen.findByText('Nenhuma obrigação registrada ainda.')).toBeInTheDocument()
     expect(screen.getByText('Nenhum movimento de caixa registrado ainda.')).toBeInTheDocument()
 
+    await user.click(screen.getByRole('button', { name: /^Filtros/ }))
     await user.type(screen.getByLabelText('Caixa de'), '2026-12-10')
     await user.type(screen.getByLabelText('Caixa até'), '2026-12-01')
-    await user.click(screen.getByRole('button', { name: 'Aplicar recorte' }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
     expect(screen.getByRole('alert')).toHaveTextContent('data inicial não pode ser posterior')
     expect(screen.getByLabelText('Caixa de')).toHaveFocus()
     expect(service.queryOverview).toHaveBeenCalledTimes(1)
 
     await user.clear(screen.getByLabelText('Caixa até'))
     await user.selectOptions(screen.getByLabelText('Origem'), 'general_expense')
-    await user.click(screen.getByRole('button', { name: 'Aplicar recorte' }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
 
     expect(await screen.findByText('Nenhuma obrigação neste recorte.')).toBeInTheDocument()
     expect(screen.getByText('Nenhum movimento neste recorte.')).toBeInTheDocument()
@@ -369,7 +370,7 @@ describe('FIN-01 · visão geral do Financeiro', () => {
       origin: 'general_expense',
       obligationStatus: 'all',
     })
-    expect(screen.getByText(/Recorte: caixa de a partir de 10\/12\/2026/)).toBeInTheDocument()
+    expect(screen.getByText(/Caixa de a partir de 10\/12\/2026/)).toBeInTheDocument()
   })
 
   it('avisa truncamento e mantém a última consulta quando a reconsulta falha', async () => {
@@ -999,7 +1000,9 @@ describe('FIN-01 · resultado incerto após recarga', () => {
 
     // Busca no servidor encontra item específico em qualquer página
     await user.type(screen.getByLabelText(/Buscar por SKU, peça ou descrição/i), 'GPU-002')
-    await user.click(screen.getByRole('button', { name: 'Buscar custos' }))
+    const costFilters = screen.getByRole('searchbox', { name: 'Buscar por SKU, peça ou descrição' }).closest('form')!
+    await user.click(within(costFilters).getByRole('button', { name: 'Filtros' }))
+    await user.click(within(costFilters).getByRole('button', { name: 'Aplicar busca e filtros' }))
     expect(await screen.findByText(/Manutenção #002/i)).toBeInTheDocument()
     expect(queryUnlinkedDirectCosts).toHaveBeenCalledWith('comp-1', {
       search: 'GPU-002',
@@ -1067,7 +1070,7 @@ describe('BI-04 · entrada por initialQuery no FinanceSection', () => {
     expect(screen.getByLabelText('Caixa até')).toHaveValue('2026-12-11')
     expect(screen.getByLabelText('Situação da obrigação')).toHaveValue('open_or_partial')
     expect(
-      screen.getByText(/Recorte: caixa de 01\/12\/2026 a 11\/12\/2026 · origem todas · situação com saldo em aberto/i),
+      screen.getByRole('button', { name: /Remover Caixa de 01\/12\/2026 a 11\/12\/2026/ }),
     ).toBeInTheDocument()
     await waitFor(() =>
       expect(queryManagerialResult).toHaveBeenCalledWith('comp-1', {
@@ -1076,7 +1079,8 @@ describe('BI-04 · entrada por initialQuery no FinanceSection', () => {
       }),
     )
 
-    await user.click(screen.getByRole('button', { name: 'Limpar recorte' }))
+    expect(screen.getByRole('button', { name: 'Remover Com saldo em aberto' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Limpar filtros' }))
     await waitFor(() =>
       expect(service.queryOverview).toHaveBeenLastCalledWith('comp-1', DEFAULT_FINANCE_QUERY),
     )

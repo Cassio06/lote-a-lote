@@ -166,7 +166,7 @@ describe('DisposalPanel · efeito gerencial', () => {
     expect(fact('Perda gerencial')).toHaveTextContent('R$ 650,00')
     expect(fact('Perda gerencial')).toHaveTextContent('Sem movimento de caixa')
     expect(fact('Cobertura do resultado')).toHaveTextContent('Completa')
-    const effect = screen.getByRole('list', { name: /Efeitos: Revisão do descarte/ })
+    const effect = screen.getByRole('table', { name: /Efeitos: Revisão do descarte/ })
     expect(effect).toHaveTextContent('10/06/2026')
     expect(effect).toHaveTextContent('junho de 2026')
     expect(effect).toHaveTextContent('R$ 650,00')
@@ -209,7 +209,7 @@ describe('DisposalPanel · efeito gerencial', () => {
     expect(fact('Perda gerencial')).toHaveTextContent('Perda sem valor apurado')
     expect(fact('Perda gerencial')).not.toHaveTextContent('R$ 0,00')
     expect(fact('Cobertura do resultado')).toHaveTextContent('Parcial')
-    expect(screen.getByRole('list', { name: /Efeitos: Revisão do descarte/ })).toHaveTextContent('Não apurado')
+    expect(screen.getByRole('table', { name: /Efeitos: Revisão do descarte/ })).toHaveTextContent('Não apurado')
 
     const confirm = screen.getByRole('button', { name: 'Confirmar descarte' })
     expect(confirm).toBeDisabled()

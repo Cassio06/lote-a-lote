@@ -28,6 +28,7 @@ export function OriginPanel({ rollups, gaps, activeAcquisitionId, onFilterAcquis
   return (
     <>
       <Card
+        descriptionAsHint
         id="titulo-bi-origem"
         title="Resultado por aquisição de origem"
         description="Cada unidade vendida entra uma vez, no mês da venda. O acumulado da aquisição soma os meses; o caixa atribuído fica à parte."
@@ -45,6 +46,7 @@ export function OriginPanel({ rollups, gaps, activeAcquisitionId, onFilterAcquis
       </Card>
 
       <Card
+        descriptionAsHint
         id="titulo-bi-lacunas"
         title="Lacunas de atribuição"
         description="O que não pode ser ligado com segurança a uma aquisição, como recebimento de kit com peças de lotes diferentes."

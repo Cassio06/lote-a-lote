@@ -329,9 +329,10 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav) {
 }
 
 async function assertFinanceVisualBaseInTheme(cdp, expectedTheme, companyToday, earlierDate) {
+  await clickButtonByText(cdp, 'Filtros')
   await setInputValueBySelector(cdp, '#finance-date-from', companyToday)
   await setInputValueBySelector(cdp, '#finance-date-to', earlierDate)
-  await clickButtonByText(cdp, 'Aplicar recorte')
+  await clickButtonByText(cdp, 'Aplicar busca e filtros')
   await waitForText(cdp, 'A data inicial não pode ser posterior à data final.')
 
   const result = await cdp.eval(`(() => {
@@ -398,7 +399,7 @@ async function assertFinanceVisualBaseInTheme(cdp, expectedTheme, companyToday, 
   // Limpa filtro inválido para deixar o Financeiro pronto
   await setInputValueBySelector(cdp, '#finance-date-from', '')
   await setInputValueBySelector(cdp, '#finance-date-to', '')
-  await clickButtonByText(cdp, 'Aplicar recorte')
+  await clickButtonByText(cdp, 'Aplicar busca e filtros')
   await waitForText(cdp, 'Movimentos de caixa')
   return result
 }

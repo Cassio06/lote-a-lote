@@ -212,7 +212,7 @@ describe('Financeiro: reembolso e recuperação reais no caixa, separados do res
     render(
       <FinanceSection userId="user-1" companyId="comp-1" service={fake as unknown as FinanceService} onOpenSale={onOpenSale} onSessionExpired={vi.fn()} />,
     )
-    const cash = await screen.findByRole('region', { name: /Caixa — movimentos registrados/ })
+    const cash = await screen.findByRole('region', { name: 'Movimentos de caixa' })
     expect(within(cash).getByText('Reembolso efetivo de venda')).toBeInTheDocument()
     expect(within(cash).getByText('Recuperação documentada de encargo de venda')).toBeInTheDocument()
 

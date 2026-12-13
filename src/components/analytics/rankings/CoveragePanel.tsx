@@ -32,6 +32,7 @@ export function CoveragePanel({ report, groups }: CoveragePanelProps) {
 
   return (
     <Card
+      descriptionAsHint
       id="titulo-bi02-cobertura"
       title="Cobertura e contabilidade do recorte"
       description="O que os números sustentam, o que ficou sem atribuição e o que a amostra mínima escondeu."

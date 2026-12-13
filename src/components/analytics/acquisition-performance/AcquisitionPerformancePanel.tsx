@@ -182,17 +182,20 @@ function Workspace({
     if (hasSelectedLot) headingRef.current?.focus()
   }, [hasSelectedLot, selectedId])
 
-  function openLot(acquisitionId: string, event: MouseEvent<HTMLButtonElement>) {
-    openerRef.current = event.currentTarget
+  function openLot(acquisitionId: string, event?: MouseEvent<HTMLButtonElement>) {
+    openerRef.current = event?.currentTarget ?? null
     setSelectedId(acquisitionId)
   }
 
   function closeLot() {
     const opener = openerRef.current?.isConnected
       ? openerRef.current
-      : Array.from(lotListRef.current?.querySelectorAll<HTMLButtonElement>('button[data-open-lot]') ?? []).find(
-          (button) => button.dataset.openLot === selectedId,
-        )
+      : Array.from(lotListRef.current?.querySelectorAll<HTMLElement>('[data-open-lot]') ?? [])
+          .filter((element) => element.dataset.openLot === selectedId)
+          .map((element) => element instanceof HTMLButtonElement
+            ? element
+            : element.closest('tr')?.querySelector<HTMLButtonElement>('button.hm-table-open'))
+          .find(Boolean)
     setSelectedId(null)
     window.requestAnimationFrame(() => opener?.focus())
   }
