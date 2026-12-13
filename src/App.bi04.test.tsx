@@ -89,7 +89,9 @@ describe('App · Painel', () => {
       },
     }))
     const { user } = renderDashboard(undefined, reservations)
-    await user.click(await screen.findByRole('button', { name: /1 reserva vence em até 3 dias/ }))
+    // Inclui a partida do App inteiro (cerca de 500 ms com a máquina livre): o limite padrão de 1 s
+    // não dá margem quando a suíte completa disputa a CPU.
+    await user.click(await screen.findByRole('button', { name: /1 reserva vence em até 3 dias/ }, { timeout: 4000 }))
     expect(await screen.findByText('Cliente do prazo')).toBeVisible()
     expect(screen.queryByText('Cliente do mês seguinte')).not.toBeInTheDocument()
     expect(screen.getByText('Vence até 02/01/2027')).toBeVisible()
@@ -129,19 +131,19 @@ describe('App · Painel', () => {
     expect(screen.getByText(/ainda não tem filtro exato por categoria/)).toHaveAttribute('role', 'status')
     expect(screen.getByRole('main')).toHaveFocus()
 
-    await user.click(screen.getByRole('button', { name: 'Voltar ao Painel' }))
+    await user.click(screen.getByRole('button', { name: 'Voltar ao início' }))
     await screen.findByRole('button', { name: 'Remover filtro de categoria' })
     expect(screen.getByRole('main')).toHaveFocus()
     expect(service.calls.at(-1)).toMatchObject({
       companyId: FIXTURE_COMPANY_ID,
       query: { filters: { category: 'GPU' } },
     })
-    expect(screen.getByRole('button', { name: 'Importar planilhas' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Importação' })).toBeVisible()
   })
 
-  it('abre Inteligência pelo atalho do Início com o Painel disponível', async () => {
+  it('abre Inteligência pelo menu com o Painel disponível', async () => {
     const { user } = renderDashboard()
-    await user.click(await screen.findByRole('button', { name: 'Abrir inteligência' }))
+    await user.click(await screen.findByRole('button', { name: 'Inteligência' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Inteligência' }, { timeout: 5000 })).toBeVisible()
     expect(within(screen.getByRole('navigation', { name: 'Navegação inferior' })).getAllByRole('button')).toHaveLength(5)
   })

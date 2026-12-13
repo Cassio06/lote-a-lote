@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { endSessionActivity, IDLE_NOTICE, startSessionActivity, wasIdleLogout } from './useIdleLogout'
 import {
   buildAllowedRecoveryRedirectUrl,
   parseRecoveryUrl,
@@ -230,13 +231,16 @@ export function useAuth(
         invalidatePendingChecks()
         const wasExplicit = explicitSignOutRef.current
         const previouslyAuthenticated = hadSessionRef.current
+        const current = stateRef.current
+        const idleLogout = current.status === 'authenticated' && wasIdleLogout(current.user.id)
+        if (current.status === 'authenticated') endSessionActivity(current.user.id)
         explicitSignOutRef.current = false
         hadSessionRef.current = false
         inRecoveryRef.current = false
         setState({
           status: 'unauthenticated',
           notice:
-            !wasExplicit && previouslyAuthenticated
+            idleLogout ? IDLE_NOTICE : !wasExplicit && previouslyAuthenticated
               ? 'Sua sessão expirou. Entre novamente para continuar.'
               : null,
         })
@@ -281,6 +285,7 @@ export function useAuth(
         }
       }
 
+      startSessionActivity(user.id)
       await evaluateCompanyAccess(user)
       return { ok: true }
     },

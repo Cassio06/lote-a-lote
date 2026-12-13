@@ -1,13 +1,11 @@
 import {
   BI02_GROUP_BY_LABELS,
   BI02_RANKING_METRIC_LABELS,
-  type AnalyticsDataSource,
   type Bi02RankingMetric,
   type Bi02RankingQuery,
-  type Bi04DrillDownLink,
-  type CompetenceMonthKey,
-  type MonthlyAnalyticsQuery,
-} from '../analytics'
+} from '../analytics/bi02Types'
+import type { Bi04DrillDownLink } from '../analytics/bi04Types'
+import type { AnalyticsDataSource, CompetenceMonthKey, MonthlyAnalyticsQuery } from '../analytics/types'
 import type { StockAlertsViewState } from '../components/alerts'
 import type { Bi03PerformanceViewState } from '../components/analytics/acquisition-performance'
 import { ITEM_CONDITION_OPTIONS } from '../domain/acquisitions'

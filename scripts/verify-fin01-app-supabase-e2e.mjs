@@ -428,7 +428,7 @@ async function main() {
     await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
     await clickButtonByText(cdp, 'Aquisições', '#mobile-more[open]')
     await waitForText(cdp, 'Base EST-03 E2E 101')
-    await clickButtonByText(cdp, 'Nova aquisição')
+    await clickButtonByText(cdp, 'Nova aquisição', 'main')
     await waitForText(cdp, 'Nova aquisição — Dados da compra')
 
     const cashPurchaseTitle = `Compra À Vista E2E P1.1 ${runId}`

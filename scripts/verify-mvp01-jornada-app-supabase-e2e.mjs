@@ -418,7 +418,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
     throw new Error(`Ranking não recebeu o recorte do Painel: ${JSON.stringify(rankingCall)}`)
   }
   const returnRequestStart = cdp.rpcCalls.length
-  await clickButton(cdp, 'Voltar ao Painel', 'main')
+  await clickButton(cdp, 'Voltar ao início', 'main')
   await waitForText(cdp, 'Abrir inteligência')
   await waitForCondition(cdp, 'document.querySelector(\'button[aria-label="Remover filtro de categoria"]\') !== null', 'filtro restaurado no Painel')
   await openDashboardAnalyses(cdp)
@@ -657,7 +657,7 @@ async function main() {
     await clickButton(cdp, 'Mais', NAV, { exact: false })
     await clickButton(cdp, 'Aquisições', '#mobile-more[open]')
     await waitForText(cdp, 'Nova aquisição')
-    await clickButton(cdp, 'Nova aquisição')
+    await clickButton(cdp, 'Nova aquisição', 'main')
     await waitForText(cdp, 'Nova aquisição — Dados da compra')
     await setInputValueBySelector(cdp, '#acq-title', `Compra Jornada MVP01 ${runId}`)
     await setInputValueBySelector(cdp, '#acq-date', purchaseDate)

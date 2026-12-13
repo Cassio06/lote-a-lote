@@ -866,7 +866,8 @@ async function main() {
     })
     const mobile320Home = await assertViewportLayout(cdp, 'Início (320px)', true)
 
-    await clickButtonByText(cdp, 'Importar planilhas', 'main', true)
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Importação', 'dialog', true)
     await waitForText(cdp, 'Preparar planilhas para importação')
     await attachFilesToInput(cdp, '#migration-file-input', [fixture.csvPath])
     await waitForText(cdp, 'estoque-abertura-mig03.csv')

@@ -278,7 +278,7 @@ describe('App · BI-01 Inteligência', () => {
       expect(within(bottomNav).queryByRole('button', { name: 'Inteligência' })).not.toBeInTheDocument()
 
       // O Início oferece o atalho no celular.
-      await user.click(await screen.findByRole('button', { name: 'Abrir inteligência' }))
+      await user.click(await screen.findByRole('button', { name: 'Inteligência' }))
       expect(await screen.findByRole('heading', { level: 1, name: 'Inteligência' })).toBeInTheDocument()
       expect(within(bottomNav).getAllByRole('button')).toHaveLength(5)
 
