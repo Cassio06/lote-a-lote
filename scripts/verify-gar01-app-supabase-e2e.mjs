@@ -92,7 +92,8 @@ async function journey(browser, url, companyId, width, today, expiry) {
   await click(openSale)
   await click('Novo atendimento')
   await page.getByLabel('Descrição do problema').fill(problem)
-  assert.equal(await button('Registrar recebimento').count(), 0)
+  // A barra de ações sai na renderização seguinte à abertura do formulário.
+  await button('Registrar recebimento').waitFor({ state: 'detached' })
   await layout('atendimento')
   let writes = 0
   page.on('request', r => { if (r.url().endsWith('/rpc/record_sale_warranty') && r.method() === 'POST') writes++ })

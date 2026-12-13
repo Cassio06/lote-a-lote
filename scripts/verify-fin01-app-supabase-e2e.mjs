@@ -116,7 +116,7 @@ async function waitForUrl(url, timeoutMs = 20000) {
 async function waitForText(cdp, text, timeoutMs = 15000) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
-    const found = await cdp.eval(`document.body.innerText.includes(${JSON.stringify(text)})`)
+    const found = await cdp.eval(`Boolean(document.body) && document.body.innerText.includes(${JSON.stringify(text)})`)
     if (found) return
     await new Promise((r) => setTimeout(r, 150))
   }

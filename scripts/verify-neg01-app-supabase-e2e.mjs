@@ -153,7 +153,7 @@ async function waitForText(cdp, text, timeoutMs = 15000) {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
     const found = await cdp.eval(
-      `document.body.innerText.replaceAll(String.fromCharCode(160), ' ').includes(${JSON.stringify(text)})`,
+      `Boolean(document.body) && document.body.innerText.replaceAll(String.fromCharCode(160), ' ').includes(${JSON.stringify(text)})`,
     )
     if (found) return
     await new Promise((r) => setTimeout(r, 150))
