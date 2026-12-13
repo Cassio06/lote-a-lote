@@ -299,7 +299,7 @@ describe('AUD-C · lista e resumo da venda', () => {
     expect(names).toEqual(['Nova venda', 'Atualizar', 'Converter reserva'])
   })
 
-  it('mantém saldo a receber, recebimento e conferência pendente à vista com todos os blocos recolhidos', async () => {
+  it('mantém saldo a receber e recebimento à vista, sem alerta permanente, com todos os blocos recolhidos', async () => {
     const service = createService()
     service.getSaleDetail.mockResolvedValue({ ok: true, data: convertedDetail() })
     renderSection(service, { initialSaleId: 'sale-1' })
@@ -307,7 +307,8 @@ describe('AUD-C · lista e resumo da venda', () => {
     const summary = await screen.findByRole('region', { name: 'Resumo da venda' })
     expect(within(summary).getByText('A receber', { selector: 'dt' }).nextElementSibling).toHaveTextContent(/R\$\s1\.000,00/)
     expect(within(summary).getByRole('button', { name: 'Registrar recebimento' })).toBeEnabled()
-    expect(summary).toHaveTextContent('1 movimento de pagamento a conferir')
+    // Não existe ação para marcar um pagamento como conferido: um alerta aqui nunca sairia da tela.
+    expect(summary).not.toHaveTextContent('a conferir')
     expect(summary).not.toHaveTextContent(/[0-9a-f]{8}-[0-9a-f]{4}-/)
     for (const name of ['Recebimentos, taxas e frete', 'Histórico e detalhes da venda']) {
       expect(screen.getByText(name, { selector: 'summary' }).closest('details')).not.toHaveAttribute('open')

@@ -166,9 +166,6 @@ export function SaleDetailView({
     ? () => onOpenInventoryItem(firstItem.itemId) : null
   const openCharge = detail?.charges.find((charge) => charge.remainingAmountCents > 0)
   const overdueChargeCount = detail?.charges.filter((charge) => charge.isOverdue).length ?? 0
-  const uncheckedPayments = detail ? [
-    ...detail.receipts, ...detail.carriedReservationPayments, ...detail.chargeSettlements,
-  ].filter(({ reconciliationStatus }) => reconciliationStatus === 'unreconciled').length : 0
   const formProps = detail
     ? { companyId, detail, controller, snapshot, outdated, onClose: closeAction }
     : null
@@ -247,12 +244,6 @@ export function SaleDetailView({
                   ? plural(overdueChargeCount, 'pagamento vencido', 'pagamentos vencidos') : undefined,
               }] : []),
             ]} />
-            {uncheckedPayments > 0 ? (
-              <p className="hm-badge-attention rounded-lg px-3 py-2 text-xs font-semibold">
-                {plural(uncheckedPayments, 'movimento', 'movimentos')} de pagamento a conferir. Veja em
-                “Recebimentos, taxas e frete”.
-              </p>
-            ) : null}
             {firstItem ? (
               <p className={SMALL}>
                 {firstItem.sku} · {firstItem.title}
@@ -309,14 +300,7 @@ export function SaleDetailView({
           ) : null}
 
           <Disclosure
-            summary={<>
-              Recebimentos, taxas e frete
-              {uncheckedPayments > 0 ? (
-                <span className="hm-badge-attention ml-2 rounded-lg px-2.5 py-1 text-xs">
-                  {plural(uncheckedPayments, 'movimento', 'movimentos')} a conferir
-                </span>
-              ) : null}
-            </>}
+            summary="Recebimentos, taxas e frete"
           >
             <div className="flex min-w-0 flex-col gap-3 pb-4">
               {detail.conversionSource ? (
