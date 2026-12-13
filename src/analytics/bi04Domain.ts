@@ -1,4 +1,5 @@
-import { evaluateLiveMonth, PROVISIONAL_REASON, CHECK_CONFLICTS, type LiveMonths } from './bi04ReconciledMonths'
+import { openingLines } from './openingEffects'
+import { bestClosedMonths, evaluateLiveMonth, PROVISIONAL_REASON, CHECK_CONFLICTS, type LiveMonths } from './bi04ReconciledMonths'
 import { escapeCsvField, sanitizeCsvCell } from '../app/csv'
 import { formatBrlCents } from '../domain/acquisitions'
 import type { AggregateMoneyCents, CurrencyCode } from '../domain/contracts'
@@ -422,6 +423,7 @@ function projectOperationalPoint(point: OperationalMonthlyCompetencePoint): Bi04
     competenceYear: point.competenceYear,
     competenceMonth: point.competenceMonth,
     source: 'operational',
+    openingEffects: point.openingEffects,
     closingStatus: point.closingStatus,
     coverageStatus: point.coverageStatus,
     closingEvidence: point.closingEvidence,
@@ -1879,17 +1881,7 @@ export function evaluateBi04ReconciledIntersection(params: {
     evaluateLiveMonth(competenceKey, cutoffMonth, verified ? liveMonths.months[i] : undefined, unsupported))
   const included = evaluated.filter((m) => m.includedInTotals)
   const excluded = months.length - included.length
-  const bestMonths: CompetenceMonthKey[] = []
-  let best: bigint | null = null
-  for (const m of evaluated) {
-    if (!m.eligible || m.realizedProfit.status !== 'available') continue
-    const profit = m.realizedProfit.value
-    if (best === null || profit > best) {
-      best = profit
-      bestMonths.length = 0
-    }
-    if (profit === best) bestMonths.push(m.competenceKey)
-  }
+  const bestMonths = bestClosedMonths(evaluated)
   const periodTotals = !included.length ? null : {
     netRevenue: aggregateMetricValues(evaluated.map((m) => m.netRevenue)),
     recognizedCost: aggregateMetricValues(evaluated.map((m) => m.recognizedCost)),
@@ -3379,6 +3371,9 @@ function addResultRows(report: Bi04DashboardReport, add: AddBi04Row): void {
     month('month_margin_percent', 'Margem', 'percent', percentMetricToExportFields(point.marginPercent, point.coverageStatus))
     month('month_roi_percent', 'ROI sobre o custo', 'percent', percentMetricToExportFields(point.roiPercent, point.coverageStatus))
     month('month_sold_units', 'Unidades vendidas', 'count', soldUnitsExportFields(point.soldUnitCount, [point.coverageStatus]))
+    for (const line of openingLines(point.openingEffects)) {
+      month('month_' + line.key, line.label, 'money_cents', centsExportFields(line.amount, null))
+    }
     const after = point.resultAfterGeneralExpenses
     month(
       'month_deducted_general_expenses',
@@ -3750,6 +3745,7 @@ function addReconciledRows(report: Bi04DashboardReport, add: AddBi04Row): void {
     if (reconciled.bestMonths.includes(key)) row('reconciled_best_month', 'Melhor mês fechado', 'text', textExportFields(key, key, 'closed'), key)
     row('reconciled_month_net_revenue', 'Receita consolidada', 'money_cents', metricValueToExportFields(month.netRevenue, month.status, false), key)
     row('reconciled_month_cost', 'Custo consolidado', 'money_cents', metricValueToExportFields(month.recognizedCost, month.status, false), key)
+    for (const line of openingLines(month.openingEffects)) money('reconciled_' + line.key, line.label, line.amount)
     const result = metricValueToExportFields(month.result, month.status, false)
     row('reconciled_month_result', month.provisional ? 'Resultado provisório' : 'Resultado após despesas gerais', 'money_cents',
       month.provisional ? { ...result, reasonCode: 'general_expenses_coverage_unattested', reasonLabel: PROVISIONAL_REASON } : result, key)

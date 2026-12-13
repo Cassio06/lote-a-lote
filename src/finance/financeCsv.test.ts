@@ -130,6 +130,15 @@ describe('buildFinanceCsv · caixa efetivo', () => {
     expect(accounts.lines[2]!.split(';')[6]).toBe('2026-12')
   })
 
+  it('identifica perdão e estorno na conta de abertura sem alterar o valor original', () => {
+    const { lines } = buildOb([obRow({ obligationOrigin: 'opening_payable', forgiveness: [
+      { date: '2026-12-04', amount: parseMoneyCents(312), reason: 'Acordo', reversed: false },
+      { date: '2026-12-04', amount: parseMoneyCents(312), reason: 'Correção', reversed: true },
+    ] })])
+    expect(lines[1]).toContain('Ganho por perdão de dívida em 2026-12-04 · R$ 3,12 · Acordo')
+    expect(lines[1]).toContain('Estorno de perdão em 2026-12-04 · R$ 3,12 · Correção')
+  })
+
   it('usa os rótulos de origem e de meio da tela', () => {
     const { lines } = buildCash([
       cashRow({ entryOrigin: 'sale_refund', paymentMethod: 'bank_transfer' }),

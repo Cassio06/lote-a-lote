@@ -1,3 +1,4 @@
+import { openingLines } from '../../analytics/openingEffects'
 import { CHECK_CONFLICTS, PROVISIONAL_REASON, type MonthPart } from '../../analytics/bi04ReconciledMonths'
 import type {
   Bi04BusinessPositionGap,
@@ -10,7 +11,7 @@ import type {
 import { formatBrlCents } from '../../domain/acquisitions'
 import { monthLabel } from '../analytics/analyticsModel'
 import { Card, EmptyNote, Notice } from '../analytics/analyticsUi'
-import { formatDay, metricFigure, optionalMoneyFigure, plural, positionFigure } from './dashboardModel'
+import { formatDay, metricFigure, moneyFigure, optionalMoneyFigure, plural, positionFigure } from './dashboardModel'
 import { BADGE, DrillLink, Fact, FigureValue, MUTED, TILE, type Navigate } from './dashboardUi'
 import { MonthlyHistoryIntegrityPanel } from './MonthlyHistoryIntegrityPanel'
 import { MonthlySalesValuesPanel } from './MonthlySalesValuesPanel'
@@ -169,7 +170,7 @@ export function ReconciledPanel({
       )}
       {reconciled.snapshotFreshness === 'live' ? (
         <>
-          <p className={MUTED}>Melhor mês por lucro entre meses operacionais fechados após a transição — {reconciled.bestMonths.map((key) => monthLabel(key)).join(', ') || 'Sem mês elegível'}</p>
+          <p className={MUTED}>Melhor mês por lucro entre meses fechados e completos — {reconciled.bestMonths.map((key) => monthLabel(key)).join(', ') || 'Sem mês elegível'}</p>
           <ul aria-label="Situação de cada competência no consolidado" className="flex flex-col gap-4">
             {reconciled.months.map((month) => (
               <li key={month.competenceKey} data-competence={month.competenceKey} className={`${TILE} gap-3 [overflow-wrap:anywhere]`}>
@@ -197,6 +198,9 @@ export function ReconciledPanel({
                       <Fact label="Receita do mês" figure={metricFigure(month.netRevenue)} />
                       <Fact label="Custo do mês" figure={metricFigure(month.recognizedCost)} />
                       <Fact label="Lucro do mês" figure={metricFigure(month.realizedProfit)} />
+                      {openingLines(month.openingEffects).map(line => (
+                        <Fact key={line.key} label={line.label} figure={moneyFigure(line.amount)} />
+                      ))}
                       <Fact label={month.provisional ? 'Resultado provisório' : 'Resultado após despesas gerais'} figure={metricFigure(month.result)} />
                     </dl>
                     {month.provisional && <p className={MUTED}>{PROVISIONAL_REASON}</p>}

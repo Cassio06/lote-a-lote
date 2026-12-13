@@ -1,3 +1,4 @@
+import type { OpeningEffects } from './openingEffects'
 import type { LiveMonths, MonthPart } from './bi04ReconciledMonths'
 import type { NavSectionId } from '../app/navigation'
 import type {
@@ -355,6 +356,7 @@ export interface Bi04CompetenceMonthView {
   readonly roiPercent: MetricValue<number>
   readonly hasNegativeRealizedResult: boolean
   readonly recordedGeneralExpensesReferenceCents: AggregateMoneyCents
+  readonly openingEffects?: OpeningEffects
   readonly resultAfterGeneralExpenses:
     | OperationalResultAfterGeneralExpenses
     | {
@@ -695,6 +697,7 @@ export interface Bi04ReconciledMonthEvaluation {
   readonly includedInTotals: boolean
   readonly isStraddlingCompetence: boolean
   readonly deduplicatedLinkedCount: number
+  readonly openingEffects?: OpeningEffects
   readonly history: MonthPart | null
   readonly operation: MonthPart | null
   readonly conflicts: readonly string[]

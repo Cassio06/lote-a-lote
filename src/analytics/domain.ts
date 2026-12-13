@@ -1,3 +1,4 @@
+import { openingNet } from './openingEffects'
 import {
   parseLegacyBusinessDate,
   parseMoneyCents,
@@ -2703,6 +2704,7 @@ export function buildOperationalMonthlyAnalytics(
       (realizedProfit.status === 'available' && realizedProfit.value < 0n) ||
       (realizedProfit.status === 'partial' && realizedProfit.knownValue < 0n)
 
+    const openingEffects = hasNarrowFilter ? undefined : dataset.openingEffects?.[month.competenceKey]
     let resultAfterGeneralExpenses: OperationalResultAfterGeneralExpenses
     if (hasNarrowFilter) {
       resultAfterGeneralExpenses = {
@@ -2737,7 +2739,7 @@ export function buildOperationalMonthlyAnalytics(
     } else {
       resultAfterGeneralExpenses = {
         status: 'available',
-        value: realizedProfit.value - recordedGeneralExpensesReferenceCents,
+        value: realizedProfit.value - recordedGeneralExpensesReferenceCents + openingNet(openingEffects),
         deductedGeneralExpensesCents: recordedGeneralExpensesReferenceCents,
         deductedObligationCount: monthGeneralExpenses.length,
         policyVersion: 'operational_v1_attested_once_per_competence',
@@ -2790,6 +2792,7 @@ export function buildOperationalMonthlyAnalytics(
       roiPercent,
       hasNegativeRealizedResult,
       recordedGeneralExpensesReferenceCents,
+      openingEffects,
       resultAfterGeneralExpenses,
       originRefs: {
         saleIds,

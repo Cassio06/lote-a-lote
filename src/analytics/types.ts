@@ -1,3 +1,4 @@
+import type { OpeningEffects } from './openingEffects'
 import { BI02_DEFAULT_MIN_SAMPLE } from './bi02Types'
 import type {
   AggregateMoneyCents,
@@ -538,6 +539,7 @@ export interface OperationalAnalyticsDataset {
   readonly chargeRecoveries?: readonly OperationalChargeRecoveryRecord[]
   readonly disposals?: readonly OperationalDisposalRecord[]
   readonly cashEntries?: readonly OperationalCashEntryRecord[]
+  readonly openingEffects?: Readonly<Record<string, OpeningEffects | undefined>>
   readonly generalExpensesReference?: readonly OperationalGeneralExpenseReferenceRecord[]
   readonly periodClosings?: readonly ExplicitPeriodClosingState[]
 }
@@ -700,6 +702,7 @@ export interface OperationalMonthlyCompetencePoint {
   /** Referência informativa separada de despesas gerais; dedução apenas com cobertura atestada e lucro completo. */
   readonly recordedGeneralExpensesReferenceCents: AggregateMoneyCents
   readonly resultAfterGeneralExpenses: OperationalResultAfterGeneralExpenses
+  readonly openingEffects?: OpeningEffects
   readonly originRefs: OperationalMonthOriginRefs
 }
 

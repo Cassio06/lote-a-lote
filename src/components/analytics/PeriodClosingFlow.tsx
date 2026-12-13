@@ -1,3 +1,4 @@
+import { openingLines, parseOpeningEffects } from '../../analytics/openingEffects'
 /**
  * Fluxo de conferência e fechamento mensal em duas etapas (BI-01 / CA-37 · D-19):
  *
@@ -436,6 +437,9 @@ export function PeriodClosingFlow({
               {formatBrlCents(review.evidence.generalExpensesTotalCents)}
             </Stat>
 
+            {openingLines(parseOpeningEffects(review.evidence.snapshotSummary.openingEffects)).map(line => (
+              <Stat key={line.key} label={line.label}>{formatBrlCents(line.amount)}</Stat>
+            ))}
             {review.source === 'operational' ? (
               <Stat
                 label="Projeção após despesas gerais"

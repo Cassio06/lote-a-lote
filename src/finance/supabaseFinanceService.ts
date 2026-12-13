@@ -268,6 +268,7 @@ interface RawExportCashRow {
 interface RawExportObligationRow {
   readonly id: string
   readonly obligation_origin: FinancialObligationOrigin | 'opening_payable'
+  readonly forgiveness?: readonly { date: string; amount: number | string; reversed: boolean; reason: string }[] | null
   readonly status: FinancialObligationStatus
   readonly is_overdue: boolean | null
   readonly description: string
@@ -350,6 +351,7 @@ function normalizeExportPayload(
       obligationOrigin: row.obligation_origin,
       status: row.status,
       isOverdue: row.is_overdue,
+      forgiveness: row.forgiveness?.map(event => ({ ...event, amount: parseMoneyCents(event.amount) })),
       description: row.description,
       originalAmountCents: parseMoneyCents(row.original_amount_cents),
       remainingAmountCents: parseMoneyCents(row.remaining_amount_cents),
@@ -748,10 +750,15 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
       const { data, error } = await client.rpc('record_opening_settlement', {
         p_company_id: input.companyId, p_idempotency_key: input.idempotencyKey,
         p_balance_id: input.balanceId, p_item_id: input.itemId,
-        ...(input.kind === 'settle'
+        p_expected_version: input.expectedVersion,
+        ...(input.kind === 'write_off' ? { p_write_off: true, p_reason: input.reason } : {}),
+        ...(input.kind !== 'reverse'
           ? { p_amount_cents: input.amountCents, p_effective_date: input.effectiveDate }
           : { p_reversal_of: input.reversalOf, p_reason: input.reason }),
       })
+      if (error?.code === 'P0411') {
+        return { ok: false, code: 'version_conflict', message: 'O saldo mudou. Confira os valores atualizados e tente novamente.' }
+      }
       if (error?.code === '22023') {
         return { ok: false, code: 'validation', message: error.message === 'opening_balance_exceeded'
           ? 'O valor excede o saldo restante. Confira o saldo atualizado.'

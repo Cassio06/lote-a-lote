@@ -1,3 +1,4 @@
+import { openingLines } from '../../analytics/openingEffects'
 import { useId, useState } from 'react'
 import {
   PERIOD_CLOSING_STATUS_LABELS,
@@ -95,6 +96,9 @@ export function ResultHero({
             <Fact label="ROI sobre o custo" figure={percentFigure(point.roiPercent)} />
           </dl>
           <dl className="grid min-w-0 grid-cols-1">
+            {openingLines(point.openingEffects).map(line => (
+              <Fact key={line.key} label={line.label} figure={moneyFigure(line.amount)} />
+            ))}
             <Fact label="Resultado após despesas gerais" figure={afterExpensesFigure(point)} />
           </dl>
           <p className="text-sm break-words text-[var(--hm-text)]">{recordText(result.recordSummary)}</p>

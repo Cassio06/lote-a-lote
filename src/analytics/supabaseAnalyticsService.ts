@@ -1,3 +1,4 @@
+import { parseOpeningEffects } from './openingEffects'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   parseLegacyBusinessDate,
@@ -240,6 +241,7 @@ interface RawOperationalDatasetPayload {
   readonly charge_recoveries?: readonly RawOperationalChargeRecoveryRow[]
   readonly disposals?: readonly RawOperationalDisposalRow[]
   readonly cash_entries?: readonly RawOperationalCashEntryRow[] | null
+  readonly opening_effects?: Record<string, unknown> | null
   readonly general_expenses_reference?: readonly RawGeneralExpenseReferenceRow[]
   readonly period_closings?: readonly (RawPeriodClosingStateRow | ExplicitPeriodClosingState)[]
 }
@@ -954,6 +956,8 @@ export function normalizeOperationalDatasetPayload(
       payload.cash_entries === null || payload.cash_entries === undefined
         ? []
         : payload.cash_entries.map(normalizeOperationalCashEntry),
+    openingEffects: Object.fromEntries(Object.entries(payload.opening_effects ?? {})
+      .map(([key, value]) => [key, parseOpeningEffects(value)])),
     generalExpensesReference: (payload.general_expenses_reference ?? []).map(
       normalizeGeneralExpenseReference,
     ),
