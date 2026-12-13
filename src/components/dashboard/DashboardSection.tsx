@@ -15,6 +15,7 @@ import {
   type Bi04FilterKey,
   type Bi04QuickAction,
   type CompetenceMonthKey,
+  withMonthlyProfit,
 } from '../../analytics'
 import { resolveCompanyBusinessDate } from '../../app/businessDate'
 import type { ReservationsService } from '../../reservations/types'
@@ -25,6 +26,8 @@ import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { RefreshIcon } from '../Icons'
 import { PageHeader } from '../layout/PageHeader'
 import { InfoHint } from '../ui/InfoHint'
+import { MonthlyProfitCard } from './MonthlyProfitCard'
+import { useMonthlyProfit } from './useMonthlyProfit'
 import { HOME_CARD, HOME_TITLE, HomeActiveLots, HomeIndicators, HomeProfitChart, HomeStockAge } from './HomePanels'
 import { homeSummary } from './homeModel'
 import type { HomeStock, StockAttention } from './useHomeStock'
@@ -243,6 +246,15 @@ function Workspace({
         ? 'Há alterações nos filtros ainda não aplicadas. Aplique ou desfaça antes de exportar.'
         : null
 
+  const reportSessionExpired = useCallback(() => {
+    if (sessionReported.current) return
+    sessionReported.current = true
+    onSessionExpiredRef.current()
+  }, [])
+  const { state: monthlyProfit, retry: retryMonthlyProfit } = useMonthlyProfit({
+    service, companyId, reloadToken, onSessionExpired: reportSessionExpired,
+  })
+
   const refresh = useCallback(() => {
     setReloadToken((previous) => previous + 1)
     onRefreshStock?.()
@@ -299,6 +311,12 @@ function Workspace({
   )
   const otherActions = actions.filter((action) => !headerActions.includes(action))
   const axes = report?.temporalAxes
+  // Sem filtro e na fonte padrão, o topo usa o mesmo valor da barra do mês. Com filtro ou outra fonte, mantém a leitura do recorte.
+  const consolidatedResult = report && monthlyProfit.status === 'ready' && report.source === 'operational' &&
+    activeFilterChips(report).length === 0
+    ? withMonthlyProfit(report.result, monthlyProfit.report)
+    : null
+  const headerResult = consolidatedResult ?? report?.result ?? null
   const businessDate = resolveCompanyBusinessDate(timezone)
   const stockVisible = stock && stock.status !== 'unsupported' && onOpenStockItem
   const lotsVisible = report !== null && report.rankings.bi03.status !== 'unavailable'
@@ -311,7 +329,7 @@ function Workspace({
         context={(
           <>
             <p>{companyName ? `${companyName} · ` : ''}{formatDay(businessDate)}</p>
-            <p className="mt-1">{homeSummary(report?.result.focusMonth ?? null, report?.result.series ?? [])}</p>
+            <p className="mt-1">{homeSummary(headerResult?.focusMonth ?? null, headerResult?.series ?? [])}</p>
           </>
         )}
         actions={(
@@ -360,11 +378,13 @@ function Workspace({
           {report.reconciled.straddlingCompetence && report.source !== 'reconciled' ? (
             <StraddlingNotice straddling={report.reconciled.straddlingCompetence} />
           ) : null}
-          <HomeIndicators result={report.result} finance={report.finance} showResult={report.source !== 'reconciled'} />
+          <HomeIndicators result={consolidatedResult ?? report.result} finance={report.finance} showResult={report.source !== 'reconciled'}
+            consolidated={consolidatedResult !== null && consolidatedResult !== report.result} />
           <TodayPanel report={report} onNavigate={onNavigate} stock={stock}
             companyId={companyId} reservationsService={reservationsService}
             onOpenReservations={onOpenReservations} onSessionExpired={onSessionExpired}
             reloadToken={reloadToken} />
+          <MonthlyProfitCard state={monthlyProfit} onRetry={retryMonthlyProfit} />
         </div>
       ) : null}
       {otherActions.length > 0 ? <QuickActions actions={otherActions} onNavigate={onNavigate} /> : null}
@@ -440,7 +460,7 @@ function Workspace({
           <summary className="min-h-11 cursor-pointer py-3 font-semibold">Ver análises do negócio</summary>
           <div className="flex min-w-0 flex-col gap-5 pb-4">
             {report.source === 'reconciled' ? <ReconciledPanel reconciled={report.reconciled} onNavigate={onNavigate} /> : null}
-            {report.source !== 'reconciled' ? <HomeProfitChart result={report.result} businessDate={businessDate} /> : null}
+            {report.source !== 'reconciled' && monthlyProfit.status !== 'ready' ? <HomeProfitChart result={report.result} businessDate={businessDate} /> : null}
             {stockVisible || lotsVisible ? (
               <div className={`grid min-w-0 gap-5 ${stockVisible && lotsVisible ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]' : ''}`}>
                 {stockVisible && stock && onOpenStockItem ? <HomeStockAge stock={stock} onOpenItem={onOpenStockItem} /> : null}

@@ -1,5 +1,6 @@
 import type { OpeningEffects } from './openingEffects'
 import type { LiveMonths, MonthPart } from './bi04ReconciledMonths'
+import type { Bi04MonthlyProfitRead } from './bi04MonthlyProfit'
 import type { NavSectionId } from '../app/navigation'
 import type {
   MonetaryCoverageAggregate,
@@ -862,6 +863,11 @@ export interface Bi04DashboardService {
     query: Bi04DashboardQuery,
     signal?: AbortSignal,
   ): Promise<AnalyticsResult<Bi04DashboardReport>>
+  /**
+   * Lucro de cada mês, do primeiro com registro até o atual. Independe da fonte, da janela e dos
+   * filtros do Painel. Ausente em serviços que não leem o consolidado.
+   */
+  queryMonthlyProfit?(companyId: string, signal?: AbortSignal): Promise<AnalyticsResult<Bi04MonthlyProfitRead>>
 }
 
 // =============================================================================

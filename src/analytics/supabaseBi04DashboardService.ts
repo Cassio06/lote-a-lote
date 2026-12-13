@@ -1,4 +1,5 @@
 import { parseLiveMonths, type LiveMonths } from './bi04ReconciledMonths'
+import { buildMonthlyProfit, monthlyProfitWindow } from './bi04MonthlyProfit'
 /**
  * Leitor do BI-04 (Painel): compõe os leitores já aceitos das áreas, sem SQL próprio, sem
  * gravação e sem avaliar alertas. Cada fonte é consultada uma vez, só quando o recorte pedido
@@ -67,6 +68,7 @@ import { createSupabaseBi02AnalyticsService } from './supabaseBi02AnalyticsServi
 import { createSupabaseBi03AnalyticsService } from './supabaseBi03AnalyticsService'
 import type {
   AnalyticsDataSource,
+  AnalyticsErrorCode,
   AnalyticsResult,
   MonthlyAnalyticsResponse,
 } from './types'
@@ -565,6 +567,46 @@ export function createSupabaseBi04DashboardService(
   }
 
   return {
+    async queryMonthlyProfit(requestedCompanyId: string, signal?: AbortSignal) {
+      if (signal?.aborted) return CANCELLED
+      const companyId = requestedCompanyId.trim()
+      if (!companyId) {
+        return { ok: false, code: 'validation', message: 'Selecione uma empresa válida para ler o lucro por mês.' }
+      }
+      const company = await readCompany(companyId)
+      if (signal?.aborted) return CANCELLED
+      if (!company.ok) return company
+      const { businessDate } = resolveBusinessDateInTimezone(company.data.timezone, now())
+      const window = monthlyProfitWindow(businessDate)
+      try {
+        // A abertura prova o corte. Sem ela não há o que somar, e o consolidado nem é consultado.
+        const openingState = await opening.getOpeningState(companyId)
+        if (signal?.aborted) return CANCELLED
+        if (!openingState.ok) {
+          return String(openingState.code) === 'session_expired'
+            ? { ok: false, code: 'session_expired', message: SESSION_EXPIRED_MESSAGE }
+            : { ok: false, code: 'unknown', message: 'Não foi possível consultar a abertura.' }
+        }
+        const persisted = openingState.data.persisted
+        if (!persisted) return { ok: true, data: buildMonthlyProfit({ companyId, businessDate, persisted: null, liveMonths: null }) }
+        if (persisted.receipt.companyId !== companyId) {
+          return { ok: false, code: 'unknown', message: 'A abertura é de outra empresa. A leitura foi descartada.' }
+        }
+        // Uma só leitura do consolidado por carga.
+        const live = await readConsolidated(companyId, window.fromMonth, window.toMonth)
+        if (signal?.aborted) return CANCELLED
+        if (!live.ok) return { ok: false, code: live.code as AnalyticsErrorCode, message: live.message }
+        if (live.data.companyId !== companyId) {
+          return { ok: false, code: 'unknown', message: 'A leitura é de outra empresa e foi descartada.' }
+        }
+        const read = buildMonthlyProfit({ companyId, businessDate, persisted, liveMonths: live.data })
+        return read.status === 'unverified'
+          ? { ok: false, code: 'unknown', message: 'Não foi possível conferir o histórico e o app na mesma leitura.' }
+          : { ok: true, data: read }
+      } catch (error) {
+        return mapSupabaseAnalyticsError({ message: error instanceof Error ? error.message : String(error) })
+      }
+    },
     async queryDashboard(
       requestedCompanyId: string,
       query: Bi04DashboardQuery,

@@ -20,6 +20,7 @@
 | VIS-06 | Importação e login, com botão "Ir para 5. Abertura" | Em implementação |
 
 - As fases não editam `App.tsx`, `index.css` nem `layout/`. Cada uma roda a suíte e os E2E afetados com Supabase descartável próprio.
+- **LUCRO-MENSAL** (branch `Cassio06/lucro-mensal`, sem push): cartão "Lucro por mês" no Início, do primeiro mês com registro ao atual, somando planilha e app pela leitura `query_bi04_reconciled_months`. O topo "Lucro do mês" usa o mesmo valor sem filtro. Sem abertura ou com falha, mantém o gráfico operacional com "Tentar novamente". Prova: `scripts/verify-lucro-mensal-app-supabase-e2e.mjs`.
 - Pendente: RPC `query_dashboard_active_lots` (código do lote, vendidas/total e valor recuperado) para os lotes do Início.
 
 ## Depende de Cássio

@@ -5,6 +5,8 @@ import { evaluateStockAgingAlerts, type StockAgingAlertCandidate, type StockAler
 import {
   buildBi02Rankings,
   buildBi04DashboardReport,
+  buildMonthlyProfit,
+  monthlyProfitMonths,
   buildLegacyMonthlyAnalytics,
   buildOperationalMonthlyAnalytics,
   buildReconciledAnalyticsUnavailable,
@@ -16,6 +18,7 @@ import {
   type Bi04DashboardReport,
   type Bi04DashboardService,
   type Bi04MonthlyHistoryEvidenceRead,
+  type Bi04MonthlyProfitRead,
   type Bi04MonthlySalesValuesInput,
   type Bi04MonthlySalesValuesRequest,
   type Bi04SourceInput,
@@ -28,6 +31,7 @@ import type { OpeningStateSnapshot, PersistedOpeningState } from '../../migratio
 import type { ReservationTotalsSummary } from '../../reservations/types'
 import type { SaleTotalsSummary } from '../../sales/types'
 import type { RawEvidenceScope } from '../../analytics/bi04MonthlyHistoryTestFixtures'
+import type { LiveMonth, LiveMonths, MonthPart } from '../../analytics/bi04ReconciledMonths'
 import { createFixtureReport } from '../analytics/acquisition-performance/performanceFixtures'
 import { LEGACY_DATASET, OPERATIONAL_DATASET } from '../analytics/analyticsFixtures'
 import { LEGACY_BI02_DATASET, OPERATIONAL_BI02_DATASET } from '../analytics/rankings/rankingsFixtures'
@@ -377,16 +381,63 @@ export function createFixtureDashboardReport(
 
 export interface FixtureDashboardService extends Bi04DashboardService {
   readonly calls: { readonly companyId: string; readonly query: Bi04DashboardQuery }[]
+  readonly monthlyCalls: { readonly companyId: string; readonly signal?: AbortSignal }[]
 }
 
-/** `respond` substitui uma resposta específica (erro, atraso); `undefined` segue com o domínio. */
+/** Parte mensal sintética: `cost` nulo é venda sem custo conhecido. */
+export function monthPart(revenue: bigint, cost: bigint | null, over: Partial<MonthPart> = {}): MonthPart {
+  return {
+    count: 1, missing: cost === null ? 1 : 0, expenseCount: 0, expenses: null,
+    revenue, cost, profit: cost === null ? null : revenue - cost, ...over,
+  }
+}
+
+/**
+ * Leitura do lucro por mês sobre a abertura sintética (corte em 15/04/2026, hoje 12/07/2026).
+ * `months` troca só os meses citados; os demais ficam sem registro.
+ */
+export function fixtureMonthlyProfit(months: Record<string, Partial<LiveMonth>> = {}): Bi04MonthlyProfitRead {
+  const persisted = openingState().persisted!
+  const live: LiveMonths = {
+    companyId: FIXTURE_COMPANY_ID,
+    opening: {
+      openingId: persisted.openingId, referenceDate: persisted.referenceDate, reviewVersion: persisted.reviewVersion,
+      serverTimezone: persisted.serverTimezone, cutoffSemantics: persisted.cutoffSemantics,
+    },
+    months: monthlyProfitMonths(FIXTURE_BUSINESS_DATE).map((month) => ({
+      month, history: null, operation: null, closed: false, zero: false, attested: false, linked: 0, conflicts: [], events: [],
+      ...months[month],
+    })),
+  }
+  return buildMonthlyProfit({ companyId: FIXTURE_COMPANY_ID, businessDate: FIXTURE_BUSINESS_DATE, persisted, liveMonths: live })
+}
+
+export type FixtureMonthlyRespond = (
+  call: number,
+  companyId: string,
+  signal?: AbortSignal,
+) => Promise<AnalyticsResult<Bi04MonthlyProfitRead>>
+
+/**
+ * `respond` substitui uma resposta específica (erro, atraso); `undefined` segue com o domínio.
+ * Sem `monthly`, o serviço não lê o lucro por mês (como os que ainda não têm essa leitura).
+ */
 export function createFixtureDashboardService(
   over: Partial<Bi04DashboardInputs> = {},
   respond?: (call: number, query: Bi04DashboardQuery) => Promise<AnalyticsResult<Bi04DashboardReport>> | undefined,
+  monthly?: FixtureMonthlyRespond,
 ): FixtureDashboardService {
   const calls: { companyId: string; query: Bi04DashboardQuery }[] = []
+  const monthlyCalls: { companyId: string; signal?: AbortSignal }[] = []
   return {
     calls,
+    monthlyCalls,
+    ...(monthly ? {
+      queryMonthlyProfit(companyId: string, signal?: AbortSignal) {
+        monthlyCalls.push({ companyId, signal })
+        return monthly(monthlyCalls.length, companyId, signal)
+      },
+    } : {}),
     queryDashboard(companyId, query) {
       calls.push({ companyId, query })
       const custom = respond?.(calls.length, query)
