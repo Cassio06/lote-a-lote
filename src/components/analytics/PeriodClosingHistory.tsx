@@ -1,6 +1,6 @@
 import { openingLines, parseOpeningEffects } from '../../analytics/openingEffects'
 /**
- * Histórico auditável recolhível de fechamentos da competência (`listPeriodClosings`).
+ * Histórico auditável recolhível de fechamentos do mês de referência (`listPeriodClosings`).
  *
  * Lista todas as sequências (`valid`, `invalidated_by_retroactive_change`, `superseded`) em modo
  * estritamente somente leitura (append-only: sem edição nem exclusão). Diferencia explicitamente
@@ -192,7 +192,7 @@ export function PeriodClosingHistory({
 
                       <dl className="grid grid-cols-1 gap-2 text-xs min-[420px]:grid-cols-3">
                         <div className="min-w-0">
-                          <dt className="text-[var(--hm-text-secondary)]">Lucro por competência</dt>
+                          <dt className="text-[var(--hm-text-secondary)]">Lucro por mês de referência</dt>
                           <dd className="font-semibold text-[var(--hm-text)] tabular-nums">
                             {entry.realizedProfitCents !== null
                               ? formatBrlCents(entry.realizedProfitCents)

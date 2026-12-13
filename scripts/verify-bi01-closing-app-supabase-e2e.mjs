@@ -398,7 +398,7 @@ async function openClosingReview(cdp, ym, buttonText = 'Conferir e fechar mês')
   await waitForText(cdp, `Conferência de fechamento · ${monthLong(ym)}`)
   await waitForCondition(
     cdp,
-    `Boolean(document.body) && !(document.body.innerText || '').includes('Conferindo evidências da competência no servidor') && (document.body.innerText || '').includes('Resumo auditável de fingerprints')`,
+    `Boolean(document.body) && !(document.body.innerText || '').includes('Conferindo evidências do mês de referência no servidor') && (document.body.innerText || '').includes('Resumo auditável de fingerprints')`,
     `revisão carregada para ${monthKey(ym)}`,
   )
 }
@@ -863,7 +863,7 @@ async function main() {
 
     // === 5. Revisão vigente + confirmação passada + despesas gerais separadas (m3) ===
     await selectEvidenceMonth(cdp, m3)
-    const profitBeforeClose = await readEvidenceStat(cdp, 'Lucro por competência')
+    const profitBeforeClose = await readEvidenceStat(cdp, 'Lucro por mês de referência')
     const expensesBeforeClose = await readEvidenceStat(cdp, 'Despesas gerais registradas')
     const afterExpensesBeforeClose = await readEvidenceStat(cdp, 'Resultado após despesas gerais')
     if (!profitBeforeClose?.includes(brl(50_000))) {
@@ -877,7 +877,7 @@ async function main() {
     }
 
     await openClosingReview(cdp, m3, 'Conferir e fechar mês')
-    await waitForText(cdp, 'Competência estritamente passada no fuso da empresa.')
+    await waitForText(cdp, 'O mês já terminou no fuso horário da empresa.')
     await waitForText(cdp, brl(38_000))
 
     // Marca atestação opcional de despesas gerais e adiciona observação.
@@ -904,7 +904,7 @@ async function main() {
       'cartão separado Resultado após despesas gerais atualizado em m3',
     )
 
-    const profitAfterM3 = await readEvidenceStat(cdp, 'Lucro por competência')
+    const profitAfterM3 = await readEvidenceStat(cdp, 'Lucro por mês de referência')
     const expensesAfterM3 = await readEvidenceStat(cdp, 'Despesas gerais registradas')
     const resultAfterM3 = await readEvidenceStat(cdp, 'Resultado após despesas gerais')
     if (
@@ -963,7 +963,7 @@ async function main() {
 
     cdp.allowExpectedConflictStatus = true
     await clickButton(cdp, 'Confirmar fechamento', 'main')
-    await waitForText(cdp, 'As evidências da competência mudaram desde a conferência anterior (conflito)')
+    await waitForText(cdp, 'As evidências do mês de referência mudaram desde a conferência anterior (conflito)')
     // Releitura automática deve trazer R$ 170,00 de despesas e projeção R$ 330,00, com checkbox desmarcado!
     await waitForText(cdp, brl(17_000))
     await waitForText(cdp, brl(33_000))
@@ -1176,7 +1176,7 @@ async function main() {
     await waitSeries(cdp)
     await selectEvidenceMonth(cdp, m0)
     await openClosingReview(cdp, m0, 'Conferir e fechar mês')
-    await waitForText(cdp, 'Competência atual ou futura no fuso da empresa: fechamento bloqueado.')
+    await waitForText(cdp, 'O fechamento só fica disponível depois que o mês termina no fuso horário da empresa.')
     await waitForText(cdp, 'Mês em curso ou futuro não pode ser fechado.')
 
     const currentMonthConfirmDisabled = await cdp.eval(`(() => {

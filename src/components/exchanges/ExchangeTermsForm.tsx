@@ -425,14 +425,14 @@ export function ExchangeTermsForm({
             className="hm-surface-subtle flex min-h-11 flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-sm text-[var(--hm-text-muted)]"
           >
             <span>Volta paga pelo negócio</span>
-            <PendingDecisionBadge decision="D-22" />
+            <PendingDecisionBadge />
           </div>
           <div
             aria-disabled="true"
             className="hm-surface-subtle flex min-h-11 flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-sm text-[var(--hm-text-muted)]"
           >
             <span>Volta a receber depois</span>
-            <PendingDecisionBadge decision="D-07" />
+            <PendingDecisionBadge />
           </div>
           <p className="text-xs text-[var(--hm-text-secondary)]">
             Volta paga pelo negócio e volta a receber depois aguardam decisão e não podem ser

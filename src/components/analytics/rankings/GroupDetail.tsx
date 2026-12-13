@@ -172,7 +172,7 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
         {volume.returnsOfPriorWindowSales > 0 ? (
           <p className={SMALL_TEXT} data-testid="prior-returns-note">
             {formatCount(volume.returnsOfPriorWindowSales)} venda(s) anterior(es) à janela foram devolvidas dentro dela. Elas não
-            alteram o volume, o giro nem as médias desta janela, mas o impacto financeiro entra no lucro por competência
+            alteram o volume, o giro nem as médias desta janela, mas o impacto financeiro entra no lucro por mês de referência
             abaixo.
           </p>
         ) : null}
@@ -210,7 +210,7 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
       >
         <StatGrid label="Coorte de vendas">
           <Stat label="Unidades líquidas na base">{formatCount(profitability.netUnits)} un.</Stat>
-          <Stat label="Receita líquida reconhecida (competência)">
+          <Stat label="Receita líquida reconhecida (mês de referência)">
             <MetricText display={describeBi02Money(profitability.recognizedRevenueCents)} showNote />
           </Stat>
           <Stat label="Custo conhecido na base">{formatBrlCents(profitability.knownCostCents)}</Stat>
@@ -244,10 +244,10 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
 
       <Section
         id={`comp-${sectionId}`}
-        title="Lucro por competência"
+        title="Lucro por mês de referência"
         description={`Coorte de vendas mais os ajustes de vendas anteriores reconhecidos na data efetiva dentro de ${windowLabel}.`}
       >
-        <StatGrid label="Lucro por competência">
+        <StatGrid label="Lucro por mês de referência">
           <Stat label="Lucro da coorte de vendas" note="Inclui o resíduo de unidades devolvidas.">
             <MetricText display={describeBi02Money(profitability.salesCohortProfitCents)} showNote />
           </Stat>
@@ -260,7 +260,7 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
           >
             <MetricText display={describeBi02Money(prior.profitImpactCents)} showNote />
           </Stat>
-          <Stat label="Lucro total por competência" note="Coorte de vendas mais ajustes de vendas anteriores.">
+          <Stat label="Lucro total por mês de referência" note="Coorte de vendas mais ajustes de vendas anteriores.">
             <MetricText display={describeBi02Money(profitability.totalProfitCents)} showNote />
           </Stat>
         </StatGrid>

@@ -331,7 +331,7 @@ export function prepareAdjustment(options: AdjustmentPrepareOptions): PreparedCo
   })
 
   const facts: ReviewFactView[] = [
-    { key: 'revenue', label: 'Contra-receita do ajuste', cents: preview.revenueAdjustmentCents, note: `Competência de ${formatIsoDatePtBr(preview.effectiveDate)}` },
+    { key: 'revenue', label: 'Contra-receita do ajuste', cents: preview.revenueAdjustmentCents, note: `Data de referência ${formatIsoDatePtBr(preview.effectiveDate)}` },
     { key: 'cancelled', label: 'Saldo a cancelar', cents: preview.cancelledReceivableCents, note: 'Sem movimento de caixa' },
     { key: 'after', label: 'Saldo a receber depois', cents: preview.receivableRemainingAfterCents, note: `Antes: ${formatBrlCents(preview.receivableRemainingBeforeCents)}` },
     {
@@ -560,7 +560,7 @@ export function prepareChargeRecovery(
         competenceMonth: competenceKey(draft.effectiveDate),
         amountCents: preview.cashInflowCents,
         cashMovement: 'inflow',
-        note: 'Só existe com crédito documentado. Entra no caixa e na competência da data do crédito.',
+        note: 'Só existe com crédito documentado. Entra no caixa e no mês de referência da data do crédito.',
       },
     ],
     blockers: [],

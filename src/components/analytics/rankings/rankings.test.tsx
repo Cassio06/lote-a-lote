@@ -202,7 +202,7 @@ describe('BI-02 · rankings de Inteligência', () => {
 
       await openTab(user, 'Maior lucro total')
       const profitPanel = screen.getByRole('tabpanel')
-      expect(profitPanel).toHaveTextContent('Base: competência')
+      expect(profitPanel).toHaveTextContent('Base: mês de referência')
       expect(profitPanel).toHaveTextContent('R$ (centavos exatos)')
 
       await openTab(user, 'Sell-through')
@@ -309,14 +309,14 @@ describe('BI-02 · rankings de Inteligência', () => {
       await screen.findByRole('heading', { name: 'Cálculo de CPU' })
 
       const cohort = screen.getByRole('region', { name: 'Rentabilidade · coorte de vendas' })
-      const competence = screen.getByRole('region', { name: 'Lucro por competência' })
+      const competence = screen.getByRole('region', { name: 'Lucro por mês de referência' })
       expect(cohort).not.toBe(competence)
 
       expect(cohort).toHaveTextContent(money(63000))
       expect(competence).toHaveTextContent('Lucro da coorte de vendas')
       expect(competence).toHaveTextContent('Ajustes de vendas anteriores à janela')
       expect(competence).toHaveTextContent(money(-30000))
-      expect(competence).toHaveTextContent('Lucro total por competência')
+      expect(competence).toHaveTextContent('Lucro total por mês de referência')
       expect(competence).toHaveTextContent(money(33000))
       expect(competence).toHaveTextContent('1 linha(s) efetiva(s) na janela')
       expect(screen.getByTestId('prior-adjustment-refs').getAttribute('title')).toContain('AJ-CPU-MAIO:CPU-MAIO')
@@ -348,7 +348,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       const cash = await screen.findByRole('region', { name: 'Caixa líquido atribuído' })
       expect(cash).toHaveTextContent('Recebimentos e estornos pelas datas efetivas de caixa')
       expect(cash).toHaveTextContent(BI02_UNAVAILABLE_REASON_LABELS.no_data)
-      const competence = screen.getByRole('region', { name: 'Lucro por competência' })
+      const competence = screen.getByRole('region', { name: 'Lucro por mês de referência' })
       expect(competence).not.toHaveTextContent('Caixa líquido')
     })
 
@@ -389,7 +389,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       renderPanel()
       await loaded()
       const gap = screen.getByTestId('unattributed-gap')
-      expect(gap).toHaveTextContent('Lacuna de atribuição')
+      expect(gap).toHaveTextContent('Valor sem origem identificada')
       expect(gap).toHaveTextContent('pode estar incompleto')
       expect(gap).not.toHaveTextContent('recorte filtrado')
     })
@@ -445,7 +445,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       expect(screen.getByText(/Nenhum grupo tem resultado comparável/)).toBeInTheDocument()
     })
 
-    it('mostra a competência e o motivo da cobertura parcial ou ausente', async () => {
+    it('mostra o mês de referência e o motivo da cobertura parcial ou ausente', async () => {
       const service = createFixtureBi02Service({
         coverage: {
           declared: 'partial',
@@ -465,7 +465,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       const { user } = renderPanel({}, service)
       await loaded()
       expect(screen.getByText('O fechamento mudou durante a leitura.')).toBeVisible()
-      await user.click(screen.getByText('Cobertura por competência'))
+      await user.click(screen.getByText('Cobertura por mês de referência'))
       expect(screen.getByText('06/2026 · Fechamento invalidado por alteração retroativa')).toBeVisible()
     })
 

@@ -101,7 +101,7 @@ export function makeAdjustmentReview(overrides: Partial<AdjustmentReviewView> = 
     forDraft: makeAdjustmentDraft(),
     baseVersion: 7,
     facts: [
-      { key: 'revenue', label: 'Contra-receita do ajuste', cents: cents(200001), note: 'Competência de 20/04/2026' },
+      { key: 'revenue', label: 'Contra-receita do ajuste', cents: cents(200001), note: 'Mês de referência de 20/04/2026' },
       { key: 'cancelled', label: 'Saldo a cancelar', cents: cents(50000), note: 'Sem movimento de caixa' },
       { key: 'cost', label: 'Custo reintegrado', cents: null, emptyLabel: 'Custo desconhecido', note: 'Custo parcialmente conhecido' },
       { key: 'profit', label: 'Impacto no lucro', cents: null, emptyLabel: 'Indisponível' },

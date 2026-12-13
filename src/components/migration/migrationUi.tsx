@@ -1,3 +1,6 @@
+import { shortHash } from './migrationLabels'
+import { InfoHint } from '../ui/InfoHint'
+import { describeImportNote } from './migrationModel'
 import { useRef, type KeyboardEvent, type ReactNode } from 'react'
 import type { RowIssue } from '../../migration'
 import { AlertTriangleIcon, CheckCircleIcon } from '../Icons'
@@ -46,7 +49,7 @@ export function IssueList({ issues, label }: { readonly issues: readonly RowIssu
           )}
           <span className="min-w-0 break-words">
             <strong>{SEVERITY_LABELS[issue.severity]}: </strong>
-            {issue.message}
+            {describeImportNote(issue.message)}
           </span>
         </li>
       ))}
@@ -186,3 +189,26 @@ export function MigrationTable({ label, detail, children }: {
 
 export const RECORD_ROW = 'min-w-0 border-b border-[var(--hm-border-strong)] text-xs max-sm:flex max-sm:flex-col max-sm:rounded-xl max-sm:border max-sm:bg-[var(--hm-surface-subtle)]'
 export const RECORD_CELL = 'min-w-0 break-words px-3 py-4 align-top max-sm:block'
+
+interface RowProvenanceProps {
+  readonly provenance: {
+    readonly fileName: string
+    readonly sheetName: string
+    readonly rowNumber: number
+    readonly contentSha256: string
+    readonly mappingVersion: string
+  }
+}
+
+export function RowProvenance({ provenance }: RowProvenanceProps) {
+  return (
+    <p className="break-words text-[11px] text-[var(--hm-text-muted)]">
+      Fonte: {provenance.fileName} · aba “{provenance.sheetName}” · linha {provenance.rowNumber}
+      <span className="block [&_.hm-info]:flex! [&_.hm-info]:flex-col [&_[role=tooltip]]:static! [&_[role=tooltip]]:w-auto!">
+        <InfoHint label="Detalhes da origem da linha">
+          SHA-256 {shortHash(provenance.contentSha256)} · mapeamento {provenance.mappingVersion}
+        </InfoHint>
+      </span>
+    </p>
+  )
+}

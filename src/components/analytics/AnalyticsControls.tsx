@@ -80,7 +80,7 @@ function draftToQuery(draft: Draft): MonthlyAnalyticsQuery {
 
 const SOURCE_DETAILS: readonly { readonly value: AnalyticsDataSource; readonly hint: string }[] = [
   { value: 'operational', hint: 'Vendas, ajustes e caixa registrados no aplicativo.' },
-  { value: 'legacy', hint: 'Planilhas históricas confirmadas. Só competência, sem caixa.' },
+  { value: 'legacy', hint: 'Planilhas históricas confirmadas. Só mês de referência, sem caixa.' },
   { value: 'reconciled', hint: 'Consolidado mensal disponível no Painel.' },
 ]
 
@@ -215,7 +215,7 @@ export function AnalyticsControls({
         </fieldset>
 
         <fieldset className="flex min-w-0 flex-col gap-2">
-          <legend className={`${FIELD_LABEL} mb-1`}>Janela de meses (competência)</legend>
+          <legend className={`${FIELD_LABEL} mb-1`}>Janela de meses (mês de referência)</legend>
           <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:max-w-xl">
             <div className="flex min-w-0 flex-col gap-1">
               <label htmlFor={`${ids}-start`} className={FIELD_LABEL}>

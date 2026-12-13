@@ -1,10 +1,16 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { ToastProvider } from '../ui/Toast'
+import { act, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { parseBrowserMigrationBatch } from '../../migration'
 import { BatchHistoryPanel } from './BatchHistoryPanel'
 import { createFakeHistoryService, makeReceipt } from './historyTestFixtures'
 import { MigrationSection } from './MigrationSection'
+
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 const receipts = (count: number, companyId = 'comp-1') =>
   Array.from({ length: count }, (_, index) => makeReceipt(index + 1, { companyId }))
@@ -202,8 +208,8 @@ describe('BatchHistoryPanel · detalhe', () => {
     await waitFor(() => expect(heading).toHaveFocus())
     expect(screen.queryByRole('list', { name: 'Lotes confirmados' })).toBeNull()
 
-    expect(await screen.findByText('Período das competências')).toBeInTheDocument()
-    expect(screen.getByText('Período das competências').nextElementSibling).toHaveTextContent('03/2026 a 05/2026')
+    expect(await screen.findByText('Período de referência')).toBeInTheDocument()
+    expect(screen.getByText('Período de referência').nextElementSibling).toHaveTextContent('03/2026 a 05/2026')
     expect(screen.getByText('Status').nextElementSibling).toHaveTextContent('Confirmado')
 
     // Proveniência por arquivo, aba e linha, com hash abreviado.
@@ -215,7 +221,7 @@ describe('BatchHistoryPanel · detalhe', () => {
     // Valores e contagens do recibo, já como gravados.
     expect(screen.getByText('Vendas gravadas no histórico').nextElementSibling).toHaveTextContent('2')
     expect(screen.getByText('Receita total das vendas').nextElementSibling).toHaveTextContent('3.600,00')
-    expect(screen.getByRole('list', { name: 'Resumo por competência' })).toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Resumo por mês de referência' })).toBeInTheDocument()
     expect(screen.queryByText(/recibo recuperado|primeira gravação/)).toBeNull()
 
     // Guardas de desfazer, vincular e exportar permanecem registradas e sem comando.
@@ -238,7 +244,7 @@ describe('BatchHistoryPanel · detalhe', () => {
     await user.click(detailButtons()[0]!)
     expect(await screen.findByText('Carregando o detalhe do lote…')).toBeInTheDocument()
     await act(async () => gate.release())
-    await screen.findByText('Período das competências')
+    await screen.findByText('Período de referência')
 
     await user.keyboard('{Escape}')
     expect(await screen.findByRole('list', { name: 'Lotes confirmados' })).toBeInTheDocument()
@@ -258,7 +264,7 @@ describe('BatchHistoryPanel · detalhe', () => {
     await act(async () => gate.release())
 
     expect(screen.getByRole('list', { name: 'Lotes confirmados' })).toBeInTheDocument()
-    expect(screen.queryByText('Período das competências')).toBeNull()
+    expect(screen.queryByText('Período de referência')).toBeNull()
     expect(screen.queryByRole('heading', { name: /Detalhe do lote/ })).toBeNull()
   })
 
@@ -272,7 +278,7 @@ describe('BatchHistoryPanel · detalhe', () => {
     await user.click(detailButtons()[0]!)
     expect(await screen.findByRole('alert')).toHaveTextContent('Recusa roteirizada (not_found).')
     await user.click(screen.getByRole('button', { name: 'Tentar de novo' }))
-    expect(await screen.findByText('Período das competências')).toBeInTheDocument()
+    expect(await screen.findByText('Período de referência')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -285,7 +291,7 @@ describe('BatchHistoryPanel · detalhe', () => {
     service.getImportBatchDetail = async () => ({ ok: true, data: { batch: makeReceipt(99) } })
     await user.click(detailButtons()[0]!)
     expect(await screen.findByRole('alert')).toHaveTextContent('outro lote que não o pedido')
-    expect(screen.queryByText('Período das competências')).toBeNull()
+    expect(screen.queryByText('Período de referência')).toBeNull()
   })
 
   it('encerra a sessão quando o detalhe volta session_expired', async () => {
@@ -298,7 +304,7 @@ describe('BatchHistoryPanel · detalhe', () => {
     await user.click(detailButtons()[0]!)
     await screen.findByRole('alert')
     expect(onExpired).toHaveBeenCalledTimes(1)
-    expect(screen.queryByText('Período das competências')).toBeNull()
+    expect(screen.queryByText('Período de referência')).toBeNull()
   })
 })
 

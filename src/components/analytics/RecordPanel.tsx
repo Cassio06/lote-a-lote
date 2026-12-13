@@ -27,7 +27,7 @@ export function RecordPanel({ summary, onSelectMonth }: RecordPanelProps) {
       descriptionAsHint
       id="titulo-bi-recorde"
       title="Recorde de lucro mensal"
-      description="Compara apenas meses fechados com cobertura completa, pelo lucro por competência antes de despesas gerais."
+      description="Compara apenas meses fechados com cobertura completa, pelo lucro por mês de referência antes de despesas gerais."
     >
       {summary.status === 'unavailable' || summary.recordProfitCents === null ? (
         <EmptyNote>

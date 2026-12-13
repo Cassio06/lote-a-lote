@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useEffect, useRef } from 'react'
 import { formatBrlCents, formatIsoDatePtBr, formatTimestampPtBr } from '../../domain/acquisitions'
 import { OBLIGATION_ORIGIN_LABELS, PAYMENT_METHOD_LABELS } from '../../domain/finance'
@@ -18,6 +20,7 @@ export function PendingFinanceCommandPanel({
   viewedObligationId,
   onOpenObligation,
 }: PendingFinanceCommandPanelProps) {
+  const [confirmation, setConfirmation] = useState<boolean>(false)
   const { marker, attempt, obligationAttempt, activity, detail, attention } = snapshot
   const headingRef = useRef<HTMLHeadingElement>(null)
   const seenAttention = useRef(attention)
@@ -198,14 +201,29 @@ export function PendingFinanceCommandPanel({
                 {isSettlement ? 'Reenviar mesmo pagamento' : 'Reenviar mesma obrigação'}
               </button>
             ) : null}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void controller.abandon()}
-              className={ATTENTION_BUTTON}
-            >
-              Cancelar tentativa anterior
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmation(true)}
+                className={ATTENTION_BUTTON}
+              >
+                Cancelar tentativa anterior
+              </button>
+              <ConfirmDialog
+                open={confirmation}
+                title="Cancelar esta tentativa?"
+                description="Se ainda estiver pendente, a tentativa será cancelada de forma definitiva. Uma gravação já concluída será preservada."
+                confirmLabel="Confirmar cancelamento"
+                cancelLabel="Voltar"
+                tone="danger"
+                onConfirm={() => {
+                  setConfirmation(false)
+                  void controller.abandon()
+                }}
+                onCancel={() => setConfirmation(false)}
+              />
+            </>
           </>
         ) : null}
         {targetId && targetId !== viewedObligationId ? (

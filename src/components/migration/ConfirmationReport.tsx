@@ -1,3 +1,4 @@
+import { InfoHint } from '../ui/InfoHint'
 import { useEffect, useRef, useState } from 'react'
 import { formatBrlCents, formatTimestampPtBr } from '../../domain/acquisitions'
 import {
@@ -175,23 +176,18 @@ export function BatchReceiptBody({
       <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
         <dt className="text-[11px] text-[var(--hm-text-muted)]">Confirmado em</dt>
         <dd className="font-semibold text-[var(--hm-text)]">{formatTimestampPtBr(receipt.confirmedAt)}</dd>
-        <dd className="break-words font-mono text-[11px] text-[var(--hm-text-muted)]">
-          por {receipt.confirmedByUserId}
-        </dd>
+        <dd><InfoHint label="Quem confirmou o lote">Confirmado por {receipt.confirmedByUserId}</InfoHint></dd>
       </div>
       <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
-        <dt className="text-[11px] text-[var(--hm-text-muted)]">Execução e chave</dt>
-        <dd className="break-words font-mono text-[11px] font-semibold text-[var(--hm-text)]">{receipt.executionId}</dd>
-        <dd className="break-words font-mono text-[11px] text-[var(--hm-text-muted)]">
-          chave {receipt.idempotencyKey.slice(0, 8)}
-          {showReplay ? ` · ${receipt.replayed ? 'recibo recuperado' : 'primeira gravação'}` : null}
+        <dt className="text-[11px] text-[var(--hm-text-muted)]">Registro da importação</dt>
+        <dd>
+          <InfoHint label="Identificação da gravação">Execução {receipt.executionId} · chave {receipt.idempotencyKey.slice(0, 8)}</InfoHint>
+          {showReplay ? (receipt.replayed ? 'recibo recuperado' : 'primeira gravação') : null}
         </dd>
       </div>
       <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5 sm:col-span-2 lg:col-span-3">
-        <dt className="text-[11px] text-[var(--hm-text-muted)]">Versões da revisão</dt>
-        <dd className="break-all font-mono text-[11px] text-[var(--hm-text)]">
-          conteúdo {shortHash(receipt.contentHash)} · contexto {shortHash(receipt.reviewContextHash)}
-        </dd>
+        <dt className="text-[11px] text-[var(--hm-text-muted)]">Identificação da revisão</dt>
+        <dd><InfoHint label="Códigos da revisão">Conteúdo {shortHash(receipt.contentHash)} · contexto {shortHash(receipt.reviewContextHash)}</InfoHint></dd>
       </div>
     </dl>
 
@@ -203,9 +199,10 @@ export function BatchReceiptBody({
             key={`${file.contentSha256}-${file.sheetIndex}-${file.fileName}`}
             className="hm-surface-subtle min-w-0 rounded-lg p-2.5 text-[11px] text-[var(--hm-text-secondary)]"
           >
-            <span className="font-semibold text-[var(--hm-text)]">{file.fileName}</span> · aba “{file.sheetName}” ·
-            SHA-256 <span className="font-mono">{shortHash(file.contentSha256)}</span> · mapeamento{' '}
-            {file.mappingVersion} · preparado em {formatTimestampPtBr(file.preparedAt)}
+            <span className="font-semibold text-[var(--hm-text)]">{file.fileName}</span> · aba “{file.sheetName}” · preparado em {formatTimestampPtBr(file.preparedAt)}
+            <span className="block">
+              <InfoHint label="Identificação da aba de origem">SHA-256 {shortHash(file.contentSha256)} · versão da leitura {file.mappingVersion}</InfoHint>
+            </span>
           </li>
         ))}
       </ul>

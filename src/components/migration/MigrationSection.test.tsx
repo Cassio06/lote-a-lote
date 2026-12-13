@@ -1,4 +1,6 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import '../adjustments/dialogTestSetup'
+import { ToastProvider } from '../ui/Toast'
+import { act, fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -16,6 +18,11 @@ import {
   salesCsvFile,
   stockCsvFile,
 } from './migrationTestFixtures'
+
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 type User = ReturnType<typeof userEvent.setup>
 
@@ -148,6 +155,7 @@ describe('MigrationSection · leitura e arquivos', () => {
     expect(screen.getByText(/-occ2$/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /Remover arquivo vendas_marco_2026\.csv/ }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remover arquivo' }))
     expect(screen.queryByRole('region', { name: 'Arquivos com conteúdo idêntico' })).toBeNull()
 
     await addFiles(user, salesCsvFile('vendas_marco_2026_de_novo.csv'))
@@ -231,6 +239,7 @@ describe('MigrationSection · leitura e arquivos', () => {
     await addFiles(user, salesCsvFile('segundo.csv', ['Item;1,00;1;1,00;2,00;2,00']), csvFile('notas.txt', 'x'))
     await screen.findByText(/Lendo 2 arquivo\(s\) no navegador/)
     await user.click(screen.getByRole('button', { name: 'Limpar preparação' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Descartar preparação' }))
     expect(secondSignal?.aborted).toBe(true)
     expect(screen.queryByText(/Lendo 2 arquivo/)).toBeNull()
     expect(screen.getByText(/Nenhum arquivo na sessão ainda/)).toBeInTheDocument()
@@ -271,6 +280,7 @@ describe('MigrationSection · leitura e arquivos', () => {
     await addFiles(user, salesCsvFile('primeiro.csv'))
     await screen.findByText(/Lendo 1 arquivo\(s\) no navegador/)
     await user.click(screen.getByRole('button', { name: 'Limpar preparação' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Descartar preparação' }))
     await addFiles(user, salesCsvFile('segundo.csv', ['Item;1,00;1;1,00;2,00;2,00']))
     await screen.findByText(/Lendo 1 arquivo\(s\) no navegador/)
 
@@ -363,14 +373,14 @@ describe('MigrationSection · leitura e arquivos', () => {
 })
 
 describe('MigrationSection · mapeamento e competência', () => {
-  it('sugere a competência do nome do arquivo, permite editar, remover e restaurar', async () => {
+  it('sugere o mês de referência do nome do arquivo, permite editar, remover e restaurar', async () => {
     const user = setup()
     renderSection()
     await addFiles(user, salesCsvFile())
     await screen.findByRole('heading', { name: /vendas_marco_2026\.csv/ })
     await goToMapping(user)
 
-    const month = screen.getByLabelText('Mês de competência')
+    const month = screen.getByLabelText('Mês de referência')
     expect(month).toHaveValue('2026-03')
     expect(screen.getByText(/Mês sugerido pela detecção/)).toBeInTheDocument()
 
@@ -378,9 +388,9 @@ describe('MigrationSection · mapeamento e competência', () => {
     expect(month).toHaveValue('2026-05')
     expect(screen.getByText(/Mês informado por você/)).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Sem competência' }))
+    await user.click(screen.getByRole('button', { name: 'Sem mês de referência' }))
     expect(month).toHaveValue('')
-    expect(screen.getByText(/Competência ausente por escolha sua/)).toBeInTheDocument()
+    expect(screen.getByText(/Mês de referência ausente por escolha sua/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Usar a sugerida' }))
     expect(month).toHaveValue('2026-03')
@@ -464,7 +474,7 @@ describe('MigrationSection · prévia e seleção', () => {
     expect(within(numeric).getByText('Nome numérico preservado')).toBeInTheDocument()
 
     // Competência vem do nome do arquivo e não vira data de venda.
-    expect(cellOf(gamma, 'Competência')).toHaveTextContent('somente mês')
+    expect(cellOf(gamma, 'Mês de referência')).toHaveTextContent('somente mês')
   })
 
   it('só inclui uma pendente por ação explícita e a ação é reversível', async () => {
@@ -542,7 +552,7 @@ describe('MigrationSection · prévia e seleção', () => {
     expect(rowCheckbox(3, 'Memória DDR5 32GB')).not.toBeChecked()
   })
 
-  it('redefine a seleção ao mudar o mapeamento, mas mantém ao mudar só a competência', async () => {
+  it('redefine a seleção ao mudar o mapeamento, mas mantém ao mudar só o mês de referência', async () => {
     const user = setup()
     renderSection()
     await addFiles(user, salesCsvFile())
@@ -551,8 +561,8 @@ describe('MigrationSection · prévia e seleção', () => {
     await user.click(rowCheckbox(4, 'Fonte Gama'))
 
     await user.click(screen.getByRole('button', { name: 'Ajustar mapeamento' }))
-    await screen.findByLabelText('Mês de competência')
-    fireEvent.change(screen.getByLabelText('Mês de competência'), { target: { value: '2026-07' } })
+    await screen.findByLabelText('Mês de referência')
+    fireEvent.change(screen.getByLabelText('Mês de referência'), { target: { value: '2026-07' } })
     await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
     await screen.findByRole('region', { name: /Prévia da aba/ })
     expect(rowCheckbox(4, 'Fonte Gama')).toBeChecked()
@@ -699,13 +709,14 @@ describe('MigrationSection · isolamento de efeitos', () => {
     await addFiles(user, salesCsvFile(), stockCsvFile(), monthlyWorkbook())
     await screen.findByRole('heading', { name: /Lucro_Abril_2026\.xlsx/ })
     await goToMapping(user)
-    fireEvent.change(screen.getAllByLabelText('Mês de competência')[0]!, { target: { value: '2026-08' } })
+    fireEvent.change(screen.getAllByLabelText('Mês de referência')[0]!, { target: { value: '2026-08' } })
     await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
     await screen.findByRole('region', { name: /Prévia da aba/ })
     await user.click(rowCheckbox(4, 'Fonte Gama'))
     await user.click(screen.getByRole('button', { name: 'Limpar seleção da aba' }))
     await user.click(screen.getByRole('button', { name: 'Incluir todas as prontas' }))
     await user.click(screen.getByRole('button', { name: 'Limpar preparação' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Descartar preparação' }))
 
     expect(setItem).not.toHaveBeenCalled()
     expect(removeItem).not.toHaveBeenCalled()

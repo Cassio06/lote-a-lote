@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useEffect, useRef } from 'react'
 import { formatTimestampPtBr } from '../../domain/acquisitions'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
@@ -36,6 +38,7 @@ export function ReconciliationPanel({
   onResend,
   onAbandon,
 }: ReconciliationPanelProps) {
+  const [confirmation, setConfirmation] = useState<boolean>(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const busy = activity !== 'idle'
 
@@ -94,9 +97,24 @@ export function ReconciliationPanel({
             Reenviar mesma tentativa
           </button>
         ) : null}
-        <button type="button" disabled={busy} onClick={onAbandon} className={SECONDARY_BUTTON}>
-          Cancelar tentativa anterior
-        </button>
+        <>
+          <button type="button" disabled={busy} onClick={() => setConfirmation(true)} className={SECONDARY_BUTTON}>
+            Cancelar tentativa anterior
+          </button>
+          <ConfirmDialog
+            open={confirmation}
+            title="Cancelar esta tentativa?"
+            description="Se ainda estiver pendente, a tentativa será cancelada de forma definitiva. Uma gravação já concluída será preservada."
+            confirmLabel="Confirmar cancelamento"
+            cancelLabel="Voltar"
+            tone="danger"
+            onConfirm={() => {
+              setConfirmation(false)
+              onAbandon()
+            }}
+            onCancel={() => setConfirmation(false)}
+          />
+        </>
       </div>
     </section>
   )

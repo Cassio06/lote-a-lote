@@ -783,7 +783,7 @@ export function FinanceOverviewView({
                 ) : (
                   <div className="hm-surface-subtle flex flex-col justify-center rounded-xl p-3">
                     <span className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                      Valor vinculado (EST-03)
+                      Valor vinculado à avaliação da peça
                     </span>
                     <span className="mt-0.5 text-sm font-bold tabular-nums text-[var(--hm-text)]">
                       {formatBrlCents(composer.cost.amountCents)}
@@ -932,7 +932,7 @@ export function FinanceOverviewView({
                     {formatBrlCents(obReview.payload.originalAmountCents)}
                   </dd>
                   <dd className="text-xs text-[var(--hm-text-secondary)]">
-                    Competência {formatIsoDatePtBr(obReview.payload.competenceDate)}
+                    Data de referência {formatIsoDatePtBr(obReview.payload.competenceDate)}
                   </dd>
                 </div>
                 <div className="min-w-0">

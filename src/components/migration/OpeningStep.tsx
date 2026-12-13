@@ -4,6 +4,7 @@ import type { OpeningUnitEvaluation } from '../../migration'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ChevronLeftIcon, ChevronRightIcon, SearchIcon } from '../Icons'
 import { MigrationTable, Notice } from './migrationUi'
+import { describeImportNote } from './migrationModel'
 import { CashCutoffReview } from './OpeningCashCutoff'
 import { describeCashCutoff } from './openingCashCutoffText'
 import { MonthlyHistoryReview } from './OpeningMonthlyHistory'
@@ -117,7 +118,7 @@ export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview
       {state.status === 'error' ? (
         <div role="alert" className="hm-badge-attention flex min-w-0 flex-col gap-2 rounded-xl p-3 text-xs leading-relaxed">
           <p>
-            <strong>Não foi possível consultar a abertura vigente.</strong> {state.message} Nada foi alterado.
+            <strong>Não foi possível consultar a abertura vigente.</strong> {describeImportNote(state.message)} Nada foi alterado.
           </p>
           <div>
             <button type="button" onClick={session.retryState} className={SECONDARY_BUTTON}>
@@ -430,7 +431,7 @@ export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview
         {session.notice ? (
           <div role={session.notice.tone === 'error' ? 'alert' : 'status'}>
             <Notice severity={session.notice.tone === 'info' ? 'info' : session.notice.tone === 'error' ? 'error' : 'warning'}>
-              {session.notice.message}
+              {describeImportNote(session.notice.message)}
             </Notice>
           </div>
         ) : null}
@@ -560,7 +561,7 @@ export function OpeningStep({ session, sources, pendingSnapshot, onBackToPreview
               ) : session.alreadyOpened ? (
                 <Badge tone="gain">Confirmada</Badge>
               ) : pendingMarker ? (
-                <Badge tone="attention">Pendente de reconciliação</Badge>
+                <Badge tone="attention">Falta verificar se foi gravado</Badge>
               ) : session.canConfirmNow ? (
                 <Badge tone="gain">Pronta para confirmação explícita</Badge>
               ) : (

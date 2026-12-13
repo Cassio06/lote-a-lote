@@ -150,7 +150,7 @@ describe('AdjustmentReviewPanel · revisão separa os fatos', () => {
     expect(items[0]).toHaveTextContent('abril de 2026')
     expect(items[1]).toHaveTextContent('Retorno físico ao estoque · 2 unidades')
     expect(items[2]).toHaveTextContent('Cancelamento de saldo a receber')
-    expect(items[2]).toHaveTextContent('Sem competência')
+    expect(items[2]).toHaveTextContent('Sem mês de referência')
     for (const item of items) expect(item).toHaveTextContent('Sem movimento de caixa')
   })
 

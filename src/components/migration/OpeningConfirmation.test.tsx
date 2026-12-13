@@ -1,4 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import '../adjustments/dialogTestSetup'
+import { ToastProvider } from '../ui/Toast'
+import { fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -25,6 +27,11 @@ import * as openingModel from './openingModel'
 import { OPENING_SERVER_CONTEXT, createFakeOpeningService, emptyOpeningState, type FakeOpeningService } from './openingTestService'
 import { resetAllPendingMigrationControllers } from './pendingMigrationController'
 import { resetAllPendingOpeningControllers } from './pendingOpeningController'
+
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 type User = ReturnType<typeof userEvent.setup>
 const setup = () => userEvent.setup({ applyAccept: false })
@@ -373,6 +380,7 @@ describe('MIG-03 · confirmação da abertura no App', () => {
     const reportHeading = await screen.findByRole('heading', { name: 'Recibo da abertura confirmada' })
     const report = within(reportHeading.closest('section')!)
     expect(report.getByText(/Abertura confirmada:/)).toBeInTheDocument()
+    expect(screen.getByText('Abertura registrada.', {selector: '.hm-toast span'})).toBeInTheDocument()
     expect(report.getByText(/Zero confirmado/)).toBeInTheDocument()
     expect(report.getAllByText(/Valor informado/).length).toBeGreaterThanOrEqual(2)
     expect(report.getByText(/Lançamentos de caixa criados:/)).toBeInTheDocument()
@@ -489,6 +497,7 @@ describe('MIG-03 · confirmação da abertura no App', () => {
     )
     await screen.findByRole('heading', { name: 'Confirmação da abertura pendente' })
     await user.click(screen.getByRole('button', { name: 'Cancelar tentativa da abertura' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar cancelamento' }))
 
     await screen.findByText(/cancelada no servidor: ela não gravou/i)
     expect(service.calls.abandon).toEqual([{ companyId: 'comp-1', key: 'key-to-abandon-1' }])
@@ -523,6 +532,7 @@ describe('MIG-03 · confirmação da abertura no App', () => {
 
     // Aciona Limpar preparação global sem desmontar o hook e depois libera o hash antigo.
     await user.click(screen.getByRole('button', { name: 'Limpar preparação' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Descartar preparação' }))
     await screen.findByRole('heading', { name: 'Selecionar arquivos e abas' })
     expect(screen.getByText('Preparação limpa. Nenhum arquivo ou dado foi alterado.')).toBeInTheDocument()
 
@@ -618,9 +628,10 @@ describe('MIG-03 · confirmação da abertura no App', () => {
 
     // Limpar preparação com confirmação já enviada distingue o aviso e preserva a reconciliação pela mesma chave.
     await user.click(screen.getByRole('button', { name: 'Limpar preparação' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Descartar preparação' }))
     await screen.findByRole('heading', { name: 'Selecionar arquivos e abas' })
     expect(
-      screen.getByText(/Preparação local limpa\. A confirmação já enviada ao servidor continua pendente de reconciliação pela mesma chave\./),
+      screen.getByText(/Preparação local limpa\. A confirmação já enviada ao servidor ainda precisa ser verificada\./),
     ).toBeInTheDocument()
     expect(screen.queryByText('Preparação limpa. Nenhum arquivo ou dado foi alterado.')).toBeNull()
     expect(screen.getByRole('heading', { name: 'Confirmação da abertura pendente' })).toBeInTheDocument()
@@ -899,7 +910,7 @@ function withMonthlyHistory(
 }
 
 describe('MIG-03 v4 · base mensal até o corte na conferência', () => {
-  it('available: mostra competência inicial e número de meses, sem total financeiro, e usa a ciência existente', async () => {
+  it('available: mostro mês de referência inicial e número de meses, sem total financeiro, e usa a ciência existente', async () => {
     const user = setup()
     const service = createFakeOpeningWriteService()
     withMonthlyHistory(service, {
@@ -912,7 +923,7 @@ describe('MIG-03 v4 · base mensal até o corte na conferência', () => {
 
     const region = screen.getByRole('region', MONTHLY_REGION)
     expect(within(region).getByRole('heading', { name: 'Base mensal até o corte' })).toBeInTheDocument()
-    expect(within(region).getByText('Competência inicial').nextElementSibling).toHaveTextContent('01/2025')
+    expect(within(region).getByText('Primeiro mês de referência').nextElementSibling).toHaveTextContent('01/2025')
     expect(within(region).getByText('Meses na base').nextElementSibling).toHaveTextContent('11')
     expect(region).toHaveTextContent('candidata a ser guardada como prova da abertura')
     expect(region).toHaveTextContent('Nenhum valor financeiro é mostrado aqui')
@@ -954,7 +965,7 @@ describe('MIG-03 v4 · base mensal até o corte na conferência', () => {
     const region = screen.getByRole('region', MONTHLY_REGION)
     expect(region).toHaveTextContent('Não há histórico mensal até o corte')
     expect(region).toHaveTextContent('Isso não impede a abertura')
-    expect(within(region).queryByText('Competência inicial')).toBeNull()
+    expect(within(region).queryByText('Primeiro mês de referência')).toBeNull()
     expect(screen.getByRole('checkbox', { name: ACK_NAME })).toHaveAccessibleDescription(
       'A ciência vale só para esta conferência. Alterar qualquer campo a desfaz.',
     )

@@ -132,7 +132,7 @@ export function EffectList({ effects, label }: { readonly effects: readonly Effe
           </>
         ) },
         { label: 'Data efetiva', cell: (effect) => effect.effectiveDate ? formatIsoDatePtBr(effect.effectiveDate) : 'Não informada' },
-        { label: 'Competência', cell: (effect) => formatCompetenceMonth(effect.competenceMonth) },
+        { label: 'Mês de referência', cell: (effect) => formatCompetenceMonth(effect.competenceMonth) },
         { label: 'Valor', numeric: true, cell: (effect) => formatMoneyOrUnavailable(effect.amountCents) },
         { label: 'Caixa', cell: (effect) => (
           <Badge tone={effect.cashMovement === 'none' ? 'neutral' : 'attention'}>{CASH_MOVEMENT_LABELS[effect.cashMovement]}</Badge>

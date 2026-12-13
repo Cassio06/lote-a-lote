@@ -388,7 +388,7 @@ function BatchDetailView({
         <>
           <StatStrip items={[
             { label: 'Status', value: batchStatusLabel() },
-            { label: 'Período das competências', value: describeBatchPeriod(receipt.summary) },
+            { label: 'Período de referência', value: describeBatchPeriod(receipt.summary) },
             { label: 'Arquivos de origem', value: receipt.auditFiles.length },
           ]} />
           <BatchReceiptBody receipt={receipt} labels={NO_LABELS} showReplay={false} />

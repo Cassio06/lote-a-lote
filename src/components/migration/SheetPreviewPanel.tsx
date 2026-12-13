@@ -21,6 +21,7 @@ import {
   type RowStatusFilter,
 } from './migrationModel'
 import { IssueList, Notice } from './migrationUi'
+import { describeImportNote } from './migrationModel'
 import { PreparedRowsTable } from './PreparedRows'
 import { InfoHint } from '../ui/InfoHint'
 import { SheetCoverage } from './SheetCoverage'
@@ -70,20 +71,21 @@ export function SheetPreviewPanel({ preview, selection, onChangeSelection }: She
         </h3>
         <p className="text-xs text-[var(--hm-text-secondary)]">
           {preview.isPatrimonyNotice
-            ? 'Histórico patrimonial opcional (MIG-04): fora de vendas e estoque.'
+            ? 'Histórico de patrimônio opcional, separado das vendas e do estoque.'
             : isStock
               ? 'Estoque inicial: revisão antes de qualquer efetivação, sem criar unidades.'
               : 'Vendas históricas: período mensal conhecido, sem data de venda nem caixa.'}
         </p>
         <dl className="grid min-w-0 grid-cols-1 gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
           <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
-            <dt className="text-[11px] text-[var(--hm-text-muted)]">Arquivo e identidade</dt>
-            <dd className="mt-0.5 break-words font-mono text-[11px] font-semibold text-[var(--hm-text)]">
-              {preview.fileId} · SHA-256 {shortHash(preview.contentSha256)}
+            <dt className="text-[11px] text-[var(--hm-text-muted)]">Arquivo de origem</dt>
+            <dd className="mt-0.5 break-words font-semibold">
+              <InfoHint label="Identificação do arquivo">{preview.fileId} · SHA-256 {shortHash(preview.contentSha256)}</InfoHint>
+              {preview.fileName}
             </dd>
           </div>
           <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
-            <dt className="text-[11px] text-[var(--hm-text-muted)]">Competência</dt>
+            <dt className="text-[11px] text-[var(--hm-text-muted)]">Mês de referência</dt>
             <dd className="mt-0.5 break-words font-semibold text-[var(--hm-text)]">
               {isStock ? 'Não se aplica ao estoque' : formatCompetencePeriod(preview.suggestedCompetence)}
             </dd>
@@ -95,8 +97,8 @@ export function SheetPreviewPanel({ preview, selection, onChangeSelection }: She
             </dd>
           </div>
           <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
-            <dt className="text-[11px] text-[var(--hm-text-muted)]">Mapeamento</dt>
-            <dd className="mt-0.5 font-semibold text-[var(--hm-text)]">{preview.mappingVersion}</dd>
+            <dt className="text-[11px] text-[var(--hm-text-muted)]">Leitura das colunas</dt>
+            <dd className="mt-0.5 font-semibold text-[var(--hm-text)]"><InfoHint label="Versão da leitura">{preview.mappingVersion}</InfoHint> Colunas conferidas</dd>
           </div>
         </dl>
       </div>
@@ -105,7 +107,7 @@ export function SheetPreviewPanel({ preview, selection, onChangeSelection }: She
         <div className="flex flex-col gap-2">
           {warnings.map((warning) => (
             <Notice key={warning} severity="warning">
-              {warning}
+              {describeImportNote(warning)}
             </Notice>
           ))}
         </div>

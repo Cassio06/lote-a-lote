@@ -1,3 +1,4 @@
+import { InfoHint } from '../ui/InfoHint'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { StatStrip } from '../ui/StatStrip'
 import { formatBrlCents } from '../../domain/acquisitions'
@@ -13,6 +14,7 @@ import {
 } from './EffectSummary'
 import { ExpenseReviewRow } from './ExpenseReviewRow'
 import { MigrationTable, Notice, SheetTabs } from './migrationUi'
+import { describeImportNote } from './migrationModel'
 import type { PendingMigrationSnapshot } from './pendingMigrationController'
 import {
   canMarkCostAbsent,
@@ -188,7 +190,7 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
     <div className="flex min-w-0 flex-col gap-4">
       <div className="hm-surface flex min-w-0 flex-col gap-3 rounded-2xl p-4 sm:p-5">
         <p className="text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-          Corrija valores e competência, confirme zeros um a um, decida os conflitos e confira as despesas. Cada campo
+          Corrija valores e mês de referência, confirme zeros um a um, decida os conflitos e confira as despesas. Cada campo
           mostra o original da planilha. Nada é gravado até a confirmação explícita no fim desta etapa, e ela grava apenas
           histórico legado.
         </p>
@@ -201,7 +203,7 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
         {excludedStockSheets > 0 ? (
           <Notice severity="info">
             {excludedStockSheets} aba(s) de estoque inicial ficam fora desta confirmação: estoque e saldos de abertura
-            pertencem à MIG-03.
+            são registrados na etapa Abertura.
           </Notice>
         ) : null}
       </div>
@@ -390,8 +392,10 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
           Conferir e confirmar o lote
         </h3>
         <p className="text-xs leading-relaxed text-[var(--hm-text-secondary)]">
-          A conferência (pré-voo) só lê dados e mostra o efeito, os erros por campo e os conflitos. Qualquer mudança no
-          lote depois dela a invalida. A confirmação é um passo separado, com a sua ciência do efeito.
+          <InfoHint label="Como a conferência funciona">
+            A conferência mostra o resultado previsto, os erros de preenchimento e os possíveis conflitos. Se você editar o lote depois dela, faça uma nova conferência antes de confirmar.
+          </InfoHint>
+          Confira o que será salvo, corrija as pendências e confirme a importação.
         </p>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
@@ -401,7 +405,7 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
             disabled={reviewing || session.blockedReason !== null}
             className={PRIMARY_BUTTON}
           >
-            {reviewing ? 'Conferindo o lote...' : review ? 'Conferir o lote de novo' : 'Conferir o lote (pré-voo)'}
+            {reviewing ? 'Conferindo o lote...' : review ? 'Conferir o lote de novo' : 'Conferir o lote'}
           </button>
           {reviewing ? (
             <button type="button" onClick={session.cancelReview} className={SECONDARY_BUTTON}>
@@ -425,7 +429,7 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
         {session.notice ? (
           <div role={session.notice.tone === 'error' ? 'alert' : 'status'}>
             <Notice severity={session.notice.tone === 'info' ? 'info' : session.notice.tone === 'error' ? 'error' : 'warning'}>
-              {session.notice.message}
+              {describeImportNote(session.notice.message)}
             </Notice>
           </div>
         ) : null}
@@ -483,7 +487,7 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
                 {result.effectSummary.salesReadyToConfirmCount} venda(s) e {result.effectSummary.expensesReadyToConfirmCount}{' '}
                 despesa(s)
               </strong>{' '}
-              apenas no histórico legado, por competência (custo {formatBrlCents(result.effectSummary.totalSalesCostAggregateCents)}
+              apenas no histórico legado, por mês de referência (custo {formatBrlCents(result.effectSummary.totalSalesCostAggregateCents)}
               , receita {formatBrlCents(result.effectSummary.totalSalesRevenueAggregateCents)}
               {result.effectSummary.confirmedAbsentCostCount > 0
                 ? `; ${result.effectSummary.confirmedAbsentCostCount} venda(s) ficam com custo desconhecido, fora da soma do custo e sem lucro calculado`

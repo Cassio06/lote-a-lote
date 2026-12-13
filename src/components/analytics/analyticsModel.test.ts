@@ -13,7 +13,7 @@ import {
 } from './analyticsModel'
 
 describe('modelo de apresentação da BI-01', () => {
-  it('formata competência e percentuais em português', () => {
+  it('formato mês de referência e percentuais em português', () => {
     expect(monthLabel('2026-03')).toBe('mar/2026')
     expect(monthLabelLong('2026-12')).toBe('dezembro de 2026')
     expect(formatPercent(37.38)).toBe('37,38%')

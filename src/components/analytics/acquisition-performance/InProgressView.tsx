@@ -49,7 +49,7 @@ export function InProgressView({ report, onOpenLot }: { readonly report: Bi03Per
           const { recovery, realized } = lot
           const realizedReason = realizedIncompleteReason(lot)
           return (
-            <Block title="Realizado" description="Lucro por competência e caixa em datas efetivas. Não inclui projeção.">
+            <Block title="Realizado" description="Lucro por mês de referência e caixa em datas efetivas. Não inclui projeção.">
                 {realizedReason ? <p className="hm-badge-attention rounded-lg p-2 text-xs">{gapLabel(realizedReason)}</p> : null}
                 <dl className="grid grid-cols-1 gap-2">
                   <Stat label="Lucro realizado">

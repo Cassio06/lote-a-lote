@@ -1,4 +1,6 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { ToastProvider } from '../ui/Toast'
+import './dialogTestSetup'
+import { render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseMoneyCents } from '../../domain/contracts'
@@ -11,6 +13,10 @@ import type { InventoryService, RecordDisposalInput } from '../../inventory/type
 import { InventorySection } from '../inventory/InventorySection'
 import { resetAllDisposalCommandControllers } from './disposalCommandController'
 import { detail as inventoryDetail, createDisposalService, disposalResult, type DetailOptions } from './adjustmentInventoryFixtures'
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 interface Options {
   readonly options?: DetailOptions
@@ -154,7 +160,7 @@ describe('Peça devolvida e descarte montados no detalhe da unidade', () => {
     await waitFor(() => expect(service.recordDisposal).toHaveBeenCalledTimes(2))
     expect((service.recordDisposal.mock.calls[1]![0] as RecordDisposalInput).idempotencyKey).toBe(sentKey)
     await waitFor(() => expect(loadPendingDisposalMarker('user-1', 'comp-1')).toBeNull())
-    expect(await screen.findByText(/já estava gravado e foi recuperado sem duplicação|Descarte registrado/)).toBeInTheDocument()
+    expect(await screen.findByText(/já estava gravado e foi recuperado sem duplicação|Descarte registrado em/)).toBeInTheDocument()
   })
 
   it('recarga da página: só resta o marcador; verifica e depois cancela pelos métodos de Estoque', async () => {
@@ -178,6 +184,7 @@ describe('Peça devolvida e descarte montados no detalhe da unidade', () => {
     expect(reloaded.recordDisposal).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: /Cancelar tentativa/ }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar cancelamento' }))
     await waitFor(() => expect(reloaded.abandonDisposal).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(loadPendingDisposalMarker('user-1', 'comp-1')).toBeNull())
   })

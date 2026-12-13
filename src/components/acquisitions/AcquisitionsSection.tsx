@@ -1,3 +1,5 @@
+import { useToast } from '../ui/Toast'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { formatBrlCents } from '../../domain/acquisitions'
 import { InfoHint } from '../ui/InfoHint'
 import { StatStrip } from '../ui/StatStrip'
@@ -72,6 +74,8 @@ export function AcquisitionsSection({
   onSessionExpired,
   onPendingMarkerChanged,
 }: AcquisitionsSectionProps) {
+  const { show } = useToast()
+  const [confirmation, setConfirmation] = useState<boolean>(false)
   const [pendingMarker, setPendingMarker] = useState<PendingCommandMarker | null>(() =>
     loadPendingCommandMarker(userId, companyId),
   )
@@ -252,6 +256,7 @@ export function AcquisitionsSection({
     if (res.data.status === 'completed') {
       clearPendingCommandMarker(userId, companyId)
       syncPendingMarker()
+      show(res.data.commandType === 'create_acquisition_with_items' ? 'Aquisição salva.' : 'Distribuição de custo salva.', 'success')
       const targetId = res.data.result.acquisitionId
       const banner =
         res.data.commandType === 'create_acquisition_with_items'
@@ -321,6 +326,7 @@ export function AcquisitionsSection({
     syncPendingMarker()
 
     if (res.data.outcome === 'completed') {
+      show(res.data.commandType === 'create_acquisition_with_items' ? 'Aquisição salva.' : 'Distribuição de custo salva.', 'success')
       const targetId = res.data.result.acquisitionId
       const banner =
         res.data.commandType === 'create_acquisition_with_items'
@@ -352,11 +358,12 @@ export function AcquisitionsSection({
   }
 
   function handleCreated(result: CreateAcquisitionResult, customBanner?: string) {
+    show('Aquisição salva.', 'success')
     syncPendingMarker()
     const banner =
       customBanner ??
       (result.replayed
-        ? `Confirmação idempotente reaproveitada sem duplicar registros (${result.itemCount} ${result.itemCount === 1 ? 'unidade' : 'unidades'}).`
+        ? `Confirmação anterior recuperada sem duplicar registros (${result.itemCount} ${result.itemCount === 1 ? 'unidade' : 'unidades'}).`
         : `Aquisição confirmada com ${result.itemCount} ${result.itemCount === 1 ? 'unidade física' : 'unidades físicas'} e ${result.itemCount} ${result.itemCount === 1 ? 'evento de entrada' : 'eventos de entrada'}.`)
     setView({
       kind: 'detail',
@@ -496,18 +503,33 @@ export function AcquisitionsSection({
             ) : null}
 
             {service?.abandonIdempotentCommand ? (
-              <button
-                type="button"
-                disabled={reconciling || abandoning || autoReconciling}
-                onClick={() => void handleAbandonPendingCommand()}
-                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:bg-[var(--hm-surface-elevated)] disabled:opacity-60 cursor-pointer"
-              >
-                <span>
-                  {abandoning
-                    ? 'Cancelando no servidor...'
-                    : 'Cancelar tentativa anterior no servidor'}
-                </span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={reconciling || abandoning || autoReconciling}
+                  onClick={() => setConfirmation(true)}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:bg-[var(--hm-surface-elevated)] disabled:opacity-60 cursor-pointer"
+                >
+                  <span>
+                    {abandoning
+                      ? 'Cancelando no servidor...'
+                      : 'Cancelar tentativa anterior no servidor'}
+                  </span>
+                </button>
+                <ConfirmDialog
+                  open={confirmation}
+                  title="Cancelar esta tentativa?"
+                  description="Se ainda estiver pendente, a tentativa será cancelada de forma definitiva. Uma gravação já concluída será preservada."
+                  confirmLabel="Confirmar cancelamento"
+                  cancelLabel="Voltar"
+                  tone="danger"
+                  onConfirm={() => {
+                    setConfirmation(false)
+                    void handleAbandonPendingCommand()
+                  }}
+                  onCancel={() => setConfirmation(false)}
+                />
+              </>
             ) : null}
           </div>
         </section>

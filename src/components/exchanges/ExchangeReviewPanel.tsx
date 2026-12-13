@@ -425,14 +425,14 @@ export function ExchangeReviewPanel({
             />
           </dl>
           <p className={`${NOTE} flex flex-wrap items-center gap-2`}>
-            <PendingDecisionBadge decision="D-22" />
+            <PendingDecisionBadge />
             <span>
               O indicador definitivo de recuperação do investimento ainda não foi aprovado: aqui
               aparecem só os fatos de caixa.
             </span>
           </p>
           <p className={`${NOTE} flex flex-wrap items-center gap-2`}>
-            <PendingDecisionBadge decision="D-07" />
+            <PendingDecisionBadge />
             <span>Depois de confirmada, a troca não pode ser corrigida pelo sistema.</span>
           </p>
         </section>

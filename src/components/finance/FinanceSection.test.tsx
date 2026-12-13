@@ -1,4 +1,6 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import '../adjustments/dialogTestSetup'
+import { ToastProvider } from '../ui/Toast'
+import { act, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseMoneyCents } from '../../domain/contracts'
@@ -18,6 +20,11 @@ import type {
   RecordSettlementResult,
 } from '../../finance/types'
 import { FinanceSection } from './FinanceSection'
+
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 // Dados sintéticos, usados somente nos testes.
 const cents = (value: number) => parseMoneyCents(value, { allowNegative: true })
@@ -616,6 +623,7 @@ describe('FIN-01 · resultado incerto após recarga', () => {
     await user.click(check)
     expect(await screen.findByText(/Não foi possível consultar o servidor/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Cancelar tentativa anterior' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar cancelamento' }))
     expect(await screen.findByText(/Não foi possível confirmar o cancelamento/)).toBeInTheDocument()
 
     expect(storedKey()).toBe('fin01-pay-antiga')
@@ -658,6 +666,7 @@ describe('FIN-01 · resultado incerto após recarga', () => {
     renderSection(service, { initialObligationId: 'ob-1' })
 
     await user.click(screen.getByRole('button', { name: 'Cancelar tentativa anterior' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar cancelamento' }))
 
     expect(await screen.findByText(/não poderá mais gravar/)).toBeInTheDocument()
     expect(service.abandonCommand).toHaveBeenCalledWith(
@@ -765,6 +774,7 @@ describe('FIN-01 · resultado incerto após recarga', () => {
     renderSection(service, { initialObligationId: 'ob-1' })
 
     await user.click(screen.getByRole('button', { name: 'Cancelar tentativa anterior' }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar cancelamento' }))
 
     expect(service.abandonCommand).toHaveBeenCalledWith(
       'comp-1',

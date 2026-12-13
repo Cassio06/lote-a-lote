@@ -1,4 +1,5 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { ToastProvider } from '../ui/Toast'
+import { act, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -25,6 +26,11 @@ import {
 import { createService, type FakeExchangesService } from './exchangeTestService'
 import { ExchangesSection } from './ExchangesSection'
 import { resetAllPendingExchangeControllers } from './pendingExchangeController'
+
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 const money = (value: string) => new RegExp(value.replace('R$ ', 'R\\$\\s').replace(/\./g, '\\.'))
 
@@ -224,8 +230,8 @@ describe('NEG-03 · lista de trocas', () => {
     const list = screen.getByRole('list', { name: 'Fluxos aguardando decisão' })
     expect(within(list).getByText('Volta paga pelo negócio')).toBeInTheDocument()
     expect(within(list).getByText('Volta a receber depois')).toBeInTheDocument()
-    expect(within(list).getAllByText('Aguarda D-07').length).toBeGreaterThan(1)
-    expect(within(list).getByText('Aguarda D-22')).toBeInTheDocument()
+    expect(within(list).getAllByText('Ainda em definição').length).toBeGreaterThan(1)
+    expect(within(list).getByText('Volta paga pelo negócio').parentElement).toHaveTextContent('Ainda em definição')
     expect(within(list).queryAllByRole('button')).toHaveLength(0)
   })
 })
@@ -270,7 +276,7 @@ describe('NEG-03 · seleção de unidades', () => {
     const blocked = await screen.findByRole('list', { name: 'Unidades inelegíveis' })
     expect(within(blocked).getByText('RES-1')).toBeInTheDocument()
     expect(within(blocked).getByText('SEM-CUSTO')).toBeInTheDocument()
-    expect(within(blocked).getByText('Aguarda D-07')).toBeInTheDocument()
+    expect(within(blocked).getByText('Ainda em definição')).toBeInTheDocument()
     expect(screen.getByLabelText('Valor atribuído a GPU-A (R$)')).toBeInTheDocument()
     expect(screen.getByLabelText('Valor atribuído a PSU-A (R$)')).toBeInTheDocument()
     expect(screen.queryByLabelText('Valor atribuído a RES-1 (R$)')).toBeNull()
@@ -370,8 +376,8 @@ describe('NEG-03 · editor e validação do preenchimento', () => {
     renderSection(createService(), { initialView: 'create' })
     await screen.findByRole('checkbox', { name: /GPU-A/ })
     expect(screen.getAllByRole('radio', { name: /volta/i })).toHaveLength(2)
-    expect(screen.getByText('Volta paga pelo negócio').parentElement).toHaveTextContent('Aguarda D-22')
-    expect(screen.getByText('Volta a receber depois').parentElement).toHaveTextContent('Aguarda D-07')
+    expect(screen.getByText('Volta paga pelo negócio').parentElement).toHaveTextContent('Ainda em definição')
+    expect(screen.getByText('Volta a receber depois').parentElement).toHaveTextContent('Ainda em definição')
   })
 
   it('valida estado e condição das recebidas e valores atribuídos obrigatórios', async () => {
@@ -440,8 +446,8 @@ describe('NEG-03 · revisão autoritativa, rateio e divergência', () => {
     const cash = screen.getByRole('region', { name: 'Caixa e resultado nesta troca' })
     expect(cash).toHaveTextContent('Uma única entrada em 07/12/2026')
     expect(within(cash).getByText('Lucro na troca').nextElementSibling).toHaveTextContent('R$ 0,00')
-    expect(cash).toHaveTextContent('Aguarda D-22')
-    expect(cash).toHaveTextContent('Aguarda D-07')
+    expect(cash).toHaveTextContent('Ainda em definição')
+    expect(cash).toHaveTextContent('Ainda em definição')
     // Confirmar fica travado até a conferência explícita.
     expect(screen.getByRole('button', { name: 'Confirmar troca' })).toBeDisabled()
     expect(screen.getByLabelText(/inclusive a diferença de R\$\s50,00/)).toBeInTheDocument()
@@ -533,7 +539,7 @@ describe('NEG-03 · revisão autoritativa, rateio e divergência', () => {
 
     const issues = await screen.findByRole('list', { name: 'Bloqueios da revisão' })
     expect(issues).toHaveTextContent('Fluxo ainda não liberado')
-    expect(issues).toHaveTextContent('Aguarda D-07')
+    expect(issues).toHaveTextContent('Ainda em definição')
     expect(screen.getByLabelText(/Conferi a divisão do custo/)).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Confirmar troca' })).toBeDisabled()
   })
@@ -575,6 +581,7 @@ describe('NEG-03 · confirmação, snapshot e resultado incerto', () => {
     await reviewCa09(user)
     await confirmReviewed(user)
 
+    expect(await screen.findByText('Troca registrada.')).toBeInTheDocument()
     expect(await screen.findByText(/Troca confirmada: 2 unidades entregues e 2 recebidas em 05\/12\/2026/)).toBeInTheDocument()
     expect(screen.getByText(/Entrou no caixa uma única vez: R\$\s550,00 em 07\/12\/2026/)).toBeInTheDocument()
     const payload = service.confirmExchange.mock.calls[0]![0]
@@ -904,7 +911,7 @@ describe('NEG-03 · falhas definitivas e conflito', () => {
     })
     await confirmWith(service, user)
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Decisão pendente: D-07.')
+    expect(alert).toHaveTextContent('Esta opção ainda está em definição.')
     expect(alert).toHaveTextContent('lotes de aquisição distintos')
     expect(storedKey()).toBeUndefined()
   })
@@ -971,7 +978,7 @@ describe('NEG-03 · detalhe, cadeia e caixa em datas reais', () => {
     expect(chain).toHaveTextContent('Kit de origem mista')
     expect(chain).toHaveTextContent('não é rateado por peça')
     // Competência do lucro pelo mês da revenda.
-    const months = within(chain).getByRole('table', { name: 'Lucro por mês de competência' })
+    const months = within(chain).getByRole('table', { name: 'Lucro por mês de referência' })
     expect(months).toHaveTextContent('01/2027')
     expect(months).toHaveTextContent('R$ 855,56')
 
@@ -984,15 +991,15 @@ describe('NEG-03 · detalhe, cadeia e caixa em datas reais', () => {
     expect(onOpenSale).toHaveBeenCalledWith('sale-1')
 
     const received = screen.getByRole('region', { name: 'Unidades recebidas' })
-    expect(received).toHaveTextContent('Competência do lucro')
+    expect(received).toHaveTextContent('Mês de referência do lucro')
     expect(received).toHaveTextContent('Revendida')
     await user.click(within(received).getByRole('button', { name: 'Abrir unidade GPU-B' }))
     expect(onOpenInventoryItem).toHaveBeenCalledWith('item-gpu-b')
 
     const pending = screen.getByRole('region', { name: 'Pendências de decisão' })
     expect(pending).toHaveTextContent('Correção depois de confirmar')
-    expect(pending).toHaveTextContent('Aguarda D-07')
-    expect(pending).toHaveTextContent('Aguarda D-22')
+    expect(pending).toHaveTextContent('Ainda em definição')
+    expect(pending).toHaveTextContent('Ainda em definição')
     expect(within(pending).queryAllByRole('button')).toHaveLength(0)
   })
 

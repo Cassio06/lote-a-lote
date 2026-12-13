@@ -1,4 +1,6 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import '../adjustments/dialogTestSetup'
+import { ToastProvider } from '../ui/Toast'
+import { cleanup, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { formatBrlCents } from '../../domain/acquisitions'
@@ -30,6 +32,11 @@ import {
   clearAllPendingPeriodClosingSessionState,
   resetAllPendingPeriodClosingControllers,
 } from './pendingPeriodClosingController'
+
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 const money = (cents: number) => formatBrlCents(BigInt(cents)).replace(/\u00A0/g, ' ')
 
@@ -93,7 +100,7 @@ describe('BI-01 · conferência, fechamento mensal e resultado após despesas ge
       expect(within(marPanel).getByText(/Fonte:/)).toHaveTextContent('Operações do aplicativo')
       expect(within(marPanel).getByText(/Validade do fechamento:/)).toHaveTextContent('Válido')
 
-      const profitCard = within(marPanel).getByText('Lucro por competência').closest('div')!
+      const profitCard = within(marPanel).getByText('Lucro por mês de referência').closest('div')!
       expect(profitCard).toHaveTextContent(money(240000))
       expect(profitCard).toHaveTextContent(/Antes de despesas gerais/i)
 
@@ -111,7 +118,7 @@ describe('BI-01 · conferência, fechamento mensal e resultado após despesas ge
       const abrAfter = within(abrPanel).getByText('Resultado após despesas gerais').closest('div')!
       expect(abrAfter).toHaveTextContent('Despesas não atestadas')
       expect(abrAfter).toHaveTextContent(
-        'Cobertura das despesas gerais não atestada no fechamento da competência',
+        'Cobertura das despesas gerais não atestada no fechamento do mês de referência',
       )
       expect(within(abrPanel).getByRole('button', { name: 'Reconferir fechamento' })).toBeInTheDocument()
     })
@@ -368,7 +375,7 @@ describe('BI-01 · conferência, fechamento mensal e resultado após despesas ge
 
       // Enquanto a evidência nova ainda não chegou, a confirmação permanece bloqueada!
       expect(
-        await screen.findByText(/Conferindo evidências da competência no servidor/),
+        await screen.findByText(/Conferindo evidências do mês de referência no servidor/),
       ).toBeInTheDocument()
       expect(
         screen.queryByRole('button', { name: 'Confirmar fechamento' }),
@@ -382,7 +389,7 @@ describe('BI-01 · conferência, fechamento mensal e resultado após despesas ge
       })
       const freshProjection = (await screen.findByText('Projeção após despesas gerais')).closest('div')!
       expect(freshProjection).toHaveTextContent(money(38000))
-      expect(screen.getAllByText(/evidências da competência mudaram/i).length).toBeGreaterThan(0)
+      expect(screen.getAllByText(/evidências do mês de referência mudaram/i).length).toBeGreaterThan(0)
 
       // Checkbox foi reiniciado após conflito: exige nova atestação consciente.
       const freshExpensesBox = screen.getByRole('checkbox', {
@@ -529,6 +536,7 @@ describe('BI-01 · conferência, fechamento mensal e resultado após despesas ge
 
       // Abandono explícito limpa marcador e impede gravação futura com a mesma chave.
       await user.click(within(pendingPanel).getByRole('button', { name: 'Abandonar tentativa' }))
+      await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar cancelamento' }))
       expect(
         await screen.findByText(/Tentativa anterior abandonada no servidor/),
       ).toBeInTheDocument()
@@ -590,6 +598,7 @@ describe('BI-01 · conferência, fechamento mensal e resultado após despesas ge
         })
       ).closest('section')!
       await second.user.click(within(panel2).getByRole('button', { name: 'Abandonar tentativa' }))
+      await second.user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar cancelamento' }))
       expect(
         await screen.findByText(/Fechamento já registrado e recuperado sem duplicação/),
       ).toBeInTheDocument()
@@ -692,7 +701,7 @@ describe('BI-01 · conferência, fechamento mensal e resultado após despesas ge
       )
       await user.click(within(junPanel).getByRole('button', { name: 'Conferir e fechar mês' }))
       expect(
-        await screen.findByText(/Conferindo evidências da competência no servidor/),
+        await screen.findByText(/Conferindo evidências do mês de referência no servidor/),
       ).toBeInTheDocument()
 
       // Troca para abril antes da revisão de junho responder.

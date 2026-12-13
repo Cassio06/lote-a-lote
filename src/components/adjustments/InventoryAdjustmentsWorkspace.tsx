@@ -10,6 +10,7 @@
  * - Sem código de venda no contrato, a venda de origem é só indicada, nunca inventada.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useToast } from '../ui/Toast'
 import { formatIsoDatePtBr } from '../../domain/acquisitions'
 import { DISPOSAL_REASON_LABELS, describeDisposalLoss, isDisposableStatus } from '../../domain/inventory'
 import type { InventoryItemDetail, RecordDisposalInput } from '../../inventory/types'
@@ -89,13 +90,15 @@ export function InventoryAdjustmentsWorkspace({
     setNotice(VERSION_NOTICE)
   }
 
+  const { show } = useToast()
   const lastConfirmedRef = useRef(snapshot?.confirmed ?? 0)
   useEffect(() => {
     const confirmed = snapshot?.confirmed ?? 0
     if (lastConfirmedRef.current === confirmed) return
     lastConfirmedRef.current = confirmed
+    show('Descarte registrado.', 'success')
     onReload()
-  }, [onReload, snapshot?.confirmed])
+  }, [onReload, show, snapshot?.confirmed])
 
   useEffect(() => {
     onFlowOpenChange?.(disposing)
@@ -261,7 +264,7 @@ function DisposalRecord({ record }: { readonly record: NonNullable<InventoryItem
       <Fact label="Motivo" value={DISPOSAL_REASON_LABELS[record.reasonCode]} note={record.reasonNote ?? undefined} />
       <Fact label="Perda gerencial" value={loss.value} note={loss.note} />
       <Fact
-        label="Competência"
+        label="Mês de referência"
         value={`${String(record.competenceMonth).padStart(2, '0')}/${record.competenceYear}`}
         note="Sem movimento de caixa"
       />

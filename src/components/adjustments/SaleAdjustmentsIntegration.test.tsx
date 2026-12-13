@@ -1,4 +1,6 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { ToastProvider } from '../ui/Toast'
+import './dialogTestSetup'
+import { render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadPendingSaleAdjustmentCommandMarkers } from '../../sales/pendingSaleAdjustmentCommandStorage'
@@ -18,6 +20,10 @@ import type { ItemVersionSource } from './currentItemVersions'
 
 const money = (value: string) => new RegExp(value.replace('R$ ', 'R\\$\\s').replace(/\./g, '\\.'))
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 interface Options {
   readonly detail?: SaleDetail
@@ -240,6 +246,7 @@ describe('Ajustes pós-venda montados no detalhe da venda', () => {
     expect(reloaded.recordAdjustment).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: /Cancelar tentativa/ }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar cancelamento' }))
     await waitFor(() => expect(reloaded.abandonAdjustmentCommand).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(loadPendingSaleAdjustmentCommandMarkers('user-1', 'comp-1')).toEqual([]))
   })

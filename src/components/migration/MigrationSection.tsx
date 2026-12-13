@@ -1,3 +1,5 @@
+import { useToast } from '../ui/Toast'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { InfoHint } from '../ui/InfoHint'
 import {
@@ -158,6 +160,8 @@ function MigrationWorkspace({
   readonly onSessionExpired?: () => void
   readonly onPendingMarkerChanged?: () => void
 }) {
+  const { show } = useToast()
+  const [confirmation, setConfirmation] = useState<boolean>(false)
   const [step, setStep] = useState<Step>(initialStep)
   const [completedSteps, setCompletedSteps] = useState<readonly Step[]>([])
   const [view, setView] = useState<View>('prepare')
@@ -217,8 +221,8 @@ function MigrationWorkspace({
     controller?.getSnapshot ?? getIdleSnapshot,
   )
   useEffect(() => {
-    controller?.setHandlers({ onSessionExpired: onSessionExpired ?? (() => undefined), onPendingMarkerChanged })
-  }, [controller, onPendingMarkerChanged, onSessionExpired])
+    controller?.setHandlers({ onSessionExpired: onSessionExpired ?? (() => undefined), onPendingMarkerChanged, onSaved: (message) => show(message, 'success') })
+  }, [controller, onPendingMarkerChanged, onSessionExpired, show])
 
   const openingWriteService = isOpeningWriteService(openingService) ? openingService : null
   const openingController: PendingOpeningController | null = useMemo(
@@ -233,8 +237,9 @@ function MigrationWorkspace({
     openingController?.setHandlers({
       onSessionExpired: onSessionExpired ?? (() => undefined),
       onPendingMarkerChanged,
+      onSaved: (message) => show(message, 'success'),
     })
-  }, [openingController, onPendingMarkerChanged, onSessionExpired])
+  }, [openingController, onPendingMarkerChanged, onSessionExpired, show])
 
   // A prévia é calculada só quando a pessoa chega a ela e fica toda em memória.
   const previewsNeeded = step === 'preview' || step === 'review' || step === 'opening'
@@ -453,7 +458,7 @@ function MigrationWorkspace({
             {
               severity: 'info',
               message:
-                'Preparação local limpa. A confirmação já enviada ao servidor continua pendente de reconciliação pela mesma chave.',
+                'Preparação local limpa. A confirmação já enviada ao servidor ainda precisa ser verificada.',
             },
           ]
         : [],
@@ -467,7 +472,7 @@ function MigrationWorkspace({
     openingController?.dismissResolution()
     setAnnouncement(
       hasPendingSentConfirmation
-        ? 'Preparação local limpa. A confirmação já enviada continua pendente de reconciliação pela mesma chave.'
+        ? 'Preparação local limpa. A confirmação já enviada ainda precisa ser verificada.'
         : 'Preparação limpa. Nenhum arquivo ou dado foi alterado.',
     )
     setCompletedSteps([])
@@ -523,13 +528,26 @@ function MigrationWorkspace({
     <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
       <PageHeader
         title="Preparar planilhas para importação"
-        context="Leia planilhas XLSX e CSV no navegador, confira o mapeamento e escolha as linhas para revisão."
+        context="Selecione planilhas do Excel (.xlsx) ou arquivos CSV. Confira as colunas e escolha as linhas que quer revisar."
         actions={hasContent || reading !== null ? (
-          <button type="button" onClick={handleClearAll} className={SECONDARY_BUTTON}>
+          <button type="button" onClick={() => setConfirmation(true)} className={SECONDARY_BUTTON}>
             <TrashIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
             Limpar preparação
           </button>
         ) : undefined}
+      />
+      <ConfirmDialog
+        open={confirmation}
+        title="Limpar a preparação da importação?"
+        description="Os arquivos e as escolhas desta preparação serão removidos. Importações já gravadas e confirmações pendentes serão preservadas."
+        confirmLabel="Descartar preparação"
+        cancelLabel="Voltar"
+        tone="danger"
+        onConfirm={() => {
+          setConfirmation(false)
+          handleClearAll()
+        }}
+        onCancel={() => setConfirmation(false)}
       />
 
       <div className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-6">
@@ -641,7 +659,7 @@ function MigrationWorkspace({
             markStepComplete('review')
             controller?.dismissResolution()
           }}
-          onNewPreparation={handleClearAll}
+          onNewPreparation={() => setConfirmation(true)}
           onContinueToOpening={step === 'review' && view === 'prepare' && excludedStockSheets > 0 && !isStepDisabled('opening')
             ? () => goToStep('opening', 'review')
             : undefined}

@@ -47,7 +47,7 @@ export function CoveragePanel({ report, groups }: CoveragePanelProps) {
         {report.coverage.note ? <p className={SMALL_TEXT}>{report.coverage.note}</p> : null}
         {report.coverage.intervals?.length ? (
           <details className={SMALL_TEXT}>
-            <summary className="cursor-pointer py-2 font-semibold">Cobertura por competência</summary>
+            <summary className="cursor-pointer py-2 font-semibold">Cobertura por mês de referência</summary>
             <ul className="list-disc space-y-1 pl-5">
               {report.coverage.intervals.map((interval) => (
                 <li key={interval.source + interval.competenceKey}>
@@ -63,7 +63,7 @@ export function CoveragePanel({ report, groups }: CoveragePanelProps) {
       {partial ? (
         <div className="flex min-w-0 flex-col gap-2" data-testid="unattributed-gap">
           <Notice tone="attention" role="note">
-            <strong>Lacuna de atribuição.</strong> {unattributedGapMessage(report)}
+            <strong>Valor sem origem identificada.</strong> {unattributedGapMessage(report)}
           </Notice>
         </div>
       ) : (

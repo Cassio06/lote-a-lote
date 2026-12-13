@@ -69,6 +69,7 @@ export interface PendingOpeningSnapshot {
 export interface PendingOpeningHandlers {
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void
+  readonly onSaved?: (message: string) => void
   readonly onOpeningStateChanged?: () => void
 }
 
@@ -183,6 +184,7 @@ function createController(
       resolution: { ...resolution, id: sequence },
       confirmed: snapshot.confirmed + (wasConfirmed ? 1 : 0),
     })
+    if (wasConfirmed) handlers.onSaved?.('Abertura registrada.')
     handlers.onPendingMarkerChanged?.()
     if (wasConfirmed || resolution.reloadOpeningState) {
       handlers.onOpeningStateChanged?.()

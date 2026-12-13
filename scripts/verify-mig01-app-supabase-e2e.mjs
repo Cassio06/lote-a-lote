@@ -972,7 +972,11 @@ const MIG05_READ_TAB_EXPRESSION = String.raw`(() => {
       fields[label] = norm((td.querySelector('span') || td).innerText);
     }
     const provenance = Array.from(li.querySelectorAll('p'))
-      .map((p) => norm(p.textContent))
+      .map((p) => {
+        const caption = norm(Array.from(p.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join(''));
+        const detail = norm(p.querySelector('[role=tooltip]')?.textContent);
+        return detail ? caption + ' · ' + detail : caption;
+      })
       .find((t) => t.startsWith('Fonte:')) || null;
     return {
       rowNumber: m ? Number(m[1]) : null,
@@ -1713,12 +1717,12 @@ async function main() {
       const hasCommitButton = Array.from(document.querySelectorAll('button')).some((b) =>
         /efetivar|confirmar importação|gravar importação/i.test((b.innerText || '').trim()),
       );
-      const bodyText = (document.body.innerText || '').replace(/\\s+/g, ' ');
+      const rowsWithSource = Array.from(document.querySelectorAll('main p')).filter((p) => p.textContent.startsWith('Fonte: vendas-sinteticas-2026-08.xlsx'));
       return {
         checkCount: checks.length,
         byLabel,
         hasCommitButton,
-        hasOriginSha: /Fonte: vendas-sinteticas-2026-08\\.xlsx .* SHA-256 [a-f0-9]{12}/.test(bodyText),
+        hasOriginSha: rowsWithSource.some((p) => /SHA-256 [a-f0-9]{12}/.test(p.querySelector('[role=tooltip]')?.textContent || '')),
       };
     })()`)
 
@@ -1825,6 +1829,7 @@ async function main() {
     const expectedTheme = 'dark'
     {
       await clickButtonByText(cdp, 'Limpar preparação', 'main', true)
+      await clickButtonByText(cdp, 'Descartar preparação', 'dialog[open]', true)
       await waitForText(cdp, 'Nenhum arquivo na sessão ainda.')
       await attachFilesToInput(cdp, '#migration-file-input', [fixturePaths.validCsv])
       await waitForText(cdp, 'lote-sintetico-2026-08.csv')
