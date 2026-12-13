@@ -782,8 +782,8 @@ async function main() {
     await waitForText(cdp, 'Conferir o mapeamento e a competência')
     const mobile320Mapping = await assertViewportLayout(cdp, 'Mapeamento MIG-02 (320px)', true)
 
-    await clickButtonByText(cdp, 'Gerar prévia em memória')
-    await waitForText(cdp, 'Revisar a prévia em memória')
+    await clickButtonByText(cdp, 'Gerar prévia (não grava nada)')
+    await waitForText(cdp, 'Revisar a prévia, que não grava nada')
     await waitForText(cdp, 'Placa de Vídeo RTX 4060 — Edição çãõ')
     await waitForText(cdp, 'SSD Custo Zero çãõ')
 
@@ -872,7 +872,7 @@ async function main() {
     await waitForText(cdp, 'lote-recarga-2026-09.csv')
     await clickButtonByText(cdp, 'Avançar para o mapeamento')
     await waitForText(cdp, 'Conferir o mapeamento e a competência')
-    await clickButtonByText(cdp, 'Gerar prévia em memória')
+    await clickButtonByText(cdp, 'Gerar prévia (não grava nada)')
     await waitForText(cdp, 'Fonte Recarga MIG02 çãõ')
     await clickButtonByText(cdp, 'Continuar para a revisão')
     await waitForText(cdp, 'Revisar, corrigir e confirmar o histórico')

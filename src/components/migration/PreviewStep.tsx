@@ -257,7 +257,7 @@ export function PreviewStep({
 
       <div className="hm-surface flex min-w-0 flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs leading-relaxed text-[var(--hm-text-secondary)]">
-          <strong>Limite desta etapa:</strong> a prévia existe só em memória. Nenhuma venda, unidade, lançamento de
+          <strong>Esta prévia não grava nada:</strong> ela existe só na tela, enquanto você a usa. Nenhuma venda, unidade, lançamento de
           caixa ou indicador é alterado, e o arquivo original permanece intacto.{' '}
           {onContinueToReview
             ? 'Correção de valores, conflitos e confirmação ficam na etapa de revisão.'

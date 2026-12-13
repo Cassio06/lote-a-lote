@@ -530,6 +530,51 @@ describe('NEG-01 · criação de reserva', () => {
       limit: 25,
     })
   })
+
+  it('vindo do Estoque, sugere o preço anunciado como valor combinado e não sobrescreve o que foi digitado', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    renderSection(service, { initialItemIds: ['item-1'] })
+
+    const price = await screen.findByLabelText('Valor combinado (R$)')
+    await waitFor(() => expect(price).toHaveValue('1.600,00'))
+
+    await user.clear(price)
+    await user.type(price, '1.450,00')
+    expect(price).toHaveValue('1.450,00')
+    // Contato aceita telefone ou e-mail: o teclado de e-mail tem números e @.
+    expect(screen.getByLabelText('Contato (opcional)')).toHaveAttribute('inputmode', 'email')
+  })
+
+  it('não sobrescreve o valor digitado antes de a consulta do Estoque responder', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    const gate = deferred<void>()
+    service.getEligibleItemsByIds.mockImplementation(async (_company, ids) => {
+      await gate.promise
+      return { ok: true, data: byIds(ids) }
+    })
+    renderSection(service, { initialItemIds: ['item-1'] })
+
+    const price = await screen.findByLabelText('Valor combinado (R$)')
+    await user.type(price, '900,00')
+    await act(async () => gate.resolve())
+    expect(await screen.findByText('1 unidade selecionada')).toBeInTheDocument()
+    expect(price).toHaveValue('900,00')
+  })
+
+  it('vindo do Estoque, deixa o valor combinado vazio quando a unidade não tem preço anunciado', async () => {
+    const service = createService()
+    const semPreco = eligible()
+    service.getEligibleItemsByIds.mockImplementation(async (_company, ids) => ({
+      ok: true,
+      data: byIds(ids, [{ ...semPreco, item: { ...semPreco.item, listed_price_cents: null } }]),
+    }))
+    renderSection(service, { initialItemIds: ['item-1'] })
+
+    expect(await screen.findByText('1 unidade selecionada')).toBeInTheDocument()
+    expect(screen.getByLabelText('Valor combinado (R$)')).toHaveValue('')
+  })
 })
 
 describe('NEG-01 · detalhe, recebimento, devolução e encerramento', () => {

@@ -462,7 +462,7 @@ async function main() {
     await clickButton(cdp, 'Estoque', SIDEBAR, { exact: false })
     await waitForText(cdp, 'Filtros')
     await waitForText(cdp, 'Página 1 de 9')
-    await clickButton(cdp, 'Filtros')
+    await clickButton(cdp, 'Filtros', 'body', { exact: false })
     await setFieldByLabel(cdp, 'Condição', 'used')
     await clickButton(cdp, 'Aplicar busca e filtros')
     await waitForText(cdp, 'Página 1 de 6')

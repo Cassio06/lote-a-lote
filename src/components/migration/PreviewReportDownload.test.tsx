@@ -45,7 +45,7 @@ async function goToPreview(user: ReturnType<typeof setup>, ...files: File[]) {
   await user.upload(screen.getByLabelText('Selecionar arquivos XLSX ou CSV'), files)
   await screen.findByRole('heading', { name: new RegExp(files[0]!.name.replace('.', '\\.')) })
   await user.click(screen.getByRole('button', { name: /Avançar para o mapeamento/ }))
-  await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+  await user.click(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' }))
   await screen.findByRole('region', { name: /Prévia da aba/ })
 }
 

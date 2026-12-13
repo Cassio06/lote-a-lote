@@ -109,7 +109,7 @@ export function PendingPoliciesNote() {
         <li>Vincular “operação em andamento” a uma aquisição real.</li>
         <li>Desfazer um lote confirmado. A exclusão em cascata continua proibida.</li>
         <li>Confirmar zeros em massa e exportar o relatório: aguardam decisão de produto.</li>
-        <li>O estoque e os saldos iniciais são registrados na etapa Abertura. O histórico de patrimônio está previsto para uma etapa futura.</li>
+        <li>O estoque e os saldos iniciais são registrados na etapa Estoque e saldos iniciais. O histórico de patrimônio está previsto para uma etapa futura.</li>
       </ul>
     </details>
   )

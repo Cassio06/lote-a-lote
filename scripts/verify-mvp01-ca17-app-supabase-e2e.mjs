@@ -598,7 +598,7 @@ async function main() {
     await setFieldByLabel(mobile.cdp, 'Buscar por modelo, marca, categoria ou SKU', 'Alvo', {
       exact: false,
     })
-    await clickButton(mobile.cdp, 'Filtros', 'main')
+    await clickButton(mobile.cdp, 'Filtros', 'main', { exact: false })
     await clickButton(mobile.cdp, 'Aplicar busca e filtros', 'main')
     const resultsOnlyExpr = `(() => {
       const main = document.querySelector('main');

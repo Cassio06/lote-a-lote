@@ -24,6 +24,7 @@ import { ReadError } from '../exchanges/exchangeUi'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { RefreshIcon } from '../Icons'
 import { PageHeader } from '../layout/PageHeader'
+import { InfoHint } from '../ui/InfoHint'
 import { HOME_CARD, HOME_TITLE, HomeActiveLots, HomeIndicators, HomeProfitChart, HomeStockAge } from './HomePanels'
 import { homeSummary } from './homeModel'
 import type { HomeStock, StockAttention } from './useHomeStock'
@@ -359,7 +360,7 @@ function Workspace({
           {report.reconciled.straddlingCompetence && report.source !== 'reconciled' ? (
             <StraddlingNotice straddling={report.reconciled.straddlingCompetence} />
           ) : null}
-          {report.source !== 'reconciled' ? <HomeIndicators result={report.result} /> : null}
+          <HomeIndicators result={report.result} finance={report.finance} showResult={report.source !== 'reconciled'} />
           <TodayPanel report={report} onNavigate={onNavigate} stock={stock}
             companyId={companyId} reservationsService={reservationsService}
             onOpenReservations={onOpenReservations} onSessionExpired={onSessionExpired}
@@ -371,8 +372,9 @@ function Workspace({
       <section aria-label="Recorte exibido" className="hm-surface flex min-w-0 flex-col gap-3 rounded-2xl p-4">
         {report && axes ? (
           <p className="text-sm break-words text-[var(--hm-text)]">
-            <strong>{sourceLabel(report.source)}</strong> · vendas de {describeWindow(axes.competencePeriod.startMonth, axes.competencePeriod.endMonth)} · caixa de{' '}
-            {formatDay(axes.cashWindow.startDate)} a {formatDay(axes.cashWindow.endDate)} · posição em {formatDay(axes.positionDate)}
+            {report.source === 'operational' ? 'Mostrando' : <>Mostrando <strong>{sourceLabel(report.source)}</strong>:</>}{' '}
+            as vendas de {describeWindow(axes.competencePeriod.startMonth, axes.competencePeriod.endMonth)} e o caixa de{' '}
+            {formatDay(axes.cashWindow.startDate)} a {formatDay(axes.cashWindow.endDate)}.
           </p>
         ) : null}
         {report && activeFilterChips(report).length > 0 ? (
@@ -386,10 +388,8 @@ function Workspace({
               </li>
             ))}
           </ul>
-        ) : report ? (
-          <p className={MUTED}>Sem filtros além de fonte e períodos.</p>
         ) : null}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             ref={filtersToggleRef}
             type="button"
@@ -408,17 +408,15 @@ function Workspace({
               <button type="button" className={`${SECONDARY_BUTTON} aria-disabled:opacity-50`} aria-disabled={exportBlock !== null} aria-describedby={exportBlock ? exportHintId : undefined} onClick={() => exportReport('json')}>
                 Exportar JSON
               </button>
+              <InfoHint label="Sobre a exportação">
+                O arquivo inclui os valores e seus períodos. Os avisos ficam só na tela.
+              </InfoHint>
             </>
           ) : null}
         </div>
         {report && exportBlock ? (
           <p id={exportHintId} className={MUTED}>
             {exportBlock}
-          </p>
-        ) : null}
-        {report ? (
-          <p className={MUTED}>
-            A exportação inclui os valores e seus períodos. Os avisos ficam na tela.
           </p>
         ) : null}
         <p role="status" className={MUTED}>

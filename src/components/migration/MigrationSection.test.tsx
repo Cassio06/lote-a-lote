@@ -55,7 +55,7 @@ async function goToMapping(user: User) {
 
 async function goToPreview(user: User) {
   await goToMapping(user)
-  await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+  await user.click(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' }))
   await screen.findByRole('region', { name: /Prévia da aba/ })
 }
 
@@ -406,11 +406,13 @@ describe('MigrationSection · mapeamento e competência', () => {
     const product = screen.getByLabelText('Produto vendido (obrigatório)')
     await user.selectOptions(product, '')
     expect(screen.getByRole('alert')).toHaveTextContent('Mapeie a coluna de produto')
-    expect(screen.getByRole('button', { name: 'Gerar prévia em memória' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /3\. Prévia em memória/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' })).toBeDisabled()
+    // Etapa ainda não liberada: aparece como texto do indicador, sem cara nem papel de botão.
+    expect(screen.queryByRole('button', { name: /3\. Prévia/ })).toBeNull()
+    expect(screen.getByText(/3\. Prévia \(não grava nada\)/)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Restaurar a detecção automática' }))
-    expect(screen.getByRole('button', { name: 'Gerar prévia em memória' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' })).toBeEnabled()
   })
 
   it('avisa quando a mesma coluna é usada em dois campos e mostra a nota sobre separador de CSV', async () => {
@@ -563,14 +565,14 @@ describe('MigrationSection · prévia e seleção', () => {
     await user.click(screen.getByRole('button', { name: 'Ajustar mapeamento' }))
     await screen.findByLabelText('Mês de referência')
     fireEvent.change(screen.getByLabelText('Mês de referência'), { target: { value: '2026-07' } })
-    await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+    await user.click(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' }))
     await screen.findByRole('region', { name: /Prévia da aba/ })
     expect(rowCheckbox(4, 'Fonte Gama')).toBeChecked()
     expect(screen.getAllByText(/Julho\/2026/).length).toBeGreaterThan(0)
 
     await user.click(screen.getByRole('button', { name: 'Ajustar mapeamento' }))
     await user.selectOptions(await screen.findByLabelText('Preço de venda unitário'), '')
-    await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+    await user.click(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' }))
     await screen.findByRole('region', { name: /Prévia da aba/ })
     expect(rowCheckbox(4, 'Fonte Gama')).not.toBeChecked()
   })
@@ -665,8 +667,6 @@ describe('MigrationSection · teclado, foco e abas', () => {
     const user = setup()
     renderSection()
     await user.tab()
-    expect(screen.getByRole('button', { name: '1. Arquivos e abas' })).toHaveFocus()
-    await user.tab()
     expect(screen.getByRole('button', { name: 'Sobre a preparação local' })).toHaveFocus()
     await user.tab()
     expect(screen.getByLabelText('Selecionar arquivos XLSX ou CSV')).toHaveFocus()
@@ -710,7 +710,7 @@ describe('MigrationSection · isolamento de efeitos', () => {
     await screen.findByRole('heading', { name: /Lucro_Abril_2026\.xlsx/ })
     await goToMapping(user)
     fireEvent.change(screen.getAllByLabelText('Mês de referência')[0]!, { target: { value: '2026-08' } })
-    await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+    await user.click(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' }))
     await screen.findByRole('region', { name: /Prévia da aba/ })
     await user.click(rowCheckbox(4, 'Fonte Gama'))
     await user.click(screen.getByRole('button', { name: 'Limpar seleção da aba' }))
@@ -737,5 +737,37 @@ describe('MigrationSection · isolamento de efeitos', () => {
     await screen.findByRole('heading', { name: /vendas_marco_2026\.csv/ })
     expect(await file.text()).toBe(before)
     expect(before).toContain(original)
+  })
+})
+
+describe('AUD-D · indicador de etapas da importação', () => {
+  function stepItems() {
+    const nav = screen.getByRole('navigation', { name: 'Etapas da preparação' })
+    return within(nav).getAllByRole('listitem')
+  }
+
+  it('é uma lista com a etapa atual em aria-current="step" e sem botão onde não dá para clicar', async () => {
+    const user = setup()
+    renderSection()
+    await addFiles(user, salesCsvFile())
+    await screen.findByRole('heading', { name: /vendas_marco_2026\.csv/ })
+
+    const items = stepItems()
+    const current = items.filter((item) => item.getAttribute('aria-current') === 'step')
+    expect(current).toHaveLength(1)
+    expect(current[0]).toHaveTextContent('1. Arquivos e abas')
+    expect(within(current[0]!).queryByRole('button')).toBeNull()
+
+    const nav = screen.getByRole('navigation', { name: 'Etapas da preparação' })
+    // Etapas que ainda não podem ser abertas viram texto, nunca botão desabilitado.
+    expect(within(nav).queryAllByRole('button').every((button) => !button.hasAttribute('disabled'))).toBe(true)
+    expect(within(nav).getByText(/3\. Prévia \(não grava nada\)/)).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/em memória/i)
+
+    await goToMapping(user)
+    const afterNext = stepItems()
+    expect(afterNext.find((item) => item.getAttribute('aria-current') === 'step')).toHaveTextContent('2. Mapeamento')
+    // A etapa já concluída continua clicável para voltar.
+    expect(within(afterNext[0]!).getByRole('button', { name: /1\. Arquivos e abas/ })).toBeEnabled()
   })
 })

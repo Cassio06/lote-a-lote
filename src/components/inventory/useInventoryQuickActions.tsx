@@ -50,6 +50,13 @@ const btn =
 const btnPrimary =
   'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-[var(--hm-action)] px-3 py-2 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer'
 
+function batchSummary(kind: BatchKind, data: BatchReport): string {
+  const what = kind === 'release' ? 'liberadas' : 'com preço alterado'
+  const problems = data.failures.length > 0 ? `; ${data.failures.length} com problema` : ''
+  const skipped = data.skipped.length > 0 ? `; ${data.skipped.length} não processadas` : ''
+  return `${data.succeeded} de ${data.total} ${what}${problems}${skipped}.`
+}
+
 export function useInventoryQuickActions(opts: Options) {
   const { service, userId, companyId, page, locked, onSellItem, onReserveItem } = opts
   const { show } = useToast()
@@ -109,6 +116,16 @@ export function useInventoryQuickActions(opts: Options) {
     return { tone: outcome.status === 'done' ? 'ok' : 'error', text: outcome.message }
   }
 
+  // Sucesso vira só toast; erro e resultado incerto ficam só na faixa da lista, sem sumir sozinhos.
+  function reportOutcome(outcome: QuickOutcome) {
+    if (outcome.status === 'done') {
+      show(outcome.message, 'success')
+      setNotice(null)
+      return
+    }
+    setNotice(messageFor(outcome))
+  }
+
   async function releaseOne(row: InventoryListItem) {
     if (!ctx || busyRef.current || blocked) return
     busyRef.current = true
@@ -117,8 +134,7 @@ export function useInventoryQuickActions(opts: Options) {
     const outcome = await releaseFromTriage(ctx, row)
     busyRef.current = false
     setRowBusyId(null)
-    if (outcome.status === 'done') show(outcome.message, 'success')
-    setNotice(messageFor(outcome))
+    reportOutcome(outcome)
     opts.onReload()
   }
 
@@ -141,8 +157,7 @@ export function useInventoryQuickActions(opts: Options) {
       return
     }
     setEditingId(null)
-    if (outcome.status === 'done') show(outcome.message, 'success')
-    setNotice(messageFor(outcome))
+    reportOutcome(outcome)
     opts.onReload()
   }
 
@@ -184,8 +199,10 @@ export function useInventoryQuickActions(opts: Options) {
     const data = await runBatch(targets, run, (done, total) => setProgress({ kind, done, total }))
     busyRef.current = false
     setProgress(null)
-    setReport({ kind, data })
-    if (data.succeeded > 0) show(kind === 'release' ? 'Liberações registradas.' : 'Preços salvos.', 'success')
+    // Lote sem problema: um único toast com o resumo. Com problema: só o relatório na tela, que fica até ser fechado.
+    const clean = data.failures.length === 0 && data.skipped.length === 0 && !data.interruptedMessage
+    if (clean) show(batchSummary(kind, data), 'success')
+    else setReport({ kind, data })
     const failedIds = new Set(data.failures.map((failure) => failure.itemId))
     setSelected(failedIds)
     opts.onReload()
@@ -240,12 +257,7 @@ export function useInventoryQuickActions(opts: Options) {
 
       {report ? (
         <section role="status" className="hm-surface flex flex-col gap-2 rounded-2xl p-4 text-sm text-[var(--hm-text)]">
-          <p className="font-semibold">
-            {report.data.succeeded} de {report.data.total}{' '}
-            {report.kind === 'release' ? 'liberadas' : 'com preço alterado'}
-            {report.data.failures.length > 0 ? `; ${report.data.failures.length} com problema` : ''}
-            {report.data.skipped.length > 0 ? `; ${report.data.skipped.length} não processadas` : ''}.
-          </p>
+          <p className="font-semibold">{batchSummary(report.kind, report.data)}</p>
           {report.data.interruptedMessage ? (
             <p className="text-[var(--hm-attention)]">Lote interrompido: {report.data.interruptedMessage}</p>
           ) : null}
@@ -314,50 +326,64 @@ export function useInventoryQuickActions(opts: Options) {
   function priceCell(row: InventoryListItem, content: ReactNode): ReactNode {
     const { item } = row
     if (editingId === item.id) {
-      const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
-        if (event.key === 'Escape') {
-          event.preventDefault()
-          setEditingId(null)
-        }
-      }
+      const saving = rowBusyId === item.id
       return (
         <form
-          className="relative z-[2] flex flex-col gap-1"
+          className="hm-price-edit relative z-[2] flex flex-col gap-1.5"
           onSubmit={(event: FormEvent) => {
             event.preventDefault()
             void savePriceInline(row)
           }}
+          onKeyDown={(event: KeyboardEvent<HTMLFormElement>) => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              event.stopPropagation()
+              setEditingId(null)
+            }
+          }}
         >
           <label className="text-xs text-[var(--hm-text-secondary)]" htmlFor={`preco-${item.id}`}>
-            Novo preço (R$) de {item.sku}
+            Novo preço de {item.sku}
           </label>
-          <input
-            id={`preco-${item.id}`}
-            type="text"
-            inputMode="decimal"
-            autoFocus
-            value={editInput}
-            disabled={rowBusyId === item.id}
-            onChange={(event) => setEditInput(event.target.value)}
-            onKeyDown={onKey}
-            placeholder="Ex.: 1.250,00"
-            className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] tabular-nums"
-          />
-          <span className="text-xs text-[var(--hm-text-muted)]">Enter salva, Esc cancela.</span>
+          <div className="flex w-full items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 focus-within:border-[var(--hm-action)]">
+            <span aria-hidden="true" className="shrink-0 whitespace-nowrap text-sm font-semibold text-[var(--hm-text-secondary)]">R$</span>
+            <input
+              id={`preco-${item.id}`}
+              type="text"
+              inputMode="decimal"
+              autoFocus
+              value={editInput}
+              disabled={saving}
+              aria-invalid={editError ? true : undefined}
+              onChange={(event) => setEditInput(event.target.value)}
+              placeholder="1.250,00"
+              className="min-h-11 w-full min-w-0 bg-transparent py-2 text-sm text-[var(--hm-text)] tabular-nums outline-none"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="submit" className={btnPrimary} disabled={saving}>
+              {saving ? 'Salvando...' : 'Salvar'}
+            </button>
+            <button type="button" className={btn} disabled={saving} onClick={() => setEditingId(null)}>
+              Cancelar
+            </button>
+          </div>
           {editError ? <span role="alert" className="text-xs text-[var(--hm-attention)]">{editError}</span> : null}
         </form>
       )
     }
     if (!canChangeListedPrice(row)) return content
+    // Única parada de teclado para o preço da linha: o botão da própria célula.
     return (
       <button
         type="button"
         disabled={blocked}
         aria-label={`Alterar preço de ${item.sku}`}
         onClick={() => openEditor(row)}
-        className="relative z-[2] min-h-11 w-full cursor-pointer rounded-lg text-left hover:bg-[var(--hm-surface-subtle)] disabled:cursor-not-allowed"
+        className="hm-price-btn relative z-[2] flex min-h-11 w-full cursor-pointer items-start justify-between gap-2 rounded-lg text-left hover:bg-[var(--hm-surface-subtle)] disabled:cursor-not-allowed"
       >
-        {content}
+        <span className="min-w-0">{content}</span>
+        <TagIcon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--hm-text-muted)]" />
       </button>
     )
   }
@@ -366,7 +392,7 @@ export function useInventoryQuickActions(opts: Options) {
     const { item } = row
     const selectable = canReleaseFromTriage(row, service) || canChangeListedPrice(row)
     return (
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="hm-inv-actions flex flex-wrap items-center gap-2">
         {selectable ? (
           <label className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center">
             <input
@@ -395,12 +421,6 @@ export function useInventoryQuickActions(opts: Options) {
           <button type="button" className={btn} disabled={blocked} aria-label={`Reservar ${item.sku}`} onClick={() => onReserveItem?.(item.id)}>
             <BookmarkIcon className="h-4 w-4 shrink-0" />
             <span>Reservar</span>
-          </button>
-        ) : null}
-        {canChangeListedPrice(row) ? (
-          <button type="button" className={btn} disabled={blocked} aria-label={`Preço de ${item.sku}`} onClick={() => openEditor(row)}>
-            <TagIcon className="h-4 w-4 shrink-0" />
-            <span>Preço</span>
           </button>
         ) : null}
       </div>

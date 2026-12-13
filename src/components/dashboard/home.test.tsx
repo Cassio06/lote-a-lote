@@ -133,12 +133,16 @@ describe('Início · estados da leitura', () => {
     expect(screen.queryByRole('region', { name: 'Indicadores do resultado' })).toBeNull()
   })
 
-  it('mostra uma linha quando não há indicadores', async () => {
+  it('sem mês com resultado, o lucro aparece como indisponível com o motivo, sem texto solto e sem zero', async () => {
     renderHome(createFixtureDashboardService({}, async () => ({
       ok: true, data: { ...report, result: { ...report.result, focusMonth: null, series: [] } },
     })))
-    expect(await screen.findByText('Nenhum resultado para o recorte.')).toBeVisible()
-    expect(screen.queryByRole('region', { name: 'Indicadores do resultado' })).toBeNull()
+    const region = await screen.findByRole('region', { name: 'Indicadores do resultado' })
+    expect(screen.queryByText('Nenhum resultado para o recorte.')).toBeNull()
+    const profit = within(region).getByText('Lucro do mês').parentElement!
+    expect(profit).toHaveTextContent('Indisponível')
+    expect(profit).toHaveTextContent('Nenhum mês com vendas conferidas neste recorte')
+    expect(profit).not.toHaveTextContent(/R\$\s*0,00/)
     const analyses = screen.getByText('Ver análises do negócio').closest('details')
     expect(analyses).not.toHaveAttribute('open')
     expect(screen.getByText('Sem dados de lucro no período.')).not.toBeVisible()
@@ -154,7 +158,7 @@ describe('Início · estados da leitura', () => {
       ok: true, data: { ...report, result: { ...report.result, focusMonth, series: [focusMonth] } },
     })))
     const region = await screen.findByRole('region', { name: 'Indicadores do resultado' })
-    expect(within(region).getByText('Lucro realizado').parentElement).toHaveTextContent(/R\$\s*0,00/)
+    expect(within(region).getByText('Lucro do mês').parentElement).toHaveTextContent(/R\$\s*0,00/)
     expect(within(region).getByText(/Indicadores indisponíveis no período.*Margem/)).toBeVisible()
     expect(within(region).queryByRole('term', { name: 'Margem' })).toBeNull()
   })
@@ -164,5 +168,51 @@ describe('Início · estados da leitura', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Falha sintética.')
     expect(screen.getByRole('button', { name: 'Tentar novamente' })).toBeVisible()
     expect(screen.queryByRole('region', { name: 'Indicadores do resultado' })).toBeNull()
+  })
+})
+
+describe('AUD-D · caixa e lucro do mês no topo do Início', () => {
+  it('mostra lucro (pela data da venda) e caixa (pela data do pagamento) em indicadores separados', async () => {
+    renderHome()
+    const region = await screen.findByRole('region', { name: 'Indicadores do resultado' })
+    const profit = within(region).getByText('Lucro do mês').parentElement!
+    const cash = within(region).getByText('Caixa do mês').parentElement!
+    expect(profit).toHaveTextContent('Pela data da venda')
+    expect(cash).toHaveTextContent('Pela data do pagamento ou recebimento')
+    expect(cash).toHaveTextContent(/Entrou .* saiu .* de 01\/07\/2026 a 12\/07\/2026/)
+    expect(profit).not.toBe(cash)
+    // O bloco vem antes de "Para hoje".
+    const today = screen.getByRole('heading', { name: 'Para hoje' })
+    expect(region.compareDocumentPosition(today) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('caixa indisponível não vira R$ 0,00 e informa o que falta', async () => {
+    const finance = {
+      ...report.finance,
+      cashWindowFlow: {
+        ...report.finance.cashWindowFlow,
+        status: 'unavailable' as const,
+        reason: 'legacy_history_does_not_create_cash_entries' as const,
+        entryCount: null,
+        inflowsCents: null,
+        outflowsCents: null,
+        netCashFlowCents: null,
+      },
+    }
+    renderHome(createFixtureDashboardService({}, async () => ({ ok: true, data: { ...report, finance } })))
+    const region = await screen.findByRole('region', { name: 'Indicadores do resultado' })
+    const cash = within(region).getByText('Caixa do mês').parentElement!
+    expect(cash).toHaveTextContent('Indisponível')
+    expect(cash).toHaveTextContent('Histórico legado não gera movimentações de caixa')
+    expect(cash).not.toHaveTextContent(/R\$\s*0,00/)
+  })
+
+  it('caixa com janela personalizada deixa de se chamar "do mês"', async () => {
+    const flow = report.finance.cashWindowFlow
+    const finance = { ...report.finance, cashWindowFlow: { ...flow, window: { startDate: '2026-06-10', endDate: '2026-07-12' } } }
+    renderHome(createFixtureDashboardService({}, async () => ({ ok: true, data: { ...report, finance } })))
+    const region = await screen.findByRole('region', { name: 'Indicadores do resultado' })
+    expect(within(region).getByText('Caixa no período')).toBeVisible()
+    expect(within(region).queryByText('Caixa do mês')).toBeNull()
   })
 })
