@@ -386,7 +386,7 @@ async function main() {
       { stdio: 'pipe' },
     )
 
-    await waitForUrl(`http://127.0.0.1:${CDP_PORT}/json/version`)
+    await waitForUrl(`http://127.0.0.1:${CDP_PORT}/json/version`, 60_000)
     const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json()
     const pageTarget = targets.find((t) => t.type === 'page')
     if (!pageTarget?.webSocketDebuggerUrl) {

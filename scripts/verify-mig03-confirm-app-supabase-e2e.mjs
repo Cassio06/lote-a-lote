@@ -1527,7 +1527,7 @@ async function main() {
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     )
-    const targets = await (await waitForUrl(`http://127.0.0.1:${CDP_PORT}/json/list`)).json()
+    const targets = await (await waitForUrl(`http://127.0.0.1:${CDP_PORT}/json/list`, 60_000)).json()
     const pageTarget = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)
     if (!pageTarget) throw new Error('Alvo CDP page não encontrado')
 
