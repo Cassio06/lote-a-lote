@@ -1,4 +1,7 @@
 import { useId } from 'react'
+import { DataTable } from '../ui/DataTable'
+import { InfoHint } from '../ui/InfoHint'
+import { StatStrip } from '../ui/StatStrip'
 import { PERIOD_CLOSING_STATUS_LABELS, type Bi04Bi03PanelSection, type Bi04ResultSection } from '../../analytics'
 import { formatBrlCents } from '../../domain/acquisitions'
 import { formatPercent, monthLabelLong } from '../analytics/analyticsModel'
@@ -33,28 +36,15 @@ export function HomeIndicators({ result }: { result: Bi04ResultSection }) {
           {monthLabelLong(point.competenceKey)} · {PERIOD_CLOSING_STATUS_LABELS[point.closingStatus]}
         </p>
       ) : <p className={SMALL}>Nenhum resultado para o recorte.</p>}
-      <dl className="grid min-w-0 grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-6">
-        {metrics.map(({ label, figure, note }) => {
-          const value = figure?.state === 'unavailable' ? null : figure?.text ?? null
-          return (
-            <div key={label} className={`${HOME_CARD} gap-2 ${value === null ? 'hm-home-gap border-dashed' : ''}`}>
-              <dt className="text-sm text-[var(--hm-text-secondary)]">{label}</dt>
-              <dd className={`text-xl leading-tight font-semibold break-words tabular-nums sm:text-[clamp(1.125rem,2vw,1.875rem)] ${figure?.negative ? 'text-[var(--hm-risk)]' : ''}`}>
-                {displayValue(value, (text) => text)}
-              </dd>
-              {figure?.state === 'partial' ? <dd className={SMALL}>Parcial · {figure.note}</dd> : null}
-              {(value === null || figure?.state === 'confirmed_zero') && figure?.note ? <dd className={SMALL}>{figure.note}</dd> : null}
-              {note && value !== null ? (
-                <dd className={SMALL}>
-                  {label === 'Lucro realizado' && comparison ? (
-                    <span className={`inline-block rounded-full px-2 py-1 ${comparison.delta > 0n ? 'hm-badge-action' : 'hm-surface-subtle'}`}>{note}</span>
-                  ) : note}
-                </dd>
-              ) : null}
-            </div>
-          )
-        })}
-      </dl>
+      <StatStrip items={metrics.map(({ label, figure, note }) => {
+        const value = figure?.state === 'unavailable' ? null : figure?.text ?? null
+        const notes = [
+          figure?.state === 'partial' ? `Parcial · ${figure.note}` : null,
+          (value === null || figure?.state === 'confirmed_zero') && figure?.note ? figure.note : null,
+          note && value !== null ? note : null,
+        ].filter(Boolean).join(' · ')
+        return { label, value: displayValue(value, (text) => text), note: notes || undefined }
+      })} />
     </section>
   )
 }
@@ -213,42 +203,24 @@ export function HomeActiveLots({ section, onNavigate }: { section: Bi04Bi03Panel
   return (
     <section className={HOME_CARD} aria-labelledby={id}>
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={id} className={HOME_TITLE}>Lotes ativos</h2>
+        <div className="flex items-center gap-1">
+          <h2 id={id} className={HOME_TITLE}>Lotes ativos</h2>
+          <InfoHint label="Sobre a recuperação dos lotes">Recuperação sobre o principal pago.</InfoHint>
+        </div>
         <button type="button" className="min-h-11 cursor-pointer text-sm font-semibold text-[var(--hm-action)]" onClick={() => onNavigate(section.drillDown)}>
           Ver todos os lotes <span aria-hidden="true">→</span>
         </button>
       </header>
       {section.status === 'partial' ? <p className={SMALL}>Cobertura parcial das aquisições.</p> : null}
-      <p className={SMALL}>Recuperação sobre o principal pago.</p>
       {lots.length === 0 ? <p className={SMALL}>Nenhum lote ativo no recorte consultado.</p> : (
-        <>
-          <table className="hidden w-full table-fixed text-left text-sm tabular-nums xl:table">
-            <thead><tr className={LABEL}>
-              <th scope="col" className="w-[38%]">Lote</th><th scope="col">Pago</th><th scope="col">De volta (%)</th><th scope="col">Situação</th>
-            </tr></thead>
-            <tbody>
-              {lots.map(({ lot, coverage, status }) => (
-                <tr key={lot.acquisitionId} className="border-t border-[var(--hm-border-strong)] [&>*]:p-2">
-                  <th scope="row" className="font-medium break-words"><button type="button" className="min-h-11 cursor-pointer text-left text-[var(--hm-action)]" onClick={() => onNavigate(lot.drillDown)}>{lot.title}</button></th>
-                  <td className="break-words">{lot.cashIncompleteReason ? 'Sem dado' : formatBrlCents(lot.principalPaidCents)}</td>
-                  <td className="break-words">{coverage}</td><td className="break-words">{status}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <ul className="flex flex-col gap-2 xl:hidden">
-            {lots.map(({ lot, coverage, status }) => (
-              <li key={lot.acquisitionId} className="hm-surface-subtle rounded-xl p-3 text-sm break-words tabular-nums">
-                <button type="button" className="min-h-11 cursor-pointer text-left font-semibold text-[var(--hm-action)]" onClick={() => onNavigate(lot.drillDown)}>{lot.title}</button>
-                <dl className="grid grid-cols-2 gap-2">
-                  <div><dt className={SMALL}>Pago</dt><dd>{lot.cashIncompleteReason ? 'Sem dado' : formatBrlCents(lot.principalPaidCents)}</dd></div>
-                  <div><dt className={SMALL}>De volta</dt><dd>{coverage}</dd></div>
-                  <div><dt className={SMALL}>Situação</dt><dd>{status}</dd></div>
-                </dl>
-              </li>
-            ))}
-          </ul>
-        </>
+        <DataTable label="Lotes ativos" rows={lots} rowKey={({ lot }) => lot.acquisitionId}
+          openRow={({ lot }) => ({ label: `Abrir lote ${lot.title}`, onClick: () => onNavigate(lot.drillDown) })}
+          columns={[
+            { label: 'Lote', cell: ({ lot }) => <span className="font-medium break-words">{lot.title}</span> },
+            { label: 'Pago', numeric: true, cell: ({ lot }) => lot.cashIncompleteReason ? 'Sem dado' : formatBrlCents(lot.principalPaidCents) },
+            { label: 'De volta (%)', numeric: true, cell: ({ coverage }) => coverage },
+            { label: 'Situação', cell: ({ status }) => status },
+          ]} />
       )}
     </section>
   )

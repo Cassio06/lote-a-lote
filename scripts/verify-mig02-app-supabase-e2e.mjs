@@ -589,7 +589,7 @@ async function readHistoryCards(cdp) {
     const cards = Array.from(document.querySelectorAll('ul[aria-label="Lotes confirmados"] > li'));
     return cards.map((li) => {
       const counts = {};
-      for (const group of li.querySelectorAll('dl[aria-label="Contagens do lote"] > div')) {
+      for (const group of li.querySelectorAll('dl.hm-stat-strip > div')) {
         counts[group.querySelector('dt')?.innerText.trim() ?? ''] = group.querySelector('dd')?.innerText.trim() ?? '';
       }
       const ids = (li.querySelector('p.font-mono')?.innerText ?? '').match(/lote ([0-9a-f-]{12})/);

@@ -1,4 +1,5 @@
 import { formatBrlCents } from '../../domain/acquisitions'
+import { StatStrip } from '../ui/StatStrip'
 import {
   OPENING_PENDING_DECISIONS,
   type OpeningConsolidatedPreview,
@@ -18,7 +19,6 @@ import {
   statusLabel,
 } from './openingLabels'
 import { OpeningMessages } from './openingUi'
-import { Stat } from './migrationUi'
 import { Badge } from './reviewUi'
 
 const COST_COVERAGE_LABELS: Readonly<Record<OpeningCostCoverage, string>> = {
@@ -40,24 +40,18 @@ function Section({ title, children }: { readonly title: string; readonly childre
 function NewStock({ summary }: { readonly summary: EffectSummaryData['stock'] }) {
   return (
     <Section title="Estoque novo (unidades a criar)">
-      <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-        <Stat label="Unidades a criar" value={summary.unitsToCreate} />
-        <Stat label="Custo conhecido (soma)" value={formatBrlCents(summary.knownCostAggregateCents)} />
-        <Stat
-          label="Custo desconhecido"
-          value={summary.costUnknownUnits}
-          tone={summary.costUnknownUnits > 0 ? 'attention' : 'default'}
-        />
-        <Stat label="Custo zero confirmado" value={summary.costConfirmedZeroUnits} />
-        <Stat label="Entrada com data exata" value={summary.entryDateExactUnits} />
-        <Stat label="Só o mês de entrada" value={summary.entryDateMonthOnlyUnits} />
-        <Stat
-          label="Entrada desconhecida"
-          value={summary.entryDateUnknownUnits}
-          tone={summary.entryDateUnknownUnits > 0 ? 'attention' : 'default'}
-        />
-        <Stat label="Entram em idade e giro" value={summary.ageEligibleUnits} />
-      </dl>
+      <StatStrip items={[
+        { label: 'Unidades a criar', value: summary.unitsToCreate },
+        { label: 'Custo conhecido (soma)', value: formatBrlCents(summary.knownCostAggregateCents) },
+        { label: 'Custo desconhecido', value: summary.costUnknownUnits },
+        { label: 'Custo zero confirmado', value: summary.costConfirmedZeroUnits },
+      ]} />
+      <StatStrip items={[
+        { label: 'Entrada com data exata', value: summary.entryDateExactUnits },
+        { label: 'Só o mês de entrada', value: summary.entryDateMonthOnlyUnits },
+        { label: 'Entrada desconhecida', value: summary.entryDateUnknownUnits },
+        { label: 'Entram em idade e giro', value: summary.ageEligibleUnits },
+      ]} />
       <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">
         {COST_COVERAGE_LABELS[summary.costCoverage]}. Disponíveis {summary.byStatus.available} · em avaliação{' '}
         {summary.byStatus.pending_inspection} · reservadas {summary.byStatus.reserved}. Mantidas em revisão{' '}
@@ -76,16 +70,12 @@ function LinkedStock({ summary }: { readonly summary: EffectSummaryData['linkedS
         O vínculo só registra a origem da abertura. Custo, situação e data da planilha não são aplicados e estas unidades não
         entram como estoque novo.
       </p>
-      <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-        <Stat label="Unidades vinculadas" value={summary.linkedUnits} />
-        <Stat label="Custo atual conhecido (soma)" value={formatBrlCents(summary.currentKnownCostAggregateCents)} />
-        <Stat
-          label="Custo atual desconhecido"
-          value={summary.currentCostUnknownUnits}
-          tone={summary.currentCostUnknownUnits > 0 ? 'attention' : 'default'}
-        />
-        <Stat label="Com data de entrada atual" value={summary.currentEntryDateKnownUnits} />
-      </dl>
+      <StatStrip items={[
+        { label: 'Unidades vinculadas', value: summary.linkedUnits },
+        { label: 'Custo atual conhecido (soma)', value: formatBrlCents(summary.currentKnownCostAggregateCents) },
+        { label: 'Custo atual desconhecido', value: summary.currentCostUnknownUnits },
+        { label: 'Com data de entrada atual', value: summary.currentEntryDateKnownUnits },
+      ]} />
       <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">
         {COST_COVERAGE_LABELS[summary.currentCostCoverage]}.{' '}
         {Object.entries(summary.byCurrentStatus)
@@ -186,20 +176,18 @@ export function ConsolidatedPreview({
   const costPartial = hasFacts && preview.costCoverage === 'partial'
   return (
     <Section title="Prévia consolidada (cada fato uma vez)">
-      <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-        <Stat label="Fatos consolidados" value={preview.consolidatedFactsCount} />
-        <Stat label="Valor cobrado (base entrega)" value={formatBrlCents(preview.consolidatedRevenueAggregateCents)} />
-        <Stat
-          label="Custo conhecido (base entrega)"
-          value={costUnavailable ? 'Custo indisponível' : formatBrlCents(preview.consolidatedKnownCostAggregateCents)}
-          tone={costUnavailable || costPartial ? 'attention' : 'default'}
-        />
-        <Stat label="Busca de sobreposição" value={COVERAGE_LABELS[preview.overlapReviewCoverage]} tone={preview.overlapReviewCoverage === 'complete' ? 'gain' : 'attention'} />
-        <Stat label="Vinculados (contados uma vez)" value={preview.linkedCountedOnceCount} />
-        <Stat label="Ocorrências distintas" value={preview.distinctOccurrencesCount} />
-        <Stat label="Só legado verificado" value={preview.legacyOnlyReconciledCount} />
-        <Stat label="Só operacional" value={preview.operationalOnlyCount} />
-      </dl>
+      <StatStrip items={[
+        { label: 'Fatos consolidados', value: preview.consolidatedFactsCount },
+        { label: 'Valor cobrado (base entrega)', value: formatBrlCents(preview.consolidatedRevenueAggregateCents) },
+        { label: 'Custo conhecido (base entrega)', value: costUnavailable ? 'Custo indisponível' : formatBrlCents(preview.consolidatedKnownCostAggregateCents) },
+        { label: 'Busca de sobreposição', value: COVERAGE_LABELS[preview.overlapReviewCoverage] },
+      ]} />
+      <StatStrip items={[
+        { label: 'Vinculados (contados uma vez)', value: preview.linkedCountedOnceCount },
+        { label: 'Ocorrências distintas', value: preview.distinctOccurrencesCount },
+        { label: 'Só legado verificado', value: preview.legacyOnlyReconciledCount },
+        { label: 'Só operacional', value: preview.operationalOnlyCount },
+      ]} />
       {costUnavailable ? (
         <p className="text-[11px] leading-snug text-[var(--hm-attention)]">
           Custo consolidado indisponível: nenhum fato consolidado tem custo disponível; ausência não vira R$ 0,00.
@@ -229,23 +217,17 @@ export function HistoryDigestView({ digest }: { readonly digest: OpeningHistoryD
   const opCostPartial = operational.count > 0 && operational.costKnownCount > 0 && operational.costKnownCount < operational.count
   return (
     <Section title="Histórico lido (agregados exatos)">
-      <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-        <Stat label="Vendas operacionais" value={operational.count} />
-        <Stat label="Valor cobrado operacional (base entrega)" value={formatBrlCents(operational.revenueAggregateCents)} />
-        <Stat
-          label={opCostPartial ? 'Custo operacional conhecido (base entrega)' : 'Custo operacional (base entrega)'}
-          value={opCostUnavailable ? 'Custo indisponível' : formatBrlCents(operational.costAggregateCents)}
-          tone={opCostUnavailable || opCostPartial ? 'attention' : 'default'}
-        />
-        <Stat label="Legado verificado, sem par" value={digest.legacyVerifiedNoCandidate.count} />
-        <Stat
-          label="Legado sem busca verificável"
-          value={digest.legacyNotReviewedCount}
-          tone={digest.legacyNotReviewedCount > 0 ? 'attention' : 'default'}
-        />
-        <Stat label="Registros no mês atravessado" value={straddling.recordCount} />
-        <Stat label="Registros depois do corte" value={afterCutoff.recordCount} />
-      </dl>
+      <StatStrip items={[
+        { label: 'Vendas operacionais', value: operational.count },
+        { label: 'Valor cobrado operacional (base entrega)', value: formatBrlCents(operational.revenueAggregateCents) },
+        { label: opCostPartial ? 'Custo operacional conhecido (base entrega)' : 'Custo operacional (base entrega)', value: opCostUnavailable ? 'Custo indisponível' : formatBrlCents(operational.costAggregateCents) },
+        { label: 'Legado verificado, sem par', value: digest.legacyVerifiedNoCandidate.count },
+      ]} />
+      <StatStrip items={[
+        { label: 'Legado sem busca verificável', value: digest.legacyNotReviewedCount },
+        { label: 'Registros no mês atravessado', value: straddling.recordCount },
+        { label: 'Registros depois do corte', value: afterCutoff.recordCount },
+      ]} />
       {opCostUnavailable ? (
         <p className="text-[11px] leading-snug text-[var(--hm-attention)]">
           Custo operacional indisponível para as {operational.count} venda(s) no recorte; ausência não vira R$ 0,00.

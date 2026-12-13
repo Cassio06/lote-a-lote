@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { StatStrip } from '../ui/StatStrip'
 import { formatBrlCents } from '../../domain/acquisitions'
 import type { ReviewedExpenseRowResult, ReviewedSalesRowResult } from '../../migration'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
@@ -11,7 +12,7 @@ import {
   PendingPoliciesNote,
 } from './EffectSummary'
 import { ExpenseReviewRow } from './ExpenseReviewRow'
-import { MigrationTable, Notice, SheetTabs, Stat } from './migrationUi'
+import { MigrationTable, Notice, SheetTabs } from './migrationUi'
 import type { PendingMigrationSnapshot } from './pendingMigrationController'
 import {
   canMarkCostAbsent,
@@ -191,19 +192,12 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
           mostra o original da planilha. Nada é gravado até a confirmação explícita no fim desta etapa, e ela grava apenas
           histórico legado.
         </p>
-        <dl aria-label="Resumo do lote em revisão" className="grid min-w-0 grid-cols-2 gap-2.5 lg:grid-cols-4">
-          <Stat label="Vendas incluídas no lote" value={session.counts.sales} />
-          <Stat label="Despesas incluídas no lote" value={session.counts.expenses} />
-          <Stat
-            label="Candidatas fora da seleção da prévia"
-            value={session.input.unselectedCandidateRowsCount ?? 0}
-          />
-          <Stat
-            label="Campos com valor ilegível"
-            value={session.textErrorCount}
-            tone={session.textErrorCount > 0 ? 'attention' : 'default'}
-          />
-        </dl>
+        <StatStrip items={[
+          { label: 'Vendas incluídas no lote', value: session.counts.sales },
+          { label: 'Despesas incluídas no lote', value: session.counts.expenses },
+          { label: 'Candidatas fora da seleção da prévia', value: session.input.unselectedCandidateRowsCount ?? 0 },
+          { label: 'Campos com valor ilegível', value: session.textErrorCount },
+        ]} />
         {excludedStockSheets > 0 ? (
           <Notice severity="info">
             {excludedStockSheets} aba(s) de estoque inicial ficam fora desta confirmação: estoque e saldos de abertura

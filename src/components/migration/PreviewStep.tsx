@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { StatStrip } from '../ui/StatStrip'
 import { downloadFile } from '../../app/downloadFile'
 import {
   buildMigrationPreviewReportFile,
@@ -13,7 +14,7 @@ import {
   type RejectedFileEntry,
   type SheetRef,
 } from './migrationModel'
-import { Notice, SheetTabs, Stat } from './migrationUi'
+import { Notice, SheetTabs } from './migrationUi'
 import { SheetPreviewPanel, type SelectionSetter } from './SheetPreviewPanel'
 
 export interface PreviewResult {
@@ -213,13 +214,13 @@ export function PreviewStep({
           Revise o que foi reconhecido e escolha as linhas que seguem na revisão. Linhas com pendência partem fora da
           seleção e só entram por uma ação sua. Esta etapa é só preparação local: nada é gravado aqui.
         </p>
-        <dl aria-label="Resumo da prévia" className="grid min-w-0 grid-cols-2 gap-2.5 lg:grid-cols-5">
-          <Stat label="Abas na prévia" value={results.length} />
-          <Stat label="Linhas candidatas" value={totals.candidates} />
-          <Stat label="Incluídas na revisão" value={totals.included} />
-          <Stat label="Pendentes incluídas por você" value={totals.includedPending} tone="attention" />
-          <Stat label="Pendentes fora da revisão" value={totals.pendingOut} tone="attention" />
-        </dl>
+        <StatStrip items={[
+          { label: 'Abas na prévia', value: results.length },
+          { label: 'Linhas candidatas', value: totals.candidates },
+          { label: 'Incluídas na revisão', value: totals.included },
+          { label: 'Pendentes incluídas por você', value: totals.includedPending },
+          { label: 'Pendentes fora da revisão', value: totals.pendingOut },
+        ]} />
       </div>
 
       <SheetTabs

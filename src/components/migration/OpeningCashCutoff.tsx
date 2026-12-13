@@ -1,11 +1,11 @@
 import { formatBrlCents } from '../../domain/acquisitions'
+import { StatStrip } from '../ui/StatStrip'
 import {
   OPENING_LEGACY_CONTRACT_VERSION,
   type OpeningCashCutoffContext,
   type OpeningPersistedContractVersion,
   type PersistedOpeningCashCutoffEvidence,
 } from '../../migration'
-import { Stat } from './migrationUi'
 import { shortHash } from './migrationLabels'
 import { Badge } from './reviewUi'
 
@@ -27,12 +27,12 @@ export function CashCutoffReview({
   return (
     <section aria-label="Lançamentos de caixa até o corte" className="flex min-w-0 flex-col gap-2">
       <h5 className="text-xs font-bold text-[var(--hm-text)]">Lançamentos de caixa até o corte</h5>
-      <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-        <Stat label="Data de referência (fim do dia, inclusive)" value={context.referenceDate} />
-        <Stat label="Lançamentos até o corte" value={context.entryCount} />
-        <Stat label="Entradas registradas" value={formatBrlCents(context.inflowsCents)} />
-        <Stat label="Saídas registradas" value={formatBrlCents(context.outflowsCents)} />
-      </dl>
+      <StatStrip items={[
+        { label: 'Data de referência (fim do dia, inclusive)', value: context.referenceDate },
+        { label: 'Lançamentos até o corte', value: context.entryCount },
+        { label: 'Entradas registradas', value: formatBrlCents(context.inflowsCents) },
+        { label: 'Saídas registradas', value: formatBrlCents(context.outflowsCents) },
+      ]} />
       <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">
         {context.entryCount === 0
           ? 'Nenhum lançamento de caixa registrado no app até o corte. '
@@ -65,12 +65,12 @@ export function CashCutoffReceipt({
     return (
       <section aria-label="Evidência de caixa da abertura" className="flex min-w-0 flex-col gap-2">
         <h4 className="text-sm font-bold text-[var(--hm-text)]">Evidência de caixa da abertura</h4>
-        <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-          <Stat label="Data de referência (fim do dia, inclusive)" value={evidence.referenceDate} />
-          <Stat label="Lançamentos até o corte" value={evidence.cutoffEntryCount} />
-          <Stat label="Entradas registradas" value={formatBrlCents(evidence.cutoffInflowsCents)} />
-          <Stat label="Saídas registradas" value={formatBrlCents(evidence.cutoffOutflowsCents)} />
-        </dl>
+        <StatStrip items={[
+          { label: 'Data de referência (fim do dia, inclusive)', value: evidence.referenceDate },
+          { label: 'Lançamentos até o corte', value: evidence.cutoffEntryCount },
+          { label: 'Entradas registradas', value: formatBrlCents(evidence.cutoffInflowsCents) },
+          { label: 'Saídas registradas', value: formatBrlCents(evidence.cutoffOutflowsCents) },
+        ]} />
         <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">
           Fuso {evidence.serverTimezone} · vinculada à revisão {shortHash(evidence.boundReviewVersion)}. Gravada junto com a abertura, separada do saldo de caixa declarado e sem inferir lucro.
         </p>

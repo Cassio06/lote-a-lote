@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { InfoHint } from '../ui/InfoHint'
 import {
   detectSheetProfile,
   type MigrationConfirmationService,
@@ -670,14 +671,23 @@ function MigrationWorkspace({
 
       <div hidden={view !== 'prepare'}>
         <section aria-labelledby="migration-step-title" className="hm-surface flex min-w-0 flex-col gap-6 rounded-2xl p-4 sm:p-6">
-          <h2
-            id="migration-step-title"
-            ref={headingRef}
-            tabIndex={-1}
-            className="font-title text-xl font-semibold text-[var(--hm-text)] outline-offset-4"
-          >
-            {STEP_TITLES[step]}
-          </h2>
+          <div className="flex items-center gap-1">
+            <h2
+              id="migration-step-title"
+              ref={headingRef}
+              tabIndex={-1}
+              className="font-title text-xl font-semibold text-[var(--hm-text)] outline-offset-4"
+            >
+              {STEP_TITLES[step]}
+            </h2>
+            <InfoHint label="Sobre a preparação local">
+              <strong>{confirmationService ? 'Preparação local até a etapa de confirmação' : 'Preparação local, somente leitura'}</strong>{' '}
+              Os arquivos são lidos no navegador e permanecem intactos; fórmulas e macros nunca são executadas.{' '}
+              {confirmationService
+                ? 'As etapas 1 a 3 não gravam nada. A etapa 4 só grava histórico legado depois da sua confirmação explícita e nunca altera caixa, estoque, vendas operacionais, garantias nem o lucro operacional.'
+                : 'Esta etapa não altera vendas, estoque, caixa nem indicadores, e a seleção de linhas não é efetivada.'}
+            </InfoHint>
+          </div>
 
           {step === 'files' ? (
             <FilesStep
@@ -738,18 +748,6 @@ function MigrationWorkspace({
               onBackToPreview={() => goToStep('preview')}
             />
           ) : null}
-
-          <div role="note" className="hm-badge-action flex flex-col gap-1 rounded-xl p-3.5 text-xs leading-relaxed">
-            <p className="font-semibold">
-              {confirmationService ? 'Preparação local até a etapa de confirmação' : 'Preparação local, somente leitura'}
-            </p>
-            <p>
-              Os arquivos são lidos no navegador e permanecem intactos; fórmulas e macros nunca são executadas.{' '}
-              {confirmationService
-                ? 'As etapas 1 a 3 não gravam nada. A etapa 4 só grava histórico legado depois da sua confirmação explícita e nunca altera caixa, estoque, vendas operacionais, garantias nem o lucro operacional.'
-                : 'Esta etapa não altera vendas, estoque, caixa nem indicadores, e a seleção de linhas não é efetivada.'}
-            </p>
-          </div>
         </section>
       </div>
 
