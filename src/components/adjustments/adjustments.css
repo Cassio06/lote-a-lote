@@ -1,0 +1,7 @@
+.adjustment-form :is(input, select, textarea) {
+  border-color: var(--hm-control-border);
+}
+
+.adjustment-form :is(input, select, textarea)[aria-invalid="true"] {
+  border-color: var(--hm-attention);
+}

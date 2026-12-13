@@ -1,3 +1,4 @@
+import { PageHeader } from '../layout/PageHeader'
 /**
  * Alertas de estoque parado (ALT-01 · RF-09, CA-13, CA-14, D-08).
  *
@@ -24,7 +25,7 @@ import { DEFAULT_BUSINESS_TIMEZONE } from '../../app/businessDate'
 import { formatIsoDatePtBr } from '../../domain/acquisitions'
 import { ReadError } from '../exchanges/exchangeUi'
 import { RefreshIcon } from '../Icons'
-import { SECONDARY_BUTTON } from '../finance/financeStyles'
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { type AlertActionOutcome } from './AlertRow'
 import { AlertQueue, type QueueFilters, type QueueLoad } from './AlertQueue'
 import { CapitalPanel, MoneyFigure } from './CapitalPanel'
@@ -430,28 +431,32 @@ function StockAlertsWorkspace({
   const scopeLabel = filters.category === '' ? 'empresa inteira' : `categoria ${filters.category}`
 
   return (
-    <div className="mx-auto flex w-full min-w-0 flex-col gap-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--hm-text)]">Alertas de estoque</h1>
-          <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
-            Unidades paradas por idade no estoque. Faixas padrão: atenção a partir de 16 dias, parado de 31 e crítico de 46, configuráveis por
-            categoria.
-          </p>
-          <p data-testid="evaluation-info" className="mt-1 text-xs text-[var(--hm-text-secondary)]">
-            {evaluation
-              ? `Última verificação ${formatEvaluatedAt(evaluation.evaluatedAt, evaluation.timezone)} · dia de negócio ${formatIsoDatePtBr(evaluation.businessDate)} · ${describeEvaluation(evaluation)}.`
-              : gateOpen
-                ? 'Sem verificação registrada nesta sessão. Os avisos exibidos são os já gravados.'
-                : 'Verificando o estoque…'}{' '}
-            A verificação acontece ao abrir o app e ao atualizar; não há aviso com o app fechado.
-          </p>
-        </div>
-        <button type="button" onClick={() => void handleRefresh()} disabled={refreshing || !gateOpen} className={SECONDARY_BUTTON}>
-          <RefreshIcon className="h-4 w-4 shrink-0" />
-          <span>{refreshing ? 'Verificando…' : 'Atualizar verificação'}</span>
-        </button>
-      </div>
+    <div className="hm-stock-alerts mx-auto flex w-full min-w-0 flex-col gap-6">
+      <PageHeader
+        title="Alertas de estoque"
+        context={(
+          <>
+            <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
+              Unidades paradas por idade no estoque. Faixas padrão: atenção a partir de 16 dias, parado de 31 e crítico de 46, configuráveis por
+              categoria.
+            </p>
+            <p data-testid="evaluation-info" className="mt-1 text-xs text-[var(--hm-text-secondary)]">
+              {evaluation
+                ? `Última verificação ${formatEvaluatedAt(evaluation.evaluatedAt, evaluation.timezone)} · dia de negócio ${formatIsoDatePtBr(evaluation.businessDate)} · ${describeEvaluation(evaluation)}.`
+                : gateOpen
+                  ? 'Sem verificação registrada nesta sessão. Os avisos exibidos são os já gravados.'
+                  : 'Verificando o estoque…'}{' '}
+              A verificação acontece ao abrir o app e ao atualizar; não há aviso com o app fechado.
+            </p>
+          </>
+        )}
+        actions={(
+          <button type="button" onClick={() => void handleRefresh()} disabled={refreshing || !gateOpen} className={PRIMARY_BUTTON}>
+            <RefreshIcon className="h-4 w-4 shrink-0" />
+            <span>{refreshing ? 'Verificando…' : 'Atualizar verificação'}</span>
+          </button>
+        )}
+      />
 
       <p
         ref={feedbackRef}
@@ -477,7 +482,7 @@ function StockAlertsWorkspace({
 
       <TabList idPrefix="alt-view" label="Seções de alertas" tabs={viewTabs} selected={view} onSelect={setView} />
 
-      <div role="tabpanel" id="alt-view-panel" aria-labelledby={`alt-view-tab-${view}`} className="flex min-w-0 flex-col gap-5">
+      <div role="tabpanel" id="alt-view-panel" aria-labelledby={`alt-view-tab-${view}`} className="flex min-w-0 flex-col gap-6">
         {view === 'alerts' ? (
           <>
             <CapitalStrip

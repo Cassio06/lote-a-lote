@@ -67,3 +67,11 @@
 .hm-alt-busy[aria-busy="true"] {
   opacity: 0.6;
 }
+
+.hm-stock-alerts :is(input, select, textarea) {
+  border-color: var(--hm-control-border);
+}
+
+.hm-stock-alerts :is(input, select, textarea)[aria-invalid="true"] {
+  border-color: var(--hm-attention);
+}

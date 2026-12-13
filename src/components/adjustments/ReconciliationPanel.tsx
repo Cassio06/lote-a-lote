@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { formatTimestampPtBr } from '../../domain/acquisitions'
-import { ATTENTION_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { AlertTriangleIcon, RefreshIcon } from '../Icons'
 import { FACTS_GRID, Fact } from '../reservations/reservationUi'
 import type { ReconciliationActivity, ReconciliationFactView } from './adjustmentTypes'
@@ -94,7 +94,7 @@ export function ReconciliationPanel({
             Reenviar mesma tentativa
           </button>
         ) : null}
-        <button type="button" disabled={busy} onClick={onAbandon} className={ATTENTION_BUTTON}>
+        <button type="button" disabled={busy} onClick={onAbandon} className={SECONDARY_BUTTON}>
           Cancelar tentativa anterior
         </button>
       </div>

@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react'
+import './adjustments.css'
 import { formatIsoDatePtBr } from '../../domain/acquisitions'
 import type { MoneyCents } from '../../domain/contracts'
 import { ReadError } from '../exchanges/exchangeUi'
 import { FIELD, FIELD_LABEL, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { AlertTriangleIcon, CheckCircleIcon, RefreshIcon } from '../Icons'
 import { CASH_MOVEMENT_LABELS, EFFECT_KIND_LABELS, formatCompetenceMonth, formatMoneyOrUnavailable } from './adjustmentFormat'
-import { FACTS_GRID, Fact } from '../reservations/reservationUi'
 import type { EffectLineView, LoadView, OperationView, ReviewFactView } from './adjustmentTypes'
 
 const BADGE = 'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold'
@@ -49,7 +49,7 @@ export function LoadGate<T>({
 }) {
   if (state.status === 'loading') {
     return (
-      <section aria-busy="true" className="hm-surface flex flex-col gap-3 rounded-2xl p-5">
+      <section aria-busy="true" className="hm-surface flex flex-col gap-3 rounded-2xl p-4 sm:p-6">
         <p role="status" className="text-sm font-semibold text-[var(--hm-text-secondary)]">
           {loadingLabel}
         </p>
@@ -100,7 +100,7 @@ export function IssueList({
 }) {
   if (items.length === 0) return null
   return (
-    <ul aria-label={label} className="flex flex-col gap-2">
+    <ul aria-label={label} className="flex flex-col gap-4">
       {items.map((item, index) => (
         <li key={`${index}-${item}`} className="hm-badge-attention flex items-start gap-2 rounded-xl p-3 text-sm">
           <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
@@ -126,12 +126,12 @@ export function EffectList({ effects, label }: { readonly effects: readonly Effe
   return (
     <ul aria-label={label} className="flex flex-col gap-2">
       {effects.map((effect) => (
-        <li key={effect.key} className="hm-surface-subtle flex min-w-0 flex-col gap-2 rounded-xl p-3">
+        <li key={effect.key} className="hm-surface-subtle flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-6">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-bold text-[var(--hm-text)]">{effect.label || EFFECT_KIND_LABELS[effect.kind]}</span>
             <Badge tone={effect.cashMovement === 'none' ? 'neutral' : 'attention'}>{CASH_MOVEMENT_LABELS[effect.cashMovement]}</Badge>
           </div>
-          <dl className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-3">
+          <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <div className="min-w-0">
               <dt className="text-xs text-[var(--hm-text-muted)]">Data efetiva</dt>
               <dd className="text-sm font-semibold break-words tabular-nums text-[var(--hm-text)]">
@@ -163,14 +163,15 @@ export function EffectList({ effects, label }: { readonly effects: readonly Effe
 /** Números da revisão calculados pelo domínio; ausência aparece como "não apurado". */
 export function ReviewFacts({ facts }: { readonly facts: readonly ReviewFactView[] }) {
   return (
-    <dl className={FACTS_GRID}>
+    <dl className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-6">
       {facts.map((fact) => (
-        <Fact
-          key={fact.key}
-          label={fact.label}
-          value={fact.text ?? formatMoneyOrUnavailable(fact.cents, fact.emptyLabel)}
-          note={fact.note}
-        />
+        <div key={fact.key} className="hm-surface-subtle min-w-0 rounded-2xl p-4 sm:p-6">
+          <dt className="text-sm text-[var(--hm-text-secondary)]">{fact.label}</dt>
+          <dd className="mt-2 break-words text-xl leading-tight font-semibold tabular-nums">
+            {fact.text ?? formatMoneyOrUnavailable(fact.cents, fact.emptyLabel)}
+          </dd>
+          {fact.note ? <dd className="mt-2 text-xs text-[var(--hm-text-secondary)]">{fact.note}</dd> : null}
+        </div>
       ))}
     </dl>
   )

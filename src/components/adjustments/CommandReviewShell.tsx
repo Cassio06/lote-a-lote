@@ -86,12 +86,12 @@ export function CommandReviewShell<TDraft, TReview extends CommandReviewView<TDr
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div className="flex min-w-0 flex-col gap-6">
       <Panel id={`${baseId}-titulo`} title={title} note={note}>
         {intro}
-        <form onSubmit={handleSubmit} noValidate aria-busy={reviewing || operation.status === 'saving'} className="flex flex-col gap-4">
+        <form onSubmit={handleSubmit} noValidate aria-busy={reviewing || operation.status === 'saving'} className="adjustment-form flex flex-col gap-6">
           <fieldset disabled={locked} className="flex min-w-0 flex-col gap-4 border-0 p-0">
-            <legend className="mb-2 text-sm font-bold text-[var(--hm-text)]">{legend}</legend>
+            <legend className="mb-4 font-title text-base font-semibold text-[var(--hm-text)]">{legend}</legend>
             {fields}
           </fieldset>
 

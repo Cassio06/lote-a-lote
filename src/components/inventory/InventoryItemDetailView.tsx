@@ -1,3 +1,4 @@
+import { PageHeader } from '../layout/PageHeader'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ACQUISITION_TYPE_LABELS,
@@ -729,12 +730,12 @@ export function InventoryItemDetailView({
   }
 
   return (
-    <div className="mx-auto flex w-full flex-col gap-5">
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
         >
           <ArrowLeftIcon className="h-4 w-4 shrink-0" />
           <span>{backLabel}</span>
@@ -744,7 +745,7 @@ export function InventoryItemDetailView({
           type="button"
           onClick={triggerReload}
           disabled={scopedState.status === 'loading' || reloading}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
         >
           <RefreshIcon className="h-4 w-4 shrink-0" />
           <span>{reloading ? 'Recarregando...' : 'Recarregar'}</span>
@@ -795,7 +796,7 @@ export function InventoryItemDetailView({
               type="button"
               disabled={checking || abandoning}
               onClick={() => void handleAbandonPending(pendingMarker.idempotencyKey)}
-              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
             >
               <span>
                 {abandoning ? 'Cancelando no servidor...' : 'Cancelar tentativa anterior no servidor'}
@@ -843,7 +844,7 @@ export function InventoryItemDetailView({
               type="button"
               disabled={techReconciling || techAbandoning}
               onClick={() => void handleAbandonExternalTechnicalMarker()}
-              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
             >
               <span>
                 {techAbandoning
@@ -892,7 +893,7 @@ export function InventoryItemDetailView({
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
             >
               {backLabel}
             </button>
@@ -914,18 +915,17 @@ export function InventoryItemDetailView({
             const priceDesc = describeListedPrice(item.listed_price_cents)
             const ageDesc = describeAge(row.ageDays, row.ageState)
             const exited = isExitedStatus(item.operational_status)
+            const canSell = item.operational_status === 'available' && onSellItem !== undefined
             const canRecordTechnical =
               isEligibleForTechnicalWorkflow(item.operational_status) &&
               Boolean(service.recordTechnicalEvent)
 
             return (
               <>
-                <section
-                  aria-labelledby="titulo-detalhe-item"
-                  className="hm-surface flex flex-col gap-5 rounded-2xl p-4 sm:p-6"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
+                <PageHeader
+                  title={item.title}
+                  context={(
+                    <>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="hm-badge-action inline-flex items-center rounded-full px-2.5 py-0.5 font-mono text-xs font-semibold">
                           {item.sku}
@@ -938,25 +938,18 @@ export function InventoryItemDetailView({
                           Versão v{item.version}
                         </span>
                       </div>
-
-                      <h1
-                        id="titulo-detalhe-item"
-                        className="mt-2 break-words text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl"
-                      >
-                        {item.title}
-                      </h1>
-
-                      <p className="mt-1 text-xs leading-relaxed text-[var(--hm-text-secondary)]">
+                      <p className="mt-2">
                         {row.isAvailable
                           ? 'Conta no estoque físico e no estoque disponível.'
                           : row.isPhysical
                             ? 'Conta no estoque físico e fica fora do estoque disponível.'
                             : 'Fora do estoque físico e fora do estoque disponível.'}
                       </p>
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
-                      {item.operational_status === 'available' && onSellItem ? (
+                    </>
+                  )}
+                  actions={(
+                    <>
+                      {canSell ? (
                         <button
                           type="button"
                           disabled={hasExternalPendingLock}
@@ -973,7 +966,7 @@ export function InventoryItemDetailView({
                           type="button"
                           disabled={hasExternalPendingLock}
                           onClick={() => onReserveItem(item.id)}
-                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                         >
                           <BookmarkIcon className="h-4 w-4 shrink-0" />
                           <span>Reservar unidade</span>
@@ -987,7 +980,7 @@ export function InventoryItemDetailView({
                           type="button"
                           disabled={hasExternalPendingLock}
                           onClick={() => onExchangeItem(item.id)}
-                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                         >
                           <SwapIcon className="h-4 w-4 shrink-0" />
                           <span>Trocar unidade</span>
@@ -998,7 +991,7 @@ export function InventoryItemDetailView({
                         <button
                           type="button"
                           onClick={() => onOpenExchange(item.origin_exchange_id!)}
-                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
                           <SwapIcon className="h-4 w-4 shrink-0" />
                           <span>Ver troca de origem</span>
@@ -1009,7 +1002,7 @@ export function InventoryItemDetailView({
                         <button
                           type="button"
                           onClick={onOpenExchanges}
-                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
                           <SwapIcon className="h-4 w-4 shrink-0" />
                           <span>Ver trocas</span>
@@ -1020,7 +1013,7 @@ export function InventoryItemDetailView({
                         <button
                           type="button"
                           onClick={onOpenReservations}
-                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
                           <BookmarkIcon className="h-4 w-4 shrink-0" />
                           <span>Ver reservas</span>
@@ -1031,7 +1024,7 @@ export function InventoryItemDetailView({
                         <button
                           type="button"
                           onClick={onOpenSales}
-                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
                           <ShoppingBagIcon className="h-4 w-4 shrink-0" />
                           <span>Ver vendas</span>
@@ -1049,7 +1042,7 @@ export function InventoryItemDetailView({
                               relatedDefectId: null,
                             })
                           }
-                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                         >
                           <WrenchIcon className="h-4 w-4 shrink-0" />
                           <span>Inspeção / manutenção</span>
@@ -1061,7 +1054,12 @@ export function InventoryItemDetailView({
                           type="button"
                           disabled={hasExternalPendingLock}
                           onClick={openPriceEditor}
-                          className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                          className={[
+                            'inline-flex min-h-11 items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer',
+                            canSell
+                              ? 'border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] text-[var(--hm-text)] hover:border-[var(--hm-action)]'
+                              : 'bg-[var(--hm-action)] text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)]',
+                          ].join(' ')}
                         >
                           <TagIcon className="h-4 w-4 shrink-0" />
                           <span>
@@ -1071,9 +1069,10 @@ export function InventoryItemDetailView({
                           </span>
                         </button>
                       ) : null}
-                    </div>
-                  </div>
-
+                    </>
+                  )}
+                />
+                <section aria-label="Dados da unidade" className="hm-surface flex min-w-0 flex-col gap-6 rounded-2xl p-4 sm:p-6">
                   <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     <div className="hm-surface-subtle rounded-xl p-3.5">
                       <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
@@ -1240,7 +1239,7 @@ export function InventoryItemDetailView({
                       <button
                         type="button"
                         onClick={() => onOpenAcquisition(origin.id)}
-                        className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                       >
                         <LayersIcon className="h-4 w-4 shrink-0" />
                         <span>Abrir aquisição de origem</span>
@@ -1430,7 +1429,7 @@ export function InventoryItemDetailView({
                               setPriceError(null)
                             }}
                             placeholder="Ex.: 1.499,90 ou 0,00"
-                            className="mt-1.5 min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-base font-semibold text-[var(--hm-text)] tabular-nums focus:border-[var(--hm-action)]"
+                            className="mt-1.5 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-base font-semibold text-[var(--hm-text)] tabular-nums focus:border-[var(--hm-action)]"
                           />
                           <p className="mt-1.5 text-xs text-[var(--hm-text-secondary)]">
                             Preço atual:{' '}
@@ -1453,7 +1452,7 @@ export function InventoryItemDetailView({
                             type="button"
                             disabled={isEditingLocked}
                             onClick={closePriceEditor}
-                            className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                            className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
                           >
                             Cancelar
                           </button>
@@ -1559,7 +1558,7 @@ export function InventoryItemDetailView({
                                 type="button"
                                 disabled={submitting || checking || abandoning}
                                 onClick={() => void handleVerifyPending()}
-                                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
                               >
                                 <RefreshIcon className="h-4 w-4 shrink-0" />
                                 <span>
@@ -1572,7 +1571,7 @@ export function InventoryItemDetailView({
                                 type="button"
                                 disabled={submitting || checking || abandoning}
                                 onClick={() => void handleAbandonPending()}
-                                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+                                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
                               >
                                 {abandoning
                                   ? 'Cancelando no servidor...'
@@ -1588,7 +1587,7 @@ export function InventoryItemDetailView({
                                   setReviewDraft(null)
                                   setPriceError(null)
                                 }}
-                                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
                               >
                                 Voltar e editar
                               </button>
@@ -1596,7 +1595,7 @@ export function InventoryItemDetailView({
                                 type="button"
                                 disabled={submitting}
                                 onClick={closePriceEditor}
-                                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text-secondary)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text-secondary)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
                               >
                                 Cancelar
                               </button>
@@ -1637,7 +1636,7 @@ export function InventoryItemDetailView({
                             relatedDefectId: null,
                           })
                         }
-                        className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-50 cursor-pointer"
+                        className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-50 cursor-pointer"
                       >
                         Registrar avaria
                       </button>
@@ -1688,7 +1687,7 @@ export function InventoryItemDetailView({
                                     relatedDefectId: def.eventId,
                                   })
                                 }
-                                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-50 cursor-pointer"
+                                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-50 cursor-pointer"
                               >
                                 Resolver / reclassificar
                               </button>
