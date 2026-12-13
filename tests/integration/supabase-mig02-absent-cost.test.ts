@@ -608,6 +608,38 @@ describe('MIG-02 · custo ausente declarado (D-11)', () => {
     expect(seenByB.rows).toEqual([{ company_id: b.company, unit_cost_absent_confirmed: true }])
   })
 
+  it('VEN-HIST isola empresas, pagina por cursor e totaliza o filtro inteiro sem imputar custo', async () => {
+    const rows = [
+      sale({ rowId: '1', product: 'GPU conhecida', quantity: 2, cost: 90001, price: 90000 }),
+      sale({ rowId: '2', product: 'GPU sem custo', absent: true, price: 199 }),
+      sale({ rowId: '3', product: 'Brinde', cost: 0, zero: true, price: 100 }),
+    ]
+    expect((await confirmBatch(a, batch(a, rows), 'ven-hist-a')).error).toBeNull()
+    expect((await confirmBatch(b, batch(b, rows), 'ven-hist-b')).error).toBeNull()
+    const args = { p_company_id: a.company, p_month: '2026-03', p_search: 'gpu', p_limit: 1 }
+    const name = 'query_legacy_sales'
+    expect((await rpc(b.user, name, args)).error?.code).toBe('42501')
+    expect((await rpc(null, name, args)).error?.code).toBe('42501')
+    const read = (extra = {}) => rpc<{ items: { id: string }[]; nextAfter: string | null }>(
+      a.user, name, { ...args, ...extra },
+    )
+    const totals = { sales: 2, missingCost: 1, revenueCents: '180199', costCents: '180002', profitCents: '-2' }
+    const first = await read()
+    expect(first.error).toBeNull()
+    expect(first.data).toMatchObject({ totals, nextAfter: first.data!.items[0]!.id })
+    const second = await read({ p_after: first.data!.nextAfter })
+    expect(second.data).toMatchObject({ totals, nextAfter: null })
+    expect(second.data!.items[0]!.id).not.toBe(first.data!.items[0]!.id)
+    expect((await read({ p_month: '2026-04' })).data).toMatchObject({ items: [], totals: { sales: 0 } })
+    expect((await read({ p_search: 'sem custo' })).data).toMatchObject({
+      totals: { costCents: null, profitCents: null, missingCost: 1 },
+      items: [{ costCents: null, month: 3, year: 2026, batchId: expect.any(String) }],
+    })
+    expect((await read({ p_search: 'Brinde' })).data).toMatchObject({
+      totals: { costCents: '0', profitCents: '100', missingCost: 0 },
+    })
+  })
+
   it('as constraints exigem marca junto do custo nulo, total nulo com unitário nulo e excluem zero confirmado com ausência', async () => {
     const batchId = await client
       .query<{ id: string }>(

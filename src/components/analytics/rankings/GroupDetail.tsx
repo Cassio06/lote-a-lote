@@ -3,7 +3,7 @@
  * competência), caixa separado e sell-through, cada bloco com a elegibilidade, as exclusões e as
  * referências de origem que o contrato entrega. Nenhum valor é recalculado aqui.
  */
-import type { ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { formatBrlCents } from '../../../domain/acquisitions'
 import {
   ANALYTICS_DATA_SOURCE_LABELS,
@@ -113,6 +113,7 @@ export interface GroupDetailProps {
 }
 
 export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps) {
+  const sectionId = useId()
   const { volume, turnover, profitability, sellThrough } = group
   const tag = classificationTag(group.classification)
   const prior = profitability.priorSaleAdjustments
@@ -152,7 +153,7 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
       </header>
 
       <Section
-        id={`vol-${group.groupKey}`}
+        id={`vol-${sectionId}`}
         title="Volume de vendas"
         description="Uma unidade física por ciclo efetivamente vendido. Reserva, proposta, troca sem revenda, cancelamento e descarte não contam."
       >
@@ -161,7 +162,7 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
           <Stat label="Devolvidas (física, até o fim da janela)">{formatCount(volume.returnedUnits)} un.</Stat>
           <Stat label="Líquidas">{formatCount(volume.netUnits)} un.</Stat>
           <Stat label="Revendas (ciclo 2 ou mais, líquidas)">{formatCount(volume.resaleNetUnits)} un.</Stat>
-          <Stat label="Negociações distintas" note="Quantidade de unidades não é número de negociações.">
+          <Stat label="Negociações distintas" note="Só a operação identifica negociações distintas.">
             {formatCount(volume.distinctSales)}
           </Stat>
           <Stat label="Por fonte" note="Legado conta a quantidade do registro mensal.">
@@ -179,7 +180,7 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
       </Section>
 
       <Section
-        id={`giro-${group.groupKey}`}
+        id={`giro-${sectionId}`}
         title="Giro"
         description="Dias corridos entre a entrada conhecida do ciclo e a venda efetiva. A idade do estoque atual é outro indicador e não entra aqui."
       >
@@ -203,7 +204,7 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
       </Section>
 
       <Section
-        id={`rent-${group.groupKey}`}
+        id={`rent-${sectionId}`}
         title="Rentabilidade · coorte de vendas"
         description="Vendas efetivas dentro da janela, líquidas dos ajustes efetivos dentro dela. Alimenta lucro médio, margem e ROI, ponderados pelos agregados."
       >
@@ -242,7 +243,7 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
       </Section>
 
       <Section
-        id={`comp-${group.groupKey}`}
+        id={`comp-${sectionId}`}
         title="Lucro por competência"
         description={`Coorte de vendas mais os ajustes de vendas anteriores reconhecidos na data efetiva dentro de ${windowLabel}.`}
       >
@@ -275,9 +276,9 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
       </Section>
 
       <Section
-        id={`caixa-${group.groupKey}`}
+        id={`caixa-${sectionId}`}
         title="Caixa líquido atribuído"
-        description="Recebimentos e estornos pelas datas efetivas de caixa, separados do resultado por competência."
+        description="Recebimentos e estornos pelas datas efetivas de caixa. Apenas a operação entra neste cálculo."
       >
         <StatGrid label="Caixa">
           <Stat
@@ -290,7 +291,7 @@ export function GroupDetail({ group, headingRef, windowLabel }: GroupDetailProps
       </Section>
 
       <Section
-        id={`sell-${group.groupKey}`}
+        id={`sell-${sectionId}`}
         title="Sell-through"
         description="Vendas efetivas da própria coorte sobre as unidades aptas no início mais as entradas aptas no recorte. Reserva isolada nunca entra no numerador."
       >

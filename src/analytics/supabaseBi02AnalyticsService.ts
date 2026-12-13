@@ -263,19 +263,19 @@ export function createSupabaseBi02AnalyticsService(
       try {
         signal?.throwIfAborted()
         validateBi02Query(query)
-        if (query.source === 'reconciled') {
+        if (query.source === 'reconciled' && query.groupBy !== 'product') {
           return {
             ok: true,
             data: buildBi02Rankings({ companyId: normalizedCompanyId, query }),
           }
         }
         assertWindowWithinLimit(query.startDate, query.endDate)
-        const source: ConcreteAnalyticsDataSource = query.source
         const window = { startDate: query.startDate, endDate: query.endDate }
         const base = { client, companyId: normalizedCompanyId, ...window, pageSize, maxPages, signal }
-        const coverageQuery = { client, companyId: normalizedCompanyId, source, ...window, signal }
 
-        if (source === 'legacy') {
+        async function readLegacy() {
+          const source = 'legacy' as const
+          const coverageQuery = { ...base, source }
           // A cobertura inicial termina antes da primeira requisição de fatos: o par de
           // assinaturas só prova estabilidade se a primeira leitura precede toda página.
           const coverageBefore = await readCoverage(coverageQuery)
@@ -295,45 +295,60 @@ export function createSupabaseBi02AnalyticsService(
             saleRows: sales.rows,
             coverage,
           })
-          const response = buildBi02Rankings({ companyId: normalizedCompanyId, query, legacy })
-          return { ok: true, data: response.available ? { ...response, retrieval } : response }
+          return { legacy, sections: retrieval.sections }
         }
 
-        // A cobertura inicial termina antes da primeira requisição de fatos; só depois as
-        // seções são coletadas em paralelo.
-        const coverageBefore = await readCoverage(coverageQuery)
-        const [sales, adjustments, movements, cohort] = await Promise.all([
-          readSection<RawBi02SaleFactRow>({ ...base, section: 'sale_facts' }),
-          readSection<RawOperationalAdjustmentRow>({ ...base, section: 'adjustments' }),
-          readSection<RawBi02MovementRow>({ ...base, section: 'movements' }),
-          readSection<RawBi02CohortRow>({ ...base, section: 'cohort' }),
+        async function readOperational() {
+          const source = 'operational' as const
+          const coverageQuery = { ...base, source }
+          // A cobertura inicial termina antes da primeira requisição de fatos; só depois as
+          // seções são coletadas em paralelo.
+          const coverageBefore = await readCoverage(coverageQuery)
+          const [sales, adjustments, movements, cohort] = await Promise.all([
+            readSection<RawBi02SaleFactRow>({ ...base, section: 'sale_facts' }),
+            readSection<RawOperationalAdjustmentRow>({ ...base, section: 'adjustments' }),
+            readSection<RawBi02MovementRow>({ ...base, section: 'movements' }),
+            readSection<RawBi02CohortRow>({ ...base, section: 'cohort' }),
+          ])
+          const coverageAfter = await readCoverage(coverageQuery)
+          const retrieval = summarizeRetrieval(
+            [sales.retrieval, adjustments.retrieval, movements.retrieval, cohort.retrieval],
+            pageSize,
+            maxPages,
+          )
+          const coverage = deriveBi02CoverageEvidence({
+            source,
+            months: coverageAfter,
+            truncated: retrieval.truncated,
+            changedDuringRead:
+              bi02CoverageSignature(coverageBefore) !== bi02CoverageSignature(coverageAfter),
+          })
+          const operational = buildBi02OperationalDataset({
+            companyId: normalizedCompanyId,
+            timezone: sales.timezone,
+            startDate: query.startDate,
+            saleRows: sales.rows,
+            adjustmentRows: adjustments.rows,
+            movementRows: movements.rows,
+            cohortRows: cohort.rows,
+            cohortEvidence: cohort.evidence,
+            cohortTruncated: cohort.retrieval.truncated,
+            coverage,
+          })
+          return { operational, sections: retrieval.sections }
+        }
+
+        const [operation, history] = await Promise.all([
+          query.source === 'legacy' ? undefined : readOperational(),
+          query.source === 'operational' ? undefined : readLegacy(),
         ])
-        const coverageAfter = await readCoverage(coverageQuery)
+        const response = buildBi02Rankings({
+          companyId: normalizedCompanyId, query,
+          operational: operation?.operational, legacy: history?.legacy,
+        })
         const retrieval = summarizeRetrieval(
-          [sales.retrieval, adjustments.retrieval, movements.retrieval, cohort.retrieval],
-          pageSize,
-          maxPages,
+          [...(operation?.sections ?? []), ...(history?.sections ?? [])], pageSize, maxPages,
         )
-        const coverage = deriveBi02CoverageEvidence({
-          source,
-          months: coverageAfter,
-          truncated: retrieval.truncated,
-          changedDuringRead:
-            bi02CoverageSignature(coverageBefore) !== bi02CoverageSignature(coverageAfter),
-        })
-        const operational = buildBi02OperationalDataset({
-          companyId: normalizedCompanyId,
-          timezone: sales.timezone,
-          startDate: query.startDate,
-          saleRows: sales.rows,
-          adjustmentRows: adjustments.rows,
-          movementRows: movements.rows,
-          cohortRows: cohort.rows,
-          cohortEvidence: cohort.evidence,
-          cohortTruncated: cohort.retrieval.truncated,
-          coverage,
-        })
-        const response = buildBi02Rankings({ companyId: normalizedCompanyId, query, operational })
         return { ok: true, data: response.available ? { ...response, retrieval } : response }
       } catch (error) {
         if (signal?.aborted) {

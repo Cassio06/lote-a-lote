@@ -29,7 +29,7 @@ import type {
  * - Receita (competência), caixa recebido, lucro, prejuízo, custo zero confirmado, custo
  *   indisponível e cobertura parcial são estados distintos e nunca se convertem entre si.
  * - Variantes de hardware e campos originais são preservados; só um alias oficial confirmado
- *   une descrições, e o legado sem alias fica no grupo explícito de classificação pendente.
+ *   une descrições distintas. Produto usa o nome exato também nas planilhas (D-27).
  */
 
 export const BI02_CONTRACT_VERSION = 'bi-02-contract.v1' as const
@@ -47,9 +47,10 @@ export type Bi02CountingUnit = 'physical_unit_cycle'
 // Consulta, recorte e filtros
 // =============================================================================
 
-export type Bi02GroupBy = 'category' | 'brand' | 'model' | 'condition'
+export type Bi02GroupBy = 'product' | 'category' | 'brand' | 'model' | 'condition'
 
 export const BI02_GROUP_BY_LABELS: Record<Bi02GroupBy, string> = {
+  product: 'Produto (nome exato)',
   category: 'Categoria',
   brand: 'Marca',
   model: 'Modelo (alias oficial ou entrada original)',
@@ -83,7 +84,7 @@ export interface Bi02Filters {
 }
 
 export interface Bi02RankingQuery {
-  /** `'reconciled'` é exibido no Painel. */
+  /** D-27 permite combinar as duas fontes por nome exato de produto. */
   readonly source: ConcreteAnalyticsDataSource | 'reconciled'
   /** Dia inicial inclusivo (`YYYY-MM-DD`, fuso da empresa). */
   readonly startDate: string
@@ -96,7 +97,7 @@ export interface Bi02RankingQuery {
 }
 
 export interface Bi02ScopeSnapshot {
-  readonly source: ConcreteAnalyticsDataSource
+  readonly source: Bi02RankingQuery['source']
   readonly startDate: string
   readonly endDate: string
   readonly timezone: string

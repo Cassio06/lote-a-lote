@@ -93,6 +93,7 @@ import type {
   SaleDetail,
   SaleErrorCode,
   SaleLineItem,
+  LegacySalesPage,
   SaleListPage,
   SaleReceiptItem,
   SaleReceivableInstallmentItem,
@@ -1316,6 +1317,50 @@ export function createSupabaseSalesService(
         return { ok: true, data: warrantyReceipt(row.replayed, row.execution_id, row.response_payload) }
       } catch {
         return { ok: false, code: 'unknown', message: fallback }
+      }
+    },
+
+    async listLegacySales(companyId, { month, search, after }) {
+      const fallback = 'Não foi possível consultar o histórico das planilhas.'
+      try {
+        const { data, error } = await client.rpc('query_legacy_sales', {
+          p_company_id: companyId,
+          p_month: month || null,
+          p_search: search.trim() || null,
+          p_after: after,
+        })
+        if (error) return mapSupabaseSaleError(error, fallback)
+        if (data?.companyId !== companyId || !Array.isArray(data.items) || !data.totals) {
+          return { ok: false, code: 'unknown', message: fallback }
+        }
+        const cents = (value: string | null) => value === null ? null : parseAggregateMoneyCents(value)
+        const { totals } = data
+        type RawItem = Omit<LegacySalesPage['items'][number], 'costCents' | 'revenueCents'> & {
+          costCents: string | null
+          revenueCents: string
+        }
+        return {
+          ok: true,
+          data: {
+            companyId,
+            nextAfter: data.nextAfter,
+            totals: {
+              sales: totals.sales,
+              missingCost: totals.missingCost,
+              revenueCents: cents(totals.revenueCents),
+              costCents: cents(totals.costCents),
+              profitCents: totals.profitCents === null ? null
+                : parseAggregateMoneyCents(totals.profitCents, { allowNegative: true }),
+            },
+            items: data.items.map((row: RawItem) => ({
+              ...row,
+              costCents: cents(row.costCents),
+              revenueCents: parseAggregateMoneyCents(row.revenueCents),
+            })),
+          },
+        }
+      } catch {
+        return { ok: false, code: 'network', message: fallback }
       }
     },
 

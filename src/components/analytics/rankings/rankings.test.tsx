@@ -77,7 +77,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       expect((service as ReturnType<typeof createFixtureBi02Service>).calls).toEqual([FIXTURE_DEFAULT_QUERY])
       const summary = screen.getByRole('region', { name: 'Resumo do recorte' })
       expect(summary).toHaveTextContent('13/06/2026 a 12/07/2026')
-      expect(summary).toHaveTextContent('Operações do aplicativo')
+      expect(summary).toHaveTextContent('Só operação')
       expect(summary).toHaveTextContent('sem filtros')
       expect(summary).toHaveTextContent('amostra mínima 3')
       expect(within(summary).getByText('Verificada', { exact: false })).toBeInTheDocument()
@@ -528,7 +528,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       expect(screen.getByTestId('fully-attributed')).toHaveTextContent('Histórico legado')
     })
 
-    it('a visão conciliada fica indisponível e não calcula ranking algum', async () => {
+    it('a visão conciliada fora de Produto orienta a mudar o agrupamento', async () => {
       renderPanel({ initialQuery: { ...FIXTURE_DEFAULT_QUERY, source: 'reconciled', filters: undefined } })
       expect(await screen.findByText('Rankings conciliados indisponíveis')).toBeInTheDocument()
       expect(screen.getByText('Nenhum ranking foi calculado.')).toBeInTheDocument()
@@ -575,10 +575,22 @@ describe('BI-02 · rankings de Inteligência', () => {
     it('na fonte legada os filtros operacionais ficam desativados e explicados', async () => {
       const { user } = renderPanel()
       await loaded()
-      await user.click(screen.getByRole('radio', { name: /Histórico legado/ }))
+      await user.click(screen.getByRole('radio', { name: /Só histórico/ }))
       expect(screen.getByRole('group', { name: 'Filtros' })).toBeDisabled()
       expect(screen.getByText(/Estes filtros ficam indisponíveis nesta fonte/)).toBeInTheDocument()
-      expect(screen.getByText(/Nenhum agrupamento é inferido pelo texto/)).toBeInTheDocument()
+      expect(screen.getByText(/só nomes idênticos/)).toBeInTheDocument()
+      expect(screen.getByLabelText('Agrupar por')).toHaveValue('product')
+    })
+
+    it('oferece a soma por produto e mostra o nome original das vendas mensais', async () => {
+      const { user } = renderPanel({ initialQuery: { ...FIXTURE_DEFAULT_QUERY, startDate: '2026-05-01' } })
+      await loaded()
+      await user.click(screen.getByRole('radio', { name: /Operação \+ histórico/ }))
+      expect(screen.getByLabelText('Agrupar por')).toHaveValue('product')
+      expect(screen.getByRole('group', { name: 'Filtros' })).toBeDisabled()
+      await user.click(screen.getByRole('button', { name: 'Aplicar consulta' }))
+      await waitFor(() => expect(rowOf('volume', 'Placa de vídeo 3060 12g')).toBeInTheDocument())
+      expect(screen.getByRole('region', { name: 'Resumo do recorte' })).toHaveTextContent('Operação + histórico')
     })
 
     it('oferece categorias e marcas reveladas pelos grupos já carregados', async () => {

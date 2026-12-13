@@ -92,7 +92,7 @@ export class Bi02QueryValidationError extends RangeError {
   }
 }
 
-const GROUP_BY_VALUES: readonly Bi02GroupBy[] = ['category', 'brand', 'model', 'condition']
+const GROUP_BY_VALUES: readonly Bi02GroupBy[] = ['product', 'category', 'brand', 'model', 'condition']
 
 /** Compara por ponto de código: ordem estável e independente de idioma ou ambiente. */
 export function compareCodepoint(a: string, b: string): number {
@@ -178,7 +178,7 @@ export function validateBi02Query(query: Bi02RankingQuery): {
     )
   }
   const filters = normalizeFilters(query.filters)
-  if (query.source === 'legacy') {
+  if (query.source !== 'operational') {
     const unsupported: string[] = []
     if (filters.category !== null) unsupported.push('category')
     if (filters.brand !== null) unsupported.push('brand')
@@ -187,16 +187,14 @@ export function validateBi02Query(query: Bi02RankingQuery): {
     if (unsupported.length > 0) {
       throw new Bi02QueryValidationError(
         'unsupported_filter_for_source',
-        `A fonte "legacy" não suporta os filtros operacionais (${unsupported.join(', ')}); remova-os em vez de ler o total legado global.`,
+        `A fonte "${query.source}" não suporta os filtros operacionais (${unsupported.join(', ')}); remova-os em vez de ler o total legado global.`,
         unsupported,
       )
     }
   }
-  const source: ConcreteAnalyticsDataSource =
-    query.source === 'legacy' ? 'legacy' : 'operational'
   return {
     scope: {
-      source,
+      source: query.source,
       startDate: query.startDate,
       endDate: query.endDate,
       timezone: '',
@@ -269,6 +267,8 @@ function describeVariants(taxonomy: Bi02TaxonomyFacts): string {
  */
 export function resolveBi02Group(taxonomy: Bi02TaxonomyFacts, groupBy: Bi02GroupBy): ResolvedBi02Group {
   switch (groupBy) {
+    case 'product':
+      return productGroup(taxonomy.originalTitle)
     case 'category': {
       if (taxonomy.category === '') {
         return {
@@ -315,10 +315,15 @@ export function resolveBi02Group(taxonomy: Bi02TaxonomyFacts, groupBy: Bi02Group
   }
 }
 
-/** Grupo do legado: sem alias oficial, a entrada fica em classificação pendente. */
+// D-27: o nome exato identifica um produto, sem inferir marca, modelo ou alias.
+function productGroup(name: string): ResolvedBi02Group {
+  return { key: `product:${name}`, label: name, classification: 'explicit' }
+}
+
+/** Sem alias oficial, as dimensões de taxonomia ficam em classificação pendente. */
 export function resolveBi02LegacyGroup(
   alias: Bi02ConfirmedAlias | null,
-  groupBy: Bi02GroupBy,
+  groupBy: Exclude<Bi02GroupBy, 'product'>,
 ): ResolvedBi02Group {
   const pending: ResolvedBi02Group = {
     key: BI02_PENDING_CLASSIFICATION_GROUP_KEY,
@@ -701,6 +706,16 @@ export function resolveBi02Coverage(evidence: Bi02CoverageEvidence | undefined):
   }
 }
 
+function combinedCoverage(operation: Bi02CoverageSummary, history: Bi02CoverageSummary): Bi02CoverageSummary {
+  const bothComplete = operation.verified && history.verified
+  const anyCoverage = [operation, history].some(({ declared }) => declared === 'complete' || declared === 'partial')
+  return resolveBi02Coverage({
+    declared: bothComplete ? 'complete' : anyCoverage ? 'partial' : 'missing',
+    intervals: [...(operation.intervals ?? []), ...(history.intervals ?? [])],
+    note: [operation.note, history.note].filter(Boolean).join(' '),
+  })
+}
+
 function coverTotal<T>(
   metric: Bi02Metric<T>,
   coverage: Bi02CoverageSummary,
@@ -907,6 +922,7 @@ function buildProfitability(
   acc: GroupAccumulator,
   scope: Bi02ScopeSnapshot,
   coverage: Bi02CoverageSummary,
+  operationalCoverage: Bi02CoverageSummary,
 ): Bi02ProfitabilityMetrics {
   const net = acc.contributions.filter((item) => !item.returned)
   const returned = acc.contributions.filter((item) => item.returned)
@@ -931,7 +947,8 @@ function buildProfitability(
     net.length === 0 && acc.contributions.length > 0 ? 'no_net_units' : 'no_sales_in_period',
     'no_data',
   )
-  const cashReceivedCents = sumMetric(net, (item) => item.cash, 'no_sales_in_period', 'no_data')
+  const cashItems = scope.source === 'reconciled' ? net.filter((item) => item.source === 'operational') : net
+  const cashReceivedCents = sumMetric(cashItems, (item) => item.cash, 'no_sales_in_period', 'no_data')
 
   const knownNet = net.filter((item) => item.profit !== null)
   const unknownNetUnits = net.reduce((sum, item) => sum + (item.profit === null ? item.units : 0), 0)
@@ -1092,7 +1109,7 @@ function buildProfitability(
     netUnits,
     costBasisCounts: costBasisCounts as Bi02CostBasisCounts,
     recognizedRevenueCents: coverTotal(recognizedRevenueCents, coverage, netUnits),
-    cashReceivedCents: coverTotal(cashReceivedCents, coverage, netUnits),
+    cashReceivedCents: coverTotal(cashReceivedCents, operationalCoverage, cashItems.length),
     knownCostCents: knownNetCost,
     totalProfitCents: coverTotal(
       totalProfitCents,
@@ -1184,7 +1201,7 @@ function buildSellThrough(
     evidence: buildEvidence(
       scope,
       acc.group.key,
-      [...acc.sources],
+      isLegacy ? ['legacy'] : ['operational'],
       [...cohort.eventRefs, ...cohort.unresolvedRefs],
       evidenceEligibility,
     ),
@@ -1265,6 +1282,7 @@ function secondaryDirection(label: string | undefined): number {
 function rankGroups(
   groups: readonly Bi02GroupAnalytics[],
   coverage: Bi02CoverageSummary,
+  operationalCoverage: Bi02CoverageSummary,
 ): Readonly<Record<Bi02RankingMetric, Bi02Ranking>> {
   const unavailableUnranked = (
     group: Bi02GroupAnalytics,
@@ -1382,7 +1400,7 @@ function rankGroups(
   return {
     volume: buildRanking(coverage, 'volume', 'descending', ['gross_units_descending'], volumeCandidates, volumeUnranked),
     turnover: buildRanking(
-      coverage,
+      operationalCoverage,
       'turnover',
       'ascending',
       ['mean_days_ascending', 'sample_size_descending'],
@@ -1390,7 +1408,7 @@ function rankGroups(
       turnoverUnranked,
     ),
     sell_through: buildRanking(
-      coverage,
+      operationalCoverage,
       'sell_through',
       'descending',
       ['cohort_size_descending'],
@@ -1429,6 +1447,7 @@ function finalizeGroups(
   cohortEvidence: Bi02OperationalDataset['cohort'] | undefined,
   isLegacy: boolean,
   coverage: Bi02CoverageSummary,
+  operationalCoverage: Bi02CoverageSummary,
 ): Bi02GroupAnalytics[] {
   return [...accumulators.values()]
     .sort((a, b) => compareCodepoint(a.group.key, b.group.key))
@@ -1445,9 +1464,9 @@ function finalizeGroups(
         sources: ([...acc.sources] as ConcreteAnalyticsDataSource[]).sort(compareCodepoint),
         originalDescriptions,
         volume: buildVolume(acc, scope),
-        turnover: buildTurnover(acc, scope, coverage),
-        profitability: buildProfitability(acc, scope, coverage),
-        sellThrough: buildSellThrough(acc, scope, cohortEvidence, isLegacy, coverage),
+        turnover: buildTurnover(acc, scope, operationalCoverage),
+        profitability: buildProfitability(acc, scope, coverage, operationalCoverage),
+        sellThrough: buildSellThrough(acc, scope, cohortEvidence, isLegacy || !acc.sources.has('operational'), operationalCoverage),
       }
     })
 }
@@ -1775,7 +1794,9 @@ function addLegacy(
 ): number {
   for (const fact of dataset.sales) {
     const record = fact.record
-    const group = resolveBi02LegacyGroup(fact.alias, scope.groupBy)
+    const group = scope.groupBy === 'product'
+      ? productGroup(record.productName)
+      : resolveBi02LegacyGroup(fact.alias, scope.groupBy)
     const acc = getAccumulator(accumulators, group)
     acc.sources.add('legacy')
     const competence = record.competence
@@ -1828,7 +1849,7 @@ export interface BuildBi02RankingsParams {
 export function buildBi02Rankings(params: BuildBi02RankingsParams): Bi02RankingsResponse {
   const { companyId, query } = params
   const validated = validateBi02Query(query)
-  if (query.source === 'reconciled') {
+  if (query.source === 'reconciled' && query.groupBy !== 'product') {
     return {
       available: false,
       contractVersion: BI02_CONTRACT_VERSION,
@@ -1865,10 +1886,13 @@ export function buildBi02Rankings(params: BuildBi02RankingsParams): Bi02Rankings
     refs: [],
   }
   let legacyRecordsConsidered = 0
-  let scope: Bi02ScopeSnapshot
   const isLegacy = query.source === 'legacy'
+  const scope = {
+    ...validated.scope,
+    timezone: (isLegacy ? params.legacy : params.operational)?.timezone ?? '',
+  }
 
-  if (query.source === 'operational') {
+  if (!isLegacy) {
     if (params.operational === undefined) {
       throw new Bi02QueryValidationError(
         'dataset_missing_for_source',
@@ -1876,12 +1900,12 @@ export function buildBi02Rankings(params: BuildBi02RankingsParams): Bi02Rankings
       )
     }
     assertSameCompany(companyId, params.operational.companyId, 'Conjunto operacional')
-    scope = { ...validated.scope, timezone: params.operational.timezone }
     const added = addOperational(params.operational, scope, validated.startDay, validated.endDay, accumulators)
     accounting = added.accounting
     unattributed = added.unattributed
     adjustments = added.adjustments
-  } else {
+  }
+  if (query.source !== 'operational') {
     if (params.legacy === undefined) {
       throw new Bi02QueryValidationError(
         'dataset_missing_for_source',
@@ -1889,7 +1913,9 @@ export function buildBi02Rankings(params: BuildBi02RankingsParams): Bi02Rankings
       )
     }
     assertSameCompany(companyId, params.legacy.companyId, 'Conjunto legado')
-    scope = { ...validated.scope, timezone: params.legacy.timezone }
+    if (params.legacy.timezone !== scope.timezone) {
+      throw new RangeError('As fontes de vendas têm fusos diferentes.')
+    }
     legacyRecordsConsidered = addLegacy(
       params.legacy,
       scope,
@@ -1899,9 +1925,12 @@ export function buildBi02Rankings(params: BuildBi02RankingsParams): Bi02Rankings
     )
   }
 
-  const coverage = resolveBi02Coverage(
+  const primaryCoverage = resolveBi02Coverage(
     isLegacy ? params.legacy?.coverage : params.operational?.coverage,
   )
+  const coverage = query.source === 'reconciled'
+    ? combinedCoverage(primaryCoverage, resolveBi02Coverage(params.legacy?.coverage))
+    : primaryCoverage
   const groups = finalizeGroups(
     accumulators,
     scope,
@@ -1909,6 +1938,7 @@ export function buildBi02Rankings(params: BuildBi02RankingsParams): Bi02Rankings
     params.operational?.cohort,
     isLegacy,
     coverage,
+    primaryCoverage,
   )
   const narrowFilterActive =
     scope.filters.category !== null ||
@@ -1924,7 +1954,7 @@ export function buildBi02Rankings(params: BuildBi02RankingsParams): Bi02Rankings
         unattributed.unknownImpactCount,
         null,
       ),
-      coverage,
+      primaryCoverage,
       unattributed.count - unattributed.unknownImpactCount,
     ),
     narrowFilterActive,
@@ -1936,7 +1966,7 @@ export function buildBi02Rankings(params: BuildBi02RankingsParams): Bi02Rankings
     contractVersion: BI02_CONTRACT_VERSION,
     scope,
     groups,
-    rankings: rankGroups(groups, coverage),
+    rankings: rankGroups(groups, coverage, primaryCoverage),
     sampleFilterEffect: computeSampleFilterEffect(groups, scope.minSample),
     scopeAccounting: { ...accounting, legacyRecordsConsidered },
     unattributedAdjustments: unattributed,

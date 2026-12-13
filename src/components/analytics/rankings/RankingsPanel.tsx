@@ -8,7 +8,6 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
-  ANALYTICS_DATA_SOURCE_LABELS,
   BI02_GROUP_BY_LABELS,
   type Bi02AnalyticsService,
   type Bi02GroupAnalytics,
@@ -31,6 +30,7 @@ import {
   BASE_TAGS,
   RANKING_DEFINITIONS,
   RANKING_ORDER,
+  RANKING_SOURCES,
   coverageTag,
   createDefaultBi02Query,
   describeRankingsWindow,
@@ -258,11 +258,10 @@ function RankingsWorkspace({
         <Card
           id="titulo-bi02-conciliada"
           title="Rankings conciliados indisponíveis"
-          description="A visão conjunta depende da conciliação entre operações do aplicativo e histórico legado."
+          description="A visão conjunta está disponível por produto."
         >
           <Notice tone="attention" role="note">
-            <strong>Nenhum ranking foi calculado.</strong> Somar as duas fontes agora contaria duas vezes uma venda que está nos
-            dois registros. Escolha a fonte operacional ou a legada para consultar.
+            <strong>Nenhum ranking foi calculado.</strong> Escolha Produto em Agrupar por e aplique a consulta.
           </Notice>
         </Card>
       ) : null}
@@ -280,7 +279,7 @@ function RankingsWorkspace({
             className="hm-surface flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl p-4"
           >
             <p className="text-sm text-[var(--hm-text)]">
-              <strong>{windowLabel}</strong> · {ANALYTICS_DATA_SOURCE_LABELS[report.scope.source]} · por{' '}
+              <strong>{windowLabel}</strong> · {RANKING_SOURCES[report.scope.source]} · por{' '}
               {BI02_GROUP_BY_LABELS[report.scope.groupBy].toLowerCase()} ·{' '}
               {scopeFilters.length > 0 ? `filtros: ${scopeFilters.join(', ')}` : 'sem filtros'} · amostra mínima{' '}
               {formatCount(report.scope.minSample)} · {formatCount(report.groups.length)} grupo(s)
@@ -345,7 +344,10 @@ function RankingsWorkspace({
                     </dd>
                   </div>
                 </dl>
-                {report.coverage.verified ? null : (
+                {report.scope.source === 'reconciled' && (metric === 'turnover' || metric === 'sell_through') ? (
+                  <Notice tone="action" role="note">Este ranking considera apenas a operação.</Notice>
+                ) : null}
+                {ranking?.coverage.verified ? null : (
                   <Notice tone="attention" role="note">
                     A cobertura do recorte não está verificada: totais aparecem como parciais, razões e sell-through ficam
                     indisponíveis, e os grupos afetados saem da ordenação com o motivo.

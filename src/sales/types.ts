@@ -1076,7 +1076,37 @@ export interface SalesAdjustmentOperations {
   ): Promise<SaleResult<AbandonedSaleAdjustmentCommand>>
 }
 
+export interface LegacySalesQuery {
+  readonly month: string
+  readonly search: string
+  readonly after: string | null
+}
+
+export interface LegacySalesPage {
+  readonly companyId: string
+  readonly nextAfter: string | null
+  readonly totals: {
+    readonly sales: number
+    readonly missingCost: number
+    readonly revenueCents: bigint | null
+    readonly costCents: bigint | null
+    readonly profitCents: bigint | null
+  }
+  readonly items: readonly {
+    readonly id: string
+    readonly batchId: string
+    readonly fileName: string
+    readonly product: string
+    readonly quantity: number
+    readonly year: number
+    readonly month: number
+    readonly costCents: bigint | null
+    readonly revenueCents: bigint
+  }[]
+}
+
 export interface SalesService extends Partial<WarrantyOperations> {
+  listLegacySales?(companyId: string, query: LegacySalesQuery): Promise<SaleResult<LegacySalesPage>>
   listSales(
     companyId: string,
     query?: Partial<SaleListQuery>,
