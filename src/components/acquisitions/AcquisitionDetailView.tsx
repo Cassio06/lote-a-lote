@@ -1,3 +1,5 @@
+import { PageHeader } from '../layout/PageHeader'
+import './acquisitionTables.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   clearAllPendingCommandMarkers,
@@ -911,27 +913,38 @@ export function AcquisitionDetailView({
   }, [detail])
 
   return (
-    <div className="mx-auto flex w-full flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
-        >
-          <ArrowLeftIcon className="h-4 w-4 shrink-0" />
-          <span>{backLabel}</span>
-        </button>
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
+      <PageHeader
+        title={detail?.acquisition.title ?? 'Detalhe da aquisição'}
+        context={detail && (
+          <span className="flex flex-wrap items-center gap-2">
+            {ACQUISITION_TYPE_LABELS[detail.acquisition.acquisition_type]}
+            <AllocationStatusBadge status={detail.allocationStatus} />
+          </span>
+        )}
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+            >
+              <ArrowLeftIcon className="h-4 w-4 shrink-0" />
+              <span>{backLabel}</span>
+            </button>
 
-        <button
-          type="button"
-          onClick={triggerReload}
-          disabled={state.status === 'loading'}
-          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
-        >
-          <RefreshIcon className="h-4 w-4 shrink-0" />
-          <span>Recarregar</span>
-        </button>
-      </div>
+            <button
+              type="button"
+              onClick={triggerReload}
+              disabled={state.status === 'loading'}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshIcon className="h-4 w-4 shrink-0" />
+              <span>Recarregar</span>
+            </button>
+          </>
+        }
+      />
 
       {banner ? (
         <div
@@ -966,9 +979,9 @@ export function AcquisitionDetailView({
           <div className="flex items-start gap-2.5">
             <AlertTriangleIcon className="mt-0.5 h-5 w-5 shrink-0 text-[var(--hm-attention)]" />
             <div>
-              <h1 className="text-lg font-bold text-[var(--hm-text)]">
+              <h2 className="text-lg font-bold text-[var(--hm-text)]">
                 Não foi possível abrir esta aquisição
-              </h1>
+              </h2>
               <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">{state.message}</p>
             </div>
           </div>
@@ -983,7 +996,7 @@ export function AcquisitionDetailView({
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
             >
               Voltar à lista
             </button>
@@ -994,45 +1007,25 @@ export function AcquisitionDetailView({
       {detail ? (
         <>
           <section
-            aria-labelledby="titulo-detalhe-aquisicao"
-            className="hm-surface flex flex-col gap-5 rounded-2xl p-4 sm:p-6"
+            aria-label="Resumo da aquisição"
+            className="hm-surface flex min-w-0 flex-col gap-6 rounded-2xl p-4 sm:p-6"
           >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="hm-badge-action inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold">
-                    {ACQUISITION_TYPE_LABELS[detail.acquisition.acquisition_type]}
-                  </span>
-                  <AllocationStatusBadge status={detail.allocationStatus} />
-                </div>
-                <h1
-                  id="titulo-detalhe-aquisicao"
-                  className="mt-2 break-words text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl"
-                >
-                  {detail.acquisition.title}
-                </h1>
-                <p className="mt-1 text-xs text-[var(--hm-text-muted)]">
-                  ID da aquisição: <span className="font-mono break-all">{detail.acquisition.id}</span>
-                </p>
-              </div>
-            </div>
-
-            <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="hm-surface-subtle rounded-xl p-3.5">
+            <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 xl:gap-6">
+              <div className="hm-surface rounded-2xl p-4 sm:p-6">
                 <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
                   Competência da compra
                 </dt>
-                <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
+                <dd className="mt-2 text-xl font-semibold break-words tabular-nums text-[var(--hm-text)]">
                   {formatIsoDatePtBr(detail.acquisition.competence_date)}
                 </dd>
               </div>
 
-              <div className="hm-surface-subtle rounded-xl p-3.5">
+              <div className="hm-surface rounded-2xl p-4 sm:p-6">
                 <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
                   Valor contratado (produtos)
                 </dt>
-                <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
-                  {formatBrlCents(detail.acquisition.contracted_amount_cents, 'Desconhecido (nulo)')}
+                <dd className="mt-2 text-xl font-semibold break-words tabular-nums text-[var(--hm-text)]">
+                  {formatBrlCents(detail.acquisition.contracted_amount_cents, 'Sem dado')}
                 </dd>
                 {freightInfo ? (
                   <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
@@ -1041,31 +1034,31 @@ export function AcquisitionDetailView({
                 ) : null}
               </div>
 
-              <div className="hm-surface-subtle rounded-xl p-3.5">
+              <div className="hm-surface rounded-2xl p-4 sm:p-6">
                 <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
                   Base distribuível · unidades
                 </dt>
-                <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
-                  {formatBrlCents(distributableBaseCents, 'Desconhecida (nula)')}
+                <dd className="mt-2 text-xl font-semibold break-words tabular-nums text-[var(--hm-text)]">
+                  {formatBrlCents(distributableBaseCents, 'Sem dado')}
                 </dd>
                 <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
                   {detail.items.length} {detail.items.length === 1 ? 'unidade vinculada' : 'unidades vinculadas'}
                 </dd>
               </div>
 
-              <div className="hm-surface-subtle rounded-xl p-3.5">
+              <div className="hm-surface rounded-2xl p-4 sm:p-6">
                 <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
                   Total alocado
                 </dt>
-                <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
-                  {detail.allocationStatus === 'pending'
-                    ? 'Pendente (nulo)'
-                    : detail.allocationStatus === 'unknown_cost'
-                      ? 'Desconhecido (nulo)'
-                      : formatBrlCents(detail.allocatedSumCents)}
+                <dd className="mt-2 text-xl font-semibold break-words tabular-nums text-[var(--hm-text)]">
+                  {formatBrlCents(detail.allocatedSumCents, 'Sem dado')}
                 </dd>
               </div>
             </dl>
+
+            <p className="text-xs text-[var(--hm-text-muted)]">
+              ID da aquisição: <span className="font-mono break-all">{detail.acquisition.id}</span>
+            </p>
 
             {detail.acquisition.notes ? (
               <div className="hm-surface-subtle rounded-xl p-3.5 text-sm text-[var(--hm-text-secondary)]">
@@ -1309,7 +1302,7 @@ export function AcquisitionDetailView({
                                   [item.id]: event.target.value,
                                 }))
                               }}
-                              className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] disabled:opacity-60"
+                              className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] disabled:opacity-60"
                             />
                             {previewCost !== null ? (
                               <span className="text-xs font-semibold text-[var(--hm-gain)]">
@@ -1339,7 +1332,7 @@ export function AcquisitionDetailView({
                                 }))
                               }}
                               placeholder="Ex.: 500,00 ou 0,00"
-                              className="min-h-11 w-full rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] disabled:opacity-60"
+                              className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] disabled:opacity-60"
                             />
                           </>
                         )}
@@ -1363,7 +1356,7 @@ export function AcquisitionDetailView({
                     setEditorOpen(false)
                     setAllocError(null)
                   }}
-                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -1373,7 +1366,7 @@ export function AcquisitionDetailView({
                     type="button"
                     disabled={allocSubmitting || allocChecking || allocAbandoning}
                     onClick={() => void handleVerifyAllocationOnServer()}
-                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:opacity-60 cursor-pointer"
                   >
                     <RefreshIcon className="h-4 w-4 shrink-0" />
                     <span>
@@ -1387,7 +1380,7 @@ export function AcquisitionDetailView({
                     type="button"
                     disabled={allocSubmitting || allocChecking || allocAbandoning}
                     onClick={() => void handleAbandonAllocationOnServer()}
-                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-attention-soft)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-attention)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:bg-[var(--hm-surface-elevated)] disabled:opacity-60 cursor-pointer"
                   >
                     <span>
                       {allocAbandoning
@@ -1464,7 +1457,7 @@ export function AcquisitionDetailView({
                       setOpenObNotice(null)
                       setOpenObForm(true)
                     }}
-                    className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] sm:text-sm cursor-pointer"
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] sm:text-sm cursor-pointer"
                   >
                     Abrir obrigação financeira
                   </button>
@@ -1527,7 +1520,7 @@ export function AcquisitionDetailView({
                                 )
                               }
                             }}
-                            className="min-h-10 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                            className="min-h-11 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                           >
                             <option value="acquisition_supplier">Fornecedor de compra</option>
                             {detail.acquisition.freight_mode === 'additional' &&
@@ -1554,7 +1547,7 @@ export function AcquisitionDetailView({
                               setOpenObAmountInput(e.target.value)
                               setOpenObError(null)
                             }}
-                            className="min-h-10 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                            className="min-h-11 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                           />
                         </div>
                         {!openObPayNow ? (
@@ -1570,7 +1563,7 @@ export function AcquisitionDetailView({
                               type="date"
                               value={openObDueDate}
                               onChange={(e) => setOpenObDueDate(e.target.value)}
-                              className="min-h-10 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                              className="min-h-11 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                             />
                           </div>
                         ) : null}
@@ -1587,11 +1580,11 @@ export function AcquisitionDetailView({
                             maxLength={160}
                             value={openObCounterparty}
                             onChange={(e) => setOpenObCounterparty(e.target.value)}
-                            className="min-h-10 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                            className="min-h-11 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                           />
                         </div>
                       </div>
-                      <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs text-[var(--hm-text)]">
+                      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-[var(--hm-text)]">
                         <input
                           type="checkbox"
                           checked={openObPayNow}
@@ -1621,7 +1614,7 @@ export function AcquisitionDetailView({
                                 setOpenObPayDate(e.target.value)
                                 setOpenObError(null)
                               }}
-                              className="min-h-10 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                              className="min-h-11 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                             />
                           </div>
                           <div className="flex flex-col gap-1">
@@ -1635,7 +1628,7 @@ export function AcquisitionDetailView({
                               id="acq-open-ob-method"
                               value={openObPayMethod}
                               onChange={(e) => setOpenObPayMethod(e.target.value as PaymentMethod | '')}
-                              className="min-h-10 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
+                              className="min-h-11 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)]"
                             >
                               <option value="">Não informado</option>
                               {PAYMENT_METHOD_OPTIONS.map((opt) => (
@@ -1654,14 +1647,14 @@ export function AcquisitionDetailView({
                             setOpenObForm(false)
                             setOpenObError(null)
                           }}
-                          className="inline-flex min-h-10 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] cursor-pointer"
+                          className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] cursor-pointer"
                         >
                           Cancelar
                         </button>
                         <button
                           type="button"
                           onClick={handlePrepareOpenAcqObligationReview}
-                          className="inline-flex min-h-10 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2 text-xs font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
+                          className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2 text-xs font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] cursor-pointer"
                         >
                           Revisar obrigação
                         </button>
@@ -1703,7 +1696,7 @@ export function AcquisitionDetailView({
                         }
                         const immediateOutflow = reviewPayload.initialPaymentCents ?? null
                         return (
-                          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                          <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 xl:gap-6">
                             <div>
                               <dt className="text-xs text-[var(--hm-text-muted)]">Origem</dt>
                               <dd className="text-xs font-bold text-[var(--hm-text)] sm:text-sm">
@@ -1765,7 +1758,7 @@ export function AcquisitionDetailView({
                                 openObAmountInputRef.current?.focus()
                               }, 0)
                             }}
-                            className="inline-flex min-h-10 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] cursor-pointer"
+                            className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] cursor-pointer"
                           >
                             Editar dados
                           </button>
@@ -1775,7 +1768,7 @@ export function AcquisitionDetailView({
                               type="button"
                               disabled={isOpenObBusy}
                               onClick={() => void handleCheckOpenAcqObligationOnServer()}
-                              className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] cursor-pointer"
+                              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-text)] cursor-pointer"
                             >
                               <RefreshIcon className="h-4 w-4 shrink-0" />
                               <span>
@@ -1786,7 +1779,7 @@ export function AcquisitionDetailView({
                               type="button"
                               disabled={isOpenObBusy}
                               onClick={() => void handleAbandonOpenAcqObligationOnServer()}
-                              className="inline-flex min-h-10 items-center justify-center rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-attention-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-attention)] cursor-pointer"
+                              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-attention-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-attention)] cursor-pointer"
                             >
                               {openObAbandoning
                                 ? 'Cancelando...'
@@ -1800,7 +1793,7 @@ export function AcquisitionDetailView({
                             type="button"
                             disabled={isOpenObBusy}
                             onClick={() => void handleConfirmOpenAcqObligation()}
-                            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2 text-xs font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
+                            className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--hm-action)] px-4 py-2 text-xs font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:opacity-60 cursor-pointer"
                           >
                             {openObSubmitting
                               ? 'Confirmando...'
@@ -1859,7 +1852,7 @@ export function AcquisitionDetailView({
                         <button
                           type="button"
                           onClick={() => onOpenObligation(ob.id)}
-                          className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
                           {ob.remainingAmountCents > 0 ? 'Pagar / detalhes' : 'Ver pagamentos'}
                         </button>
@@ -1893,49 +1886,42 @@ export function AcquisitionDetailView({
                 Nenhuma unidade física vinculada a esta aquisição.
               </p>
             ) : (
-              <ul className="flex flex-col gap-2.5">
-                {detail.items.map((item, index) => (
-                  <li
-                    key={item.id}
-                    className="hm-surface-subtle flex flex-col gap-2 rounded-xl p-3.5 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="hm-badge-action inline-flex rounded-md px-2 py-0.5 font-mono text-xs font-bold">
-                          {item.sku}
-                        </span>
-                        <span className="rounded-md border border-[var(--hm-border)] bg-[var(--hm-surface)] px-2 py-0.5 text-xs font-medium text-[var(--hm-text-secondary)]">
-                          {OPERATIONAL_STATUS_LABELS[item.operational_status]}
-                        </span>
-                      </div>
-                      <p className="mt-1.5 break-words text-sm font-semibold text-[var(--hm-text)]">
-                        #{index + 1} · {item.title}
-                      </p>
-                      <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-                        {item.category} · {ITEM_CONDITION_LABELS[item.condition]}
-                        {item.brand ? ` · ${item.brand}` : ''}
-                        {item.model ? ` ${item.model}` : ''}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[11px] break-all text-[var(--hm-text-muted)]">
-                        ID: {item.id}
-                      </p>
-                    </div>
-
-                    <div className="sm:text-right">
-                      <p className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                        Custo alocado
-                      </p>
-                      <p className="mt-0.5 text-sm font-bold text-[var(--hm-text)]">
-                        {item.allocated_cost_cents !== null
-                          ? formatBrlCents(item.allocated_cost_cents)
-                          : detail.allocationStatus === 'pending'
-                            ? 'Pendente (nulo)'
-                            : 'Desconhecido (nulo)'}
-                      </p>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <div className="acquisition-table-scroll">
+                <table className="acquisition-table acquisition-table-cards" role="table" aria-labelledby="titulo-unidades-vinculadas">
+                  <thead role="rowgroup">
+                    <tr role="row">
+                      <th role="columnheader" scope="col">Unidade</th>
+                      <th role="columnheader" scope="col">Status</th>
+                      <th role="columnheader" scope="col" className="text-right">Custo alocado</th>
+                    </tr>
+                  </thead>
+                  <tbody role="rowgroup">
+                    {detail.items.map((item, index) => (
+                      <tr key={item.id} role="row">
+                        <th role="rowheader" scope="row" className="font-normal">
+                          <p className="font-semibold">#{index + 1} · {item.title}</p>
+                          <p className="mt-1 text-xs text-[var(--hm-text-secondary)]">
+                            {item.category} · {ITEM_CONDITION_LABELS[item.condition]}
+                            {item.brand ? ` · ${item.brand}` : ''}
+                            {item.model ? ` ${item.model}` : ''}
+                          </p>
+                          <p className="mt-1 font-mono text-xs text-[var(--hm-text-muted)]">
+                            {item.sku} · ID: {item.id}
+                          </p>
+                        </th>
+                        <td role="cell" data-label="Status">
+                          <span className="hm-surface-subtle inline-block rounded-full px-2.5 py-1 text-xs font-semibold">
+                            {OPERATIONAL_STATUS_LABELS[item.operational_status]}
+                          </span>
+                        </td>
+                        <td role="cell" data-label="Custo alocado" className="text-right font-semibold">
+                          {formatBrlCents(item.allocated_cost_cents, 'Sem dado')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </section>
 

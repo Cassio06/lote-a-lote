@@ -600,7 +600,7 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     )
 
     expect(await screen.findByText('Kit Pendente D-04')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Ver detalhe' }))
+    await user.click(screen.getByRole('button', { name: 'Ver detalhe de Kit Pendente D-04' }))
 
     expect(await screen.findByText(/Alocação inicial de custo pendente \(D-04\)/i)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Concluir primeira alocação de custo' }))
