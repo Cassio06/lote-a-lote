@@ -204,6 +204,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     )
     expect(screen.queryByRole('navigation', { name: 'Navegação principal' })).not.toBeInTheDocument()
 
+    expect(screen.getByTestId('logo-mark')).toHaveAttribute('aria-hidden', 'true')
     expect(document.documentElement.dataset.theme).toBe('dark')
   })
 
@@ -214,6 +215,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     render(<App authServiceOverride={fake.service} configurationIssueOverride={null} />)
 
     expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Lote a Lote/i })).toBeInTheDocument()
+    expect(screen.getByTestId('logo-mark')).toBeInTheDocument()
     expect(screen.queryByText(/criar conta|cadastrar/i)).not.toBeInTheDocument()
     expect(() => fake.service.rejectPublicSignUp()).toThrow(/Cadastro público desabilitado/i)
 
@@ -234,6 +236,8 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(await screen.findByRole('heading', { level: 1, name: 'Loja Teste Hardware' })).toBeInTheDocument()
     expect(document.documentElement.dataset.theme).toBe('dark')
 
+    const sidebar = screen.getByLabelText('Navegação lateral do aplicativo')
+    expect(within(sidebar).getByTestId('logo-mark')).toBeInTheDocument()
     const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
     expect(within(mainNav).queryByRole('button', { name: 'Aparência' })).toBeNull()
 
