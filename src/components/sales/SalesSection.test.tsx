@@ -106,14 +106,16 @@ describe('NEG-02 · lista de vendas', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Carregando vendas')
     const totals = await screen.findByRole('region', { name: 'Totais do recorte' })
     expect(totals).toHaveTextContent('Somam 1 venda')
-    expect(within(totals).getByText('Competência (pela entrega)')).toBeInTheDocument()
-    expect(within(totals).getByText('Previsão e caixa pendente')).toBeInTheDocument()
+    await user.click(within(totals).getByRole('button', { name: 'Sobre os totais de vendas' }))
+    const hint = within(totals).getByRole('tooltip')
+    expect(hint).toHaveTextContent('Competência (pela entrega)')
+    expect(hint).toHaveTextContent('Previsão e caixa pendente')
     expect(within(totals).getByText(money('R$ 220,00'))).toBeInTheDocument()
     // Cobrado e a receber: dois totais distintos com o mesmo valor.
     expect(within(totals).getAllByText(money('R$ 900,00'), { selector: 'dd' })).toHaveLength(2)
 
     const open = screen.getByRole('button', { name: 'Abrir venda: Cliente Sintético · SKU-0001' })
-    open.focus()
+    act(() => open.focus())
     await user.keyboard('{Enter}')
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Venda para Cliente Sintético' }),
@@ -173,7 +175,7 @@ describe('NEG-02 · lista de vendas', () => {
     })
     renderSection(service)
 
-    const toggle = await screen.findByRole('button', { name: 'Mais filtros' })
+    const toggle = await screen.findByRole('button', { name: 'Filtros' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByLabelText('Recebível')).not.toBeVisible()
 
@@ -183,8 +185,8 @@ describe('NEG-02 · lista de vendas', () => {
     await user.selectOptions(screen.getByLabelText('Custo'), 'incomplete')
     await user.type(screen.getByLabelText('Entrega a partir de'), '2026-12-01')
     await user.type(screen.getByLabelText('Buscar venda'), 'SKU')
-    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
-    expect(screen.getByRole('button', { name: /Ocultar filtros \(3\)/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
+    expect(screen.getByRole('button', { name: /Filtros \(4\)/ })).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: 'Próxima' }))
 
     expect(await screen.findByText('Cliente página 2')).toBeInTheDocument()
@@ -221,12 +223,12 @@ describe('NEG-02 · lista de vendas', () => {
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
     expect(await screen.findByText(/Nenhuma venda registrada/)).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Mais filtros' }))
+    await user.click(screen.getByRole('button', { name: 'Filtros' }))
     await user.selectOptions(screen.getByLabelText('Origem'), 'reservation_conversion')
-    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
     expect(await screen.findByText(/Nenhuma venda neste recorte/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Limpar filtros' }))
-    expect(await screen.findByRole('rowheader', { name: /^Cliente Sintético/ })).toBeInTheDocument()
+    expect(await screen.findByRole('cell', { name: /^Cliente Sintético/ })).toBeInTheDocument()
   })
 
   it('encerra a seção e limpa os marcadores quando a sessão expira na leitura', async () => {
@@ -908,9 +910,8 @@ describe('NEG-02 · detalhe da venda', () => {
 
     const source = await screen.findByRole('region', { name: 'Reserva convertida' })
     expect(source).toHaveTextContent('a conversão não criou nova entrada')
-    expect(within(source).getByRole('list', { name: 'Recibos da reserva' })).toHaveTextContent(
-      'recebido em 28/11/2026',
-    )
+    const receipts = within(source).getByRole('table', { name: 'Recibos da reserva' })
+    expect(within(receipts).getByRole('cell', { name: '28/11/2026' })).toBeInTheDocument()
     const receivable = screen.getByText('Sinal já creditado')
     expect(receivable.nextElementSibling).toHaveTextContent(money('R$ 500,00'))
     expect(screen.getByText('Saldo a receber').nextElementSibling).toHaveTextContent(money('R$ 1.000,00'))
@@ -953,7 +954,7 @@ describe('NEG-02 · detalhe da venda', () => {
     renderSection(service, open)
 
     expect(await screen.findByText('1 de 2 unidades sem custo conhecido')).toBeInTheDocument()
-    expect(screen.getAllByText('Lucro')[0]!.nextElementSibling).toHaveTextContent('Indisponível')
+    expect(screen.getAllByText('Lucro')[0]!.nextElementSibling).toHaveTextContent('Sem dado')
     expect(screen.getAllByText('Custo desconhecido').length).toBeGreaterThan(0)
   })
 
@@ -1291,12 +1292,12 @@ describe('BI-04 · entrada por initialQuery no SalesSection', () => {
     renderSection(service, { initialQuery })
 
     await waitFor(() => expect(service.listSales).toHaveBeenCalledWith('comp-1', initialQuery))
-    const toggle = await screen.findByRole('button', { name: /Mais filtros \(1\)/ })
+    const toggle = await screen.findByRole('button', { name: /Filtros \(1\)/ })
     await user.click(toggle)
     expect(screen.getByLabelText('Recebível')).toHaveValue('open_or_partial')
 
     await user.selectOptions(screen.getByLabelText('Recebível'), 'all')
-    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
     await waitFor(() =>
       expect(service.listSales).toHaveBeenLastCalledWith('comp-1', DEFAULT_SALE_LIST_QUERY),
     )
@@ -1317,7 +1318,7 @@ describe('BI-04 · entrada por initialQuery no SalesSection', () => {
     ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Voltar às vendas' }))
     await waitFor(() => expect(service.listSales).toHaveBeenCalledWith('comp-1', initialQuery))
-    expect(screen.getByRole('button', { name: /Mais filtros \(1\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Filtros \(1\)/ })).toBeInTheDocument()
   })
 })
 

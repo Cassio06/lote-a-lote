@@ -1,3 +1,5 @@
+import { DataTable } from '../ui/DataTable'
+import { InfoHint } from '../ui/InfoHint'
 import { PageHeader } from '../layout/PageHeader'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { formatIsoDatePtBr as date, generateIdempotencyKey } from '../../domain/acquisitions'
@@ -97,7 +99,7 @@ export function WarrantyList({ query, onChange, onOpen, onBack, ...source }: Sou
   return (
     <>
       <PageHeader title="Garantias" headingRef={heading}
-        context="Alertas incluem vencimentos de hoje até os próximos 30 dias e atendimentos abertos."
+        hint={<InfoHint label="Sobre alertas de garantia">Alertas incluem vencimentos de hoje até os próximos 30 dias e atendimentos abertos.</InfoHint>}
         actions={<>
           <button type="button" className={SECONDARY_BUTTON} onClick={onBack}>Voltar às vendas</button>
           <button type="button" className={SECONDARY_BUTTON} onClick={() => setReload(reload + 1)}>Atualizar garantias</button>
@@ -114,19 +116,19 @@ export function WarrantyList({ query, onChange, onOpen, onBack, ...source }: Sou
           <>
             <p role="status" className={muted}>{total} {total === 1 ? 'venda' : 'vendas'} · {date(today)} ({timezone})</p>
             {items.length === 0 && <Notice>Nenhuma venda neste filtro. Selecione “Todas as vendas” para informar uma garantia.</Notice>}
-            <ul className="flex flex-col gap-3">
-              {items.map(s => (
-                <li key={s.saleId} className="hm-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 text-sm">
-                  <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1 break-words">
-                    <strong>{s.item}{s.itemCount > 1 ? ' + ' + (s.itemCount - 1) : ''}</strong>
-                    <p className={muted}>{s.customer ?? 'Cliente não informado'} · Entrega em {date(s.deliveryDate)}</p>
-                    <Status sale={s} />
-                  </div>
-                  <button className={SECONDARY_BUTTON} onClick={() => onOpen(s.saleId)}
-                    aria-label={'Abrir venda de ' + s.item}>Abrir venda</button>
-                </li>
-              ))}
-            </ul>
+            {items.length > 0 && (
+              <DataTable label="Garantias" rows={items} rowKey={(sale) => sale.saleId}
+                openRow={(sale) => ({ label: 'Abrir venda de ' + sale.item, onClick: () => onOpen(sale.saleId) })}
+                columns={[
+                  { label: 'Unidades', cell: (sale) => (
+                    <strong>{sale.item}{sale.itemCount > 1 ? ' + ' + (sale.itemCount - 1) : ''}</strong>
+                  ) },
+                  { label: 'Cliente', cell: (sale) => sale.customer ?? 'Cliente não informado' },
+                  { label: 'Entrega', cell: (sale) => date(sale.deliveryDate) },
+                  { label: 'Situação', cell: (sale) => <Status sale={sale} /> },
+                ]}
+              />
+            )}
             {(offset > 0 || total > items.length) && (
               <div className={actions}>
                 <button className={SECONDARY_BUTTON} disabled={!offset}
@@ -302,7 +304,7 @@ function WarrantyContent({ page, detail, locked, controller, companyId, onFlowOp
             {history.length ? 'Corrigir garantia' : 'Informar garantia'}
           </button>
           {sale.coverage === 'covered' && (
-            <button id="novo-atendimento" className={PRIMARY_BUTTON} disabled={busy} onClick={e => edit('open', e.currentTarget)}>Novo atendimento</button>
+            <button id="novo-atendimento" className={SECONDARY_BUTTON} disabled={busy} onClick={e => edit('open', e.currentTarget)}>Novo atendimento</button>
           )}
         </div>
       )}
@@ -327,7 +329,7 @@ function WarrantyContent({ page, detail, locked, controller, companyId, onFlowOp
 
 export function SaleWarranty(props: DetailProps & { onRefresh: () => void }) {
   return (
-    <Panel id="garantia-venda" title="Garantia da venda">
+    <Panel compact id="garantia-venda" title="Garantia da venda">
       <WarrantyRead {...props} saleId={props.detail.sale.id}>
         {page => page.items[0]?.saleVersion === props.detail.sale.version
           ? <WarrantyContent {...props} page={page} />

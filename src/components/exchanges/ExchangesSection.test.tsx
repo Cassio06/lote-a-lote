@@ -161,10 +161,10 @@ describe('NEG-03 · lista de trocas', () => {
       data: exchangesPage({ items: [], filteredTotalCount: 0 }),
     })
     await user.type(screen.getByLabelText('Buscar troca'), '  GPU-Z ')
-    await user.click(screen.getByRole('button', { name: 'Mais filtros' }))
+    await user.click(screen.getByRole('button', { name: 'Filtros' }))
     await user.selectOptions(screen.getByLabelText('Volta'), 'without_boot')
     await user.selectOptions(screen.getByLabelText('Desfecho das recebidas'), 'fully_resold')
-    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
 
     expect(await screen.findByText('Nenhuma troca neste recorte de busca e filtros.')).toBeInTheDocument()
     const last = service.listExchanges.mock.calls.at(-1)!
@@ -956,8 +956,8 @@ describe('NEG-03 · detalhe, cadeia e caixa em datas reais', () => {
     expect(boot).toHaveTextContent('Lançamento cash-boot-1')
 
     const chain = screen.getByRole('region', { name: 'Cadeia e caixa em datas reais' })
-    const events = within(chain).getByRole('list', { name: 'Movimentos de caixa da cadeia' })
-    const rows = within(events).getAllByRole('listitem')
+    const events = within(chain).getByRole('table', { name: 'Movimentos de caixa da cadeia' })
+    const rows = within(events).getAllByRole('row').slice(1)
     expect(rows).toHaveLength(3)
     // Cada parcela aparece uma vez, na sua própria data efetiva, sem imputar a data da entrega.
     expect(rows[0]).toHaveTextContent('07/12/2026 · Volta recebida em troca')
@@ -965,13 +965,13 @@ describe('NEG-03 · detalhe, cadeia e caixa em datas reais', () => {
     expect(rows[2]).toHaveTextContent('09/02/2027 · Recebimento de venda')
     expect(within(chain).getByText('Caixa da cadeia').parentElement).toHaveTextContent('R$ 2.250,00')
     // Kit de origem mista separado do caixa exclusivo da cadeia.
-    const kit = within(chain).getByRole('list', { name: 'Movimentos de kit de origem mista' })
+    const kit = within(chain).getByRole('table', { name: 'Movimentos de kit de origem mista' })
     expect(kit).toHaveTextContent('15/02/2027')
     expect(within(events).queryByText(/15\/02\/2027/)).toBeNull()
     expect(chain).toHaveTextContent('Kit de origem mista')
     expect(chain).toHaveTextContent('não é rateado por peça')
     // Competência do lucro pelo mês da revenda.
-    const months = within(chain).getByRole('list', { name: 'Lucro por mês de competência' })
+    const months = within(chain).getByRole('table', { name: 'Lucro por mês de competência' })
     expect(months).toHaveTextContent('01/2027')
     expect(months).toHaveTextContent('R$ 855,56')
 
@@ -1148,8 +1148,8 @@ describe('NEG-03 · detalhe, cadeia e caixa em datas reais', () => {
     expect(chain).toHaveTextContent('reembolsos de R$ 400,00')
     expect(chain).toHaveTextContent('recuperações de R$ 25,00')
 
-    const postSale = within(chain).getByRole('list', { name: 'Reembolsos e recuperações da cadeia' })
-    const [refund, recovery] = within(postSale).getAllByRole('listitem')
+    const postSale = within(chain).getByRole('table', { name: 'Reembolsos e recuperações da cadeia' })
+    const [refund, recovery] = within(postSale).getAllByRole('row').slice(1)
     expect(refund).toHaveTextContent('20/02/2027 · Reembolso de venda · Saída')
     expect(refund).toHaveTextContent('−R$ 400,00')
     expect(refund).toHaveTextContent('GPU-B')
@@ -1158,13 +1158,13 @@ describe('NEG-03 · detalhe, cadeia e caixa em datas reais', () => {
 
     // O recorte misto continua separado: o reembolso do kit não entra na lista da cadeia exclusiva.
     expect(within(postSale).queryByText('cash-kit-refund-1')).toBeNull()
-    const sharedPostSale = within(chain).getByRole('list', { name: 'Reembolsos e recuperações de kit de origem mista' })
+    const sharedPostSale = within(chain).getByRole('table', { name: 'Reembolsos e recuperações de kit de origem mista' })
     expect(sharedPostSale).toHaveTextContent('26/02/2027 · Reembolso de venda · Saída')
     expect(sharedPostSale).toHaveTextContent('−R$ 50,00')
     expect(chain).toHaveTextContent('líquido de reembolsos e recuperações')
     expect(chain).toHaveTextContent('R$ 175,00')
     // Os recebimentos originais continuam listados como entradas da cadeia.
-    expect(within(chain).getByRole('list', { name: 'Movimentos de caixa da cadeia' })).toHaveTextContent('Recebimento de venda')
+    expect(within(chain).getByRole('table', { name: 'Movimentos de caixa da cadeia' })).toHaveTextContent('Recebimento de venda')
   })
 
   it('erro de leitura do detalhe oferece nova tentativa e o botão de voltar continua disponível', async () => {

@@ -637,7 +637,7 @@ async function main() {
 
     await clickButtonByText(cdp, 'Vendas', NAV_BOTTOM)
     await waitForText(cdp, 'Cliente E2E NEG-04 Kit')
-    await clickButtonByText(cdp, 'Abrir venda: Cliente E2E NEG-04 Kit')
+    await clickButtonByText(cdp, 'Abrir venda: Cliente E2E NEG-04 Kit', 'table[aria-label="Vendas"]')
     await waitForText(cdp, 'Ajustes pós-venda')
     await setCheckboxByLabel(cdp, 'RTX 4070 Kit NEG04', true)
     await waitForEnabledButton(cdp, 'Continuar com a devolução')
@@ -739,6 +739,7 @@ async function main() {
     // === C. Desktop: cancelamento de saldo (sem caixa), reembolsos em datas distintas e recuperação de encargo ===
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
     // A venda original segue aberta; recarrega para ler a unidade devolvida e a revenda já existente.
+    await waitForEnabledButton(cdp, 'Atualizar')
     await clickButtonByText(cdp, 'Atualizar')
     await waitForEnabledButton(cdp, 'Atualizar')
     await waitForText(cdp, 'Ajustes pós-venda')
@@ -785,7 +786,7 @@ async function main() {
     await waitForText(cdp, companyName)
     await clickButtonByText(cdp, 'Vendas', NAV_MAIN)
     await waitForText(cdp, 'Cliente E2E NEG-04 Kit')
-    await clickButtonByText(cdp, 'Abrir venda: Cliente E2E NEG-04 Kit')
+    await clickButtonByText(cdp, 'Abrir venda: Cliente E2E NEG-04 Kit', 'table[aria-label="Vendas"]')
     await waitForText(cdp, 'Confirmação pendente')
     await clickButtonByText(cdp, 'Verificar no servidor')
     await waitForText(cdp, 'já estava gravado no caixa e foi recuperado sem duplicação')

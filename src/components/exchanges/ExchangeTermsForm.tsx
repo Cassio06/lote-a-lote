@@ -321,7 +321,7 @@ export function ExchangeTermsForm({
       aria-label="Dados da troca"
       className="flex flex-col gap-6"
     >
-      <Panel embedded
+      <Panel compact embedded
         id="titulo-entregues"
         title="Valores das unidades entregues"
         note="O valor atribuído é uma conferência comercial da troca. Não é receita, não entra no caixa e não substitui o custo."
@@ -346,7 +346,7 @@ export function ExchangeTermsForm({
         )}
       </Panel>
 
-      <Panel embedded
+      <Panel compact embedded
         id="titulo-recebidas"
         title="Unidades recebidas"
         note="Cada unidade recebida vira uma peça nova no estoque, sem criar compra. Ela herda a origem e o custo carregado da troca."
@@ -387,7 +387,7 @@ export function ExchangeTermsForm({
         </div>
       </Panel>
 
-      <Panel embedded
+      <Panel compact embedded
         id="titulo-data-volta"
         title="Data e volta em dinheiro"
         note="A data efetiva da volta é a do caixa e não é copiada da data da troca."
@@ -472,7 +472,7 @@ export function ExchangeTermsForm({
         ) : null}
       </Panel>
 
-      <Panel embedded id="titulo-contraparte" title="Contraparte e observações">
+      <Panel compact embedded id="titulo-contraparte" title="Contraparte e observações">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <TextField
             id="exchange-counterparty"

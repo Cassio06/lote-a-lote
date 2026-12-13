@@ -454,7 +454,7 @@ export function ReservationCreateView({
               onPageLoaded={handlePageLoaded}
             />
 
-            <Panel embedded
+            <Panel compact embedded
               id="titulo-condicoes-reserva"
               title="Condições"
               note="Valor, validade e recebimentos. Previsões não movimentam o caixa."

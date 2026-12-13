@@ -1,0 +1,21 @@
+.hm-operations .hm-table [data-numeric="true"] {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .hm-operations header > div:first-child > div:first-child,
+  .hm-operations .hm-hint-heading {
+    position: relative;
+  }
+
+  .hm-operations header .hm-info,
+  .hm-operations .hm-hint-heading .hm-info {
+    position: static;
+  }
+
+  .hm-operations .hm-hint-heading .hm-info [role="tooltip"],
+  .hm-operations header .hm-info [role="tooltip"] {
+    left: 0;
+    right: auto;
+  }
+}

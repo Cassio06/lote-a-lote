@@ -1,5 +1,9 @@
+import { FilterBar, type FilterChip } from '../ui/FilterBar'
+import { InfoHint } from '../ui/InfoHint'
+import { StatStrip } from '../ui/StatStrip'
 import { PageHeader } from '../layout/PageHeader'
-import { RecordRow, RecordsTable, RecordValue, type RecordColumn } from '../reservations/RecordsTable'
+import { DataTable, type DataColumn } from '../ui/DataTable'
+import { RecordValue } from '../reservations/RecordValue'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatBrlCents, formatIsoDatePtBr } from '../../domain/acquisitions'
 import {
@@ -15,7 +19,7 @@ import type { ExchangeListPage, ExchangeSummary, ExchangesService } from '../../
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, RefreshIcon } from '../Icons'
 import { plural } from '../reservations/reservationFormat'
-import { Indicator, Notice, Panel, TextField } from '../reservations/reservationUi'
+import { Notice, TextField } from '../reservations/reservationUi'
 import { formatProfit } from './exchangeFormat'
 import type { PendingExchangeController } from './pendingExchangeController'
 import { BootBadge, ChainStatusBadge, PendingFlowsPanel, ReadError } from './exchangeUi'
@@ -79,75 +83,49 @@ function SelectField<T extends string>({
   )
 }
 
-function countActiveFilters(query: ExchangeListQuery): number {
-  return [
-    query.bootFilter !== 'all',
-    query.resaleStatus !== 'all',
-    query.dateFrom !== '',
-    query.dateTo !== '',
-  ].filter(Boolean).length
-}
-
-const RECORD_COLUMNS: readonly RecordColumn[] = [
-  { label: 'Contraparte' },
-  { label: 'Itens' },
-  { label: 'Situação' },
-  { label: 'Custo de origem', numeric: true },
-  { label: 'Volta recebida', numeric: true },
-  { label: 'Custo carregado', numeric: true },
-  { label: 'Falta recuperar', numeric: true },
-  { label: 'Lucro das revendas', numeric: true },
-  { label: 'Ações' },
-]
-
-function ExchangeRow({
-  exchange,
-  columns,
-  openRef,
-  onOpen,
-}: {
-  readonly exchange: ExchangeSummary
-  readonly columns: readonly RecordColumn[]
-  readonly openRef?: React.Ref<HTMLButtonElement>
-  readonly onOpen: () => void
-}) {
-  const delivered = exchange.deliveredItemSkus.join(', ')
-  const received = exchange.receivedItemSkus.join(', ')
-  const title = `Troca de ${formatIsoDatePtBr(exchange.exchangeDate)}`
-  return (
-    <RecordRow columns={columns} values={[
-      <RecordValue note={title}>{exchange.counterpartyName ?? 'Contraparte não informada'}</RecordValue>,
-      <RecordValue note={`Origem: ${exchange.originAcquisitionTitle ?? 'sem aquisição vinculada (rastreada pela unidade entregue)'}`}>
-        {delivered ? `Entrega ${delivered}` : 'Entrega —'} · {received ? `recebe ${received}` : 'recebe —'}
-      </RecordValue>,
+function recordColumns(showResaleProfit: boolean): DataColumn<ExchangeSummary>[] {
+  const columns: DataColumn<ExchangeSummary>[] = [
+    { label: 'Contraparte', cell: (exchange) => (
+      <div id={`exchange-row-${exchange.id}`}>
+        <RecordValue note={`Troca de ${formatIsoDatePtBr(exchange.exchangeDate)}`}>
+          {exchange.counterpartyName ?? 'Contraparte não informada'}
+        </RecordValue>
+      </div>
+    ) },
+    { label: 'Itens', cell: (exchange) => {
+      const delivered = exchange.deliveredItemSkus.join(', ')
+      const received = exchange.receivedItemSkus.join(', ')
+      return (
+        <RecordValue note={`Origem: ${exchange.originAcquisitionTitle ?? 'sem aquisição vinculada (rastreada pela unidade entregue)'}`}>
+          {delivered ? `Entrega ${delivered}` : 'Entrega —'} · {received ? `recebe ${received}` : 'recebe —'}
+        </RecordValue>
+      )
+    } },
+    { label: 'Situação', cell: (exchange) => (
       <div className="flex flex-wrap gap-1">
         <BootBadge kind={exchange.bootKind} />
         <ChainStatusBadge status={exchange.resaleStatus} />
-      </div>,
-      <RecordValue>{formatBrlCents(exchange.originCostBasisTotalCents)}</RecordValue>,
+      </div>
+    ) },
+    { label: 'Custo de origem', numeric: true, cell: (exchange) => <RecordValue>{formatBrlCents(exchange.originCostBasisTotalCents)}</RecordValue> },
+    { label: 'Volta recebida', numeric: true, cell: (exchange) => (
       <RecordValue note={exchange.bootEffectiveDate ? `Caixa em ${formatIsoDatePtBr(exchange.bootEffectiveDate)}` : undefined}>
         {formatBrlCents(exchange.bootReceivedCents)}
-      </RecordValue>,
-      <RecordValue>{formatBrlCents(exchange.carriedCostBasisTotalCents)}</RecordValue>,
+      </RecordValue>
+    ) },
+    { label: 'Custo carregado', numeric: true, cell: (exchange) => <RecordValue>{formatBrlCents(exchange.carriedCostBasisTotalCents)}</RecordValue> },
+    { label: 'Falta recuperar', numeric: true, cell: (exchange) => (
       <RecordValue note={`${exchange.resoldUnitCount} de ${exchange.receivedItemCount} revendidas`}>
         {formatBrlCents(exchange.remainingCostToRecoverCents)}
-      </RecordValue>,
-      ...(columns.some(({ label }) => label === 'Lucro das revendas') ? [
-        <RecordValue note="Cada revenda no seu mês">
-          {exchange.resoldUnitCount === 0 ? 'Sem revendas' : formatProfit(exchange.accumulatedRealizedProfitCents)}
-        </RecordValue>,
-      ] : []),
-      <button
-        type="button"
-        ref={openRef}
-        onClick={onOpen}
-        aria-label={`Abrir troca: ${formatIsoDatePtBr(exchange.exchangeDate)} · ${delivered} por ${received}`}
-        className={SECONDARY_BUTTON}
-      >
-        Abrir
-      </button>,
-    ]} />
-  )
+      </RecordValue>
+    ) },
+    { label: 'Lucro das revendas', numeric: true, cell: (exchange) => (
+      <RecordValue note="Cada revenda no seu mês">
+        {exchange.resoldUnitCount === 0 ? 'Sem revendas' : formatProfit(exchange.accumulatedRealizedProfitCents)}
+      </RecordValue>
+    ) },
+  ]
+  return showResaleProfit ? columns : columns.filter(({ label }) => label !== 'Lucro das revendas')
 }
 
 export function ExchangeListView({
@@ -165,9 +143,7 @@ export function ExchangeListView({
   const [reloadToken, setReloadToken] = useState(0)
   const [load, setLoad] = useState<ListLoad | null>(null)
   const [draft, setDraft] = useState(query)
-  const [filtersOpen, setFiltersOpen] = useState(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const restoreRef = useRef<HTMLButtonElement>(null)
   const pendingFocus = useRef(true)
 
   const queryKey = JSON.stringify([
@@ -220,7 +196,10 @@ export function ExchangeListView({
     if (data && pendingFocus.current) {
       pendingFocus.current = false
       // `null` é a entrada na seção: não tira o foco de onde a pessoa está.
-      const target = restoreFocusId === null ? null : (restoreRef.current ?? headingRef.current)
+      if (restoreFocusId === null) return
+      const cell = document.getElementById(`exchange-row-${restoreFocusId}`)?.parentElement
+      const rowButton = cell?.querySelector<HTMLButtonElement>('button.hm-table-open')
+      const target = rowButton ?? headingRef.current
       target?.focus()
     }
   }, [data, restoreFocusId])
@@ -246,22 +225,29 @@ export function ExchangeListView({
     onQueryChange(DEFAULT_EXCHANGE_LIST_QUERY)
   }
 
+  function removeFilter(id: string) {
+    const key = id as 'bootFilter' | 'resaleStatus' | 'dateFrom' | 'dateTo' | 'search'
+    patch({ [key]: DEFAULT_EXCHANGE_LIST_QUERY[key] })
+    onQueryChange({ ...query, [key]: DEFAULT_EXCHANGE_LIST_QUERY[key], page: 0 })
+  }
+
+  const chips: FilterChip[] = []
+  if (query.search) chips.push({ id: 'search', label: `Busca: ${query.search}` })
+  if (query.bootFilter !== 'all') chips.push({ id: 'bootFilter', label: `Volta: ${EXCHANGE_BOOT_FILTER_LABELS[query.bootFilter]}` })
+  if (query.resaleStatus !== 'all') chips.push({ id: 'resaleStatus', label: `Desfecho das recebidas: ${EXCHANGE_RESALE_FILTER_LABELS[query.resaleStatus]}` })
+  if (query.dateFrom !== '') chips.push({ id: 'dateFrom', label: `Troca a partir de: ${formatIsoDatePtBr(query.dateFrom)}` })
+  if (query.dateTo !== '') chips.push({ id: 'dateTo', label: `Troca até: ${formatIsoDatePtBr(query.dateTo)}` })
+
   const totals = data?.totals
-  const active = countActiveFilters(query)
-  const hasActiveSearchOrFilters = active > 0 || query.search.trim() !== ''
   const pageCount = data ? Math.max(1, Math.ceil(data.filteredTotalCount / query.limit)) : 1
 
-  const columns = data?.items.some(({ resoldUnitCount }) => resoldUnitCount > 0)
-    ? RECORD_COLUMNS : RECORD_COLUMNS.filter(({ label }) => label !== 'Lucro das revendas')
-
   return (
-    <div className="flex min-w-0 flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-4">
       <PageHeader
         title="Trocas"
         headingRef={headingRef}
-        context={data
-              ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})`
-              : 'A troca não gera receita nem lucro. O lucro aparece na revenda; o caixa só muda com a volta.'}
+        context={data ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})` : undefined}
+        hint={<InfoHint label="Sobre trocas">A troca não gera receita nem lucro. O lucro aparece na revenda e o caixa só muda com a volta. A busca aceita SKU ou contraparte.</InfoHint>}
         actions={<>
           <button type="button" onClick={reload} disabled={refreshing} className={SECONDARY_BUTTON}>
             <RefreshIcon className="h-4 w-4 shrink-0" />
@@ -275,91 +261,44 @@ export function ExchangeListView({
       />
 
       {totals ? (
-        <section aria-labelledby="titulo-totais-trocas" className="hm-surface rounded-2xl p-4 sm:p-6">
-          <h2 id="titulo-totais-trocas" className="text-base font-bold text-[var(--hm-text)]">
+        <section aria-label="Totais do recorte">
+          <div className="hm-hint-heading flex items-center gap-1 text-sm font-semibold">
             Totais do recorte
-          </h2>
-          <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-            Somam {plural(totals.totalCount, 'troca', 'trocas')} · {totals.withBootCount} com volta,{' '}
-            {totals.withoutBootCount} sem volta.
-          </p>
-          <div className="mt-3 grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <div>
-              <h3 className="text-xs font-semibold text-[var(--hm-text-secondary)]">Custo e caixa</h3>
-              <dl className="mt-2 grid grid-cols-1 gap-4 min-[380px]:grid-cols-2 lg:grid-cols-1">
-                <Indicator label="Custo de origem" value={formatBrlCents(totals.originCostBasisTotalCents)} />
-                <Indicator
-                  label="Volta recebida (caixa)"
-                  value={formatBrlCents(totals.bootReceivedTotalCents)}
-                />
-                <Indicator
-                  label="Custo carregado"
-                  value={formatBrlCents(totals.carriedCostBasisTotalCents)}
-                />
-              </dl>
-            </div>
-            <div>
-              <h3 className="text-xs font-semibold text-[var(--hm-text-secondary)]">
-                Valores atribuídos (conferência)
-              </h3>
-              <dl className="mt-2 grid grid-cols-1 gap-4 min-[380px]:grid-cols-2 lg:grid-cols-1">
-                <Indicator label="Entregues" value={formatBrlCents(totals.deliveredAgreedTotalCents)} />
-                <Indicator label="Recebidas" value={formatBrlCents(totals.receivedAgreedTotalCents)} />
-              </dl>
-            </div>
-            <div>
-              <h3 className="text-xs font-semibold text-[var(--hm-text-secondary)]">
-                Revendas (lucro no mês de cada uma)
-              </h3>
-              <dl className="mt-2 grid grid-cols-1 gap-4 min-[380px]:grid-cols-2 lg:grid-cols-1">
-                <Indicator
-                  label="Lucro acumulado"
-                  value={formatBrlCents(totals.accumulatedRealizedProfitTotalCents)}
-                />
-                <Indicator
-                  label="Situação"
-                  value={`${totals.inStockCount} em estoque`}
-                  note={`${totals.partiallyResoldCount} parciais · ${totals.fullyResoldCount} totalmente revendidas · ${totals.exitedNonSaleCount} com outra saída`}
-                />
-              </dl>
-            </div>
+            <InfoHint label="Sobre os totais de trocas">
+              Somam {plural(totals.totalCount, 'troca', 'trocas')} · {totals.withBootCount} com volta,{' '}
+                {totals.withoutBootCount} sem volta.
+              Os valores atribuídos servem para conferência. O lucro entra no mês de cada revenda.
+            </InfoHint>
+          </div>
+          <div className="grid min-w-0 gap-2 xl:grid-cols-[3fr_4fr]">
+            <StatStrip items={[
+              { label: 'Custo de origem', value: formatBrlCents(totals.originCostBasisTotalCents, 'Sem dado') },
+              { label: 'Volta recebida (caixa)', value: formatBrlCents(totals.bootReceivedTotalCents, 'Sem dado') },
+              { label: 'Custo carregado', value: formatBrlCents(totals.carriedCostBasisTotalCents, 'Sem dado') },
+            ]} />
+            <StatStrip items={[
+              { label: 'Entregues', value: formatBrlCents(totals.deliveredAgreedTotalCents, 'Sem dado') },
+              { label: 'Recebidas', value: formatBrlCents(totals.receivedAgreedTotalCents, 'Sem dado') },
+              { label: 'Lucro acumulado', value: formatBrlCents(totals.accumulatedRealizedProfitTotalCents, 'Sem dado') },
+              { label: 'Situação', value: `${totals.inStockCount} em estoque`,
+                hint: <InfoHint label="Sobre a situação das revendas">
+                  {totals.partiallyResoldCount} parciais · {totals.fullyResoldCount} totalmente revendidas · {totals.exitedNonSaleCount} com outra saída
+                </InfoHint> },
+            ]} />
           </div>
         </section>
       ) : null}
 
-      <form
-        onSubmit={applyFilters}
-        aria-label="Filtrar trocas"
-        className="hm-surface flex flex-col gap-3 rounded-2xl p-4 sm:p-6"
+      <FilterBar
+        search={draft.search}
+        searchLabel="Buscar troca"
+        onSearchChange={(search) => patch({ search })}
+        chips={chips}
+        onRemove={removeFilter}
+        onClear={clearFilters}
+        onApply={applyFilters}
       >
-        <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[1fr_auto_auto]">
-          <TextField
-            id="exchange-search"
-            label="Buscar troca"
-            type="search"
-            value={draft.search}
-            onChange={(search) => patch({ search })}
-            placeholder="SKU ou contraparte"
-          />
-          <button
-            type="button"
-            aria-expanded={filtersOpen}
-            aria-controls="exchange-filters"
-            onClick={() => setFiltersOpen((open) => !open)}
-            className={SECONDARY_BUTTON}
-          >
-            {filtersOpen ? 'Ocultar filtros' : 'Mais filtros'}
-            {active > 0 ? ` (${active})` : ''}
-          </button>
-          <button type="submit" className={SECONDARY_BUTTON}>
-            Aplicar
-          </button>
-        </div>
-        <div
-          id="exchange-filters"
-          hidden={!filtersOpen}
-          className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
-        >
+        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <SelectField
             id="exchange-filter-boot"
             label="Volta"
@@ -391,7 +330,7 @@ export function ExchangeListView({
             onChange={(dateTo) => patch({ dateTo })}
           />
         </div>
-      </form>
+      </FilterBar>
 
       {!data && !error ? (
         <p role="status" className="hm-surface rounded-2xl p-6 text-sm text-[var(--hm-text-secondary)]">
@@ -412,9 +351,9 @@ export function ExchangeListView({
       ) : null}
 
       {data ? (
-        <Panel id="titulo-lista-trocas" title="Trocas">
+        <section aria-label="Trocas" className="flex min-w-0 flex-col gap-2">
           {data.items.length === 0 ? (
-            !hasActiveSearchOrFilters && data.totals.totalCount === 0 ? (
+            chips.length === 0 && data.totals.totalCount === 0 ? (
               <Notice>
                 Nenhuma troca registrada. Use "Nova troca" para entregar unidades do estoque e
                 receber outras, com ou sem volta em dinheiro.
@@ -422,9 +361,6 @@ export function ExchangeListView({
             ) : (
               <div className="flex flex-col items-start gap-3">
                 <Notice>Nenhuma troca neste recorte de busca e filtros.</Notice>
-                <button type="button" onClick={clearFilters} className={SECONDARY_BUTTON}>
-                  Limpar filtros
-                </button>
               </div>
             )
           ) : (
@@ -433,17 +369,16 @@ export function ExchangeListView({
                 Exibindo {data.offset + 1}–{data.offset + data.items.length} de{' '}
                 {plural(data.filteredTotalCount, 'troca', 'trocas')}
               </p>
-              <RecordsTable label="Trocas" columns={columns}>
-                {data.items.map((exchange) => (
-                  <ExchangeRow
-                    key={exchange.id}
-                    exchange={exchange}
-                    columns={columns}
-                    openRef={exchange.id === restoreFocusId ? restoreRef : undefined}
-                    onOpen={() => onOpenExchange(exchange.id)}
-                  />
-                ))}
-              </RecordsTable>
+              <DataTable
+                label="Trocas"
+                columns={recordColumns(data.items.some(({ resoldUnitCount }) => resoldUnitCount > 0))}
+                rows={data.items}
+                rowKey={({ id }) => id}
+                openRow={(exchange) => ({
+                  label: `Abrir troca: ${formatIsoDatePtBr(exchange.exchangeDate)} · ${exchange.deliveredItemSkus.join(', ')} por ${exchange.receivedItemSkus.join(', ')}`,
+                  onClick: () => onOpenExchange(exchange.id),
+                })}
+              />
             </>
           )}
 
@@ -472,7 +407,7 @@ export function ExchangeListView({
               </button>
             </nav>
           ) : null}
-        </Panel>
+        </section>
       ) : null}
 
       <PendingFlowsPanel />

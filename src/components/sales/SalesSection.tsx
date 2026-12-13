@@ -1,3 +1,4 @@
+import '../reservations/operationsLayout.css'
 import { PageHeader } from '../layout/PageHeader'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_SALE_LIST_QUERY, type SaleListQuery } from '../../domain/sales'
@@ -11,7 +12,7 @@ import {
   useAdjustmentSnapshot,
   type ItemVersionSource,
 } from '../adjustments'
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
+import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { LegacySalesView } from './LegacySalesView'
 import { AlertTriangleIcon, ArrowLeftIcon, CheckCircleIcon } from '../Icons'
 import { ConversionSaleView } from './ConversionSaleView'
@@ -210,7 +211,7 @@ function SalesWorkspace({
   const composing = view.kind === 'direct' || view.kind === 'conversion'
 
   return (
-    <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
+    <div className="hm-operations mx-auto flex w-full min-w-0 flex-col gap-4">
       <PendingSaleCommandPanel
         snapshot={snapshot}
         controller={controller}
@@ -281,10 +282,10 @@ function SalesWorkspace({
       {service.listLegacySales && (view.kind === 'list' || view.kind === 'history') ? (
         <div role="group" aria-label="Origem das vendas" className="flex flex-wrap gap-2">
           <button type="button" aria-pressed={view.kind === 'list'}
-            className={view.kind === 'list' ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+            className={SECONDARY_BUTTON + ' aria-pressed:border-[var(--hm-action)] aria-pressed:text-[var(--hm-action)]'}
             onClick={() => setView({ kind: 'list' })}>Vendas</button>
           <button type="button" aria-pressed={view.kind === 'history'}
-            className={view.kind === 'history' ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+            className={SECONDARY_BUTTON + ' aria-pressed:border-[var(--hm-action)] aria-pressed:text-[var(--hm-action)]'}
             onClick={() => setView({ kind: 'history' })}>Histórico (planilhas)</button>
         </div>
       ) : null}

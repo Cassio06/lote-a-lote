@@ -1,3 +1,4 @@
+import { DataTable } from '../ui/DataTable'
 import { useEffect, useState, type FormEvent } from 'react'
 import { formatBrlCents, formatIsoDatePtBr } from '../../domain/acquisitions'
 import { RESERVATION_SALE_INELIGIBILITY_LABELS, SALE_PAGE_SIZE } from '../../domain/sales'
@@ -116,12 +117,12 @@ function EligibleReservationList({
   }
 
   return (
-    <Panel
+    <Panel compact
       id="titulo-reservas-elegiveis"
       title="Escolha a reserva"
       note="Somente reservas abertas e dentro do prazo. A conversão consome a reserva inteira."
     >
-      <form onSubmit={applySearch} className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[1fr_auto]">
+      <form onSubmit={applySearch} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
         <TextField
           id="sale-reservation-search"
           label="Buscar reserva"
@@ -158,40 +159,19 @@ function EligibleReservationList({
       ) : null}
 
       {page && page.items.length > 0 ? (
-        <ul aria-label="Reservas elegíveis" className="flex flex-col gap-2.5">
-          {page.items.map((reservation) => {
-            const name = reservation.customerName ?? 'Cliente não informado'
-            const skus = reservation.itemSkus.join(', ')
-            return (
-              <li
-                key={reservation.reservationId}
-                className="hm-surface-subtle flex min-w-0 flex-col gap-3 rounded-xl p-3.5"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1 basis-48">
-                    <p className="text-sm font-bold break-words text-[var(--hm-text)]">{name}</p>
-                    <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-                      {plural(reservation.itemCount, 'unidade', 'unidades')} · {skus}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onChoose(reservation.reservationId)}
-                    aria-label={`Converter reserva: ${name} · ${skus}`}
-                    className={SECONDARY_BUTTON}
-                  >
-                    Converter
-                  </button>
-                </div>
-                <dl className={FACTS_GRID}>
-                  <Fact label="Valor combinado" value={formatBrlCents(reservation.agreedAmountCents)} />
-                  <Fact label="Sinal líquido" value={formatBrlCents(reservation.netDepositCents)} />
-                  <Fact label="Válida até" value={formatIsoDatePtBr(reservation.expiresOn)} />
-                </dl>
-              </li>
-            )
+        <DataTable label="Reservas elegíveis" rows={page.items} rowKey={(row) => row.reservationId}
+          openRow={(row) => ({
+            label: `Converter reserva: ${row.customerName ?? 'Cliente não informado'} · ${row.itemSkus.join(', ')}`,
+            onClick: () => onChoose(row.reservationId),
           })}
-        </ul>
+          columns={[
+            { label: 'Cliente', cell: (row) => <strong>{row.customerName ?? 'Cliente não informado'}</strong> },
+            { label: 'Unidades', cell: (row) => <>{plural(row.itemCount, 'unidade', 'unidades')} · {row.itemSkus.join(', ')}</> },
+            { label: 'Valor combinado', numeric: true, cell: (row) => formatBrlCents(row.agreedAmountCents, 'Sem dado') },
+            { label: 'Sinal líquido', numeric: true, cell: (row) => formatBrlCents(row.netDepositCents, 'Sem dado') },
+            { label: 'Válida até', cell: (row) => formatIsoDatePtBr(row.expiresOn) },
+          ]}
+        />
       ) : null}
 
       {page && (pageIndex > 0 || page.hasMore) ? (
@@ -302,7 +282,7 @@ function ReservationConversion({
 
   if (!detail.isEligibleForConversion) {
     return (
-      <Panel id="titulo-reserva-inelegivel" title="Esta reserva não pode ser convertida">
+      <Panel compact id="titulo-reserva-inelegivel" title="Esta reserva não pode ser convertida">
         <p role="alert" className="hm-badge-attention rounded-xl p-3 text-sm">
           {detail.ineligibilityReason
             ? RESERVATION_SALE_INELIGIBILITY_LABELS[detail.ineligibilityReason]
@@ -331,7 +311,7 @@ function ReservationConversion({
         reservation={detail}
         outdated={reloading || loadError !== null}
       >
-        <Panel
+        <Panel compact
           id="titulo-reserva-convertida"
           title={`Reserva de ${reservation.customerName ?? 'cliente não informado'}`}
           note={`Válida até ${formatIsoDatePtBr(reservation.expiresOn)}, inclusive. O sinal já está no caixa: a conversão não cria nova entrada.`}

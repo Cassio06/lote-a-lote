@@ -88,7 +88,7 @@ export function ReadError({
     <section role="alert" className="hm-surface flex flex-col items-start gap-3 rounded-2xl p-5">
       <p className="text-sm font-semibold text-[var(--hm-text)]">{title}</p>
       <p className="text-sm break-words text-[var(--hm-text-secondary)]">{message}</p>
-      <button type="button" onClick={onRetry} className={PRIMARY_BUTTON}>
+      <button type="button" onClick={onRetry} className={SECONDARY_BUTTON}>
         Tentar novamente
       </button>
     </section>

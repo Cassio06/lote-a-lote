@@ -133,9 +133,10 @@ describe('NEG-01 · lista de reservas', () => {
     })
     renderSection(service)
 
+    await user.click(screen.getByRole('button', { name: 'Filtros' }))
     await user.selectOptions(await screen.findByLabelText('Situação'), 'expired_pending')
     await user.type(screen.getByLabelText('Buscar reserva'), 'SKU')
-    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
     await user.click(await screen.findByRole('button', { name: 'Próxima' }))
 
     expect(await screen.findByText('Cliente página 2')).toBeInTheDocument()
@@ -169,8 +170,9 @@ describe('NEG-01 · lista de reservas', () => {
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
     expect(await screen.findByText(/Nenhuma reserva registrada/)).toBeInTheDocument()
 
+    await user.click(screen.getByRole('button', { name: 'Filtros' }))
     await user.selectOptions(screen.getByLabelText('Situação'), 'cancelled')
-    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
     expect(await screen.findByText(/Nenhuma reserva neste recorte/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Limpar filtros' })).toBeInTheDocument()
   })
@@ -203,7 +205,9 @@ describe('NEG-01 · lista de reservas', () => {
     })
     renderSection(service, { onOpenInventoryItem })
 
-    expect(await screen.findByText(/Data de entrada: Não informada/)).toBeInTheDocument()
+    const legacy = within(await screen.findByRole('table', { name: 'Reservadas sem reserva de origem' }))
+    expect(legacy.getByRole('columnheader', { name: 'Data de entrada' })).toBeInTheDocument()
+    expect(legacy.getByRole('cell', { name: 'Não informada' })).toBeInTheDocument()
     expect(screen.getByText(/Mostrando 1 de 3 unidades sem origem/)).toBeInTheDocument()
     expect(screen.getByText(money('R$ 90.071.992.547.409,93'))).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Ver no estoque: SKU-0099' }))

@@ -1,3 +1,4 @@
+import '../reservations/operationsLayout.css'
 import { PageHeader } from '../layout/PageHeader'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_EXCHANGE_LIST_QUERY, type ExchangeListQuery } from '../../domain/exchanges'
@@ -142,7 +143,7 @@ function ExchangesWorkspace({
   const creating = view.kind === 'create'
 
   return (
-    <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
+    <div className="hm-operations mx-auto flex w-full min-w-0 flex-col gap-4">
       <PendingExchangeCommandPanel
         snapshot={snapshot}
         controller={controller}

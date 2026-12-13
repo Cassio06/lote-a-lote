@@ -1,5 +1,9 @@
+import { FilterBar, type FilterChip } from '../ui/FilterBar'
+import { InfoHint } from '../ui/InfoHint'
+import { StatStrip } from '../ui/StatStrip'
 import { PageHeader } from '../layout/PageHeader'
-import { RecordRow, RecordsTable, RecordValue, type RecordColumn } from './RecordsTable'
+import { DataTable, type DataColumn } from '../ui/DataTable'
+import { RecordValue } from '../reservations/RecordValue'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatBrlCents, formatIsoDatePtBr } from '../../domain/acquisitions'
 import {
@@ -18,7 +22,7 @@ import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, RefreshIcon } from '../Icons'
 import type { PendingReservationController } from './pendingReservationController'
 import { plural } from './reservationFormat'
-import { Indicator, Notice, Panel, ReservationStateBadge, TextField } from './reservationUi'
+import { Notice, Panel, ReservationStateBadge } from './reservationUi'
 
 interface ReservationListViewProps {
   readonly companyId: string
@@ -43,42 +47,20 @@ interface ListLoad {
 
 const STATUS_FILTERS = Object.keys(RESERVATION_STATUS_FILTER_LABELS) as ReservationStatusFilter[]
 
-const RECORD_COLUMNS: readonly RecordColumn[] = [
-  { label: 'Cliente' },
-  { label: 'Itens' },
-  { label: 'Situação' },
-  { label: 'Válida até' },
-  { label: 'Valor combinado', numeric: true },
-  { label: 'Líquido no caixa', numeric: true },
-  { label: 'Saldo', numeric: true },
-  { label: 'Ações' },
-]
-
-function ReservationRow({
-  reservation,
-  businessDate,
-  columns,
-  openRef,
-  onOpen,
-}: {
-  readonly reservation: ReservationSummary
-  readonly businessDate: string
-  readonly columns: readonly RecordColumn[]
-  readonly openRef?: React.Ref<HTMLButtonElement>
-  readonly onOpen: () => void
-}) {
-  const name = reservation.customerName ?? 'Cliente não informado'
-  const skus = reservation.itemSkus.join(', ')
-
-  const daysToExpiry = (Date.parse(reservation.expiresOn) - Date.parse(businessDate)) / 86_400_000
-  const expired = reservation.displayState === 'expired_pending' || reservation.status === 'expired'
-  const dueSoon = reservation.status === 'open' && daysToExpiry >= 0 && daysToExpiry <= 3
-  const expiryTone = expired ? 'text-[var(--hm-risk)]' : dueSoon ? 'text-[var(--hm-attention)]' : undefined
-  const expiryLabel = expired ? 'Vencida' : dueSoon ? 'Vence em breve' : null
-  return (
-    <RecordRow columns={columns} values={[
-      <RecordValue>{name}</RecordValue>,
-      <span>{plural(reservation.itemCount, 'unidade', 'unidades')}{skus ? ` · ${skus}` : ''}</span>,
+function recordColumns(businessDate: string): DataColumn<ReservationSummary>[] {
+  return [
+    { label: 'Cliente', cell: (reservation) => (
+      <strong id={`reservation-row-${reservation.id}`}>
+        {reservation.customerName ?? 'Cliente não informado'}
+      </strong>
+    ) },
+    { label: 'Itens', cell: (reservation) => {
+      const skus = reservation.itemSkus.join(', ')
+      return (
+        <span>{plural(reservation.itemCount, 'unidade', 'unidades')}{skus ? ` · ${skus}` : ''}</span>
+      )
+    } },
+    { label: 'Situação', cell: (reservation) => (
       <div className="flex flex-wrap gap-1">
         <ReservationStateBadge state={reservation.displayState} />
         {reservation.overdueInstallmentCount > 0 ? (
@@ -86,31 +68,35 @@ function ReservationRow({
             {plural(reservation.overdueInstallmentCount, 'previsão vencida', 'previsões vencidas')}
           </span>
         ) : null}
-      </div>,
-      <RecordValue note={reservation.nextDueDate ? `Próxima previsão: ${formatIsoDatePtBr(reservation.nextDueDate)}` : undefined}>
-        <time dateTime={reservation.expiresOn} className={expiryTone}>
-          {formatIsoDatePtBr(reservation.expiresOn)}
-        </time>
-        {expiryLabel ? <span className="block text-xs">{expiryLabel}</span> : null}
-      </RecordValue>,
-      <RecordValue>{formatBrlCents(reservation.agreedAmountCents)}</RecordValue>,
+      </div>
+    ) },
+    { label: 'Válida até', cell: (reservation) => {
+      const daysToExpiry = (Date.parse(reservation.expiresOn) - Date.parse(businessDate)) / 86_400_000
+      const expired = reservation.displayState === 'expired_pending' || reservation.status === 'expired'
+      const dueSoon = reservation.status === 'open' && daysToExpiry >= 0 && daysToExpiry <= 3
+      const expiryTone = expired ? 'text-[var(--hm-risk)]' : dueSoon ? 'text-[var(--hm-attention)]' : undefined
+      const expiryLabel = expired ? 'Vencida' : dueSoon ? 'Vence em breve' : null
+      return (
+        <RecordValue note={reservation.nextDueDate ? `Próxima previsão: ${formatIsoDatePtBr(reservation.nextDueDate)}` : undefined}>
+          <time dateTime={reservation.expiresOn} className={expiryTone}>
+            {formatIsoDatePtBr(reservation.expiresOn)}
+          </time>
+          {expiryLabel ? <span className="block text-xs">{expiryLabel}</span> : null}
+        </RecordValue>
+      )
+    } },
+    { label: 'Valor combinado', numeric: true, cell: (reservation) => <RecordValue>{formatBrlCents(reservation.agreedAmountCents)}</RecordValue> },
+    { label: 'Líquido no caixa', numeric: true, cell: (reservation) => (
       <RecordValue note={RESERVATION_DEPOSIT_HANDLING_LABELS[reservation.depositHandlingStatus]}>
         {formatBrlCents(reservation.netReceivedCents)}
-      </RecordValue>,
+      </RecordValue>
+    ) },
+    { label: 'Saldo', numeric: true, cell: (reservation) => (
       <RecordValue note={reservation.status === 'open' ? 'Saldo da reserva' : 'Saldo não recebido · Reserva encerrada'}>
         {formatBrlCents(reservation.remainingAgreedCents)}
-      </RecordValue>,
-      <button
-        type="button"
-        ref={openRef}
-        onClick={onOpen}
-        aria-label={`Abrir reserva: ${name} · ${skus}`}
-        className={SECONDARY_BUTTON}
-      >
-        Abrir
-      </button>,
-    ]} />
-  )
+      </RecordValue>
+    ) },
+  ]
 }
 
 export function ReservationListView({
@@ -131,7 +117,6 @@ export function ReservationListView({
   const [searchDraft, setSearchDraft] = useState(query.search)
   const [statusDraft, setStatusDraft] = useState(query.status)
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const restoreRef = useRef<HTMLButtonElement>(null)
   const pendingFocus = useRef(true)
 
   const queryKey = [query.status, query.search, query.page].join('|')
@@ -182,7 +167,10 @@ export function ReservationListView({
     if (data && pendingFocus.current) {
       pendingFocus.current = false
       // `null` é a entrada na seção: não tira o foco de onde a pessoa está.
-      const target = restoreFocusId === null ? null : (restoreRef.current ?? headingRef.current)
+      if (restoreFocusId === null) return
+      const cell = document.getElementById(`reservation-row-${restoreFocusId}`)?.parentElement
+      const rowButton = cell?.querySelector<HTMLButtonElement>('button.hm-table-open')
+      const target = rowButton ?? headingRef.current
       target?.focus()
     }
   }, [data, restoreFocusId])
@@ -205,18 +193,28 @@ export function ReservationListView({
     onQueryChange(DEFAULT_RESERVATION_LIST_QUERY)
   }
 
+  function removeFilter(id: string) {
+    const key = id as 'status' | 'search'
+    if (key === 'search') setSearchDraft('')
+    if (key === 'status') setStatusDraft('all')
+    onQueryChange({ ...query, [key]: DEFAULT_RESERVATION_LIST_QUERY[key], page: 0 })
+  }
+
+  const chips: FilterChip[] = []
+  if (query.search) chips.push({ id: 'search', label: `Busca: ${query.search}` })
+  if (query.status !== 'all') chips.push({ id: 'status', label: `Situação: ${RESERVATION_STATUS_FILTER_LABELS[query.status]}` })
+
   const totals = data?.totals
   const pageCount = data ? Math.max(1, Math.ceil(data.filteredTotalCount / query.limit)) : 1
   const legacyCount = totals?.unlinkedLegacyReservedItemCount ?? 0
 
   return (
-    <div className="flex min-w-0 flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-4">
       <PageHeader
         title="Reservas e sinais"
         headingRef={headingRef}
-        context={data
-              ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})`
-              : 'Unidades reservadas continuam no estoque físico e saem do disponível.'}
+        context={data ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})` : undefined}
+        hint={<InfoHint label="Sobre reservas">Unidades reservadas continuam no estoque físico e saem do disponível. A busca aceita cliente ou SKU.</InfoHint>}
         actions={<>
           <button type="button" onClick={reload} disabled={refreshing} className={SECONDARY_BUTTON}>
             <RefreshIcon className="h-4 w-4 shrink-0" />
@@ -230,45 +228,32 @@ export function ReservationListView({
       />
 
       {totals ? (
-        <section
-          aria-labelledby="titulo-totais-reservas"
-          className="hm-surface rounded-2xl p-4 sm:p-6"
-        >
-          <h2 id="titulo-totais-reservas" className="text-base font-bold text-[var(--hm-text)]">
+        <section aria-label="Em aberto na empresa">
+          <div className="hm-hint-heading flex items-center gap-1 text-sm font-semibold">
             Em aberto na empresa
-          </h2>
-          <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-            {plural(totals.openCount, 'reserva no prazo', 'reservas no prazo')} ·{' '}
-            {plural(totals.expiredPendingCount, 'vencida pendente', 'vencidas pendentes')}. Os valores
-            somam as duas situações, sem efeito de busca ou filtro.
-          </p>
-          <dl className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-3">
-            <Indicator label="Valor combinado" value={formatBrlCents(totals.openAgreedTotalCents)} />
-            <Indicator
-              label="Líquido já no caixa"
-              value={formatBrlCents(totals.openNetReceivedTotalCents)}
-            />
-            <Indicator
-              label="Saldo a receber (previsto)"
-              value={formatBrlCents(totals.openRemainingTotalCents)}
-            />
-          </dl>
+            <InfoHint label="Sobre os totais de reservas">
+               {plural(totals.openCount, 'reserva no prazo', 'reservas no prazo')} ·{' '}
+                {plural(totals.expiredPendingCount, 'vencida pendente', 'vencidas pendentes')}.
+              Os valores somam as duas situações, sem efeito de busca ou filtro.
+            </InfoHint>
+          </div>
+          <StatStrip items={[
+            { label: 'Valor combinado', value: formatBrlCents(totals.openAgreedTotalCents, 'Sem dado') },
+            { label: 'Líquido já no caixa', value: formatBrlCents(totals.openNetReceivedTotalCents, 'Sem dado') },
+            { label: 'Saldo a receber (previsto)', value: formatBrlCents(totals.openRemainingTotalCents, 'Sem dado') },
+          ]} />
         </section>
       ) : null}
 
-      <form
-        onSubmit={applyFilters}
-        aria-label="Filtrar reservas"
-        className="hm-surface grid grid-cols-1 items-end gap-3 rounded-2xl p-4 sm:grid-cols-[1fr_14rem_auto] sm:p-5"
+      <FilterBar
+        search={searchDraft}
+        searchLabel="Buscar reserva"
+        onSearchChange={setSearchDraft}
+        chips={chips}
+        onRemove={removeFilter}
+        onClear={clearFilters}
+        onApply={applyFilters}
       >
-        <TextField
-          id="reservation-search"
-          label="Buscar reserva"
-          type="search"
-          value={searchDraft}
-          onChange={setSearchDraft}
-          placeholder="Cliente ou SKU"
-        />
         <div className="flex min-w-0 flex-col gap-1.5">
           <label htmlFor="reservation-status" className={FIELD_LABEL}>
             Situação
@@ -286,10 +271,7 @@ export function ReservationListView({
             ))}
           </select>
         </div>
-        <button type="submit" className={SECONDARY_BUTTON}>
-          Aplicar
-        </button>
-      </form>
+      </FilterBar>
 
       {!data && !error ? (
         <p role="status" className="hm-surface rounded-2xl p-6 text-sm text-[var(--hm-text-secondary)]">
@@ -305,14 +287,14 @@ export function ReservationListView({
               : 'Não foi possível carregar as reservas'}
           </p>
           <p className="text-sm text-[var(--hm-text-secondary)]">{error}</p>
-          <button type="button" onClick={reload} className={PRIMARY_BUTTON}>
+          <button type="button" onClick={reload} className={SECONDARY_BUTTON}>
             Tentar novamente
           </button>
         </section>
       ) : null}
 
       {data ? (
-        <Panel id="titulo-lista-reservas" title="Reservas">
+        <section aria-label="Reservas" className="flex min-w-0 flex-col gap-2">
           {data.items.length === 0 ? (
             data.totals.totalCount === 0 ? (
               <Notice>
@@ -322,9 +304,6 @@ export function ReservationListView({
             ) : (
               <div className="flex flex-col items-start gap-3">
                 <Notice>Nenhuma reserva neste recorte de busca e situação.</Notice>
-                <button type="button" onClick={clearFilters} className={SECONDARY_BUTTON}>
-                  Limpar filtros
-                </button>
               </div>
             )
           ) : (
@@ -333,18 +312,16 @@ export function ReservationListView({
                 Exibindo {data.offset + 1}–{data.offset + data.items.length} de{' '}
                 {plural(data.filteredTotalCount, 'reserva', 'reservas')}
               </p>
-              <RecordsTable label="Reservas" columns={RECORD_COLUMNS}>
-                {data.items.map((reservation) => (
-                  <ReservationRow
-                    key={reservation.id}
-                    reservation={reservation}
-                    columns={RECORD_COLUMNS}
-                    businessDate={data.businessDate}
-                    openRef={reservation.id === restoreFocusId ? restoreRef : undefined}
-                    onOpen={() => onOpenReservation(reservation.id)}
-                  />
-                ))}
-              </RecordsTable>
+              <DataTable
+                label="Reservas"
+                columns={recordColumns(data.businessDate)}
+                rows={data.items}
+                rowKey={({ id }) => id}
+                openRow={(reservation) => ({
+                  label: `Abrir reserva: ${reservation.customerName ?? 'Cliente não informado'} · ${reservation.itemSkus.join(', ')}`,
+                  onClick: () => onOpenReservation(reservation.id),
+                })}
+              />
             </>
           )}
 
@@ -376,42 +353,29 @@ export function ReservationListView({
               </button>
             </nav>
           ) : null}
-        </Panel>
+        </section>
       ) : null}
 
       {data && legacyCount > 0 ? (
-        <Panel
+        <Panel compact
           id="titulo-reservadas-sem-origem"
           title="Reservadas sem reserva de origem"
           note="Unidades marcadas como reservadas antes deste fluxo. Nenhuma reserva é presumida: elas ficam bloqueadas até tratamento explícito."
         >
-          <ul className="flex flex-col gap-2.5">
-            {data.legacyReservedItems.map((item) => (
-              <li
-                key={item.itemId}
-                className="hm-surface-subtle flex flex-wrap items-center justify-between gap-2 rounded-xl p-3.5"
-              >
-                <div className="min-w-0 flex-1 basis-48">
-                  <p className="text-sm font-bold break-words text-[var(--hm-text)]">
-                    {item.sku} · {item.title}
-                  </p>
-                  <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-                    {item.category} · Data de entrada: {formatIsoDatePtBr(item.entryDate)}
-                  </p>
-                </div>
-                {onOpenInventoryItem ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenInventoryItem(item.itemId)}
-                    aria-label={`Ver no estoque: ${item.sku}`}
-                    className={SECONDARY_BUTTON}
-                  >
-                    Ver no estoque
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+          <DataTable
+            label="Reservadas sem reserva de origem"
+            rows={data.legacyReservedItems}
+            rowKey={(item) => item.itemId}
+            openRow={onOpenInventoryItem ? (item) => ({
+              label: `Ver no estoque: ${item.sku}`,
+              onClick: () => onOpenInventoryItem(item.itemId),
+            }) : undefined}
+            columns={[
+              { label: 'Unidade', cell: (item) => <strong>{item.sku} · {item.title}</strong> },
+              { label: 'Categoria', cell: (item) => item.category },
+              { label: 'Data de entrada', cell: (item) => formatIsoDatePtBr(item.entryDate) },
+            ]}
+          />
           {legacyCount > data.legacyReservedItems.length ? (
             <Notice>
               Mostrando {data.legacyReservedItems.length} de {legacyCount} unidades sem origem. Consulte

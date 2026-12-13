@@ -1,3 +1,6 @@
+import { DataTable } from '../ui/DataTable'
+import { RecordValue } from '../reservations/RecordValue'
+import { StatStrip } from '../ui/StatStrip'
 import { PageHeader } from '../layout/PageHeader'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -81,33 +84,21 @@ function PostSaleCashList({
   readonly skuOf: (itemId: string) => string
 }) {
   return (
-    <ul aria-label={label} className="flex flex-col gap-2">
-      {events.map((event) => {
-        const outflow = event.entryDirection === 'outflow'
-        return (
-          <li key={event.cashEntryId} className={ITEM}>
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <p className={BLOCK_TITLE}>
-                  {formatIsoDatePtBr(event.effectiveDate)} · {POST_SALE_KIND_LABELS[event.kind]} ·{' '}
-                  {outflow ? 'Saída' : 'Entrada'}
-                </p>
-                <p className={SMALL}>
-                  {describeMethod(event.paymentMethod)} · {RECONCILIATION_STATUS_LABELS[event.reconciliationStatus]}
-                  {event.relatedItemIds.length > 0 ? ` · ${event.relatedItemIds.map(skuOf).join(', ')}` : ''}
-                </p>
-                <p className={CASH_ID}>{event.cashEntryId}</p>
-              </div>
-              <p className="text-sm font-bold tabular-nums text-[var(--hm-text)]">
-                <span className="sr-only">{outflow ? 'Saída de ' : 'Entrada de '}</span>
-                {outflow ? '−' : '+'}
-                {formatBrlCents(event.amountCents)}
-              </p>
-            </div>
-          </li>
-        )
-      })}
-    </ul>
+    <DataTable label={label} rows={events} rowKey={(event) => event.cashEntryId}
+      columns={[
+        { label: 'Movimento', cell: (event) => <strong>{formatIsoDatePtBr(event.effectiveDate)} · {POST_SALE_KIND_LABELS[event.kind]} · {event.entryDirection === 'outflow' ? 'Saída' : 'Entrada'}</strong> },
+        { label: 'Pagamento', cell: (event) => (
+          <RecordValue note={event.relatedItemIds.map(skuOf).join(', ') || undefined}>
+            {describeMethod(event.paymentMethod)} · {RECONCILIATION_STATUS_LABELS[event.reconciliationStatus]}
+          </RecordValue>
+        ) },
+        { label: 'Valor', numeric: true, cell: (event) => (
+          <><span className="sr-only">{event.entryDirection === 'outflow' ? 'Saída de ' : 'Entrada de '}</span>
+          {event.entryDirection === 'outflow' ? '−' : '+'}{formatBrlCents(event.amountCents, 'Sem dado')}</>
+        ) },
+        { label: 'Lançamento', cell: (event) => <span className={CASH_ID}>{event.cashEntryId}</span> },
+      ]}
+    />
   )
 }
 
@@ -130,30 +121,18 @@ function CashEventList({
   readonly skuOf: (itemId: string) => string
 }) {
   return (
-    <ul aria-label={label} className="flex flex-col gap-2">
-      {events.map((event) => (
-        <li key={event.cashEntryId} className={ITEM}>
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0">
-              <p className={BLOCK_TITLE}>
-                {formatIsoDatePtBr(event.effectiveDate)} · {CASH_KIND_LABELS[event.kind]}
-              </p>
-              <p className={SMALL}>
-                {describeMethod(event.paymentMethod)} ·{' '}
-                {RECONCILIATION_STATUS_LABELS[event.reconciliationStatus]}
-                {event.relatedItemIds.length > 0
-                  ? ` · ${event.relatedItemIds.map(skuOf).join(', ')}`
-                  : ''}
-              </p>
-              <p className={CASH_ID}>{event.cashEntryId}</p>
-            </div>
-            <p className="text-sm font-bold tabular-nums text-[var(--hm-text)]">
-              {formatBrlCents(event.amountCents)}
-            </p>
-          </div>
-        </li>
-      ))}
-    </ul>
+    <DataTable label={label} rows={events} rowKey={(event) => event.cashEntryId}
+      columns={[
+        { label: 'Movimento', cell: (event) => <strong>{formatIsoDatePtBr(event.effectiveDate)} · {CASH_KIND_LABELS[event.kind]}</strong> },
+        { label: 'Pagamento', cell: (event) => (
+          <RecordValue note={event.relatedItemIds.map(skuOf).join(', ') || undefined}>
+            {describeMethod(event.paymentMethod)} · {RECONCILIATION_STATUS_LABELS[event.reconciliationStatus]}
+          </RecordValue>
+        ) },
+        { label: 'Valor', numeric: true, cell: (event) => formatBrlCents(event.amountCents, 'Sem dado') },
+        { label: 'Lançamento', cell: (event) => <span className={CASH_ID}>{event.cashEntryId}</span> },
+      ]}
+    />
   )
 }
 
@@ -298,41 +277,25 @@ export function ExchangeDetailView({
         />
       ) : null}
 
-      <Panel
+      <Panel compact
         id="titulo-resumo-troca"
         title="Resumo"
         note="A troca não reconhece receita nem lucro. O lucro nasce na revenda de cada unidade recebida."
       >
-        <dl className={FACTS_GRID}>
-          <Fact label="Custo de origem" value={formatBrlCents(exchange.originCostBasisTotalCents)} />
-          <Fact
-            label="Volta recebida"
-            value={formatBrlCents(exchange.bootReceivedCents)}
-            note={
-              exchange.bootEffectiveDate
-                ? `Caixa em ${formatIsoDatePtBr(exchange.bootEffectiveDate)}`
-                : 'Nada entrou no caixa'
-            }
-          />
-          <Fact label="Custo carregado" value={formatBrlCents(exchange.carriedCostBasisTotalCents)} />
-          <Fact
-            label="Falta recuperar"
-            value={formatBrlCents(exchange.remainingCostToRecoverCents)}
-            note={`Recuperado na troca: ${formatBrlCents(exchange.recoveryDeltaOnExchangeCents)}`}
-          />
-          <Fact label="Receita na troca" value={formatBrlCents(exchange.recognizedRevenueOnExchangeCents)} />
-          <Fact label="Lucro na troca" value={formatBrlCents(exchange.recognizedProfitOnExchangeCents)} />
-          <Fact
-            label="Valores atribuídos"
-            value={`${formatBrlCents(exchange.deliveredAgreedTotalCents)} → ${formatBrlCents(exchange.receivedAgreedTotalCents)}`}
-            note={`Diferença com a volta: ${formatDifference(exchange.agreedBalanceDifferenceCents)}`}
-          />
-          <Fact
-            label="Revendas"
-            value={`${exchange.resoldUnitCount} de ${exchange.receivedItemCount}`}
-            note={`Lucro acumulado: ${formatProfit(exchange.accumulatedRealizedProfitCents)}`}
-          />
-        </dl>
+        <StatStrip items={[
+          { label: 'Custo de origem', value: formatBrlCents(exchange.originCostBasisTotalCents, 'Sem dado') },
+          { label: 'Volta recebida', value: formatBrlCents(exchange.bootReceivedCents, 'Sem dado'), note: exchange.bootEffectiveDate
+            ? `Caixa em ${formatIsoDatePtBr(exchange.bootEffectiveDate)}`
+            : 'Nada entrou no caixa' },
+          { label: 'Custo carregado', value: formatBrlCents(exchange.carriedCostBasisTotalCents, 'Sem dado') },
+          { label: 'Falta recuperar', value: formatBrlCents(exchange.remainingCostToRecoverCents, 'Sem dado'), note: `Recuperado na troca: ${formatBrlCents(exchange.recoveryDeltaOnExchangeCents)}` },
+        ]} />
+        <StatStrip items={[
+          { label: 'Receita na troca', value: formatBrlCents(exchange.recognizedRevenueOnExchangeCents, 'Sem dado') },
+          { label: 'Lucro na troca', value: formatBrlCents(exchange.recognizedProfitOnExchangeCents, 'Sem dado') },
+          { label: 'Valores atribuídos', value: `${formatBrlCents(exchange.deliveredAgreedTotalCents)} → ${formatBrlCents(exchange.receivedAgreedTotalCents)}`, note: `Diferença com a volta: ${formatDifference(exchange.agreedBalanceDifferenceCents)}` },
+          { label: 'Revendas', value: `${exchange.resoldUnitCount} de ${exchange.receivedItemCount}`, note: `Lucro acumulado: ${formatProfit(exchange.accumulatedRealizedProfitCents)}` },
+        ]} />
         {exchange.evidenceSummary || exchange.notes ? (
           <dl className={FACTS_GRID}>
             {exchange.evidenceSummary ? (
@@ -343,157 +306,119 @@ export function ExchangeDetailView({
         ) : null}
       </Panel>
 
-      <Panel
+      <Panel compact
         id="titulo-origem-troca"
         title="Origem preservada"
         note="Nenhuma compra é criada: as unidades recebidas herdam a origem das entregues."
       >
-        <ul className="flex flex-col gap-2.5">
-          {detail.originAllocations.map((origin, index) => (
-            <li key={`${origin.originAcquisitionId ?? origin.originDeliveredItemId}-${index}`} className={ITEM}>
-              <p className={BLOCK_TITLE}>
-                {origin.traceabilityKind === 'acquisition'
-                  ? `Aquisição: ${origin.originAcquisitionTitle ?? 'sem título'}`
-                  : `Unidade entregue ${origin.originDeliveredItemSku ?? ''}, sem aquisição vinculada`}
-              </p>
-              <p className={SMALL}>
+        <DataTable label="Origens reaproveitadas" rows={detail.originAllocations} rowKey={(origin) => origin.originAcquisitionId ?? origin.originDeliveredItemId ?? origin.traceabilityKind}
+          columns={[
+            { label: 'Origem', cell: (origin) => (
+              <RecordValue note={<>
                 {origin.traceabilityKind === 'acquisition'
                   ? origin.originAcquisitionCompetenceDate
                     ? `Competência ${formatIsoDatePtBr(origin.originAcquisitionCompetenceDate)} · `
                     : ''
                   : 'Rastreada pela própria peça entregue · '}
                 participação {formatBasisPoints(origin.shareBasisPoints)}
-              </p>
-              <dl className={FACTS_GRID}>
-                <Fact label="Custo de origem" value={formatBrlCents(origin.originCostBasisCents)} />
-                <Fact label="Custo carregado" value={formatBrlCents(origin.carriedCostBasisCents)} />
-              </dl>
-              <div className="flex flex-wrap gap-2">
-                {origin.originAcquisitionId && onOpenAcquisition ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenAcquisition(origin.originAcquisitionId!)}
-                    className={SECONDARY_BUTTON}
-                  >
-                    Abrir aquisição de origem
-                  </button>
-                ) : null}
-                {origin.originDeliveredItemId && onOpenInventoryItem ? (
-                  <button
-                    type="button"
-                    onClick={() => onOpenInventoryItem(origin.originDeliveredItemId!)}
-                    className={SECONDARY_BUTTON}
-                  >
-                    Abrir unidade de origem
-                  </button>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ul>
+              </>}>
+                {origin.traceabilityKind === 'acquisition'
+                  ? `Aquisição: ${origin.originAcquisitionTitle ?? 'sem título'}`
+                  : `Unidade entregue ${origin.originDeliveredItemSku ?? ''}, sem aquisição vinculada`}
+              </RecordValue>
+            ) },
+            { label: 'Custo de origem', numeric: true, cell: (origin) => formatBrlCents(origin.originCostBasisCents, 'Sem dado') },
+            { label: 'Custo carregado', numeric: true, cell: (origin) => formatBrlCents(origin.carriedCostBasisCents, 'Sem dado') },
+          ]}
+          rowActions={onOpenAcquisition || onOpenInventoryItem ? (origin) => (
+            <div className="flex flex-wrap gap-2">
+              {origin.originAcquisitionId && onOpenAcquisition ? (
+                <button type="button" onClick={() => onOpenAcquisition(origin.originAcquisitionId!)} className={SECONDARY_BUTTON}>
+                  Abrir aquisição de origem
+                </button>
+              ) : null}
+              {origin.originDeliveredItemId && onOpenInventoryItem ? (
+                <button type="button" onClick={() => onOpenInventoryItem(origin.originDeliveredItemId!)} className={SECONDARY_BUTTON}>
+                  Abrir unidade de origem
+                </button>
+              ) : null}
+            </div>
+          ) : undefined}
+        />
       </Panel>
 
-      <Panel id="titulo-entregues-troca" title="Unidades entregues"
+      <Panel compact id="titulo-entregues-troca" title="Unidades entregues"
         note="A garantia de venda não se aplica às peças entregues nesta troca.">
-        <ul className="flex flex-col gap-2.5">
-          {detail.deliveredLines.map((line) => (
-            <li key={line.id} className={ITEM}>
-              <p className={`${BLOCK_TITLE} break-words`}>
-                {line.sku} · {line.title}
-              </p>
-              <p className={SMALL}>
+        <DataTable label="Unidades entregues" rows={detail.deliveredLines} rowKey={(line) => line.id}
+          openRow={onOpenInventoryItem ? (line) => ({
+            label: `Abrir unidade ${line.sku}`,
+            onClick: () => onOpenInventoryItem(line.itemId),
+          }) : undefined}
+          columns={[
+            { label: 'Unidade', cell: (line) => (
+              <RecordValue note={<>
                 {line.category} · {ITEM_CONDITION_LABELS[line.condition]} · Origem:{' '}
                 {line.originAcquisitionTitle ?? 'sem aquisição vinculada'}
                 {line.itemEntryDate ? ` · entrou em ${formatIsoDatePtBr(line.itemEntryDate)}` : ''} ·
                 versão {line.itemVersionBefore} → {line.itemVersionAfter} ·{' '}
                 {OPERATIONAL_STATUS_LABELS[line.operationalStatusAfter]}
-              </p>
-              <dl className={FACTS_GRID}>
-                <Fact label="Custo-base" value={formatBrlCents(line.allocatedCostCents)} />
-                <Fact
-                  label="Custos diretos"
-                  value={formatBrlCents(line.directCostCents)}
-                  note={plural(line.directCostEntryCount, 'lançamento', 'lançamentos')}
-                />
-                <Fact label="Custo de origem" value={formatBrlCents(line.originCostBasisCents)} />
-                <Fact label="Valor atribuído" value={formatBrlCents(line.agreedValueCents)} />
-              </dl>
-              {onOpenInventoryItem ? (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenInventoryItem(line.itemId)}
-                    className={SECONDARY_BUTTON}
-                  >
-                    Abrir unidade {line.sku}
-                  </button>
-                </div>
-              ) : null}
-            </li>
-          ))}
-        </ul>
+              </>}>{line.sku} · {line.title}</RecordValue>
+            ) },
+            { label: 'Custo-base', numeric: true, cell: (line) => formatBrlCents(line.allocatedCostCents, 'Sem dado') },
+            { label: 'Custos diretos', numeric: true, cell: (line) => (
+              <RecordValue note={plural(line.directCostEntryCount, 'lançamento', 'lançamentos')}>
+                {formatBrlCents(line.directCostCents, 'Sem dado')}
+              </RecordValue>
+            ) },
+            { label: 'Custo de origem', numeric: true, cell: (line) => formatBrlCents(line.originCostBasisCents, 'Sem dado') },
+            { label: 'Valor atribuído', numeric: true, cell: (line) => formatBrlCents(line.agreedValueCents, 'Sem dado') },
+          ]}
+        />
       </Panel>
 
-      <Panel id="titulo-recebidas-troca" title="Unidades recebidas">
-        <ul className="flex flex-col gap-2.5">
-          {detail.receivedLines.map((line) => (
-            <li key={line.id} className={ITEM}>
-              <div className="flex flex-wrap items-center gap-2">
-                <UnitStatusBadge status={line.resaleStatus} />
-              </div>
-              <p className={`${BLOCK_TITLE} break-words`}>
-                {line.sku} · {line.title}
-              </p>
-              <p className={SMALL}>
+      <Panel compact id="titulo-recebidas-troca" title="Unidades recebidas">
+        <DataTable label="Unidades recebidas" rows={detail.receivedLines} rowKey={(line) => line.id}
+          openRow={onOpenInventoryItem ? (line) => ({
+            label: `Abrir unidade ${line.sku}`,
+            onClick: () => onOpenInventoryItem(line.itemId),
+          }) : undefined}
+          columns={[
+            { label: 'Unidade', cell: (line) => (
+              <RecordValue note={<>
                 {line.category} · {ITEM_CONDITION_LABELS[line.condition]} · entrou como{' '}
                 {EXCHANGE_RECEIVED_INITIAL_STATUS_LABELS[line.initialOperationalStatus]} · hoje{' '}
                 {OPERATIONAL_STATUS_LABELS[line.currentOperationalStatus]} · cadeia nível{' '}
                 {line.chainDepth}
-              </p>
-              <dl className={FACTS_GRID}>
-                <Fact label="Custo de origem recebido" value={formatBrlCents(line.allocatedOriginCostCents)} />
-                <Fact label="Parcela da volta" value={formatBrlCents(line.allocatedBootReceivedCents)} />
-                <Fact label="Custo carregado" value={formatBrlCents(line.carriedCostBasisCents)} />
-                <Fact
-                  label="Custos diretos depois da troca"
-                  value={formatBrlCents(line.postTradeDirectCostCents)}
-                />
-                <Fact label="Valor atribuído" value={formatBrlCents(line.agreedValueCents)} />
+              </>}>{line.sku} · {line.title}</RecordValue>
+            ) },
+            { label: 'Situação', cell: (line) => (
+              <div className="flex flex-col gap-1">
+                <div><UnitStatusBadge status={line.resaleStatus} /></div>
                 {line.resaleStatus === 'resold' &&
                 line.resaleCompetenceYear !== null &&
                 line.resaleCompetenceMonth !== null ? (
-                  <>
+                  <dl className="grid gap-2">
                     <Fact
                       label="Competência do lucro"
                       value={formatCompetence(line.resaleCompetenceYear, line.resaleCompetenceMonth)}
-                      note={
-                        line.resaleDeliveryDate
-                          ? `Entrega em ${formatIsoDatePtBr(line.resaleDeliveryDate)}`
-                          : undefined
-                      }
+                      note={line.resaleDeliveryDate ? `Entrega em ${formatIsoDatePtBr(line.resaleDeliveryDate)}` : undefined}
                     />
-                    <Fact label="Receita líquida" value={formatProfit(line.resaleNetRevenueCents)} />
-                    <Fact label="Lucro da revenda" value={formatProfit(line.resaleProfitCents)} />
-                  </>
+                    <Fact label="Receita líquida" value={formatBrlCents(line.resaleNetRevenueCents, 'Sem dado')} />
+                    <Fact label="Lucro da revenda" value={formatBrlCents(line.resaleProfitCents, 'Sem dado')} />
+                  </dl>
                 ) : null}
-              </dl>
-              {onOpenInventoryItem ? (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => onOpenInventoryItem(line.itemId)}
-                    className={SECONDARY_BUTTON}
-                  >
-                    Abrir unidade {line.sku}
-                  </button>
-                </div>
-              ) : null}
-            </li>
-          ))}
-        </ul>
+              </div>
+            ) },
+            { label: 'Custo de origem recebido', numeric: true, cell: (line) => formatBrlCents(line.allocatedOriginCostCents, 'Sem dado') },
+            { label: 'Parcela da volta', numeric: true, cell: (line) => formatBrlCents(line.allocatedBootReceivedCents, 'Sem dado') },
+            { label: 'Custo carregado', numeric: true, cell: (line) => formatBrlCents(line.carriedCostBasisCents, 'Sem dado') },
+            { label: 'Custos diretos depois da troca', numeric: true, cell: (line) => formatBrlCents(line.postTradeDirectCostCents, 'Sem dado') },
+            { label: 'Valor atribuído', numeric: true, cell: (line) => formatBrlCents(line.agreedValueCents, 'Sem dado') },
+          ]}
+        />
       </Panel>
 
-      <Panel
+      <Panel compact
         id="titulo-volta-troca"
         title="Volta e caixa da troca"
         note="A volta entra uma única vez no caixa, na data efetiva informada, e não na data da troca."
@@ -523,7 +448,7 @@ export function ExchangeDetailView({
         ) : null}
       </Panel>
 
-      <Panel
+      <Panel compact
         id="titulo-cadeia-troca"
         title="Cadeia e caixa em datas reais"
         note={
@@ -565,17 +490,14 @@ export function ExchangeDetailView({
         {summary.realizedProfitByMonth.length > 0 ? (
           <div className="flex flex-col gap-1.5">
             <h3 className={BLOCK_TITLE}>Lucro por mês de competência</h3>
-            <ul aria-label="Lucro por mês de competência" className="flex flex-col gap-1 text-sm tabular-nums text-[var(--hm-text)]">
-              {summary.realizedProfitByMonth.map((slice) => (
-                <li key={`${slice.competenceYear}-${slice.competenceMonth}`} className="flex flex-wrap justify-between gap-2">
-                  <span>
-                    {formatCompetence(slice.competenceYear, slice.competenceMonth)} ·{' '}
-                    {plural(slice.resoldItemCount, 'revenda', 'revendas')}
-                  </span>
-                  <span className="font-bold">{formatBrlCents(slice.realizedProfitCents)}</span>
-                </li>
-              ))}
-            </ul>
+            <DataTable label="Lucro por mês de competência" rows={summary.realizedProfitByMonth}
+              rowKey={(slice) => `${slice.competenceYear}-${slice.competenceMonth}`}
+              columns={[
+                { label: 'Competência', cell: (slice) => formatCompetence(slice.competenceYear, slice.competenceMonth) },
+                { label: 'Revendas', numeric: true, cell: (slice) => slice.resoldItemCount },
+                { label: 'Lucro', numeric: true, cell: (slice) => formatBrlCents(slice.realizedProfitCents, 'Sem dado') },
+              ]}
+            />
           </div>
         ) : (
           <Notice>Nenhuma revenda ainda: o lucro desta cadeia ainda não foi reconhecido.</Notice>
@@ -628,88 +550,67 @@ export function ExchangeDetailView({
 
         <div className="flex flex-col gap-2">
           <h3 className={BLOCK_TITLE}>Unidades da cadeia</h3>
-          <ul aria-label="Unidades da cadeia" className="flex flex-col gap-1.5 text-sm text-[var(--hm-text)]">
-            {nodesByDepth.map((node) => (
-              <li key={node.itemId} className="break-words">
-                <span className="font-semibold">{node.sku}</span> · nível {node.chainDepth} ·{' '}
-                {OPERATIONAL_STATUS_LABELS[node.operationalStatus]}
-                {node.resaleDeliveryDate ? ` · revendida em ${formatIsoDatePtBr(node.resaleDeliveryDate)}` : ''}
-              </li>
-            ))}
-          </ul>
+          <DataTable label="Unidades da cadeia" rows={nodesByDepth} rowKey={(node) => node.itemId}
+            columns={[
+              { label: 'SKU', cell: (node) => <strong>{node.sku}</strong> },
+              { label: 'Nível', numeric: true, cell: (node) => node.chainDepth },
+              { label: 'Situação', cell: (node) => (
+                <RecordValue note={node.resaleDeliveryDate ? `Revendida em ${formatIsoDatePtBr(node.resaleDeliveryDate)}` : undefined}>
+                  {OPERATIONAL_STATUS_LABELS[node.operationalStatus]}
+                </RecordValue>
+              ) },
+            ]}
+          />
         </div>
       </Panel>
 
-      <Panel
+      <Panel compact
         id="titulo-revendas-troca"
         title="Revendas das unidades recebidas"
         note="O lucro de cada unidade é reconhecido no mês da entrega da revenda."
       >
-        {sales.length === 0 ? (
-          <Notice>Nenhuma unidade recebida foi revendida ainda.</Notice>
-        ) : (
-          <ul className="flex flex-col gap-3">
-            {sales.map((lines) => {
-              const first = lines[0]!
-              return (
-                <li key={first.saleId} className={ITEM}>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className={BLOCK_TITLE}>
-                        Venda entregue em {formatIsoDatePtBr(first.deliveryDate)}
-                      </p>
-                      <p className={SMALL}>
-                        {plural(first.saleLineCount, 'unidade', 'unidades')} na venda
-                        {first.saleIncludesExternalItems ? ' · inclui peças de outras origens' : ''} ·{' '}
-                        {plural(first.saleCashReceiptCount, 'recebimento', 'recebimentos')}
-                      </p>
-                    </div>
-                    {onOpenSale ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenSale(first.saleId)}
-                        aria-label={`Abrir venda de ${formatIsoDatePtBr(first.deliveryDate)}: ${lines.map((line) => line.receivedItemSku).join(', ')}`}
-                        className={SECONDARY_BUTTON}
-                      >
-                        Abrir venda
-                      </button>
-                    ) : null}
+        <DataTable label="Revendas das unidades recebidas" rows={sales} rowKey={(lines) => lines[0]!.saleId}
+          empty="Nenhuma unidade recebida foi revendida ainda."
+          openRow={onOpenSale ? (lines) => ({
+            label: `Abrir venda de ${formatIsoDatePtBr(lines[0]!.deliveryDate)}: ${lines.map((line) => line.receivedItemSku).join(', ')}`,
+            onClick: () => onOpenSale(lines[0]!.saleId),
+          }) : undefined}
+          columns={[
+            { label: 'Venda', cell: ([first]) => first && (
+              <RecordValue note={<>
+                {plural(first.saleLineCount, 'unidade', 'unidades')} na venda
+                {first.saleIncludesExternalItems ? ' · inclui peças de outras origens' : ''} ·{' '}
+                {plural(first.saleCashReceiptCount, 'recebimento', 'recebimentos')}
+              </>}>Venda entregue em {formatIsoDatePtBr(first.deliveryDate)}</RecordValue>
+            ) },
+            { label: 'Recebido na venda inteira', numeric: true, cell: (lines) => (
+              <RecordValue note={lines.length > 1 ? 'Um valor só: não some entre as linhas' : undefined}>
+                {formatBrlCents(lines[0]!.saleCashCollectedCents, 'Sem dado')}
+              </RecordValue>
+            ) },
+            { label: 'A receber na venda', numeric: true, cell: ([first]) => formatBrlCents(first?.saleReceivableRemainingCents, 'Sem dado') },
+            { label: 'Unidades da cadeia nesta venda', cell: (lines) => (
+              <div className="grid gap-2">
+                {lines.map((line) => (
+                  <div key={line.saleLineId} className="min-w-0">
+                    <p className={BLOCK_TITLE}>
+                      {line.receivedItemSku} · competência {formatCompetence(line.competenceYear, line.competenceMonth)}
+                    </p>
+                    <dl className="grid gap-1 sm:grid-cols-3">
+                      <Fact label="Receita líquida" value={formatBrlCents(line.netRevenueAmountCents, 'Sem dado')} />
+                      <Fact label="Custo total" value={formatBrlCents(line.totalCostCents, 'Sem dado')}
+                        note={`${formatBrlCents(line.carriedCostBasisCents)} carregado + ${formatBrlCents(line.postTradeDirectCostCents)} depois da troca`} />
+                      <Fact label="Lucro da revenda" value={formatBrlCents(line.profitCents, 'Sem dado')} />
+                    </dl>
                   </div>
-                  <dl className={FACTS_GRID}>
-                    <Fact
-                      label="Recebido na venda inteira"
-                      value={formatBrlCents(first.saleCashCollectedCents)}
-                      note={lines.length > 1 ? 'Um valor só: não some entre as linhas' : undefined}
-                    />
-                    <Fact label="A receber na venda" value={formatBrlCents(first.saleReceivableRemainingCents)} />
-                  </dl>
-                  <ul aria-label="Linhas da cadeia nesta venda" className="flex flex-col gap-2">
-                    {lines.map((line) => (
-                      <li key={line.saleLineId} className="hm-surface flex min-w-0 flex-col gap-2 rounded-lg p-3">
-                        <p className="text-sm font-bold break-words text-[var(--hm-text)]">
-                          {line.receivedItemSku} · competência{' '}
-                          {formatCompetence(line.competenceYear, line.competenceMonth)}
-                        </p>
-                        <dl className={FACTS_GRID}>
-                          <Fact label="Receita líquida" value={formatProfit(line.netRevenueAmountCents)} />
-                          <Fact
-                            label="Custo total"
-                            value={formatBrlCents(line.totalCostCents)}
-                            note={`${formatBrlCents(line.carriedCostBasisCents)} carregado + ${formatBrlCents(line.postTradeDirectCostCents)} depois da troca`}
-                          />
-                          <Fact label="Lucro da revenda" value={formatProfit(line.profitCents)} />
-                        </dl>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              )
-            })}
-          </ul>
-        )}
+                ))}
+              </div>
+            ) },
+          ]}
+        />
       </Panel>
 
-      <Panel id="titulo-pendencias-troca" title="Pendências de decisão">
+      <Panel compact id="titulo-pendencias-troca" title="Pendências de decisão">
         <ul className="flex flex-col gap-2">
           <li className={ITEM}>
             <span className="flex flex-wrap items-center gap-2">

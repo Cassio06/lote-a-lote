@@ -1,3 +1,6 @@
+import { DataTable } from '../ui/DataTable'
+import { RecordValue } from './RecordValue'
+import { StatStrip } from '../ui/StatStrip'
 import { PageHeader } from '../layout/PageHeader'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -29,7 +32,7 @@ import { ReservationCloseForm } from './ReservationCloseForm'
 import { describeMethod, plural } from './reservationFormat'
 import { ReservationPaymentForm } from './ReservationPaymentForm'
 import { ReservationRefundForm } from './ReservationRefundForm'
-import { FACTS_GRID, Fact, Notice, Panel, ReservationStateBadge } from './reservationUi'
+import { Panel, ReservationStateBadge } from './reservationUi'
 
 interface ReservationDetailViewProps {
   readonly companyId: string
@@ -189,7 +192,7 @@ export function ReservationDetailView({
               : 'Não foi possível carregar a reserva'}
           </p>
           <p className="text-sm text-[var(--hm-text-secondary)]">{loadError}</p>
-          <button type="button" onClick={reload} className={PRIMARY_BUTTON}>
+          <button type="button" onClick={reload} className={SECONDARY_BUTTON}>
             Tentar novamente
           </button>
         </section>
@@ -237,36 +240,17 @@ export function ReservationDetailView({
               </p>
             ) : null}
 
-            <dl className={FACTS_GRID}>
-              <Fact label="Valor combinado" value={formatBrlCents(reservation.agreedAmountCents)} />
-              <Fact
-                label="Entrou no caixa"
-                value={formatBrlCents(reservation.totalReceivedCents)}
-                note="Total de recebimentos"
-              />
-              <Fact
-                label="Devolvido (saiu do caixa)"
-                value={formatBrlCents(reservation.totalRefundedCents)}
-              />
-              <Fact
-                label="Líquido que ficou no caixa"
-                value={formatBrlCents(reservation.netReceivedCents)}
-              />
-              <Fact
-                label={isOpen ? 'Saldo da reserva' : 'Saldo não recebido'}
-                value={formatBrlCents(reservation.remainingAgreedCents)}
-                note={isOpen ? 'Ainda não entrou no caixa' : 'Reserva encerrada: não há cobrança'}
-              />
-              <Fact
-                label="Sinal sem tratamento"
-                value={formatBrlCents(detail.depositResolution.unsettledBalanceCents)}
-              />
-              <Fact
-                label="Retido com confirmação"
-                value={formatBrlCents(detail.depositResolution.retainedAmountCents)}
-                note={detail.depositResolution.retentionReason ?? undefined}
-              />
-            </dl>
+            <StatStrip items={[
+              { label: 'Valor combinado', value: formatBrlCents(reservation.agreedAmountCents, 'Sem dado') },
+              { label: 'Entrou no caixa', value: formatBrlCents(reservation.totalReceivedCents, 'Sem dado'), note: 'Total de recebimentos' },
+              { label: 'Devolvido (saiu do caixa)', value: formatBrlCents(reservation.totalRefundedCents, 'Sem dado') },
+              { label: 'Líquido que ficou no caixa', value: formatBrlCents(reservation.netReceivedCents, 'Sem dado') },
+            ]} />
+            <StatStrip items={[
+              { label: isOpen ? 'Saldo da reserva' : 'Saldo não recebido', value: formatBrlCents(reservation.remainingAgreedCents, 'Sem dado'), note: isOpen ? 'Ainda não entrou no caixa' : 'Reserva encerrada: não há cobrança' },
+              { label: 'Sinal sem tratamento', value: formatBrlCents(detail.depositResolution.unsettledBalanceCents, 'Sem dado') },
+              { label: 'Retido com confirmação', value: formatBrlCents(detail.depositResolution.retainedAmountCents, 'Sem dado'), note: detail.depositResolution.retentionReason ?? undefined },
+            ]} />
 
             {reservation.closedAt ? (
               <div className="hm-surface-subtle rounded-xl p-3.5 text-sm text-[var(--hm-text-secondary)]">
@@ -321,7 +305,7 @@ export function ReservationDetailView({
                     type="button"
                     disabled={locked}
                     onClick={() => onConvertToSale(reservation.id)}
-                    className={PRIMARY_BUTTON}
+                    className={mode === null ? PRIMARY_BUTTON : SECONDARY_BUTTON}
                   >
                     Converter em venda
                   </button>
@@ -331,7 +315,7 @@ export function ReservationDetailView({
                     type="button"
                     disabled={locked}
                     onClick={(event) => openAction({ kind: 'payment' }, event.currentTarget)}
-                    className={onConvertToSale ? SECONDARY_BUTTON : PRIMARY_BUTTON}
+                    className={!onConvertToSale && mode === null ? PRIMARY_BUTTON : SECONDARY_BUTTON}
                   >
                     Registrar recebimento
                   </button>
@@ -363,7 +347,7 @@ export function ReservationDetailView({
             <ReservationCloseForm key="close" {...formProps} onClose={closeAction} />
           ) : null}
 
-          <Panel
+          <Panel compact
             id="titulo-unidades"
             title={`Unidades (${detail.items.length})`}
             note={
@@ -372,115 +356,66 @@ export function ReservationDetailView({
                 : 'Histórico das unidades desta reserva, com origem e custo preservados.'
             }
           >
-            <ul className="flex flex-col gap-2.5">
-              {detail.items.map((item) => (
-                <li
-                  key={item.reservationItemId}
-                  className="hm-surface-subtle flex min-w-0 flex-col gap-2 rounded-xl p-3.5"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1 basis-48">
-                      <p className="text-sm font-bold break-words text-[var(--hm-text)]">
-                        {item.sku} · {item.title}
-                      </p>
-                      <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-                        {item.category} · {ITEM_CONDITION_LABELS[item.condition]}
-                      </p>
-                    </div>
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs text-[var(--hm-text-muted)]">Situação atual:</span>
-                      <InventoryStatusBadge status={item.operationalStatus} />
-                    </span>
-                  </div>
-                  <dl className={FACTS_GRID}>
-                    <Fact
-                      label="Custo total"
-                      value={formatBrlCents(item.totalCostCents, 'Não informado')}
-                    />
-                    <Fact
-                      label="Preço anunciado"
-                      value={formatBrlCents(item.listedPriceCents, 'Não informado')}
-                    />
-                    <Fact label="Reservada em" value={formatTimestampPtBr(item.reservedAt)} />
-                    <Fact
-                      label="Liberada em"
-                      value={item.releasedAt ? formatTimestampPtBr(item.releasedAt) : 'Não liberada'}
-                    />
-                  </dl>
-                  <div className="flex flex-wrap gap-2">
-                    {onOpenInventoryItem ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenInventoryItem(item.itemId)}
-                        aria-label={`Ver no estoque: ${item.sku}`}
-                        className={SECONDARY_BUTTON}
-                      >
-                        Ver no estoque
-                      </button>
-                    ) : null}
-                    {item.originAcquisitionId && onOpenAcquisition ? (
-                      <button
-                        type="button"
-                        onClick={() => onOpenAcquisition(item.originAcquisitionId!)}
-                        className={`${SECONDARY_BUTTON} text-left break-words`}
-                      >
-                        Ver compra: {item.originAcquisitionTitle ?? 'origem'}
-                      </button>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <DataTable label="Unidades da reserva" rows={detail.items} rowKey={(item) => item.reservationItemId}
+              openRow={onOpenInventoryItem ? (item) => ({
+                label: `Ver no estoque: ${item.sku}`,
+                onClick: () => onOpenInventoryItem(item.itemId),
+              }) : undefined}
+              rowActions={onOpenAcquisition && detail.items.some((item) => item.originAcquisitionId) ? (item) => (
+                item.originAcquisitionId ? (
+                  <button type="button" onClick={() => onOpenAcquisition(item.originAcquisitionId!)}
+                    className={SECONDARY_BUTTON + ' text-left break-words'}>
+                    Ver compra: {item.originAcquisitionTitle ?? 'origem'}
+                  </button>
+                ) : null
+              ) : undefined}
+              columns={[
+                { label: 'Unidade', cell: (item) => (
+                  <RecordValue note={`${item.category} · ${ITEM_CONDITION_LABELS[item.condition]}`}>
+                    {item.sku} · {item.title}
+                  </RecordValue>
+                ) },
+                { label: 'Situação atual', cell: (item) => <InventoryStatusBadge status={item.operationalStatus} /> },
+                { label: 'Custo total', numeric: true, cell: (item) => formatBrlCents(item.totalCostCents, 'Sem dado') },
+                { label: 'Preço anunciado', numeric: true, cell: (item) => formatBrlCents(item.listedPriceCents, 'Sem dado') },
+                { label: 'Reservada em', cell: (item) => formatTimestampPtBr(item.reservedAt) },
+                { label: 'Liberada em', cell: (item) => item.releasedAt ? formatTimestampPtBr(item.releasedAt) : 'Não liberada' },
+              ]}
+            />
           </Panel>
 
-          <Panel
+          <Panel compact
             id="titulo-recebimentos"
             title={`Sinais e complementos (${detail.payments.length})`}
             note="Cada recebimento tem uma única entrada no caixa."
           >
-            {detail.payments.length === 0 ? (
-              <Notice>Nenhum valor recebido: esta reserva não movimentou o caixa.</Notice>
-            ) : (
-              <ol className="flex flex-col gap-2.5">
-                {detail.payments.map((payment) => (
-                  <li
-                    key={payment.id}
-                    className="hm-surface-subtle flex min-w-0 flex-col gap-2 rounded-xl p-3.5 tabular-nums sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold break-words text-[var(--hm-text)]">
-                        {paymentLabel(payment)}
-                      </p>
-                      <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-                        {describeMethod(payment.paymentMethod)} ·{' '}
-                        {RECONCILIATION_STATUS_LABELS[payment.reconciliationStatus]}
-                        {payment.notes ? ` · ${payment.notes}` : ''}
-                      </p>
-                      <p className="text-xs text-[var(--hm-text-secondary)]">
-                        Devolvido: {formatBrlCents(payment.refundedAmountCents)} · Ainda devolvível:{' '}
-                        {formatBrlCents(payment.refundableRemainingCents)}
-                      </p>
-                      <p className="font-mono text-[11px] break-all text-[var(--hm-text-muted)]">
-                        Entrada de caixa: {payment.cashEntryId}
-                      </p>
-                    </div>
-                    {isOpen && payment.refundableRemainingCents > 0 ? (
-                      <button
-                        type="button"
-                        disabled={locked}
-                        onClick={(event) =>
-                          openAction({ kind: 'refund', paymentId: payment.id }, event.currentTarget)
-                        }
-                        aria-label={`Registrar devolução: ${paymentLabel(payment)}`}
-                        className={`${SECONDARY_BUTTON} shrink-0`}
-                      >
-                        Registrar devolução
-                      </button>
-                    ) : null}
-                  </li>
-                ))}
-              </ol>
-            )}
+            <DataTable label="Sinais e complementos" rows={detail.payments} rowKey={(payment) => payment.id}
+              empty="Nenhum valor recebido: esta reserva não movimentou o caixa."
+              columns={[
+                { label: 'Recebimento', cell: (payment) => (
+                  <RecordValue note={payment.notes ?? undefined}>{paymentLabel(payment)}</RecordValue>
+                ) },
+                { label: 'Pagamento', cell: (payment) => (
+                  <RecordValue note={RECONCILIATION_STATUS_LABELS[payment.reconciliationStatus]}>
+                    {describeMethod(payment.paymentMethod)}
+                  </RecordValue>
+                ) },
+                { label: 'Devolvido', numeric: true, cell: (payment) => formatBrlCents(payment.refundedAmountCents, 'Sem dado') },
+                { label: 'Ainda devolvível', numeric: true, cell: (payment) => formatBrlCents(payment.refundableRemainingCents, 'Sem dado') },
+                { label: 'Entrada de caixa', cell: (payment) => (
+                  <span className="font-mono text-[11px] break-all text-[var(--hm-text-muted)]">{payment.cashEntryId}</span>
+                ) },
+              ]}
+              rowActions={isOpen && detail.payments.some((payment) => payment.refundableRemainingCents > 0) ? (payment) => (
+                payment.refundableRemainingCents > 0 ? (
+                  <button type="button" disabled={locked} className={SECONDARY_BUTTON}
+                    aria-label={`Registrar devolução: ${paymentLabel(payment)}`}
+                    onClick={(event) => openAction({ kind: 'refund', paymentId: payment.id }, event.currentTarget)}>
+                    Registrar devolução
+                  </button>
+                ) : null
+              ) : undefined}
+            />
             {onOpenFinance ? (
               <button type="button" onClick={onOpenFinance} className={`${SECONDARY_BUTTON} self-start`}>
                 Ver caixa no Financeiro
@@ -489,84 +424,52 @@ export function ReservationDetailView({
           </Panel>
 
           {detail.refunds.length > 0 ? (
-            <Panel
+            <Panel compact
               id="titulo-devolucoes"
               title={`Devoluções (${detail.refunds.length})`}
               note="Cada devolução é uma saída real de caixa, vinculada ao recebimento."
             >
-              <ol className="flex flex-col gap-2.5">
-                {detail.refunds.map((refund) => (
-                  <li
-                    key={refund.id}
-                    className="hm-surface-subtle min-w-0 rounded-xl p-3.5 tabular-nums"
-                  >
-                    <p className="text-sm font-bold break-words text-[var(--hm-text)]">
-                      {formatBrlCents(refund.amountCents)} em {formatIsoDatePtBr(refund.effectiveDate)}
-                    </p>
-                    <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-                      Referente a{' '}
-                      {paymentLabel(detail.payments.find((item) => item.id === refund.paymentId))} ·{' '}
-                      {describeMethod(refund.paymentMethod)}
-                      {refund.reason ? ` · ${refund.reason}` : ''}
-                    </p>
-                    <p className="font-mono text-[11px] break-all text-[var(--hm-text-muted)]">
-                      Saída de caixa: {refund.cashEntryId}
-                    </p>
-                  </li>
-                ))}
-              </ol>
+              <DataTable label="Devoluções" rows={detail.refunds} rowKey={(refund) => refund.id}
+                columns={[
+                  { label: 'Data efetiva', cell: (refund) => formatIsoDatePtBr(refund.effectiveDate) },
+                  { label: 'Referente a', cell: (refund) => (
+                    <RecordValue note={refund.reason ?? undefined}>
+                      {paymentLabel(detail.payments.find((payment) => payment.id === refund.paymentId))}
+                    </RecordValue>
+                  ) },
+                  { label: 'Pagamento', cell: (refund) => describeMethod(refund.paymentMethod) },
+                  { label: 'Valor', numeric: true, cell: (refund) => formatBrlCents(refund.amountCents, 'Sem dado') },
+                  { label: 'Saída de caixa', cell: (refund) => (
+                    <span className="font-mono text-[11px] break-all text-[var(--hm-text-muted)]">{refund.cashEntryId}</span>
+                  ) },
+                ]}
+              />
             </Panel>
           ) : null}
 
-          <Panel
+          <Panel compact
             id="titulo-previsoes"
             title={`Previsões (${detail.installments.length})`}
             note="Planejamento e vencimentos. Não movimentam o caixa."
           >
-            {detail.installments.length === 0 ? (
-              <Notice>Nenhuma previsão informada.</Notice>
-            ) : (
-              <ol className="flex flex-col gap-2.5">
-                {detail.installments.map((installment) => (
-                  <li
-                    key={installment.id}
-                    className="hm-surface-subtle flex min-w-0 flex-col gap-2 rounded-xl p-3.5"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="min-w-0 text-sm font-bold break-words text-[var(--hm-text)]">
-                        {installment.sequenceNumber}. {installment.label ?? 'Previsão'} · vence em{' '}
-                        {formatIsoDatePtBr(installment.dueDate)}
-                      </p>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                          installment.isOverdue
-                            ? 'hm-badge-attention'
-                            : installment.status === 'received'
-                              ? 'hm-badge-gain'
-                              : 'hm-badge-action'
-                        }`}
-                      >
-                        {RESERVATION_INSTALLMENT_STATUS_LABELS[installment.status]}
-                        {installment.isOverdue && installment.status !== 'overdue'
-                          ? ' · Vencida'
-                          : ''}
-                      </span>
-                    </div>
-                    <dl className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-3">
-                      <Fact
-                        label="Previsto"
-                        value={formatBrlCents(installment.expectedAmountCents)}
-                      />
-                      <Fact
-                        label="Recebido"
-                        value={formatBrlCents(installment.receivedAmountCents)}
-                      />
-                      <Fact label="Falta" value={formatBrlCents(installment.remainingAmountCents)} />
-                    </dl>
-                  </li>
-                ))}
-              </ol>
-            )}
+            <DataTable label="Previsões" rows={detail.installments} rowKey={(item) => item.id}
+              empty="Nenhuma previsão informada."
+              columns={[
+                { label: 'Previsão', cell: (item) => <strong>{item.sequenceNumber}. {item.label ?? 'Previsão'}</strong> },
+                { label: 'Vencimento', cell: (item) => formatIsoDatePtBr(item.dueDate) },
+                { label: 'Situação', cell: (item) => (
+                  <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                    item.isOverdue ? 'hm-badge-attention' : item.status === 'received' ? 'hm-badge-gain' : 'hm-badge-action'
+                  }`}>
+                    {RESERVATION_INSTALLMENT_STATUS_LABELS[item.status]}
+                    {item.isOverdue && item.status !== 'overdue' ? ' · Vencida' : ''}
+                  </span>
+                ) },
+                { label: 'Previsto', numeric: true, cell: (item) => formatBrlCents(item.expectedAmountCents, 'Sem dado') },
+                { label: 'Recebido', numeric: true, cell: (item) => formatBrlCents(item.receivedAmountCents, 'Sem dado') },
+                { label: 'Falta', numeric: true, cell: (item) => formatBrlCents(item.remainingAmountCents, 'Sem dado') },
+              ]}
+            />
             {detail.reservation.overdueInstallmentCount > 0 ? (
               <p className="text-xs font-semibold text-[var(--hm-attention)]">
                 {plural(

@@ -1,9 +1,10 @@
+import { DataTable } from '../ui/DataTable'
 import { useEffect, useState, type FormEvent } from 'react'
 import { ITEM_CONDITION_LABELS, formatBrlCents } from '../../domain/acquisitions'
 import { RESERVATION_PAGE_SIZE } from '../../domain/reservations'
 import type { InventoryListItem } from '../../inventory/types'
 import type { EligibleReservationItemsPage, ReservationsService } from '../../reservations/types'
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
+import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ChevronLeftIcon, ChevronRightIcon } from '../Icons'
 import type { PendingReservationController } from './pendingReservationController'
 import { plural } from './reservationFormat'
@@ -98,12 +99,12 @@ export function EligibleItemsPicker({
   }
 
   return (
-    <Panel
+    <Panel compact
       id="titulo-unidades-reserva"
       title="Unidades"
       note="Somente unidades disponíveis. Se uma delas deixar de estar disponível, a reserva inteira é recusada."
     >
-      <form onSubmit={applySearch} className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[1fr_auto]">
+      <form onSubmit={applySearch} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
         <TextField
           id="eligible-search"
           label="Buscar unidade disponível"
@@ -131,7 +132,7 @@ export function EligibleItemsPicker({
           <button
             type="button"
             onClick={() => setReloadToken((previous) => previous + 1)}
-            className={PRIMARY_BUTTON}
+            className={SECONDARY_BUTTON}
           >
             Tentar novamente
           </button>
@@ -147,9 +148,8 @@ export function EligibleItemsPicker({
       ) : null}
 
       {page && page.items.length > 0 ? (
-        <ul aria-label="Unidades disponíveis" className="flex flex-col gap-2">
-          {page.items.map((row) => (
-            <li key={row.item.id}>
+        <DataTable label="Unidades disponíveis" rows={page.items} rowKey={(row) => row.item.id}
+          columns={[{ label: 'Selecionar unidade', cell: (row) => (
               <label className="hm-surface-subtle flex min-h-11 cursor-pointer items-start gap-3 rounded-xl p-3">
                 <input
                   type="checkbox"
@@ -170,9 +170,8 @@ export function EligibleItemsPicker({
                   </span>
                 </span>
               </label>
-            </li>
-          ))}
-        </ul>
+            ) }]}
+        />
       ) : null}
 
       {page && pageCount > 1 ? (
