@@ -35,7 +35,7 @@ export const ACQUISITION_TYPE_OPTIONS: readonly {
   {
     value: 'lot',
     label: 'Lote de peças',
-    description: 'Compra agrupada de múltiplas peças com rateio de custo.',
+    description: 'Compra de várias peças juntas, com o custo dividido entre elas.',
   },
   {
     value: 'single_item',
@@ -114,8 +114,8 @@ export const EVENT_TYPE_LABELS: Record<InventoryItemEventType, string> = {
 }
 
 export const ALLOCATION_METHOD_LABELS: Record<CostAllocationMethod, string> = {
-  manual: 'Alocação manual',
-  proportional: 'Alocação proporcional (maior resto)',
+  manual: 'Divisão manual',
+  proportional: 'Divisão proporcional por pesos',
 }
 
 const ISO_DATE_ONLY_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/

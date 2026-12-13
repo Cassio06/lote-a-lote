@@ -394,7 +394,7 @@ export function SaleTermsForm({
             {fee > 0 ? (
               <TextField
                 {...field('sale-receipt-fee')}
-                label="Taxa retida neste recebimento (R$)"
+                label="Taxa descontada deste pagamento (R$)"
                 inputMode="decimal"
                 value={draft.receiptWithheldFee}
                 onChange={(receiptWithheldFee) => onChange({ receiptWithheldFee })}
@@ -403,7 +403,7 @@ export function SaleTermsForm({
             {freight > 0 ? (
               <TextField
                 {...field('sale-receipt-freight')}
-                label="Frete retido neste recebimento (R$)"
+                label="Frete descontado deste pagamento (R$)"
                 inputMode="decimal"
                 value={draft.receiptWithheldFreight}
                 onChange={(receiptWithheldFreight) => onChange({ receiptWithheldFreight })}
@@ -444,7 +444,7 @@ export function SaleTermsForm({
         <Panel compact embedded
           id="titulo-encargos-pagos"
           title="Taxa e frete já pagos à parte"
-          note="Marque apenas o que saiu do caixa à parte. O que foi retido no recebimento não é pago de novo."
+          note="Marque apenas o que saiu do caixa à parte. O que foi descontado do pagamento não é pago de novo."
         >
           {fee > 0 ? (
             <SettlementFields

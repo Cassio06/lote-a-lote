@@ -166,7 +166,7 @@ export function SaleReceiptForm({
     <ActionShell
       id="titulo-recebimento"
       title="Registrar recebimento"
-      note="O pagamento reduz o saldo do cliente. O valor que entra no caixa já vem descontado da taxa e do frete retidos."
+      note="O pagamento reduz o saldo do cliente. O valor que entra no caixa já vem descontado da taxa e do frete descontados do pagamento."
       locked={locked}
       onClose={onClose}
     >
@@ -181,14 +181,14 @@ export function SaleReceiptForm({
         >
           <dl className={FACTS_GRID}>
             <Fact label="Pago pelo cliente" value={formatBrlCents(reviewed.grossAmountCents)} />
-            <Fact label="Taxa retida" value={formatBrlCents(reviewed.withheldFeeCents)} />
-            <Fact label="Frete retido" value={formatBrlCents(reviewed.withheldFreightCents)} />
+            <Fact label="Taxa descontada do pagamento" value={formatBrlCents(reviewed.withheldFeeCents)} />
+            <Fact label="Frete descontado do pagamento" value={formatBrlCents(reviewed.withheldFreightCents)} />
             <Fact
               label="Entra no caixa (prévia)"
               value={formatBrlCents(breakdown?.netCashInflowCents, '—')}
               note={
                 breakdown && !breakdown.createsCashEntry
-                  ? 'Valor todo retido: nenhuma entrada'
+                  ? 'Todo o valor foi descontado do pagamento: nenhuma entrada'
                   : undefined
               }
             />

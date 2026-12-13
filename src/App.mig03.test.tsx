@@ -171,14 +171,14 @@ async function openOpeningFromAppHome(user: User, files: File[] = [stockCsvFile(
   expect(fileInput).not.toBeNull()
   fireEvent.change(fileInput, { target: { files } })
   await user.click(await screen.findByRole('button', { name: /Avançar para o mapeamento/i }))
-  await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+  await user.click(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' }))
   await screen.findByRole('region', { name: /Prévia da aba/i })
   if (includeDdr5) {
     await user.click(
       screen.getByRole('checkbox', { name: /Incluir na revisão: linha 3 · Memória DDR5 32GB/i }),
     )
   }
-  await user.click(screen.getByRole('button', { name: /5\. Abertura \(prévia\)/i }))
+  await user.click(screen.getByRole('button', { name: /5\. Estoque e saldos iniciais \(só prévia\)/i }))
   await screen.findByRole('heading', { name: 'Data de referência e fonte' })
 }
 
@@ -255,10 +255,10 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
     const fileInput = document.getElementById('migration-file-input') as HTMLInputElement
     fireEvent.change(fileInput, { target: { files: [stockCsvFile()] } })
     await user.click(await screen.findByRole('button', { name: /Avançar para o mapeamento/i }))
-    await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+    await user.click(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' }))
     await screen.findByRole('region', { name: /Prévia da aba/i })
 
-    expect(screen.queryByRole('button', { name: /5\. Abertura/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /5\. Estoque e saldos iniciais/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /Confirmar abertura/i })).toBeNull()
     ops.assertZeroCalls()
   })
@@ -325,7 +325,7 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
     const fileInput = document.getElementById('migration-file-input') as HTMLInputElement
     fireEvent.change(fileInput, { target: { files: [stockCsvFile()] } })
     await user.click(await screen.findByRole('button', { name: /Avançar para o mapeamento/i }))
-    await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+    await user.click(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' }))
     await screen.findByRole('region', { name: /Prévia da aba/i })
     expect(openingService.calls.state).toHaveLength(0)
     expect(openingService.calls.review).toHaveLength(0)
@@ -333,7 +333,7 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
     await user.click(
       screen.getByRole('checkbox', { name: /Incluir na revisão: linha 3 · Memória DDR5 32GB/i }),
     )
-    await user.click(screen.getByRole('button', { name: /5\. Abertura \(prévia\)/i }))
+    await user.click(screen.getByRole('button', { name: /5\. Estoque e saldos iniciais \(só prévia\)/i }))
     await screen.findByRole('heading', { name: 'Data de referência e fonte' })
     expect(openingService.calls.state).toEqual(['comp-1'])
     expect(screen.queryByRole('button', { name: /Confirmar/i })).toBeNull()
@@ -534,7 +534,7 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
     // Voltar à prévia (dentro do importador) e retornar à etapa 5 preserva o rascunho.
     await user.click(screen.getByRole('button', { name: 'Voltar à prévia' }))
     await screen.findByRole('region', { name: /Prévia da aba/i })
-    await user.click(screen.getByRole('button', { name: /5\. Abertura \(prévia\)/i }))
+    await user.click(screen.getByRole('button', { name: /5\. Estoque e saldos iniciais \(só prévia\)/i }))
     expect(await screen.findByLabelText('Data de referência')).toHaveValue('2026-12-10')
 
     // Saída da seção Importação para o Início durante conferência em voo e retorno.
@@ -565,9 +565,9 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
     const fileInput = document.getElementById('migration-file-input') as HTMLInputElement
     fireEvent.change(fileInput, { target: { files: [stockCsvFile()] } })
     await user.click(await screen.findByRole('button', { name: /Avançar para o mapeamento/i }))
-    await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+    await user.click(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' }))
     await screen.findByRole('region', { name: /Prévia da aba/i })
-    await user.click(screen.getByRole('button', { name: /5\. Abertura \(prévia\)/i }))
+    await user.click(screen.getByRole('button', { name: /5\. Estoque e saldos iniciais \(só prévia\)/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Erro temporário ao voltar para abertura.',
     )

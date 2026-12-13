@@ -101,7 +101,7 @@ function createEmptyUnit(overrides: Partial<Omit<DraftUnit, 'localId'>> = {}): D
   return {
     localId,
     title: '',
-    category: 'GPU',
+    category: '',
     condition: 'used',
     sku: '',
     brand: '',
@@ -168,9 +168,14 @@ export function AcquisitionCreateWizard({
     if (stepError?.field) document.getElementById(stepError.field)?.focus()
   }, [stepError])
 
+  // Compra de 1 peça: ela recebe o custo todo, então não há modo de divisão nem peso a escolher.
+  // O modo e o peso digitados continuam guardados e voltam se a compra passar para 2 ou mais peças.
+  const isSingleUnit = units.length === 1
   const effectiveAllocationMode: AcquisitionAllocationMode = isUnknownCost
     ? 'unknown_cost'
-    : allocationMode
+    : isSingleUnit
+      ? 'proportional'
+      : allocationMode
 
   const isEditingLocked =
     lockedSubmission !== null || submitting || checkingServer || abandoningServer
@@ -233,7 +238,7 @@ export function AcquisitionCreateWizard({
     } catch (err) {
       return {
         ok: false as const,
-        error: err instanceof Error ? err.message : 'Base distribuível fora da faixa segura.',
+        error: err instanceof Error ? err.message : 'O valor a dividir está fora da faixa segura.',
       }
     }
   }, [effectiveFreightMode, isUnknownCost, parsedContractedAmount, parsedDirectFreight])
@@ -261,7 +266,9 @@ export function AcquisitionCreateWizard({
     let allValid = true
 
     for (const unit of units) {
-      const parsedWeight = parsePositiveWeightInput(unit.weightInput)
+      const parsedWeight = isSingleUnit
+        ? ({ ok: true, value: 1 } as const)
+        : parsePositiveWeightInput(unit.weightInput)
       if (!parsedWeight.ok) {
         allValid = false
         errors.push(parsedWeight.error)
@@ -286,7 +293,7 @@ export function AcquisitionCreateWizard({
       weights,
       errors,
     }
-  }, [distributableBaseCents, effectiveAllocationMode, units])
+  }, [distributableBaseCents, effectiveAllocationMode, isSingleUnit, units])
 
   const manualEvaluation = useMemo(() => {
     if (effectiveAllocationMode !== 'manual' || distributableBaseCents === null) {
@@ -400,7 +407,7 @@ export function AcquisitionCreateWizard({
 
   function validateStep1(): StepError | null {
     if (title.trim().length === 0) {
-      return { message: 'Informe uma identificação clara para a aquisição.', field: 'acq-title' }
+      return { message: 'Informe o nome da compra, por exemplo "Lote de 4 pentes de memória".', field: 'acq-title' }
     }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(competenceDate)) {
       return { message: 'Informe a data de referência da compra.', field: 'acq-date' }
@@ -410,7 +417,7 @@ export function AcquisitionCreateWizard({
         return { message: parsedContractedAmount.error, field: 'acq-amount' }
       }
       if (parsedContractedAmount.value === null) {
-        return { message: 'Informe o valor contratado (use 0,00 para zero explícito) ou marque "Custo de aquisição desconhecido".', field: 'acq-amount' }
+        return { message: 'Informe o valor contratado (use 0,00 se a compra foi de graça) ou marque "Custo de aquisição desconhecido".', field: 'acq-amount' }
       }
     }
     if (!parsedDirectFreight.ok) {
@@ -474,7 +481,7 @@ export function AcquisitionCreateWizard({
         return { message: `Informe o nome ou identificação da unidade #${position}.`, field: `unit-title-${unit.localId}` }
       }
       if (unit.category.trim().length === 0) {
-        return { message: `Informe a categoria da unidade #${position}.`, field: `unit-category-${unit.localId}` }
+        return { message: `Informe a categoria da unidade #${position}. Escolha uma da lista ou escreva a sua (por exemplo, GPU ou Memória RAM).`, field: `unit-category-${unit.localId}` }
       }
       const trimmedSku = unit.sku.trim()
       if (trimmedSku.length > 64) {
@@ -491,24 +498,24 @@ export function AcquisitionCreateWizard({
 
     if (effectiveAllocationMode === 'manual') {
       if (!manualEvaluation) {
-        return { message: 'Verifique o valor contratado no Passo 1.' }
+        return { message: 'Volte ao passo 1 e confira o valor contratado.' }
       }
       if (manualEvaluation.hasParseError || manualEvaluation.summary.hasMissingItems) {
-        return { message: 'Preencha um valor válido em reais (0,00 ou maior) para cada unidade na alocação manual.' }
+        return { message: 'Preencha o custo em reais (0,00 ou maior) de cada unidade.' }
       }
       if (!manualEvaluation.summary.matchesContracted) {
         const diff = manualEvaluation.summary.differenceCents
         return {
           message: diff > 0
-            ? `A soma da alocação manual ainda está ${formatBrlCents(parseMoneyCents(diff))} abaixo da base distribuível.`
-            : `A soma da alocação manual excedeu a base distribuível em ${formatBrlCents(parseMoneyCents(Math.abs(diff)))}.`,
+            ? `A soma da alocação manual ainda está ${formatBrlCents(parseMoneyCents(diff))} abaixo do valor a dividir.`
+            : `A soma da alocação manual passou do valor a dividir em ${formatBrlCents(parseMoneyCents(Math.abs(diff)))}.`,
         }
       }
     }
 
     if (effectiveAllocationMode === 'proportional') {
       if (!proportionalEvaluation.valid) {
-        return { message: 'Informe pesos ou estimativas estritamente positivos (> 0) para todas as unidades.' }
+        return { message: 'Informe um peso maior que zero para todas as unidades.' }
       }
     }
 
@@ -932,8 +939,8 @@ export function AcquisitionCreateWizard({
               Nova aquisição — Dados da compra
             </h2>
             <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
-              Informe o tipo, a data de referência, o valor contratado dos produtos, o frete direto
-              (quando declarado) e a condição financeira inicial opcional.
+              Informe o tipo, o nome da compra, a data, o valor contratado dos produtos, o frete
+              (quando houver) e, se quiser, como foi o pagamento.
             </p>
           </div>
 
@@ -977,7 +984,7 @@ export function AcquisitionCreateWizard({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5 sm:col-span-2">
               <label htmlFor="acq-title" className="text-sm font-semibold text-[var(--hm-text)]">
-                Identificação da aquisição
+                Nome da compra
               </label>
               <input
                 id="acq-title"
@@ -1036,8 +1043,8 @@ export function AcquisitionCreateWizard({
               {fieldError('acq-amount')}
               <p id="acq-amount-hint" className="text-xs text-[var(--hm-text-secondary)]">
                 {isUnknownCost
-                  ? 'Será gravado como ausente (nulo), nunca convertido em R$ 0,00.'
-                  : 'Use 0,00 apenas quando o custo contratado for explicitamente zero.'}
+                  ? 'O custo fica como "ainda não informado" e nunca vira R$ 0,00.'
+                  : 'Use 0,00 apenas quando a compra realmente não custou nada.'}
               </p>
             </div>
           </div>
@@ -1060,7 +1067,7 @@ export function AcquisitionCreateWizard({
             <span className="text-sm text-[var(--hm-text)]">
               <strong className="font-semibold">Custo de aquisição desconhecido</strong>
               <span className="mt-0.5 block text-xs text-[var(--hm-text-secondary)]">
-                Mantém o valor contratado e o custo de todas as unidades como ausentes (nulo).
+                O valor da compra e o custo de cada peça ficam como "custo ainda não informado".
               </span>
             </span>
           </label>
@@ -1072,8 +1079,8 @@ export function AcquisitionCreateWizard({
                 Frete direto da compra (opcional)
               </h2>
               <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-                Deixe em branco se não houver frete declarado. Frete adicional entra uma única vez na
-                base distribuível; frete incluído fica registrado sem somar de novo.
+                Deixe em branco se não houver frete. Frete adicional é somado ao valor a dividir entre
+                as peças; frete já incluído fica registrado sem somar de novo.
               </p>
             </div>
 
@@ -1109,7 +1116,7 @@ export function AcquisitionCreateWizard({
                       [
                         {
                           value: 'additional',
-                          label: 'Adicional ao valor contratado (soma na base)',
+                          label: 'Adicional ao valor contratado (soma no total)',
                         },
                         {
                           value: 'included',
@@ -1146,7 +1153,7 @@ export function AcquisitionCreateWizard({
 
             {!isUnknownCost && distributableBaseCents !== null ? (
               <p className="text-xs font-medium text-[var(--hm-text-secondary)]">
-                Base distribuível para alocação:{' '}
+                Valor a dividir entre as peças:{' '}
                 <strong className="text-[var(--hm-text)]">
                   {formatBrlCents(distributableBaseCents)}
                 </strong>
@@ -1171,8 +1178,8 @@ export function AcquisitionCreateWizard({
                   Obrigação financeira e pagamento inicial (opcional)
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-                  Não presumimos quitação nem inventamos vencimento. Escolha se deseja abrir obrigação
-                  em aberto, confirmar pagamento agora ou deixar para depois.
+                  O app não presume que a compra foi paga nem inventa vencimento. Escolha se quer deixar
+                  a pagar, confirmar o pagamento agora ou decidir depois.
                 </p>
               </div>
 
@@ -1506,11 +1513,11 @@ export function AcquisitionCreateWizard({
                 Unidades físicas e alocação do custo
               </h2>
               <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
-                Cada unidade recebe ID e SKU distintos, mesmo para componentes idênticos. Base
-                distribuível:{' '}
+                Cada unidade recebe um código e um SKU próprios, mesmo quando as peças são idênticas.
+                Valor a dividir:{' '}
                 <strong className="text-[var(--hm-text)]">
                   {isUnknownCost
-                    ? 'Custo desconhecido (nulo)'
+                    ? 'custo ainda não informado'
                     : formatBrlCents(distributableBaseCents)}
                 </strong>
                 {!isUnknownCost &&
@@ -1534,10 +1541,23 @@ export function AcquisitionCreateWizard({
             ) : null}
           </div>
 
-          {!isUnknownCost ? (
+          {!isUnknownCost && isSingleUnit ? (
+            <div
+              data-testid="single-unit-cost"
+              className="hm-surface-subtle rounded-xl p-3.5 text-sm text-[var(--hm-text-secondary)]"
+            >
+              <strong className="font-semibold text-[var(--hm-text)]">Esta peça fica com o custo todo:</strong>{' '}
+              {distributableBaseCents !== null
+                ? formatBrlCents(distributableBaseCents)
+                : 'o valor ainda não foi informado'}
+              . Se adicionar mais peças, você escolhe como dividir o custo entre elas.
+            </div>
+          ) : null}
+
+          {!isUnknownCost && !isSingleUnit ? (
             <fieldset className="flex flex-col gap-2">
               <legend className="text-sm font-semibold text-[var(--hm-text)]">
-                Como alocar o custo contratado entre as unidades
+                Como dividir o custo entre as unidades
               </legend>
               <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
                 {(
@@ -1545,17 +1565,17 @@ export function AcquisitionCreateWizard({
                     {
                       value: 'proportional',
                       title: 'Proporcional por pesos',
-                      desc: 'Distribui centavos residuais pelo maior resto na ordem das unidades.',
+                      desc: 'Cada peça recebe uma parte conforme o peso que você der a ela. Os centavos que sobrarem vão, um a um, para as peças com maior sobra, e a soma fecha no centavo.',
                     },
                     {
                       value: 'manual',
                       title: 'Manual em reais',
-                      desc: 'Você informa o custo exato de cada peça; a soma deve fechar o total.',
+                      desc: 'Você informa o custo de cada peça; a soma tem que fechar com o valor a dividir.',
                     },
                     {
                       value: 'pending',
                       title: 'Deixar pendente',
-                      desc: 'Unidades ficam com custo nulo até concluir a primeira alocação no detalhe.',
+                      desc: 'As peças ficam com o custo ainda não informado até você dividir o custo na tela da compra.',
                     },
                   ] as const
                 ).map((modeOption) => {
@@ -1595,20 +1615,20 @@ export function AcquisitionCreateWizard({
                 })}
               </div>
             </fieldset>
-          ) : (
+          ) : isUnknownCost ? (
             <div className="hm-surface-subtle rounded-xl p-3.5 text-sm text-[var(--hm-text-secondary)]">
               <strong className="font-semibold text-[var(--hm-text)]">Custo desconhecido selecionado:</strong>{' '}
-              as unidades serão registradas com custo alocado ausente (nulo).
+              as peças serão registradas com o custo ainda não informado (e isso é diferente de R$ 0,00).
             </div>
-          )}
+          ) : null}
 
           {effectiveAllocationMode === 'pending' ? (
             <div className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-xs leading-relaxed sm:text-sm">
               <ClockIcon className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
-                <strong>Alocação pendente:</strong> o valor contratado será gravado na aquisição e
-                as unidades entrarão com custo nulo. O lucro individual fica indisponível até concluir a
-                primeira alocação no detalhe desta aquisição.
+                <strong>Divisão pendente:</strong> o valor contratado será gravado na compra e as
+                peças entrarão com o custo ainda não informado. O lucro de cada peça fica
+                indisponível até você dividir o custo na tela desta compra.
               </span>
             </div>
           ) : null}
@@ -1639,17 +1659,16 @@ export function AcquisitionCreateWizard({
             </div>
           ) : null}
 
-          {effectiveAllocationMode === 'proportional' && distributableBaseCents !== null ? (
+          {effectiveAllocationMode === 'proportional' && !isSingleUnit && distributableBaseCents !== null ? (
             <div className="hm-badge-action flex flex-wrap items-center justify-between gap-2 rounded-xl p-3.5 text-xs sm:text-sm">
               <span>
-                Rateio proporcional sobre{' '}
-                <strong>{formatBrlCents(distributableBaseCents)}</strong> ({units.length}{' '}
-                {units.length === 1 ? 'unidade' : 'unidades'})
+                Divisão de <strong>{formatBrlCents(distributableBaseCents)}</strong> entre{' '}
+                {units.length} unidades
               </span>
               <span className="font-semibold">
                 {proportionalEvaluation.valid
-                  ? 'Prévia fechada pelo maior resto (ordem das unidades)'
-                  : 'Informe pesos positivos (> 0) em todas as unidades'}
+                  ? 'Os centavos que sobram vão para as peças com maior sobra; a soma fecha no centavo'
+                  : 'Informe um peso maior que zero em todas as unidades'}
               </span>
             </div>
           ) : null}
@@ -1687,19 +1706,19 @@ export function AcquisitionCreateWizard({
                       <span className="hm-badge-action inline-flex items-center rounded-md px-2 py-0.5 text-xs font-bold">
                         Unidade #{unitNumber}
                       </span>
-                      {effectiveAllocationMode === 'proportional' && projectedCost !== null ? (
+                      {effectiveAllocationMode === 'proportional' && !isSingleUnit && projectedCost !== null ? (
                         <span className="hm-badge-gain inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold">
                           Previsto: {formatBrlCents(projectedCost)}
                         </span>
                       ) : null}
                       {effectiveAllocationMode === 'pending' ? (
                         <span className="text-xs font-medium text-[var(--hm-text-secondary)]">
-                          Custo unitário: pendente (nulo)
+                          Custo da peça: ainda não informado
                         </span>
                       ) : null}
                       {effectiveAllocationMode === 'unknown_cost' ? (
                         <span className="text-xs font-medium text-[var(--hm-text-secondary)]">
-                          Custo unitário: desconhecido (nulo)
+                          Custo da peça: ainda não informado
                         </span>
                       ) : null}
                     </div>
@@ -1758,7 +1777,7 @@ export function AcquisitionCreateWizard({
                         htmlFor={`unit-category-${unit.localId}`}
                         className="text-xs font-semibold text-[var(--hm-text)]"
                       >
-                        Categoria
+                        Categoria (obrigatória)
                       </label>
                       <input
                         id={`unit-category-${unit.localId}`}
@@ -1771,7 +1790,7 @@ export function AcquisitionCreateWizard({
                         onChange={(event) =>
                           handleUpdateUnit(unit.localId, { category: event.target.value })
                         }
-                        placeholder="Ex.: GPU, Memória RAM"
+                        placeholder="Escolha da lista ou escreva (ex.: GPU)"
                         className="min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-3 py-2 text-sm text-[var(--hm-text)] placeholder:text-[var(--hm-text-muted)]"
                       />
                       {fieldError(`unit-category-${unit.localId}`)}
@@ -1851,7 +1870,7 @@ export function AcquisitionCreateWizard({
                       </div>
                     ) : null}
 
-                    {effectiveAllocationMode === 'proportional' ? (
+                    {effectiveAllocationMode === 'proportional' && !isSingleUnit ? (
                       <div className="flex flex-col gap-1">
                         <label
                           htmlFor={`unit-weight-${unit.localId}`}
@@ -1880,7 +1899,7 @@ export function AcquisitionCreateWizard({
                   </div>
 
                   <details className="rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface)] px-3 py-2">
-                    <summary className="cursor-pointer text-xs font-semibold text-[var(--hm-text-secondary)]">
+                    <summary className="flex min-h-11 cursor-pointer items-center text-xs font-semibold text-[var(--hm-text-secondary)]">
                       Detalhes opcionais (marca, modelo, série e notas)
                     </summary>
                     <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1975,11 +1994,11 @@ export function AcquisitionCreateWizard({
         >
           <div>
             <h2 id="titulo-passo-3" tabIndex={-1} className="text-xl leading-tight font-semibold">
-              Revisão e confirmação da aquisição
+              Revisão e confirmação da compra
             </h2>
             <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
-              Confira os totais e cada unidade física antes de gravar. A gravação ocorre em transação
-              que pode ser retomada sem duplicar registros.
+              Confira os totais e cada unidade antes de gravar. Se a conexão cair no meio, a compra
+              pode ser retomada sem ficar duplicada.
             </p>
           </div>
 
@@ -2046,7 +2065,7 @@ export function AcquisitionCreateWizard({
 
             <div className="hm-surface rounded-2xl p-4 sm:p-6">
               <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                Base distribuível e unidades
+                Valor a dividir e unidades
               </dt>
               <dd className="mt-2 text-xl font-semibold break-words tabular-nums text-[var(--hm-text)]">
                 {isUnknownCost ? 'Sem dado' : formatBrlCents(distributableBaseCents)}
@@ -2219,9 +2238,8 @@ export function AcquisitionCreateWizard({
             <div className="hm-badge-attention flex items-start gap-2.5 rounded-xl p-3.5 text-xs leading-relaxed sm:text-sm">
               <ClockIcon className="mt-0.5 h-4 w-4 shrink-0" />
               <span>
-                Esta aquisição será salva com <strong>alocação pendente</strong>. O lucro individual das
-                unidades ficará indisponível até você concluir a primeira alocação no detalhe da
-                aquisição.
+                Esta compra será salva com <strong>divisão de custo pendente</strong>. O lucro de cada
+                peça ficará indisponível até você dividir o custo na tela da compra.
               </span>
             </div>
           ) : null}

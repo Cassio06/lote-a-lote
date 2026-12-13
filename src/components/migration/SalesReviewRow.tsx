@@ -89,14 +89,16 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
     >
       <td role="cell" className={RECORD_CELL}>
         <div className="flex min-w-0 items-start gap-3">
-          <input
-            id={`${uid}-selected`}
-            type="checkbox"
-            checked={selected}
-            onChange={(event) => edit((current) => setSalesSelected(current, event.target.checked))}
-            aria-label={`Incluir no lote: linha ${provenance.rowNumber} · ${row.label}`}
-            className="mt-1 h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
-          />
+          <label className="-mx-3 -my-2 flex size-11 shrink-0 cursor-pointer items-center justify-center">
+            <input
+              id={`${uid}-selected`}
+              type="checkbox"
+              checked={selected}
+              onChange={(event) => edit((current) => setSalesSelected(current, event.target.checked))}
+              aria-label={`Incluir no lote: linha ${provenance.rowNumber} · ${row.label}`}
+              className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
+            />
+          </label>
           <div className="min-w-0 flex-1">
             <p className="break-words text-sm font-semibold text-[var(--hm-text)]">{row.label}</p>
             <p className="text-[11px] text-[var(--hm-text-muted)]">

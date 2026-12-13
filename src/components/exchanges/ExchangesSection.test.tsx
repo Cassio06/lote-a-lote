@@ -73,21 +73,21 @@ type User = ReturnType<typeof userEvent.setup>
 async function fillCa09(user: User) {
   await user.click(await screen.findByRole('checkbox', { name: /GPU-A/ }))
   await user.click(screen.getByRole('checkbox', { name: /PSU-A/ }))
-  await user.type(screen.getByLabelText('Valor atribuído a GPU-A (R$)'), '1500,00')
-  await user.type(screen.getByLabelText('Valor atribuído a PSU-A (R$)'), '800,00')
+  await user.type(screen.getByLabelText('Valor combinado a GPU-A (R$)'), '1500,00')
+  await user.type(screen.getByLabelText('Valor combinado a PSU-A (R$)'), '800,00')
 
   await user.type(screen.getByLabelText('SKU da unidade recebida 1'), 'GPU-B')
   await user.type(screen.getByLabelText('Nome da unidade recebida 1'), 'GPU recebida')
   await user.type(screen.getByLabelText('Categoria da unidade recebida 1'), 'GPU')
   await user.selectOptions(screen.getByLabelText('Condição da unidade recebida 1'), 'used')
-  await user.type(screen.getByLabelText('Valor atribuído da unidade recebida 1 (R$)'), '1600,00')
+  await user.type(screen.getByLabelText('Valor combinado da unidade recebida 1 (R$)'), '1600,00')
 
   await user.click(screen.getByRole('button', { name: 'Adicionar unidade recebida' }))
   await user.type(screen.getByLabelText('SKU da unidade recebida 2'), 'PSU-B')
   await user.type(screen.getByLabelText('Nome da unidade recebida 2'), 'Fonte recebida')
   await user.type(screen.getByLabelText('Categoria da unidade recebida 2'), 'Fonte')
   await user.selectOptions(screen.getByLabelText('Condição da unidade recebida 2'), 'used')
-  await user.type(screen.getByLabelText('Valor atribuído da unidade recebida 2 (R$)'), '200,00')
+  await user.type(screen.getByLabelText('Valor combinado da unidade recebida 2 (R$)'), '200,00')
 
   await user.type(screen.getByLabelText('Data da troca'), '2026-12-05')
   await user.click(screen.getByRole('radio', { name: 'Volta recebida na data efetiva' }))
@@ -104,12 +104,12 @@ async function reviewCa09(user: User) {
 /** Troca 1:1 simples (sem volta) de uma unidade de origem conhecida. */
 async function fillOneToOne(user: User, sku = 'SSD-X') {
   await user.click(await screen.findByRole('checkbox', { name: new RegExp(sku) }))
-  await user.type(screen.getByLabelText(`Valor atribuído a ${sku} (R$)`), '400,00')
+  await user.type(screen.getByLabelText(`Valor combinado a ${sku} (R$)`), '400,00')
   await user.type(screen.getByLabelText('SKU da unidade recebida 1'), 'SSD-Y')
   await user.type(screen.getByLabelText('Nome da unidade recebida 1'), 'SSD recebido')
   await user.type(screen.getByLabelText('Categoria da unidade recebida 1'), 'SSD')
   await user.selectOptions(screen.getByLabelText('Condição da unidade recebida 1'), 'used')
-  await user.type(screen.getByLabelText('Valor atribuído da unidade recebida 1 (R$)'), '400,00')
+  await user.type(screen.getByLabelText('Valor combinado da unidade recebida 1 (R$)'), '400,00')
   await user.type(screen.getByLabelText('Data da troca'), '2026-12-05')
 }
 
@@ -277,9 +277,9 @@ describe('NEG-03 · seleção de unidades', () => {
     expect(within(blocked).getByText('RES-1')).toBeInTheDocument()
     expect(within(blocked).getByText('SEM-CUSTO')).toBeInTheDocument()
     expect(within(blocked).getByText('Ainda em definição')).toBeInTheDocument()
-    expect(screen.getByLabelText('Valor atribuído a GPU-A (R$)')).toBeInTheDocument()
-    expect(screen.getByLabelText('Valor atribuído a PSU-A (R$)')).toBeInTheDocument()
-    expect(screen.queryByLabelText('Valor atribuído a RES-1 (R$)')).toBeNull()
+    expect(screen.getByLabelText('Valor combinado a GPU-A (R$)')).toBeInTheDocument()
+    expect(screen.getByLabelText('Valor combinado a PSU-A (R$)')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Valor combinado a RES-1 (R$)')).toBeNull()
   })
 
   it('só aceita várias unidades da mesma aquisição conhecida; sem aquisição vinculada sai sozinha', async () => {
@@ -309,8 +309,8 @@ describe('NEG-03 · seleção de unidades', () => {
     renderSection(createService(), { initialDeliveredItemIds: ['item-gpu-a', 'item-ssd-x'] })
     const rejected = await screen.findByRole('list', { name: 'Unidades fora da regra de seleção' })
     expect(within(rejected).getByText(/Aquisição diferente/)).toBeInTheDocument()
-    expect(screen.getByLabelText('Valor atribuído a GPU-A (R$)')).toBeInTheDocument()
-    expect(screen.queryByLabelText('Valor atribuído a SSD-X (R$)')).toBeNull()
+    expect(screen.getByLabelText('Valor combinado a GPU-A (R$)')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Valor combinado a SSD-X (R$)')).toBeNull()
   })
 
   it('falha na consulta pontual não derruba a seleção e oferece nova conferência', async () => {
@@ -327,7 +327,7 @@ describe('NEG-03 · seleção de unidades', () => {
     expect(screen.getByRole('button', { name: 'Revisar troca' })).toBeDisabled()
 
     await user.click(screen.getByRole('button', { name: 'Conferir novamente' }))
-    expect(await screen.findByLabelText('Valor atribuído a GPU-A (R$)')).toBeInTheDocument()
+    expect(await screen.findByLabelText('Valor combinado a GPU-A (R$)')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Revisar troca' })).toBeEnabled()
   })
 })
@@ -380,15 +380,15 @@ describe('NEG-03 · editor e validação do preenchimento', () => {
     expect(screen.getByText('Volta a receber depois').parentElement).toHaveTextContent('Ainda em definição')
   })
 
-  it('valida estado e condição das recebidas e valores atribuídos obrigatórios', async () => {
+  it('valida estado e condição das recebidas e valores combinados obrigatórios', async () => {
     const user = userEvent.setup()
     renderSection(createService(), { initialView: 'create' })
     await user.click(await screen.findByRole('checkbox', { name: /SSD-X/ }))
     await user.type(screen.getByLabelText('Data da troca'), '2026-12-05')
     await user.click(screen.getByRole('button', { name: 'Revisar troca' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('Informe o valor atribuído de SSD-X')
+    expect(screen.getByRole('alert')).toHaveTextContent('Informe o valor combinado de SSD-X')
 
-    await user.type(screen.getByLabelText('Valor atribuído a SSD-X (R$)'), '400,00')
+    await user.type(screen.getByLabelText('Valor combinado a SSD-X (R$)'), '400,00')
     await user.type(screen.getByLabelText('SKU da unidade recebida 1'), 'SSD-Y')
     await user.type(screen.getByLabelText('Nome da unidade recebida 1'), 'SSD')
     await user.type(screen.getByLabelText('Categoria da unidade recebida 1'), 'SSD')
@@ -439,9 +439,9 @@ describe('NEG-03 · revisão autoritativa, rateio e divergência', () => {
     const delivered = screen.getByRole('region', { name: 'Unidades entregues' })
     expect(within(delivered).getByText('Custo de origem total').nextElementSibling).toHaveTextContent('R$ 1.500,00')
 
-    const agreed = screen.getByRole('region', { name: 'Valores atribuídos e divergência' })
+    const agreed = screen.getByRole('region', { name: 'Valores combinados e divergência' })
     expect(agreed).toHaveTextContent('Divergência de R$ 50,00')
-    expect(agreed).toHaveTextContent('superam o valor atribuído às entregues')
+    expect(agreed).toHaveTextContent('superam o valor combinado para as peças entregues')
 
     const cash = screen.getByRole('region', { name: 'Caixa e resultado nesta troca' })
     expect(cash).toHaveTextContent('Uma única entrada em 07/12/2026')
@@ -563,7 +563,7 @@ describe('NEG-03 · revisão autoritativa, rateio e divergência', () => {
     await user.click(screen.getByRole('button', { name: 'Editar dados' }))
     await waitFor(() => expect(screen.getByLabelText('Data da troca')).toHaveFocus())
     expect(screen.getByLabelText('Data da troca')).toHaveValue('2026-12-05')
-    expect(screen.getByLabelText('Valor atribuído a GPU-A (R$)')).toHaveValue('1500,00')
+    expect(screen.getByLabelText('Valor combinado a GPU-A (R$)')).toHaveValue('1500,00')
     expect(screen.getByLabelText('SKU da unidade recebida 2')).toHaveValue('PSU-B')
   })
 })
@@ -648,15 +648,15 @@ describe('NEG-03 · confirmação, snapshot e resultado incerto', () => {
     expect(screen.getByRole('button', { name: 'Confirmar troca' })).toBeDisabled()
   })
 
-  it('valores atribuídos que fecham não mostram divergência', async () => {
+  it('valores combinados que fecham não mostram divergência', async () => {
     const user = userEvent.setup()
     renderSection(createService(), { initialView: 'create' })
     await fillCa09(user)
-    await user.clear(screen.getByLabelText('Valor atribuído a PSU-A (R$)'))
-    await user.type(screen.getByLabelText('Valor atribuído a PSU-A (R$)'), '850,00')
+    await user.clear(screen.getByLabelText('Valor combinado a PSU-A (R$)'))
+    await user.type(screen.getByLabelText('Valor combinado a PSU-A (R$)'), '850,00')
     await user.click(screen.getByRole('button', { name: 'Revisar troca' }))
-    const agreed = await screen.findByRole('region', { name: 'Valores atribuídos e divergência' })
-    expect(agreed).toHaveTextContent('Os valores atribuídos fecham')
+    const agreed = await screen.findByRole('region', { name: 'Valores combinados e divergência' })
+    expect(agreed).toHaveTextContent('Os valores combinados fecham')
     expect(agreed).not.toHaveTextContent('Divergência')
   })
 

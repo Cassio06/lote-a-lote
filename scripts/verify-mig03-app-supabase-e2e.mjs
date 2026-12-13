@@ -1,6 +1,6 @@
 /**
  * Verificação E2E real (App + Supabase efêmero + Chromium headless via CDP) da prévia MIG-03
- * (etapa "5. Abertura (prévia)", somente leitura).
+ * (etapa "5. Estoque e saldos iniciais (só prévia)", somente leitura).
  *
  * Pré-requisito de backend: o serviço Supabase real de `MigrationOpeningReviewService`
  * (`reviewOpening` e `getOpeningState`) precisa estar integrado em `src/App.tsx` e as
@@ -873,8 +873,8 @@ async function main() {
     await waitForText(cdp, 'estoque-abertura-mig03.csv')
     await clickButtonByText(cdp, 'Avançar para o mapeamento', 'main', false)
     await waitForText(cdp, 'Conferir o mapeamento e a competência')
-    await clickButtonByText(cdp, 'Gerar prévia em memória', 'main', true)
-    await waitForText(cdp, 'Revisar a prévia em memória')
+    await clickButtonByText(cdp, 'Gerar prévia (não grava nada)', 'main', true)
+    await waitForText(cdp, 'Revisar a prévia, que não grava nada')
 
     // Inclui também a linha pendente de DDR5 para testar expansão quantidade=2 + custo/data desconhecidos.
     await cdp.eval(`(() => {
@@ -885,15 +885,15 @@ async function main() {
     })()`)
 
     const hasStep5 = await cdp.eval(
-      `Array.from(document.querySelectorAll('button')).some((b) => (b.innerText || '').includes('5. Abertura'))`,
+      `Array.from(document.querySelectorAll('button')).some((b) => (b.innerText || '').includes('5. Estoque e saldos iniciais'))`,
     )
     if (!hasStep5) {
       throw new Error(
-        'Etapa "5. Abertura" não está habilitada no App real. Integre o serviço Supabase real de abertura em src/App.tsx antes de executar este E2E.',
+        'Etapa "5. Estoque e saldos iniciais" não está habilitada no App real. Integre o serviço Supabase real de abertura em src/App.tsx antes de executar este E2E.',
       )
     }
 
-    await clickButtonByText(cdp, '5. Abertura', 'main', false)
+    await clickButtonByText(cdp, '5. Estoque e saldos iniciais', 'main', false)
     await waitForText(cdp, 'Data de referência e fonte')
     const mobile320OpeningForm = await assertViewportLayout(cdp, 'Abertura formulário (320px)', true)
     await assertNoClippedContent(cdp, 'main', 'Abertura formulário (320px)')
@@ -1130,8 +1130,8 @@ async function main() {
 
     // === 5. Saída, retorno e troca de tema Claro ===
     await clickButtonByText(cdp, 'Voltar à prévia', 'main', true)
-    await waitForText(cdp, 'Revisar a prévia em memória')
-    await clickButtonByText(cdp, '5. Abertura', 'main', false)
+    await waitForText(cdp, 'Revisar a prévia, que não grava nada')
+    await clickButtonByText(cdp, '5. Estoque e saldos iniciais', 'main', false)
     await waitForText(cdp, 'Data de referência e fonte')
 
     await clickButtonByText(cdp, 'Início', 'aside[aria-label="Navegação lateral do aplicativo"]', true)

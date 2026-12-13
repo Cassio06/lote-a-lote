@@ -1354,15 +1354,15 @@ async function runMig05RehearsalPhase({ cdp, corpusDir, setNetworkAudit, finaliz
   await waitForEnabledButton(cdp, 'Avançar para o mapeamento')
   await clickButtonByText(cdp, 'Avançar para o mapeamento')
   await waitForText(cdp, 'Conferir o mapeamento e a competência')
-  await waitForEnabledButton(cdp, 'Gerar prévia em memória')
+  await waitForEnabledButton(cdp, 'Gerar prévia (não grava nada)')
   const mappingTabs = await cdp.eval(String.raw`Array.from(document.querySelectorAll('[role="tablist"][aria-label="Abas para mapeamento"] [role="tab"]')).map((t) => (t.innerText || '').replace(/\s+/g, ' ').trim())`)
   mig05ExpectEqual(mappingTabs.length, monthlyFiles.length, 'abas na etapa de mapeamento (sem o modelo vazio)')
   for (const file of monthlyFiles) {
     const mappingTab = mappingTabs.find((text) => text.startsWith(file.fileName))
     mig05Expect(Boolean(mappingTab?.endsWith('Vendas mensais')), `mapeamento de ${file.fileName}: ${mappingTab}`)
   }
-  await clickButtonByText(cdp, 'Gerar prévia em memória')
-  await waitForText(cdp, 'Revisar a prévia em memória')
+  await clickButtonByText(cdp, 'Gerar prévia (não grava nada)')
+  await waitForText(cdp, 'Revisar a prévia, que não grava nada')
 
   const tabResults = []
   const perFile = {}
@@ -1699,8 +1699,8 @@ async function main() {
     await waitForText(cdp, 'Conferir o mapeamento e a competência')
     const mobile390Mapping = await assertViewportLayout(cdp, 'Mapeamento (390px)', true)
 
-    await clickButtonByText(cdp, 'Gerar prévia em memória')
-    await waitForText(cdp, 'Revisar a prévia em memória')
+    await clickButtonByText(cdp, 'Gerar prévia (não grava nada)')
+    await waitForText(cdp, 'Revisar a prévia, que não grava nada')
     await waitForText(cdp, 'RTX 4060 Sintética')
     await waitForText(cdp, 'Total Cooler 240mm')
     await waitForText(cdp, 'SSD Custo Zero')
@@ -1777,7 +1777,7 @@ async function main() {
     await clickButtonByText(cdp, 'lote-sintetico-2026-08.csv', '[role="tablist"]')
     await waitForText(cdp, 'Gabinete "Airflow", Preto')
 
-    const mobile390Preview = await assertViewportLayout(cdp, 'Prévia em memória (390px)', true)
+    const mobile390Preview = await assertViewportLayout(cdp, 'Prévia que não grava nada (390px)', true)
 
     // === 3. Desktop 1280px: teclado, foco visível, temas claro/escuro e reset no logout ===
     await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -1786,7 +1786,7 @@ async function main() {
       deviceScaleFactor: 1,
       mobile: false,
     })
-    const desktopPreview = await assertViewportLayout(cdp, 'Prévia em memória (1280px)', false)
+    const desktopPreview = await assertViewportLayout(cdp, 'Prévia que não grava nada (1280px)', false)
 
     // Verifica teclado (ArrowLeft no tablist + Space no checkbox) e foco visível
     const keyboardCheck = await cdp.eval(`(() => {
@@ -1836,7 +1836,7 @@ async function main() {
       await waitForText(cdp, 'lote-sintetico-2026-08.csv')
       await waitForEnabledButton(cdp, 'Avançar para o mapeamento')
       await clickButtonByText(cdp, 'Avançar para o mapeamento')
-      await clickButtonByText(cdp, 'Gerar prévia em memória')
+      await clickButtonByText(cdp, 'Gerar prévia (não grava nada)')
       await waitForText(cdp, 'Gabinete "Airflow", Preto')
       const themeInfo = await cdp.eval(`(() => {
         const search = document.querySelector('input[type="search"]');

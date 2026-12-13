@@ -508,12 +508,13 @@ async function main() {
     await setInputValueBySelector(cdp, '#sale-customer', 'Cliente Retida E2E')
     await setCheckboxByLabel(cdp, 'Já recebi um valor do cliente', true)
     await setInputByLabel(cdp, 'Valor pago pelo cliente', '900,00')
-    await setInputByLabel(cdp, 'Taxa retida neste recebimento', '30,00')
+    await setInputByLabel(cdp, 'Taxa descontada deste pagamento', '30,00')
     await clickButtonByText(cdp, 'Revisar venda')
     await waitForText(cdp, 'Confirmar venda')
     await assertViewportLayout(cdp, 'Revisão venda direta CA-08 (320px)', true)
     await clickButtonByText(cdp, 'Confirmar venda')
     await waitForText(cdp, 'Venda para Cliente Retida E2E')
+    await cdp.eval('document.querySelector("#titulo-unidades-vendidas").closest("details").open = true')
     await waitForText(cdp, '870,00')
     await waitForText(cdp, '220,00')
     const detailFocusId = await cdp.eval(`document.activeElement?.id ?? ''`)
@@ -585,6 +586,7 @@ async function main() {
     await waitForText(cdp, 'Recebida integralmente')
 
     // Navega à origem da reserva convertida e volta para a venda
+    await cdp.eval('document.querySelector("#titulo-sinal-reserva").closest("details").open = true')
     await clickButtonByText(cdp, 'Ver reserva')
     await waitForText(cdp, 'Convertida em venda')
     await clickButtonByText(cdp, 'Abrir venda')

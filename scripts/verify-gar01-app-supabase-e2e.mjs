@@ -53,6 +53,7 @@ async function journey(browser, url, companyId, width, today, expiry) {
   const button = name => page.getByRole('button', { name, exact: true })
   const click = name => button(name).click()
   const sales = () => page.locator('nav:visible').getByRole('button', { name: 'Vendas', exact: true }).click()
+  const openWarranty = () => page.locator('summary').filter({ hasText: /^Garantia/ }).click()
   const panel = page.getByRole('region', { name: 'Garantia da venda', exact: true })
   const problem = 'Sem imagem ' + width
   const outcome = 'Teste concluído ' + width
@@ -72,6 +73,7 @@ async function journey(browser, url, companyId, width, today, expiry) {
   await page.locator('#sale-customer').fill('Cliente ' + width)
   await click('Revisar venda')
   await click('Confirmar venda')
+  await openWarranty()
   await panel.getByText('Não informada', { exact: true }).waitFor()
   await layout('inicial')
   await button('Informar garantia').press('Enter')
@@ -90,6 +92,7 @@ async function journey(browser, url, companyId, width, today, expiry) {
   await button(openSale).waitFor()
   await layout('alertas', page.locator('main'))
   await click(openSale)
+  await openWarranty()
   await click('Novo atendimento')
   await page.getByLabel('Descrição do problema').fill(problem)
   // A barra de ações sai na renderização seguinte à abertura do formulário.
@@ -114,6 +117,7 @@ async function journey(browser, url, companyId, width, today, expiry) {
     await page.getByText(/Registro recuperado sem duplicação/).waitFor()
     assert.ok(!await page.evaluate(() => JSON.stringify(sessionStorage).includes('record_sale_warranty')))
     await click('Abrir venda')
+    await openWarranty()
   }
   await panel.getByText(problem).waitFor()
   assert.equal(writes, 1)
@@ -122,6 +126,7 @@ async function journey(browser, url, companyId, width, today, expiry) {
   await page.getByLabel('Filtrar garantias').selectOption('open')
   await page.getByText('1 atendimento aberto', { exact: true }).waitFor()
   await click(openSale)
+  await openWarranty()
   await click('Encerrar atendimento')
   await page.getByLabel('Desfecho').fill(outcome)
   await click('Confirmar encerramento')
@@ -130,6 +135,7 @@ async function journey(browser, url, companyId, width, today, expiry) {
   await sales()
   await click('Garantias')
   await click(openSale)
+  await openWarranty()
   await panel.getByText(new RegExp(outcome)).waitFor()
   await panel.getByText(/Dentro da garantia/).waitFor()
   await layout('encerrado')

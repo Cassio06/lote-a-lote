@@ -85,10 +85,10 @@ function SelectField<T extends string>({
 
 function recordColumns(showResaleProfit: boolean): DataColumn<ExchangeSummary>[] {
   const columns: DataColumn<ExchangeSummary>[] = [
-    { label: 'Contraparte', cell: (exchange) => (
+    { label: 'Outra parte da troca', cell: (exchange) => (
       <div id={`exchange-row-${exchange.id}`}>
         <RecordValue note={`Troca de ${formatIsoDatePtBr(exchange.exchangeDate)}`}>
-          {exchange.counterpartyName ?? 'Contraparte não informada'}
+          {exchange.counterpartyName ?? 'Outra parte não informada'}
         </RecordValue>
       </div>
     ) },
@@ -247,7 +247,7 @@ export function ExchangeListView({
         title="Trocas"
         headingRef={headingRef}
         context={data ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})` : undefined}
-        hint={<InfoHint label="Sobre trocas">A troca não gera receita nem lucro. O lucro aparece na revenda e o caixa só muda com a volta. A busca aceita SKU ou contraparte.</InfoHint>}
+        hint={<InfoHint label="Sobre trocas">A troca não gera receita nem lucro. O lucro aparece na revenda e o caixa só muda com a volta. A busca aceita SKU ou nome da outra parte.</InfoHint>}
         actions={<>
           <button type="button" onClick={reload} disabled={refreshing} className={SECONDARY_BUTTON}>
             <RefreshIcon className="h-4 w-4 shrink-0" />
@@ -267,7 +267,7 @@ export function ExchangeListView({
             <InfoHint label="Sobre os totais de trocas">
               Somam {plural(totals.totalCount, 'troca', 'trocas')} · {totals.withBootCount} com volta,{' '}
                 {totals.withoutBootCount} sem volta.
-              Os valores atribuídos servem para conferência. O lucro entra no mês de cada revenda.
+              Os valores combinados servem para conferência. O lucro entra no mês de cada revenda.
             </InfoHint>
           </div>
           <div className="grid min-w-0 gap-2 xl:grid-cols-[3fr_4fr]">

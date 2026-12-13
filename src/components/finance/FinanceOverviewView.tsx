@@ -836,7 +836,7 @@ export function FinanceOverviewView({
                 </div>
               </div>
 
-              <label className="flex min-h-10 cursor-pointer items-center gap-2 text-xs text-[var(--hm-text)] sm:text-sm">
+              <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-[var(--hm-text)] sm:text-sm">
                 <input
                   type="checkbox"
                   checked={obPayNow}
@@ -1015,14 +1015,14 @@ export function FinanceOverviewView({
               hint: <InfoHint label="Sobre o valor previsto">Toda a empresa, independente do recorte.</InfoHint> },
             { label: 'Vencidas', value: formatBrlCents(data.obligationsSummary.overdueRemainingCents),
               note: plural(data.obligationsSummary.overdueCount, 'obrigação vencida', 'obrigações vencidas') },
-            { label: 'Líquido registrado (empresa)', value: formatBrlCents(data.cashCompany.netRegisteredMovementsCents),
+            { label: 'Entradas menos saídas da empresa', value: formatBrlCents(data.cashCompany.netRegisteredMovementsCents),
               note: plural(data.cashCompany.entryCount, 'movimento', 'movimentos'),
               hint: <InfoHint label="Sobre o caixa registrado">
                 {data.hasOpeningBalance
-                  ? 'Valores efetivos, na data em que ocorreram.'
-                  : 'Sem saldo inicial conciliado: não é saldo bancário.'}
+                  ? 'Entradas efetivas menos saídas efetivas registradas para toda a empresa.'
+                  : 'Entradas efetivas menos saídas efetivas de toda a empresa. Sem saldo inicial conferido, esse total não é o saldo do banco.'}
               </InfoHint> },
-            { label: 'Saídas no recorte', value: formatBrlCents(data.cashFiltered.totalOutflowsCents),
+            { label: 'Saídas com os filtros atuais', value: formatBrlCents(data.cashFiltered.totalOutflowsCents),
               note: `${plural(data.cashFiltered.entryCount, 'movimento', 'movimentos')} · entradas ${formatBrlCents(data.cashFiltered.totalInflowsCents)}`,
               hint: <InfoHint label="Sobre o total por origem">
                 {ORIGINS.map((origin) => (

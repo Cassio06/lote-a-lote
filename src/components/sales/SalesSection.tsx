@@ -225,6 +225,11 @@ function SalesWorkspace({
     setView({ kind: 'detail', saleId, fromWarranties: view.kind === 'warranties' })
   }
 
+  function createDirectSale() {
+    controller.dismissResolution()
+    setView({ kind: 'direct', itemIds: [] })
+  }
+
   function backToList() {
     controller.dismissResolution()
     // Vindo da criação não há linha de origem: o foco vai para o título da lista.
@@ -332,6 +337,7 @@ function SalesWorkspace({
           inventoryService={inventoryService}
           backLabel={view.fromWarranties ? 'Voltar às garantias' : detailBackLabel ?? 'Voltar às vendas'}
           onBack={view.fromWarranties ? () => setView({ kind: 'warranties' }) : onDetailBackOverride ?? backToList}
+          onCreateDirect={createDirectSale}
           onOpenInventoryItem={onOpenInventoryItem}
           onOpenAcquisition={onOpenAcquisition}
           onOpenReservation={onOpenReservation}
@@ -375,10 +381,7 @@ function SalesWorkspace({
             setWarrantyQuery({ filter: 'alerts', offset: 0 })
             setView({ kind: 'warranties' })
           } : undefined}
-          onCreateDirect={() => {
-            controller.dismissResolution()
-            setView({ kind: 'direct', itemIds: [] })
-          }}
+          onCreateDirect={createDirectSale}
           onConvertReservation={() => {
             controller.dismissResolution()
             setView({ kind: 'conversion', reservationId: null })

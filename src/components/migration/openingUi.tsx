@@ -65,7 +65,7 @@ export function RadioOption({
   readonly disabled?: boolean
 }) {
   return (
-    <div className="flex min-h-11 min-w-0 items-center gap-2.5">
+    <div className="relative flex min-h-11 min-w-0 items-center gap-2.5">
       <input
         id={id}
         type="radio"
@@ -76,7 +76,7 @@ export function RadioOption({
         onChange={() => onChange(value)}
         className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
       />
-      <label htmlFor={id} className="cursor-pointer text-xs leading-snug font-semibold text-[var(--hm-text)]">
+      <label htmlFor={id} className="cursor-pointer text-xs leading-snug font-semibold text-[var(--hm-text)] after:absolute after:inset-0">
         {children}
       </label>
     </div>

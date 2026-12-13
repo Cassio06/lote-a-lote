@@ -333,9 +333,10 @@ describe('FIN-01 · visão geral do Financeiro', () => {
     expect(within(expected).getByText('1 obrigação vencida')).toBeInTheDocument()
     expect(within(expected).getByText(/1 sem vencimento/)).toBeInTheDocument()
 
-    const cash = screen.getByText('Líquido registrado (empresa)').closest('.hm-stat') as HTMLElement
+    const cash = screen.getByText('Entradas menos saídas da empresa').closest('.hm-stat') as HTMLElement
     expect(within(cash).getByText(money('-R$ 400,00'))).toBeInTheDocument()
-    expect(within(cash).getByText(/não é saldo bancário/)).toBeInTheDocument()
+    expect(within(cash).getByText(/esse total não é o saldo do banco/)).toBeInTheDocument()
+    expect(screen.getByText('Saídas com os filtros atuais')).toBeInTheDocument()
     expect(screen.getByText(/Data da empresa: 11\/12\/2026/)).toBeInTheDocument()
 
     await user.click(

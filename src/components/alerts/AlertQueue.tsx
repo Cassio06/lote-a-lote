@@ -97,6 +97,8 @@ export function AlertQueue({
 }: AlertQueueProps) {
   const page = load.kind === 'ready' ? load.page : null
   const hasFilter = filters.category !== '' || filters.band !== 'all'
+  // Só diz "nenhuma peça parada" com a contagem em mãos: sem resposta do servidor o dado é indisponível, não zero.
+  const noStalledItems = page !== null && ALERT_BANDS_DESC.every((band) => page.counts.actionableByBand[band] === 0)
   const tabs: readonly TabDefinition<AlertStatusTabId>[] = STATUS_TABS.map((tab) => ({
     id: tab.id,
     label: tab.label,
@@ -113,14 +115,24 @@ export function AlertQueue({
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <section aria-label="Fila por faixa" className="flex flex-col gap-2">
-        <StatStrip items={ALERT_BANDS_DESC.map((band, index) => ({
+        {noStalledItems ? (
+          <p
+            data-testid="no-stalled-items"
+            className="hm-surface flex items-center justify-between gap-2 rounded-xl py-1 pl-4 pr-1 text-sm font-semibold text-[var(--hm-text)]"
+          >
+            Nenhuma peça parada
+            <InfoHint label="Sobre a fila por faixa">
+              Nenhuma unidade está em atenção, parada ou crítica na empresa inteira. As contagens não mudam com a busca por categoria.
+            </InfoHint>
+          </p>
+        ) : <StatStrip items={ALERT_BANDS_DESC.map((band, index) => ({
           label: BAND_META[band].label,
           value: page?.counts.actionableByBand[band],
           note: BAND_META[band].rangeHint,
           hint: index === 0 ? <InfoHint label="Sobre a fila por faixa">
             Fila da empresa inteira, por faixa. As contagens não mudam com a busca por categoria.
           </InfoHint> : undefined,
-        }))} />
+        }))} />}
       </section>
 
       <FilterBar

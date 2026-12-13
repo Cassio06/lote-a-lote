@@ -141,7 +141,7 @@ export function CheckField({
 }) {
   const hintId = `${id}-hint`
   return (
-    <div className="flex min-w-0 items-start gap-2.5">
+    <div className="relative flex min-h-11 min-w-0 items-start gap-2.5 py-1.5">
       <input
         id={id}
         type="checkbox"
@@ -151,7 +151,7 @@ export function CheckField({
         className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
       />
       <div className="min-w-0">
-        <label htmlFor={id} className="cursor-pointer text-xs leading-snug font-semibold text-[var(--hm-text)]">
+        <label htmlFor={id} className="cursor-pointer text-xs leading-snug font-semibold text-[var(--hm-text)] after:absolute after:inset-0">
           {children}
         </label>
         {hint ? (

@@ -503,8 +503,8 @@ async function main() {
     await waitForText(cdp, CSV_NAME)
     await clickButtonByText(cdp, 'Avançar para o mapeamento')
     await waitForText(cdp, 'Conferir o mapeamento e a competência')
-    await clickButtonByText(cdp, 'Gerar prévia em memória')
-    await waitForText(cdp, 'Revisar a prévia em memória')
+    await clickButtonByText(cdp, 'Gerar prévia (não grava nada)')
+    await waitForText(cdp, 'Revisar a prévia, que não grava nada')
     await waitForText(cdp, PRODUCT_ABSENT_ROW)
 
     // Inclui na revisão as linhas que a prévia deixa pendentes (sem custo e custo zero).
