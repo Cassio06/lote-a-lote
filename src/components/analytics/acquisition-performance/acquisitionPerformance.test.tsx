@@ -70,6 +70,12 @@ function statValue(scope: HTMLElement, label: string) {
   return text(term.nextElementSibling!)
 }
 
+function cellValue(row: HTMLElement, label: string) {
+  const cell = row.querySelector(`td[data-label="${label}"]`)
+  if (!cell) throw new Error(`Célula ausente: ${label}`)
+  return text(cell as HTMLElement)
+}
+
 describe('BI-03 · desempenho das aquisições', () => {
   it('sem serviço, avisa em vez de montar uma tela vazia', () => {
     renderPanel({}, null)
@@ -93,11 +99,12 @@ describe('BI-03 · desempenho das aquisições', () => {
       await loaded()
       expect(rankedIds()).toEqual([LOTS.trade, LOTS.quick, LOTS.mixedA, LOTS.mixedB])
       const first = document.querySelector(`[data-ranked="${LOTS.trade}"]`) as HTMLElement
-      expect(text(first)).toContain('1º · Kit com troca')
+      expect(within(first).getByRole('rowheader')).toHaveTextContent('1º')
+      expect(text(first)).toContain('Kit com troca')
       expect(text(first)).toContain('R$ 975,00')
-      expect(statValue(first, 'ROI conhecido')).toContain('102,63%')
-      expect(statValue(first, 'Dias até cobrir o contratado')).toContain('69 dias')
-      expect(statValue(first, 'Principal pago')).toContain('R$ 1.500,00')
+      expect(cellValue(first, 'ROI conhecido')).toContain('102,63%')
+      expect(cellValue(first, 'Dias até cobrir o contratado')).toContain('69 dias')
+      expect(cellValue(first, 'Principal pago')).toContain('R$ 1.500,00')
       expect(text(excluded(LOTS.term))).toContain(BI03_EXCLUSION_REASON_LABELS.not_financially_closed)
     })
 

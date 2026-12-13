@@ -32,7 +32,8 @@ import { downloadFile } from '../../app/downloadFile'
 import { buildFinanceCsv } from '../../finance/financeCsv'
 import { OpeningBalancesPanel } from './OpeningBalancesPanel'
 import { PlusIcon, RefreshIcon } from '../Icons'
-import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from './financeStyles'
+import { PageHeader } from '../layout/PageHeader'
+import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, TABLE, TBODY, TD, TH, THEAD, TR, dueTone } from './financeStyles'
 import type {
   ObligationAttempt,
   PendingFinanceController,
@@ -121,9 +122,9 @@ function Total({
   readonly note: string
 }) {
   return (
-    <div className="hm-surface-subtle min-w-0 rounded-xl p-3.5">
-      <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">{label}</dt>
-      <dd className="mt-1 text-xl font-bold break-words tabular-nums text-[var(--hm-text)]">
+    <div className="hm-surface-subtle min-w-0 rounded-xl p-4">
+      <dt className="text-sm text-[var(--hm-text-secondary)]">{label}</dt>
+      <dd className="mt-1 text-xl font-semibold break-words tabular-nums text-[var(--hm-text)]">
         {value}
       </dd>
       <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">{note}</dd>
@@ -143,9 +144,9 @@ function Panel({
   readonly children: ReactNode
 }) {
   return (
-    <section aria-labelledby={id} className="hm-surface flex min-w-0 flex-col gap-3 rounded-2xl p-4 sm:p-5">
+    <section aria-labelledby={id} className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-6">
       <div>
-        <h2 id={id} className="text-base font-bold tracking-tight text-[var(--hm-text)]">
+        <h2 id={id} className="text-xl leading-tight font-semibold text-[var(--hm-text)]">
           {title}
         </h2>
         <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">{note}</p>
@@ -344,7 +345,10 @@ export function FinanceOverviewView({
     finish({
       status: 'done',
       kind,
-      message: `${csv.file.rowCount} ${exported} em ${csv.file.filename}.`,
+      message:
+        kind === 'receivables' && csv.file.rowCount === 0
+          ? 'Nenhuma conta a receber no recorte.'
+          : `${csv.file.rowCount} ${exported} em ${csv.file.filename}.`,
     })
   }
 
@@ -583,45 +587,40 @@ export function FinanceOverviewView({
   const hasFilter = !areFinanceQueriesEqual(query, DEFAULT_FINANCE_QUERY)
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1
-            ref={headingRef}
-            tabIndex={-1}
-            className="text-2xl font-bold tracking-tight text-[var(--hm-text)]"
-          >
-            Financeiro
-          </h1>
-          <p className="mt-0.5 text-sm text-[var(--hm-text-secondary)]">
-            {data
-              ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})`
-              : 'Contas a pagar e caixa'}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {data ? (
-            <button
-              type="button"
-              onClick={openGeneralExpenseComposer}
-              disabled={locked}
-              className={PRIMARY_BUTTON}
-            >
-              <PlusIcon className="h-4 w-4 shrink-0" />
-              <span>Registrar despesa geral</span>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Financeiro"
+        headingRef={headingRef}
+        context={
+          data
+            ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})`
+            : 'Contas a pagar e caixa'
+        }
+        actions={
+          <>
+            {data ? (
+              <button
+                type="button"
+                onClick={openGeneralExpenseComposer}
+                disabled={locked}
+                className={PRIMARY_BUTTON}
+              >
+                <PlusIcon className="h-4 w-4 shrink-0" />
+                <span>Registrar despesa geral</span>
+              </button>
+            ) : null}
+            <button type="button" onClick={reload} disabled={refreshing} className={SECONDARY_BUTTON}>
+              <RefreshIcon className="h-4 w-4 shrink-0" />
+              <span>{refreshing && data ? 'Atualizando...' : 'Atualizar'}</span>
             </button>
-          ) : null}
-          <button type="button" onClick={reload} disabled={refreshing} className={SECONDARY_BUTTON}>
-            <RefreshIcon className="h-4 w-4 shrink-0" />
-            <span>{refreshing && data ? 'Atualizando...' : 'Atualizar'}</span>
-          </button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {composer && data ? (
         <section
           aria-labelledby="titulo-nova-obrigacao-financeiro"
-          className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-5"
+          className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-6"
         >
           {!obReview ? (
             <form noValidate onSubmit={handlePrepareObligationReview} className="flex flex-col gap-3">
@@ -997,7 +996,7 @@ export function FinanceOverviewView({
                 Limpar recorte
               </button>
             ) : null}
-            <button type="submit" className={PRIMARY_BUTTON}>
+            <button type="submit" className={SECONDARY_BUTTON}>
               Aplicar recorte
             </button>
           </div>
@@ -1026,7 +1025,7 @@ export function FinanceOverviewView({
 
       {data ? (
         <>
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-start">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
             <Panel
               id="titulo-previsto"
               title="Previsto — ainda não saiu do caixa"
@@ -1067,11 +1066,11 @@ export function FinanceOverviewView({
                   note={`${plural(data.cashFiltered.entryCount, 'movimento', 'movimentos')} · entradas ${formatBrlCents(data.cashFiltered.totalInflowsCents)}`}
                 />
               </dl>
-              <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+              <dl className="grid grid-cols-1 gap-x-6 text-xs sm:grid-cols-2">
                 {ORIGINS.map((origin) => (
-                  <div key={origin} className="flex min-w-0 flex-wrap justify-between gap-x-2">
-                    <dt className="text-[var(--hm-text-secondary)]">{CASH_ENTRY_ORIGIN_LABELS[origin]}</dt>
-                    <dd className="font-semibold tabular-nums text-[var(--hm-text)]">
+                  <div key={origin} className="flex min-w-0 items-baseline justify-between gap-3 border-b border-[var(--hm-border)] py-1.5">
+                    <dt className="min-w-0 text-[var(--hm-text-secondary)]">{CASH_ENTRY_ORIGIN_LABELS[origin]}</dt>
+                    <dd className="shrink-0 font-semibold whitespace-nowrap tabular-nums text-[var(--hm-text)]">
                       {formatBrlCents(data.cashFiltered.byOrigin[origin] ?? 0n)}
                     </dd>
                   </div>
@@ -1085,7 +1084,7 @@ export function FinanceOverviewView({
               controller={controller} query={service.queryOpeningSettlements} locked={locked} />
           )}
 
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:items-start">
+          <div className="grid grid-cols-1 gap-6">
             <Panel
               id="titulo-obrigacoes"
               title="Obrigações"
@@ -1113,73 +1112,97 @@ export function FinanceOverviewView({
                       obrigações. Restrinja a origem ou a situação para ver as demais.
                     </p>
                   ) : null}
-                  <ul className="flex flex-col gap-2.5">
-                    {data.obligations.map((obligation) => (
-                      <li key={obligation.id} className="hm-surface-subtle flex flex-col gap-2 rounded-xl p-3.5">
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
-                          <span className="hm-badge-action rounded-full px-2 py-0.5">
-                            {OBLIGATION_ORIGIN_LABELS[obligation.obligationOrigin]}
-                          </span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 ${obligation.status === 'paid' ? 'hm-badge-gain' : 'hm-badge-attention'}`}
-                          >
-                            {OBLIGATION_STATUS_LABELS[obligation.status]}
-                          </span>
-                          {obligation.isOverdue ? (
-                            <span className="hm-badge-attention rounded-full px-2 py-0.5 font-bold">
-                              Vencida
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="min-w-0 tabular-nums">
-                          <h3 className="text-sm font-bold break-words text-[var(--hm-text)]">
-                            {obligation.description}
-                          </h3>
-                          <p className="text-sm break-words text-[var(--hm-text)]">
-                            Em aberto: <strong>{formatBrlCents(obligation.remainingAmountCents)}</strong>{' '}
-                            de {formatBrlCents(obligation.originalAmountCents)}
-                          </p>
-                          <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-                            {obligation.dueDate
-                              ? `Vence em ${formatIsoDatePtBr(obligation.dueDate)}`
-                              : 'Sem vencimento informado'}
-                            {obligation.counterpartyName ? ` · ${obligation.counterpartyName}` : ''}
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            ref={obligation.id === restoreFocusId ? restoreRef : undefined}
-                            onClick={() => onOpenObligation(obligation.id)}
-                            aria-label={`Ver obrigação: ${obligation.description}`}
-                            className={SECONDARY_BUTTON}
-                          >
-                            Ver obrigação
-                          </button>
-                          {obligation.originAcquisitionId && onOpenAcquisition ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenAcquisition(obligation.originAcquisitionId!)}
-                              aria-label={`Ver compra de origem: ${obligation.acquisitionTitle ?? obligation.description}`}
-                              className={SECONDARY_BUTTON}
-                            >
-                              Ver compra
-                            </button>
-                          ) : null}
-                          {obligation.originItemId && onOpenInventoryItem ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenInventoryItem(obligation.originItemId!)}
-                              aria-label={`Ver peça de origem: ${obligation.itemSku ?? obligation.description}`}
-                              className={SECONDARY_BUTTON}
-                            >
-                              Ver peça
-                            </button>
-                          ) : null}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
+                  <div className="min-w-0 overflow-x-auto">
+                    <table className={TABLE}>
+                      <caption className="sr-only">Obrigações</caption>
+                      <thead className={THEAD}>
+                        <tr>
+                          <th scope="col" className={TH}>Obrigação</th>
+                          <th scope="col" className={TH}>Vencimento</th>
+                          <th scope="col" className={`${TH} sm:text-right`}>Valor</th>
+                          <th scope="col" className={TH}>Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className={TBODY}>
+                        {data.obligations.map((obligation) => {
+                          const tone = dueTone(obligation, data.businessDate)
+                          return (
+                            <tr key={obligation.id} className={TR}>
+                              <td className={TD}>
+                                <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                                  <span className="hm-badge-action rounded-full px-2 py-0.5">
+                                    {OBLIGATION_ORIGIN_LABELS[obligation.obligationOrigin]}
+                                  </span>
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 ${obligation.status === 'paid' ? 'hm-badge-gain' : 'hm-badge-attention'}`}
+                                  >
+                                    {OBLIGATION_STATUS_LABELS[obligation.status]}
+                                  </span>
+                                  {obligation.isOverdue ? (
+                                    <span className="rounded-full bg-[var(--hm-risk)] px-2 py-0.5 font-bold text-white">
+                                      Vencida
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <h3 className="mt-1.5 text-sm font-semibold break-words text-[var(--hm-text)]">
+                                  {obligation.description}
+                                </h3>
+                                {obligation.counterpartyName ? (
+                                  <p className="text-xs break-words text-[var(--hm-text-secondary)]">
+                                    {obligation.counterpartyName}
+                                  </p>
+                                ) : null}
+                              </td>
+                              <td className={`${TD} text-xs break-words ${tone === 'overdue' ? 'font-semibold text-[var(--hm-risk)]' : tone === 'soon' ? 'font-semibold text-[var(--hm-attention)]' : 'text-[var(--hm-text-secondary)]'}`}>
+                                {obligation.dueDate
+                                  ? `Vence em ${formatIsoDatePtBr(obligation.dueDate)}`
+                                  : 'Sem vencimento informado'}
+                              </td>
+                              <td className={`${TD} text-sm tabular-nums sm:text-right`}>
+                                <p className="break-words text-[var(--hm-text)]">
+                                  Em aberto: <strong>{formatBrlCents(obligation.remainingAmountCents)}</strong>{' '}
+                                  de {formatBrlCents(obligation.originalAmountCents)}
+                                </p>
+                              </td>
+                              <td className={TD}>
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    ref={obligation.id === restoreFocusId ? restoreRef : undefined}
+                                    onClick={() => onOpenObligation(obligation.id)}
+                                    aria-label={`Ver obrigação: ${obligation.description}`}
+                                    className={SECONDARY_BUTTON}
+                                  >
+                                    Ver obrigação
+                                  </button>
+                                  {obligation.originAcquisitionId && onOpenAcquisition ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenAcquisition(obligation.originAcquisitionId!)}
+                                      aria-label={`Ver compra de origem: ${obligation.acquisitionTitle ?? obligation.description}`}
+                                      className={SECONDARY_BUTTON}
+                                    >
+                                      Ver compra
+                                    </button>
+                                  ) : null}
+                                  {obligation.originItemId && onOpenInventoryItem ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenInventoryItem(obligation.originItemId!)}
+                                      aria-label={`Ver peça de origem: ${obligation.itemSku ?? obligation.description}`}
+                                      className={SECONDARY_BUTTON}
+                                    >
+                                      Ver peça
+                                    </button>
+                                  ) : null}
+                                </div>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 </>
               )}
             </Panel>
@@ -1211,88 +1234,109 @@ export function FinanceOverviewView({
                       movimentos; os totais consideram todos. Restrinja o período para ver os demais.
                     </p>
                   ) : null}
-                  <ul className="flex flex-col gap-2.5">
-                    {data.cashEntries.map((entry) => (
-                      <li key={entry.id} className="hm-surface-subtle flex flex-col gap-2 rounded-xl p-3.5">
-                        <div className="min-w-0 tabular-nums">
-                          <p className="text-sm font-bold break-words text-[var(--hm-text)]">
-                            {entry.entryDirection === 'outflow' ? 'Saída' : 'Entrada'} de{' '}
-                            {formatBrlCents(entry.amountCents)} em{' '}
-                            {formatIsoDatePtBr(entry.effectiveDate)}
-                          </p>
-                          <p className="text-sm break-words text-[var(--hm-text)]">{entry.description}</p>
-                          <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-                            {CASH_ENTRY_ORIGIN_LABELS[entry.entryOrigin]} ·{' '}
-                            {entry.paymentMethod
-                              ? PAYMENT_METHOD_LABELS[entry.paymentMethod]
-                              : 'Meio não informado'}
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {entry.obligationId ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenObligation(entry.obligationId!)}
-                              aria-label={`Ver obrigação do movimento: ${entry.description}`}
-                              className={SECONDARY_BUTTON}
-                            >
-                              Ver obrigação
-                            </button>
-                          ) : null}
-                          {entry.originReservationId && onOpenReservation ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenReservation(entry.originReservationId!)}
-                              aria-label={`Ver reserva do movimento: ${entry.description}`}
-                              className={SECONDARY_BUTTON}
-                            >
-                              Ver reserva
-                            </button>
-                          ) : null}
-                          {entry.originSaleId && onOpenSale ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenSale(entry.originSaleId!)}
-                              aria-label={`Ver venda do movimento: ${entry.description}`}
-                              className={SECONDARY_BUTTON}
-                            >
-                              Ver venda
-                            </button>
-                          ) : null}
-                          {entry.originExchangeId && onOpenExchange ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenExchange(entry.originExchangeId!)}
-                              aria-label={`Ver troca do movimento: ${entry.description}`}
-                              className={SECONDARY_BUTTON}
-                            >
-                              Ver troca
-                            </button>
-                          ) : null}
-                          {entry.originAcquisitionId && onOpenAcquisition ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenAcquisition(entry.originAcquisitionId!)}
-                              aria-label={`Ver compra do movimento: ${entry.acquisitionTitle ?? entry.description}`}
-                              className={SECONDARY_BUTTON}
-                            >
-                              Ver compra
-                            </button>
-                          ) : null}
-                          {entry.originItemId && onOpenInventoryItem ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenInventoryItem(entry.originItemId!)}
-                              aria-label={`Ver peça do movimento: ${entry.itemSku ?? entry.description}`}
-                              className={SECONDARY_BUTTON}
-                            >
-                              Ver peça
-                            </button>
-                          ) : null}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
+                  <div className="min-w-0 overflow-x-auto">
+                    <table className={TABLE}>
+                      <caption className="sr-only">Movimentos de caixa</caption>
+                      <thead className={THEAD}>
+                        <tr>
+                          <th scope="col" className={TH}>Movimento</th>
+                          <th scope="col" className={`${TH} sm:text-right`}>Valor</th>
+                          <th scope="col" className={TH}>Origem e meio</th>
+                          <th scope="col" className={TH}>Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className={TBODY}>
+                        {data.cashEntries.map((entry) => (
+                          <tr key={entry.id} className={TR}>
+                            <td className={`${TD} tabular-nums`}>
+                              <p className="text-sm font-semibold text-[var(--hm-text)] sm:text-xs sm:text-[var(--hm-text-secondary)]">
+                                <span aria-hidden="true">{formatIsoDatePtBr(entry.effectiveDate)}</span>
+                                <span className="sr-only">
+                                  {entry.entryDirection === 'outflow' ? 'Saída' : 'Entrada'} de{' '}
+                                  {formatBrlCents(entry.amountCents)} em{' '}
+                                  {formatIsoDatePtBr(entry.effectiveDate)}
+                                </span>
+                              </p>
+                              <p className="text-sm break-words text-[var(--hm-text)]">{entry.description}</p>
+                            </td>
+                            <td className={`${TD} text-sm font-semibold tabular-nums sm:text-right ${entry.entryDirection === 'outflow' ? 'text-[var(--hm-text)]' : 'text-[var(--hm-gain)]'}`}>
+                              <span aria-hidden="true">{entry.entryDirection === 'outflow' ? '−' : '+'}{formatBrlCents(entry.amountCents)}</span>
+                            </td>
+                            <td className={`${TD} text-xs break-words text-[var(--hm-text-secondary)]`}>
+                              {CASH_ENTRY_ORIGIN_LABELS[entry.entryOrigin]} ·{' '}
+                              {entry.paymentMethod
+                                ? PAYMENT_METHOD_LABELS[entry.paymentMethod]
+                                : 'Meio não informado'}
+                            </td>
+                            <td className={TD}>
+                                <div className="flex flex-wrap gap-2">
+                                  {entry.obligationId ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenObligation(entry.obligationId!)}
+                                      aria-label={`Ver obrigação do movimento: ${entry.description}`}
+                                      className={SECONDARY_BUTTON}
+                                    >
+                                      Ver obrigação
+                                    </button>
+                                  ) : null}
+                                  {entry.originReservationId && onOpenReservation ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenReservation(entry.originReservationId!)}
+                                      aria-label={`Ver reserva do movimento: ${entry.description}`}
+                                      className={SECONDARY_BUTTON}
+                                    >
+                                      Ver reserva
+                                    </button>
+                                  ) : null}
+                                  {entry.originSaleId && onOpenSale ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenSale(entry.originSaleId!)}
+                                      aria-label={`Ver venda do movimento: ${entry.description}`}
+                                      className={SECONDARY_BUTTON}
+                                    >
+                                      Ver venda
+                                    </button>
+                                  ) : null}
+                                  {entry.originExchangeId && onOpenExchange ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenExchange(entry.originExchangeId!)}
+                                      aria-label={`Ver troca do movimento: ${entry.description}`}
+                                      className={SECONDARY_BUTTON}
+                                    >
+                                      Ver troca
+                                    </button>
+                                  ) : null}
+                                  {entry.originAcquisitionId && onOpenAcquisition ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenAcquisition(entry.originAcquisitionId!)}
+                                      aria-label={`Ver compra do movimento: ${entry.acquisitionTitle ?? entry.description}`}
+                                      className={SECONDARY_BUTTON}
+                                    >
+                                      Ver compra
+                                    </button>
+                                  ) : null}
+                                  {entry.originItemId && onOpenInventoryItem ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenInventoryItem(entry.originItemId!)}
+                                      aria-label={`Ver peça do movimento: ${entry.itemSku ?? entry.description}`}
+                                      className={SECONDARY_BUTTON}
+                                    >
+                                      Ver peça
+                                    </button>
+                                  ) : null}
+                                </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </>
               )}
             </Panel>

@@ -18,7 +18,7 @@ import {
 import type { CompanyManagerialResultReport, FinanceService } from '../../finance/types'
 import { ReadError } from '../exchanges/exchangeUi'
 import { AlertTriangleIcon } from '../Icons'
-import { SECONDARY_BUTTON } from './financeStyles'
+import { SECONDARY_BUTTON, TABLE, TBODY, TD, THEAD, TH, TR } from './financeStyles'
 
 export interface ManagerialResultPanelProps {
   readonly companyId: string
@@ -54,9 +54,9 @@ function describePeriod(dateFrom: string, dateTo: string): string {
 
 function Stat({ label, value, note }: { readonly label: string; readonly value: string; readonly note?: string }) {
   return (
-    <div className="hm-surface-subtle min-w-0 rounded-xl p-3.5">
-      <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">{label}</dt>
-      <dd className="mt-1 text-lg font-bold break-words tabular-nums text-[var(--hm-text)]">{value}</dd>
+    <div className="hm-surface-subtle min-w-0 rounded-xl p-4">
+      <dt className="text-sm text-[var(--hm-text-secondary)]">{label}</dt>
+      <dd className="mt-1 text-xl font-semibold break-words tabular-nums text-[var(--hm-text)]">{value}</dd>
       {note ? <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">{note}</dd> : null}
     </div>
   )
@@ -118,6 +118,7 @@ function ShortList<T>({
 }
 
 const ROW = 'hm-surface-subtle flex min-w-0 flex-col gap-1.5 rounded-xl p-3.5'
+const NUM = 'text-sm tabular-nums text-[var(--hm-text)] sm:text-right sm:[&_span:first-child]:sr-only'
 const SMALL = 'text-xs break-words text-[var(--hm-text-secondary)]'
 
 export function ManagerialResultPanel({
@@ -169,9 +170,9 @@ export function ManagerialResultPanel({
   const error = loading ? null : load.error
 
   return (
-    <section aria-labelledby="titulo-resultado-gerencial" aria-busy={loading} className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-5">
+    <section aria-labelledby="titulo-resultado-gerencial" aria-busy={loading} className="hm-surface flex min-w-0 flex-col gap-6 rounded-2xl p-4 sm:p-6">
       <div>
-        <h2 id="titulo-resultado-gerencial" className="text-base font-bold tracking-tight text-[var(--hm-text)]">
+        <h2 id="titulo-resultado-gerencial" className="text-xl leading-tight font-semibold text-[var(--hm-text)]">
           Resultado gerencial por competência
         </h2>
         <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
@@ -222,7 +223,7 @@ function ReportBody({
         </p>
       ) : null}
 
-      <dl className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 lg:grid-cols-3">
+      <dl className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 lg:grid-cols-3 lg:gap-6">
         <Stat label="Receita líquida das vendas" value={formatBrlCents(summary.salesNetRevenueCents)} note="Vendas originais, sem reescrita" />
         <Stat
           label="Lucro conhecido das vendas"
@@ -268,25 +269,45 @@ function ReportBody({
 
       {report.byMonth.length > 0 ? (
         <Group id="titulo-gerencial-meses" title="Por mês de competência" note="Cada fato pertence ao mês da sua data efetiva, não ao da venda original.">
-          <ShortList
-            items={report.byMonth}
-            label="Resultado por mês"
-            empty=""
-            render={(slice) => (
-              <li key={`${slice.competenceYear}-${slice.competenceMonth}`} className={ROW}>
-                <p className="text-sm font-bold text-[var(--hm-text)]">{competence(slice.competenceYear, slice.competenceMonth)}</p>
-                <p className={`${SMALL} tabular-nums`}>
-                  Receita {formatBrlCents(slice.salesNetRevenueCents)} · ajustes {formatBrlCents(slice.adjustmentsRevenueImpactCents)} · recuperações{' '}
-                  {formatBrlCents(slice.chargeRecoveriesTotalCents)} · perda de descartes {formatBrlCents(slice.disposalKnownLossCents)}
-                  {slice.disposalUnknownCostCount > 0 ? ` (+ ${slice.disposalUnknownCostCount} sem custo apurado)` : ''}
-                </p>
-                <p className="text-sm font-semibold tabular-nums text-[var(--hm-text)]">
-                  Resultado conhecido {formatBrlCents(slice.netKnownManagerialResultCents)}
-                  {slice.hasIncompleteCostCoverage ? ' · cobertura parcial' : ''}
-                </p>
-              </li>
-            )}
-          />
+          <div className="min-w-0 overflow-x-auto">
+            <table className={TABLE}>
+              <caption className="sr-only">Resultado por mês</caption>
+              <thead className={THEAD}>
+                <tr>
+                  <th scope="col" className={TH}>Competência</th>
+                  <th scope="col" className={`${TH} sm:text-right`}>Receita</th>
+                  <th scope="col" className={`${TH} sm:text-right`}>Ajustes</th>
+                  <th scope="col" className={`${TH} sm:text-right`}>Recuperações</th>
+                  <th scope="col" className={`${TH} sm:text-right`}>Perda de descartes</th>
+                  <th scope="col" className={`${TH} sm:text-right`}>Resultado conhecido</th>
+                </tr>
+              </thead>
+              <tbody className={TBODY}>
+                {report.byMonth.map((slice) => (
+                  <tr key={`${slice.competenceYear}-${slice.competenceMonth}`} className={TR}>
+                    <th scope="row" className={`${TD} text-sm font-semibold text-[var(--hm-text)]`}>
+                      {competence(slice.competenceYear, slice.competenceMonth)}
+                      {slice.hasIncompleteCostCoverage ? (
+                        <span className="hm-badge-attention ml-2 rounded-full px-2 py-0.5 text-xs">cobertura parcial</span>
+                      ) : null}
+                    </th>
+                    <td className={`${TD} ${NUM}`}><span className={SMALL}>Receita </span>{formatBrlCents(slice.salesNetRevenueCents)}</td>
+                    <td className={`${TD} ${NUM}`}><span className={SMALL}>Ajustes </span>{formatBrlCents(slice.adjustmentsRevenueImpactCents)}</td>
+                    <td className={`${TD} ${NUM}`}><span className={SMALL}>Recuperações </span>{formatBrlCents(slice.chargeRecoveriesTotalCents)}</td>
+                    <td className={`${TD} ${NUM}`}>
+                      <span className={SMALL}>Perda de descartes </span>{formatBrlCents(slice.disposalKnownLossCents)}
+                      {slice.disposalUnknownCostCount > 0 ? (
+                        <span className={`${SMALL} block`}>{`+ ${slice.disposalUnknownCostCount} sem custo apurado`}</span>
+                      ) : null}
+                    </td>
+                    <td className={`${TD} ${NUM} font-semibold`}>
+                      <span className={`${SMALL} font-normal`}>Resultado conhecido </span>{formatBrlCents(slice.netKnownManagerialResultCents)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Group>
       ) : null}
 

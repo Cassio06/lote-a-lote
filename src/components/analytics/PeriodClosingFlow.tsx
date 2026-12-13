@@ -251,7 +251,7 @@ export function PeriodClosingFlow({
           onClose()
         }
       }}
-      className="flex min-w-0 flex-col gap-4 rounded-2xl border border-[var(--hm-action-soft-border)] bg-[var(--hm-surface-subtle)] p-4 sm:p-5"
+      className="flex min-w-0 flex-col gap-4 rounded-2xl border border-[var(--hm-action-soft-border)] bg-[var(--hm-surface-subtle)] p-4 sm:p-6"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
@@ -259,7 +259,7 @@ export function PeriodClosingFlow({
             id={`${ids}-title`}
             ref={headingRef}
             tabIndex={-1}
-            className="text-base font-bold text-[var(--hm-text)]"
+            className="text-xl leading-tight font-semibold text-[var(--hm-text)]"
           >
             Conferência de fechamento · {row.longLabel}
           </h3>

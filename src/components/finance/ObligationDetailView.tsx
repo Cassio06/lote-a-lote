@@ -18,7 +18,7 @@ import {
 } from '../../domain/finance'
 import type { FinanceService, FinancialObligationDetail } from '../../finance/types'
 import { ArrowLeftIcon, RefreshIcon } from '../Icons'
-import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from './financeStyles'
+import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, TABLE, TBODY, TD, TH, THEAD, TR, dueTone } from './financeStyles'
 import type {
   PendingFinanceController,
   PendingFinanceSnapshot,
@@ -105,6 +105,9 @@ export function ObligationDetailView({
 
   const detail = load?.detail ?? null
   const obligation = detail?.obligation ?? null
+  const dueKind = obligation && detail ? dueTone(obligation, detail.businessDate) : null
+  const dueClass =
+    dueKind === 'overdue' ? 'text-[var(--hm-risk)]' : dueKind === 'soon' ? 'text-[var(--hm-attention)]' : 'text-[var(--hm-text)]'
   const reloading = load === null || load.requestKey !== requestKey
   const loadError = reloading ? null : load.error
   const outdated = reloading || loadError !== null
@@ -260,7 +263,7 @@ export function ObligationDetailView({
                     {OBLIGATION_STATUS_LABELS[obligation.status]}
                   </span>
                   {obligation.isOverdue ? (
-                    <span className="hm-badge-attention rounded-full px-2.5 py-0.5 text-xs font-bold">
+                    <span className="rounded-full bg-[var(--hm-risk)] px-2.5 py-0.5 text-xs font-bold text-white">
                       Vencida
                     </span>
                   ) : null}
@@ -269,7 +272,7 @@ export function ObligationDetailView({
                   id="titulo-detalhe-obrigacao"
                   ref={headingRef}
                   tabIndex={-1}
-                  className="mt-2 text-xl font-bold tracking-tight break-words text-[var(--hm-text)] sm:text-2xl"
+                  className="mt-2 font-title text-xl leading-tight font-semibold break-words text-[var(--hm-text)] sm:text-[28px]"
                 >
                   {obligation.description}
                 </h1>
@@ -307,31 +310,31 @@ export function ObligationDetailView({
             </div>
 
             <dl className="grid grid-cols-1 gap-3 tabular-nums sm:grid-cols-2 lg:grid-cols-4">
-              <div className="hm-surface-subtle min-w-0 rounded-xl p-3.5">
-                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">Valor devido</dt>
-                <dd className="mt-1 text-base font-bold break-words text-[var(--hm-text)]">
+              <div className="hm-surface-subtle min-w-0 rounded-xl p-4">
+                <dt className="text-sm text-[var(--hm-text-secondary)]">Valor devido</dt>
+                <dd className="mt-1 text-xl font-semibold break-words text-[var(--hm-text)]">
                   {formatBrlCents(obligation.originalAmountCents)}
                 </dd>
               </div>
-              <div className="hm-surface-subtle min-w-0 rounded-xl p-3.5">
-                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+              <div className="hm-surface-subtle min-w-0 rounded-xl p-4">
+                <dt className="text-sm text-[var(--hm-text-secondary)]">
                   Pago (saiu do caixa)
                 </dt>
-                <dd className="mt-1 text-base font-bold break-words text-[var(--hm-text)]">
+                <dd className="mt-1 text-xl font-semibold break-words text-[var(--hm-text)]">
                   {formatBrlCents(obligation.paidAmountCents)}
                 </dd>
               </div>
-              <div className="hm-surface-subtle min-w-0 rounded-xl p-3.5">
-                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+              <div className="hm-surface-subtle min-w-0 rounded-xl p-4">
+                <dt className="text-sm text-[var(--hm-text-secondary)]">
                   Saldo previsto em aberto
                 </dt>
-                <dd className="mt-1 text-base font-bold break-words text-[var(--hm-text)]">
+                <dd className="mt-1 text-xl font-semibold break-words text-[var(--hm-text)]">
                   {formatBrlCents(obligation.remainingAmountCents)}
                 </dd>
               </div>
-              <div className="hm-surface-subtle min-w-0 rounded-xl p-3.5">
-                <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">Vencimento</dt>
-                <dd className="mt-1 text-sm font-bold text-[var(--hm-text)]">
+              <div className="hm-surface-subtle min-w-0 rounded-xl p-4">
+                <dt className="text-sm text-[var(--hm-text-secondary)]">Vencimento</dt>
+                <dd className={`mt-1 text-xl font-semibold ${dueClass}`}>
                   {obligation.dueDate
                     ? formatIsoDatePtBr(obligation.dueDate)
                     : 'Sem vencimento informado'}
@@ -351,7 +354,7 @@ export function ObligationDetailView({
               <div>
                 <h2
                   id="titulo-registrar-pagamento"
-                  className="text-lg font-bold tracking-tight text-[var(--hm-text)]"
+                  className="text-xl leading-tight font-semibold text-[var(--hm-text)]"
                 >
                   Registrar pagamento (total ou parcial)
                 </h2>
@@ -567,7 +570,7 @@ export function ObligationDetailView({
             <div>
               <h2
                 id="titulo-pagamentos-registrados"
-                className="text-lg font-bold tracking-tight text-[var(--hm-text)]"
+                className="text-xl leading-tight font-semibold text-[var(--hm-text)]"
               >
                 Pagamentos registrados ({detail.settlements.length})
               </h2>
@@ -581,34 +584,47 @@ export function ObligationDetailView({
                 Nenhum pagamento registrado para esta obrigação.
               </p>
             ) : (
-              <ol className="flex flex-col gap-2.5">
-                {detail.settlements.map((settlement) => (
-                  <li
-                    key={settlement.id}
-                    className="hm-surface-subtle flex flex-col gap-1.5 rounded-xl p-3.5 tabular-nums sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold break-words text-[var(--hm-text)]">
-                        {formatBrlCents(settlement.amountCents)} · Data efetiva{' '}
-                        {formatIsoDatePtBr(settlement.settlementDate)}
-                      </p>
-                      <p className="mt-0.5 text-xs break-words text-[var(--hm-text-secondary)]">
-                        {settlement.paymentMethod
-                          ? PAYMENT_METHOD_LABELS[settlement.paymentMethod]
-                          : 'Meio não informado'}{' '}
-                        · {RECONCILIATION_STATUS_LABELS[settlement.reconciliationStatus]}
-                        {settlement.notes ? ` · ${settlement.notes}` : ''}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[11px] break-all text-[var(--hm-text-muted)]">
-                        Saída de caixa: {settlement.cashEntryId}
-                      </p>
-                    </div>
-                    <span className="shrink-0 text-xs text-[var(--hm-text-muted)]">
-                      Gravado em {formatTimestampPtBr(settlement.recordedAt)}
-                    </span>
-                  </li>
-                ))}
-              </ol>
+              <div className="min-w-0 overflow-x-auto">
+                <table className={TABLE}>
+                  <caption className="sr-only">Pagamentos registrados</caption>
+                  <thead className={THEAD}>
+                    <tr>
+                      <th scope="col" className={TH}>Data efetiva</th>
+                      <th scope="col" className={TH}>Meio e situação</th>
+                      <th scope="col" className={`${TH} sm:text-right`}>Valor</th>
+                      <th scope="col" className={TH}>Gravado em</th>
+                    </tr>
+                  </thead>
+                  <tbody className={TBODY}>
+                    {detail.settlements.map((settlement) => (
+                      <tr key={settlement.id} className={TR}>
+                        <td className={`${TD} text-sm tabular-nums text-[var(--hm-text)]`}>
+                          <span className="sm:sr-only">Data efetiva </span>
+                          {formatIsoDatePtBr(settlement.settlementDate)}
+                        </td>
+                        <td className={TD}>
+                          <p className="text-xs break-words text-[var(--hm-text-secondary)]">
+                            {settlement.paymentMethod
+                              ? PAYMENT_METHOD_LABELS[settlement.paymentMethod]
+                              : 'Meio não informado'}{' '}
+                            · {RECONCILIATION_STATUS_LABELS[settlement.reconciliationStatus]}
+                            {settlement.notes ? ` · ${settlement.notes}` : ''}
+                          </p>
+                          <p className="mt-0.5 font-mono text-[11px] break-all text-[var(--hm-text-muted)]">
+                            Saída de caixa: {settlement.cashEntryId}
+                          </p>
+                        </td>
+                        <td className={`${TD} text-sm font-semibold tabular-nums text-[var(--hm-text)] sm:text-right`}>
+                          {formatBrlCents(settlement.amountCents)}
+                        </td>
+                        <td className={`${TD} text-xs text-[var(--hm-text-muted)]`}>
+                          {formatTimestampPtBr(settlement.recordedAt)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </section>
         </>

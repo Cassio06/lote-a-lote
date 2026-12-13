@@ -126,7 +126,7 @@
 .hm-bi-bar-profit {
   left: 26%;
   width: 48%;
-  background-color: var(--hm-gain);
+  background-color: var(--hm-chart-bar);
 }
 
 .hm-bi-bar-profit[data-tone="loss"] {
@@ -136,11 +136,11 @@
 /* Parcial: hachura e contorno tracejado, para não depender só da cor. */
 .hm-bi-bar-profit[data-partial="true"] {
   background-color: transparent;
-  border: 2px dashed var(--hm-gain);
+  border: 2px dashed var(--hm-chart-bar);
   background-image: repeating-linear-gradient(
     135deg,
-    var(--hm-gain) 0,
-    var(--hm-gain) 2px,
+    var(--hm-chart-bar) 0,
+    var(--hm-chart-bar) 2px,
     transparent 2px,
     transparent 6px
   );
@@ -256,9 +256,10 @@
 
 .hm-bi-table-wrap {
   min-width: 0;
+  overflow-x: auto;
 }
 
-@media (max-width: 1023.98px) {
+@media (max-width: 639.98px) {
   .hm-bi-table,
   .hm-bi-table tbody,
   .hm-bi-table tr,
@@ -315,7 +316,7 @@
   }
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 640px) {
   .hm-bi-table {
     width: 100%;
     border-collapse: collapse;

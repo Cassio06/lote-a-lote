@@ -25,6 +25,7 @@ import { SALE_CHANNEL_LABELS } from '../../domain/sales'
 import { ReadError } from '../exchanges/exchangeUi'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { CheckCircleIcon, RefreshIcon } from '../Icons'
+import { PageHeader } from '../layout/PageHeader'
 import { AnalyticsControls, type SelectOption, type WindowPreset } from './AnalyticsControls'
 import { CashPanel } from './CashPanel'
 import { ChartLegend, MonthlyChart, type ChartCashMode } from './MonthlyChart'
@@ -317,20 +318,17 @@ function AnalyticsWorkspace({
       : null
 
   return (
-    <div className="mx-auto flex w-full min-w-0 flex-col gap-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--hm-text)]">Inteligência</h1>
-          <p className="mt-0.5 text-sm text-[var(--hm-text-secondary)]">
-            Resultado mensal por competência, separado do caixa. Cada número diz de que fonte vem e
-            quanto do mês ele cobre.
-          </p>
-        </div>
-        <button type="button" onClick={retry} disabled={loading} className={SECONDARY_BUTTON}>
-          <RefreshIcon className="h-4 w-4 shrink-0" />
-          <span>{refreshing ? 'Atualizando…' : 'Atualizar'}</span>
-        </button>
-      </div>
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
+      <PageHeader
+        title="Inteligência"
+        context="Resultado mensal por competência, separado do caixa. Cada número diz de que fonte vem e quanto do mês ele cobre."
+        actions={
+          <button type="button" onClick={retry} disabled={loading} className={SECONDARY_BUTTON}>
+            <RefreshIcon className="h-4 w-4 shrink-0" />
+            <span>{refreshing ? 'Atualizando…' : 'Atualizar'}</span>
+          </button>
+        }
+      />
 
       {pendingController ? (
         <PendingPeriodClosingPanel snapshot={pendingSnapshot} controller={pendingController} />
