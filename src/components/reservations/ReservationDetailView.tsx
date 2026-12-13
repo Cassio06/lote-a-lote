@@ -1,3 +1,4 @@
+import { PageHeader } from '../layout/PageHeader'
 import { useEffect, useRef, useState } from 'react'
 import {
   ITEM_CONDITION_LABELS,
@@ -115,7 +116,10 @@ export function ReservationDetailView({
   useEffect(() => {
     if (detail && !focusedHeading.current) {
       focusedHeading.current = true
-      headingRef.current?.focus()
+      if (headingRef.current) {
+        headingRef.current.id = 'titulo-detalhe-reserva'
+        headingRef.current.focus()
+      }
     }
   }, [detail])
 
@@ -147,18 +151,29 @@ export function ReservationDetailView({
 
   const formProps = detail ? { companyId, detail, controller, snapshot, outdated } : null
 
+  const navigationActions = (
+    <>
+      <button type="button" onClick={onBack} className={SECONDARY_BUTTON}>
+        <ArrowLeftIcon className="h-4 w-4 shrink-0" />
+        <span>{backLabel}</span>
+      </button>
+      <button type="button" onClick={reload} disabled={reloading} className={SECONDARY_BUTTON}>
+        <RefreshIcon className="h-4 w-4 shrink-0" />
+        <span>{reloading && detail ? 'Atualizando...' : 'Atualizar'}</span>
+      </button>
+    </>
+  )
+
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <button type="button" onClick={onBack} className={SECONDARY_BUTTON}>
-          <ArrowLeftIcon className="h-4 w-4 shrink-0" />
-          <span>{backLabel}</span>
-        </button>
-        <button type="button" onClick={reload} disabled={reloading} className={SECONDARY_BUTTON}>
-          <RefreshIcon className="h-4 w-4 shrink-0" />
-          <span>{reloading && detail ? 'Atualizando...' : 'Atualizar'}</span>
-        </button>
-      </div>
+    <div className="flex min-w-0 flex-col gap-6">
+      {detail && reservation ? (
+        <PageHeader
+          title={`Reserva de ${reservation.customerName ?? 'cliente não informado'}`}
+          headingRef={headingRef}
+          context={<>Válida até {formatIsoDatePtBr(reservation.expiresOn)}, inclusive.</>}
+          actions={navigationActions}
+        />
+      ) : <div className="flex flex-wrap gap-2">{navigationActions}</div>}
 
       {!detail && !loadError ? (
         <p role="status" className="hm-surface rounded-2xl p-6 text-sm text-[var(--hm-text-secondary)]">
@@ -183,7 +198,7 @@ export function ReservationDetailView({
       {detail && reservation ? (
         <>
           <section
-            aria-labelledby="titulo-detalhe-reserva"
+            aria-label={`Reserva de ${reservation.customerName ?? 'cliente não informado'}`}
             className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
           >
             <div className="min-w-0">
@@ -199,22 +214,12 @@ export function ReservationDetailView({
                   {RESERVATION_DEPOSIT_HANDLING_LABELS[reservation.depositHandlingStatus]}
                 </span>
               </div>
-              <h1
-                id="titulo-detalhe-reserva"
-                ref={headingRef}
-                tabIndex={-1}
-                className="mt-2 text-xl font-bold tracking-tight break-words text-[var(--hm-text)] sm:text-2xl"
-              >
-                Reserva de {reservation.customerName ?? 'cliente não informado'}
-              </h1>
+
               {reservation.customerContact ? (
                 <p className="mt-0.5 text-sm break-words text-[var(--hm-text-secondary)]">
                   {reservation.customerContact}
                 </p>
               ) : null}
-              <p className="mt-0.5 text-sm text-[var(--hm-text-secondary)]">
-                Válida até {formatIsoDatePtBr(reservation.expiresOn)}, inclusive.
-              </p>
               <p className="mt-0.5 text-xs text-[var(--hm-text-muted)]">
                 Data da empresa: {formatIsoDatePtBr(detail.businessDate)} ({detail.timezone})
               </p>

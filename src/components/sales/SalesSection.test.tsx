@@ -226,7 +226,7 @@ describe('NEG-02 · lista de vendas', () => {
     await user.click(screen.getByRole('button', { name: 'Aplicar' }))
     expect(await screen.findByText(/Nenhuma venda neste recorte/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Limpar filtros' }))
-    expect(await screen.findByRole('heading', { name: 'Cliente Sintético' })).toBeInTheDocument()
+    expect(await screen.findByRole('rowheader', { name: /^Cliente Sintético/ })).toBeInTheDocument()
   })
 
   it('encerra a seção e limpa os marcadores quando a sessão expira na leitura', async () => {

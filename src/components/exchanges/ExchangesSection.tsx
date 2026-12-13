@@ -1,3 +1,4 @@
+import { PageHeader } from '../layout/PageHeader'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_EXCHANGE_LIST_QUERY, type ExchangeListQuery } from '../../domain/exchanges'
 import type { ExchangesSectionProps, ExchangesService } from '../../exchanges/types'
@@ -141,7 +142,7 @@ function ExchangesWorkspace({
   const creating = view.kind === 'create'
 
   return (
-    <div className="mx-auto flex w-full min-w-0 flex-col gap-5">
+    <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
       <PendingExchangeCommandPanel
         snapshot={snapshot}
         controller={controller}
@@ -183,25 +184,22 @@ function ExchangesWorkspace({
       ) : null}
 
       {creating ? (
-        <div className="flex flex-col items-start gap-3">
+        <PageHeader
+          title="Nova troca"
+          headingRef={headingRef}
+          context={businessDate ? (
+            <>
+              Data da empresa: {businessDate.split('-').reverse().join('/')}
+              {timezone ? ` (${timezone})` : ''}
+            </>
+          ) : null}
+          actions={(
           <button type="button" onClick={backToList} className={SECONDARY_BUTTON}>
             <ArrowLeftIcon className="h-4 w-4 shrink-0" />
             <span>Voltar às trocas</span>
           </button>
-          <h1
-            ref={headingRef}
-            tabIndex={-1}
-            className="text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl"
-          >
-            Nova troca
-          </h1>
-          {businessDate ? (
-            <p className="text-xs text-[var(--hm-text-secondary)] sm:text-sm">
-              Data da empresa: {businessDate.split('-').reverse().join('/')}
-              {timezone ? ` (${timezone})` : ''}
-            </p>
-          ) : null}
-        </div>
+          )}
+        />
       ) : null}
 
       {view.kind === 'detail' ? (

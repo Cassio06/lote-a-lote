@@ -1,3 +1,4 @@
+import { PageHeader } from '../layout/PageHeader'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { formatIsoDatePtBr as date, generateIdempotencyKey } from '../../domain/acquisitions'
 import type { SaleDetail, SaleResult, SalesService } from '../../sales/types'
@@ -95,14 +96,13 @@ export function WarrantyList({ query, onChange, onOpen, onBack, ...source }: Sou
   useEffect(() => { heading.current?.focus() }, [offset])
   return (
     <>
-      <div className={actions}>
-        <button className={SECONDARY_BUTTON} onClick={onBack}>Voltar às vendas</button>
-        <button className={SECONDARY_BUTTON} onClick={() => setReload(reload + 1)}>Atualizar garantias</button>
-      </div>
-      <div>
-        <h1 ref={heading} tabIndex={-1} className="text-xl font-bold tracking-tight sm:text-2xl">Garantias</h1>
-        <p className={muted}>Alertas incluem vencimentos de hoje até os próximos 30 dias e atendimentos abertos.</p>
-      </div>
+      <PageHeader title="Garantias" headingRef={heading}
+        context="Alertas incluem vencimentos de hoje até os próximos 30 dias e atendimentos abertos."
+        actions={<>
+          <button type="button" className={SECONDARY_BUTTON} onClick={onBack}>Voltar às vendas</button>
+          <button type="button" className={SECONDARY_BUTTON} onClick={() => setReload(reload + 1)}>Atualizar garantias</button>
+        </>}
+      />
       <label className={FIELD_LABEL + ' flex min-w-0 flex-col gap-1.5'}>Filtrar garantias
         <select className={FIELD + ' sm:max-w-sm'} value={filter}
           onChange={e => onChange({ filter: e.target.value as WarrantyFilter, offset: 0 })}>

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { formatBrlCents, formatIsoDatePtBr, formatTimestampPtBr } from '../../domain/acquisitions'
 import { RESERVATION_CLOSE_ACTION_LABELS } from '../../domain/reservations'
 import type { ReservationCommandType } from '../../reservations/types'
-import { ATTENTION_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { AlertTriangleIcon, RefreshIcon } from '../Icons'
 import type {
   PendingReservationController,
@@ -216,7 +216,7 @@ export function PendingReservationCommandPanel({
               type="button"
               disabled={busy}
               onClick={() => void controller.abandon()}
-              className={ATTENTION_BUTTON}
+              className={SECONDARY_BUTTON}
             >
               Cancelar tentativa anterior
             </button>

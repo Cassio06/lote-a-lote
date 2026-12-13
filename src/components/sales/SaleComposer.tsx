@@ -1,10 +1,11 @@
+import { WizardEditor, WizardSteps } from '../reservations/WizardLayout'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { formatBrlCents, generateIdempotencyKey } from '../../domain/acquisitions'
 import { parseMoneyCents, type MoneyCents } from '../../domain/contracts'
 import { evaluateReservationConversionDeposit, type SalePreviewBreakdown } from '../../domain/sales'
 import type { ConfirmSaleInput, EligibleSaleReservationDetail } from '../../sales/types'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
-import { FormError, Notice } from '../reservations/reservationUi'
+import { Notice } from '../reservations/reservationUi'
 import type { PendingSaleController, PendingSaleSnapshot, SaleAttempt } from './pendingSaleController'
 import {
   EMPTY_SALE_DRAFT,
@@ -16,8 +17,8 @@ import {
 } from './saleDraft'
 import { formatProfit } from './saleFormat'
 import { SaleReviewSummary } from './SaleReviewSummary'
-import { SALE_ERROR_ID, SALE_FORM_ID, SaleTermsForm } from './SaleTermsForm'
-import { ActionBar, SaleReviewStep, SummaryItem } from './saleUi'
+import { SALE_FORM_ID, SaleTermsForm } from './SaleTermsForm'
+import { SaleReviewStep, SummaryItem } from './saleUi'
 
 interface SaleReview {
   readonly attempt: Extract<SaleAttempt, { commandType: 'confirm_sale' }>
@@ -187,58 +188,47 @@ export function SaleComposer({
 
   if (review) {
     return (
-      <section
-        aria-labelledby="titulo-revisao-venda"
-        className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
-      >
-        <h2 id="titulo-revisao-venda" className="text-lg font-bold text-[var(--hm-text)]">
-          {reservation ? 'Conversão de reserva em venda' : 'Venda direta'}
-        </h2>
-        <SaleReviewStep
-          headingRef={reviewHeadingRef}
-          stale={isStale(review, units, reservation)}
-          disabled={outdated}
-          confirmLabel="Confirmar venda"
-          onEdit={handleEdit}
-          // A revisão permanece: se o armazenamento recusar, confirmar de novo usa a mesma chave.
-          onConfirm={() => controller.submit(review.attempt)}
+      <>
+        <WizardSteps review />
+          <section
+          aria-labelledby="titulo-revisao-venda"
+          className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
         >
-          <SaleReviewSummary
-            sale={review.sale}
-            preview={review.preview}
-            units={review.units}
-            receivableAfterCents={review.receivableAfterCents}
-            netDepositCents={netDeposit}
-            carriedPayments={reservation?.carriedPayments ?? []}
-          />
-        </SaleReviewStep>
-      </section>
+          <h2 id="titulo-revisao-venda" className="text-lg font-bold text-[var(--hm-text)]">
+            {reservation ? 'Conversão de reserva em venda' : 'Venda direta'}
+          </h2>
+          <SaleReviewStep
+            headingRef={reviewHeadingRef}
+            stale={isStale(review, units, reservation)}
+            disabled={outdated}
+            confirmLabel="Confirmar venda"
+            onEdit={handleEdit}
+            // A revisão permanece: se o armazenamento recusar, confirmar de novo usa a mesma chave.
+            onConfirm={() => controller.submit(review.attempt)}
+          >
+            <SaleReviewSummary
+              sale={review.sale}
+              preview={review.preview}
+              units={review.units}
+              receivableAfterCents={review.receivableAfterCents}
+              netDepositCents={netDeposit}
+              carriedPayments={reservation?.carriedPayments ?? []}
+            />
+          </SaleReviewStep>
+        </section>
+      </>
     )
   }
 
   const exceeds = liveDeposit?.exceedsSaleCharged ?? false
 
   return (
-    <div className="flex flex-col gap-5">
-      {children}
-
-      <SaleTermsForm
-        draft={draft}
-        onChange={update}
-        units={units}
-        businessDate={businessDate}
-        reservation={reservation?.reservation ?? null}
-        errorFieldId={error?.fieldId ?? null}
-        onSubmit={handleReview}
-        onAddInstallment={addInstallment}
-        onRemoveUnit={onRemoveUnit}
-      />
-
-      <ActionBar
+    <>
+      <WizardSteps review={false} />
+      <WizardEditor
+        issue={error}
         alert={
-          error ? (
-            <FormError id={SALE_ERROR_ID} message={error.message} />
-          ) : exceeds && liveDeposit ? (
+          !error && exceeds && liveDeposit ? (
             <p role="alert" className="hm-badge-attention rounded-xl p-3 text-sm">
               O sinal supera o valor cobrado em {formatBrlCents(liveDeposit.excessDepositCents)}.
               Trate o excedente na reserva antes de converter.
@@ -261,25 +251,40 @@ export function SaleComposer({
             />
           </>
         }
-      >
-        {error ? (
+        actions={<>
+          {error ? (
+            <button
+              type="button"
+              onClick={() => document.getElementById(error.fieldId)?.focus()}
+              className={SECONDARY_BUTTON}
+            >
+              Ir ao campo
+            </button>
+          ) : null}
           <button
-            type="button"
-            onClick={() => document.getElementById(error.fieldId)?.focus()}
-            className={SECONDARY_BUTTON}
+            type="submit"
+            form={SALE_FORM_ID}
+            disabled={!businessDate || outdated}
+            className={PRIMARY_BUTTON}
           >
-            Ir ao campo
+            Revisar venda
           </button>
-        ) : null}
-        <button
-          type="submit"
-          form={SALE_FORM_ID}
-          disabled={!businessDate || outdated}
-          className={PRIMARY_BUTTON}
-        >
-          Revisar venda
-        </button>
-      </ActionBar>
-    </div>
+        </>}
+      >
+        {children}
+
+        <SaleTermsForm
+          draft={draft}
+          onChange={update}
+          units={units}
+          businessDate={businessDate}
+          reservation={reservation?.reservation ?? null}
+          errorFieldId={error?.fieldId ?? null}
+          onSubmit={handleReview}
+          onAddInstallment={addInstallment}
+          onRemoveUnit={onRemoveUnit}
+        />
+      </WizardEditor>
+    </>
   )
 }

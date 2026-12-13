@@ -1,3 +1,5 @@
+import { PageHeader } from '../layout/PageHeader'
+import { RecordRow, RecordsTable, RecordValue, type RecordColumn } from './RecordsTable'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatBrlCents, formatIsoDatePtBr } from '../../domain/acquisitions'
 import {
@@ -16,7 +18,7 @@ import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, RefreshIcon } from '../Icons'
 import type { PendingReservationController } from './pendingReservationController'
 import { plural } from './reservationFormat'
-import { Fact, Notice, Panel, ReservationStateBadge, TextField } from './reservationUi'
+import { Indicator, Notice, Panel, ReservationStateBadge, TextField } from './reservationUi'
 
 interface ReservationListViewProps {
   readonly companyId: string
@@ -41,68 +43,73 @@ interface ListLoad {
 
 const STATUS_FILTERS = Object.keys(RESERVATION_STATUS_FILTER_LABELS) as ReservationStatusFilter[]
 
+const RECORD_COLUMNS: readonly RecordColumn[] = [
+  { label: 'Cliente' },
+  { label: 'Itens' },
+  { label: 'Situação' },
+  { label: 'Válida até' },
+  { label: 'Valor combinado', numeric: true },
+  { label: 'Líquido no caixa', numeric: true },
+  { label: 'Saldo', numeric: true },
+  { label: 'Ações' },
+]
+
 function ReservationRow({
   reservation,
+  businessDate,
+  columns,
   openRef,
   onOpen,
 }: {
   readonly reservation: ReservationSummary
+  readonly businessDate: string
+  readonly columns: readonly RecordColumn[]
   readonly openRef?: React.Ref<HTMLButtonElement>
   readonly onOpen: () => void
 }) {
   const name = reservation.customerName ?? 'Cliente não informado'
   const skus = reservation.itemSkus.join(', ')
+
+  const daysToExpiry = (Date.parse(reservation.expiresOn) - Date.parse(businessDate)) / 86_400_000
+  const expired = reservation.displayState === 'expired_pending' || reservation.status === 'expired'
+  const dueSoon = reservation.status === 'open' && daysToExpiry >= 0 && daysToExpiry <= 3
+  const expiryTone = expired ? 'text-[var(--hm-risk)]' : dueSoon ? 'text-[var(--hm-attention)]' : undefined
+  const expiryLabel = expired ? 'Vencida' : dueSoon ? 'Vence em breve' : null
   return (
-    <li className="hm-surface-subtle flex min-w-0 flex-col gap-3 rounded-xl p-3.5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 basis-56">
-          <div className="flex flex-wrap items-center gap-2">
-            <ReservationStateBadge state={reservation.displayState} />
-            {reservation.overdueInstallmentCount > 0 ? (
-              <span className="hm-badge-attention rounded-full px-2.5 py-0.5 text-xs font-semibold">
-                {plural(reservation.overdueInstallmentCount, 'previsão vencida', 'previsões vencidas')}
-              </span>
-            ) : null}
-          </div>
-          <h3 className="mt-1.5 text-sm font-bold break-words text-[var(--hm-text)]">{name}</h3>
-          <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-            {plural(reservation.itemCount, 'unidade', 'unidades')}
-            {skus ? ` · ${skus}` : ''}
-          </p>
-        </div>
-        <button
-          type="button"
-          ref={openRef}
-          onClick={onOpen}
-          aria-label={`Abrir reserva: ${name} · ${skus}`}
-          className={SECONDARY_BUTTON}
-        >
-          Abrir
-        </button>
-      </div>
-      <dl className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
-        <Fact label="Valor combinado" value={formatBrlCents(reservation.agreedAmountCents)} />
-        <Fact
-          label="Líquido no caixa"
-          value={formatBrlCents(reservation.netReceivedCents)}
-          note={RESERVATION_DEPOSIT_HANDLING_LABELS[reservation.depositHandlingStatus]}
-        />
-        <Fact
-          label={reservation.status === 'open' ? 'Saldo da reserva' : 'Saldo não recebido'}
-          value={formatBrlCents(reservation.remainingAgreedCents)}
-          note={reservation.status === 'open' ? undefined : 'Reserva encerrada'}
-        />
-        <Fact
-          label="Válida até"
-          value={formatIsoDatePtBr(reservation.expiresOn)}
-          note={
-            reservation.nextDueDate
-              ? `Próxima previsão: ${formatIsoDatePtBr(reservation.nextDueDate)}`
-              : undefined
-          }
-        />
-      </dl>
-    </li>
+    <RecordRow columns={columns} values={[
+      <RecordValue>{name}</RecordValue>,
+      <span>{plural(reservation.itemCount, 'unidade', 'unidades')}{skus ? ` · ${skus}` : ''}</span>,
+      <div className="flex flex-wrap gap-1">
+        <ReservationStateBadge state={reservation.displayState} />
+        {reservation.overdueInstallmentCount > 0 ? (
+          <span className="hm-badge-attention rounded-full px-2.5 py-1 text-xs">
+            {plural(reservation.overdueInstallmentCount, 'previsão vencida', 'previsões vencidas')}
+          </span>
+        ) : null}
+      </div>,
+      <RecordValue note={reservation.nextDueDate ? `Próxima previsão: ${formatIsoDatePtBr(reservation.nextDueDate)}` : undefined}>
+        <time dateTime={reservation.expiresOn} className={expiryTone}>
+          {formatIsoDatePtBr(reservation.expiresOn)}
+        </time>
+        {expiryLabel ? <span className="block text-xs">{expiryLabel}</span> : null}
+      </RecordValue>,
+      <RecordValue>{formatBrlCents(reservation.agreedAmountCents)}</RecordValue>,
+      <RecordValue note={RESERVATION_DEPOSIT_HANDLING_LABELS[reservation.depositHandlingStatus]}>
+        {formatBrlCents(reservation.netReceivedCents)}
+      </RecordValue>,
+      <RecordValue note={reservation.status === 'open' ? 'Saldo da reserva' : 'Saldo não recebido · Reserva encerrada'}>
+        {formatBrlCents(reservation.remainingAgreedCents)}
+      </RecordValue>,
+      <button
+        type="button"
+        ref={openRef}
+        onClick={onOpen}
+        aria-label={`Abrir reserva: ${name} · ${skus}`}
+        className={SECONDARY_BUTTON}
+      >
+        Abrir
+      </button>,
+    ]} />
   )
 }
 
@@ -203,23 +210,14 @@ export function ReservationListView({
   const legacyCount = totals?.unlinkedLegacyReservedItemCount ?? 0
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1
-            ref={headingRef}
-            tabIndex={-1}
-            className="text-xl font-bold tracking-tight text-[var(--hm-text)] sm:text-2xl"
-          >
-            Reservas e sinais
-          </h1>
-          <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)] sm:text-sm">
-            {data
+    <div className="flex min-w-0 flex-col gap-6">
+      <PageHeader
+        title="Reservas e sinais"
+        headingRef={headingRef}
+        context={data
               ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})`
               : 'Unidades reservadas continuam no estoque físico e saem do disponível.'}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
+        actions={<>
           <button type="button" onClick={reload} disabled={refreshing} className={SECONDARY_BUTTON}>
             <RefreshIcon className="h-4 w-4 shrink-0" />
             <span>{refreshing && data ? 'Atualizando...' : 'Atualizar'}</span>
@@ -228,13 +226,13 @@ export function ReservationListView({
             <PlusIcon className="h-4 w-4 shrink-0" />
             <span>Nova reserva</span>
           </button>
-        </div>
-      </div>
+        </>}
+      />
 
       {totals ? (
         <section
           aria-labelledby="titulo-totais-reservas"
-          className="hm-surface rounded-2xl p-4 sm:p-5"
+          className="hm-surface rounded-2xl p-4 sm:p-6"
         >
           <h2 id="titulo-totais-reservas" className="text-base font-bold text-[var(--hm-text)]">
             Em aberto na empresa
@@ -244,13 +242,13 @@ export function ReservationListView({
             {plural(totals.expiredPendingCount, 'vencida pendente', 'vencidas pendentes')}. Os valores
             somam as duas situações, sem efeito de busca ou filtro.
           </p>
-          <dl className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <Fact label="Valor combinado" value={formatBrlCents(totals.openAgreedTotalCents)} />
-            <Fact
+          <dl className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-3">
+            <Indicator label="Valor combinado" value={formatBrlCents(totals.openAgreedTotalCents)} />
+            <Indicator
               label="Líquido já no caixa"
               value={formatBrlCents(totals.openNetReceivedTotalCents)}
             />
-            <Fact
+            <Indicator
               label="Saldo a receber (previsto)"
               value={formatBrlCents(totals.openRemainingTotalCents)}
             />
@@ -335,16 +333,18 @@ export function ReservationListView({
                 Exibindo {data.offset + 1}–{data.offset + data.items.length} de{' '}
                 {plural(data.filteredTotalCount, 'reserva', 'reservas')}
               </p>
-              <ul className="flex flex-col gap-2.5">
+              <RecordsTable label="Reservas" columns={RECORD_COLUMNS}>
                 {data.items.map((reservation) => (
                   <ReservationRow
                     key={reservation.id}
                     reservation={reservation}
+                    columns={RECORD_COLUMNS}
+                    businessDate={data.businessDate}
                     openRef={reservation.id === restoreFocusId ? restoreRef : undefined}
                     onOpen={() => onOpenReservation(reservation.id)}
                   />
                 ))}
-              </ul>
+              </RecordsTable>
             </>
           )}
 

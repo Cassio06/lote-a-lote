@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { formatBrlCents, formatIsoDatePtBr, formatTimestampPtBr } from '../../domain/acquisitions'
 import { parseMoneyCents } from '../../domain/contracts'
 import type { SaleCommandType } from '../../sales/types'
-import { ATTENTION_BUTTON, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { AlertTriangleIcon, RefreshIcon } from '../Icons'
 import { describeMethod, plural } from '../reservations/reservationFormat'
 import { FACTS_GRID, Fact } from '../reservations/reservationUi'
@@ -217,7 +217,7 @@ export function PendingSaleCommandPanel({
               type="button"
               disabled={busy}
               onClick={() => void controller.abandon()}
-              className={ATTENTION_BUTTON}
+              className={SECONDARY_BUTTON}
             >
               Cancelar tentativa anterior
             </button>
