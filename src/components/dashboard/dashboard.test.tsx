@@ -76,9 +76,12 @@ describe('Painel · situação, ações e atalhos', () => {
       { companyId: FIXTURE_COMPANY_ID, query: DEFAULT_QUERY },
     ])
     expect(plain(screen.getByRole('region', { name: 'Recorte exibido' }))).toContain(
-      'vendas de fev/2026 a jul/2026 · caixa de 01/07/2026 a 12/07/2026 · posição em 12/07/2026',
+      'as vendas de fev/2026 a jul/2026 e o caixa de 01/07/2026 a 12/07/2026.',
     )
-    expect(screen.getByText('Sem filtros além de fonte e períodos.')).toBeVisible()
+    expect(screen.queryByText(/Sem filtros além de fonte e períodos/)).toBeNull()
+    expect(screen.queryByText(/A exportação inclui/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Exportar CSV' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Exportar JSON' })).toBeVisible()
 
     const today = within(card('Para hoje'))
     await user.click(today.getByRole('button', { name: /2 alertas críticos/ }))

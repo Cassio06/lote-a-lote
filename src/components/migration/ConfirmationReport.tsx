@@ -268,7 +268,7 @@ export function ConfirmationReport({ receipt, message, labels, onDismiss, onNewP
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         {onContinueToOpening ? (
           <button type="button" onClick={onContinueToOpening} className={PRIMARY_BUTTON}>
-            Ir para 5. Abertura
+            Ir para 5. Estoque e saldos iniciais
           </button>
         ) : null}
         <button type="button" onClick={onNewPreparation} className={onContinueToOpening ? SECONDARY_BUTTON : PRIMARY_BUTTON}>

@@ -47,14 +47,14 @@ async function openOpening(user: User, files: File[] = [stockCsvFile()], include
   const mapping = await screen.findByRole('button', { name: /Avançar para o mapeamento/ })
   await waitFor(() => expect(mapping).toBeEnabled())
   await user.click(mapping)
-  const preview = await screen.findByRole('button', { name: 'Gerar prévia em memória' })
+  const preview = await screen.findByRole('button', { name: 'Gerar prévia (não grava nada)' })
   await waitFor(() => expect(preview).toBeEnabled())
   await user.click(preview)
   await screen.findByRole('region', { name: /Prévia da aba/ })
   if (includeDdr5) {
     await user.click(screen.getByRole('checkbox', { name: /Incluir na revisão: linha 3 · Memória DDR5 32GB/ }))
   }
-  await user.click(screen.getByRole('button', { name: /5\. Abertura \(prévia\)/ }))
+  await user.click(screen.getByRole('button', { name: /5\. Estoque e saldos iniciais \(só prévia\)/ }))
   if (expectForm) {
     await screen.findByRole('heading', { name: 'Data de referência e fonte' })
   }
@@ -131,7 +131,7 @@ describe('MIG-03 · etapa de preparação da abertura', () => {
     const { unmount } = renderSection(null)
     await user.upload(screen.getByLabelText('Selecionar arquivos XLSX ou CSV'), [stockCsvFile()])
     await screen.findByRole('button', { name: /Avançar para o mapeamento/ })
-    expect(screen.queryByRole('button', { name: /5\. Abertura/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /5\. Estoque e saldos iniciais/ })).toBeNull()
     unmount()
 
     renderSection(service)
@@ -906,11 +906,12 @@ describe('BI-04 · entrada direta por initialStep no MigrationSection', () => {
     renderSection(confirmedService, { initialStep: 'opening' })
 
     expect(
-      screen.getByRole('heading', { level: 2, name: 'Preparar a abertura (estoque e saldos)' }),
+      screen.getByRole('heading', { level: 2, name: 'Preparar o estoque e os saldos iniciais' }),
     ).toBeInTheDocument()
-    const openingStepButton = screen.getByRole('button', { name: /5\. Abertura/ })
-    expect(openingStepButton).toHaveAttribute('aria-current', 'step')
-    expect(openingStepButton).toBeEnabled()
+    const openingStep = within(screen.getByRole('navigation', { name: 'Etapas da preparação' }))
+      .getByText(/5\. Estoque e saldos iniciais/)
+      .closest('li')
+    expect(openingStep).toHaveAttribute('aria-current', 'step')
 
     const activeOpening = await screen.findByRole('region', { name: 'Abertura vigente' })
     expect(activeOpening).toHaveTextContent('2026-11-30')
@@ -928,7 +929,7 @@ describe('BI-04 · entrada direta por initialStep no MigrationSection', () => {
     expect(
       screen.getByRole('heading', { level: 2, name: 'Selecionar arquivos e abas' }),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /5\. Abertura/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /5\. Estoque e saldos iniciais/ })).toBeNull()
   })
 
   it('preserva os arquivos preparados se a entrada de abertura deixar de ser o destino inicial', async () => {

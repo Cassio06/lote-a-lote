@@ -310,7 +310,7 @@ function mapSupabaseError(error: SupabaseErrorLike, fallbackMessage: string): {
       return {
         ok: false,
         code: 'validation',
-        message: 'A soma da alocação manual não fecha exatamente com a base distribuível em centavos.',
+        message: 'A soma dos custos digitados não fecha, centavo por centavo, com o valor a dividir.',
       }
     }
     if (message.includes('distributable_base_cents exceeds')) {
@@ -332,7 +332,7 @@ function mapSupabaseError(error: SupabaseErrorLike, fallbackMessage: string): {
         ok: false,
         code: 'validation',
         message:
-          'A soma das obrigações financeiras iniciais excede a base distribuível da aquisição.',
+          'A soma dos valores a pagar informados passa do valor a dividir da compra.',
       }
     }
     if (message.includes('initial_payment_date cannot be before')) {
@@ -346,7 +346,7 @@ function mapSupabaseError(error: SupabaseErrorLike, fallbackMessage: string): {
       return {
         ok: false,
         code: 'validation',
-        message: 'Todos os pesos ou estimativas da alocação proporcional devem ser positivos.',
+        message: 'Todos os pesos da divisão proporcional devem ser maiores que zero.',
       }
     }
     if (message.includes('out of allowed integer range')) {

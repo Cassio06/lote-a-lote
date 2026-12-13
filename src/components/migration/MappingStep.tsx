@@ -117,7 +117,7 @@ export function MappingStep({ refs, onChange, onBack, onNext }: MappingStepProps
           Voltar aos arquivos
         </button>
         <button type="button" disabled={blockedKeys.length > 0} onClick={onNext} className={PRIMARY_BUTTON}>
-          Gerar prévia em memória
+          Gerar prévia (não grava nada)
         </button>
       </div>
     </div>
@@ -345,7 +345,7 @@ function SheetMappingPanel({
                   setMonthError(null)
                   changeCompetence({ kind: 'suggested' })
                 }}
-                className={`${SECONDARY_BUTTON} !min-h-9 !px-2.5 !py-1 !text-xs`}
+                className={`${SECONDARY_BUTTON} !min-h-11 !px-2.5 !py-1 !text-xs`}
               >
                 Usar a sugerida
               </button>
@@ -356,7 +356,7 @@ function SheetMappingPanel({
                   setMonthError(null)
                   changeCompetence({ kind: 'absent' })
                 }}
-                className={`${SECONDARY_BUTTON} !min-h-9 !px-2.5 !py-1 !text-xs`}
+                className={`${SECONDARY_BUTTON} !min-h-11 !px-2.5 !py-1 !text-xs`}
               >
                 Sem mês de referência
               </button>

@@ -667,6 +667,7 @@ async function main() {
     await clickButton(cdp, 'Continuar para unidades', 'body', { exact: false })
     await waitForText(cdp, 'Unidades físicas e alocação do custo')
     await setInputValueBySelector(cdp, 'input[id^="unit-title-"]', purchasedTitle)
+    await setInputValueBySelector(cdp, 'input[id^="unit-category-"]', 'GPU')
     await clickButton(cdp, 'Revisar antes de confirmar', 'body', { exact: false })
     await waitForText(cdp, 'Revisão financeira e saídas efetivas no caixa')
     await assertLayout(cdp, 'Revisão da compra (320px)', { mobileNav: true })

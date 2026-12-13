@@ -66,17 +66,17 @@ const VIEWS: readonly { readonly id: View; readonly label: string }[] = [
 const STEPS: readonly { readonly id: Step; readonly label: string }[] = [
   { id: 'files', label: '1. Arquivos e abas' },
   { id: 'mapping', label: '2. Mapeamento' },
-  { id: 'preview', label: '3. Prévia em memória' },
+  { id: 'preview', label: '3. Prévia (não grava nada)' },
   { id: 'review', label: '4. Revisão e confirmação' },
-  { id: 'opening', label: '5. Abertura (prévia)' },
+  { id: 'opening', label: '5. Estoque e saldos iniciais (só prévia)' },
 ]
 
 const STEP_TITLES: Readonly<Record<Step, string>> = {
   files: 'Selecionar arquivos e abas',
   mapping: 'Conferir o mapeamento e a competência',
-  preview: 'Revisar a prévia em memória',
+  preview: 'Revisar a prévia, que não grava nada',
   review: 'Revisar, corrigir e confirmar o histórico',
-  opening: 'Preparar a abertura (estoque e saldos)',
+  opening: 'Preparar o estoque e os saldos iniciais',
 }
 
 const IDLE_SNAPSHOT: PendingMigrationSnapshot = {
@@ -515,7 +515,7 @@ function MigrationWorkspace({
     (id !== 'files' && id !== step && includedRefs.length === 0) ||
     ((id === 'preview' || id === 'review' || id === 'opening') && mappingBlocked)
   const steps = STEPS.map(
-    (item) => (item.id === 'opening' && openingWriteService ? { ...item, label: '5. Abertura' } : item),
+    (item) => (item.id === 'opening' && openingWriteService ? { ...item, label: '5. Estoque e saldos iniciais' } : item),
   )
   const resolution = pendingSnapshot.resolution
   const openingResolution = pendingOpeningSnapshot.resolution
@@ -577,37 +577,68 @@ function MigrationWorkspace({
 
         <div hidden={view !== 'prepare'}>
           <nav aria-label="Etapas da preparação">
-            <ol className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+            <ol className="grid grid-cols-2 gap-x-3 gap-y-1 sm:grid-cols-3 xl:grid-cols-5">
               {steps.map(({ id, label }) => {
                 const current = id === step
                 const completed = completedSteps.includes(id) ||
                   (id === 'review' && !!resolution?.receipt) ||
                   (id === 'opening' && !!openingResolution?.receipt)
+                const unavailable = isStepUnavailable(id)
+                const clickable = !unavailable && !current && !isStepDisabled(id)
+                const bar = current
+                  ? 'border-[var(--hm-action)]'
+                  : completed
+                    ? 'border-[var(--hm-gain)]'
+                    : 'border-[var(--hm-border)]'
+                const rowClass = [
+                  'flex min-h-11 w-full min-w-0 items-center gap-2 border-b-2 px-1 py-2 text-left text-sm',
+                  bar,
+                ].join(' ')
+                const marker = completed && !current ? (
+                  <CheckCircleIcon className="h-4 w-4 shrink-0 text-[var(--hm-gain)]" aria-hidden="true" />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className={[
+                      'size-2.5 shrink-0 rounded-full border',
+                      current
+                        ? 'border-[var(--hm-action)] bg-[var(--hm-action)]'
+                        : 'border-[var(--hm-text-muted)]',
+                    ].join(' ')}
+                  />
+                )
                 return (
-                  <li key={id}>
-                    {isStepUnavailable(id) ? (
-                      <span className="flex min-h-11 items-center justify-center rounded-xl border border-[var(--hm-border)] px-2 py-2 text-center text-sm text-[var(--hm-text-muted)]">
-                        {label}<span className="sr-only"> · Indisponível</span>
-                      </span>
-                    ) : (
+                  <li key={id} aria-current={current ? 'step' : undefined}>
+                    {clickable ? (
                       <button
                         type="button"
-                        disabled={isStepDisabled(id)}
-                        aria-current={current ? 'step' : undefined}
                         aria-description={completed ? 'Etapa concluída' : undefined}
                         onClick={() => goToStep(id)}
+                        className={`${rowClass} cursor-pointer font-medium text-[var(--hm-text)] hover:text-[var(--hm-action)]`}
+                      >
+                        {marker}
+                        <span className="min-w-0">{label}</span>
+                      </button>
+                    ) : (
+                      <span
                         className={[
-                          'flex min-h-11 w-full cursor-pointer items-center justify-center gap-1 rounded-xl px-2 py-2 text-center text-sm font-semibold disabled:cursor-default disabled:opacity-50',
+                          rowClass,
                           current
-                            ? 'bg-[var(--hm-action)] text-[var(--hm-action-text)]'
-                            : 'border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] text-[var(--hm-text)] hover:border-[var(--hm-action)]',
+                            ? 'font-semibold text-[var(--hm-text)]'
+                            : 'text-[var(--hm-text-muted)]',
                         ].join(' ')}
                       >
-                        {completed && !current ? (
-                          <CheckCircleIcon className="h-4 w-4 shrink-0 text-[var(--hm-gain)]" aria-hidden="true" />
-                        ) : null}
-                        {label}
-                      </button>
+                        {marker}
+                        <span className="min-w-0">
+                          {label}
+                          {current ? <span className="sr-only"> · Etapa atual</span> : null}
+                          {completed && !current ? <span className="sr-only"> · Etapa concluída</span> : null}
+                          {unavailable ? <span className="sr-only"> · Indisponível</span> : null}
+                          {!unavailable && !current && !clickable ? (
+                            <span className="sr-only"> · Ainda não disponível</span>
+                          ) : null}
+                        </span>
+                      </span>
                     )}
                   </li>
                 )

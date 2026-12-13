@@ -311,11 +311,12 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
       />,
     )
 
-    await user.type(screen.getByLabelText('Identificação da aquisição'), 'Lote Teste Centavos')
+    await user.type(screen.getByLabelText('Nome da compra'), 'Lote Teste Centavos')
     await user.type(screen.getByLabelText('Valor contratado (R$)'), '1,00')
     await user.click(screen.getByRole('button', { name: 'Continuar para unidades' }))
 
     await user.type(screen.getByLabelText('Identificação da unidade #1'), 'Pente DDR4 8GB')
+    await user.type(screen.getByLabelText(/^Categoria/), 'Memória RAM')
     await user.click(screen.getAllByRole('button', { name: 'Duplicar' })[0]!)
     await user.click(screen.getAllByRole('button', { name: 'Duplicar' })[0]!)
 
@@ -394,10 +395,11 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
       />,
     )
 
-    await user.type(screen.getByLabelText('Identificação da aquisição'), 'Compra Rejeição')
+    await user.type(screen.getByLabelText('Nome da compra'), 'Compra Rejeição')
     await user.type(screen.getByLabelText('Valor contratado (R$)'), '100,00')
     await user.click(screen.getByRole('button', { name: 'Continuar para unidades' }))
     await user.type(screen.getByLabelText('Identificação da unidade #1'), 'Placa Vídeo')
+    await user.type(screen.getByLabelText(/^Categoria/), 'Memória RAM')
     await user.click(screen.getByRole('button', { name: 'Revisar antes de confirmar' }))
 
     // 1. Rejeição definitiva do servidor -> edição liberada e marcador limpo
@@ -912,13 +914,14 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     )
 
     // Passo 1: compra com pagamento inicial à vista (efeito financeiro imediato no caixa)
-    await user.type(screen.getByLabelText('Identificação da aquisição'), 'Compra à Vista Blindada')
+    await user.type(screen.getByLabelText('Nome da compra'), 'Compra à Vista Blindada')
     await user.type(screen.getByLabelText('Valor contratado (R$)'), '1000,00')
     await user.selectOptions(screen.getByLabelText('Situação com o fornecedor'), 'paid_now')
     await user.click(screen.getByRole('button', { name: 'Continuar para unidades' }))
 
     // Passo 2: unidade + alocação proporcional (padrão aloca 100% da base distribuível na unidade única)
     await user.type(screen.getByLabelText('Identificação da unidade #1'), 'GPU Teste P1.1')
+    await user.type(screen.getByLabelText(/^Categoria/), 'Memória RAM')
     await user.click(screen.getByRole('button', { name: 'Revisar antes de confirmar' }))
 
     expect(
@@ -982,5 +985,128 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     await user.click(screen.getByRole('button', { name: 'Verificar confirmação pendente' }))
     expect(checkSpy).toHaveBeenCalledWith('comp-1', 'create_acquisition_with_items', attemptedKey)
     expect(createSpy).toHaveBeenCalledTimes(1)
+  })
+
+  describe('AUD-D · cadastro de compra em linguagem comum', () => {
+    function renderCreate(overrides: Partial<AcquisitionsService> = {}) {
+      const createSpy = vi.fn().mockResolvedValue({
+        ok: false as const,
+        code: 'validation' as const,
+        message: 'Parada de teste.',
+      })
+      const fake = createFakeAcquisitionsService({ createAcquisition: createSpy, ...overrides })
+      render(
+        <AcquisitionsSection
+          userId="user-1"
+          companyId="comp-1"
+          service={fake.service}
+          initialView="create"
+          onSessionExpired={vi.fn()}
+        />,
+      )
+      return { createSpy }
+    }
+
+    it('nomeia o primeiro campo como "Nome da compra" e não usa termos internos no passo 1', async () => {
+      renderCreate()
+      expect(screen.getByLabelText('Nome da compra')).toBeInTheDocument()
+      expect(screen.queryByText(/Identificação da aquisição/i)).toBeNull()
+      expect(document.body.textContent).not.toMatch(/nulo|base distribuível|maior resto|rateio/i)
+      await userEvent.setup().click(screen.getByLabelText(/Custo de aquisição desconhecido/i))
+      expect(screen.getAllByText(/ainda não informado/i).length).toBeGreaterThan(0)
+      expect(document.body.textContent).not.toMatch(/nulo/i)
+    })
+
+    it('começa com a categoria vazia, exige o preenchimento e explica o que fazer', async () => {
+      const user = userEvent.setup()
+      const { createSpy } = renderCreate()
+      await user.type(screen.getByLabelText('Nome da compra'), 'Compra sem categoria')
+      await user.type(screen.getByLabelText('Valor contratado (R$)'), '100,00')
+      await user.click(screen.getByRole('button', { name: 'Continuar para unidades' }))
+      await user.type(screen.getByLabelText('Identificação da unidade #1'), 'Peça')
+
+      const category = screen.getByLabelText(/^Categoria/)
+      expect(category).toHaveValue('')
+      expect(category).toBeRequired()
+      await user.click(screen.getByRole('button', { name: 'Revisar antes de confirmar' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(/Informe a categoria da unidade #1/i)
+      expect(screen.queryByRole('button', { name: 'Confirmar aquisição' })).toBeNull()
+      expect(createSpy).not.toHaveBeenCalled()
+    })
+
+    it('compra de 1 peça não pede modo de divisão, peso nem prévia e envia o mesmo payload de antes', async () => {
+      const user = userEvent.setup()
+      const { createSpy } = renderCreate()
+      await user.type(screen.getByLabelText('Nome da compra'), 'Compra de uma peça')
+      await user.type(screen.getByLabelText('Valor contratado (R$)'), '1000,00')
+      await user.click(screen.getByRole('button', { name: 'Continuar para unidades' }))
+      await user.type(screen.getByLabelText('Identificação da unidade #1'), 'Placa de vídeo')
+      await user.type(screen.getByLabelText(/^Categoria/), 'GPU')
+
+      expect(screen.queryByRole('radio', { name: /Proporcional por pesos/i })).toBeNull()
+      expect(screen.queryByRole('radio', { name: /Manual em reais/i })).toBeNull()
+      expect(screen.queryByLabelText(/Peso ou estimativa/i)).toBeNull()
+      expect(screen.queryByText(/Previsto:/)).toBeNull()
+      expect(screen.getByTestId('single-unit-cost')).toHaveTextContent(/R\$\s*1\.000,00/)
+      expect(screen.queryByText(/Custo desconhecido selecionado/i)).toBeNull()
+
+      await user.click(screen.getByRole('button', { name: 'Revisar antes de confirmar' }))
+      await user.click(screen.getByRole('button', { name: 'Confirmar aquisição' }))
+
+      expect(createSpy).toHaveBeenCalledTimes(1)
+      const sent = createSpy.mock.calls[0]![0] as CreateAcquisitionInput
+      expect(sent.allocationMode).toBe('proportional')
+      expect(sent.contractedAmountCents).toBe(parseMoneyCents(100000))
+      expect(sent.items).toHaveLength(1)
+      expect(sent.items[0]).toMatchObject({
+        title: 'Placa de vídeo',
+        category: 'GPU',
+        allocated_cost_cents: null,
+        allocation_weight: 1,
+      })
+    })
+
+    it('compra de 1 peça com custo não informado continua permitida e não vira R$ 0,00', async () => {
+      const user = userEvent.setup()
+      const { createSpy } = renderCreate()
+      await user.type(screen.getByLabelText('Nome da compra'), 'Peça sem custo')
+      await user.click(screen.getByLabelText(/Custo de aquisição desconhecido/i))
+      await user.click(screen.getByRole('button', { name: 'Continuar para unidades' }))
+      await user.type(screen.getByLabelText('Identificação da unidade #1'), 'Fonte')
+      await user.type(screen.getByLabelText(/^Categoria/), 'Fonte')
+      await user.click(screen.getByRole('button', { name: 'Revisar antes de confirmar' }))
+      await user.click(screen.getByRole('button', { name: 'Confirmar aquisição' }))
+
+      const sent = createSpy.mock.calls[0]![0] as CreateAcquisitionInput
+      expect(sent.allocationMode).toBe('unknown_cost')
+      expect(sent.contractedAmountCents).toBeNull()
+      expect(sent.items[0]).toMatchObject({ allocated_cost_cents: null, allocation_weight: null })
+    })
+
+    it('ao passar de 1 para 2 peças a escolha de divisão volta com o que já estava digitado', async () => {
+      const user = userEvent.setup()
+      renderCreate()
+      await user.type(screen.getByLabelText('Nome da compra'), 'Lote de duas')
+      await user.type(screen.getByLabelText('Valor contratado (R$)'), '10,00')
+      await user.click(screen.getByRole('button', { name: 'Continuar para unidades' }))
+      await user.type(screen.getByLabelText('Identificação da unidade #1'), 'Pente A')
+      await user.type(screen.getByLabelText(/^Categoria/), 'Memória RAM')
+
+      await user.click(screen.getByRole('button', { name: 'Adicionar unidade' }))
+      expect(screen.queryByTestId('single-unit-cost')).toBeNull()
+      await user.click(screen.getByRole('radio', { name: /Proporcional por pesos/i }))
+      const weight1 = screen.getByLabelText(/Peso ou estimativa — unidade #1/i)
+      await user.clear(weight1)
+      await user.type(weight1, '3')
+
+      await user.click(screen.getByRole('button', { name: 'Remover unidade 2' }))
+      expect(screen.getByTestId('single-unit-cost')).toBeInTheDocument()
+      expect(screen.queryByLabelText(/Peso ou estimativa/i)).toBeNull()
+
+      await user.click(screen.getByRole('button', { name: 'Duplicar' }))
+      expect(screen.queryByTestId('single-unit-cost')).toBeNull()
+      expect(screen.getByRole('radio', { name: /Proporcional por pesos/i })).toBeChecked()
+      expect(screen.getByLabelText(/Peso ou estimativa — unidade #1/i)).toHaveValue('3')
+    })
   })
 })

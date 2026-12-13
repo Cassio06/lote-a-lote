@@ -203,7 +203,7 @@ export function ReviewStep({ session, sources, excludedStockSheets, snapshot, on
         {excludedStockSheets > 0 ? (
           <Notice severity="info">
             {excludedStockSheets} aba(s) de estoque inicial ficam fora desta confirmação: estoque e saldos de abertura
-            são registrados na etapa Abertura.
+            são registrados na etapa Estoque e saldos iniciais.
           </Notice>
         ) : null}
       </div>
