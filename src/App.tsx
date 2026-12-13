@@ -1,0 +1,2802 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  clearAllPendingCommandMarkers,
+  clearPendingCommandMarker,
+  loadPendingCommandMarker,
+} from './acquisitions/pendingCommandStorage'
+import { createSupabaseAcquisitionsService } from './acquisitions/supabaseAcquisitionsService'
+import type {
+  AcquisitionsService,
+  IdempotentCommandType,
+  ReconciledCommandResult,
+  ServiceResult,
+} from './acquisitions/types'
+import {
+  createSupabaseAnalyticsService,
+  createSupabaseBi02AnalyticsService,
+  createSupabaseBi03AnalyticsService,
+  createSupabaseBi04DashboardService,
+  type AnalyticsService,
+  type Bi02AnalyticsService,
+  type Bi03AnalyticsService,
+  type Bi04DashboardService,
+  type Bi04DrillDownLink,
+  type CompetenceMonthKey,
+  type MonthlyAnalyticsQuery,
+} from './analytics'
+import { createSupabaseStockAlertsService } from './alerts'
+import type { StockAlertsService } from './alerts'
+import { loadPendingPeriodClosingCommandMarker } from './analytics/pendingPeriodClosingCommandStorage'
+import { getAppConfig } from './app/config'
+import { readDashboardDestination } from './app/dashboardNavigation'
+import { MOBILE_NAV_ITEMS, NAV_ITEMS, type NavSectionId } from './app/navigation'
+import { createSupabaseAuthService } from './auth/supabaseAuthService'
+import type { AuthService } from './auth/types'
+import { useAuth } from './auth/useAuth'
+import { AuthScreen } from './components/AuthScreen'
+import {
+  AlertTriangleIcon,
+  BookmarkIcon,
+  BrandChipIcon,
+  ChartIcon,
+  HomeIcon,
+  LayersIcon,
+  LogOutIcon,
+  PackageIcon,
+  PlusIcon,
+  ShoppingBagIcon,
+  SlidersIcon,
+  SwapIcon,
+  UploadIcon,
+  WalletIcon,
+} from './components/Icons'
+import { ThemeSelector } from './components/ThemeSelector'
+import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
+import {
+  StockAlertsSection,
+  resetStockAlertsAppOpenEvaluations,
+  useStockAlertsAppOpenEvaluation,
+  type StockAlertsViewState,
+} from './components/alerts'
+import { AnalyticsScreen, clearAllPendingPeriodClosingSessionState } from './components/analytics'
+import type { Bi03PerformanceViewState } from './components/analytics/acquisition-performance'
+import { hasPeriodClosingWriteSupport } from './components/analytics/pendingPeriodClosingController'
+import { DashboardSection, type DashboardViewState } from './components/dashboard'
+import { ExchangesSection } from './components/exchanges/ExchangesSection'
+import { resetAllPendingExchangeControllers } from './components/exchanges/pendingExchangeController'
+import { clearAllAdjustmentSessionState } from './components/adjustments'
+import { FinanceSection } from './components/finance/FinanceSection'
+import { resetAllPendingFinanceControllers } from './components/finance/pendingFinanceController'
+import { InventorySection } from './components/inventory/InventorySection'
+import {
+  MigrationSection,
+  type ParseBrowserMigrationBatch,
+} from './components/migration/MigrationSection'
+import { resetAllPendingMigrationControllers } from './components/migration/pendingMigrationController'
+import { resetAllPendingOpeningControllers } from './components/migration/pendingOpeningController'
+import { ReservationsSection } from './components/reservations/ReservationsSection'
+import { resetAllPendingReservationControllers } from './components/reservations/pendingReservationController'
+import { SalesSection } from './components/sales/SalesSection'
+import { resetAllPendingSaleControllers } from './components/sales/pendingSaleController'
+import { ITEM_CATEGORY_SUGGESTIONS } from './domain/acquisitions'
+import { DEFAULT_INVENTORY_QUERY } from './domain/inventory'
+import { withInventoryCategory } from './components/inventory/inventoryCategoryScope'
+import {
+  clearAllPendingPriceChangeMarkers,
+  clearPendingPriceChangeMarker,
+  loadPendingPriceChangeMarker,
+} from './inventory/pendingPriceChangeStorage'
+import {
+  clearAllPendingTechnicalEventMarkers,
+  clearPendingTechnicalEventMarker,
+  loadPendingTechnicalEventMarker,
+} from './inventory/pendingTechnicalEventStorage'
+import { createSupabaseInventoryService } from './inventory/supabaseInventoryService'
+import type {
+  InventoryQuery,
+  InventoryResult,
+  InventoryService,
+  PriceChangeReconciliation,
+  TechnicalEventReconciliation,
+} from './inventory/types'
+import { clearAllPendingFinanceCommandMarkers } from './finance/pendingFinanceCommandStorage'
+import { createSupabaseFinanceService } from './finance/supabaseFinanceService'
+import type { FinanceService } from './finance/types'
+import {
+  clearAllPendingReservationCommandMarkers,
+  loadPendingReservationCommandMarker,
+} from './reservations/pendingReservationCommandStorage'
+import { createSupabaseReservationsService } from './reservations/supabaseReservationsService'
+import type { ReservationsService } from './reservations/types'
+import {
+  clearAllPendingSaleCommandMarkers,
+  loadPendingSaleCommandMarker,
+} from './sales/pendingSaleCommandStorage'
+import { createSupabaseSalesService } from './sales/supabaseSalesService'
+import type { SalesService } from './sales/types'
+import {
+  clearAllPendingExchangeCommandMarkers,
+  loadPendingExchangeCommandMarker,
+} from './exchanges/pendingExchangeCommandStorage'
+import { createSupabaseExchangesService } from './exchanges/supabaseExchangesService'
+import type { ExchangesService } from './exchanges/types'
+import { createAppSupabaseClient } from './lib/supabaseClient'
+import {
+  clearAllPendingMigrationCommandMarkers,
+  clearAllPendingOpeningCommandMarkers,
+  createSupabaseMigrationConfirmationService,
+  createSupabaseMigrationOpeningService,
+  loadPendingMigrationCommandMarker,
+  loadPendingOpeningCommandMarker,
+  parseBrowserMigrationBatch,
+  type MigrationConfirmationService,
+  type MigrationOpeningReviewService,
+  type MigrationOpeningService,
+} from './migration'
+import { formatPreferenceLabel, formatResolvedThemeLabel } from './theme/theme'
+import { useTheme } from './theme/useTheme'
+
+export interface AppProps {
+  readonly authServiceOverride?: AuthService | null
+  readonly acquisitionsServiceOverride?: AcquisitionsService | null
+  readonly inventoryServiceOverride?: InventoryService | null
+  readonly financeServiceOverride?: FinanceService | null
+  readonly reservationsServiceOverride?: ReservationsService | null
+  readonly salesServiceOverride?: SalesService | null
+  readonly exchangesServiceOverride?: ExchangesService | null
+  readonly migrationConfirmationServiceOverride?: MigrationConfirmationService | null
+  readonly migrationOpeningReviewServiceOverride?: MigrationOpeningReviewService | MigrationOpeningService | null
+  readonly analyticsServiceOverride?: AnalyticsService | null
+  readonly rankingsServiceOverride?: Bi02AnalyticsService | null
+  readonly performanceServiceOverride?: Bi03AnalyticsService | null
+  readonly stockAlertsServiceOverride?: StockAlertsService | null
+  readonly dashboardServiceOverride?: Bi04DashboardService | null
+  readonly parseBrowserMigrationBatchOverride?: ParseBrowserMigrationBatch | null
+  readonly configurationIssueOverride?: string | null
+}
+
+const SESSION_EXPIRED_NOTICE = 'Sua sessão expirou. Entre novamente para continuar.'
+
+function renderNavIcon(id: NavSectionId) {
+  const iconClass = 'h-5 w-5 shrink-0'
+  if (id === 'inicio') {
+    return <HomeIcon className={iconClass} />
+  }
+  if (id === 'estoque') {
+    return <PackageIcon className={iconClass} />
+  }
+  if (id === 'aquisicoes') {
+    return <LayersIcon className={iconClass} />
+  }
+  if (id === 'reservas') {
+    return <BookmarkIcon className={iconClass} />
+  }
+  if (id === 'vendas') {
+    return <ShoppingBagIcon className={iconClass} />
+  }
+  if (id === 'trocas') {
+    return <SwapIcon className={iconClass} />
+  }
+  if (id === 'financeiro') {
+    return <WalletIcon className={iconClass} />
+  }
+  if (id === 'inteligencia') {
+    return <ChartIcon className={iconClass} />
+  }
+  if (id === 'alertas') {
+    return <AlertTriangleIcon className={iconClass} />
+  }
+  if (id === 'importacao') {
+    return <UploadIcon className={iconClass} />
+  }
+  return <SlidersIcon className={iconClass} />
+}
+
+function sameAlertsView(a: StockAlertsViewState, b: StockAlertsViewState): boolean {
+  return (
+    a.view === b.view && a.status === b.status && a.band === b.band && a.category === b.category && a.page === b.page
+  )
+}
+
+/** Texto do contador de alertas para leitores de tela e rótulos: só quando há fila para tratar. */
+function alertsQueueLabel(count: number | null): string | null {
+  if (count === null || count <= 0) return null
+  return count === 1 ? '1 aviso na fila' : `${count} avisos na fila`
+}
+
+const reloadReconcileCache = new WeakMap<
+  AcquisitionsService,
+  Map<string, Promise<ServiceResult<ReconciledCommandResult>>>
+>()
+
+function executeReloadReconcileOnce(
+  service: AcquisitionsService,
+  cacheKey: string,
+  companyId: string,
+  commandType: IdempotentCommandType,
+  idempotencyKey: string,
+): Promise<ServiceResult<ReconciledCommandResult>> {
+  let serviceMap = reloadReconcileCache.get(service)
+  if (!serviceMap) {
+    serviceMap = new Map()
+    reloadReconcileCache.set(service, serviceMap)
+  }
+  const existing = serviceMap.get(cacheKey)
+  if (existing) {
+    return existing
+  }
+  const promise = service.checkIdempotentCommandResult!(companyId, commandType, idempotencyKey)
+  serviceMap.set(cacheKey, promise)
+  return promise
+}
+
+const reloadPriceReconcileCache = new WeakMap<
+  InventoryService,
+  Map<string, Promise<InventoryResult<PriceChangeReconciliation>>>
+>()
+
+function executeReloadPriceReconcileOnce(
+  service: InventoryService,
+  cacheKey: string,
+  companyId: string,
+  idempotencyKey: string,
+): Promise<InventoryResult<PriceChangeReconciliation>> {
+  let serviceMap = reloadPriceReconcileCache.get(service)
+  if (!serviceMap) {
+    serviceMap = new Map()
+    reloadPriceReconcileCache.set(service, serviceMap)
+  }
+  const existing = serviceMap.get(cacheKey)
+  if (existing) {
+    return existing
+  }
+  const promise = service.checkPriceChange(companyId, idempotencyKey)
+  serviceMap.set(cacheKey, promise)
+  return promise
+}
+
+const reloadTechnicalReconcileCache = new WeakMap<
+  InventoryService,
+  Map<string, Promise<InventoryResult<TechnicalEventReconciliation>>>
+>()
+
+function executeReloadTechnicalReconcileOnce(
+  service: InventoryService,
+  cacheKey: string,
+  companyId: string,
+  idempotencyKey: string,
+): Promise<InventoryResult<TechnicalEventReconciliation>> {
+  let serviceMap = reloadTechnicalReconcileCache.get(service)
+  if (!serviceMap) {
+    serviceMap = new Map()
+    reloadTechnicalReconcileCache.set(service, serviceMap)
+  }
+  const existing = serviceMap.get(cacheKey)
+  if (existing) {
+    return existing
+  }
+  const promise = service.checkTechnicalEvent!(companyId, idempotencyKey)
+  serviceMap.set(cacheKey, promise)
+  return promise
+}
+
+export function App({
+  authServiceOverride,
+  acquisitionsServiceOverride,
+  inventoryServiceOverride,
+  financeServiceOverride,
+  reservationsServiceOverride,
+  salesServiceOverride,
+  exchangesServiceOverride,
+  migrationConfirmationServiceOverride,
+  migrationOpeningReviewServiceOverride,
+  analyticsServiceOverride,
+  rankingsServiceOverride,
+  performanceServiceOverride,
+  stockAlertsServiceOverride,
+  dashboardServiceOverride,
+  parseBrowserMigrationBatchOverride,
+  configurationIssueOverride,
+}: AppProps = {}) {
+  const config = useMemo(() => getAppConfig(), [])
+
+  const sharedSupabaseClient = useMemo(() => {
+    if (!config.supabase) {
+      return null
+    }
+    if (
+      authServiceOverride !== undefined &&
+      acquisitionsServiceOverride !== undefined &&
+      inventoryServiceOverride !== undefined &&
+      financeServiceOverride !== undefined &&
+      reservationsServiceOverride !== undefined &&
+      salesServiceOverride !== undefined &&
+      exchangesServiceOverride !== undefined &&
+      migrationConfirmationServiceOverride !== undefined &&
+      migrationOpeningReviewServiceOverride !== undefined &&
+      analyticsServiceOverride !== undefined &&
+      rankingsServiceOverride !== undefined &&
+      performanceServiceOverride !== undefined &&
+      stockAlertsServiceOverride !== undefined &&
+      dashboardServiceOverride !== undefined
+    ) {
+      return null
+    }
+    return createAppSupabaseClient(config.supabase)
+  }, [
+    acquisitionsServiceOverride,
+    analyticsServiceOverride,
+    authServiceOverride,
+    config.supabase,
+    dashboardServiceOverride,
+    exchangesServiceOverride,
+    financeServiceOverride,
+    inventoryServiceOverride,
+    migrationConfirmationServiceOverride,
+    migrationOpeningReviewServiceOverride,
+    performanceServiceOverride,
+    rankingsServiceOverride,
+    reservationsServiceOverride,
+    salesServiceOverride,
+    stockAlertsServiceOverride,
+  ])
+
+  const authService = useMemo(() => {
+    if (authServiceOverride !== undefined) {
+      return authServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseAuthService(sharedSupabaseClient)
+  }, [authServiceOverride, sharedSupabaseClient])
+
+  const acquisitionsService = useMemo(() => {
+    if (acquisitionsServiceOverride !== undefined) {
+      return acquisitionsServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseAcquisitionsService(sharedSupabaseClient)
+  }, [acquisitionsServiceOverride, sharedSupabaseClient])
+
+  const inventoryService = useMemo(() => {
+    if (inventoryServiceOverride !== undefined) {
+      return inventoryServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseInventoryService(sharedSupabaseClient)
+  }, [inventoryServiceOverride, sharedSupabaseClient])
+
+  const financeService = useMemo(() => {
+    if (financeServiceOverride !== undefined) {
+      return financeServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseFinanceService(sharedSupabaseClient)
+  }, [financeServiceOverride, sharedSupabaseClient])
+
+  const reservationsService = useMemo(() => {
+    if (reservationsServiceOverride !== undefined) {
+      return reservationsServiceOverride
+    }
+    if (!sharedSupabaseClient || !inventoryService) {
+      return null
+    }
+    return createSupabaseReservationsService(sharedSupabaseClient, inventoryService)
+  }, [inventoryService, reservationsServiceOverride, sharedSupabaseClient])
+
+  const salesService = useMemo(() => {
+    if (salesServiceOverride !== undefined) {
+      return salesServiceOverride
+    }
+    if (!sharedSupabaseClient || !inventoryService) {
+      return null
+    }
+    return createSupabaseSalesService(sharedSupabaseClient, inventoryService)
+  }, [inventoryService, salesServiceOverride, sharedSupabaseClient])
+
+  const exchangesService = useMemo(() => {
+    if (exchangesServiceOverride !== undefined) {
+      return exchangesServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseExchangesService(sharedSupabaseClient)
+  }, [exchangesServiceOverride, sharedSupabaseClient])
+
+  const migrationConfirmationService = useMemo(() => {
+    if (migrationConfirmationServiceOverride !== undefined) {
+      return migrationConfirmationServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseMigrationConfirmationService(sharedSupabaseClient)
+  }, [migrationConfirmationServiceOverride, sharedSupabaseClient])
+
+  const migrationOpeningService = useMemo<MigrationOpeningReviewService | MigrationOpeningService | null>(() => {
+    if (migrationOpeningReviewServiceOverride !== undefined) {
+      return migrationOpeningReviewServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseMigrationOpeningService(sharedSupabaseClient, { includeMonthlyHistoryProof: true })
+  }, [migrationOpeningReviewServiceOverride, sharedSupabaseClient])
+
+  const analyticsService = useMemo<AnalyticsService | null>(() => {
+    if (analyticsServiceOverride !== undefined) {
+      return analyticsServiceOverride
+    }
+    if (!sharedSupabaseClient) {
+      return null
+    }
+    return createSupabaseAnalyticsService(sharedSupabaseClient)
+  }, [analyticsServiceOverride, sharedSupabaseClient])
+
+  const rankingsService = useMemo<Bi02AnalyticsService | null>(() => {
+    if (rankingsServiceOverride !== undefined) return rankingsServiceOverride
+    return sharedSupabaseClient ? createSupabaseBi02AnalyticsService(sharedSupabaseClient) : null
+  }, [rankingsServiceOverride, sharedSupabaseClient])
+
+  const performanceService = useMemo<Bi03AnalyticsService | null>(() => {
+    if (performanceServiceOverride !== undefined) return performanceServiceOverride
+    return sharedSupabaseClient ? createSupabaseBi03AnalyticsService(sharedSupabaseClient) : null
+  }, [performanceServiceOverride, sharedSupabaseClient])
+
+  const stockAlertsService = useMemo<StockAlertsService | null>(() => {
+    if (stockAlertsServiceOverride !== undefined) return stockAlertsServiceOverride
+    return sharedSupabaseClient ? createSupabaseStockAlertsService(sharedSupabaseClient) : null
+  }, [sharedSupabaseClient, stockAlertsServiceOverride])
+
+  const dashboardService = useMemo(() => {
+    if (dashboardServiceOverride !== undefined) return dashboardServiceOverride
+    return sharedSupabaseClient ? createSupabaseBi04DashboardService(sharedSupabaseClient) : null
+  }, [dashboardServiceOverride, sharedSupabaseClient])
+
+  const configurationIssue =
+    configurationIssueOverride !== undefined
+      ? configurationIssueOverride
+      : config.configurationIssue
+
+  const theme = useTheme()
+  const auth = useAuth(authService, configurationIssue)
+  const authSignOut = auth.signOut
+  const [signingOut, setSigningOut] = useState(false)
+  const signingOutRef = useRef(false)
+  const [activeSection, setActiveSection] = useState<NavSectionId>('inicio')
+  const mainRef = useRef<HTMLElement>(null)
+  const focusAfterDashboardLink = useRef(false)
+  const [dashboardView, setDashboardView] = useState<DashboardViewState | null>(null)
+  const [dashboardDestination, setDashboardDestination] = useState<{
+    readonly scope: string
+    readonly link: Bi04DrillDownLink
+  } | null>(null)
+  const [migrationSessionNonce, setMigrationSessionNonce] = useState(0)
+  const [acquisitionsViewKey, setAcquisitionsViewKey] = useState(0)
+  const [acquisitionsInitialView, setAcquisitionsInitialView] = useState<'list' | 'create'>('list')
+  const [recoveredDetail, setRecoveredDetail] = useState<{
+    readonly acquisitionId: string
+    readonly banner: string | null
+  } | null>(null)
+  const [returnAcqOrigin, setReturnAcqOrigin] = useState<
+    | null
+    | { readonly kind: 'financeiro' }
+    | { readonly kind: 'reservas' }
+    | { readonly kind: 'vendas'; readonly saleId: string | null }
+    | { readonly kind: 'trocas'; readonly exchangeId: string | null }
+    | { readonly kind: 'estoque'; readonly itemId: string | null }
+    | { readonly kind: 'inteligencia'; readonly fromPerformance?: boolean }
+  >(null)
+  const [returnItemOrigin, setReturnItemOrigin] = useState<
+    | null
+    | { readonly kind: 'financeiro' }
+    | { readonly kind: 'reservas' }
+    | { readonly kind: 'vendas'; readonly saleId: string | null }
+    | { readonly kind: 'trocas'; readonly exchangeId: string | null }
+    | { readonly kind: 'inteligencia' }
+    | { readonly kind: 'alertas' }
+  >(null)
+  const [selectedObligationId, setSelectedObligationId] = useState<string | null>(null)
+  const [reservationsInitialId, setReservationsInitialId] = useState<string | null>(null)
+  const [reservationsInitialItemIds, setReservationsInitialItemIds] = useState<
+    readonly string[] | undefined
+  >(undefined)
+  const [reservationsInitialView, setReservationsInitialView] = useState<
+    'list' | 'create' | undefined
+  >(undefined)
+  const [reservationsReturnOrigin, setReservationsReturnOrigin] = useState<
+    | null
+    | { readonly kind: 'financeiro' }
+    | { readonly kind: 'vendas' }
+    | { readonly kind: 'estoque'; readonly itemId: string }
+  >(null)
+  const [salesInitialId, setSalesInitialId] = useState<string | null>(null)
+  const [salesInitialItemIds, setSalesInitialItemIds] = useState<readonly string[] | undefined>(
+    undefined,
+  )
+  const [salesInitialReservationId, setSalesInitialReservationId] = useState<string | null>(null)
+  const [salesInitialView, setSalesInitialView] = useState<
+    'list' | 'create_direct' | 'convert_reservation' | undefined
+  >(undefined)
+  const [salesReturnOrigin, setSalesReturnOrigin] = useState<
+    | null
+    | { readonly kind: 'financeiro' }
+    | { readonly kind: 'reservas'; readonly reservationId: string }
+    | { readonly kind: 'trocas'; readonly exchangeId: string | null }
+    | { readonly kind: 'estoque'; readonly itemId: string }
+    | { readonly kind: 'inteligencia' }
+  >(null)
+  const [exchangesInitialId, setExchangesInitialId] = useState<string | null>(null)
+  const [exchangesInitialDeliveredItemIds, setExchangesInitialDeliveredItemIds] = useState<
+    readonly string[] | undefined
+  >(undefined)
+  const [exchangesInitialView, setExchangesInitialView] = useState<'list' | 'create' | undefined>(
+    undefined,
+  )
+  const [exchangesReturnOrigin, setExchangesReturnOrigin] = useState<
+    | null
+    | { readonly kind: 'financeiro' }
+    | { readonly kind: 'vendas'; readonly saleId: string | null }
+    | { readonly kind: 'estoque'; readonly itemId: string }
+  >(null)
+  const [analyticsView, setAnalyticsView] = useState<{
+    readonly scope: string
+    readonly query: MonthlyAnalyticsQuery
+    readonly selectedMonth: CompetenceMonthKey | null
+  } | null>(null)
+  const [performanceView, setPerformanceView] = useState<Bi03PerformanceViewState | null>(null)
+  const [openPerformanceOnMount, setOpenPerformanceOnMount] = useState(false)
+  const [alertsView, setAlertsView] = useState<{
+    readonly scope: string
+    readonly view: StockAlertsViewState
+  } | null>(null)
+  const [autoReconciling, setAutoReconciling] = useState(false)
+  const [reloadReconcileFeedback, setReloadReconcileFeedback] = useState<{
+    readonly kind: 'status' | 'error'
+    readonly message: string
+  } | null>(null)
+  const handledReloadKeyRef = useRef<string | null>(null)
+  const handledReservationReloadKeyRef = useRef<string | null>(null)
+  const handledSaleReloadKeyRef = useRef<string | null>(null)
+  const handledExchangeReloadKeyRef = useRef<string | null>(null)
+  const handledMigrationReloadKeyRef = useRef<string | null>(null)
+  const handledOpeningReloadKeyRef = useRef<string | null>(null)
+  const handledPeriodClosingReloadKeyRef = useRef<string | null>(null)
+  const lastAuthenticatedScopeRef = useRef<string | null>(null)
+  const activeSaleIdRef = useRef<string | null>(null)
+  const activeExchangeIdRef = useRef<string | null>(null)
+
+  const [inventoryQuery, setInventoryQuery] = useState<InventoryQuery>(DEFAULT_INVENTORY_QUERY)
+  const [selectedInventoryItemId, setSelectedInventoryItemId] = useState<string | null>(null)
+  const [selectedInventoryItemBanner, setSelectedInventoryItemBanner] = useState<string | null>(null)
+  const [inventoryAutoReconciling, setInventoryAutoReconciling] = useState(false)
+  const [inventoryReconcileFeedback, setInventoryReconcileFeedback] = useState<{
+    readonly kind: 'status' | 'error'
+    readonly message: string
+  } | null>(null)
+  const handledPriceReloadKeyRef = useRef<string | null>(null)
+  const handledTechnicalReloadKeyRef = useRef<string | null>(null)
+
+  const authenticatedUserId = !signingOut && auth.state.status === 'authenticated' ? auth.state.user.id : null
+  const authenticatedCompanyId =
+    !signingOut && auth.state.status === 'authenticated' ? auth.state.company.companyId : null
+  const authenticatedScope =
+    authenticatedUserId && authenticatedCompanyId
+      ? `${authenticatedUserId}:${authenticatedCompanyId}`
+      : null
+
+  // Limpa marcadores opacos sempre que não houver sessão autorizada ativa (logout/expiração/visitante).
+  useEffect(() => {
+    if (
+      auth.state.status === 'unauthenticated' ||
+      auth.state.status === 'unauthorized_no_company'
+    ) {
+      handledReloadKeyRef.current = null
+      handledPriceReloadKeyRef.current = null
+      handledTechnicalReloadKeyRef.current = null
+      handledReservationReloadKeyRef.current = null
+      handledSaleReloadKeyRef.current = null
+      handledExchangeReloadKeyRef.current = null
+      handledMigrationReloadKeyRef.current = null
+      handledOpeningReloadKeyRef.current = null
+      handledPeriodClosingReloadKeyRef.current = null
+      lastAuthenticatedScopeRef.current = null
+      activeSaleIdRef.current = null
+      activeExchangeIdRef.current = null
+      clearAllPendingCommandMarkers()
+      clearAllPendingPriceChangeMarkers()
+      clearAllPendingTechnicalEventMarkers()
+      clearAllPendingFinanceCommandMarkers()
+      resetAllPendingFinanceControllers()
+      clearAllPendingReservationCommandMarkers()
+      resetAllPendingReservationControllers()
+      clearAllPendingSaleCommandMarkers()
+      resetAllPendingSaleControllers()
+      clearAllAdjustmentSessionState()
+      clearAllPendingExchangeCommandMarkers()
+      resetAllPendingExchangeControllers()
+      clearAllPendingMigrationCommandMarkers()
+      resetAllPendingMigrationControllers()
+      clearAllPendingOpeningCommandMarkers()
+      resetAllPendingOpeningControllers()
+      clearAllPendingPeriodClosingSessionState()
+      // Sem sessão autorizada, a verificação de alertas recomeça do zero no próximo acesso.
+      if (stockAlertsService) resetStockAlertsAppOpenEvaluations(stockAlertsService)
+    }
+  }, [auth.state.status, stockAlertsService])
+
+  // Na troca direta de usuário ou empresa autenticados, descarta o estado de fechamento pendente anterior.
+  useEffect(() => {
+    if (!authenticatedScope) {
+      return
+    }
+    if (
+      lastAuthenticatedScopeRef.current !== null &&
+      lastAuthenticatedScopeRef.current !== authenticatedScope
+    ) {
+      handledPeriodClosingReloadKeyRef.current = null
+      clearAllPendingPeriodClosingSessionState()
+      // A verificação dos alertas pertence ao par usuário/empresa anterior; a do novo par começa limpa.
+      if (stockAlertsService) resetStockAlertsAppOpenEvaluations(stockAlertsService)
+    }
+    lastAuthenticatedScopeRef.current = authenticatedScope
+  }, [authenticatedScope, stockAlertsService])
+
+  // Reconcilia no máximo UMA VEZ por (usuário, empresa, chave) após recarga da página.
+  // Não depende do objeto `auth` (recriado a cada render) e nunca entra em loop sob falha de rede.
+  useEffect(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId || !acquisitionsService?.checkIdempotentCommandResult) {
+      return
+    }
+
+    const marker = loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.commandType}:${marker.idempotencyKey}`
+    if (handledReloadKeyRef.current === attemptKey) {
+      return
+    }
+
+    let active = true
+    async function reconcileOnceOnLoad() {
+      const promise = executeReloadReconcileOnce(
+        acquisitionsService!,
+        attemptKey,
+        authenticatedCompanyId!,
+        marker!.commandType,
+        marker!.idempotencyKey,
+      )
+
+      // Sinaliza verificação em curso somente após agendar a chamada (sem setState síncrono no corpo do effect).
+      await Promise.resolve()
+      if (!active) {
+        return
+      }
+      setAutoReconciling(true)
+      setActiveSection('aquisicoes')
+
+      const checkRes = await promise
+      if (!active) {
+        return
+      }
+
+      handledReloadKeyRef.current = attemptKey
+      setAutoReconciling(false)
+
+      if (!checkRes.ok) {
+        if (checkRes.code === 'session_expired') {
+          clearAllPendingCommandMarkers()
+          clearAllPendingPeriodClosingSessionState()
+          await authSignOut({ notice: SESSION_EXPIRED_NOTICE })
+          return
+        }
+        // Falha de rede persistente: mantém marcador e trava, sem disparar novas consultas automáticas.
+        setRecoveredDetail(null)
+        setReloadReconcileFeedback({
+          kind: 'error',
+          message: checkRes.message,
+        })
+        setAcquisitionsInitialView('list')
+        setAcquisitionsViewKey((prev) => prev + 1)
+        setActiveSection('aquisicoes')
+        return
+      }
+
+      if (checkRes.data.status === 'completed') {
+        clearPendingCommandMarker(authenticatedUserId!, authenticatedCompanyId!)
+        const banner =
+          checkRes.data.commandType === 'create_acquisition_with_items'
+            ? 'Confirmação anterior recuperada após recarga: a aquisição já havia sido gravada no banco (sem duplicação).'
+            : 'Alocação inicial anterior recuperada após recarga: já havia sido confirmada no banco.'
+        setReloadReconcileFeedback(null)
+        setRecoveredDetail({
+          acquisitionId: checkRes.data.result.acquisitionId,
+          banner,
+        })
+        setAcquisitionsInitialView('list')
+        setAcquisitionsViewKey((prev) => prev + 1)
+        setActiveSection('aquisicoes')
+        return
+      }
+
+      if (checkRes.data.status === 'abandoned') {
+        clearPendingCommandMarker(authenticatedUserId!, authenticatedCompanyId!)
+        setRecoveredDetail(null)
+        setReloadReconcileFeedback({
+          kind: 'status',
+          message:
+            'A tentativa anterior já estava cancelada definitivamente no servidor. Você pode iniciar novas operações normalmente.',
+        })
+        setAcquisitionsInitialView('list')
+        setAcquisitionsViewKey((prev) => prev + 1)
+        setActiveSection('aquisicoes')
+        return
+      }
+
+      // 'in_progress' ou 'not_found': NÃO limpa marcador nem libera edição/nova compra.
+      setRecoveredDetail(null)
+      setReloadReconcileFeedback({
+        kind: 'error',
+        message:
+          checkRes.data.status === 'in_progress'
+            ? 'A confirmação anterior ainda está em processamento no servidor. Aguarde instantes e clique em "Verificar confirmação pendente".'
+            : 'Nenhum recibo confirmado até o momento — a tentativa anterior pode estar atrasada. Verifique novamente ou cancele definitivamente a tentativa anterior no servidor.',
+      })
+      setAcquisitionsInitialView('list')
+      setAcquisitionsViewKey((prev) => prev + 1)
+      setActiveSection('aquisicoes')
+    }
+
+    void reconcileOnceOnLoad()
+    return () => {
+      active = false
+    }
+  }, [acquisitionsService, authSignOut, authenticatedCompanyId, authenticatedUserId])
+
+  // Reconcilia no máximo UMA VEZ por (usuário, empresa, chave) alteração de preço pendente após recarga.
+  useEffect(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId || !inventoryService) {
+      return
+    }
+    // Se houver pendência da EST-01 ativa ao mesmo tempo, não disputa o foco inicial.
+    if (loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId)) {
+      return
+    }
+
+    const marker = loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.idempotencyKey}`
+    if (handledPriceReloadKeyRef.current === attemptKey) {
+      return
+    }
+
+    let active = true
+    async function reconcilePriceOnceOnLoad() {
+      const promise = executeReloadPriceReconcileOnce(
+        inventoryService!,
+        attemptKey,
+        authenticatedCompanyId!,
+        marker!.idempotencyKey,
+      )
+
+      await Promise.resolve()
+      if (!active) {
+        return
+      }
+      setInventoryAutoReconciling(true)
+      setActiveSection('estoque')
+
+      const checkRes = await promise
+      if (!active) {
+        return
+      }
+
+      handledPriceReloadKeyRef.current = attemptKey
+      setInventoryAutoReconciling(false)
+
+      if (!checkRes.ok) {
+        if (checkRes.code === 'session_expired') {
+          clearAllPendingCommandMarkers()
+          clearAllPendingPriceChangeMarkers()
+          clearAllPendingPeriodClosingSessionState()
+          await authSignOut({ notice: SESSION_EXPIRED_NOTICE })
+          return
+        }
+        setSelectedInventoryItemId(null)
+        setSelectedInventoryItemBanner(null)
+        setInventoryReconcileFeedback({
+          kind: 'error',
+          message: checkRes.message,
+        })
+        setActiveSection('estoque')
+        return
+      }
+
+      if (checkRes.data.status === 'completed') {
+        clearPendingPriceChangeMarker(authenticatedUserId!, authenticatedCompanyId!)
+        setInventoryReconcileFeedback(null)
+        setSelectedInventoryItemId(checkRes.data.result.itemId)
+        setSelectedInventoryItemBanner(
+          'Alteração de preço anterior recuperada após recarga: já havia sido confirmada no banco (sem duplicação).',
+        )
+        setActiveSection('estoque')
+        return
+      }
+
+      if (checkRes.data.status === 'abandoned') {
+        clearPendingPriceChangeMarker(authenticatedUserId!, authenticatedCompanyId!)
+        setSelectedInventoryItemId(null)
+        setSelectedInventoryItemBanner(null)
+        setInventoryReconcileFeedback({
+          kind: 'status',
+          message:
+            'A tentativa anterior de alteração de preço já estava cancelada definitivamente no servidor.',
+        })
+        setActiveSection('estoque')
+        return
+      }
+
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      setInventoryReconcileFeedback({
+        kind: 'error',
+        message:
+          checkRes.data.status === 'in_progress'
+            ? 'A alteração de preço anterior ainda está em processamento no servidor. Aguarde instantes e clique em "Verificar alteração pendente".'
+            : 'Nenhum recibo confirmado até o momento — a tentativa anterior pode estar atrasada. Verifique novamente ou cancele definitivamente no servidor.',
+      })
+      setActiveSection('estoque')
+    }
+
+    void reconcilePriceOnceOnLoad()
+    return () => {
+      active = false
+    }
+  }, [authSignOut, authenticatedCompanyId, authenticatedUserId, inventoryService])
+
+  // Reconcilia no máximo UMA VEZ por (usuário, empresa, chave) registro técnico pendente após recarga (EST-03).
+  useEffect(() => {
+    if (
+      !authenticatedUserId ||
+      !authenticatedCompanyId ||
+      !inventoryService?.checkTechnicalEvent
+    ) {
+      return
+    }
+    if (
+      loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId)
+    ) {
+      return
+    }
+
+    const marker = loadPendingTechnicalEventMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.idempotencyKey}`
+    if (handledTechnicalReloadKeyRef.current === attemptKey) {
+      return
+    }
+
+    let active = true
+    async function reconcileTechnicalOnceOnLoad() {
+      const promise = executeReloadTechnicalReconcileOnce(
+        inventoryService!,
+        attemptKey,
+        authenticatedCompanyId!,
+        marker!.idempotencyKey,
+      )
+
+      await Promise.resolve()
+      if (!active) {
+        return
+      }
+      setInventoryAutoReconciling(true)
+      setActiveSection('estoque')
+
+      const checkRes = await promise
+      if (!active) {
+        return
+      }
+
+      handledTechnicalReloadKeyRef.current = attemptKey
+      setInventoryAutoReconciling(false)
+
+      if (!checkRes.ok) {
+        if (checkRes.code === 'session_expired') {
+          clearAllPendingCommandMarkers()
+          clearAllPendingPriceChangeMarkers()
+          clearAllPendingTechnicalEventMarkers()
+          clearAllPendingPeriodClosingSessionState()
+          await authSignOut({ notice: SESSION_EXPIRED_NOTICE })
+          return
+        }
+        setSelectedInventoryItemId(null)
+        setSelectedInventoryItemBanner(null)
+        setInventoryReconcileFeedback({
+          kind: 'error',
+          message: checkRes.message,
+        })
+        setActiveSection('estoque')
+        return
+      }
+
+      if (checkRes.data.status === 'completed') {
+        clearPendingTechnicalEventMarker(authenticatedUserId!, authenticatedCompanyId!)
+        setInventoryReconcileFeedback(null)
+        setSelectedInventoryItemId(checkRes.data.result.itemId)
+        setSelectedInventoryItemBanner(
+          'Registro de inspeção/manutenção anterior recuperado após recarga: já havia sido confirmado no banco (sem duplicação).',
+        )
+        setActiveSection('estoque')
+        return
+      }
+
+      if (checkRes.data.status === 'abandoned') {
+        clearPendingTechnicalEventMarker(authenticatedUserId!, authenticatedCompanyId!)
+        setSelectedInventoryItemId(null)
+        setSelectedInventoryItemBanner(null)
+        setInventoryReconcileFeedback({
+          kind: 'status',
+          message:
+            'A tentativa anterior de registro técnico já estava cancelada definitivamente no servidor.',
+        })
+        setActiveSection('estoque')
+        return
+      }
+
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      setInventoryReconcileFeedback({
+        kind: 'error',
+        message:
+          checkRes.data.status === 'in_progress'
+            ? 'O registro técnico anterior ainda está em processamento no servidor. Aguarde instantes e clique em "Verificar registro pendente".'
+            : 'Nenhum recibo confirmado até o momento — a tentativa anterior pode estar atrasada. Verifique novamente ou cancele definitivamente no servidor.',
+      })
+      setActiveSection('estoque')
+    }
+
+    void reconcileTechnicalOnceOnLoad()
+    return () => {
+      active = false
+    }
+  }, [authSignOut, authenticatedCompanyId, authenticatedUserId, inventoryService])
+
+  // Se houver marcador pendente de reserva (NEG-01) após recarga, direciona uma vez para Reservas.
+  useEffect(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId || !reservationsService) {
+      return
+    }
+    if (
+      loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingTechnicalEventMarker(authenticatedUserId, authenticatedCompanyId)
+    ) {
+      return
+    }
+    const marker = loadPendingReservationCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.commandType}:${marker.idempotencyKey}`
+    if (handledReservationReloadKeyRef.current === attemptKey) {
+      return
+    }
+    handledReservationReloadKeyRef.current = attemptKey
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      setActiveSection('reservas')
+    })
+    return () => {
+      active = false
+    }
+  }, [authenticatedCompanyId, authenticatedUserId, reservationsService])
+
+  // Se houver marcador pendente de venda (NEG-02) após recarga, direciona uma vez para Vendas.
+  useEffect(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId || !salesService) {
+      return
+    }
+    if (
+      loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingTechnicalEventMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingReservationCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    ) {
+      return
+    }
+    const marker = loadPendingSaleCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.commandType}:${marker.idempotencyKey}`
+    if (handledSaleReloadKeyRef.current === attemptKey) {
+      return
+    }
+    handledSaleReloadKeyRef.current = attemptKey
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      setActiveSection('vendas')
+    })
+    return () => {
+      active = false
+    }
+  }, [authenticatedCompanyId, authenticatedUserId, salesService])
+
+  // Se houver marcador pendente de troca (NEG-03) após recarga, direciona uma vez para Trocas.
+  useEffect(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId || !exchangesService) {
+      return
+    }
+    if (
+      loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingTechnicalEventMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingReservationCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingSaleCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    ) {
+      return
+    }
+    const marker = loadPendingExchangeCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.commandType}:${marker.idempotencyKey}`
+    if (handledExchangeReloadKeyRef.current === attemptKey) {
+      return
+    }
+    handledExchangeReloadKeyRef.current = attemptKey
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      setActiveSection('trocas')
+    })
+    return () => {
+      active = false
+    }
+  }, [authenticatedCompanyId, authenticatedUserId, exchangesService])
+
+  // Se houver marcador pendente de migração (MIG-02) após recarga, direciona uma vez para Importar dados.
+  useEffect(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId || !migrationConfirmationService) {
+      return
+    }
+    if (
+      loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingTechnicalEventMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingReservationCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingSaleCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingExchangeCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    ) {
+      return
+    }
+    const marker = loadPendingMigrationCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.commandType}:${marker.idempotencyKey}`
+    if (handledMigrationReloadKeyRef.current === attemptKey) {
+      return
+    }
+    handledMigrationReloadKeyRef.current = attemptKey
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      setActiveSection('importacao')
+    })
+    return () => {
+      active = false
+    }
+  }, [authenticatedCompanyId, authenticatedUserId, migrationConfirmationService])
+
+  // Se houver marcador pendente de abertura (MIG-03) após recarga, direciona uma vez para Importar dados.
+  useEffect(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId || !migrationOpeningService) {
+      return
+    }
+    if (
+      loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingTechnicalEventMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingReservationCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingSaleCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingExchangeCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingMigrationCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    ) {
+      return
+    }
+    const marker = loadPendingOpeningCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      return
+    }
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.commandType}:${marker.idempotencyKey}`
+    if (handledOpeningReloadKeyRef.current === attemptKey) {
+      return
+    }
+    handledOpeningReloadKeyRef.current = attemptKey
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      setActiveSection('importacao')
+    })
+    return () => {
+      active = false
+    }
+  }, [authenticatedCompanyId, authenticatedUserId, migrationOpeningService])
+
+  // Se houver marcador pendente de fechamento mensal (BI-01) após recarga, direciona uma vez para Inteligência (sem reenviar).
+  useEffect(() => {
+    if (
+      !authenticatedUserId ||
+      !authenticatedCompanyId ||
+      !analyticsService ||
+      !hasPeriodClosingWriteSupport(analyticsService)
+    ) {
+      return
+    }
+    if (
+      loadPendingCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingPriceChangeMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingTechnicalEventMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingReservationCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingSaleCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingExchangeCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingMigrationCommandMarker(authenticatedUserId, authenticatedCompanyId) ||
+      loadPendingOpeningCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    ) {
+      return
+    }
+    const marker = loadPendingPeriodClosingCommandMarker(
+      authenticatedUserId,
+      authenticatedCompanyId,
+    )
+    if (!marker) {
+      return
+    }
+    const attemptKey = `${authenticatedUserId}:${authenticatedCompanyId}:${marker.commandType}:${marker.idempotencyKey}`
+    if (handledPeriodClosingReloadKeyRef.current === attemptKey) {
+      return
+    }
+    handledPeriodClosingReloadKeyRef.current = attemptKey
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      setOpenPerformanceOnMount(false)
+      setActiveSection('inteligencia')
+    })
+    return () => {
+      active = false
+    }
+  }, [analyticsService, authenticatedCompanyId, authenticatedUserId])
+
+  const handleOpenNewAcquisition = useCallback(() => {
+    setRecoveredDetail(null)
+    setReturnAcqOrigin(null)
+    setReloadReconcileFeedback(null)
+    setAcquisitionsInitialView('create')
+    setAcquisitionsViewKey((prev) => prev + 1)
+    setActiveSection('aquisicoes')
+  }, [])
+
+  const handleSelectNavSection = useCallback((sectionId: NavSectionId) => {
+    setDashboardDestination(null)
+    setOpenPerformanceOnMount(false)
+    if (sectionId === 'aquisicoes') {
+      setRecoveredDetail(null)
+      setReturnAcqOrigin(null)
+      setReloadReconcileFeedback(null)
+      setAcquisitionsInitialView('list')
+      setAcquisitionsViewKey((prev) => prev + 1)
+    }
+    if (sectionId === 'estoque') {
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      setReturnItemOrigin(null)
+      setInventoryReconcileFeedback(null)
+    }
+    if (sectionId === 'reservas') {
+      setReservationsInitialId(null)
+      setReservationsInitialItemIds(undefined)
+      setReservationsInitialView(undefined)
+      setReservationsReturnOrigin(null)
+    }
+    if (sectionId === 'vendas') {
+      activeSaleIdRef.current = null
+      setSalesInitialId(null)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin(null)
+    }
+    if (sectionId === 'trocas') {
+      activeExchangeIdRef.current = null
+      setExchangesInitialId(null)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setExchangesReturnOrigin(null)
+    }
+    if (sectionId === 'financeiro') {
+      setSelectedObligationId(null)
+    }
+    setActiveSection(sectionId)
+  }, [])
+
+  const handleOpenOriginAcquisitionFromInventory = useCallback(
+    (acquisitionId: string) => {
+      setReturnAcqOrigin({ kind: 'estoque', itemId: selectedInventoryItemId })
+      setRecoveredDetail({ acquisitionId, banner: null })
+      setReloadReconcileFeedback(null)
+      setAcquisitionsInitialView('list')
+      setAcquisitionsViewKey((prev) => prev + 1)
+      setActiveSection('aquisicoes')
+    },
+    [selectedInventoryItemId],
+  )
+
+  const handleOpenOriginAcquisitionFromFinance = useCallback((acquisitionId: string) => {
+    setReturnAcqOrigin({ kind: 'financeiro' })
+    setRecoveredDetail({ acquisitionId, banner: null })
+    setReloadReconcileFeedback(null)
+    setAcquisitionsInitialView('list')
+    setAcquisitionsViewKey((prev) => prev + 1)
+    setActiveSection('aquisicoes')
+  }, [])
+
+  const handleOpenOriginAcquisitionFromReservation = useCallback((acquisitionId: string) => {
+    setReturnAcqOrigin({ kind: 'reservas' })
+    setRecoveredDetail({ acquisitionId, banner: null })
+    setReloadReconcileFeedback(null)
+    setAcquisitionsInitialView('list')
+    setAcquisitionsViewKey((prev) => prev + 1)
+    setActiveSection('aquisicoes')
+  }, [])
+
+  const clearOneShotSaleComposerProps = useCallback(() => {
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(null)
+    setSalesInitialView(undefined)
+  }, [])
+
+  const handleViewedSaleChange = useCallback((saleId: string | null) => {
+    activeSaleIdRef.current = saleId
+  }, [])
+
+  const handleViewedExchangeChange = useCallback((exchangeId: string | null) => {
+    activeExchangeIdRef.current = exchangeId
+  }, [])
+
+  const handleOpenOriginAcquisitionFromSale = useCallback((acquisitionId: string) => {
+    const sourceSaleId = activeSaleIdRef.current ?? salesInitialId
+    clearOneShotSaleComposerProps()
+    setReturnAcqOrigin({ kind: 'vendas', saleId: sourceSaleId })
+    setRecoveredDetail({ acquisitionId, banner: null })
+    setReloadReconcileFeedback(null)
+    setAcquisitionsInitialView('list')
+    setAcquisitionsViewKey((prev) => prev + 1)
+    setActiveSection('aquisicoes')
+  }, [clearOneShotSaleComposerProps, salesInitialId])
+
+  const clearOneShotExchangeComposerProps = useCallback(() => {
+    setExchangesInitialDeliveredItemIds(undefined)
+    setExchangesInitialView(undefined)
+  }, [])
+
+  const handleOpenOriginAcquisitionFromExchange = useCallback(
+    (acquisitionId: string) => {
+      const sourceExchangeId = activeExchangeIdRef.current ?? exchangesInitialId
+      clearOneShotExchangeComposerProps()
+      setReturnAcqOrigin({ kind: 'trocas', exchangeId: sourceExchangeId })
+      setRecoveredDetail({ acquisitionId, banner: null })
+      setReloadReconcileFeedback(null)
+      setAcquisitionsInitialView('list')
+      setAcquisitionsViewKey((prev) => prev + 1)
+      setActiveSection('aquisicoes')
+    },
+    [clearOneShotExchangeComposerProps, exchangesInitialId],
+  )
+
+  const handleReturnFromOriginAcquisition = useCallback(() => {
+    if (returnAcqOrigin?.kind === 'inteligencia') {
+      setOpenPerformanceOnMount(returnAcqOrigin.fromPerformance === true)
+      setReturnAcqOrigin(null)
+      setRecoveredDetail(null)
+      setActiveSection('inteligencia')
+      return
+    }
+    if (returnAcqOrigin?.kind === 'financeiro') {
+      setReturnAcqOrigin(null)
+      setRecoveredDetail(null)
+      setActiveSection('financeiro')
+      return
+    }
+    if (returnAcqOrigin?.kind === 'reservas') {
+      setReturnAcqOrigin(null)
+      setRecoveredDetail(null)
+      setActiveSection('reservas')
+      return
+    }
+    if (returnAcqOrigin?.kind === 'vendas') {
+      const targetSaleId = returnAcqOrigin.saleId
+      setReturnAcqOrigin(null)
+      setRecoveredDetail(null)
+      activeSaleIdRef.current = targetSaleId
+      setSalesInitialId(targetSaleId)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin(null)
+      setActiveSection('vendas')
+      return
+    }
+    if (returnAcqOrigin?.kind === 'trocas') {
+      const targetExchangeId = returnAcqOrigin.exchangeId
+      setReturnAcqOrigin(null)
+      setRecoveredDetail(null)
+      activeExchangeIdRef.current = targetExchangeId
+      setExchangesInitialId(targetExchangeId)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setExchangesReturnOrigin(null)
+      setActiveSection('trocas')
+      return
+    }
+    const targetItemId = returnAcqOrigin?.kind === 'estoque' ? returnAcqOrigin.itemId : null
+    setReturnAcqOrigin(null)
+    setRecoveredDetail(null)
+    setSelectedInventoryItemId(targetItemId)
+    setSelectedInventoryItemBanner(null)
+    setActiveSection('estoque')
+  }, [returnAcqOrigin])
+
+  const handleOpenOriginInventoryItemFromFinance = useCallback((itemId: string) => {
+    setReturnItemOrigin({ kind: 'financeiro' })
+    setSelectedInventoryItemId(itemId)
+    setSelectedInventoryItemBanner(null)
+    setInventoryReconcileFeedback(null)
+    setActiveSection('estoque')
+  }, [])
+
+  const handleOpenOriginInventoryItemFromReservation = useCallback((itemId: string) => {
+    setReturnItemOrigin({ kind: 'reservas' })
+    setSelectedInventoryItemId(itemId)
+    setSelectedInventoryItemBanner(null)
+    setInventoryReconcileFeedback(null)
+    setActiveSection('estoque')
+  }, [])
+
+  const handleOpenOriginInventoryItemFromSale = useCallback((itemId: string) => {
+    clearOneShotSaleComposerProps()
+    setReturnItemOrigin({ kind: 'vendas', saleId: null })
+    setSelectedInventoryItemId(itemId)
+    setSelectedInventoryItemBanner(null)
+    setInventoryReconcileFeedback(null)
+    setActiveSection('estoque')
+  }, [clearOneShotSaleComposerProps])
+
+  const handleOpenOriginInventoryItemFromExchange = useCallback(
+    (itemId: string) => {
+      const sourceExchangeId = activeExchangeIdRef.current ?? exchangesInitialId
+      clearOneShotExchangeComposerProps()
+      setReturnItemOrigin({ kind: 'trocas', exchangeId: sourceExchangeId })
+      setSelectedInventoryItemId(itemId)
+      setSelectedInventoryItemBanner(null)
+      setInventoryReconcileFeedback(null)
+      setActiveSection('estoque')
+    },
+    [clearOneShotExchangeComposerProps, exchangesInitialId],
+  )
+
+  const handleReturnFromOriginInventoryItem = useCallback(() => {
+    if (returnItemOrigin?.kind === 'inteligencia') {
+      setOpenPerformanceOnMount(false)
+      setReturnItemOrigin(null)
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      setActiveSection('inteligencia')
+      return
+    }
+    if (returnItemOrigin?.kind === 'alertas') {
+      setReturnItemOrigin(null)
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      setInventoryQuery(DEFAULT_INVENTORY_QUERY)
+      setActiveSection('alertas')
+      return
+    }
+    if (returnItemOrigin?.kind === 'vendas') {
+      const targetSaleId = returnItemOrigin.saleId
+      setReturnItemOrigin(null)
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      activeSaleIdRef.current = targetSaleId
+      setSalesInitialId(targetSaleId)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin(null)
+      setActiveSection('vendas')
+      return
+    }
+    if (returnItemOrigin?.kind === 'trocas') {
+      const targetExchangeId = returnItemOrigin.exchangeId
+      setReturnItemOrigin(null)
+      setSelectedInventoryItemId(null)
+      setSelectedInventoryItemBanner(null)
+      activeExchangeIdRef.current = targetExchangeId
+      setExchangesInitialId(targetExchangeId)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setExchangesReturnOrigin(null)
+      setActiveSection('trocas')
+      return
+    }
+    const targetSection = returnItemOrigin?.kind === 'reservas' ? 'reservas' : 'financeiro'
+    setReturnItemOrigin(null)
+    setSelectedInventoryItemId(null)
+    setSelectedInventoryItemBanner(null)
+    setActiveSection(targetSection)
+  }, [returnItemOrigin])
+
+  const handleReserveItemFromInventory = useCallback((itemId: string) => {
+    setReservationsInitialId(null)
+    setReservationsInitialItemIds([itemId])
+    setReservationsInitialView('create')
+    setReservationsReturnOrigin({ kind: 'estoque', itemId })
+    setActiveSection('reservas')
+  }, [])
+
+  const handleOpenReservationsFromInventory = useCallback(() => {
+    setReservationsInitialId(null)
+    setReservationsInitialItemIds(undefined)
+    setReservationsInitialView('list')
+    setReservationsReturnOrigin(null)
+    setActiveSection('reservas')
+  }, [])
+
+  const handleOpenReservationFromFinance = useCallback((reservationId: string) => {
+    setReservationsInitialId(reservationId)
+    setReservationsInitialItemIds(undefined)
+    setReservationsInitialView(undefined)
+    setReservationsReturnOrigin({ kind: 'financeiro' })
+    setActiveSection('reservas')
+  }, [])
+
+  const handleOpenOriginReservationFromSale = useCallback((reservationId: string) => {
+    clearOneShotSaleComposerProps()
+    setReservationsInitialId(reservationId)
+    setReservationsInitialItemIds(undefined)
+    setReservationsInitialView(undefined)
+    setReservationsReturnOrigin({ kind: 'vendas' })
+    setActiveSection('reservas')
+  }, [clearOneShotSaleComposerProps])
+
+  const handleReturnFromReservation = useCallback(() => {
+    if (reservationsReturnOrigin?.kind === 'estoque') {
+      const targetItemId = reservationsReturnOrigin.itemId
+      setReservationsReturnOrigin(null)
+      setReservationsInitialId(null)
+      setReservationsInitialItemIds(undefined)
+      setReservationsInitialView(undefined)
+      setReturnItemOrigin(null)
+      setSelectedInventoryItemId(targetItemId)
+      setSelectedInventoryItemBanner(null)
+      setActiveSection('estoque')
+      return
+    }
+    if (reservationsReturnOrigin?.kind === 'vendas') {
+      setReservationsReturnOrigin(null)
+      setReservationsInitialId(null)
+      setReservationsInitialItemIds(undefined)
+      setReservationsInitialView(undefined)
+      setActiveSection('vendas')
+      return
+    }
+    setReservationsReturnOrigin(null)
+    setReservationsInitialId(null)
+    setReservationsInitialItemIds(undefined)
+    setReservationsInitialView(undefined)
+    setActiveSection('financeiro')
+  }, [reservationsReturnOrigin])
+
+  const handleSellItemFromInventory = useCallback((itemId: string) => {
+    setSalesInitialId(null)
+    setSalesInitialItemIds([itemId])
+    setSalesInitialReservationId(null)
+    setSalesInitialView('create_direct')
+    setSalesReturnOrigin({ kind: 'estoque', itemId })
+    setActiveSection('vendas')
+  }, [])
+
+  const handleOpenSalesFromInventory = useCallback(() => {
+    setSalesInitialId(null)
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(null)
+    setSalesInitialView('list')
+    setSalesReturnOrigin(null)
+    setActiveSection('vendas')
+  }, [])
+
+  const handleOpenSaleFromInventory = useCallback(
+    (saleId: string) => {
+      activeSaleIdRef.current = saleId
+      setSalesInitialId(saleId)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin(
+        selectedInventoryItemId ? { kind: 'estoque', itemId: selectedInventoryItemId } : null,
+      )
+      setActiveSection('vendas')
+    },
+    [selectedInventoryItemId],
+  )
+
+  const handleConvertReservationToSale = useCallback((reservationId: string) => {
+    setSalesInitialId(null)
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(reservationId)
+    setSalesInitialView('convert_reservation')
+    setSalesReturnOrigin({ kind: 'reservas', reservationId })
+    setActiveSection('vendas')
+  }, [])
+
+  const handleOpenSaleFromReservation = useCallback((saleId: string) => {
+    setSalesInitialId(saleId)
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(null)
+    setSalesInitialView(undefined)
+    setSalesReturnOrigin(
+      reservationsInitialId ? { kind: 'reservas', reservationId: reservationsInitialId } : null,
+    )
+    setActiveSection('vendas')
+  }, [reservationsInitialId])
+
+  const handleOpenSaleFromFinance = useCallback((saleId: string) => {
+    setSalesInitialId(saleId)
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(null)
+    setSalesInitialView(undefined)
+    setSalesReturnOrigin({ kind: 'financeiro' })
+    setActiveSection('vendas')
+  }, [])
+
+  const handleOpenSaleFromExchange = useCallback(
+    (saleId: string) => {
+      const sourceExchangeId = activeExchangeIdRef.current ?? exchangesInitialId
+      clearOneShotExchangeComposerProps()
+      activeSaleIdRef.current = saleId
+      setSalesInitialId(saleId)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin({ kind: 'trocas', exchangeId: sourceExchangeId })
+      setActiveSection('vendas')
+    },
+    [clearOneShotExchangeComposerProps, exchangesInitialId],
+  )
+
+  const handleReturnFromSale = useCallback(() => {
+    if (salesReturnOrigin?.kind === 'inteligencia') {
+      setOpenPerformanceOnMount(false)
+      setSalesReturnOrigin(null)
+      activeSaleIdRef.current = null
+      setSalesInitialId(null)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setActiveSection('inteligencia')
+      return
+    }
+    if (salesReturnOrigin?.kind === 'estoque') {
+      const targetItemId = salesReturnOrigin.itemId
+      setSalesReturnOrigin(null)
+      activeSaleIdRef.current = null
+      setSalesInitialId(null)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setReturnItemOrigin(null)
+      setSelectedInventoryItemId(targetItemId)
+      setSelectedInventoryItemBanner(null)
+      setActiveSection('estoque')
+      return
+    }
+    if (salesReturnOrigin?.kind === 'reservas') {
+      const targetResId = salesReturnOrigin.reservationId
+      setSalesReturnOrigin(null)
+      activeSaleIdRef.current = null
+      setSalesInitialId(null)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setReservationsInitialId(targetResId)
+      setReservationsInitialItemIds(undefined)
+      setReservationsInitialView(undefined)
+      setActiveSection('reservas')
+      return
+    }
+    if (salesReturnOrigin?.kind === 'trocas') {
+      const targetExchangeId = salesReturnOrigin.exchangeId
+      setSalesReturnOrigin(null)
+      activeSaleIdRef.current = null
+      setSalesInitialId(null)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      activeExchangeIdRef.current = targetExchangeId
+      setExchangesInitialId(targetExchangeId)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setExchangesReturnOrigin(null)
+      setActiveSection('trocas')
+      return
+    }
+    setSalesReturnOrigin(null)
+    activeSaleIdRef.current = null
+    setSalesInitialId(null)
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(null)
+    setSalesInitialView(undefined)
+    setActiveSection('financeiro')
+  }, [salesReturnOrigin])
+
+  const handleExchangeItemFromInventory = useCallback((itemId: string) => {
+    activeExchangeIdRef.current = null
+    setExchangesInitialId(null)
+    setExchangesInitialDeliveredItemIds([itemId])
+    setExchangesInitialView('create')
+    setExchangesReturnOrigin({ kind: 'estoque', itemId })
+    setActiveSection('trocas')
+  }, [])
+
+  const handleOpenExchangeFromInventory = useCallback(
+    (exchangeId: string) => {
+      activeExchangeIdRef.current = exchangeId
+      setExchangesInitialId(exchangeId)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setExchangesReturnOrigin(
+        selectedInventoryItemId ? { kind: 'estoque', itemId: selectedInventoryItemId } : null,
+      )
+      setActiveSection('trocas')
+    },
+    [selectedInventoryItemId],
+  )
+
+  const handleOpenExchangesFromInventory = useCallback(() => {
+    activeExchangeIdRef.current = null
+    setExchangesInitialId(null)
+    setExchangesInitialDeliveredItemIds(undefined)
+    setExchangesInitialView('list')
+    setExchangesReturnOrigin(null)
+    setActiveSection('trocas')
+  }, [])
+
+  const handleOpenExchangeFromSale = useCallback(
+    (exchangeId: string) => {
+      const sourceSaleId = activeSaleIdRef.current ?? salesInitialId
+      clearOneShotSaleComposerProps()
+      activeExchangeIdRef.current = exchangeId
+      setExchangesInitialId(exchangeId)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setExchangesReturnOrigin({ kind: 'vendas', saleId: sourceSaleId })
+      setActiveSection('trocas')
+    },
+    [clearOneShotSaleComposerProps, salesInitialId],
+  )
+
+  const handleOpenExchangeFromFinance = useCallback((exchangeId: string) => {
+    activeExchangeIdRef.current = exchangeId
+    setExchangesInitialId(exchangeId)
+    setExchangesInitialDeliveredItemIds(undefined)
+    setExchangesInitialView(undefined)
+    setExchangesReturnOrigin({ kind: 'financeiro' })
+    setActiveSection('trocas')
+  }, [])
+
+  const handleReturnFromExchange = useCallback(() => {
+    if (exchangesReturnOrigin?.kind === 'estoque') {
+      const targetItemId = exchangesReturnOrigin.itemId
+      setExchangesReturnOrigin(null)
+      activeExchangeIdRef.current = null
+      setExchangesInitialId(null)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      setReturnItemOrigin(null)
+      setSelectedInventoryItemId(targetItemId)
+      setSelectedInventoryItemBanner(null)
+      setActiveSection('estoque')
+      return
+    }
+    if (exchangesReturnOrigin?.kind === 'vendas') {
+      const targetSaleId = exchangesReturnOrigin.saleId
+      setExchangesReturnOrigin(null)
+      activeExchangeIdRef.current = null
+      setExchangesInitialId(null)
+      setExchangesInitialDeliveredItemIds(undefined)
+      setExchangesInitialView(undefined)
+      activeSaleIdRef.current = targetSaleId
+      setSalesInitialId(targetSaleId)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin(null)
+      setActiveSection('vendas')
+      return
+    }
+    setExchangesReturnOrigin(null)
+    activeExchangeIdRef.current = null
+    setExchangesInitialId(null)
+    setExchangesInitialDeliveredItemIds(undefined)
+    setExchangesInitialView(undefined)
+    setActiveSection('financeiro')
+  }, [exchangesReturnOrigin])
+
+  const handleOpenFinanceFromExchange = useCallback(() => {
+    clearOneShotExchangeComposerProps()
+    setSelectedObligationId(null)
+    setActiveSection('financeiro')
+  }, [clearOneShotExchangeComposerProps])
+
+  const handleOpenFinanceFromReservation = useCallback(() => {
+    setSelectedObligationId(null)
+    setActiveSection('financeiro')
+  }, [])
+
+  const handleOpenFinanceFromSale = useCallback(() => {
+    clearOneShotSaleComposerProps()
+    setSelectedObligationId(null)
+    setActiveSection('financeiro')
+  }, [clearOneShotSaleComposerProps])
+
+  const handleOpenObligationFromAcquisition = useCallback((obligationId: string) => {
+    setSelectedObligationId(obligationId)
+    setActiveSection('financeiro')
+  }, [])
+
+  const analyticsScope =
+    authenticatedUserId && authenticatedCompanyId
+      ? `${authenticatedUserId}:${authenticatedCompanyId}`
+      : null
+
+  // A visão guardada pertence a um par usuário/empresa: qualquer outra sessão a descarta.
+  if (dashboardView !== null && dashboardView.scopeKey !== analyticsScope) {
+    setDashboardView(null)
+  }
+  if (dashboardDestination !== null && dashboardDestination.scope !== analyticsScope) {
+    setDashboardDestination(null)
+  }
+  const destinationLink =
+    dashboardDestination &&
+    dashboardDestination.scope === analyticsScope &&
+    dashboardDestination.link.targetSection === activeSection
+      ? dashboardDestination.link
+      : null
+  const destination = destinationLink ? readDashboardDestination(destinationLink) : null
+  const handleDashboardLink = useCallback((link: Bi04DrillDownLink) => {
+    if (!analyticsScope) return
+    focusAfterDashboardLink.current = true
+    if (link.targetView === 'new_acquisition') {
+      setDashboardDestination({ scope: analyticsScope, link })
+      handleOpenNewAcquisition()
+      return
+    }
+    handleSelectNavSection(link.targetSection)
+    const next = readDashboardDestination(link)
+    setDashboardDestination({ scope: analyticsScope, link })
+    if (link.targetView === 'new_sale') setSalesInitialView('create_direct')
+    if (link.targetView === 'new_reservation') setReservationsInitialView('create')
+    if (next.inventory) setInventoryQuery(next.inventory)
+    if (next.alerts) setAlertsView({ scope: analyticsScope, view: next.alerts })
+    if (next.monthly) {
+      setAnalyticsView({ scope: analyticsScope, query: next.monthly.query, selectedMonth: next.monthly.focusMonth })
+    }
+    if (next.performance) {
+      setPerformanceView({ scopeKey: analyticsScope, ...next.performance })
+      setOpenPerformanceOnMount(true)
+    }
+  }, [analyticsScope, handleOpenNewAcquisition, handleSelectNavSection])
+
+  useEffect(() => {
+    if (focusAfterDashboardLink.current) {
+      focusAfterDashboardLink.current = false
+      mainRef.current?.focus()
+    }
+  }, [activeSection, dashboardDestination])
+
+  if (analyticsView !== null && analyticsView.scope !== analyticsScope) {
+    setAnalyticsView(null)
+  }
+  if (performanceView !== null && performanceView.scopeKey !== analyticsScope) {
+    setPerformanceView(null)
+    setOpenPerformanceOnMount(false)
+  }
+
+  const handlePerformanceViewChange = useCallback(
+    (view: Bi03PerformanceViewState) => {
+      if (view.scopeKey !== analyticsScope) return
+      setPerformanceView((previous) =>
+        previous?.scopeKey === view.scopeKey &&
+        previous.query === view.query &&
+        previous.section === view.section &&
+        previous.metric === view.metric &&
+        previous.selectedAcquisitionId === view.selectedAcquisitionId
+          ? previous
+          : view,
+      )
+    },
+    [analyticsScope],
+  )
+
+  const handleAnalyticsViewChange = useCallback(
+    (view: { readonly query: MonthlyAnalyticsQuery; readonly selectedMonth: CompetenceMonthKey | null }) => {
+      if (!analyticsScope) {
+        return
+      }
+      setAnalyticsView((previous) =>
+        previous &&
+        previous.scope === analyticsScope &&
+        previous.query === view.query &&
+        previous.selectedMonth === view.selectedMonth
+          ? previous
+          : { scope: analyticsScope, query: view.query, selectedMonth: view.selectedMonth },
+      )
+    },
+    [analyticsScope],
+  )
+
+  const handleOpenSaleFromAnalytics = useCallback(
+    (saleId: string) => {
+      clearOneShotSaleComposerProps()
+      activeSaleIdRef.current = saleId
+      setSalesInitialId(saleId)
+      setSalesInitialItemIds(undefined)
+      setSalesInitialReservationId(null)
+      setSalesInitialView(undefined)
+      setSalesReturnOrigin({ kind: 'inteligencia' })
+      setActiveSection('vendas')
+    },
+    [clearOneShotSaleComposerProps],
+  )
+
+  const handleOpenInventoryItemFromAnalytics = useCallback((itemId: string) => {
+    setReturnItemOrigin({ kind: 'inteligencia' })
+    setSelectedInventoryItemId(itemId)
+    setSelectedInventoryItemBanner(null)
+    setInventoryReconcileFeedback(null)
+    setActiveSection('estoque')
+  }, [])
+
+  const handleOpenAcquisitionFromAnalytics = useCallback((acquisitionId: string, fromPerformance = false) => {
+    setReturnAcqOrigin({ kind: 'inteligencia', fromPerformance })
+    setRecoveredDetail({ acquisitionId, banner: null })
+    setReloadReconcileFeedback(null)
+    setAcquisitionsInitialView('list')
+    setAcquisitionsViewKey((prev) => prev + 1)
+    setActiveSection('aquisicoes')
+  }, [])
+  const handleOpenAcquisitionFromPerformance = useCallback(
+    (acquisitionId: string) => handleOpenAcquisitionFromAnalytics(acquisitionId, true),
+    [handleOpenAcquisitionFromAnalytics],
+  )
+
+  const handleMigrationPendingMarkerChanged = useCallback(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId) {
+      handledMigrationReloadKeyRef.current = null
+      handledOpeningReloadKeyRef.current = null
+      return
+    }
+    const marker = loadPendingMigrationCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!marker) {
+      handledMigrationReloadKeyRef.current = null
+    }
+    const openingMarker = loadPendingOpeningCommandMarker(authenticatedUserId, authenticatedCompanyId)
+    if (!openingMarker) {
+      handledOpeningReloadKeyRef.current = null
+    }
+  }, [authenticatedCompanyId, authenticatedUserId])
+
+  const handlePeriodClosingPendingMarkerChanged = useCallback(() => {
+    if (!authenticatedUserId || !authenticatedCompanyId) {
+      handledPeriodClosingReloadKeyRef.current = null
+      return
+    }
+    const marker = loadPendingPeriodClosingCommandMarker(
+      authenticatedUserId,
+      authenticatedCompanyId,
+    )
+    if (!marker) {
+      handledPeriodClosingReloadKeyRef.current = null
+    }
+  }, [authenticatedCompanyId, authenticatedUserId])
+
+  const resetAndSignOut = useCallback(async (notice: string | null) => {
+    if (signingOutRef.current) return
+    signingOutRef.current = true
+    setSigningOut(true)
+    handledReloadKeyRef.current = null
+    handledPriceReloadKeyRef.current = null
+    handledTechnicalReloadKeyRef.current = null
+    handledReservationReloadKeyRef.current = null
+    handledSaleReloadKeyRef.current = null
+    handledExchangeReloadKeyRef.current = null
+    handledMigrationReloadKeyRef.current = null
+    handledOpeningReloadKeyRef.current = null
+    handledPeriodClosingReloadKeyRef.current = null
+    lastAuthenticatedScopeRef.current = null
+    activeSaleIdRef.current = null
+    activeExchangeIdRef.current = null
+    clearAllPendingCommandMarkers()
+    clearAllPendingPriceChangeMarkers()
+    clearAllPendingTechnicalEventMarkers()
+    clearAllPendingFinanceCommandMarkers()
+    resetAllPendingFinanceControllers()
+    clearAllPendingReservationCommandMarkers()
+    resetAllPendingReservationControllers()
+    clearAllPendingSaleCommandMarkers()
+    resetAllPendingSaleControllers()
+    clearAllAdjustmentSessionState()
+    clearAllPendingExchangeCommandMarkers()
+    resetAllPendingExchangeControllers()
+    clearAllPendingMigrationCommandMarkers()
+    resetAllPendingMigrationControllers()
+    clearAllPendingOpeningCommandMarkers()
+    resetAllPendingOpeningControllers()
+    clearAllPendingPeriodClosingSessionState()
+    if (stockAlertsService) resetStockAlertsAppOpenEvaluations(stockAlertsService)
+    setRecoveredDetail(null)
+    setReturnAcqOrigin(null)
+    setReturnItemOrigin(null)
+    setSelectedObligationId(null)
+    setReservationsInitialId(null)
+    setReservationsInitialItemIds(undefined)
+    setReservationsInitialView(undefined)
+    setReservationsReturnOrigin(null)
+    setSalesInitialId(null)
+    setSalesInitialItemIds(undefined)
+    setSalesInitialReservationId(null)
+    setSalesInitialView(undefined)
+    setSalesReturnOrigin(null)
+    setExchangesInitialId(null)
+    setExchangesInitialDeliveredItemIds(undefined)
+    setExchangesInitialView(undefined)
+    setExchangesReturnOrigin(null)
+    setReloadReconcileFeedback(null)
+    setAutoReconciling(false)
+    setInventoryQuery(DEFAULT_INVENTORY_QUERY)
+    setSelectedInventoryItemId(null)
+    setSelectedInventoryItemBanner(null)
+    setInventoryReconcileFeedback(null)
+    setInventoryAutoReconciling(false)
+    setMigrationSessionNonce((prev) => prev + 1)
+    setAnalyticsView(null)
+    setDashboardView(null)
+    setDashboardDestination(null)
+    setPerformanceView(null)
+    setOpenPerformanceOnMount(false)
+    setAlertsView(null)
+    try {
+      await authSignOut(notice === null ? undefined : { notice })
+      setActiveSection('inicio')
+    } finally {
+      signingOutRef.current = false
+      setSigningOut(false)
+    }
+  }, [authSignOut, stockAlertsService])
+
+  const handleSignOut = useCallback(() => resetAndSignOut(null), [resetAndSignOut])
+
+  // Sessão expirada no meio do uso: mesma limpeza da saída, mas a tela de entrada explica o motivo.
+  const handleSessionExpired = useCallback(() => {
+    void resetAndSignOut(SESSION_EXPIRED_NOTICE)
+  }, [resetAndSignOut])
+
+  // Verificação `app_open` dos alertas: uma vez por serviço, usuário e empresa, em segundo plano. Não bloqueia
+  // a rota inicial; só alimenta o contador e a tela de Alertas.
+  const alerts = useStockAlertsAppOpenEvaluation({
+    service: stockAlertsService,
+    companyId: authenticatedCompanyId,
+    userId: authenticatedUserId,
+    enabled: !signingOut && auth.state.status === 'authenticated',
+    onSessionExpired: handleSessionExpired,
+  })
+  const alertsQueueCount = alerts.status === 'done' && alerts.result ? alerts.result.actionableCount : null
+
+  // A visão guardada pertence a um par usuário/empresa: qualquer outra sessão a descarta.
+  if (alertsView !== null && alertsView.scope !== analyticsScope) {
+    setAlertsView(null)
+  }
+  const handleAlertsViewChange = useCallback(
+    (view: StockAlertsViewState) => {
+      if (!analyticsScope) return
+      setAlertsView((previous) => (previous && previous.scope === analyticsScope && sameAlertsView(previous.view, view) ? previous : { scope: analyticsScope, view }))
+    },
+    [analyticsScope],
+  )
+  const handleOpenInventoryItemFromAlerts = useCallback((itemId: string) => {
+    setReturnItemOrigin({ kind: 'alertas' })
+    setSelectedInventoryItemId(itemId)
+    setSelectedInventoryItemBanner(null)
+    setInventoryReconcileFeedback(null)
+    setActiveSection('estoque')
+  }, [])
+  const handleOpenInventoryCategoryFromAlerts = useCallback((category: string) => {
+    setReturnItemOrigin({ kind: 'alertas' })
+    setSelectedInventoryItemId(null)
+    setSelectedInventoryItemBanner(null)
+    setInventoryReconcileFeedback(null)
+    // A categoria é um filtro exato próprio; a busca textual começa vazia.
+    setInventoryQuery(withInventoryCategory({ ...DEFAULT_INVENTORY_QUERY, search: '' }, category))
+    setActiveSection('estoque')
+  }, [])
+
+  if (signingOut) {
+    return (
+      <main className="grid min-h-dvh place-items-center bg-[var(--hm-bg)] px-4 text-[var(--hm-text)]">
+        <p role="status" className="text-sm">Encerrando sessão…</p>
+      </main>
+    )
+  }
+
+  if (auth.state.status !== 'authenticated') {
+    return (
+      <AuthScreen
+        appName={config.appName}
+        authState={auth.state}
+        theme={theme}
+        onSignIn={auth.signIn}
+        onRequestPasswordReset={auth.requestPasswordReset}
+        onUpdatePassword={auth.updatePassword}
+        onSignOut={handleSignOut}
+        onRetryAccessCheck={auth.retryAccessCheck}
+        onReturnToLogin={auth.returnToLogin}
+      />
+    )
+  }
+
+  const { company, user } = auth.state
+  const activeNavItem = NAV_ITEMS.find((item) => item.id === activeSection) ?? NAV_ITEMS[0]!
+
+  return (
+    <div className="min-h-dvh bg-[var(--hm-bg)] text-[var(--hm-text)]">
+      <a href="#conteudo-principal" className="hm-skip-link">
+        Pular para o conteúdo principal
+      </a>
+
+      <div className="mx-auto flex min-h-dvh w-full max-w-[1440px] flex-col lg:flex-row">
+        {/* Navegação lateral: PC e notebook */}
+        <aside
+          aria-label="Navegação lateral do aplicativo"
+          className="hidden lg:flex lg:w-68 lg:shrink-0 lg:flex-col lg:border-r lg:border-[var(--hm-border)] lg:bg-[var(--hm-surface)]"
+        >
+          <div className="flex items-center gap-3 border-b border-[var(--hm-border)] px-6 py-5">
+            <span
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--hm-action)] text-[var(--hm-action-text)]"
+              aria-hidden="true"
+            >
+              <BrandChipIcon className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-base font-bold tracking-tight text-[var(--hm-text)]">
+                {config.appName}
+              </p>
+              <p className="truncate text-xs text-[var(--hm-text-muted)]">{company.companyName}</p>
+            </div>
+          </div>
+
+          <div className="px-4 pt-4">
+            <button
+              type="button"
+              onClick={handleOpenNewAcquisition}
+              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-3.5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] transition-colors hover:bg-[var(--hm-action-hover)] cursor-pointer"
+            >
+              <PlusIcon className="h-4 w-4 shrink-0" />
+              <span>Nova aquisição</span>
+            </button>
+          </div>
+
+          <nav aria-label="Navegação principal" className="flex flex-1 flex-col gap-1.5 p-4">
+            {NAV_ITEMS.map((item) => {
+              const isCurrent = activeSection === item.id
+              const queueLabel = item.id === 'alertas' ? alertsQueueLabel(alertsQueueCount) : null
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={isCurrent ? 'page' : undefined}
+                  aria-label={queueLabel ? `${item.label}, ${queueLabel}` : undefined}
+                  onClick={() => handleSelectNavSection(item.id)}
+                  className={[
+                    'flex min-h-11 w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-left text-sm font-semibold transition-colors cursor-pointer',
+                    isCurrent
+                      ? 'bg-[var(--hm-action-soft)] text-[var(--hm-action-soft-text)] ring-1 ring-inset ring-[var(--hm-action-soft-border)]'
+                      : 'text-[var(--hm-text-secondary)] hover:bg-[var(--hm-surface-subtle)] hover:text-[var(--hm-text)]',
+                  ].join(' ')}
+                >
+                  {renderNavIcon(item.id)}
+                  <span className="truncate">{item.label}</span>
+                  {queueLabel ? (
+                    <span
+                      data-testid="alertas-contador-nav"
+                      aria-hidden="true"
+                      className="ml-auto inline-flex min-w-6 items-center justify-center rounded-full bg-[var(--hm-action)] px-2 py-0.5 text-xs font-bold text-[var(--hm-action-text)]"
+                    >
+                      {alertsQueueCount}
+                    </span>
+                  ) : null}
+                </button>
+              )
+            })}
+          </nav>
+
+          <div className="border-t border-[var(--hm-border)] p-4">
+            <p className="truncate px-1 text-xs text-[var(--hm-text-muted)]" title={user.email}>
+              {user.email}
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3.5 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+            >
+              <LogOutIcon className="h-4 w-4 shrink-0" />
+              <span>Sair</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* Coluna principal */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="sticky top-0 z-30 border-b border-[var(--hm-border)] bg-[var(--hm-surface)]/95 backdrop-blur-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-6 lg:px-8">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--hm-action)] text-[var(--hm-action-text)] lg:hidden"
+                  aria-hidden="true"
+                >
+                  <BrandChipIcon className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-[var(--hm-text)] lg:hidden">
+                    {company.companyName}
+                  </p>
+                  <p className="hidden text-sm font-semibold text-[var(--hm-text)] lg:block">
+                    {activeNavItem.label}
+                  </p>
+                  <p className="truncate text-xs text-[var(--hm-text-secondary)]">
+                    {activeNavItem.description}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="hm-surface-subtle hidden items-center rounded-full px-3 py-1 text-xs font-medium text-[var(--hm-text-secondary)] sm:inline-flex">
+                  Tema: {formatResolvedThemeLabel(theme.resolvedTheme)}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleOpenNewAcquisition}
+                  className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg bg-[var(--hm-action)] px-3 py-2 text-xs font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] lg:hidden cursor-pointer"
+                >
+                  <PlusIcon className="h-4 w-4 shrink-0" />
+                  <span>Nova</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] lg:hidden cursor-pointer"
+                >
+                  <LogOutIcon className="h-4 w-4 shrink-0" />
+                  <span>Sair</span>
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main
+            ref={mainRef}
+            id="conteudo-principal"
+            tabIndex={-1}
+            className="flex-1 px-3 pt-5 pb-24 focus:outline-none sm:px-6 lg:px-8 lg:py-8"
+          >
+            {destinationLink ? (
+              <div className="mx-auto mb-4 flex max-w-6xl flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  className="min-h-11 rounded-lg border border-[var(--hm-border)] px-3 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)]"
+                  onClick={() => {
+                    focusAfterDashboardLink.current = true
+                    handleSelectNavSection('inicio')
+                  }}
+                >
+                  Voltar ao Painel
+                </button>
+                {destination?.notice ? (
+                  <p role="status" className="text-sm text-[var(--hm-text-secondary)]">{destination.notice}</p>
+                ) : null}
+              </div>
+            ) : null}
+            {activeSection === 'inicio' && dashboardService ? (
+              <DashboardSection
+                userId={user.id}
+                companyId={company.companyId}
+                companyName={company.companyName}
+                timezone={company.timezone}
+                service={dashboardService}
+                categoryOptions={ITEM_CATEGORY_SUGGESTIONS}
+                onSessionExpired={handleSessionExpired}
+                onNavigate={handleDashboardLink}
+                initialView={dashboardView?.scopeKey === analyticsScope ? dashboardView : undefined}
+                onViewChange={setDashboardView}
+                additionalNavigation={(
+                  <nav aria-label="Outros módulos" className="flex flex-wrap gap-2">
+                    {([
+                      ['trocas', 'Abrir trocas'],
+                      ['alertas', 'Abrir alertas'],
+                      ['importacao', 'Importar planilhas'],
+                      ['aparencia', 'Ajustar aparência'],
+                    ] as const).map(([section, label]) => {
+                      const counts = section === 'alertas' ? alertsQueueLabel(alertsQueueCount) : null
+                      return (
+                        <button
+                          key={section}
+                          type="button"
+                          aria-label={counts ? `${label}, ${counts}` : undefined}
+                          onClick={() => handleSelectNavSection(section)}
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] px-3 text-sm font-semibold text-[var(--hm-text-secondary)] hover:border-[var(--hm-border-strong)]"
+                        >
+                          {label}
+                          {counts ? (
+                            <span data-testid="alertas-contador-inicio" aria-hidden="true" className="hm-badge-action rounded-full px-2 text-xs">
+                              {alertsQueueCount}
+                            </span>
+                          ) : null}
+                        </button>
+                      )
+                    })}
+                  </nav>
+                )}
+              />
+            ) :
+            activeSection === 'inicio' ? (
+              <div className="mx-auto flex max-w-5xl flex-col gap-5">
+                <section
+                  aria-labelledby="titulo-inicio"
+                  className="hm-surface rounded-2xl p-5 sm:p-6 lg:p-7"
+                >
+                  <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+                    <div className="flex flex-col gap-3 lg:col-span-7">
+                      <h1
+                        id="titulo-inicio"
+                        className="text-2xl font-bold tracking-tight text-[var(--hm-text)] sm:text-3xl"
+                      >
+                        {company.companyName}
+                      </h1>
+
+                      <p className="max-w-xl text-sm leading-relaxed text-[var(--hm-text-secondary)] sm:text-base">
+                        Sessão autenticada para <strong>{user.email}</strong>. Cadastre aquisições
+                        de PC, kit, lote ou peça avulsa, consulte unidades no estoque real com
+                        filtros e acompanhe o histórico auditável de preços anunciados.
+                      </p>
+
+                      <div className="flex flex-wrap gap-2.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={handleOpenNewAcquisition}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] transition-colors hover:bg-[var(--hm-action-hover)] cursor-pointer"
+                        >
+                          <PlusIcon className="h-4 w-4 shrink-0" />
+                          <span>Registrar aquisição</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectNavSection('estoque')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <PackageIcon className="h-4 w-4 shrink-0" />
+                          <span>Consultar estoque</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectNavSection('aquisicoes')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <LayersIcon className="h-4 w-4 shrink-0" />
+                          <span>Ver aquisições</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectNavSection('reservas')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <BookmarkIcon className="h-4 w-4 shrink-0" />
+                          <span>Abrir reservas</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectNavSection('vendas')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <ShoppingBagIcon className="h-4 w-4 shrink-0" />
+                          <span>Abrir vendas</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectNavSection('trocas')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <SwapIcon className="h-4 w-4 shrink-0" />
+                          <span>Abrir trocas</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectNavSection('financeiro')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <WalletIcon className="h-4 w-4 shrink-0" />
+                          <span>Abrir financeiro</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectNavSection('inteligencia')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <ChartIcon className="h-4 w-4 shrink-0" />
+                          <span>Abrir inteligência</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectNavSection('alertas')}
+                          aria-label={
+                            alertsQueueLabel(alertsQueueCount)
+                              ? `Abrir alertas, ${alertsQueueLabel(alertsQueueCount)}`
+                              : undefined
+                          }
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <AlertTriangleIcon className="h-4 w-4 shrink-0" />
+                          <span>Abrir alertas</span>
+                          {alertsQueueLabel(alertsQueueCount) ? (
+                            <span
+                              data-testid="alertas-contador-inicio"
+                              aria-hidden="true"
+                              className="inline-flex min-w-6 items-center justify-center rounded-full bg-[var(--hm-action)] px-2 py-0.5 text-xs font-bold text-[var(--hm-action-text)]"
+                            >
+                              {alertsQueueCount}
+                            </span>
+                          ) : null}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectNavSection('importacao')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <UploadIcon className="h-4 w-4 shrink-0" />
+                          <span>Importar planilhas</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveSection('aparencia')}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                        >
+                          <SlidersIcon className="h-4 w-4 shrink-0" />
+                          <span>Ajustar aparência</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="hm-surface-subtle rounded-xl p-4 sm:p-5 lg:col-span-5">
+                      <ThemeSelector
+                        preference={theme.preference}
+                        resolvedTheme={theme.resolvedTheme}
+                        storageAvailable={theme.storageAvailable}
+                        onChange={theme.setPreference}
+                      />
+                    </div>
+                  </div>
+                </section>
+
+                <section
+                  aria-labelledby="titulo-operacao-disponivel"
+                  className="hm-surface rounded-2xl p-5 sm:p-6"
+                >
+                  <h2
+                    id="titulo-operacao-disponivel"
+                    className="text-base font-semibold text-[var(--hm-text)]"
+                  >
+                    Operações disponíveis nesta etapa (EST-01 a EST-03, FIN-01, NEG-01 a NEG-03 e MIG-01)
+                  </h2>
+                  <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--hm-text-secondary)]">
+                    Os módulos de <strong>Aquisições</strong>, <strong>Estoque</strong>,{' '}
+                    <strong>Reservas</strong>, <strong>Vendas</strong>, <strong>Trocas</strong> e{' '}
+                    <strong>Financeiro</strong> operam sobre o banco autorizado com cadastro de
+                    lotes, alocação de custo em centavos, busca e filtros combinados, histórico
+                    auditável de preço anunciado, inspeções e custos diretos pré-venda, reservas com
+                    sinal e conversão integral em venda, vendas diretas e em kit com recebíveis,
+                    retenção na fonte e liquidação de encargos, e trocas rastreáveis 1:1 ou
+                    multi-unidade com volta, custo carregado líquido e linhagem multi-salto. O
+                    módulo de <strong>Importação</strong> (MIG-01) oferece prévia local em memória
+                    de planilhas XLSX e CSV sem gravação operacional. Estornos (NEG-04), efetivação
+                    de importação (MIG-02/03) e módulos complementares chegam nas próximas etapas. O
+                    módulo de <strong>Inteligência</strong> (BI-01) mostra o resultado mensal por
+                    competência, com o caixa efetivo separado e a fonte de cada número.
+                  </p>
+                </section>
+              </div>
+            ) : activeSection === 'estoque' ? (
+              <>
+              {returnItemOrigin?.kind === 'alertas' && selectedInventoryItemId === null ? (
+                <div className="mx-auto mb-4 max-w-6xl">
+                  <button
+                    type="button"
+                    onClick={handleReturnFromOriginInventoryItem}
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
+                  >
+                    Voltar aos alertas
+                  </button>
+                </div>
+              ) : null}
+              <InventorySection
+                userId={user.id}
+                companyId={company.companyId}
+                service={inventoryService}
+                query={inventoryQuery}
+                onQueryChange={setInventoryQuery}
+                selectedItemId={selectedInventoryItemId}
+                selectedItemBanner={selectedInventoryItemBanner}
+                onSelectItem={(itemId, banner) => {
+                  setReturnItemOrigin(null)
+                  setSelectedInventoryItemId(itemId)
+                  setSelectedInventoryItemBanner(banner ?? null)
+                }}
+                onOpenAcquisition={handleOpenOriginAcquisitionFromInventory}
+                onReserveItem={handleReserveItemFromInventory}
+                onOpenReservations={handleOpenReservationsFromInventory}
+                onSellItem={handleSellItemFromInventory}
+                onOpenSales={handleOpenSalesFromInventory}
+                onOpenSale={handleOpenSaleFromInventory}
+                onExchangeItem={handleExchangeItemFromInventory}
+                onOpenExchange={handleOpenExchangeFromInventory}
+                onOpenExchanges={handleOpenExchangesFromInventory}
+                detailBackLabel={
+                  returnItemOrigin?.kind === 'inteligencia'
+                    ? 'Voltar à inteligência'
+                    : returnItemOrigin?.kind === 'alertas'
+                    ? 'Voltar aos alertas'
+                    : returnItemOrigin?.kind === 'financeiro'
+                    ? 'Voltar ao financeiro'
+                    : returnItemOrigin?.kind === 'reservas'
+                      ? 'Voltar às reservas'
+                      : returnItemOrigin?.kind === 'vendas'
+                        ? returnItemOrigin.saleId
+                          ? 'Voltar à venda'
+                          : 'Voltar às vendas'
+                        : returnItemOrigin?.kind === 'trocas'
+                          ? returnItemOrigin.exchangeId
+                            ? 'Voltar à troca'
+                            : 'Voltar às trocas'
+                          : undefined
+                }
+                onDetailBackOverride={
+                  returnItemOrigin !== null ? handleReturnFromOriginInventoryItem : undefined
+                }
+                autoReconciling={inventoryAutoReconciling}
+                initialReconcileFeedback={inventoryReconcileFeedback}
+                onSessionExpired={handleSessionExpired}
+              />
+              </>
+            ) : activeSection === 'alertas' ? (
+              stockAlertsService ? (
+                <StockAlertsSection
+                  key={`${user.id}:${company.companyId}`}
+                  companyId={company.companyId}
+                  userId={user.id}
+                  service={stockAlertsService}
+                  appOpenEvaluation={alerts}
+                  onEvaluated={alerts.applyResult}
+                  onCountsChange={alerts.applyCounts}
+                  categoryOptions={ITEM_CATEGORY_SUGGESTIONS}
+                  initialView={alertsView?.scope === analyticsScope ? alertsView.view : undefined}
+                  onViewChange={handleAlertsViewChange}
+                  onSessionExpired={handleSessionExpired}
+                  onOpenInventoryItem={handleOpenInventoryItemFromAlerts}
+                  onOpenInventoryCategory={handleOpenInventoryCategoryFromAlerts}
+                />
+              ) : (
+                <p role="alert" className="mx-auto max-w-3xl text-sm text-[var(--hm-text-secondary)]">
+                  Os alertas de estoque não estão disponíveis neste ambiente.
+                </p>
+              )
+            ) : activeSection === 'aquisicoes' ? (
+              <AcquisitionsSection
+                key={acquisitionsViewKey}
+                userId={user.id}
+                companyId={company.companyId}
+                service={acquisitionsService}
+                financeService={financeService}
+                initialView={acquisitionsInitialView}
+                initialDetail={recoveredDetail}
+                detailBackLabel={
+                  returnAcqOrigin?.kind === 'inteligencia'
+                    ? 'Voltar à inteligência'
+                    : returnAcqOrigin?.kind === 'financeiro'
+                    ? 'Voltar ao financeiro'
+                    : returnAcqOrigin?.kind === 'reservas'
+                      ? 'Voltar às reservas'
+                      : returnAcqOrigin?.kind === 'vendas'
+                        ? returnAcqOrigin.saleId
+                          ? 'Voltar à venda'
+                          : 'Voltar às vendas'
+                        : returnAcqOrigin?.kind === 'trocas'
+                          ? returnAcqOrigin.exchangeId
+                            ? 'Voltar à troca'
+                            : 'Voltar às trocas'
+                          : returnAcqOrigin?.kind === 'estoque' && returnAcqOrigin.itemId !== null
+                          ? 'Voltar ao item no estoque'
+                          : undefined
+                }
+                onDetailBackOverride={
+                  returnAcqOrigin !== null &&
+                  (returnAcqOrigin.kind !== 'estoque' || returnAcqOrigin.itemId !== null)
+                    ? handleReturnFromOriginAcquisition
+                    : undefined
+                }
+                onOpenObligation={handleOpenObligationFromAcquisition}
+                autoReconciling={autoReconciling}
+                initialReconcileFeedback={reloadReconcileFeedback}
+                onSessionExpired={handleSessionExpired}
+              />
+            ) : activeSection === 'reservas' ? (
+              <ReservationsSection
+                userId={user.id}
+                companyId={company.companyId}
+                service={reservationsService}
+                initialReservationId={reservationsInitialId}
+                initialItemIds={reservationsInitialItemIds}
+                initialView={reservationsInitialView}
+                detailBackLabel={
+                  reservationsReturnOrigin?.kind === 'financeiro'
+                    ? 'Voltar ao financeiro'
+                    : reservationsReturnOrigin?.kind === 'vendas'
+                      ? 'Voltar às vendas'
+                      : reservationsReturnOrigin?.kind === 'estoque'
+                        ? 'Voltar ao item no estoque'
+                        : undefined
+                }
+                onDetailBackOverride={
+                  reservationsReturnOrigin !== null ? handleReturnFromReservation : undefined
+                }
+                onOpenInventoryItem={handleOpenOriginInventoryItemFromReservation}
+                onOpenAcquisition={handleOpenOriginAcquisitionFromReservation}
+                onOpenFinance={handleOpenFinanceFromReservation}
+                onConvertToSale={handleConvertReservationToSale}
+                onOpenSale={handleOpenSaleFromReservation}
+                onSessionExpired={handleSessionExpired}
+              />
+            ) : activeSection === 'vendas' ? (
+              <SalesSection
+                userId={user.id}
+                companyId={company.companyId}
+                service={salesService}
+                inventoryService={inventoryService}
+                initialSaleId={salesInitialId}
+                initialItemIds={salesInitialItemIds}
+                initialReservationId={salesInitialReservationId}
+                initialView={salesInitialView}
+                initialQuery={destination?.sale}
+                detailBackLabel={
+                  salesReturnOrigin?.kind === 'inteligencia'
+                    ? 'Voltar à inteligência'
+                    : salesReturnOrigin?.kind === 'financeiro'
+                    ? 'Voltar ao financeiro'
+                    : salesReturnOrigin?.kind === 'reservas'
+                      ? 'Voltar à reserva'
+                      : salesReturnOrigin?.kind === 'trocas'
+                        ? salesReturnOrigin.exchangeId
+                          ? 'Voltar à troca'
+                          : 'Voltar às trocas'
+                        : salesReturnOrigin?.kind === 'estoque'
+                          ? 'Voltar ao item no estoque'
+                          : undefined
+                }
+                onDetailBackOverride={
+                  salesReturnOrigin !== null ? handleReturnFromSale : undefined
+                }
+                onViewedSaleChange={handleViewedSaleChange}
+                onOpenInventoryItem={handleOpenOriginInventoryItemFromSale}
+                onOpenAcquisition={handleOpenOriginAcquisitionFromSale}
+                onOpenReservation={handleOpenOriginReservationFromSale}
+                onOpenExchange={handleOpenExchangeFromSale}
+                onOpenFinance={handleOpenFinanceFromSale}
+                onSessionExpired={handleSessionExpired}
+              />
+            ) : activeSection === 'trocas' ? (
+              <ExchangesSection
+                userId={user.id}
+                companyId={company.companyId}
+                service={exchangesService}
+                initialExchangeId={exchangesInitialId}
+                initialDeliveredItemIds={exchangesInitialDeliveredItemIds}
+                initialView={exchangesInitialView}
+                detailBackLabel={
+                  exchangesReturnOrigin?.kind === 'financeiro'
+                    ? 'Voltar ao financeiro'
+                    : exchangesReturnOrigin?.kind === 'vendas'
+                      ? exchangesReturnOrigin.saleId
+                        ? 'Voltar à venda'
+                        : 'Voltar às vendas'
+                      : exchangesReturnOrigin?.kind === 'estoque'
+                        ? 'Voltar ao item no estoque'
+                        : undefined
+                }
+                onDetailBackOverride={
+                  exchangesReturnOrigin !== null ? handleReturnFromExchange : undefined
+                }
+                onViewedExchangeChange={handleViewedExchangeChange}
+                onOpenInventoryItem={handleOpenOriginInventoryItemFromExchange}
+                onOpenAcquisition={handleOpenOriginAcquisitionFromExchange}
+                onOpenSale={handleOpenSaleFromExchange}
+                onOpenFinance={handleOpenFinanceFromExchange}
+                onSessionExpired={handleSessionExpired}
+              />
+            ) : activeSection === 'financeiro' ? (
+              <FinanceSection
+                userId={user.id}
+                companyId={company.companyId}
+                service={financeService}
+                initialObligationId={selectedObligationId}
+                initialQuery={destination?.finance}
+                onOpenAcquisition={handleOpenOriginAcquisitionFromFinance}
+                onOpenInventoryItem={handleOpenOriginInventoryItemFromFinance}
+                onOpenReservation={handleOpenReservationFromFinance}
+                onOpenSale={handleOpenSaleFromFinance}
+                onOpenExchange={handleOpenExchangeFromFinance}
+                onSessionExpired={handleSessionExpired}
+              />
+            ) : activeSection === 'inteligencia' ? (
+              <AnalyticsScreen
+                key={`${user.id}:${company.companyId}:${migrationSessionNonce}`}
+                userId={user.id}
+                companyId={company.companyId}
+                timezone={company.timezone}
+                service={analyticsService}
+                rankingsService={rankingsService}
+                initialRankingsQuery={destination?.rankings?.query}
+                initialRankingMetric={destination?.rankings?.metric}
+                performanceService={performanceService}
+                initialPerformanceView={performanceView?.scopeKey === analyticsScope ? performanceView : undefined}
+                openPerformanceOnMount={openPerformanceOnMount}
+                onPerformanceViewChange={handlePerformanceViewChange}
+                onOpenAcquisitionFromPerformance={handleOpenAcquisitionFromPerformance}
+                initialQuery={analyticsView?.scope === analyticsScope ? analyticsView.query : undefined}
+                initialSelectedMonth={
+                  analyticsView?.scope === analyticsScope ? analyticsView.selectedMonth : null
+                }
+                onViewChange={handleAnalyticsViewChange}
+                onSessionExpired={handleSessionExpired}
+                onPendingMarkerChanged={handlePeriodClosingPendingMarkerChanged}
+                onOpenSale={handleOpenSaleFromAnalytics}
+                onOpenInventoryItem={handleOpenInventoryItemFromAnalytics}
+                onOpenAcquisition={handleOpenAcquisitionFromAnalytics}
+              />
+            ) : activeSection === 'importacao' ? (
+              <MigrationSection
+                key={`${user.id}:${company.companyId}:${migrationSessionNonce}`}
+                userId={user.id}
+                companyId={company.companyId}
+                confirmationService={migrationConfirmationService ?? undefined}
+                openingService={migrationOpeningService ?? undefined}
+                initialStep={destination?.opening}
+                onSessionExpired={handleSessionExpired}
+                onPendingMarkerChanged={handleMigrationPendingMarkerChanged}
+                parseBrowserMigrationBatch={
+                  parseBrowserMigrationBatchOverride === undefined
+                    ? parseBrowserMigrationBatch
+                    : (parseBrowserMigrationBatchOverride ?? undefined)
+                }
+              />
+            ) : (
+              <div className="mx-auto flex max-w-3xl flex-col gap-5">
+                <section
+                  aria-labelledby="titulo-aparencia"
+                  className="hm-surface flex flex-col gap-5 rounded-2xl p-5 sm:p-6"
+                >
+                  <div className="flex flex-col gap-1.5">
+                    <h1
+                      id="titulo-aparencia"
+                      className="text-2xl font-bold tracking-tight text-[var(--hm-text)]"
+                    >
+                      Aparência
+                    </h1>
+                    <p className="text-sm leading-relaxed text-[var(--hm-text-secondary)]">
+                      Acompanhe automaticamente o tema do aparelho ou escolha entre os modos claro e
+                      escuro. Somente esta preferência visual é guardada neste navegador.
+                    </p>
+                  </div>
+
+                  <div className="hm-surface-subtle rounded-xl p-4 sm:p-5">
+                    <ThemeSelector
+                      preference={theme.preference}
+                      resolvedTheme={theme.resolvedTheme}
+                      storageAvailable={theme.storageAvailable}
+                      onChange={theme.setPreference}
+                    />
+                  </div>
+
+                  <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="hm-surface-subtle rounded-xl p-4">
+                      <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                        Preferência selecionada
+                      </dt>
+                      <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
+                        {formatPreferenceLabel(theme.preference)}
+                      </dd>
+                    </div>
+                    <div className="hm-surface-subtle rounded-xl p-4">
+                      <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
+                        Exibição atual
+                      </dt>
+                      <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
+                        {formatResolvedThemeLabel(theme.resolvedTheme)}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+              </div>
+            )}
+          </main>
+        </div>
+      </div>
+
+      {/* Navegação inferior: celular e telas menores que lg (6 destinos em uma fileira a 320 px) */}
+      <nav
+        aria-label="Navegação inferior"
+        className="hm-safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-[var(--hm-border)] bg-[var(--hm-surface)]/95 backdrop-blur-xs lg:hidden"
+      >
+        <div className="mx-auto grid max-w-lg grid-cols-6 gap-0.5 px-1 pt-1.5 sm:gap-1 sm:px-2">
+          {MOBILE_NAV_ITEMS.map((item) => {
+            const isCurrent = activeSection === item.id
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={isCurrent ? 'page' : undefined}
+                onClick={() => handleSelectNavSection(item.id)}
+                className={[
+                  'flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10px] leading-tight font-semibold transition-colors sm:gap-1 sm:px-2 sm:text-xs cursor-pointer',
+                  isCurrent
+                    ? 'bg-[var(--hm-action-soft)] text-[var(--hm-action-soft-text)]'
+                    : 'text-[var(--hm-text-secondary)] hover:bg-[var(--hm-surface-subtle)] hover:text-[var(--hm-text)]',
+                ].join(' ')}
+              >
+                {renderNavIcon(item.id)}
+                <span className="max-w-full truncate">{item.label}</span>
+              </button>
+            )
+          })}
+        </div>
+      </nav>
+    </div>
+  )
+}
+
+export default App

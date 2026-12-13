@@ -1,0 +1,208 @@
+@import "tailwindcss";
+
+:root {
+  --hm-bg: #f2f3f6;
+  --hm-surface: #ffffff;
+  --hm-surface-subtle: #f1f2f6;
+  --hm-surface-elevated: #ffffff;
+  --hm-border: #dde1e8;
+  --hm-border-strong: #c3cad6;
+
+  --hm-text: #0d1117;
+  --hm-text-secondary: #465162;
+  --hm-text-muted: #5f6c7e;
+
+  --hm-action: #4f46e5;
+  --hm-action-hover: #4338ca;
+  --hm-action-text: #ffffff;
+  --hm-action-soft: #eef0ff;
+  --hm-action-soft-border: #c7caf8;
+  --hm-action-soft-text: #4338ca;
+
+  --hm-gain: #047857;
+  --hm-gain-soft: #ecfdf3;
+  --hm-gain-border: #a7f3d0;
+
+  --hm-attention: #92400e;
+  --hm-attention-soft: #fffbeb;
+  --hm-attention-border: #fde68a;
+
+  --hm-focus-ring: #4f46e5;
+}
+
+:root[data-theme="dark"] {
+  --hm-bg: #0c0e12;
+  --hm-surface: #15181e;
+  --hm-surface-subtle: #1a1e26;
+  --hm-surface-elevated: #222732;
+  --hm-border: #272b33;
+  --hm-border-strong: #3a414d;
+
+  --hm-text: #f4f6fa;
+  --hm-text-secondary: #a5b0c2;
+  --hm-text-muted: #8591a3;
+
+  --hm-action: #5b5ff0;
+  --hm-action-hover: #4f46e5;
+  --hm-action-text: #ffffff;
+  --hm-action-soft: rgba(99, 102, 241, 0.16);
+  --hm-action-soft-border: rgba(129, 140, 248, 0.4);
+  --hm-action-soft-text: #aeb1ff;
+
+  --hm-gain: #34d399;
+  --hm-gain-soft: rgba(16, 185, 129, 0.14);
+  --hm-gain-border: rgba(52, 211, 153, 0.34);
+
+  --hm-attention: #fbbf24;
+  --hm-attention-soft: rgba(245, 158, 11, 0.14);
+  --hm-attention-border: rgba(251, 191, 36, 0.36);
+
+  --hm-focus-ring: #9ea2ff;
+}
+
+@layer base {
+  html {
+    background-color: var(--hm-bg);
+    color: var(--hm-text);
+    font-family:
+      "Segoe UI Variable Text",
+      "Segoe UI",
+      system-ui,
+      -apple-system,
+      BlinkMacSystemFont,
+      Roboto,
+      "Helvetica Neue",
+      Arial,
+      sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    font-variant-numeric: tabular-nums;
+    accent-color: var(--hm-action);
+  }
+
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.015em;
+  }
+
+  ::selection {
+    background-color: var(--hm-action-soft-border);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--hm-bg);
+    color: var(--hm-text);
+  }
+
+  button,
+  a,
+  [tabindex] {
+    outline-color: var(--hm-focus-ring);
+  }
+
+  :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 3px solid var(--hm-focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Campos: o contorno identifica o controle, então precisa de 3:1 contra as superfícies.
+   Derivado de tokens existentes, sem elevar --hm-border-strong, que também separa conteúdo.
+   Campos com aria-invalid="true" ficam de fora: a classe Tailwind de erro define o contorno. */
+:is(
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="file"],
+      [type="color"],
+      [type="hidden"],
+      [type="button"],
+      [type="submit"],
+      [type="reset"],
+      [type="image"]
+    ),
+    select,
+    textarea
+  ):not([aria-invalid="true"]) {
+  border-color: color-mix(in srgb, var(--hm-text-muted) 80%, var(--hm-surface));
+}
+
+:is(
+    input:not(
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="file"],
+      [type="color"],
+      [type="hidden"],
+      [type="button"],
+      [type="submit"],
+      [type="reset"],
+      [type="image"]
+    ),
+    select,
+    textarea
+  ):not([aria-invalid="true"]):focus {
+  border-color: var(--hm-action);
+}
+
+.hm-skip-link {
+  position: absolute;
+  left: 1rem;
+  top: 0.75rem;
+  z-index: 60;
+  transform: translateY(-200%);
+  border-radius: 0.5rem;
+  background-color: var(--hm-action);
+  color: var(--hm-action-text);
+  padding: 0.625rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 150ms ease;
+}
+
+.hm-skip-link:focus {
+  transform: translateY(0);
+}
+
+.hm-surface {
+  background-color: var(--hm-surface);
+  border: 1px solid var(--hm-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+:root[data-theme="dark"] .hm-surface {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.hm-surface-subtle {
+  background-color: var(--hm-surface-subtle);
+  border: 1px solid var(--hm-border);
+}
+
+.hm-badge-gain {
+  background-color: var(--hm-gain-soft);
+  border: 1px solid var(--hm-gain-border);
+  color: var(--hm-gain);
+}
+
+.hm-badge-attention {
+  background-color: var(--hm-attention-soft);
+  border: 1px solid var(--hm-attention-border);
+  color: var(--hm-attention);
+}
+
+.hm-badge-action {
+  background-color: var(--hm-action-soft);
+  border: 1px solid var(--hm-action-soft-border);
+  color: var(--hm-action-soft-text);
+}
+
+.hm-safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}

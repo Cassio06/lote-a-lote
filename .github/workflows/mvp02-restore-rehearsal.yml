@@ -1,0 +1,61 @@
+name: MVP-02 ensaio de restauração sintético
+
+# Executa os dois ensaios de restauração (Postgres e Auth) em Supabase efêmero,
+# com dados sintéticos. Sem agendamento: a cadência depende da decisão D-13.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/mvp02-restauracao-automatizada
+    paths:
+      - 'scripts/verify-mvp02-restore-rehearsal.mjs'
+      - 'scripts/verify-mvp02-restore-auth-rehearsal.mjs'
+      - 'scripts/backup/auth-columns.mjs'
+      - 'scripts/provision-owner.mjs'
+      - 'supabase/config.jsonc'
+      - 'supabase/migrations/**'
+      - '.github/workflows/mvp02-restore-rehearsal.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  restore-rehearsal:
+    name: Ensaios de restauração Postgres e Auth (sintéticos)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Instalar dependências a partir do lockfile
+        run: npm ci --no-audit --no-fund
+
+      - name: Ensaio de restauração do Postgres
+        run: node scripts/verify-mvp02-restore-rehearsal.mjs
+
+      - name: Ensaio de restauração do Auth
+        run: node scripts/verify-mvp02-restore-auth-rehearsal.mjs
+
+      - name: Remover sobras dos ensaios (somente recursos hm-mvp02)
+        if: always()
+        run: |
+          set +e
+          ids=$(docker ps -aq --filter 'name=hm-mvp02')
+          [ -n "$ids" ] && docker rm -f -v $ids
+          vols=$(docker volume ls -q --filter 'name=hm-mvp02')
+          [ -n "$vols" ] && docker volume rm -f $vols
+          nets=$(docker network ls -q --filter 'name=hm-mvp02')
+          [ -n "$nets" ] && docker network rm $nets
+          exit 0

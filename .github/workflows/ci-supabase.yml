@@ -1,0 +1,489 @@
+name: Verificação local e integração Supabase efêmero
+
+on:
+  push:
+    branches-ignore:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-and-integrate:
+    name: Build, testes unitários e integração Supabase real
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 24 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Instalar dependências a partir do lockfile
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint, typecheck, testes unitários e build
+        run: |
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Conferir bundle real (ReservationsSection, SalesSection, ExchangesSection, MigrationSection e AnalyticsSection e StockAlertsSection incluídas e sem credenciais)
+        run: |
+          if grep -rnE "SUPABASE_SERVICE_ROLE_KEY|PROVISION_PASSWORD|sb_secret_[A-Za-z0-9_-]{8,}|c2VydmljZV9yb2xl" dist/; then
+            echo "Erro: padrão de credencial ou chave privilegiada encontrado no bundle dist/."
+            exit 1
+          fi
+          if ! grep -rq "Encerrar reserva vencida" dist/assets/; then
+            echo "Erro: seção real de reservas (NEG-01) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          if ! grep -rq "Totais do recorte" dist/assets/; then
+            echo "Erro: seção real de vendas (NEG-02) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          if ! grep -rq "Cadeia e caixa em datas reais" dist/assets/; then
+            echo "Erro: seção real de trocas (NEG-03) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          if ! grep -rq "Preparar planilhas para importação" dist/assets/; then
+            echo "Erro: seção real de importação (MIG-01) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          if ! grep -rq "Confirmar lote no histórico legado" dist/assets/; then
+            echo "Erro: revisão e confirmação de histórico legado (MIG-02) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          if ! grep -rq "5. Abertura (prévia)" dist/assets/; then
+            echo "Erro: prévia de abertura (MIG-03) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          if ! grep -rq "Confirmar abertura" dist/assets/; then
+            echo "Erro: confirmação de abertura (MIG-03) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          if ! grep -rq "Meses, fechamento e cobertura" dist/assets/; then
+            echo "Erro: seção real de Inteligência (BI-01) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          if ! grep -rq "Conferir e fechar mês" dist/assets/; then
+            echo "Erro: fluxo de fechamento mensal (BI-01) não encontrado no bundle dist/assets/."
+            exit 1
+          fi
+          if ! grep -rq "Resultado após despesas gerais" dist/assets/; then
+            echo "Erro: indicador separado de resultado após despesas gerais (BI-01) não encontrado no bundle dist/assets/."
+            exit 1
+          fi
+          if ! grep -rq "Desempenho das aquisições" dist/assets/; then
+            echo "Erro: tela de desempenho das aquisições (BI-03) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          if ! grep -rq "Capital parado" dist/assets/ || ! grep -rq "Limites por categoria" dist/assets/; then
+            echo "Erro: seção real de alertas de estoque (ALT-01) não encontrada no bundle dist/assets/."
+            exit 1
+          fi
+          if ! grep -rq "Recorte e filtros do Painel" dist/assets/ || ! grep -rq "Exportar JSON" dist/assets/; then
+            echo "Erro: Painel e exportação (BI-04) não encontrados no bundle dist/assets/."
+            exit 1
+          fi
+          echo "Bundle verificado: ReservationsSection, SalesSection, ExchangesSection, MigrationSection (MIG-01/MIG-02/MIG-03) e AnalyticsSection (BI-01 consulta e fechamento) e StockAlertsSection (ALT-01) reais presentes e nenhuma credencial encontrada."
+
+      - name: Iniciar Supabase efêmero local (Postgres, Auth, PostgREST e Mailpit)
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          npx supabase --version
+          START_LOG="$(mktemp)"
+          trap 'rm -f "$START_LOG"' EXIT
+          if ! npx supabase start --exclude realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor >"$START_LOG" 2>&1; then
+            echo "Falha ao iniciar o Supabase efêmero (saída filtrada sem credenciais):"
+            grep -viE "(key|secret|password|token|postgres://)" "$START_LOG" || true
+            exit 1
+          fi
+          echo "Supabase efêmero iniciado com sucesso (credenciais omitidas do log)."
+
+      - name: Evidenciar RLS, FORCE RLS, políticas e grants no PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          STATUS_ENV="$(npx supabase status -o env)"
+          get_var() {
+            local line
+            line="$(printf '%s\n' "$STATUS_ENV" | grep -E "^$1=" | head -n 1 || true)"
+            if [ -z "$line" ]; then
+              printf ''
+              return 0
+            fi
+            printf '%s' "${line#*=}" | tr -d '"'
+          }
+
+          DB_URL="$(get_var DB_URL)"
+          if [ -z "$DB_URL" ]; then
+            echo "Erro: DB_URL não encontrada no status do Supabase efêmero."
+            exit 1
+          fi
+          echo "::add-mask::${DB_URL}"
+
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
+            select schemaname, tablename, rowsecurity
+            from pg_tables
+            where (schemaname = 'public'
+                and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'sale_warranties', 'warranty_cases', 'warranty_case_closures', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows', 'company_openings', 'opening_stock_units', 'opening_balances', 'opening_balance_items', 'opening_settlements', 'opening_cash_coverage_evidence', 'opening_monthly_history_evidence', 'opening_overlap_decisions', 'opening_straddling_months', 'monthly_period_closings', 'stock_aging_category_policies', 'stock_alert_evaluations', 'stock_alert_events', 'stock_alerts'))
+               or (schemaname = 'internal' and tablename in ('command_executions', 'company_sku_counters'))
+            order by schemaname, tablename;
+          "
+
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
+            select n.nspname as schema, c.relname as tabela, c.relrowsecurity as rls, c.relforcerowsecurity as force_rls
+            from pg_class c
+            join pg_namespace n on n.oid = c.relnamespace
+            where (n.nspname = 'public'
+                and c.relname in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'sale_warranties', 'warranty_cases', 'warranty_case_closures', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows', 'company_openings', 'opening_stock_units', 'opening_balances', 'opening_balance_items', 'opening_settlements', 'opening_cash_coverage_evidence', 'opening_monthly_history_evidence', 'opening_overlap_decisions', 'opening_straddling_months', 'monthly_period_closings', 'stock_aging_category_policies', 'stock_alert_evaluations', 'stock_alert_events', 'stock_alerts'))
+               or (n.nspname = 'internal' and c.relname in ('command_executions', 'company_sku_counters'))
+            order by n.nspname, c.relname;
+          "
+
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
+            select schemaname, tablename, policyname, roles, cmd
+            from pg_policies
+            where schemaname = 'public'
+              and tablename in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'sale_warranties', 'warranty_cases', 'warranty_case_closures', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows', 'company_openings', 'opening_stock_units', 'opening_balances', 'opening_balance_items', 'opening_settlements', 'opening_cash_coverage_evidence', 'opening_monthly_history_evidence', 'opening_overlap_decisions', 'opening_straddling_months', 'monthly_period_closings', 'stock_aging_category_policies', 'stock_alert_evaluations', 'stock_alert_events', 'stock_alerts')
+            order by tablename, policyname;
+          "
+
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
+            select table_schema, table_name, grantee, privilege_type
+            from information_schema.role_table_grants
+            where (
+                (table_schema = 'public'
+                  and table_name in ('companies', 'company_memberships', 'acquisitions', 'inventory_items', 'inventory_item_events', 'inventory_item_cycles', 'inventory_item_disposals', 'item_cost_entries', 'financial_obligations', 'financial_settlements', 'cash_entries', 'reservations', 'reservation_items', 'reservation_installments', 'reservation_payments', 'reservation_refunds', 'sales', 'sale_lines', 'sale_carried_reservation_payments', 'sale_installments', 'sale_charges', 'sale_receipts', 'sale_charge_settlements', 'sale_adjustments', 'sale_adjustment_lines', 'sale_refunds', 'sale_charge_recoveries', 'sale_warranties', 'warranty_cases', 'warranty_case_closures', 'exchanges', 'exchange_lines', 'exchange_origin_allocations', 'exchange_boot_settlements', 'import_batches', 'legacy_confirmed_origins', 'legacy_sales_records', 'legacy_period_expenses', 'import_batch_rows', 'company_openings', 'opening_stock_units', 'opening_balances', 'opening_balance_items', 'opening_settlements', 'opening_cash_coverage_evidence', 'opening_monthly_history_evidence', 'opening_overlap_decisions', 'opening_straddling_months', 'monthly_period_closings', 'stock_aging_category_policies', 'stock_alert_evaluations', 'stock_alert_events', 'stock_alerts'))
+                or (table_schema = 'internal' and table_name in ('command_executions', 'company_sku_counters'))
+              )
+              and grantee in ('PUBLIC', 'anon', 'authenticated')
+            order by table_schema, table_name, grantee, privilege_type;
+          "
+
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -c "
+            select routine_schema, routine_name, grantee, privilege_type
+            from information_schema.role_routine_grants
+            where (
+                routine_schema = 'internal'
+                or (
+                  routine_schema = 'public'
+                  and routine_name in (
+                    'create_acquisition_with_items',
+                    'complete_acquisition_cost_allocation',
+                    'get_idempotent_command_result',
+                    'abandon_idempotent_command',
+                    'list_company_acquisitions_summary',
+                    'query_company_inventory',
+                    'query_company_inventory_by_category',
+                    'export_company_inventory',
+                    'change_inventory_item_listed_price',
+                    'record_inventory_item_technical_event',
+                    'record_inventory_disposal',
+                    'create_financial_obligation',
+                    'record_financial_settlement',
+                    'query_company_financial_overview',
+                    'query_company_managerial_result',
+                    'query_unlinked_direct_costs',
+                    'get_financial_obligation_detail',
+                    'create_reservation',
+                    'record_reservation_payment',
+                    'record_reservation_refund',
+                    'close_reservation',
+                    'query_company_reservations',
+                    'get_reservation_detail',
+                    'query_eligible_reservation_items_by_ids',
+                    'confirm_sale',
+                    'record_sale_receipt',
+                    'record_sale_charge_settlement',
+                    'record_sale_adjustment',
+                    'record_sale_refund',
+                    'record_sale_charge_recovery',
+                    'record_sale_warranty',
+                    'query_sale_warranties',
+                    'query_company_sales',
+                    'get_sale_detail',
+                    'query_eligible_sale_reservations',
+                    'get_eligible_sale_reservation_detail',
+                    'list_exchanges',
+                    'query_eligible_exchange_items',
+                    'get_eligible_exchange_items_by_ids',
+                    'review_exchange',
+                    'confirm_exchange',
+                    'get_exchange_detail',
+                    'get_item_lineage',
+                    'review_migration_batch',
+                    'confirm_migration_batch',
+                    'list_import_batches',
+                    'get_import_batch_detail',
+                    'review_migration_opening',
+                    'confirm_migration_opening',
+                    'get_migration_opening_state',
+                    'record_opening_settlement',
+                    'query_opening_settlements',
+                    'query_opening_cash_position',
+                    'query_bi04_position_components',
+                    'query_opening_monthly_history_evidence',
+                    'query_opening_monthly_sales_values',
+                    'query_bi04_precutoff_expenses',
+                    'query_bi01_operational_dataset',
+                    'query_bi01_legacy_dataset',
+                    'review_bi01_period_closing',
+                    'confirm_bi01_period_closing',
+                    'list_bi01_period_closings',
+                    'query_bi02_fact_page',
+                    'query_bi02_period_coverage',
+                    'query_bi03_acquisition_dataset',
+                    'evaluate_stock_aging_alerts',
+                    'list_stock_aging_alerts',
+                    'query_stock_aging_report',
+                    'mark_stock_alert_read',
+                    'snooze_stock_alert',
+                    'resolve_stock_alert',
+                    'list_stock_aging_category_policies',
+                    'upsert_stock_aging_category_policy',
+                    'delete_stock_aging_category_policy'
+                  )
+                )
+              )
+              and grantee in ('PUBLIC', 'anon', 'authenticated')
+            order by routine_schema, routine_name, grantee, privilege_type;
+          "
+
+      - name: Executar testes reais de Auth, RLS, modelagem FND-03, concorrência e upgrade
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          STATUS_ENV="$(npx supabase status -o env)"
+          get_var() {
+            local line
+            line="$(printf '%s\n' "$STATUS_ENV" | grep -E "^$1=" | head -n 1 || true)"
+            if [ -z "$line" ]; then
+              printf ''
+              return 0
+            fi
+            printf '%s' "${line#*=}" | tr -d '"'
+          }
+
+          API_URL="$(get_var API_URL)"
+          DB_URL="$(get_var DB_URL)"
+          PUBLISHABLE_KEY="$(get_var PUBLISHABLE_KEY)"
+          ANON_KEY="$(get_var ANON_KEY)"
+          SERVICE_ROLE_KEY="$(get_var SERVICE_ROLE_KEY)"
+          SECRET_KEY="$(get_var SECRET_KEY)"
+          MAILPIT_URL="$(get_var MAILPIT_URL)"
+          INBUCKET_URL="$(get_var INBUCKET_URL)"
+
+          PUBLIC_KEY="${PUBLISHABLE_KEY:-$ANON_KEY}"
+          ADMIN_KEY="${SERVICE_ROLE_KEY:-$SECRET_KEY}"
+          SMTP_UI_URL="${MAILPIT_URL:-${INBUCKET_URL:-http://127.0.0.1:54324}}"
+
+          for secret in "$DB_URL" "$PUBLIC_KEY" "$ADMIN_KEY" "$ANON_KEY" "$SERVICE_ROLE_KEY" "$SECRET_KEY"; do
+            if [ -n "$secret" ]; then
+              echo "::add-mask::${secret}"
+            fi
+          done
+
+          if [ -z "$API_URL" ] || [ -z "$DB_URL" ] || [ -z "$PUBLIC_KEY" ] || [ -z "$ADMIN_KEY" ]; then
+            echo "Erro: configuração incompleta do Supabase efêmero (API_URL, DB_URL, chave pública ou chave administrativa ausentes)."
+            exit 1
+          fi
+
+          echo "Endpoint local resolvido: API_URL=${API_URL}, LOCAL_SMTP_URL=${SMTP_UI_URL}"
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          LOCAL_SMTP_URL="$SMTP_UI_URL" \
+          npm run test:integration
+
+      - name: Verificar App real + Supabase efêmero no Chromium headless, incluindo Painel e reconexão do Estoque
+        shell: bash
+        env:
+          TZ: America/Sao_Paulo
+        run: |
+          set -euo pipefail
+          set +x
+          STATUS_ENV="$(npx supabase status -o env)"
+          get_var() {
+            local line
+            line="$(printf '%s\n' "$STATUS_ENV" | grep -E "^$1=" | head -n 1 || true)"
+            if [ -z "$line" ]; then
+              printf ''
+              return 0
+            fi
+            printf '%s' "${line#*=}" | tr -d '"'
+          }
+
+          API_URL="$(get_var API_URL)"
+          DB_URL="$(get_var DB_URL)"
+          PUBLISHABLE_KEY="$(get_var PUBLISHABLE_KEY)"
+          ANON_KEY="$(get_var ANON_KEY)"
+          SERVICE_ROLE_KEY="$(get_var SERVICE_ROLE_KEY)"
+          SECRET_KEY="$(get_var SECRET_KEY)"
+
+          PUBLIC_KEY="${PUBLISHABLE_KEY:-$ANON_KEY}"
+          ADMIN_KEY="${SERVICE_ROLE_KEY:-$SECRET_KEY}"
+
+          for secret in "$DB_URL" "$PUBLIC_KEY" "$ADMIN_KEY" "$ANON_KEY" "$SERVICE_ROLE_KEY" "$SECRET_KEY"; do
+            if [ -n "$secret" ]; then
+              echo "::add-mask::${secret}"
+            fi
+          done
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-fin01-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-neg01-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-neg02-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-neg03-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-neg04-app-supabase-e2e.mjs
+
+          npm ci --ignore-scripts --no-audit --no-fund --prefix .agents/tools/playwright
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-gar01-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mig01-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mig02-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mig02-absent-cost-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mig03-app-supabase-e2e.mjs
+
+          # MIG-03 inclui baixa parcial, pagamento, estorno e conferência do líquido.
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mig03-confirm-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-bi01-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-bi01-closing-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-alt01-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mvp01-ca17-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mvp01-jornada-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mvp01-sessao-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mvp02-inventory-export-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-mvp02-finance-export-app-supabase-e2e.mjs
+
+      - name: Encerrar containers efêmeros do Supabase
+        if: always()
+        run: npx supabase stop --no-backup >/dev/null 2>&1 || true

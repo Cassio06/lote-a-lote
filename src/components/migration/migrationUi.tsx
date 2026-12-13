@@ -1,0 +1,178 @@
+import { useRef, type KeyboardEvent, type ReactNode } from 'react'
+import type { RowIssue } from '../../migration'
+import { AlertTriangleIcon, CheckCircleIcon } from '../Icons'
+import { SEVERITY_LABELS } from './migrationLabels'
+
+export function Notice({
+  severity,
+  children,
+}: {
+  readonly severity: RowIssue['severity']
+  readonly children: ReactNode
+}) {
+  const tone = severity === 'info' ? 'hm-surface-subtle text-[var(--hm-text-secondary)]' : 'hm-badge-attention'
+  return (
+    <div className={`flex items-start gap-2 rounded-xl p-3 text-xs leading-relaxed ${tone}`}>
+      {severity === 'info' ? null : <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />}
+      <p className="min-w-0 break-words">
+        <strong>{SEVERITY_LABELS[severity]}: </strong>
+        {children}
+      </p>
+    </div>
+  )
+}
+
+export function IssueList({ issues, label }: { readonly issues: readonly RowIssue[]; readonly label: string }) {
+  if (issues.length === 0) {
+    return (
+      <p className="hm-badge-gain inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold">
+        <CheckCircleIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        Sem pendências
+      </p>
+    )
+  }
+  return (
+    <ul aria-label={label} className="flex flex-col gap-1">
+      {issues.map((issue, index) => (
+        <li
+          key={`${issue.code}-${index}`}
+          className={[
+            'flex items-start gap-1.5 rounded-lg px-2 py-1 text-[11px] leading-snug',
+            issue.severity === 'info' ? 'hm-surface-subtle text-[var(--hm-text-secondary)]' : 'hm-badge-attention',
+          ].join(' ')}
+        >
+          {issue.severity === 'info' ? null : (
+            <AlertTriangleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span className="min-w-0 break-words">
+            <strong>{SEVERITY_LABELS[issue.severity]}: </strong>
+            {issue.message}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export function Stat({
+  label,
+  value,
+  tone = 'default',
+}: {
+  readonly label: string
+  readonly value: ReactNode
+  readonly tone?: 'default' | 'gain' | 'attention'
+}) {
+  const color =
+    tone === 'gain' ? 'text-[var(--hm-gain)]' : tone === 'attention' ? 'text-[var(--hm-attention)]' : 'text-[var(--hm-text)]'
+  return (
+    <div className="hm-surface-subtle min-w-0 rounded-xl p-3">
+      <dt className="text-[11px] text-[var(--hm-text-muted)]">{label}</dt>
+      <dd className={`mt-0.5 break-words text-base font-bold tabular-nums ${color}`}>{value}</dd>
+    </div>
+  )
+}
+
+export interface SheetTabItem {
+  readonly key: string
+  readonly label: string
+  readonly detail?: string
+}
+
+/**
+ * Abas com o padrão WAI-ARIA: setas, Home e End movem o foco e a seleção; somente a aba
+ * ativa entra na ordem de Tab, e o painel correspondente recebe o foco por Tab.
+ */
+export function SheetTabs({
+  idPrefix,
+  ariaLabel,
+  tabs,
+  selectedKey,
+  onSelect,
+  children,
+}: {
+  readonly idPrefix: string
+  readonly ariaLabel: string
+  readonly tabs: readonly SheetTabItem[]
+  readonly selectedKey: string
+  readonly onSelect: (key: string) => void
+  readonly children: ReactNode
+}) {
+  const refs = useRef(new Map<string, HTMLButtonElement>())
+  const tabId = (key: string) => `${idPrefix}-tab-${tabs.findIndex((tab) => tab.key === key)}`
+  const panelId = `${idPrefix}-panel`
+
+  function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const last = tabs.length - 1
+    const targets: Record<string, number> = {
+      ArrowRight: index === last ? 0 : index + 1,
+      ArrowLeft: index === 0 ? last : index - 1,
+      Home: 0,
+      End: last,
+    }
+    const target = targets[event.key]
+    if (target === undefined) {
+      return
+    }
+    event.preventDefault()
+    const next = tabs[target]
+    if (next) {
+      onSelect(next.key)
+      refs.current.get(next.key)?.focus()
+    }
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div
+        role="tablist"
+        aria-label={ariaLabel}
+        className="flex min-w-0 gap-1.5 overflow-x-auto pb-1"
+      >
+        {tabs.map((tab, index) => {
+          const selected = tab.key === selectedKey
+          return (
+            <button
+              key={tab.key}
+              ref={(node) => {
+                if (node) {
+                  refs.current.set(tab.key, node)
+                } else {
+                  refs.current.delete(tab.key)
+                }
+              }}
+              id={tabId(tab.key)}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls={panelId}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => onSelect(tab.key)}
+              onKeyDown={(event) => move(event, index)}
+              className={[
+                'flex min-h-11 max-w-[16rem] shrink-0 cursor-pointer flex-col items-start justify-center rounded-lg px-3 py-1.5 text-left text-xs font-semibold',
+                selected
+                  ? 'bg-[var(--hm-action)] text-[var(--hm-action-text)]'
+                  : 'border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] text-[var(--hm-text)] hover:border-[var(--hm-border-strong)]',
+              ].join(' ')}
+            >
+              <span className="max-w-full truncate">{tab.label}</span>
+              {tab.detail ? (
+                <span className="max-w-full truncate text-[11px] font-normal opacity-90">{tab.detail}</span>
+              ) : null}
+            </button>
+          )
+        })}
+      </div>
+      <div
+        role="tabpanel"
+        id={panelId}
+        aria-labelledby={tabId(selectedKey)}
+        tabIndex={0}
+        className="min-w-0 rounded-xl"
+      >
+        {children}
+      </div>
+    </div>
+  )
+}

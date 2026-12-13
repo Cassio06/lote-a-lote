@@ -1,13 +1,14 @@
 # Hardware Manager — Documento mestre do projeto
 
-**Versão:** 0.3.0 · proposta atualizada para validação  
+**Versão:** 0.3.7 · decisões do MVP aprovadas
 **Data:** 11/12/2026  
 **Produto:** gestão de uma empresa de revenda de hardware  
 **Product Owner:** Cássio Filipe Meireles de Carvalho Braga  
 **Liderança técnica e revisão:** Codex  
-**Implementação e correções:** Antigravity  
+**Backend e integração:** Antigravity\
+**Frontend e UX:** Claude Code
 
-> Este documento é a referência de requisitos do projeto. A versão 0.3 é uma proposta, não uma aprovação de arquitetura ou de políticas financeiras. O Product Owner valida as decisões listadas na seção 16 antes de serem implementadas. Alterações aprovadas devem ser versionadas e registradas. Em caso de conflito, não inventar uma regra: consultar o Product Owner.
+> Este documento é a referência de requisitos do projeto. As decisões aprovadas estão descritas nas seções correspondentes e no [registro de decisões](docs/DECISOES.md). Cássio valida as propostas da seção 16 antes da implementação. Mudanças aprovadas recebem nova versão e registro.
 
 ---
 
@@ -155,6 +156,7 @@ Registrar uma ou mais unidades, valores brutos por item, desconto, taxas, frete 
 - Cancelamento antes da conclusão: liberar os itens e tratar sinais.
 - Devolução/estorno após conclusão: criar eventos de reversão auditáveis, com tratamento de caixa, estoque, receita, custo e garantia.
 - Venda a prazo, retirada e pagamentos múltiplos devem funcionar sem forçar a conclusão financeira imediata.
+- O gasto da compra pertence ao mês da aquisição. O lucro de cada venda entra no mês da venda, usando o custo atribuído às unidades vendidas. Vendas de peças de um mesmo PC em meses diferentes contribuem para seus respectivos meses e para o lucro acumulado da aquisição. O caixa segue as datas dos pagamentos efetivos.
 
 ### 3.6 Troca e bonificação — RF-06
 
@@ -166,7 +168,9 @@ Registrar em uma única negociação:
 - Data, contraparte, condição, anotações e evidências.
 - Valores atribuídos às partes, confirmados pelo proprietário.
 
-Proposta gerencial para validação: reconhecer a entrega como saída com valor acordado; entrada dos ativos recebidos pelo mesmo valor acordado da contraprestação não monetária. Se o negócio paga uma volta, a soma dos valores das entradas deve ser igual à soma dos valores de saída mais a volta paga; se recebe volta, soma de entradas mais volta recebida igual à soma dos valores de saída, antes de despesas separadas.
+Quando a troca for de uma unidade por outra, o lucro da cadeia entra no mês da revenda da unidade recebida. A volta recebida contribui para a recuperação de capital na data do recebimento e entra uma vez no cálculo do lucro da revenda. O relatório mostra separadamente o lucro no mês e a data de recuperação do investimento. Se houver várias unidades recebidas, a divisão do custo e da volta e a apropriação em vendas de meses diferentes dependem da aprovação de D-07.
+
+Para conferir os valores acordados, a proposta é somar os ativos recebidos ao dinheiro a receber e reconciliar esse total com os ativos entregues mais o dinheiro a pagar, antes de despesas separadas. Os valores acordados identificam as contrapartidas da negociação e ficam disponíveis para a conferência.
 
 A negociação deve ocorrer atomicamente: retirar entregues, incorporar recebidos, registrar dinheiro e vínculos de origem juntos ou nada. Registrar separadamente a parte monetária, sem lançar o valor integral da troca no caixa. Itens recebidos ficam em estoque; seus custos atribuídos permitem apuração de vendas seguintes.
 
@@ -400,7 +404,9 @@ Tempo de recuperação: primeira data em que fluxos acumulados cobrem o custo in
 
 ### 4.4 Exemplo de teste: troca encadeada
 
-Exemplo ilustrativo inspirado na operação real, com custo hipotético e valores acordados para demonstrar a matemática (não constitui lançamento real):
+O exemplo a seguir preserva a simulação original do resultado total e do caixa. Os valores intermediários de lucro ilustram a proposta anterior de reconhecimento na troca. O teste do lucro intermediário para várias unidades será atualizado após o aceite da apropriação em D-07.
+
+Exemplo com valores hipotéticos:
 
 - GPU A + fonte A: custo atribuído combinado de R$ 1.500.
 - Troca por GPU B avaliada em R$ 1.600 + fonte B avaliada em R$ 200 + R$ 550 de volta recebida.
@@ -614,7 +620,7 @@ O projeto deve registrar apenas dados de clientes necessários ao negócio, limi
 | CA-06 | Concluir reserva e receber R$ 1.000 | Receita bruta 1.500, caixa total 1.500, um único item vendido |
 | CA-07 | Cancelar reserva e devolver sinal | Caixa líquido zero; item disponível; histórico preservado |
 | CA-08 | Venda custo R$ 600, manutenção R$ 50, preço R$ 900, taxa R$ 30 | Lucro R$ 220; receita líquida R$ 870; cálculo consistente |
-| CA-09 | Troca e revenda do exemplo da seção 4 | Caixa R$ 2.250 antes da última venda; lucro R$ 950; fonte continua em estoque |
+| CA-09 | Troca e revenda do exemplo da seção 4 | Caixa de R$ 2.250 antes da última venda, fonte ainda em estoque e lucro total de R$ 975 ao fechar a cadeia. O lucro intermediário segue a regra de D-07 após sua aprovação |
 | CA-10 | Tentar concluir troca com erro ao inserir item recebido | Nenhuma parte persiste indevidamente; estoque original preservado |
 | CA-11 | Duas vendas simultâneas para a mesma GPU | Uma única conclusão; segunda retorna conflito sem caixa duplicado |
 | CA-12 | Repetir requisição de pagamento por falha de rede | Apenas um pagamento persistido |
@@ -655,6 +661,8 @@ O projeto deve registrar apenas dados de clientes necessários ao negócio, limi
 | CA-47 | Inicialização do projeto no GitHub | Repositório privado correto, documentos e estrutura aprovados, commit inicial descritivo, link e confirmação do estado |
 | CA-48 | Tarefa com dois incrementos e revisão corretiva | Commits coerentes e descritivos que identificam mudanças, motivo, tarefa e testes; branch e revisão corretas |
 | CA-49 | Revisar tentativa de integrar alterações com testes críticos falhando | Não promover checkpoint para main/versão estável; registrar falha e prompt de correção |
+| CA-50 | Vender peças de um mesmo PC com lucros de R$ 500 e R$ 1.000 em meses diferentes | Cada mês mostra seu lucro, a aquisição acumula R$ 1.500 e cada peça vendida usa seu custo atribuído uma vez |
+| CA-51 | Trocar uma placa com custo de R$ 1.000 por outra mais R$ 300 recebidos. Revender a placa recebida por R$ 900 à vista em outro mês | A volta recupera R$ 300 quando recebida. A revenda recupera os R$ 700 restantes e registra R$ 200 de lucro no mês da venda, sem despesas adicionais |
 
 ### Estratégia
 
@@ -690,13 +698,15 @@ A capacidade de importação, granularidade de datas históricas e separação d
 | Papel | Autoridade |
 |---|---|
 | Cássio — Product Owner | Define prioridades, regras de negócio, aprova decisões e aceita o produto |
-| Codex — Tech Lead / Reviewer | Planeja, cria e organiza o repositório, orquestra checkpoints, revisa, inspeciona diferenças, executa verificações seguras, emite pareceres e prompts de correção |
-| Antigravity — Implementer | Implementa código, schema, configurações, testes, ajustes e documentação técnica solicitados |
+| Codex — CTO, arquiteto e auditor | Supervisiona uma frente técnica por vez, define contratos e critérios, distribui tarefas, revisa o resultado integrado e testa pontos críticos |
+| Antigravity — Backend Lead | Implementa backend, dados, regras financeiras, importação, exportação e sincronização. Integra os incrementos e mantém testes de domínio e integração, GitHub, checkpoints e documentação operacional |
+| Claude Code — Frontend Lead | Implementa interfaces React, identidade visual, relatórios visuais, UX, acessibilidade, responsividade e testes de interface, dentro dos contratos definidos |
 
 Restrições:
 
-- Codex não altera diretamente código-fonte, migrations, configuração ou testes da aplicação. Pode sugerir trechos, patches e tarefas para o Antigravity; está autorizado pelo proprietário a criar/organizar o repositório privado, versionar documentação e coordenar checkpoints. Pode criar commits de mudanças existentes do Antigravity, após revisar o diff ou identificar explicitamente o checkpoint de trabalho, sem editar a implementação e respeitando a autoria real.
-- Antigravity não toma decisões significativas de produto ou arquitetura sem a validação prevista. Não interpreta silêncio como aprovação.
+- Codex trabalha em planejamento, auditoria independente, documentação e governança Git. Pode registrar checkpoints de mudanças escritas pelos leads, após revisar e identificar seu estado, preservando a autoria.
+- Se o limite de uso do Antigravity bloquear a entrega, Cássio autoriza o Codex a assumir temporariamente a implementação e integração daquela tarefa na branch de trabalho, com autoria preservada, uma frente por vez e revisão independente dos trechos que o Codex escreveu.
+- Decisões de produto ou arquitetura relevantes seguem a aprovação de Cássio. Claude reporta necessidades de mudança em regra financeira, contrato ou banco ao Codex e ao Antigravity. Antigravity decide detalhes operacionais reversíveis dentro do escopo aprovado.
 - Não exigir acesso automático entre plataformas. O Product Owner compartilha o mesmo repositório, a tarefa e o commit/PR e leva o feedback de uma IA à outra, a menos que uma integração autorizada seja configurada.
 - Nenhuma IA pode aprovar por conta própria sua própria implementação, ocultar falhas ou declarar verificação que não executou.
 - Autorização explícita: o Codex pode criar o repositório privado no GitHub autorizado, organizar documentação e realizar commits/pushes rotineiros de documentação e checkpoints nas branches previstas, sem publicar dados privados. Não há autorização para tornar o repositório público, alterar acesso de terceiros, contratar serviços, fazer force-push, reescrever histórico compartilhado, destruir dados ou realizar deploy de produção. Merge na main/versão estável exige aprovação técnica e política de integração aprovada pelo Product Owner.
@@ -711,11 +721,11 @@ Restrições:
 1. Product Owner define demanda.
 2. Codex lê documento mestre, decisões, código atual e estado do projeto.
 3. Codex emite tarefa com escopo, dependências, arquitetura, critérios e prompt completo.
-4. Antigravity cria implementação em branch própria, com mudanças limitadas ao escopo; inclui testes e resumo.
-5. Antigravity registra o commit ou PR (ou informa ao Codex o conjunto pronto para checkpoint quando compartilharem o workspace); lista arquivos modificados, decisões, limitações e comandos/resultados.
+4. Fixar tipos, entradas, saídas, erros, base e arquivos de cada lead. Com as fronteiras definidas, Antigravity e Claude podem trabalhar em paralelo, em branches ou worktrees separados, e testar seus incrementos.
+5. Antigravity integra em branch de trabalho, executa o conjunto pertinente de testes e registra o SHA integrado ou PR com arquivos, decisões, resultados e limitações.
 6. Codex revisa a diferença contra a base correta, examina implementação e testes, executa verificações seguras no ambiente de dev/teste.
 7. Codex emite parecer aprovado, aprovado com observações não bloqueantes, ou mudanças exigidas. Não considerar teste não executado como aprovado.
-8. Antigravity corrige e registra novo commit; Codex reavalia os apontamentos e regressões.
+8. O lead responsável corrige e registra novo commit. Antigravity integra, e Codex reavalia as correções e regressões pertinentes.
 9. Product Owner valida o comportamento no uso real e autoriza integração conforme o fluxo do repositório.
 10. Atualizar status e decisões. Só iniciar tarefa dependente após o aceite técnico.
 
@@ -750,7 +760,7 @@ hardware-manager/
 
 ### 12.2 Checkpoints e convenções de commits (save points)
 
-O Git deve ser utilizado continuamente como histórico e recuperação do projeto, não apenas ao final de uma fase. Codex é responsável por orquestrar essa cadência; Antigravity escreve o código e pode fazer commits de seus incrementos; se a implementação existir sem commit, Codex pode registrar um checkpoint do diff existente, sem modificar código e sem atribuir a si autoria da implementação. Não duplicar commits, não misturar mudanças de outras tarefas ou ignorar alterações locais do proprietário.
+Use o Git continuamente para preservar o histórico e viabilizar recuperação. Codex supervisiona a cadência. Antigravity e Claude registram seus incrementos com autoria real. Antigravity integra os checkpoints. Quando necessário, Codex pode registrar o diff existente, preservando código e autoria. Separe mudanças por tarefa e preserve as alterações locais do proprietário.
 
 - Criar commits ao terminar unidade coerente e verificável: fundação, estrutura de dados, funcionalidade, melhoria de interface, teste, correção, documentação, migration ou incremento intermediário significativo. Antes de mudança de risco, preservar o estado estável anterior.
 - Não gerar commits vazios, arbitrários por cronômetro ou um commit gigantesco com dezenas de funcionalidades. Se houver trabalho incompleto que necessita de save point, usar branch de trabalho/checkpoint explicitamente identificada; indicar pendências/testes falhos, não marcar como estável nem integrar à main.
@@ -772,14 +782,14 @@ Pendências: [registrar somente se existirem].
 ```
 
 - Outros exemplos de títulos: docs(projeto): define arquitetura e regras; feat(dashboard): exibe lucro mensal e melhor mês; fix(trocas): impede duplicação de saldo no reenvio; test(financeiro): cobre sinal parcial e conversão de reserva.
-- Branches: main estável; feat/<tarefa>, fix/<tarefa>, docs/<tarefa> e, se necessário, checkpoint/<tarefa>. Antes de revisão, identificar commit base e commit alvo. PR deve conter objetivo, mudanças, critérios de aceitação, testes, screenshots quando UI, riscos, e vínculo com tarefa. Codex revisa e registra parecer; Antigravity corrige.
+- Mantenha a main estável. Use feat/<tarefa>, fix/<tarefa>, docs/<tarefa> e, se necessário, checkpoint/<tarefa>. Em paralelo, separe branches por responsabilidade. Antes da revisão, identifique o commit base e o alvo. PR inclui objetivo, mudanças, critérios, testes, capturas pertinentes, riscos e vínculo com a tarefa. Codex registra o parecer e atribui correções ao lead responsável.
 - Após aceite técnico e integração conforme autorização, atualizar changelog/backlog, registrar marco e usar tags de versão (ex.: v0.1.0) somente para entregas verificadas; padrão semântico de versões conforme necessidade. Nunca mascarar falha, reescrever histórico compartilhado, forçar push ou misturar credenciais/dados reais em commits.
 - Orientar recuperação por commits/tags anteriores e reversões controladas; não executar reset destrutivo. Manter histórico existente e mudanças não relacionadas intactos.
 - Se as duas IAs não compartilharem a mesma sessão/disco, ambas devem trabalhar sobre a mesma branch/base via repositório, e o usuário faz a ponte das instruções/revisões. Não alegar integração automática inexistente.
 
 ### 12.3 Documentação e acompanhamento
 
-Convenções: branches pequenas, commits descritivos e PR com checklist; ambos leem uma base idêntica e identificada por commit. O Codex deve atualizar o backlog, a revisão e o changelog nos marcos significativos, sem alterar requisitos silenciosamente.
+Use branches de escopo definido, commits descritivos e PR com checklist. Registre a base comum e o SHA do contrato. Atualize backlog, pareceres e changelog nos marcos significativos.
 
 ### Artefatos de acompanhamento (inicializar os pertinentes no primeiro commit; evoluir conforme aceite do plano)
 
@@ -797,7 +807,7 @@ Convenções: branches pequenas, commits descritivos e PR com checklist; ambos l
 
 ## 13. Modelos de comunicação
 
-### 13.1 Prompt de implementação para Antigravity
+### 13.1 Prompt de implementação para o lead responsável
 
 - ID e título da tarefa:
 - Objetivo e necessidade de negócio:
@@ -889,24 +899,24 @@ Possíveis incrementos: simulador de proposta de compra com margem-alvo, histór
 | ID | Decisão | Proposta inicial |
 |---|---|---|
 | D-01 | Nome e identidade visual | Hardware Manager (provisório), visual limpo profissional |
-| D-02 | Plataforma inicial | PWA desktop-first, cloud compartilhada e responsiva |
+| D-02 | Plataforma inicial — formato aprovado | Acesso online pelo navegador, com o mesmo login e dados sincronizados no Galaxy S25 Ultra, no PC atual e no notebook |
 | D-03 | Stack | React + TypeScript + Vite + Tailwind + Supabase/Postgres, após revisão de viabilidade |
-| D-04 | Custos de lote | Alocação manual ou proporcional, centavos exatos; custo incompleto sinalizado |
-| D-05 | Despesas diretas | Incorporar manutenção direta ao custo da unidade e separar despesas de venda/gerais |
-| D-06 | Reconhecimento de venda | Conclusão na entrega/saída confirmada, com pagamentos separados |
-| D-07 | Trocas | Valores acordados, contrapartida não monetária e caixa separado; inicialmente mesma origem se necessário |
+| D-04 | Custos de lote — aprovado | Alocação manual ou proporcional com ajuste exato em centavos. O cadastro aceita alocação pendente e o lucro da peça fica indisponível até a atribuição do custo. |
+| D-05 | Despesas diretas — parcialmente aprovado | Gastos diretos com testes e reparos pré-venda entram uma única vez no custo da unidade. Fretes, gastos compartilhados e a classificação das despesas de venda, gerais e pós-venda permanecem pendentes |
+| D-06 | Reconhecimento de venda — parcialmente aprovado | Lucro no mês da venda, com datas dos pagamentos separadas. Validar entrega/saída confirmada como marco de conclusão |
+| D-07 | Trocas — parcialmente aprovada | Várias unidades em uma mesma negociação. Lucro no mês da revenda na troca de uma unidade por outra, com a recuperação de capital exibida separadamente. Aprovar rateio e atribuição de origem nas trocas múltiplas |
 | D-08 | Alertas | 16/31/46 dias, limites por categoria, aviso interno MVP e push em etapa posterior |
 | D-09 | Privacidade e autenticação | Somente proprietário inicialmente, isolamento por empresa, repositório privado |
 | D-10 | Gestão de caixas | P1; sugestão 50/50 configurável, sem transferências automáticas |
-| D-11 | Migração de planilhas existentes (requisito confirmado) | Importação assistida XLSX/CSV no MVP; seleção e conferência das linhas, histórico mensal e estoque atual separados; confirmar granularidade/dados omitidos, corte de migração e saldos iniciais antes de efetivar |
-| D-12 | Garantias | Cadastro manual de termos/prazos e acompanhamento básico MVP; avançado P1 |
-| D-13 | Hospedagem/custos | Validar planos, limites, backup, HTTPS e orçamento antes de contratar |
+| D-11 | Migração de planilhas existentes — aprovado em 12/12/2026 | Passagem única: tudo o que está nas planilhas até o corte entra no app, e depois só o app é usado. Histórico mensal separado, ausentes nulos, custo zero confirmado e saldos de abertura à parte. O mês do corte é de transição. A data e os saldos reais são aprovados na MIG-05 |
+| D-12 | Garantias — aprovado em 12/12/2026 | Versão básica no MVP (GAR-01): prazo manual por venda, vencimento, alerta e registro de atendimento; avançado após o MVP |
+| D-13 | Hospedagem/custos — aprovado em 12/12/2026 | Cloudflare Pages e Supabase São Paulo no plano Free (teto de R$ 0); backup próprio diário criptografado no R2, retenção de 30 dias, RPO de 24 h e RTO de 4 h. Deploy e contas dependem de autorização na execução |
 | D-14 | Estorno e perdas | Eventos compensatórios e tratamento explícito de devoluções/descarte |
 | D-15 | Notificações fechadas | Definir canal, dispositivos e frequência; testar entrega real no P1 |
 | D-16 | Fotos e documentos | Fotos privadas essenciais; volume/limites a validar para não encarecer o MVP |
-| D-17 | Histórico patrimonial | Importação opcional de fotografias históricas; empresarial separado do pessoal; confirmar quais categorias incluir e se o usuário deseja exibi-las |
-| D-18 | Despesas legadas e registros incompletos | Conferir despesas por período, confirmar custo zero, operação em andamento e liquidações; não presumir pagamento ou lançamento de caixa |
-| D-19 | Inteligência comercial (requisito confirmado) | Lucro mensal, recordes, rankings de venda/giro/lucro/ROI e melhores/piores aquisições no MVP; confirmar definições de despesas gerais, mês fechado e amostra mínima |
+| D-17 | Histórico patrimonial — aprovado em 12/12/2026 | Fotografias históricas (MIG-04) após o MVP; evolução a partir do corte; bens pessoais fora da posição da empresa |
+| D-18 | Despesas legadas e registros incompletos — aprovado em 12/12/2026 | Despesas antigas sem vínculo entram como despesas gerais do mês, sem abater o lucro das peças; não presumir pagamento ou lançamento de caixa |
+| D-19 | Inteligência comercial — aprovado em 12/12/2026 | Lucro e resultado após despesas gerais separados; mês fechado só após conferência confirmada; recordes só com meses fechados; mínimo de 3 unidades, ajustável, em rankings de médias e percentuais |
 | D-20 | Controle GitHub (requisito/ação autorizada) | Codex cria repositório privado, documentação, branches e checkpoints constantes; hardware-manager é nome provisório; validar conta/destino, política de integração e versões |
 | D-21 | Identidade visual e experiência | Interface intuitiva, design system, dashboard e wireframes desktop/mobile; validar direção visual com proprietário |
 
@@ -936,5 +946,12 @@ A primeira implementação não deve começar enquanto as decisões que afetam o
 | 0.1.0 | 11/12/2026 | Proposta elaborada para Cássio; pendente de aprovação | Visão, escopo, requisitos, regras, arquitetura conceitual, testes, roadmap, governança |
 | 0.2.0 | 11/12/2026 | Requisito de importação solicitado pelo Product Owner; implementação e decisões específicas pendentes | RF-10, análise de layout real, importação XLSX/CSV seletiva, migração reconciliada, histórico patrimonial opcional, modelo conceitual, segurança e critérios CA-24 a CA-35 |
 | 0.3.0 | 11/12/2026 | Requisitos de inteligência comercial, qualidade de interface e organização GitHub solicitados pelo Product Owner | RF-11; dashboards, rankings, aquisição, UX, governança Git, criação de repositório pelo Codex, checkpoints e critérios CA-36 a CA-49 |
+| 0.3.1 | 11/12/2026 | Decisões de acesso, vendas e trocas confirmadas por Cássio | Dispositivos de aceite, lucro por mês de venda, recuperação de capital, troca com várias unidades e cenários CA-50/51 |
+| 0.3.2 | 11/12/2026 | Equipe redefinida por Cássio | Codex como CTO, Antigravity em backend e integração e Claude Code em frontend. Contratos e escopo de arquivos para trabalho paralelo |
+| 0.3.3 | 11/12/2026 | Contingência autorizada por Cássio | Codex pode implementar e integrar o escopo do Antigravity quando a cota deste bloquear a entrega, com revisão independente |
+| 0.3.4 | 12/12/2026 | D-13 aprovada por Cássio | Hospedagem no Cloudflare Pages e no Supabase São Paulo, plano Pro antes dos dados reais, cópia diária, retenção de 30 dias e RPO de 24 h |
+| 0.3.5 | 12/12/2026 | D-11, D-17, D-18 e D-23 aprovadas por Cássio | Migração única sem sobreposição, despesas antigas como gerais do mês, posição líquida com total condicionado à cobertura, fotografias patrimoniais após o MVP e sem bens pessoais |
+| 0.3.6 | 12/12/2026 | Decisões de integração, aceite, custo e escopo aprovadas por Cássio | D-20 (PR único com revisão do Claude), F0-02 aceito, D-13 com custo zero (Free, backup próprio no R2, RTO de 4 h), GAR-01 básico no MVP; EST-04, volta exata ao cartão do Painel e exportação completa após o MVP |
+| 0.3.7 | 12/12/2026 | D-19 aprovada e Codex de volta à execução | Critérios de mês fechado e de amostra; Claude coordena e revisa, Codex implementa em worktree próprio |
 
-**Próximo marco:** revisão do documento pelo Codex e validação das decisões pelo Product Owner.
+**Próximo marco:** validar as decisões pendentes de fundação com Cássio.
