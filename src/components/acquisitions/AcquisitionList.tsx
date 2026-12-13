@@ -16,7 +16,6 @@ export function AcquisitionList({ items, onOpen }: AcquisitionListProps) {
           <thead role="rowgroup">
             <tr role="row">
               <th scope="col" role="columnheader">Aquisição</th>
-              <th scope="col" role="columnheader">Fornecedor</th>
               <th scope="col" role="columnheader">Competência</th>
               <th scope="col" role="columnheader" className="text-right">Contratado</th>
               <th scope="col" role="columnheader" className="text-right">Alocado</th>
@@ -34,7 +33,6 @@ export function AcquisitionList({ items, onOpen }: AcquisitionListProps) {
                     {ACQUISITION_TYPE_LABELS[acquisition.acquisition_type]}
                   </span>
                 </th>
-                <td role="cell" data-label="Fornecedor">Sem dado</td>
                 <td role="cell" data-label="Competência">{formatIsoDatePtBr(acquisition.competence_date)}</td>
                 <td role="cell" data-label="Contratado" className="text-right">{formatBrlCents(acquisition.contracted_amount_cents, 'Sem dado')}</td>
                 <td role="cell" data-label="Alocado" className="text-right">{formatBrlCents(allocatedSumCents, 'Sem dado')}</td>
