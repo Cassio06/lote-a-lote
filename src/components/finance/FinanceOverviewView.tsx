@@ -579,9 +579,113 @@ export function FinanceOverviewView({
         title="Financeiro"
         headingRef={headingRef}
         context={
-          data
-            ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})`
-            : 'Contas a pagar e caixa'
+          <>
+            {data
+              ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})`
+              : 'Contas a pagar e caixa'}
+      <div aria-label="Recorte do financeiro" className="mt-3 [&_input[type=search]]:hidden [&_.hm-filters]:flex [&_.hm-filters]:flex-wrap [&_.hm-filters]:items-center [&_.hm-filter-panel]:order-2 [&_.hm-filter-panel]:basis-full [&_.hm-filters>p]:order-2 [&_.hm-filters>p]:basis-full [&_.hm-filter-chips]:min-w-0 [&_.hm-filter-chips]:flex-1">
+        <FilterBar
+          search=""
+          searchLabel="Busca"
+          onSearchChange={() => {}}
+          chips={[
+            ...(query.dateFrom || query.dateTo ? [{ id: 'period', label: `Caixa de ${describePeriod(query)}` }] : []),
+            ...(query.origin !== 'all' ? [{ id: 'origin', label: CASH_ENTRY_ORIGIN_LABELS[query.origin] }] : []),
+            ...(query.obligationStatus !== 'all' ? [{ id: 'status', label: STATUS_FILTER_LABELS[query.obligationStatus] }] : []),
+          ]}
+          onRemove={(id) => {
+            const next = {
+              ...query,
+              ...(id === 'period' ? { dateFrom: '', dateTo: '' } : {}),
+              ...(id === 'origin' ? { origin: 'all' as const } : {}),
+              ...(id === 'status' ? { obligationStatus: 'all' as const } : {}),
+            }
+            setDraft(next)
+            applyQuery(next)
+          }}
+          onClear={() => {
+            setDraft(DEFAULT_FINANCE_QUERY)
+            applyQuery(DEFAULT_FINANCE_QUERY)
+          }}
+          onApply={handleFilter}
+          error={filterError && (
+            <p id="finance-filter-error" role="alert" className="hm-badge-attention rounded-xl p-3 text-sm">{filterError}</p>
+          )}
+        >
+          <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 xl:grid-cols-4">
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <label htmlFor="finance-date-from" className={FIELD_LABEL}>
+                Caixa de
+              </label>
+              <input
+                id="finance-date-from"
+                ref={dateFromRef}
+                type="date"
+                value={draft.dateFrom}
+                onChange={(event) => setDraft({ ...draft, dateFrom: event.target.value })}
+                aria-invalid={filterError !== null}
+                aria-describedby={filterError ? 'finance-filter-error' : undefined}
+                className={FIELD}
+              />
+            </div>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <label htmlFor="finance-date-to" className={FIELD_LABEL}>
+                Caixa até
+              </label>
+              <input
+                id="finance-date-to"
+                type="date"
+                value={draft.dateTo}
+                onChange={(event) => setDraft({ ...draft, dateTo: event.target.value })}
+                className={FIELD}
+              />
+            </div>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <label htmlFor="finance-origin" className={FIELD_LABEL}>
+                Origem
+              </label>
+              <select
+                id="finance-origin"
+                value={draft.origin}
+                onChange={(event) =>
+                  setDraft({ ...draft, origin: event.target.value as FinanceOriginFilter })
+                }
+                className={FIELD}
+              >
+                <option value="all">Todas</option>
+                {ORIGINS.map((origin) => (
+                  <option key={origin} value={origin}>
+                    {CASH_ENTRY_ORIGIN_LABELS[origin]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <label htmlFor="finance-status" className={FIELD_LABEL}>
+                Situação da obrigação
+              </label>
+              <select
+                id="finance-status"
+                value={draft.obligationStatus}
+                onChange={(event) =>
+                  setDraft({
+                    ...draft,
+                    obligationStatus: event.target.value as FinanceObligationStatusFilter,
+                  })
+                }
+                className={FIELD}
+              >
+                {Object.entries(STATUS_FILTER_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </FilterBar>
+      </div>
+          </>
         }
         actions={
           <>
@@ -882,109 +986,6 @@ export function FinanceOverviewView({
         </section>
       ) : null}
 
-      <div aria-label="Recorte do financeiro" className="[&_input[type=search]]:hidden">
-        <FilterBar
-          search=""
-          searchLabel="Busca"
-          onSearchChange={() => {}}
-          chips={[
-            ...(query.dateFrom || query.dateTo ? [{ id: 'period', label: `Caixa de ${describePeriod(query)}` }] : []),
-            ...(query.origin !== 'all' ? [{ id: 'origin', label: CASH_ENTRY_ORIGIN_LABELS[query.origin] }] : []),
-            ...(query.obligationStatus !== 'all' ? [{ id: 'status', label: STATUS_FILTER_LABELS[query.obligationStatus] }] : []),
-          ]}
-          onRemove={(id) => {
-            const next = {
-              ...query,
-              ...(id === 'period' ? { dateFrom: '', dateTo: '' } : {}),
-              ...(id === 'origin' ? { origin: 'all' as const } : {}),
-              ...(id === 'status' ? { obligationStatus: 'all' as const } : {}),
-            }
-            setDraft(next)
-            applyQuery(next)
-          }}
-          onClear={() => {
-            setDraft(DEFAULT_FINANCE_QUERY)
-            applyQuery(DEFAULT_FINANCE_QUERY)
-          }}
-          onApply={handleFilter}
-          error={filterError && (
-            <p id="finance-filter-error" role="alert" className="hm-badge-attention rounded-xl p-3 text-sm">{filterError}</p>
-          )}
-        >
-          <div className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 lg:grid-cols-4">
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <label htmlFor="finance-date-from" className={FIELD_LABEL}>
-                Caixa de
-              </label>
-              <input
-                id="finance-date-from"
-                ref={dateFromRef}
-                type="date"
-                value={draft.dateFrom}
-                onChange={(event) => setDraft({ ...draft, dateFrom: event.target.value })}
-                aria-invalid={filterError !== null}
-                aria-describedby={filterError ? 'finance-filter-error' : undefined}
-                className={FIELD}
-              />
-            </div>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <label htmlFor="finance-date-to" className={FIELD_LABEL}>
-                Caixa até
-              </label>
-              <input
-                id="finance-date-to"
-                type="date"
-                value={draft.dateTo}
-                onChange={(event) => setDraft({ ...draft, dateTo: event.target.value })}
-                className={FIELD}
-              />
-            </div>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <label htmlFor="finance-origin" className={FIELD_LABEL}>
-                Origem
-              </label>
-              <select
-                id="finance-origin"
-                value={draft.origin}
-                onChange={(event) =>
-                  setDraft({ ...draft, origin: event.target.value as FinanceOriginFilter })
-                }
-                className={FIELD}
-              >
-                <option value="all">Todas</option>
-                {ORIGINS.map((origin) => (
-                  <option key={origin} value={origin}>
-                    {CASH_ENTRY_ORIGIN_LABELS[origin]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <label htmlFor="finance-status" className={FIELD_LABEL}>
-                Situação da obrigação
-              </label>
-              <select
-                id="finance-status"
-                value={draft.obligationStatus}
-                onChange={(event) =>
-                  setDraft({
-                    ...draft,
-                    obligationStatus: event.target.value as FinanceObligationStatusFilter,
-                  })
-                }
-                className={FIELD}
-              >
-                {Object.entries(STATUS_FILTER_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </FilterBar>
-      </div>
-
       {!data && !error ? (
         <p role="status" className="hm-surface rounded-2xl p-6 text-sm text-[var(--hm-text-secondary)]">
           Carregando o financeiro...
@@ -1171,6 +1172,9 @@ export function FinanceOverviewView({
                     label="Movimentos de caixa"
                     rows={data.cashEntries}
                     rowKey={(entry) => entry.id}
+                    openRow={(entry) => entry.obligationId
+                      ? { label: `Ver obrigação do movimento: ${entry.description}`, onClick: () => onOpenObligation(entry.obligationId!) }
+                      : undefined}
                     columns={[
                       { label: "Movimento", cell: (entry) => (
                         <>
@@ -1197,16 +1201,6 @@ export function FinanceOverviewView({
                     ]}
                     rowActions={(entry) => (
                           <div className="flex flex-wrap gap-2">
-                        {entry.obligationId ? (
-                          <button
-                            type="button"
-                            onClick={() => onOpenObligation(entry.obligationId!)}
-                            aria-label={`Ver obrigação do movimento: ${entry.description}`}
-                            className={SECONDARY_BUTTON}
-                          >
-                            Ver obrigação
-                          </button>
-                        ) : null}
                         {entry.originReservationId && onOpenReservation ? (
                           <button
                             type="button"
