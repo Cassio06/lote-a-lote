@@ -1,3 +1,4 @@
+import './operationsLayout.css'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_RESERVATION_LIST_QUERY, type ReservationListQuery } from '../../domain/reservations'
 import type { ReservationsSectionProps, ReservationsService } from '../../reservations/types'
@@ -121,7 +122,7 @@ function ReservationsWorkspace({
   }
 
   return (
-    <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
+    <div className="hm-operations mx-auto flex w-full min-w-0 flex-col gap-4">
       <PendingReservationCommandPanel
         snapshot={snapshot}
         controller={controller}

@@ -559,7 +559,7 @@ async function main() {
     // === 4. Conversão de reserva vigente via atalho em Reservas -> "Converter em venda" (CA-06) ===
     await clickButtonByText(cdp, 'Reservas', 'nav[aria-label="Navegação inferior"]')
     await waitForText(cdp, 'Cliente Reserva CA06 E2E')
-    await clickButtonByText(cdp, 'Abrir reserva: Cliente Reserva CA06 E2E')
+    await clickButtonByText(cdp, 'Abrir reserva: Cliente Reserva CA06 E2E', 'table[aria-label="Reservas"]')
     await waitForText(cdp, 'Converter em venda')
     await clickButtonByText(cdp, 'Converter em venda')
     await waitForText(cdp, 'Converter reserva em venda')
@@ -651,13 +651,14 @@ async function main() {
     await waitForText(cdp, 'Somam 4 vendas')
 
     // Recorte filtrado com resultado: prova que "Totais do recorte" soma só o recorte
-    await setInputValueBySelector(cdp, '#sale-search', 'Cliente Retida E2E')
-    await clickButtonByText(cdp, 'Aplicar')
+    await clickButtonByText(cdp, 'Filtros', 'form[aria-label="Busca e filtros"]', true)
+    await setInputValueBySelector(cdp, 'form[aria-label="Busca e filtros"] input[type="search"]', 'Cliente Retida E2E')
+    await clickButtonByText(cdp, 'Aplicar busca e filtros')
     await waitForText(cdp, 'Somam 1 venda')
 
     // Recorte filtrado sem resultado: distingue de "Nenhuma venda registrada"
-    await setInputValueBySelector(cdp, '#sale-search', 'TermoInexistenteNEG02')
-    await clickButtonByText(cdp, 'Aplicar')
+    await setInputValueBySelector(cdp, 'form[aria-label="Busca e filtros"] input[type="search"]', 'TermoInexistenteNEG02')
+    await clickButtonByText(cdp, 'Aplicar busca e filtros')
     await waitForText(cdp, 'Nenhuma venda neste recorte de busca e filtros.')
     const showedWrongEmpty = await cdp.eval(
       `document.body.innerText.includes('Nenhuma venda registrada')`,

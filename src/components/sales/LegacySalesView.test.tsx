@@ -55,9 +55,10 @@ describe('Vendas · Histórico das planilhas', () => {
     await open()
     await user.click(await screen.findByRole('button', { name: 'Próxima' }))
     expect(rpc).toHaveBeenLastCalledWith('query_legacy_sales', expect.objectContaining({ p_after: 'r2' }))
+    await user.click(screen.getByRole('button', { name: 'Filtros' }))
     fireEvent.change(screen.getByLabelText('Competência'), { target: { value: '2026-03' } })
     await user.type(screen.getByLabelText('Produto'), ' GPU ')
-    await user.click(screen.getByRole('button', { name: 'Aplicar filtros' }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
     expect(rpc).toHaveBeenLastCalledWith('query_legacy_sales', {
       p_company_id: 'empresa', p_after: null, p_month: '2026-03', p_search: 'GPU',
     })
