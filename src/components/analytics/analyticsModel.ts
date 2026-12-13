@@ -120,7 +120,7 @@ export function reasonLabel(reason: MetricUnavailableReason): string {
 export function resultAfterExpensesReasonLabel(
   reason: ResultAfterGeneralExpensesUnavailableReason,
 ): string {
-  return RESULT_AFTER_GENERAL_EXPENSES_UNAVAILABLE_REASON_LABELS[reason]
+  return RESULT_AFTER_GENERAL_EXPENSES_UNAVAILABLE_REASON_LABELS[reason].replace('da competência', 'do mês de referência')
 }
 
 export function describeResultAfterGeneralExpenses(
@@ -133,8 +133,8 @@ export function describeResultAfterGeneralExpenses(
     const deducted = formatBrlCents(metric.deductedGeneralExpensesCents)
     const note =
       metric.deductedObligationCount > 0
-        ? `Deduz ${deducted} (${metric.deductedObligationCount} despesa(s) geral(is) confirmada(s)). Não altera o lucro por competência nem o recorde.`
-        : 'Nenhuma despesa geral confirmada a deduzir (cobertura atestada). Não altera o lucro por competência nem o recorde.'
+        ? `Deduz ${deducted} (${metric.deductedObligationCount} despesa(s) geral(is) confirmada(s)). Não altera o lucro por mês de referência nem o recorde.`
+        : 'Nenhuma despesa geral confirmada a deduzir (cobertura atestada). Não altera o lucro por mês de referência nem o recorde.'
     return {
       tone,
       text,
@@ -158,7 +158,7 @@ export const CLOSING_BLOCKING_REASON_LABELS: Record<PeriodClosingBlockingReason,
   current_or_future_month_not_closable:
     'Mês em curso ou futuro não pode ser fechado. Somente competências estritamente passadas no fuso da empresa podem ser fechadas.',
   already_closed_with_current_evidence:
-    'Esta competência já possui um fechamento válido com a mesma evidência atual (nenhuma alteração nova a reconferir).',
+    'Esto mês de referência já possui um fechamento válido com a mesma evidência atual (nenhuma alteração nova a reconferir).',
 }
 
 export const CLOSING_HISTORY_STATUS_LABELS: Record<
@@ -188,12 +188,12 @@ export function describeInvalidationReason(
 ): string {
   if (reason === 'activity_changed') {
     return source === 'legacy'
-      ? 'Alteração retroativa nos registros históricos de venda da competência'
+      ? 'Alteração retroativa nos registros históricos de venda do mês de referência'
       : 'Alteração retroativa em vendas, ajustes pós-venda, recuperações de encargo ou descartes'
   }
   return source === 'legacy'
-    ? 'Alteração retroativa nas despesas históricas da competência'
-    : 'Alteração retroativa nas despesas gerais confirmadas da competência'
+    ? 'Alteração retroativa nas despesas históricas do mês de referência'
+    : 'Alteração retroativa nas despesas gerais confirmadas do mês de referência'
 }
 
 export function shortFingerprint(fingerprint: string): string {

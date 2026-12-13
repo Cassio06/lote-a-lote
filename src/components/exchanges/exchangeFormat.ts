@@ -93,3 +93,11 @@ export const PENDING_FLOWS: readonly {
     title: 'Correção depois de confirmar a troca',
   },
 ]
+
+export function describeExchangeRestriction(message: string): string {
+  return message
+    .replace(/ \(aguarda complementos de D-\d{2}\)/g, '')
+    .replace(/ aguarda definição de composição de capital e tratamento em D-07\/D-22\./g, ' ainda depende de definição de como registrar o valor pago.')
+    .replace(/ aguard(?:a|am) [^.]*\bD-\d{2}[^.]*\./g, ' ainda depende de definição.')
+    .replace(/ não está fechada no recorte aprovado\./g, ' ainda está indisponível.')
+}

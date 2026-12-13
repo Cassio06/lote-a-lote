@@ -1,3 +1,4 @@
+import { describeImportNote } from './migrationModel'
 import { useEffect, useRef, useState } from 'react'
 import { formatBrlCents } from '../../domain/acquisitions'
 import {
@@ -245,7 +246,7 @@ export function ConflictPanel({
         <Badge tone="neutral">{CONFLICT_SCOPE_LABELS[conflict.sourceScope]}</Badge>
         <Badge tone="action">Decisão só para esta linha</Badge>
       </div>
-      <p className="break-words text-xs leading-relaxed text-[var(--hm-text-secondary)]">{conflict.message}</p>
+      <p className="break-words text-xs leading-relaxed text-[var(--hm-text-secondary)]">{describeImportNote(conflict.message)}</p>
 
       {mismatchedKinds.length > 0 ? (
         <p role="note" className="hm-badge-attention rounded-lg p-2 text-[11px] leading-snug">

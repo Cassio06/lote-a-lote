@@ -723,7 +723,7 @@ async function main() {
     // Semântica física explícita + saldo a receber em aberto (sem presumir caixa nem congelar D-22)
     await waitForText(cdp, 'Sem peças em estoque · R$ 1.050,00 a receber nas revendas')
     await waitForText(cdp, 'A receber nas revendas')
-    await waitForText(cdp, 'D-22')
+    await waitForText(cdp, 'Ainda em definição')
 
     await clickButtonByText(cdp, 'Abrir venda de', 'table[aria-label="Revendas das unidades recebidas"]')
     await waitForText(cdp, 'Venda para Comprador Revenda Prazo E2E')

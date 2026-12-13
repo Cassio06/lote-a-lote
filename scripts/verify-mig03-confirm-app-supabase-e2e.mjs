@@ -639,7 +639,7 @@ async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, descript
   await waitForText(cdp, 'Lançamentos de caixa até o corte')
   await waitForText(cdp, 'Base mensal até o corte')
   if (expectedMonthly) {
-    await waitForText(cdp, 'Competência inicial')
+    await waitForText(cdp, 'Primeiro mês de referência')
     await waitForText(cdp, 'candidata a ser guardada como prova da abertura')
   } else {
     await waitForText(cdp, 'Não há histórico mensal até o corte.')
@@ -703,7 +703,7 @@ async function verifyMonthlyEvidence(pgClient, { companyId, label, ui, reviewPro
   if (reviewProof?.status !== 'available') problems.push(`revisão não devolveu available: ${JSON.stringify(reviewProof)}`)
   if (evidence.source_months_digest !== reviewProof?.sourceMonthsDigest) problems.push('digest gravado difere do devolvido pela revisão')
   if (ui.facts['Resumo da base (início)'] !== evidence.source_months_digest.slice(0, 12)) problems.push('digest exibido difere do gravado')
-  if (ui.facts['Competência inicial'] !== expected.windowLabel || evidence.window_from !== expected.windowFromMonth) problems.push('competência inicial divergente')
+  if (ui.facts['Primeiro mês de referência'] !== expected.windowLabel || evidence.window_from !== expected.windowFromMonth) problems.push('competência inicial divergente')
   if (reviewProof?.windowFromMonth !== expected.windowFromMonth) problems.push('competência da revisão divergente')
   if (String(evidence.month_count) !== ui.facts['Meses na base'] || evidence.month_count !== expected.monthCount) problems.push('número de meses divergente')
   if (reviewProof?.monthCount !== expected.monthCount) problems.push('monthCount da revisão divergente')
@@ -1654,7 +1654,7 @@ async function main() {
     const reviewProofA = await waitForReviewProof(cdp, 1)
     const uiMonthlyA = await readMonthlyRegion(cdp)
     if (
-      uiMonthlyA.facts['Competência inicial'] !== monthly.windowLabel ||
+      uiMonthlyA.facts['Primeiro mês de referência'] !== monthly.windowLabel ||
       uiMonthlyA.facts['Meses na base'] !== String(monthly.monthCount) ||
       !uiMonthlyA.text.includes('Nenhum valor financeiro é mostrado aqui')
     ) {
@@ -1984,7 +1984,7 @@ async function main() {
       throw new Error(`Revisão da Empresa B deveria devolver apenas {status:'empty'}: ${JSON.stringify(reviewProofB)}`)
     }
     const uiMonthlyB = await readMonthlyRegion(cdp)
-    if (uiMonthlyB.facts['Competência inicial'] !== undefined || uiMonthlyB.facts['Meses na base'] !== undefined) {
+    if (uiMonthlyB.facts['Primeiro mês de referência'] !== undefined || uiMonthlyB.facts['Meses na base'] !== undefined) {
       throw new Error(`Empresa B não pode exibir competência nem meses: ${JSON.stringify(uiMonthlyB)}`)
     }
     await cdp.eval(`(() => {

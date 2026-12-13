@@ -99,7 +99,7 @@ export function pluralize(count: number, singular: string, plural: string): stri
 
 export function competenceSummaryLabel(item: MigrationCompetenceSummary): string {
   if (item.precision === 'unknown' || item.competenceYear === null) {
-    return 'Sem competência'
+    return 'Sem mês de referência'
   }
   const month = String(item.competenceMonth ?? 1).padStart(2, '0')
   return `${month}/${item.competenceYear}${item.precision === 'month_only' ? ' · mês, sem dia' : ''}`

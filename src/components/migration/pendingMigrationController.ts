@@ -69,6 +69,7 @@ export interface PendingMigrationSnapshot {
 export interface PendingMigrationHandlers {
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void
+  readonly onSaved?: (message: string) => void
 }
 
 export interface PendingMigrationController {
@@ -187,6 +188,7 @@ function createController(
       resolution: { ...resolution, id: sequence, labels },
       confirmed: snapshot.confirmed + (wasConfirmed ? 1 : 0),
     })
+    if (wasConfirmed) handlers.onSaved?.('Importação registrada.')
     handlers.onPendingMarkerChanged?.()
   }
 

@@ -1,3 +1,4 @@
+import { ToastProvider } from '../ui/Toast'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -39,7 +40,7 @@ beforeEach(() => {
 describe('Resultado gerencial separado do caixa (NEG-04)', () => {
   it('mostra vendas, ajustes, recuperações e descartes com a explicação de que não é caixa', async () => {
     renderPanel()
-    const region = await screen.findByRole('region', { name: 'Resultado gerencial por competência' })
+    const region = await screen.findByRole('region', { name: 'Resultado gerencial por mês de referência' })
     expect(within(region).getByText(/separada do caixa/)).toBeInTheDocument()
     expect(within(region).getByText(/Caixa — movimentos registrados/)).toBeInTheDocument()
     expect(within(region).getByText('Receita líquida das vendas').nextElementSibling).toHaveTextContent(money('R$ 5.000,00'))
@@ -80,7 +81,7 @@ describe('Resultado gerencial separado do caixa (NEG-04)', () => {
   it('consulta com o período e recarrega quando a revisão muda', async () => {
     const fake = service()
     const view = renderPanel(fake, { dateFrom: '2026-04-01', dateTo: '2026-06-30' })
-    await screen.findByRole('region', { name: 'Resultado gerencial por competência' })
+    await screen.findByRole('region', { name: 'Resultado gerencial por mês de referência' })
     expect(fake.queryManagerialResult).toHaveBeenCalledWith('comp-1', { dateFrom: '2026-04-01', dateTo: '2026-06-30' })
     view.rerender(
       <ManagerialResultPanel companyId="comp-1" service={fake as unknown as FinanceService} dateFrom="2026-04-01" dateTo="2026-06-30" revision={1} onSessionExpired={vi.fn()} />,
@@ -210,13 +211,13 @@ describe('Financeiro: reembolso e recuperação reais no caixa, separados do res
       queryManagerialResult: vi.fn(async () => ({ ok: true as const, data: report() })),
     }
     render(
-      <FinanceSection userId="user-1" companyId="comp-1" service={fake as unknown as FinanceService} onOpenSale={onOpenSale} onSessionExpired={vi.fn()} />,
+      <ToastProvider><FinanceSection userId="user-1" companyId="comp-1" service={fake as unknown as FinanceService} onOpenSale={onOpenSale} onSessionExpired={vi.fn()} /></ToastProvider>,
     )
     const cash = await screen.findByRole('region', { name: 'Movimentos de caixa' })
     expect(within(cash).getByText('Reembolso efetivo de venda')).toBeInTheDocument()
     expect(within(cash).getByText('Recuperação documentada de encargo de venda')).toBeInTheDocument()
 
-    const managerial = await screen.findByRole('region', { name: 'Resultado gerencial por competência' })
+    const managerial = await screen.findByRole('region', { name: 'Resultado gerencial por mês de referência' })
     expect(cash).not.toContainElement(managerial)
     expect(managerial).not.toContainElement(cash)
     expect(within(managerial).getByText(/não há dinheiro entrando ou saindo/)).toBeInTheDocument()

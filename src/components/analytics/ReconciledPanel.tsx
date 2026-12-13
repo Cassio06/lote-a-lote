@@ -6,7 +6,7 @@ import { Card, EmptyNote, Notice, ShortList } from './analyticsUi'
 import { ROW_CLASS, SMALL_TEXT } from './analyticsStyles'
 
 const MATCH_REASON_LABELS: Record<CrossSourceOverlapDiagnostic['matchReasons'][number], string> = {
-  same_competence_month: 'mesmo mês de competência',
+  same_competence_month: 'mesmo mês de referência',
   similar_title: 'título parecido',
   equal_revenue: 'mesmo valor de venda',
 }

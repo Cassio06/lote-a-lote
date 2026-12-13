@@ -764,7 +764,7 @@ export function createFixturePeriodClosingService(options?: {
         return {
           ok: false,
           code: 'conflict',
-          message: 'closing_evidence_stale: evidência da competência mudou após a conferência.',
+          message: 'closing_evidence_stale: evidência do mês de referência mudou após a conferência.',
         }
       }
 

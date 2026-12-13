@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { ToastProvider } from '../ui/Toast'
+import { fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { OPENING_CONTRACT_VERSION, OPENING_LIMITS, parseBrowserMigrationBatch } from '../../migration'
@@ -15,6 +16,11 @@ import {
 } from './openingTestService'
 import { resetAllPendingMigrationControllers } from './pendingMigrationController'
 import type { OpeningReadService } from './useOpeningSession'
+
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 type User = ReturnType<typeof userEvent.setup>
 

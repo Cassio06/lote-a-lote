@@ -22,7 +22,7 @@ export function MonthLedger({ rows, selectedKey, showCash, recordKeys, recordIsT
   }
   return (
     <DataTable
-      label={`Meses da janela, com fechamento, cobertura, faturamento, lucro por competência, margem, retorno sobre o custo${showCash ? ' e saldo de caixa efetivo' : ''}.`}
+      label={`Meses da janela, com fechamento, cobertura, faturamento, lucro por mês de referência, margem, retorno sobre o custo${showCash ? ' e saldo de caixa efetivo' : ''}.`}
       rows={rows}
       rowKey={(row) => row.key}
       openRow={(row) => ({ label: `Ver evidências de ${row.longLabel}`, onClick: () => onSelect(row.key) })}
@@ -37,7 +37,7 @@ export function MonthLedger({ rows, selectedKey, showCash, recordKeys, recordIsT
         ) },
         { label: "Fechamento e cobertura", cell: (row) => <TagList tags={row.tags} label={`Estado de ${row.label}`} /> },
         { label: "Faturamento", numeric: true, cell: (row) => <MetricText display={describeMoney(row.revenue)} /> },
-        { label: "Lucro por competência", numeric: true, cell: (row) => <MetricText display={describeMoney(row.profit)} /> },
+        { label: "Lucro por mês de referência", numeric: true, cell: (row) => <MetricText display={describeMoney(row.profit)} /> },
         { label: "Margem", numeric: true, cell: (row) => <MetricText display={describePercent(row.margin)} /> },
         { label: "Retorno sobre custo", numeric: true, cell: (row) => <MetricText display={describePercent(row.roi)} /> },
         ...(showCash ? [{ label: "Caixa efetivo (saldo)", numeric: true, cell: (row: MonthRow) => (

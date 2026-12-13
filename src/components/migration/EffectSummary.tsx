@@ -1,3 +1,4 @@
+import { describeImportNote } from './migrationModel'
 import { formatBrlCents } from '../../domain/acquisitions'
 import { StatStrip } from '../ui/StatStrip'
 import type {
@@ -35,7 +36,7 @@ export function CompetenceTable({ items }: { readonly items: readonly MigrationC
     return null
   }
   return (
-    <ul aria-label="Resumo por competência" className="flex min-w-0 flex-col gap-2">
+    <ul aria-label="Resumo por mês de referência" className="flex min-w-0 flex-col gap-2">
       {items.map((item) => (
         <li key={item.competenceKey} className="hm-surface-subtle flex min-w-0 flex-col gap-1.5 rounded-xl p-3 text-xs">
           <p className="text-sm font-semibold text-[var(--hm-text)]">{competenceSummaryLabel(item)}</p>
@@ -108,7 +109,7 @@ export function PendingPoliciesNote() {
         <li>Vincular “operação em andamento” a uma aquisição real.</li>
         <li>Desfazer um lote confirmado. A exclusão em cascata continua proibida.</li>
         <li>Confirmar zeros em massa e exportar o relatório: aguardam decisão de produto.</li>
-        <li>Estoque inicial e saldos de abertura: MIG-03. Fotografias patrimoniais: MIG-04.</li>
+        <li>O estoque e os saldos iniciais são registrados na etapa Abertura. O histórico de patrimônio está previsto para uma etapa futura.</li>
       </ul>
     </details>
   )
@@ -175,7 +176,7 @@ export function BlockerList({
           >
             <span className="min-w-0 break-words">
               <strong>{labels[error.rowId!] ?? 'Linha'}: </strong>
-              {error.message}
+              {describeImportNote(error.message)}
             </span>
             <button
               type="button"

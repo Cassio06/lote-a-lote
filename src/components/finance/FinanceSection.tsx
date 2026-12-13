@@ -1,3 +1,4 @@
+import { useToast } from '../ui/Toast'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_FINANCE_QUERY, type FinanceQuery } from '../../domain/finance'
 import type { FinanceService } from '../../finance/types'
@@ -62,6 +63,7 @@ function FinanceWorkspace({
   onSessionExpired,
   onPendingMarkerChanged,
 }: FinanceSectionProps & { readonly service: FinanceService }) {
+  const { show } = useToast()
   // O marcador pendente é lido já na primeira renderização, antes de qualquer ação possível.
   const controller = useMemo(
     () => getPendingFinanceController(service, userId, companyId),
@@ -73,8 +75,8 @@ function FinanceWorkspace({
   const [query, setQuery] = useState<FinanceQuery>(() => initialQuery ?? DEFAULT_FINANCE_QUERY)
 
   useEffect(() => {
-    controller.setHandlers({ onSessionExpired, onPendingMarkerChanged })
-  }, [controller, onPendingMarkerChanged, onSessionExpired])
+    controller.setHandlers({ onSessionExpired, onPendingMarkerChanged, onSaved: (message) => show(message, 'success') })
+  }, [controller, onPendingMarkerChanged, onSessionExpired, show])
 
   const resolution = snapshot.resolution
   const resolutionRef = useRef<HTMLDivElement>(null)

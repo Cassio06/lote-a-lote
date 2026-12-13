@@ -341,7 +341,7 @@ export function ObligationDetailView({
                     : 'Sem vencimento informado'}
                 </dd>
                 <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-                  Competência: {formatIsoDatePtBr(obligation.competenceDate)}
+                  Mês de referência: {formatIsoDatePtBr(obligation.competenceDate)}
                 </dd>
               </div>
             </dl>

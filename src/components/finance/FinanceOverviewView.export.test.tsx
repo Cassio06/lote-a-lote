@@ -1,3 +1,4 @@
+import { ToastProvider } from '../ui/Toast'
 import { StrictMode } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -148,7 +149,7 @@ function setup(
       />
     </StrictMode>
   )
-  return { exportEntries, queryOverview, onSessionExpired, view, ...render(view()) }
+  return { exportEntries, queryOverview, onSessionExpired, view, ...render(view(), { wrapper: ToastProvider }) }
 }
 
 const CASH_BUTTON = 'Exportar caixa efetivo (CSV)'

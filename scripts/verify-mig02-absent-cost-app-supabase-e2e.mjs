@@ -522,7 +522,7 @@ async function main() {
     }
 
     // === 2. Em branco sem escolha continua pendente; zero sem confirmação também ===
-    await clickButtonByText(cdp, 'Conferir o lote (pré-voo)')
+    await clickButtonByText(cdp, 'Conferir o lote')
     await waitForText(cdp, 'O lote ainda tem pendências')
     await waitForText(cdp, 'Custo unitário não informado')
     await waitForText(cdp, 'Falta confirmar o zero')

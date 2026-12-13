@@ -1,3 +1,4 @@
+import { useToast } from '../ui/Toast'
 import '../reservations/operationsLayout.css'
 import { PageHeader } from '../layout/PageHeader'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -70,6 +71,7 @@ function ExchangesWorkspace({
   onPendingMarkerChanged,
   onViewedExchangeChange,
 }: ExchangesSectionShellProps & { readonly service: ExchangesService }) {
+  const { show } = useToast()
   // O marcador pendente é lido já na primeira renderização, antes de qualquer ação possível.
   const controller = useMemo(
     () => getPendingExchangeController(service, userId, companyId),
@@ -87,8 +89,8 @@ function ExchangesWorkspace({
   const headingRef = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
-    controller.setHandlers({ onSessionExpired, onPendingMarkerChanged })
-  }, [controller, onPendingMarkerChanged, onSessionExpired])
+    controller.setHandlers({ onSessionExpired, onPendingMarkerChanged, onSaved: (message) => show(message, 'success') })
+  }, [controller, onPendingMarkerChanged, onSessionExpired, show])
 
   const resolution = snapshot.resolution
 

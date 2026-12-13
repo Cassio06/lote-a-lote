@@ -240,7 +240,7 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
           <Stat label="Custo reconhecido">
             <MetricText display={describeMoney(row.cost)} showNote />
           </Stat>
-          <Stat label="Lucro por competência" note="Antes de despesas gerais (base do recorde)">
+          <Stat label="Lucro por mês de referência" note="Antes de despesas gerais (base do recorde)">
             <MetricText display={profit} showNote />
           </Stat>
           <Stat label="Margem">
@@ -262,7 +262,7 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
                       ? row.resultAfterGeneralExpenses.reason
                       : 'legacy_expense_deduction_disabled_pending_mig03_d11_d18'
                   ]
-                : 'Não são deduzidas do lucro por competência. Entram apenas no cartão separado de resultado após despesas gerais quando o fechamento atesta a cobertura.'
+                : 'Não são deduzidas do lucro por mês de referência. Entram apenas no cartão separado de resultado após despesas gerais quando o fechamento atesta a cobertura.'
             }
           >
             {formatBrlCents(row.generalExpensesReferenceCents)}
@@ -278,7 +278,7 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
           {row.source === 'operational' ? (
             <Stat
               label="Resultado após despesas gerais"
-              note="Indicador separado do lucro por competência (política v1)."
+              note="Indicador separado do lucro por mês de referência (política v1)."
             >
               <MetricText
                 display={describeResultAfterGeneralExpenses(row.resultAfterGeneralExpenses)}
@@ -307,7 +307,7 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
             O que compõe o mês
           </h3>
           {row.evidence.every((item) => item.count === 0) ? (
-            <EmptyNote>Nenhum fato de venda, ajuste ou descarte nesta competência.</EmptyNote>
+            <EmptyNote>Nenhum fato de venda, ajuste ou descarte neste mês de referência.</EmptyNote>
           ) : (
             <dl className="grid grid-cols-2 gap-2 md:grid-cols-4">
               {row.evidence.map((item) => (

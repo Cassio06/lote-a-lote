@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 /**
  * Painel de recuperação para confirmação de fechamento mensal com resultado incerto ou
  * retomada após recarga (F5).
@@ -27,6 +29,7 @@ export function PendingPeriodClosingPanel({
   snapshot,
   controller,
 }: PendingPeriodClosingPanelProps) {
+  const [confirmation, setConfirmation] = useState<boolean>(false)
   const { marker, attempt, activity, detail, attention } = snapshot
   const headingRef = useRef<HTMLHeadingElement>(null)
   const seenAttention = useRef(attention)
@@ -92,7 +95,7 @@ export function PendingPeriodClosingPanel({
       {attempt ? (
         <dl className="grid min-w-0 grid-cols-1 gap-2 min-[380px]:grid-cols-2">
           <div className="hm-surface-subtle min-w-0 rounded-xl p-2.5">
-            <dt className="text-xs text-[var(--hm-text-secondary)]">Competência e fonte</dt>
+            <dt className="text-xs text-[var(--hm-text-secondary)]">Mês de referência e fonte</dt>
             <dd className="mt-0.5 text-sm font-bold break-words text-[var(--hm-text)]">
               {attempt.competenceLabel} · {attempt.sourceLabel}
             </dd>
@@ -157,14 +160,29 @@ export function PendingPeriodClosingPanel({
               Reenviar com a mesma chave
             </button>
           ) : null}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void controller.abandon()}
-            className={`${ATTENTION_BUTTON} min-h-12 w-full sm:w-auto`}
-          >
-            Abandonar tentativa
-          </button>
+          <>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirmation(true)}
+              className={`${ATTENTION_BUTTON} min-h-12 w-full sm:w-auto`}
+            >
+              Abandonar tentativa
+            </button>
+            <ConfirmDialog
+              open={confirmation}
+              title="Cancelar esta tentativa?"
+              description="Se ainda estiver pendente, a tentativa será cancelada de forma definitiva. Uma gravação já concluída será preservada."
+              confirmLabel="Confirmar cancelamento"
+              cancelLabel="Voltar"
+              tone="danger"
+              onConfirm={() => {
+                setConfirmation(false)
+                void controller.abandon()
+              }}
+              onCancel={() => setConfirmation(false)}
+            />
+          </>
         </div>
       ) : null}
     </section>

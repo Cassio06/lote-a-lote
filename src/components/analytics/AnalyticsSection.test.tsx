@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { ToastProvider } from '../ui/Toast'
+import { fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { formatBrlCents } from '../../domain/acquisitions'
@@ -10,6 +11,11 @@ import {
   FIXTURE_OPERATIONAL_QUERY,
   createFixtureAnalyticsService,
 } from './analyticsFixtures'
+
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 /** O DOM normaliza o espaço sem quebra de `formatBrlCents`; o texto esperado precisa ser igual. */
 const money = (cents: number) => formatBrlCents(BigInt(cents)).replace(/\u00A0/g, ' ')
@@ -122,7 +128,7 @@ describe('BI-01 · tela de Inteligência', () => {
       await loaded()
       const legend = screen.getByLabelText('Legenda do gráfico')
       expect(within(legend).getByText('Faturamento', { selector: 'dt' })).toBeInTheDocument()
-      expect(within(legend).getByText('Lucro por competência', { selector: 'dt' })).toBeInTheDocument()
+      expect(within(legend).getByText('Lucro por mês de referência', { selector: 'dt' })).toBeInTheDocument()
       expect(within(legend).getByText('Caixa efetivo', { selector: 'dt' })).toBeInTheDocument()
       expect(within(legend).getByText(/Não é lucro nem dinheiro recebido/)).toBeInTheDocument()
       expect(within(legend).getByText(/Não redistribui o lucro/)).toBeInTheDocument()
@@ -223,7 +229,7 @@ describe('BI-01 · tela de Inteligência', () => {
       await loaded()
       await user.click(chartButton('dezembro de 2025'))
       const panel = (await screen.findByRole('heading', { name: 'Evidências de dezembro de 2025' })).closest('section')!
-      expect(within(panel).getByText('Nenhum fato de venda, ajuste ou descarte nesta competência.')).toBeInTheDocument()
+      expect(within(panel).getByText('Nenhum fato de venda, ajuste ou descarte neste mês de referência.')).toBeInTheDocument()
       expect(within(panel).getByText('Nenhum registro operacional vinculado a dezembro de 2025.')).toBeInTheDocument()
       expect(within(panel).getByText('Sem movimento de caixa neste mês.')).toBeInTheDocument()
     })
@@ -257,7 +263,7 @@ describe('BI-01 · tela de Inteligência', () => {
       expect(within(panel).getByText(money(382500))).toBeInTheDocument()
       expect(within(panel).getByText(/1 movimento\(s\) de venda mista ou sem vínculo verificável/)).toBeInTheDocument()
 
-      const gaps = screen.getByRole('region', { name: 'Lacunas de atribuição' })
+      const gaps = screen.getByRole('region', { name: 'Valores sem origem identificada' })
       expect(within(gaps).getByText('Movimentos de caixa sem atribuição')).toBeInTheDocument()
       expect(within(gaps).getByText(/permanecem no nível da empresa/)).toBeInTheDocument()
       expect(screen.getByRole('button', { name: /Filtrando por PC Gamer/ })).toBeDisabled()
@@ -385,7 +391,7 @@ describe('BI-01 · tela de Inteligência', () => {
       const record = screen.getByRole('region', { name: 'Recorde de lucro mensal' })
       expect(within(record).getByText('Nenhum mês parcial ou sem verificação disputa o recorde nesta janela.')).toBeInTheDocument()
       expect(within(record).getByText('Todos os meses da janela entraram na comparação.')).toBeInTheDocument()
-      expect(screen.getByText('Nenhuma lacuna de atribuição no recorte atual.')).toBeInTheDocument()
+      expect(screen.getByText('Nenhum valor sem origem identificada no período.')).toBeInTheDocument()
     })
 
     it('mostra o estado vazio da origem quando nada foi vendido na janela', async () => {
@@ -517,7 +523,7 @@ describe('BI-01 · tela de Inteligência', () => {
       const label = chartButton('maio de 2026').getAttribute('aria-label')!
       expect(label).toContain('Prejuízo')
       expect(label).toContain(`Faturamento: ${formatBrlCents(85000n)}`)
-      expect(label).toContain(`Lucro por competência: ${formatBrlCents(-47000n)} (resultado negativo)`)
+      expect(label).toContain(`Lucro por mês de referência: ${formatBrlCents(-47000n)} (resultado negativo)`)
       expect(label).toContain('Caixa efetivo, saldo do mês')
       expect(chartButton('dezembro de 2025').getAttribute('aria-label')).toContain('Indisponível. Sem dados no período')
       expect(chartButton('março de 2026').getAttribute('aria-label')).toContain('Recorde de lucro, em empate')
