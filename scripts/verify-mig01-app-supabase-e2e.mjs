@@ -884,7 +884,7 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav) {
   }
   if (checkMobileNav) {
     if (
-      metrics.navCount !== 6 ||
+      metrics.navCount !== 5 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||
@@ -1577,7 +1577,7 @@ async function main() {
       }
     })
 
-    // === 1. Mobile 320px: login, barra com 6 destinos e acesso à Importação via Início ===
+    // === 1. Mobile 320px: login, barra com cinco botões e acesso à Importação via Início ===
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 320,
       height: 680,

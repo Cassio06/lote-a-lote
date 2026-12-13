@@ -541,7 +541,7 @@ async function assertLayout(cdp, label, mobileNav) {
   if (metrics.scrollWidth > metrics.width) {
     throw new Error(`Overflow horizontal em "${label}": scrollWidth=${metrics.scrollWidth} > ${metrics.width}`)
   }
-  if (mobileNav && (metrics.navCount !== 6 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width)) {
+  if (mobileNav && (metrics.navCount !== 5 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width)) {
     throw new Error(`Navegação inferior inválida em "${label}": ${JSON.stringify(metrics)}`)
   }
   return metrics

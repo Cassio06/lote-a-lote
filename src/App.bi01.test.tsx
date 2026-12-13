@@ -270,17 +270,17 @@ describe('App · BI-01 Inteligência', () => {
   })
 
   describe('acesso e janela inicial', () => {
-    it('abre pela navegação lateral, atalho do Início e mantém exatamente seis destinos na barra inferior', async () => {
+    it('abre pela navegação lateral e pelo atalho do Início, com cinco botões na barra inferior', async () => {
       const { user } = renderApp()
 
       const bottomNav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
-      expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
+      expect(within(bottomNav).getAllByRole('button')).toHaveLength(5)
       expect(within(bottomNav).queryByRole('button', { name: 'Inteligência' })).not.toBeInTheDocument()
 
-      // Celular: o Início oferece o atalho; a barra inferior segue com seis destinos.
+      // O Início oferece o atalho no celular.
       await user.click(await screen.findByRole('button', { name: 'Abrir inteligência' }))
       expect(await screen.findByRole('heading', { level: 1, name: 'Inteligência' })).toBeInTheDocument()
-      expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
+      expect(within(bottomNav).getAllByRole('button')).toHaveLength(5)
 
       // Desktop: a navegação lateral marca o destino atual.
       const sidebar = screen.getByRole('navigation', { name: 'Navegação principal' })

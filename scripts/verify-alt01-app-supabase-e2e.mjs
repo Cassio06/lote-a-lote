@@ -285,7 +285,7 @@ async function assertLayout(cdp, label, { mobileNav }) {
     throw new Error(`Overflow horizontal em "${label}": scrollWidth=${metrics.scrollWidth} > ${metrics.width}`)
   }
   if (mobileNav) {
-    if (metrics.navCount !== 6 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width) {
+    if (metrics.navCount !== 5 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width) {
       throw new Error(`Navegação inferior inválida em "${label}": ${JSON.stringify(metrics)}`)
     }
     if (metrics.navLabels.some((text) => /Alertas|Inteligência/.test(text))) {
@@ -993,7 +993,7 @@ async function main() {
     await selectViewTab(cdp, 'Avisos')
     await waitQueue(cdp)
 
-    // Celular: atalho do Início com contador; a barra inferior segue com seis destinos.
+    // Celular: atalho do Início com contador e barra inferior com cinco botões.
     await clickButton(cdp, 'Início', 'nav[aria-label="Navegação inferior"]')
     await waitForText(cdp, 'Abrir alertas')
     const shortcut = await cdp.eval(`(() => { const b = Array.from(document.querySelectorAll('main button')).find((x) => /^Abrir alertas/.test(x.getAttribute('aria-label') || x.innerText)); return b ? { name: b.getAttribute('aria-label') || b.innerText.trim(), counter: b.querySelector('[data-testid="alertas-contador-inicio"]')?.textContent.trim() ?? null } : null })()`)

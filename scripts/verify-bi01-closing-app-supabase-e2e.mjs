@@ -15,7 +15,7 @@
  *   sem reenviar, "Retomada após recarga" e "Verificar no servidor";
  * - Mês em curso bloqueado no fuso da empresa e fechamento da conferência por teclado (`Escape`);
  * - Isolamento de sessão/empresa (limpeza no logout + login na Empresa B sem vazamento);
- * - Layout responsivo em 1280 px e 320 px (barra inferior com 6 destinos, sem overflow/recorte e alvos >= 44 px).
+ * - Layout responsivo em 1280 px e 320 px (barra inferior com cinco botões, sem overflow/recorte e alvos >= 44 px).
  *
  * Este script NUNCA inicia nem para contêineres Docker/Supabase: consome apenas `SUPABASE_URL`,
  * `SUPABASE_PUBLISHABLE_KEY` (ou `SUPABASE_ANON_KEY`), `SUPABASE_SERVICE_ROLE_KEY` e `DATABASE_URL`
@@ -456,7 +456,7 @@ async function assertLayout(cdp, label, { mobileNav }) {
   }
   if (mobileNav) {
     if (
-      metrics.navCount !== 6 ||
+      metrics.navCount !== 5 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||

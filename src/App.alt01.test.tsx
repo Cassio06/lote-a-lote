@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
@@ -182,10 +182,10 @@ describe('App · ALT-01 Alertas de estoque', () => {
     vi.unstubAllGlobals()
   })
 
-  it('verifica ao abrir sem bloquear o Início, mostra o contador e mantém seis destinos na barra inferior', async () => {
+  it('verifica ao abrir sem bloquear o Início e mostra o contador na barra, na folha e na lateral', async () => {
     const service = createFixtureStockAlertsService()
     const hold = service.holdNext('evaluateOnAppOpen')
-    renderApp({ alerts: service })
+    const { user } = renderApp({ alerts: service })
 
     // A rota inicial aparece enquanto a verificação ainda não respondeu.
     expect(await screen.findByRole('heading', { level: 1, name: 'Loja Alertas ALT-01' })).toBeInTheDocument()
@@ -201,8 +201,36 @@ describe('App · ALT-01 Alertas de estoque', () => {
     expect(service.callsOf('evaluateOnAppOpen')[0]!.args[0]).toEqual({ companyId: FIXTURE_COMPANY_ID, trigger: 'app_open' })
 
     const bottom = screen.getByRole('navigation', { name: 'Navegação inferior' })
-    expect(within(bottom).getAllByRole('button')).toHaveLength(6)
-    expect(within(bottom).queryByRole('button', { name: /Alertas/ })).not.toBeInTheDocument()
+    expect(within(bottom).getAllByRole('button')).toHaveLength(5)
+    for (const name of ['Início', 'Estoque', 'Vendas', 'Reservas']) {
+      expect(within(bottom).getByRole('button', { name })).toBeVisible()
+    }
+    const more = within(bottom).getByRole('button', { name: 'Mais, 5 avisos na fila' })
+    expect(within(more).getByText('5')).toBeVisible()
+    const sheet = document.querySelector<HTMLDialogElement>('#mobile-more')!
+    // JSDOM only implements the open attribute. Chromium supplies the modal and cancel event.
+    sheet.showModal = () => { sheet.open = true }
+    sheet.close = () => { sheet.open = false }
+    await user.click(more)
+    expect(screen.getByRole('dialog', { name: 'Mais seções' })).toBe(sheet)
+    const close = within(sheet).getByRole('button', { name: 'Fechar' })
+    expect(close).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(within(sheet).getByRole('button', { name: 'Importação' })).toHaveFocus()
+    await user.tab()
+    expect(close).toHaveFocus()
+    fireEvent(sheet, new Event('cancel', { cancelable: true }))
+    expect(sheet).not.toHaveAttribute('open')
+    expect(more).toHaveFocus()
+    await user.click(more)
+    await user.click(sheet)
+    expect(sheet).not.toHaveAttribute('open')
+    await user.click(more)
+    const alerts = within(sheet).getByRole('button', { name: 'Alertas, 5 avisos na fila' })
+    expect(within(alerts).getByText('5')).toBeVisible()
+    await user.click(alerts)
+    expect(sheet).not.toHaveAttribute('open')
+    expect(more).toHaveAttribute('aria-current', 'page')
   })
 
   it('não repete a verificação ao abrir a tela de Alertas e atualiza o contador quando a fila muda', async () => {

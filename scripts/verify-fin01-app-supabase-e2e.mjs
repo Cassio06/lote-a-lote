@@ -210,7 +210,7 @@ async function assertNoHorizontalOverflow(cdp, contextLabel, checkMobileNav = fa
   }
   if (checkMobileNav) {
     if (
-      metrics.navCount !== 6 ||
+      metrics.navCount !== 5 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||
@@ -425,7 +425,8 @@ async function main() {
     const navMetrics320 = await assertNoHorizontalOverflow(cdp, 'Início 320px', true)
 
     // 5. P1.1 — Compra à vista no App real + falha de sessionStorage bloqueia envio (0 efeitos no banco) e recuperação preserva chave
-    await clickButtonByText(cdp, 'Aquisições', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Aquisições', '#mobile-more[open]')
     await waitForText(cdp, 'Base EST-03 E2E 101')
     await clickButtonByText(cdp, 'Nova aquisição')
     await waitForText(cdp, 'Nova aquisição — Dados da compra')
@@ -531,7 +532,8 @@ async function main() {
     }
 
     // 6. P1.2 — 101 custos diretos elegíveis no Financeiro em 320px, paginação até o 101º mais antigo, liquidação e atualização da lista
-    await clickButtonByText(cdp, 'Financeiro', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Financeiro', '#mobile-more[open]')
     await waitForText(cdp, 'Custos de peças sem obrigação vinculada (101)')
     await waitForText(cdp, 'Mostrando 1–25 de 101 custos diretos elegíveis · página 1 de 5.')
     const finPage1Metrics = await assertNoHorizontalOverflow(cdp, 'Financeiro pág 1 (320px)', true)

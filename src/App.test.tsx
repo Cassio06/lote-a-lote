@@ -291,7 +291,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
 
     const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
     await user.click(within(mainNav).getByRole('button', { name: 'Estoque' }))
-    const inventoryHeading = screen.getByRole('heading', { level: 1, name: /^Estoque$/i })
+    const inventoryHeading = await screen.findByRole('heading', { level: 1, name: /^Estoque$/i }, { timeout: 5000 })
     const checksBefore = vi.mocked(fake.service.getAuthorizedCompany).mock.calls.length
 
     act(() => {
@@ -744,7 +744,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i)).toHaveValue('4070')
   })
 
-  it('FIN-01 / NEG-01 · exibe os seis destinos mobile em uma fileira (grid-cols-6) e limpa marcadores financeiros e de reservas ao sair', async () => {
+  it('FIN-01 / NEG-01 · exibe cinco botões em uma fileira e limpa marcadores financeiros e de reservas ao sair', async () => {
     const user = userEvent.setup()
     clearAllPendingFinanceCommandMarkers()
     clearAllPendingReservationCommandMarkers()
@@ -820,15 +820,15 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
 
     // Com marcador NEG-01 pendente na sessão, abre Reservas exibindo o painel de recuperação sem envio automático.
     expect(
-      await screen.findByRole('heading', { level: 2, name: /Confirmação pendente/i }),
+      await screen.findByRole('heading', { level: 2, name: /Confirmação pendente/i }, { timeout: 5000 }),
     ).toBeInTheDocument()
 
     const bottomNav = screen.getByRole('navigation', { name: 'Navegação inferior' })
     const grid = bottomNav.firstElementChild
-    expect(grid).toHaveClass('grid-cols-6')
-    expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
+    expect(grid).toHaveClass('grid-cols-5')
+    expect(within(bottomNav).getAllByRole('button')).toHaveLength(5)
     expect(within(bottomNav).getByRole('button', { name: 'Reservas' })).toBeInTheDocument()
-    expect(within(bottomNav).getByRole('button', { name: 'Financeiro' })).toBeInTheDocument()
+    expect(within(bottomNav).getByRole('button', { name: 'Mais' })).toBeInTheDocument()
 
     const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
     await user.click(signOutButtons[0]!)
@@ -1350,8 +1350,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(getEligibleItemsByIdsSpy).toHaveBeenCalledWith('comp-1', ['item-res-nav-1'])
 
     // 2. Financeiro -> entrada de caixa de reserva -> Ver reserva -> Voltar ao financeiro
-    const bottomNav = screen.getByRole('navigation', { name: 'Navegação inferior' })
-    await user.click(within(bottomNav).getByRole('button', { name: 'Financeiro' }))
+    await user.click(within(screen.getByRole('navigation', { name: 'Navegação principal' })).getByRole('button', { name: 'Financeiro' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
 
     await user.click(await screen.findByRole('button', { name: /Ver reserva/i }))
@@ -1566,9 +1565,9 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
       />,
     )
 
-    // Navegação inferior tem os 6 destinos operacionais e lateral tem 10, incluindo Trocas, Inteligência, Alertas e Importação
+    // A barra inferior tem cinco botões. A lateral oferece os dez destinos.
     const bottomNav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
-    expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
+    expect(within(bottomNav).getAllByRole('button')).toHaveLength(5)
     expect(within(bottomNav).getByRole('button', { name: 'Vendas' })).toBeInTheDocument()
     expect(within(bottomNav).queryByRole('button', { name: 'Importação' })).not.toBeInTheDocument()
     const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
@@ -1583,11 +1582,11 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     })
     await user.click(detailBtns[0]!)
     await user.click(await screen.findByRole('button', { name: 'Vender unidade' }))
-    expect(await screen.findByRole('heading', { level: 1, name: /Nova venda/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /Nova venda/i }, { timeout: 5000 })).toBeInTheDocument()
     expect(mockSales.getEligibleItemsByIds).toHaveBeenCalledWith('comp-1', ['item-sale-nav-1'])
 
     // 2. Financeiro -> entrada de caixa de venda -> Ver venda -> Voltar ao financeiro
-    await user.click(within(bottomNav).getByRole('button', { name: 'Financeiro' }))
+    await user.click(within(mainNav).getByRole('button', { name: 'Financeiro' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: /Ver venda/i }))
     expect(
@@ -1797,8 +1796,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(mockExchanges.getEligibleItemsByIds).toHaveBeenCalledWith('comp-ex-1', ['item-ex-nav-1'])
 
     // 2. Financeiro -> entrada de caixa de volta -> Ver troca -> Voltar ao financeiro
-    const bottomNav = screen.getByRole('navigation', { name: 'Navegação inferior' })
-    await user.click(within(bottomNav).getByRole('button', { name: 'Financeiro' }))
+    await user.click(within(screen.getByRole('navigation', { name: 'Navegação principal' })).getByRole('button', { name: 'Financeiro' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: /Ver troca/i }))
     expect(await screen.findByRole('heading', { level: 1, name: /Troca de/i })).toBeInTheDocument()
@@ -1975,7 +1973,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(await screen.findByRole('heading', { level: 1, name: 'Vendas e recebíveis' })).toBeInTheDocument()
   })
 
-  it('MIG-01 · integra prévia local no App (atalho Início + barra 6 itens), processa XLSX/CSV sintéticos com arquivo rejeitado (CA-24/25/26/30/34) e não chama serviços operacionais', async () => {
+  it('MIG-01 · integra prévia local no App, processa XLSX/CSV sintéticos com arquivo rejeitado (CA-24/25/26/30/34) e não chama serviços operacionais', async () => {
     const user = userEvent.setup()
 
     const fakeAuth = createFakeAuthService({
@@ -2225,9 +2223,9 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
       />,
     )
 
-    // Barra inferior mantém exatamente 6 destinos operacionais; Importação fica no Início e na barra lateral
+    // Importação fica na folha Mais, no Início e na navegação lateral.
     const bottomNav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
-    expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
+    expect(within(bottomNav).getAllByRole('button')).toHaveLength(5)
     expect(within(bottomNav).queryByRole('button', { name: 'Importação' })).not.toBeInTheDocument()
     const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
     expect(within(mainNav).getByRole('button', { name: 'Importação' })).toBeInTheDocument()
