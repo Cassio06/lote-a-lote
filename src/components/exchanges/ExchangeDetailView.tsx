@@ -251,7 +251,7 @@ export function ExchangeDetailView({
         title={`Troca de ${formatIsoDatePtBr(exchange.exchangeDate)}`}
         headingRef={headingRef}
         context={<>
-          {exchange.counterpartyName ?? 'Contraparte não informada'}
+          {exchange.counterpartyName ?? 'Outra parte não informada'}
           {exchange.counterpartyContact ? ` · ${exchange.counterpartyContact}` : ''} ·{' '}
           {EXCHANGE_ALLOCATION_MODE_LABELS[exchange.allocationMode]} · registrada em{' '}
           {formatTimestampPtBr(exchange.recordedAt)}
@@ -293,13 +293,13 @@ export function ExchangeDetailView({
         <StatStrip items={[
           { label: 'Receita na troca', value: formatBrlCents(exchange.recognizedRevenueOnExchangeCents, 'Sem dado') },
           { label: 'Lucro na troca', value: formatBrlCents(exchange.recognizedProfitOnExchangeCents, 'Sem dado') },
-          { label: 'Valores atribuídos', value: `${formatBrlCents(exchange.deliveredAgreedTotalCents)} → ${formatBrlCents(exchange.receivedAgreedTotalCents)}`, note: `Diferença com a volta: ${formatDifference(exchange.agreedBalanceDifferenceCents)}` },
+          { label: 'Valores combinados', value: `${formatBrlCents(exchange.deliveredAgreedTotalCents)} → ${formatBrlCents(exchange.receivedAgreedTotalCents)}`, note: `Diferença com a volta: ${formatDifference(exchange.agreedBalanceDifferenceCents)}` },
           { label: 'Revendas', value: `${exchange.resoldUnitCount} de ${exchange.receivedItemCount}`, note: `Lucro acumulado: ${formatProfit(exchange.accumulatedRealizedProfitCents)}` },
         ]} />
         {exchange.evidenceSummary || exchange.notes ? (
           <dl className={FACTS_GRID}>
             {exchange.evidenceSummary ? (
-              <Fact label="Evidência" value={exchange.evidenceSummary} />
+              <Fact label="Comprovante ou referência" value={exchange.evidenceSummary} />
             ) : null}
             {exchange.notes ? <Fact label="Observações" value={exchange.notes} /> : null}
           </dl>
@@ -364,14 +364,14 @@ export function ExchangeDetailView({
                 {OPERATIONAL_STATUS_LABELS[line.operationalStatusAfter]}
               </>}>{line.sku} · {line.title}</RecordValue>
             ) },
-            { label: 'Custo-base', numeric: true, cell: (line) => formatBrlCents(line.allocatedCostCents, 'Sem dado') },
+            { label: 'Custo de entrada', numeric: true, cell: (line) => formatBrlCents(line.allocatedCostCents, 'Sem dado') },
             { label: 'Custos diretos', numeric: true, cell: (line) => (
               <RecordValue note={plural(line.directCostEntryCount, 'lançamento', 'lançamentos')}>
                 {formatBrlCents(line.directCostCents, 'Sem dado')}
               </RecordValue>
             ) },
             { label: 'Custo de origem', numeric: true, cell: (line) => formatBrlCents(line.originCostBasisCents, 'Sem dado') },
-            { label: 'Valor atribuído', numeric: true, cell: (line) => formatBrlCents(line.agreedValueCents, 'Sem dado') },
+            { label: 'Valor combinado', numeric: true, cell: (line) => formatBrlCents(line.agreedValueCents, 'Sem dado') },
           ]}
         />
       </Panel>
@@ -413,7 +413,7 @@ export function ExchangeDetailView({
             { label: 'Parcela da volta', numeric: true, cell: (line) => formatBrlCents(line.allocatedBootReceivedCents, 'Sem dado') },
             { label: 'Custo carregado', numeric: true, cell: (line) => formatBrlCents(line.carriedCostBasisCents, 'Sem dado') },
             { label: 'Custos diretos depois da troca', numeric: true, cell: (line) => formatBrlCents(line.postTradeDirectCostCents, 'Sem dado') },
-            { label: 'Valor atribuído', numeric: true, cell: (line) => formatBrlCents(line.agreedValueCents, 'Sem dado') },
+            { label: 'Valor combinado', numeric: true, cell: (line) => formatBrlCents(line.agreedValueCents, 'Sem dado') },
           ]}
         />
       </Panel>

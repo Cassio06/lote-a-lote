@@ -148,7 +148,7 @@ function describeOutcome(outcome: CommandOutcome, recovered: boolean): string {
       const cash =
         result.netCashInflowCents > 0
           ? ` Entrada no caixa: ${formatBrlCents(result.netCashInflowCents)}${withheld > 0 ? ', após descontar taxa ou frete' : ''}.`
-          : ' Todo o valor foi retido: nenhuma entrada no caixa.'
+          : ' Todo o valor foi descontado do pagamento: nenhuma entrada no caixa.'
       const opening = recovered
         ? `Recebimento de ${gross} em ${date} já estava gravado e foi recuperado sem duplicação.`
         : `Recebimento de ${gross} em ${date} confirmado.`

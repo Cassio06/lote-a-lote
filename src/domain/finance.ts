@@ -55,7 +55,7 @@ export const FREIGHT_MODE_LABELS: Record<FreightMode, string> = {
 export const OBLIGATION_ORIGIN_LABELS: Record<FinancialObligationOrigin, string> = {
   acquisition_supplier: 'Fornecedor de compra',
   acquisition_freight: 'Frete de compra (terceiro)',
-  direct_item_cost: 'Custo direto pré-venda (EST-03)',
+  direct_item_cost: 'Custo direto antes da venda',
   general_expense: 'Despesa geral da empresa',
 }
 
@@ -101,8 +101,8 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
 }
 
 export const RECONCILIATION_STATUS_LABELS: Record<ReconciliationStatus, string> = {
-  unreconciled: 'Não conciliado',
-  reconciled: 'Conciliado',
+  unreconciled: 'Conferência pendente',
+  reconciled: 'Conferido',
 }
 
 /**

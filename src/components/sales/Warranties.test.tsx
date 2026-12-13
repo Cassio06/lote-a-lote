@@ -40,8 +40,27 @@ afterEach(() => {
 })
 
 describe('GAR-01 · Garantia na ficha de venda', () => {
+  it('mostra atendimento aberto no título recolhido e abre sozinho quando a consulta falha', async () => {
+    const open = mount(page({ coverage: 'covered', state: 'active', openCount: 2, expiring: true }))
+    const summary = await screen.findByText('Garantia', { selector: 'summary' })
+    await within(summary).findByText('2 atendimentos abertos')
+    expect(within(summary).getByText('Vence em breve')).toBeInTheDocument()
+    expect(summary.closest('details')).not.toHaveAttribute('open')
+    open.unmount()
+
+    const failing = mount()
+    failing.service.queryWarranties.mockResolvedValue({ ok: false, code: 'network', message: 'Sem conexão.' })
+    const failed = await screen.findByText('Garantia', { selector: 'summary' })
+    await within(failed).findByText('Não foi possível conferir')
+    expect(failed.closest('details')).toHaveAttribute('open')
+    expect(screen.getByText('Garantias indisponíveis')).toBeVisible()
+    await failing.user.click(failed)
+    expect(failed.closest('details')).toHaveAttribute('open')
+  })
+
   it('distingue ausência de informação da escolha explícita sem garantia', async () => {
     const { user, service } = mount()
+    await user.click(await screen.findByText('Garantia', { selector: 'summary' }))
     await screen.findByText('Não informada')
     await user.click(await button('Informar garantia'))
     await user.selectOptions(screen.getByLabelText('Cobertura'), 'none')
@@ -56,6 +75,7 @@ describe('GAR-01 · Garantia na ficha de venda', () => {
 
   it('valida o prazo, mantém só o marcador opaco e reenvia o mesmo conteúdo', async () => {
     const { user, service } = mount()
+    await user.click(await screen.findByText('Garantia', { selector: 'summary' }))
     await user.click(await button('Informar garantia'))
     await user.type(screen.getByLabelText('Prazo'), '0')
     await user.click(await button('Salvar garantia'))
@@ -80,6 +100,7 @@ describe('GAR-01 · Garantia na ficha de venda', () => {
     data.history = [{ coverage: 'none', version: 1, unit: null, duration: null,
       expiresOn: null, reason: null, terms: null, recordedAt: '2026-12-10T00:00:00Z' }]
     const { service, user } = mount(data)
+    await user.click(await screen.findByText('Garantia', { selector: 'summary' }))
     service.recordWarranty.mockResolvedValue({ ok: false, code: 'version_conflict', message: 'Garantia mudou.' })
     await user.click(await button('Corrigir garantia'))
     await user.selectOptions(screen.getByLabelText('Cobertura'), 'covered')
@@ -103,6 +124,7 @@ describe('GAR-01 · Garantia na ficha de venda', () => {
     data.cases = [{ id: 'case-1', lineId: 'line-1', version: 1, problem: 'Falha',
       openedOn: '2026-12-11', closedOn: null, outcome: null, outsideCoverage: true }]
     const { service, user } = mount(data)
+    await user.click(await screen.findByText('Garantia', { selector: 'summary' }))
     await screen.findByText('Encerrada por devolução')
     const panel = within(screen.getByRole('region', { name: 'Garantia da venda' }))
     expect(panel.getByText(/Fora da garantia/)).toBeInTheDocument()

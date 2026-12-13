@@ -92,7 +92,7 @@ export function SaleChargeForm({
     <ActionShell
       id="titulo-liquidacao"
       title="Registrar pagamento de taxa ou frete"
-      note="Gera uma única saída no caixa. O que já foi retido no recebimento não é pago de novo."
+      note="Gera uma única saída no caixa. O que já foi descontado do pagamento não é pago de novo."
       locked={locked}
       onClose={onClose}
     >
