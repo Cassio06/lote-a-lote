@@ -457,7 +457,13 @@ async function dashboardJson(cdp) {
   return json
 }
 
+async function openDashboardAnalyses(cdp) {
+  await waitForCondition(cdp, "Boolean(document.querySelector('#hm-dash-analyses > summary'))", 'análises do Início disponíveis')
+  await cdp.eval("document.querySelector('#hm-dash-analyses:not([open]) > summary')?.click()")
+}
+
 async function verifyTransition(cdp, key) {
+  await openDashboardAnalyses(cdp)
   await clickButton(cdp, 'Recorte e filtros', 'main')
   await cdp.eval(`(() => {
     const source = document.querySelector('form[aria-label="Recorte e filtros do Painel"] select')
@@ -489,6 +495,7 @@ async function verifyTransition(cdp, key) {
 
 async function verifyPosition(cdp, expectedCents) {
   const selector = 'section[aria-labelledby="hm-dash-position"]'
+  await openDashboardAnalyses(cdp)
   await waitForText(cdp, 'Posição empresarial')
   for (const width of [320, 1280]) {
     await setViewport(cdp, width, width === 320 ? 680 : 900, width === 320)
@@ -506,7 +513,7 @@ async function verifyPosition(cdp, expectedCents) {
     // Com abertura confirmada, o restante a receber e a pagar aparece em linhas próprias.
     const opening = ['Abertura ainda a receber', 'Abertura ainda a pagar'].filter((label) => text.includes(label)).length
     const expectedOpening = expectedCents === null ? 0 : 2
-    if (components !== 6 + expectedOpening || opening !== expectedOpening || !text.includes('após o MVP')) {
+    if (components !== 6 + expectedOpening || opening !== expectedOpening || !text.includes('O histórico da posição da empresa ainda não está disponível.')) {
       throw new Error(`Posição incompleta na tela de ${width}px`)
     }
     if (expectedCents === null) {
@@ -523,6 +530,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
   await waitForText(cdp, 'Abrir inteligência')
   const layout = await assertLayout(cdp, 'Painel (320px)', { mobileNav: true })
   await assertNoClipping(cdp, 'main', 'Painel (320px)')
+  await openDashboardAnalyses(cdp)
   const seriesReads = cdp.rpcCalls.filter((call) => call.rpc === 'query_bi01_operational_dataset').length
   await clickButton(cdp, 'Comparar meses', 'main')
   await waitForText(cdp, 'Diferença de lucro')
@@ -532,7 +540,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
     throw new Error('A comparação do Painel deve reutilizar os pontos já carregados.')
   }
   await clickButton(cdp, 'Recorte e filtros', 'main')
-  await setFieldByLabel(cdp, 'Competência de', competenceKey)
+  await setFieldByLabel(cdp, 'Vendas de', competenceKey)
   await setFieldByLabel(cdp, 'até', competenceKey)
   await setFieldByLabel(cdp, 'Caixa de', cashStart)
   await setFieldByLabel(cdp, 'Caixa até', cashEnd)
@@ -581,6 +589,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
   await clickButton(cdp, 'Voltar ao Painel', 'main')
   await waitForText(cdp, 'Abrir inteligência')
   await waitForCondition(cdp, 'document.querySelector(\'button[aria-label="Remover filtro de categoria"]\') !== null', 'filtro restaurado no Painel')
+  await openDashboardAnalyses(cdp)
   // CA-46: a volta preserva competência, valor, recorte da consulta e origem (foco).
   await waitForCondition(cdp, `(document.body.innerText ?? '').replace(/\\u00a0/g, ' ').includes(${JSON.stringify(brl(50_000))})`,
     'lucro do recorte exibido no Painel após a volta')
@@ -595,12 +604,12 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
     const el = label ? (label.htmlFor ? document.getElementById(label.htmlFor) : label.querySelector('input, select, textarea')) : null;
     return el ? el.value : null;
   })()`)
-  if (await readWrappedField('Competência de') === null) {
+  if (await readWrappedField('Vendas de') === null) {
     await clickButton(cdp, 'Recorte e filtros', 'main')
-    await waitForCondition(cdp, `Array.from(document.querySelectorAll('label')).some((l) => (l.innerText || '').trim() === 'Competência de')`,
+    await waitForCondition(cdp, `Array.from(document.querySelectorAll('label')).some((l) => (l.innerText || '').trim() === 'Vendas de')`,
       'campos do recorte visíveis no Painel após a volta')
   }
-  const returnedFrom = await readWrappedField('Competência de')
+  const returnedFrom = await readWrappedField('Vendas de')
   const returnedTo = await readWrappedField('até')
   if (returnedFrom !== competenceKey || returnedTo !== competenceKey) {
     throw new Error(`A volta ao Painel perdeu a competência aplicada: de=${returnedFrom} até=${returnedTo}, esperado ${competenceKey}.`)

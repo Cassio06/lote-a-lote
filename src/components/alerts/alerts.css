@@ -68,3 +68,11 @@
 .hm-stock-alerts :is(input, select, textarea)[aria-invalid="true"] {
   border-color: var(--hm-attention);
 }
+
+.hm-stock-alerts .hm-table-clickable .hm-table-actions > div {
+  pointer-events: none;
+}
+
+.hm-stock-alerts .hm-table-clickable .hm-table-actions :is(button, form) {
+  pointer-events: auto;
+}

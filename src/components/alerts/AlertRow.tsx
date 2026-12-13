@@ -171,7 +171,7 @@ export function AlertIdentity({ item }: { readonly item: StockAlertListItem }) {
         <h3 className="text-sm font-bold break-words text-[var(--hm-text)]">{item.itemTitle}</h3>
         <p className="text-xs break-words text-[var(--hm-text-secondary)]">
           {item.itemSku} · {item.itemCategory}
-          {item.cycleNumber > 1 ? ` · ciclo ${item.cycleNumber}` : ''} · unidade {OPERATIONAL_STATUS_LABELS[item.itemOperationalStatus].toLowerCase()}
+          {item.cycleNumber > 1 ? ` · passagem ${item.cycleNumber} pelo estoque` : ''} · unidade {OPERATIONAL_STATUS_LABELS[item.itemOperationalStatus].toLowerCase()}
         </p>
       </div>
     </header>
@@ -196,7 +196,7 @@ export function AlertFacts({ item }: { readonly item: StockAlertListItem }) {
         <div className="flex min-w-0 gap-1" data-fact="skipped">
           <dt className="font-semibold text-[var(--hm-text-secondary)]">Faixas puladas:</dt>
           <dd className="min-w-0 break-words text-[var(--hm-text)]">
-            {item.skippedLowerBands.map((band) => AGING_BAND_LABELS[band]).join(', ')} (sem aviso retroativo)
+            {item.skippedLowerBands.map((band) => AGING_BAND_LABELS[band]).join(', ')} (sem aviso na época)
           </dd>
         </div>
       ) : null}
@@ -210,8 +210,7 @@ export function AlertFacts({ item }: { readonly item: StockAlertListItem }) {
         <div className="flex min-w-0 gap-1" data-fact="suspension">
           <dt className="font-semibold text-[var(--hm-text-secondary)]">Suspensão:</dt>
           <dd className="min-w-0 break-words text-[var(--hm-text)]">
-            {item.suspensionReason === 'reserved' ? 'Unidade reservada' : 'Unidade em manutenção'}. Informação derivada do estado atual; não é uma
-            resolução e o aviso volta quando a unidade ficar disponível.
+            {item.suspensionReason === 'reserved' ? 'Unidade reservada' : 'Unidade em manutenção'}. O aviso volta quando a unidade ficar disponível.
           </dd>
         </div>
       ) : null}
@@ -393,8 +392,7 @@ function ResolveForm({
       className="hm-surface-subtle flex flex-col gap-3 rounded-xl p-3.5"
     >
       <p className="text-xs text-[var(--hm-text-secondary)]">
-        O aviso sai da fila e fica no histórico como resolvido manualmente. Se a unidade continuar na mesma faixa e ciclo, o aviso não é criado
-        de novo. Uma venda, troca ou descarte resolve o aviso sozinho.
+        O aviso sai da fila e fica no histórico como resolvido manualmente. O aviso fica no histórico enquanto a unidade estiver na mesma faixa de tempo desde que entrou no estoque. Uma venda, troca ou descarte resolve o aviso sozinho.
       </p>
       <div className="flex flex-col gap-1">
         <label htmlFor={noteId} className={FIELD_LABEL}>

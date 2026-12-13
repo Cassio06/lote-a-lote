@@ -225,7 +225,7 @@ describe('ALT-01 · fila de avisos', () => {
     await screen.findByRole('row', { name: /GPU-0007/ })
     const reserved = row('GPU-0007')
     expect(within(reserved).getByText('Suspenso: reservada')).toBeInTheDocument()
-    expect(within(reserved).getByText(/Informação derivada do estado atual; não é uma resolução/)).toBeInTheDocument()
+    expect(within(reserved).getByText(/O aviso volta quando a unidade ficar disponível/)).toBeInTheDocument()
     expect(within(row('SSD-0008')).getByText('Suspenso: em manutenção')).toBeInTheDocument()
 
     await openView(user, 'Histórico: 2 avisos')
@@ -240,7 +240,7 @@ describe('ALT-01 · fila de avisos', () => {
   it('mostra faixas puladas, adiamentos e limites aplicados em cada aviso', async () => {
     const { user } = renderSection()
     await queueLoaded()
-    expect(within(row('GPU-0001')).getByText(/Atenção, Parado \(sem aviso retroativo\)/)).toBeInTheDocument()
+    expect(within(row('GPU-0001')).getByText(/Atenção, Parado \(sem aviso na época\)/)).toBeInTheDocument()
     expect(within(row('GPU-0003')).getByText(/Atenção 10\+ · Parado 20\+ · Crítico 40\+ dias \(política da categoria GPU\)/)).toBeInTheDocument()
     expect(within(row('GPU-0001')).getByText(/limites padrão/)).toBeInTheDocument()
     await openView(user, 'Adiados: 1 aviso')
@@ -268,6 +268,22 @@ describe('ALT-01 · fila de avisos', () => {
     renderSection({ onOpenInventoryItem: undefined, onOpenInventoryCategory: undefined })
     await queueLoaded()
     expect(screen.queryByRole('button', { name: /^Abrir unidade/ })).not.toBeInTheDocument()
+  })
+
+  it('abre pelo teclado e mantém Adiar e Resolver como ações independentes', async () => {
+    const { user, onOpenInventoryItem } = renderSection()
+    await queueLoaded()
+    const alert = within(row('GPU-0001'))
+    await user.click(alert.getByRole('button', { name: /^Adiar/ }))
+    expect(onOpenInventoryItem).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    await user.click(alert.getByRole('button', { name: /^Resolver/ }))
+    expect(onOpenInventoryItem).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+
+    alert.getByRole('button', { name: /^Abrir unidade/ }).focus()
+    await user.keyboard('{Enter}')
+    expect(onOpenInventoryItem).toHaveBeenCalledExactlyOnceWith('item-a-001')
   })
 })
 

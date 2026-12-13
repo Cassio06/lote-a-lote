@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Bi04DashboardInputs } from '../../analytics'
 import {
@@ -43,6 +43,7 @@ async function renderCard(over: Partial<Bi04DashboardInputs>, query = QUERY) {
     />,
   )
   await screen.findByRole('heading', { name: 'Para hoje' })
+  fireEvent.click(screen.getByText('Ver análises do negócio'))
   return screen.getByRole('heading', { name: 'Consolidado conciliado' }).closest('section') as HTMLElement
 }
 
@@ -138,7 +139,7 @@ describe('Painel · Consolidado conciliado · apuração mensal de vendas', () =
     expect(within(section).queryByRole('list')).not.toBeInTheDocument()
     expect(plain(section)).not.toMatch(/R\$/)
     // O restante do consolidado segue utilizável.
-    expect(within(card).getByRole('list', { name: 'Situação de cada competência no consolidado' })).toBeInTheDocument()
+    expect(within(card).getByRole('list', { name: 'Situação de cada mês no consolidado' })).toBeInTheDocument()
   })
 
   it('a apuração não altera nenhum número, mês ou lacuna do cartão nem a prova mensal', async () => {

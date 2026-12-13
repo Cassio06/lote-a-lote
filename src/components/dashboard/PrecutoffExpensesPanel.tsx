@@ -18,7 +18,7 @@ type ExpenseSource = Bi04ExpenseReviewMonth['legacy'] | Bi04ExpenseReviewMonth['
 
 function expenseDate(expense: ReviewedExpense): string {
   if ('competenceDate' in expense) return formatDay(expense.competenceDate)
-  return expense.businessDate ? formatDay(expense.businessDate) : 'Só competência mensal'
+  return expense.businessDate ? formatDay(expense.businessDate) : 'Somente o mês informado'
 }
 
 function ExpenseSourceList({ title, source }: { readonly title: string; readonly source: ExpenseSource }) {

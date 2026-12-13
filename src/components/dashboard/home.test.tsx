@@ -1,7 +1,11 @@
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { Bi04CompetenceMonthView } from '../../analytics'
-import { DashboardSection } from './DashboardSection'
+import { readDashboardDestination } from '../../app/dashboardNavigation'
+import { listPage, summary } from '../reservations/reservationTestFixtures'
+import type { ReservationsService } from '../../reservations/types'
+import { DashboardSection, type DashboardSectionProps } from './DashboardSection'
 import { createDefaultDashboardQuery } from './dashboardModel'
 import { createFixtureDashboardReport, createFixtureDashboardService, FIXTURE_BUSINESS_DATE, FIXTURE_COMPANY_ID, FIXTURE_USER_ID } from './dashboardFixtures'
 import { displayValue, homeSummary, stockAgeRange } from './homeModel'
@@ -58,7 +62,7 @@ describe('Início · dados de apresentação', () => {
   })
 })
 
-function renderHome(service = createFixtureDashboardService()) {
+function renderHome(service = createFixtureDashboardService(), props: Partial<DashboardSectionProps> = {}) {
   render(<DashboardSection
     userId={FIXTURE_USER_ID}
     companyId={FIXTURE_COMPANY_ID}
@@ -66,24 +70,78 @@ function renderHome(service = createFixtureDashboardService()) {
     initialView={{ scopeKey: `${FIXTURE_USER_ID}:${FIXTURE_COMPANY_ID}`, query }}
     onNavigate={vi.fn()}
     onSessionExpired={vi.fn()}
+    {...props}
   />)
 }
 
 describe('Início · estados da leitura', () => {
+  it('abre as listas de triagem e peças sem preço com filtros que correspondem às contagens', async () => {
+    const user = userEvent.setup()
+    const onNavigate = vi.fn()
+    renderHome(undefined, {
+      stock: { status: 'unavailable', readAttention: async () => ({ pendingInspection: 5, missingPrice: 2 }) },
+      onNavigate,
+    })
+    await user.click(await screen.findByRole('button', { name: /5 unidades aguardando triagem/ }))
+    expect(readDashboardDestination(onNavigate.mock.lastCall![0]).inventory).toMatchObject({
+      status: 'pending_inspection', page: 0,
+    })
+    await user.click(screen.getByRole('button', { name: /2 peças sem preço/ }))
+    expect(readDashboardDestination(onNavigate.mock.lastCall![0]).inventory).toMatchObject({
+      status: 'physical', priceMode: 'missing', page: 0,
+    })
+  })
+
+  it('conta os vencimentos em todas as páginas e passa filtros distintos para as reservas', async () => {
+    const user = userEvent.setup()
+    const onOpenReservations = vi.fn()
+    const first = listPage({ companyId: FIXTURE_COMPANY_ID, businessDate: '2026-12-30', hasMore: true, items: [
+      summary({ expiresOn: '2026-12-30' }),
+      summary({ expiresOn: '2027-01-03' }),
+    ] })
+    const second = listPage({
+      ...first, hasMore: false, totals: { ...first.totals, expiredPendingCount: 4 }, items: [
+        summary({ expiresOn: '2027-01-02' }),
+        summary({ expiresOn: '2026-12-29', displayState: 'expired_pending' }),
+      ],
+    })
+    const listReservations = vi.fn<ReservationsService['listReservations']>()
+      .mockResolvedValueOnce({ ok: true, data: first })
+      .mockResolvedValueOnce({ ok: true, data: second })
+    renderHome(undefined, { reservationsService: { listReservations }, onOpenReservations })
+    await user.click(await screen.findByRole('button', { name: /2 reservas vencem em até 3 dias/ }))
+    expect(listReservations.mock.calls.map(([, filter]) => filter)).toEqual([
+      { status: 'open', limit: 100, page: 0 },
+      { status: 'open', limit: 100, page: 1 },
+    ])
+    expect(onOpenReservations).toHaveBeenLastCalledWith({ status: 'open', expiresThrough: '2027-01-02' })
+    const expired = screen.getByRole('button', { name: /4 reservas vencidas/ })
+    expect(expired.querySelector('span[aria-hidden="true"]')).toHaveClass('bg-[var(--hm-attention)]')
+    await user.click(expired)
+    expect(onOpenReservations).toHaveBeenLastCalledWith({ status: 'expired_pending' })
+  })
+
+  it('reúne os zeros confirmados em uma linha e omite uma contagem indisponível', async () => {
+    renderHome(undefined, { stock: { status: 'unavailable', readAttention: async () => ({ pendingInspection: 0, missingPrice: null }) } })
+    expect(await screen.findByText('Tudo em dia · triagem')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /aguardando triagem|peças sem preço/ })).toBeNull()
+  })
+
   it('informa carregamento antes da chegada de indicadores', () => {
     renderHome(createFixtureDashboardService({}, () => new Promise(() => {})))
     expect(screen.getByText('Carregando o Painel…')).toHaveAttribute('role', 'status')
     expect(screen.queryByRole('region', { name: 'Indicadores do resultado' })).toBeNull()
   })
 
-  it('explica recorte vazio e apresenta as quatro lacunas', async () => {
+  it('mostra uma linha quando não há indicadores', async () => {
     renderHome(createFixtureDashboardService({}, async () => ({
       ok: true, data: { ...report, result: { ...report.result, focusMonth: null, series: [] } },
     })))
-    const region = await screen.findByRole('region', { name: 'Indicadores do resultado' })
-    expect(within(region).getByText('Nenhum resultado para o recorte.')).toBeVisible()
-    expect(within(region).getAllByText('Sem dado')).toHaveLength(4)
-    expect(screen.getByText('Sem dados de lucro no período.')).toBeVisible()
+    expect(await screen.findByText('Nenhum resultado para o recorte.')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Indicadores do resultado' })).toBeNull()
+    const analyses = screen.getByText('Ver análises do negócio').closest('details')
+    expect(analyses).not.toHaveAttribute('open')
+    expect(screen.getByText('Sem dados de lucro no período.')).not.toBeVisible()
   })
 
   it('distingue margem indisponível de lucro zero confirmado', async () => {
@@ -97,7 +155,8 @@ describe('Início · estados da leitura', () => {
     })))
     const region = await screen.findByRole('region', { name: 'Indicadores do resultado' })
     expect(within(region).getByText('Lucro realizado').parentElement).toHaveTextContent(/R\$\s*0,00/)
-    expect(within(region).getByText('Margem').parentElement).toHaveTextContent('Sem dado')
+    expect(within(region).getByText(/Indicadores indisponíveis no período.*Margem/)).toBeVisible()
+    expect(within(region).queryByRole('term', { name: 'Margem' })).toBeNull()
   })
 
   it('mostra erro recuperável sem exibir dados de outra consulta', async () => {

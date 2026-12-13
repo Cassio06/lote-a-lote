@@ -294,7 +294,7 @@ export function CapitalPanel({
         </div>
       </Card>
 
-      <Card id="alt-capital-faixas" title="Por faixa" description="Faixas de idade do ciclo vigente de cada unidade física.">
+      <Card id="alt-capital-faixas" title="Por faixa" description="Tempo desde a última entrada de cada unidade no estoque.">
         <ul aria-label="Capital por faixa" className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           {report.byBand.map((row) => (
             <BandRow key={row.band} row={row} />
