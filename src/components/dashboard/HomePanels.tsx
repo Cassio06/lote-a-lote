@@ -2,11 +2,25 @@ import { useId } from 'react'
 import { DataTable } from '../ui/DataTable'
 import { InfoHint } from '../ui/InfoHint'
 import { StatStrip } from '../ui/StatStrip'
-import { PERIOD_CLOSING_STATUS_LABELS, type Bi04Bi03PanelSection, type Bi04ResultSection } from '../../analytics'
+import {
+  PERIOD_CLOSING_STATUS_LABELS,
+  type Bi04Bi03PanelSection,
+  type Bi04FinanceSection,
+  type Bi04ResultSection,
+} from '../../analytics'
 import { formatBrlCents } from '../../domain/acquisitions'
 import { formatPercent, monthLabelLong } from '../analytics/analyticsModel'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
-import { formatDay, metricFigure, percentFigure, plural, type Figure } from './dashboardModel'
+import {
+  filterList,
+  formatDay,
+  metricFigure,
+  optionalMoneyFigure,
+  percentFigure,
+  plural,
+  unavailableFigure,
+  type Figure,
+} from './dashboardModel'
 import { type Navigate } from './dashboardUi'
 import { AGE_RANGES, displayValue, isPartialMonth, profitComparison } from './homeModel'
 import type { HomeStock } from './useHomeStock'
@@ -16,37 +30,83 @@ export const HOME_TITLE = 'text-xl leading-tight font-semibold'
 const SMALL = 'text-xs text-[var(--hm-text-muted)]'
 const LABEL = 'font-mono text-xs tracking-wide text-[var(--hm-text-muted)] uppercase'
 
-export function HomeIndicators({ result }: { result: Bi04ResultSection }) {
+/** Caixa do mês: a janela de caixa começa no dia 1 e termina no mesmo mês. */
+function isCalendarMonthWindow(window: { readonly startDate: string; readonly endDate: string }) {
+  return window.startDate.endsWith('-01') && window.startDate.slice(0, 7) === window.endDate.slice(0, 7)
+}
+
+/** Texto de apoio de um valor: parcial e indisponível sempre dizem o que falta. */
+function figureNote(figure: Figure | null, ...extra: readonly (string | null | undefined)[]) {
+  return [
+    figure?.state === 'partial' ? `Parcial · ${figure.note}` : null,
+    figure?.state === 'confirmed_zero' ? figure.note : null,
+    figure?.state === 'unavailable' ? figure.note : null,
+    ...extra,
+  ].filter(Boolean).join(' · ') || undefined
+}
+
+/**
+ * Topo do Início: lucro (pela data da venda) e caixa (pela data do pagamento) nunca se misturam e
+ * ficam em indicadores separados. Valor sem dado aparece como indisponível, com o motivo, nunca como zero.
+ */
+export function HomeIndicators({ result, finance, showResult = true }: {
+  result: Bi04ResultSection
+  finance: Bi04FinanceSection
+  showResult?: boolean
+}) {
   const point = result.focusMonth
   const comparison = profitComparison(point, result.series)
   const variation = comparison && (comparison.delta === 0n
     ? `Mesmo lucro de ${comparison.previous}`
     : `${comparison.delta > 0n ? '+' : '−'}${comparison.percent} sobre ${comparison.previous}`)
   const zero = point?.coverageStatus === 'zero_activity_confirmed'
-  const metrics: readonly { label: string; figure: Figure | null; note?: string | null }[] = [
-    { label: 'Lucro realizado', figure: point && metricFigure(point.realizedProfit, zero), note: variation },
-    { label: 'Receita líquida', figure: point && metricFigure(point.netRevenue, zero), note: point && plural(point.soldUnitCount, 'unidade vendida', 'unidades vendidas') },
-    { label: 'Margem', figure: point && percentFigure(point.marginPercent) },
-    { label: 'Retorno sobre o custo', figure: point && percentFigure(point.roiPercent) },
-  ]
-  const visible = metrics.filter(({ figure }) => figure && figure.state !== 'unavailable')
-  if (!point || visible.length === 0) {
-    return <p className={SMALL}>Nenhum resultado para o recorte.</p>
+  const profit = point ? metricFigure(point.realizedProfit, zero) : null
+  const flow = finance.cashWindowFlow
+  const cash = flow.status === 'available' ? optionalMoneyFigure(flow.netCashFlowCents, flow.reason) : unavailableFigure(flow.reason)
+  const flowMoney = (value: bigint | null) => (value === null ? 'sem dado' : formatBrlCents(value))
+  const cashDetail = cash.state === 'unavailable'
+    ? null
+    : `Entrou ${flowMoney(flow.inflowsCents)} · saiu ${flowMoney(flow.outflowsCents)} · de ${formatDay(flow.window.startDate)} a ${formatDay(flow.window.endDate)}`
+  const ignored = flow.filterScope.ignoredFilters.length > 0
+    ? `Não usa os filtros de ${filterList(flow.filterScope.ignoredFilters)}`
+    : null
+  const items: { label: string; value: string; note?: string }[] = []
+  if (showResult) {
+    items.push({
+      label: 'Lucro do mês',
+      value: profit?.text ?? 'Indisponível',
+      note: profit
+        ? figureNote(profit, 'Pela data da venda', variation)
+        : 'Nenhum mês com vendas conferidas neste recorte',
+    })
   }
-  const unavailable = metrics.filter(({ figure }) => figure?.state === 'unavailable')
+  items.push({
+    label: isCalendarMonthWindow(flow.window) ? 'Caixa do mês' : 'Caixa no período',
+    value: cash.text,
+    note: figureNote(cash, 'Pela data do pagamento ou recebimento', cashDetail, ignored),
+  })
+  const others: readonly { label: string; figure: Figure | null; note?: string | null }[] = showResult && point ? [
+    { label: 'Receita líquida', figure: metricFigure(point.netRevenue, zero), note: plural(point.soldUnitCount, 'unidade vendida', 'unidades vendidas') },
+    { label: 'Margem', figure: percentFigure(point.marginPercent) },
+    { label: 'Retorno sobre o custo', figure: percentFigure(point.roiPercent) },
+  ] : []
+  const visible = others.filter(({ figure }) => figure && figure.state !== 'unavailable')
+  const unavailable = others.filter(({ figure }) => figure?.state === 'unavailable')
   return (
     <section aria-label="Indicadores do resultado" className="flex flex-col gap-2">
-      <p className={SMALL}>
-        {monthLabelLong(point.competenceKey)} · {PERIOD_CLOSING_STATUS_LABELS[point.closingStatus]}
-      </p>
-      <StatStrip items={visible.map(({ label, figure, note }) => {
-        const notes = [
-          figure?.state === 'partial' ? `Parcial · ${figure.note}` : null,
-          figure?.state === 'confirmed_zero' ? figure.note : null,
-          note,
-        ].filter(Boolean).join(' · ')
-        return { label, value: figure?.text, note: notes || undefined }
-      })} />
+      {showResult && point ? (
+        <p className={SMALL}>
+          Lucro de {monthLabelLong(point.competenceKey)} · {PERIOD_CLOSING_STATUS_LABELS[point.closingStatus]}
+        </p>
+      ) : null}
+      <StatStrip items={[
+        ...items,
+        ...visible.map(({ label, figure, note }) => ({
+          label,
+          value: figure?.text,
+          note: figureNote(figure, note),
+        })),
+      ]} />
       {unavailable.length > 0
         ? <p className={SMALL}>Indicadores indisponíveis no período · {unavailable.map(({ label }) => label).join(', ')}</p>
         : null}

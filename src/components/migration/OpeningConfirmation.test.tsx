@@ -277,9 +277,9 @@ function createFakeOpeningWriteService(): FakeWriteOpeningService {
 async function fillAndReviewOpeningInCurrentSection(user: User, description = 'Conferência sintética') {
   await user.upload(screen.getByLabelText('Selecionar arquivos XLSX ou CSV'), [stockCsvFile()])
   await user.click(await screen.findByRole('button', { name: /Avançar para o mapeamento/ }))
-  await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+  await user.click(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' }))
   await screen.findByRole('region', { name: /Prévia da aba/ })
-  await user.click(screen.getByRole('button', { name: '5. Abertura' }))
+  await user.click(screen.getByRole('button', { name: '5. Estoque e saldos iniciais' }))
   await screen.findByRole('heading', { name: 'Data de referência e fonte' })
 
   fireEvent.change(screen.getByLabelText('Data de referência'), { target: { value: '2026-12-10' } })
@@ -668,7 +668,7 @@ describe('MIG-03 · confirmação da abertura no App', () => {
     )
 
     expect(
-      screen.getByRole('heading', { level: 2, name: 'Preparar a abertura (estoque e saldos)' }),
+      screen.getByRole('heading', { level: 2, name: 'Preparar o estoque e os saldos iniciais' }),
     ).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Confirmação da abertura pendente' })).toBeInTheDocument()
     expect(service.calls.confirm).toHaveLength(0)
@@ -889,9 +889,9 @@ describe('MIG-03 v4 · caixa até o corte na conferência e no recibo', () => {
     )
     await user.upload(screen.getByLabelText('Selecionar arquivos XLSX ou CSV'), [stockCsvFile()])
     await user.click(await screen.findByRole('button', { name: /Avançar para o mapeamento/ }))
-    await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+    await user.click(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' }))
     await screen.findByRole('region', { name: /Prévia da aba/ })
-    await user.click(screen.getByRole('button', { name: '5. Abertura' }))
+    await user.click(screen.getByRole('button', { name: '5. Estoque e saldos iniciais' }))
 
     const current = await screen.findByRole('region', { name: 'Abertura vigente' })
     const evidence = await within(current).findByRole('region', { name: 'Evidência de caixa da abertura' })

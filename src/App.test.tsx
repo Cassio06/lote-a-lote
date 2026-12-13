@@ -2250,9 +2250,9 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(
       await screen.findByRole('heading', { level: 2, name: 'Conferir o mapeamento e a competência' }),
     ).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Gerar prévia em memória' }))
+    await user.click(screen.getByRole('button', { name: 'Gerar prévia (não grava nada)' }))
     expect(
-      await screen.findByRole('heading', { level: 2, name: 'Revisar a prévia em memória' }),
+      await screen.findByRole('heading', { level: 2, name: 'Revisar a prévia, que não grava nada' }),
     ).toBeInTheDocument()
 
     // CA-24/25/26/30 na aba Agosto 2026: linhas prontas marcadas, pendentes desmarcadas, produto "Total Cooler 240mm" preservado
@@ -2439,7 +2439,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     ).toBeInTheDocument()
     expect(screen.getByText(/Conteúdo indisponível\./i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Verificar no servidor' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /4\. Revisão e confirmação/i })).toBeInTheDocument()
+    expect(screen.getByText(/4\. Revisão e confirmação/i)).toBeInTheDocument()
 
     // Logout limpa marcador opaco e reseta o controlador em memória da sessão
     const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
