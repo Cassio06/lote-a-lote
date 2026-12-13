@@ -143,7 +143,8 @@ describe('InventorySection · categoria aplicada vinda de fora (ALT-01)', () => 
     for (const initial of [DEFAULT_INVENTORY_QUERY, { ...DEFAULT_INVENTORY_QUERY, category: null }, { ...DEFAULT_INVENTORY_QUERY, category: '  ' }]) {
       const { service } = makeService()
       const { unmount } = render(<Harness service={service} initialQuery={initial} />)
-      expect(await screen.findByText(/Escopo dos totais: estoque completo da empresa/)).toBeInTheDocument()
+      // Sem categoria: só o filtro padrão de "em estoque" vale; nenhum chip de categoria aparece.
+      expect(await screen.findByText(/Escopo dos totais: conjunto filtrado \(1 filtro ativo\)/)).toBeInTheDocument()
       expect(screen.queryByText(/^Categoria:/)).toBeNull()
       unmount()
     }

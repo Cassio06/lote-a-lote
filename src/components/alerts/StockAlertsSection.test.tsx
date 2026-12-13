@@ -363,6 +363,26 @@ describe('ALT-01 · verificação, atualização e estados da tela', () => {
     expect(await screen.findByText(/Nenhum aviso neste recorte/)).toBeInTheDocument()
   })
 
+  it('sem peças paradas, troca as faixas zeradas por uma frase e mantém abas e limites acessíveis', async () => {
+    const service = createFixtureStockAlertsService({ alerts: [] })
+    renderSection({}, service)
+    expect(await screen.findByText('Nenhuma peça parada')).toBeInTheDocument()
+    const strip = screen.getByRole('region', { name: 'Fila por faixa' })
+    expect(within(strip).queryAllByRole('term')).toHaveLength(0)
+    expect(screen.getByRole('tab', { name: /^Suspensos: 0/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /^Histórico: 0/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Limites por categoria' })).toBeInTheDocument()
+  })
+
+  it('com a leitura indisponível não afirma que não há peça parada', async () => {
+    const service = createFixtureStockAlertsService({ alerts: [] })
+    service.failNext('listAlerts', 'network', 'Sem conexão.')
+    renderSection({}, service)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível carregar os avisos')
+    expect(screen.queryByText('Nenhuma peça parada')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Sem dado').length).toBeGreaterThan(0)
+  })
+
   it('encerra a sessão uma vez quando o serviço responde session_expired', async () => {
     const service = createFixtureStockAlertsService()
     service.failNext('listAlerts', 'session_expired', 'Sua sessão expirou. Entre novamente para continuar.')

@@ -123,10 +123,13 @@ function makePage(items: readonly InventoryListItem[], overrides: Partial<Invent
   }
 }
 
+// Callbacks estáveis: um novo vi.fn() a cada render refaria a consulta da lista.
+const noopCallback = () => {}
+
 function StatefulInventoryHarness({
   service,
-  onOpenAcquisition = vi.fn(),
-  onSessionExpired = vi.fn(),
+  onOpenAcquisition = noopCallback,
+  onSessionExpired = noopCallback,
   initialQuery = DEFAULT_INVENTORY_QUERY,
 }: {
   readonly service: InventoryService
@@ -240,7 +243,12 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
 
     render(<StatefulInventoryHarness service={service} onOpenAcquisition={onOpenAcquisition} />)
 
+    // A lista abre só com o que está em estoque; o chip permite ver todas.
+    expect(await screen.findByText(/Escopo dos totais: conjunto filtrado \(1 filtro ativo\)/i)).toBeInTheDocument()
+    expect(querySpy).toHaveBeenLastCalledWith('comp-1', expect.objectContaining({ status: 'physical' }))
+    await user.click(screen.getByRole('button', { name: 'Mostrar todas, inclusive vendidas' }))
     expect(await screen.findByText(/Escopo dos totais: estoque completo da empresa/i)).toBeInTheDocument()
+    expect(querySpy).toHaveBeenLastCalledWith('comp-1', expect.objectContaining({ status: 'all' }))
     expect(screen.getAllByText('GPU-0001').length).toBeGreaterThan(0)
     expect(screen.getAllByText('GPU-0002').length).toBeGreaterThan(0)
 
@@ -673,8 +681,10 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
     // 1. Primeira abertura sem filtros mantém o resultado visível
     expect(await screen.findAllByText('GPU-0001')).not.toHaveLength(0)
     expect(querySpy).toHaveBeenCalledTimes(1)
+    expect(querySpy).toHaveBeenLastCalledWith('comp-1', expect.objectContaining({ status: 'physical' }))
 
-    expect(screen.queryByRole('button', { name: /^Limpar filtros$/i })).not.toBeInTheDocument()
+    // Só o chip de "em estoque" está ativo; ao abrir não há outro filtro.
+    expect(screen.getAllByRole('button', { name: /Mostrar todas, inclusive vendidas/ })).toHaveLength(1)
     expect(screen.queryByText(/Carregando estoque/i)).not.toBeInTheDocument()
     expect(screen.getAllByText('GPU-0001').length).toBeGreaterThan(0)
     expect(querySpy).toHaveBeenCalledTimes(1)
@@ -1463,6 +1473,7 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
       window.dispatchEvent(new Event('focus'))
     })
     await waitFor(() => expect(querySpy).toHaveBeenCalledTimes(4))
-    expect(querySpy).toHaveBeenLastCalledWith('comp-2', DEFAULT_INVENTORY_QUERY)
+    // A abertura sem filtro mostra só o que está em estoque (o pai deste teste não confirma a mudança).
+    expect(querySpy).toHaveBeenLastCalledWith('comp-2', { ...DEFAULT_INVENTORY_QUERY, status: 'physical' })
   })
 })

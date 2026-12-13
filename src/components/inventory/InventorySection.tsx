@@ -1,3 +1,4 @@
+import './inventory.css'
 import { useToast } from '../ui/Toast'
 import { CancelAttemptButton } from '../ui/ConfirmDialog'
 import { DataTable } from '../ui/DataTable'
@@ -139,6 +140,7 @@ function queryToDraft(query: InventoryQuery): FilterDraft {
 }
 
 const RECOVERY_COALESCE_WINDOW_MS = 250
+const STOCK_ONLY_STATUS: InventoryStatusFilter = 'physical'
 
 type ExportRaw =
   | { readonly status: 'idle' }
@@ -152,7 +154,7 @@ export function InventorySection({
   userId,
   companyId,
   service,
-  query,
+  query: queryProp,
   onQueryChange,
   selectedItemId,
   selectedItemBanner = null,
@@ -174,7 +176,7 @@ export function InventorySection({
   onPendingMarkerChanged,
 }: InventorySectionProps) {
   const activeScope = `${userId}:${companyId}`
-  const [draft, setDraft] = useState<FilterDraft>(() => queryToDraft(query))
+  const [draft, setDraft] = useState<FilterDraft>(() => queryToDraft(queryProp))
   const [filterError, setFilterError] = useState<string | null>(null)
   const [originState, setOriginState] = useState<{
     readonly scope: string
@@ -186,6 +188,28 @@ export function InventorySection({
       : { status: 'error', message: 'Serviço de estoque não está disponível neste ambiente.' },
   )
   const [reloadToken, setReloadToken] = useState(0)
+  // Ao abrir a lista sem nenhum filtro, mostra só o que está em estoque. Quem chega com filtro próprio
+  // (atalhos do Início, Alertas, categorias) não é alterado. A consulta padrão fica em `stockOnlyQuery`
+  // até o pai confirmá-la; qualquer escolha da pessoa (inclusive tirar o chip) encerra a sugestão.
+  const [defaultViewDecided, setDefaultViewDecided] = useState(
+    () => !inventoryQueriesEqual(queryProp, DEFAULT_INVENTORY_QUERY),
+  )
+  const [stockOnlyQuery, setStockOnlyQuery] = useState<InventoryQuery | null>(null)
+  if (!defaultViewDecided && selectedItemId === null && inventoryQueriesEqual(queryProp, DEFAULT_INVENTORY_QUERY)) {
+    const next = { ...queryProp, status: STOCK_ONLY_STATUS }
+    setDefaultViewDecided(true)
+    setStockOnlyQuery(next)
+    setDraft(queryToDraft(next))
+  }
+  const query =
+    stockOnlyQuery !== null && inventoryQueriesEqual(queryProp, DEFAULT_INVENTORY_QUERY) ? stockOnlyQuery : queryProp
+  const onQueryChangeRef = useRef(onQueryChange)
+  useEffect(() => {
+    onQueryChangeRef.current = onQueryChange
+  })
+  useEffect(() => {
+    if (stockOnlyQuery !== null) onQueryChangeRef.current(stockOnlyQuery)
+  }, [stockOnlyQuery])
   const queryInFlightRef = useRef(false)
   const queryInFlightSourceRef = useRef<'standard' | 'recovery' | null>(null)
   const pendingRecoveryRef = useRef(false)
@@ -682,6 +706,8 @@ export function InventorySection({
   }
 
   function applyQueryUpdate(nextQuery: InventoryQuery) {
+    setDefaultViewDecided(true)
+    setStockOnlyQuery(null)
     if (!service) {
       setListState({
         status: 'error',
@@ -916,7 +942,9 @@ export function InventorySection({
     query.condition !== 'all' ? {
       id: 'condition', label: ITEM_CONDITION_LABELS[query.condition],
     } : null,
-    query.status !== 'all' ? {
+    query.status === STOCK_ONLY_STATUS ? {
+      id: 'status', label: 'Só o que está em estoque', removeLabel: 'Mostrar todas, inclusive vendidas',
+    } : query.status !== 'all' ? {
       id: 'status', label: INVENTORY_STATUS_FILTER_OPTIONS.find((option) => option.value === query.status)?.label ?? query.status,
     } : null,
     query.ageMode !== 'any' ? {
@@ -995,6 +1023,7 @@ export function InventorySection({
       ) : null}
 
       {pageData && (
+        <div className="hm-inventory-stats">
         <StatStrip items={[
           { label: 'Estoque físico', value: pageData.filtered.physical,
             note: isFiltered ? `${pageData.company.physical} na empresa` : undefined,
@@ -1006,6 +1035,7 @@ export function InventorySection({
             note: isFiltered ? `${pageData.company.total} na empresa` : undefined,
             hint: <InfoHint label="Sobre os registros">Vendidos, trocados e descartados ficam fora dos totais físico/disponível.</InfoHint> },
         ]} />
+        </div>
       )}
 
       {pageData && (pageData.filtered.costMissing > 0 || pageData.filtered.priceMissing > 0 || pageData.filtered.ageUnavailable > 0) && (
@@ -1496,6 +1526,7 @@ export function InventorySection({
 
           {quickActions.bulkBar}
 
+          <div className="hm-inventory-list">
           <DataTable
             label="Unidades em estoque"
             rowActions={(row) => quickActions.rowActions(row)}
@@ -1578,7 +1609,7 @@ export function InventorySection({
                     >
                       {totalCostDesc ? totalCostDesc.value : costDesc.value}
                     </p>
-                    <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                    <p className={`mt-0.5 text-xs text-[var(--hm-text-secondary)]${totalCostDesc ? '' : ' hm-inv-note'}`}>
                       {totalCostDesc && <span className="block">Custo total</span>}
                       {totalCostDesc ? totalCostDesc.note : costDesc.note}
                     </p>
@@ -1599,7 +1630,7 @@ export function InventorySection({
                     >
                       {priceDesc.value}
                     </p>
-                    <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
+                    <p className="hm-inv-note mt-0.5 text-xs text-[var(--hm-text-secondary)]">
                       {priceDesc.note}
                     </p>
                   </>
@@ -1607,6 +1638,7 @@ export function InventorySection({
                 } },
             ]}
           />
+          </div>
 
           {/* Paginação */}
           {pageData.pageCount > 1 ? (
