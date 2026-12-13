@@ -1,4 +1,4 @@
-import { evaluateLiveMonth, PROVISIONAL_REASON, CHECK_CONFLICTS, type LiveMonths } from './bi04ReconciledMonths'
+import { bestClosedMonths, evaluateLiveMonth, PROVISIONAL_REASON, CHECK_CONFLICTS, type LiveMonths } from './bi04ReconciledMonths'
 import { escapeCsvField, sanitizeCsvCell } from '../app/csv'
 import { formatBrlCents } from '../domain/acquisitions'
 import type { AggregateMoneyCents, CurrencyCode } from '../domain/contracts'
@@ -1879,17 +1879,7 @@ export function evaluateBi04ReconciledIntersection(params: {
     evaluateLiveMonth(competenceKey, cutoffMonth, verified ? liveMonths.months[i] : undefined, unsupported))
   const included = evaluated.filter((m) => m.includedInTotals)
   const excluded = months.length - included.length
-  const bestMonths: CompetenceMonthKey[] = []
-  let best: bigint | null = null
-  for (const m of evaluated) {
-    if (!m.eligible || m.realizedProfit.status !== 'available') continue
-    const profit = m.realizedProfit.value
-    if (best === null || profit > best) {
-      best = profit
-      bestMonths.length = 0
-    }
-    if (profit === best) bestMonths.push(m.competenceKey)
-  }
+  const bestMonths = bestClosedMonths(evaluated)
   const periodTotals = !included.length ? null : {
     netRevenue: aggregateMetricValues(evaluated.map((m) => m.netRevenue)),
     recognizedCost: aggregateMetricValues(evaluated.map((m) => m.recognizedCost)),

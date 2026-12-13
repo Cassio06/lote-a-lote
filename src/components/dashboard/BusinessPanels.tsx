@@ -169,7 +169,7 @@ export function ReconciledPanel({
       )}
       {reconciled.snapshotFreshness === 'live' ? (
         <>
-          <p className={MUTED}>Melhor mês por lucro entre meses operacionais fechados após a transição — {reconciled.bestMonths.map((key) => monthLabel(key)).join(', ') || 'Sem mês elegível'}</p>
+          <p className={MUTED}>Melhor mês por lucro entre meses fechados e completos — {reconciled.bestMonths.map((key) => monthLabel(key)).join(', ') || 'Sem mês elegível'}</p>
           <ul aria-label="Situação de cada competência no consolidado" className="flex flex-col gap-4">
             {reconciled.months.map((month) => (
               <li key={month.competenceKey} data-competence={month.competenceKey} className={`${TILE} gap-3 [overflow-wrap:anywhere]`}>

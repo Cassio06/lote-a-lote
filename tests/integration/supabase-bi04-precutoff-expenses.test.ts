@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Client } from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { CompetenceMonthKey } from '../../src/analytics/types'
-import { evaluateLiveMonth, parseLiveMonths } from '../../src/analytics/bi04ReconciledMonths'
+import { bestClosedMonths, evaluateLiveMonth, parseLiveMonths } from '../../src/analytics/bi04ReconciledMonths'
 import { callRpc, seedLegacySales, seedSales, confirmFor, createOwner, review, type Harness, type Scope } from './mig03-opening-fixtures'
 
 /**
@@ -669,6 +669,52 @@ describe('BI-04 · leitura viva da passagem única', () => {
   }
   const legacy = (seeds: Parameters<typeof seedLegacySales>[2], db = client) =>
     seedLegacySales(db, { company: a.company, owner: a.user, batch: randomUUID() }, seeds)
+
+  async function close(month: number, source: 'legacy' | 'operational') {
+    const period = { p_company_id: a.company, p_source: source, p_competence_year: 2026, p_competence_month: month }
+    const check = await callRpc<{ evidence: { evidence_fingerprint: string } }>(
+      client, a.user, 'review_bi01_period_closing', period)
+    expect(check.error).toBeNull()
+    const result = await callRpc(client, a.user, 'confirm_bi01_period_closing', {
+      ...period, p_idempotency_key: randomUUID(), p_expected_evidence_fingerprint: check.data!.evidence.evidence_fingerprint,
+    })
+    expect(result.error).toBeNull()
+  }
+
+  it.each([
+    [50_001, ['2026-10']], [50_000, ['2026-10', '2026-11']], [49_999, ['2026-11']],
+  ] as const)('D-24 · histórico com lucro de %i concorre com a transição inteira', async (profit, winners) => {
+    await open(a, '2026-11-15')
+    await privileged(async () => {
+      await legacy([{ label: 'GPU', month: 10, revenue: profit + 1, cost: 1 },
+        { label: 'SSD', month: 11, revenue: 50_000, cost: 30_000 }])
+      await seedSales(client, a.company, [{ titles: ['GPU'], date: '2026-11-16', revenue: 100_000, cost: 70_000 }])
+    })
+    const best = async () => bestClosedMonths((await live()).map(m =>
+      evaluateLiveMonth(m.month as CompetenceMonthKey, '2026-11', m, false)))
+    await close(11, 'legacy')
+    expect(await best()).toEqual([])
+    await close(11, 'operational')
+    expect(await best()).toEqual(['2026-11'])
+    await close(10, 'legacy')
+    expect(await best()).toEqual(winners)
+    await privileged(() => seedSales(client, a.company, [{ titles: ['Retroativa'], date: '2026-11-18' }]))
+    expect(await best()).toEqual(['2026-10'])
+  })
+
+  it('D-24 · custo ausente impede recorde mesmo com venda conhecida no mês', async () => {
+    await open(a, '2026-11-15')
+    await privileged(async () => {
+      const [id] = await legacy([{ label: 'GPU' }, { label: 'SSD' }])
+      await client.query(`update public.legacy_sales_records set unit_cost_cents=null,total_cost_cents=null,
+        unit_cost_zero_confirmed=false,unit_cost_absent_confirmed=true where id=$1`, [id])
+    })
+    await close(10, 'legacy')
+    const october = (await live())[0]!
+    expect(october.closed).toBe(true)
+    expect(evaluateLiveMonth('2026-10', '2026-11', october, false))
+      .toMatchObject({ missing: 1, eligible: false, realizedProfit: { status: 'partial' } })
+  })
 
   it('soma outubro, novembro de transição e dezembro, ignora cancelada e detecta inclusão tardia', async () => {
     await open(a, '2026-11-15')

@@ -162,8 +162,23 @@ export function evaluateLiveMonth(key: CompetenceMonthKey, cutoff: CompetenceMon
     history, operation, missing, conflicts, events: data?.events ?? [], deduplicatedLinkedCount: data?.linked ?? 0,
     netRevenue: amount('revenue'), recognizedCost: amount('cost'), realizedProfit, result,
     provisional: result.status !== 'unavailable' && (key <= cutoff || !data?.attested),
-    eligible: key > cutoff && !!data?.closed && realizedProfit.status === 'available',
+    eligible: !!data?.closed && realizedProfit.status === 'available',
     blockingReasons: unsupported ? ['unsupported_operational_filters_for_legacy']
       : !data ? ['live_read_unavailable'] : conflicts.length ? ['live_conflict'] : [],
   }
+}
+
+export function bestClosedMonths(evaluated: readonly Bi04ReconciledMonthEvaluation[]) {
+  const bestMonths: CompetenceMonthKey[] = []
+  let best: bigint | null = null
+  for (const m of evaluated) {
+    if (!m.eligible || m.realizedProfit.status !== 'available') continue
+    const profit = m.realizedProfit.value
+    if (best === null || profit > best) {
+      best = profit
+      bestMonths.length = 0
+    }
+    if (profit === best) bestMonths.push(m.competenceKey)
+  }
+  return bestMonths
 }
