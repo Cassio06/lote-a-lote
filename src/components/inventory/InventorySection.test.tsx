@@ -241,7 +241,7 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
 
     // Filtra pelo SKU da segunda unidade idêntica
     await user.type(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), 'GPU-0002')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
 
     expect(await screen.findByText(/Escopo dos totais: conjunto filtrado/i)).toBeInTheDocument()
     expect(querySpy).toHaveBeenLastCalledWith(
@@ -505,10 +505,11 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
     ).toBeInTheDocument()
 
     // Valida faixa invertida (mínimo > máximo)
+    await user.click(screen.getByRole('button', { name: /^Filtros/ }))
     await user.selectOptions(screen.getByLabelText(/Idade em estoque/i), 'range')
     await user.type(screen.getByLabelText(/Mínimo \(dias\)/i), '30')
     await user.type(screen.getByLabelText(/Máximo \(dias\)/i), '10')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
 
     expect(screen.getByRole('alert')).toHaveTextContent(/idade mínima não pode ser maior/i)
     expect(querySpy).toHaveBeenCalledTimes(2)
@@ -663,31 +664,30 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
 
     render(<StatefulInventoryHarness service={service} />)
 
-    // 1. Primeira abertura sem filtros + cliques repetidos em Limpar filtros mantém resultado visível
+    // 1. Primeira abertura sem filtros mantém o resultado visível
     expect(await screen.findAllByText('GPU-0001')).not.toHaveLength(0)
     expect(querySpy).toHaveBeenCalledTimes(1)
 
-    await user.click(screen.getByRole('button', { name: /^Limpar filtros$/i }))
-    await user.click(screen.getByRole('button', { name: /^Limpar filtros$/i }))
+    expect(screen.queryByRole('button', { name: /^Limpar filtros$/i })).not.toBeInTheDocument()
     expect(screen.queryByText(/Carregando estoque/i)).not.toBeInTheDocument()
     expect(screen.getAllByText('GPU-0001').length).toBeGreaterThan(0)
     expect(querySpy).toHaveBeenCalledTimes(1)
 
     // 2. Limpeza após filtro aplicado volta à lista padrão concluindo o carregamento
     await user.type(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), 'NAO-EXISTE')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
     expect(await screen.findByText(/Nenhuma unidade encontrada com os filtros atuais/i)).toBeInTheDocument()
 
     const clearButtons = screen.getAllByRole('button', { name: /Limpar filtros/i })
     await user.click(clearButtons[0]!)
     expect(await screen.findAllByText('GPU-0001')).not.toHaveLength(0)
 
-    // 3. Recuperação a partir de erro na consulta padrão via Limpar filtros
+    // 3. Recuperação a partir de erro na consulta padrão via ação de recuperação
     failNext = true
     await user.click(screen.getByRole('button', { name: /Atualizar/i }))
     expect(await screen.findByText(/Erro ao consultar o estoque/i)).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /^Limpar filtros$/i }))
+    await user.click(screen.getByRole('button', { name: /Tentar novamente/i }))
     expect(await screen.findAllByText('GPU-0001')).not.toHaveLength(0)
     expect(screen.queryByText(/Erro ao consultar o estoque/i)).not.toBeInTheDocument()
   })
@@ -970,7 +970,7 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
     // Aplica filtro ativo e digita rascunho não aplicado na busca.
     const searchInput = screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i)
     await user.type(searchInput, 'GPU-0001')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
     await waitFor(() => expect(querySpy).toHaveBeenLastCalledWith('comp-1', expect.objectContaining({ search: 'GPU-0001' })))
     await user.type(searchInput, ' rascunho')
     expect(searchInput).toHaveValue('GPU-0001 rascunho')
@@ -1327,7 +1327,7 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
 
     // Novo filtro inicia consulta #2; resposta #2 chega antes da #1 (tardia).
     await user.type(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), 'GPU-0002')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
     await waitFor(() => expect(querySpy).toHaveBeenCalledTimes(2))
 
     await act(async () => {

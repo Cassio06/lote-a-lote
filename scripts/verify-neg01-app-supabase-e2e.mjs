@@ -610,7 +610,8 @@ async function main() {
     await waitForText(cdp, 'Estoque físico')
     await waitForText(cdp, '28')
     await waitForText(cdp, '27')
-    await setInputValueBySelector(cdp, '#estoque-busca', ca05Item.sku)
+    await setInputValueBySelector(cdp, 'form[aria-label="Busca e filtros"] input[type="search"]', ca05Item.sku)
+    await clickButtonByText(cdp, 'Filtros')
     await clickButtonByText(cdp, 'Aplicar busca e filtros')
     await waitForText(cdp, ca05Item.title)
     await clickButtonByText(cdp, `Ver detalhe de ${ca05Item.title}`)
@@ -934,7 +935,8 @@ async function main() {
     await assertViewportLayout(cdp, 'Estoque desktop (1280px)', false)
 
     // Busca unidade profunda (28ª, fora da 1ª página do Estoque/picker) e abre "Reservar unidade"
-    await setInputValueBySelector(cdp, '#estoque-busca', deepItem.sku)
+    await setInputValueBySelector(cdp, 'form[aria-label="Busca e filtros"] input[type="search"]', deepItem.sku)
+    await clickButtonByText(cdp, 'Filtros')
     await clickButtonByText(cdp, 'Aplicar busca e filtros')
     await waitForText(cdp, deepTitle)
     await clickButtonByText(cdp, `Ver detalhe de ${deepTitle}`)
