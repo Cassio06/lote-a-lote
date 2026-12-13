@@ -37,7 +37,6 @@ import { AuthScreen } from './components/AuthScreen'
 import {
   AlertTriangleIcon,
   BookmarkIcon,
-  BrandChipIcon,
   ChartIcon,
   HomeIcon,
   LayersIcon,
@@ -49,6 +48,7 @@ import {
   UploadIcon,
   WalletIcon,
 } from './components/Icons'
+import { LogoMark } from './components/brand/LogoMark'
 import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
 import {
   StockAlertsSection,
@@ -2125,12 +2125,7 @@ export function App({
           className="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-65 lg:shrink-0 lg:overflow-y-auto lg:flex-col lg:border-r lg:border-[var(--hm-border)] lg:bg-[var(--hm-sidebar)]"
         >
           <div className="flex items-center gap-3 px-4 pt-6 pb-2">
-            <span
-              className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl bg-[var(--hm-action)] text-[var(--hm-action-text)]"
-              aria-hidden="true"
-            >
-              <BrandChipIcon className="h-5 w-5" />
-            </span>
+            <LogoMark size={46} className="shrink-0" />
             <div className="min-w-0">
               <p className="truncate font-title text-[19px] font-semibold tracking-tight text-[var(--hm-text)]">
                 {config.appName}
@@ -2214,12 +2209,7 @@ export function App({
           <header className={`sticky top-0 z-30 border-b border-[var(--hm-border)] bg-[var(--hm-sidebar)]/95 backdrop-blur-xs ${activeSection === 'inicio' ? 'lg:hidden' : ''}`}>
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-6 lg:px-8">
               <div className="flex min-w-0 items-center gap-2.5">
-                <span
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--hm-action)] text-[var(--hm-action-text)] lg:hidden"
-                  aria-hidden="true"
-                >
-                  <BrandChipIcon className="h-5 w-5" />
-                </span>
+                <LogoMark size={36} className="shrink-0 lg:hidden" />
                 <div className="min-w-0">
                   <p className="truncate text-sm font-bold text-[var(--hm-text)] lg:hidden">
                     {company.companyName}

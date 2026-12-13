@@ -2,25 +2,6 @@ import type { SVGProps } from 'react'
 
 type IconProps = SVGProps<SVGSVGElement>
 
-export function BrandChipIcon(props: IconProps) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      {...props}
-    >
-      <rect x="6" y="6" width="12" height="12" rx="2.5" />
-      <rect x="9.5" y="9.5" width="5" height="5" rx="0.75" />
-      <path d="M9 2.5v3.5M15 2.5v3.5M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5" />
-    </svg>
-  )
-}
-
 export function HomeIcon(props: IconProps) {
   return (
     <svg

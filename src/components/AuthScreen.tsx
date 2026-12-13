@@ -2,11 +2,11 @@ import { useState, type FormEvent } from 'react'
 import type { ActionResult, AuthScreenState } from '../auth/types'
 import {
   AlertTriangleIcon,
-  BrandChipIcon,
   CheckCircleIcon,
   LockIcon,
   LogOutIcon,
 } from './Icons'
+import { LogoMark } from './brand/LogoMark'
 
 export interface AuthScreenProps {
   readonly appName: string
@@ -142,12 +142,7 @@ export function AuthScreen({
       <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col justify-between px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
         <header className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            <span
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--hm-action)] text-[var(--hm-action-text)]"
-              aria-hidden="true"
-            >
-              <BrandChipIcon className="h-5 w-5" />
-            </span>
+            <LogoMark size={40} className="shrink-0" />
             <div className="min-w-0">
               <p className="truncate text-base font-bold tracking-tight text-[var(--hm-text)]">
                 {appName}
