@@ -68,7 +68,7 @@ async function journey(browser, url, companyId, width, today, expiry) {
   await sales()
   await click('Nova venda')
   await page.getByRole('checkbox', { name: new RegExp(sku) }).check()
-  await page.getByLabel('Valor de venda de ' + sku).fill('900,00')
+  await page.getByLabel('Preço final (R$)').fill('900,00')
   await page.locator('#sale-customer').fill('Cliente ' + width)
   await click('Revisar venda')
   await click('Confirmar venda')

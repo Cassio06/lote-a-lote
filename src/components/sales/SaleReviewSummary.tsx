@@ -42,16 +42,16 @@ export function SaleReviewSummary({
 
   return (
     <div className="flex flex-col gap-4">
-      <section aria-label="Competência da venda" className={SECTION}>
+      <section aria-label="Mês da venda" className={SECTION}>
         <h4 className={HEADING}>
-          Resultado por competência {formatCompetence(competence.competenceYear, competence.competenceMonth)}
+          Resultado no mês da entrega {formatCompetence(competence.competenceYear, competence.competenceMonth)}
         </h4>
         <p className={NOTE}>
           Reconhecido pela entrega em {formatIsoDatePtBr(sale.deliveryDate)}. Prévia calculada neste
           aparelho; o servidor confirma os valores.
         </p>
         <dl className={FACTS_GRID}>
-          <Fact label="Bruto" value={formatBrlCents(preview.grossAmountCents)} />
+          <Fact label="Antes do desconto" value={formatBrlCents(preview.grossAmountCents)} />
           <Fact label="Desconto" value={formatBrlCents(preview.discountAmountCents)} />
           <Fact label="Valor cobrado" value={formatBrlCents(preview.chargedAmountCents)} />
           <Fact label="Taxa" value={formatBrlCents(preview.feeAmountCents)} />
@@ -89,9 +89,9 @@ export function SaleReviewSummary({
                   <Fact
                     label="Cobrado"
                     value={formatBrlCents(line.chargedAmountCents)}
-                    note={`Bruto ${formatBrlCents(line.grossAmountCents)}`}
+                    note={`Antes do desconto: ${formatBrlCents(line.grossAmountCents)}`}
                   />
-                  <Fact label="Encargos rateados" value={formatBrlCents(line.allocatedChargesCents)} />
+                  <Fact label="Parte da taxa e do frete" value={formatBrlCents(line.allocatedChargesCents)} />
                   <Fact label="Receita líquida" value={formatBrlCents(line.netRevenueAmountCents)} />
                   <Fact label="Lucro previsto" value={formatProfit(line.profitCents)} />
                 </dl>
@@ -126,8 +126,8 @@ export function SaleReviewSummary({
         )}
       </section>
 
-      <section aria-label="Recebível e previsões" className={SECTION}>
-        <h4 className={HEADING}>Recebível e previsões</h4>
+      <section aria-label="Valores a receber" className={SECTION}>
+        <h4 className={HEADING}>Valores a receber</h4>
         <dl className={FACTS_GRID}>
           {netDepositCents > 0 ? (
             <Fact

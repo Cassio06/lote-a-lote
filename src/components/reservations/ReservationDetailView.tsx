@@ -244,7 +244,7 @@ export function ReservationDetailView({
               { label: 'Valor combinado', value: formatBrlCents(reservation.agreedAmountCents, 'Sem dado') },
               { label: 'Entrou no caixa', value: formatBrlCents(reservation.totalReceivedCents, 'Sem dado'), note: 'Total de recebimentos' },
               { label: 'Devolvido (saiu do caixa)', value: formatBrlCents(reservation.totalRefundedCents, 'Sem dado') },
-              { label: 'Líquido que ficou no caixa', value: formatBrlCents(reservation.netReceivedCents, 'Sem dado') },
+              { label: 'Sinal no caixa após devoluções', value: formatBrlCents(reservation.netReceivedCents, 'Sem dado') },
             ]} />
             <StatStrip items={[
               { label: isOpen ? 'Saldo da reserva' : 'Saldo não recebido', value: formatBrlCents(reservation.remainingAgreedCents, 'Sem dado'), note: isOpen ? 'Ainda não entrou no caixa' : 'Reserva encerrada: não há cobrança' },
@@ -265,7 +265,7 @@ export function ReservationDetailView({
                 </p>
                 {detail.depositResolution.retentionConfirmedAt ? (
                   <p className="break-words">
-                    Retenção confirmada em{' '}
+                    Valor mantido pela loja em{' '}
                     {formatTimestampPtBr(detail.depositResolution.retentionConfirmedAt)}.
                   </p>
                 ) : null}

@@ -86,7 +86,7 @@ function recordColumns(businessDate: string): DataColumn<ReservationSummary>[] {
       )
     } },
     { label: 'Valor combinado', numeric: true, cell: (reservation) => <RecordValue>{formatBrlCents(reservation.agreedAmountCents)}</RecordValue> },
-    { label: 'Líquido no caixa', numeric: true, cell: (reservation) => (
+    { label: 'Sinal no caixa após devoluções', numeric: true, cell: (reservation) => (
       <RecordValue note={RESERVATION_DEPOSIT_HANDLING_LABELS[reservation.depositHandlingStatus]}>
         {formatBrlCents(reservation.netReceivedCents)}
       </RecordValue>
@@ -239,7 +239,7 @@ export function ReservationListView({
           </div>
           <StatStrip items={[
             { label: 'Valor combinado', value: formatBrlCents(totals.openAgreedTotalCents, 'Sem dado') },
-            { label: 'Líquido já no caixa', value: formatBrlCents(totals.openNetReceivedTotalCents, 'Sem dado') },
+            { label: 'Sinal que ficou no caixa', value: formatBrlCents(totals.openNetReceivedTotalCents, 'Sem dado') },
             { label: 'Saldo a receber (previsto)', value: formatBrlCents(totals.openRemainingTotalCents, 'Sem dado') },
           ]} />
         </section>

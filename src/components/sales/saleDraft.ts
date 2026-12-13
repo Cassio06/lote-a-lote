@@ -4,7 +4,7 @@
  * A prévia usa exclusivamente o domínio publicado (`src/domain/sales.ts`). Valores
  * confirmados vêm do servidor.
  */
-import { formatBrlCents, formatIsoDatePtBr, parseBrlInputToCents } from '../../domain/acquisitions'
+import { formatBrlCents, formatCentsForInput, formatIsoDatePtBr, parseBrlInputToCents } from '../../domain/acquisitions'
 import { parseMoneyCents, type MoneyCents } from '../../domain/contracts'
 import type { PaymentMethod } from '../../domain/finance'
 import {
@@ -166,6 +166,39 @@ export function distributeTotal(
   const weights = listed.every((value) => value > 0) ? listed : units.map(() => 1)
   const parts = allocateSaleAmountDeterministically(totalCents, weights)
   return new Map(units.map((unit, index) => [unit.itemId, parts[index]!]))
+}
+
+export function quickSalePrice(units: readonly SaleUnit[]): string {
+  if (units.length === 0 || units.some((unit) => unit.listedPriceCents === null)) return ''
+  const total = units.reduce((sum, unit) => sum + unit.listedPriceCents!, 0)
+  return Number.isSafeInteger(total) ? formatCentsForInput(parseMoneyCents(total)) : ''
+}
+
+/** Preenche os mesmos campos usados no formulário completo. */
+export function quickSaleTerms(
+  draft: SaleDraft,
+  units: readonly SaleUnit[],
+  priceOverride: string | null,
+): SaleDraft {
+  const price = priceOverride ?? quickSalePrice(units)
+  const total = readCents(price)
+  const parts = priceOverride !== null && total !== null && units.length > 0
+    ? distributeTotal(total, units)
+    : null
+  const gross = Object.fromEntries(units.map((unit) => [
+    unit.itemId,
+    parts ? formatCentsForInput(parts.get(unit.itemId)!) : formatCentsForInput(unit.listedPriceCents),
+  ]))
+  if (priceOverride !== null && total === null) {
+    for (const unit of units) gross[unit.itemId] = units.length === 1 ? price : ''
+  }
+  return {
+    ...draft,
+    gross,
+    hasReceipt: true,
+    receiptAmount: price,
+    kitTotal: units.length > 1 ? price : '',
+  }
 }
 
 /** Prévia ao vivo; `null` enquanto o preenchimento não permite calcular. */
