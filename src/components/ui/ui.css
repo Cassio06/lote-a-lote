@@ -25,7 +25,7 @@
 }
 
 .hm-table tr:last-child td { border-bottom: 0; }
-.hm-table [data-numeric="true"] { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: break-word; }
+.hm-table [data-numeric="true"] { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .hm-table-clickable { position: relative; height: 44px; }
 .hm-table-clickable:hover, .hm-table-clickable:focus-within { background: var(--hm-surface-elevated); }
 .hm-table-open { position: absolute; inset: 0; z-index: 1; cursor: pointer; }
