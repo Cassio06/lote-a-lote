@@ -11,6 +11,7 @@ import { DEFAULT_INVENTORY_QUERY } from '../../domain/inventory'
 import { clearAllPendingPriceChangeMarkers, loadPendingPriceChangeMarker } from '../../inventory/pendingPriceChangeStorage'
 import { clearAllPendingTechnicalEventMarkers, loadPendingTechnicalEventMarker } from '../../inventory/pendingTechnicalEventStorage'
 import type { InventoryListItem, InventoryPage, InventoryService } from '../../inventory/types'
+import { ToastProvider } from '../ui/Toast'
 import { InventorySection } from './InventorySection'
 
 function makeItem(id: string, sku: string, status: InventoryListItem['item']['operational_status'], price: number | null): InventoryListItem {
@@ -79,6 +80,7 @@ function renderSection(service: InventoryService, extra: Record<string, unknown>
   const onReserveItem = vi.fn()
   const onSelectItem = vi.fn()
   render(
+    <ToastProvider>
     <InventorySection
       userId="user-1"
       companyId="comp-1"
@@ -92,7 +94,8 @@ function renderSection(service: InventoryService, extra: Record<string, unknown>
       onReserveItem={onReserveItem}
       onSessionExpired={vi.fn()}
       {...extra}
-    />,
+    />
+    </ToastProvider>,
   )
   return { onSellItem, onReserveItem, onSelectItem }
 }
@@ -156,14 +159,14 @@ describe('InventorySection · ações rápidas na lista', () => {
     }))
     renderSection(makeService({ changeListedPrice }))
     await userEvent.click(await screen.findByRole('button', { name: 'Alterar preço de DISP-C' }))
-    const input = screen.getByLabelText(/Novo preço \(R\$\) de DISP-C/)
+    const input = screen.getByLabelText('Novo preço de DISP-C')
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByLabelText(/Novo preço/)).not.toBeInTheDocument()
     expect(changeListedPrice).not.toHaveBeenCalled()
     void input
 
     await userEvent.click(screen.getByRole('button', { name: 'Alterar preço de DISP-C' }))
-    const field = screen.getByLabelText(/Novo preço \(R\$\) de DISP-C/)
+    const field = screen.getByLabelText('Novo preço de DISP-C')
     await userEvent.clear(field)
     await userEvent.type(field, '1.800,00{Enter}')
     await waitFor(() => expect(changeListedPrice).toHaveBeenCalledTimes(1))
@@ -195,7 +198,70 @@ describe('InventorySection · ações rápidas na lista', () => {
     await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Aplicar preço' }))
     await waitFor(() => expect(changeListedPrice).toHaveBeenCalledTimes(2))
     expect(changeListedPrice).toHaveBeenCalledWith(expect.objectContaining({ itemId: 'i-a', newListedPriceCents: 200000 }))
-    expect(await screen.findByText(/2 de 2 com preço alterado/)).toBeInTheDocument()
+    // Lote sem problema: um único toast com o resumo e nenhum relatório na tela.
+    expect(await screen.findByText('2 de 2 com preço alterado.')).toBeInTheDocument()
+    expect(screen.getAllByText(/2 de 2 com preço alterado/)).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Fechar relatório' })).not.toBeInTheDocument()
+  })
+
+  it('liberação com sucesso mostra só o toast, sem faixa repetida na lista', async () => {
+    const recordTechnicalEvent = vi.fn(async (input: { itemId: string }) => ({ ok: true as const, data: techResult(input.itemId) }))
+    renderSection(makeService({ recordTechnicalEvent }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Liberar TRI-A' }))
+    expect(await screen.findAllByText(/Liberada e disponível para venda/)).toHaveLength(1)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('liberação recusada aparece só na faixa da lista, não no toast', async () => {
+    const recordTechnicalEvent = vi.fn(async () => ({ ok: false as const, code: 'version_conflict' as const, message: 'Unidade mudou.' }))
+    renderSection(makeService({ recordTechnicalEvent }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Liberar TRI-A' }))
+    const alerts = await screen.findAllByRole('alert')
+    expect(alerts).toHaveLength(1)
+    expect(screen.getAllByText(/Unidade mudou\./)).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Fechar aviso' })).not.toBeInTheDocument()
+  })
+
+  it('preço na tabela: mostra R$, Salvar e Cancelar visíveis, salva uma vez e avisa só por toast', async () => {
+    const changeListedPrice = vi.fn(async (input: { newListedPriceCents: number }) => ({
+      ok: true as const,
+      data: { replayed: false, listedPriceCents: input.newListedPriceCents } as never,
+    }))
+    renderSection(makeService({ changeListedPrice }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Alterar preço de DISP-C' }))
+    expect(screen.getByText('R$')).toBeInTheDocument()
+    const field = screen.getByLabelText('Novo preço de DISP-C')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByLabelText('Novo preço de DISP-C')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Alterar preço de DISP-C' }))
+    const next = screen.getByLabelText('Novo preço de DISP-C')
+    expect(next).not.toBe(field)
+    await userEvent.clear(next)
+    await userEvent.type(next, '1.700,00')
+    const save = screen.getByRole('button', { name: 'Salvar' })
+    await userEvent.dblClick(save)
+    await waitFor(() => expect(changeListedPrice).toHaveBeenCalledTimes(1))
+    expect(await screen.findAllByText(/Preço anunciado em R\$ 1\.700,00/)).toHaveLength(1)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('preço recusado fica só no formulário, com a edição aberta', async () => {
+    const changeListedPrice = vi.fn(async () => ({ ok: false as const, code: 'version_conflict' as const, message: 'Preço mudou em outra tela.' }))
+    renderSection(makeService({ changeListedPrice }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Alterar preço de DISP-C' }))
+    const f = screen.getByLabelText('Novo preço de DISP-C')
+    await userEvent.clear(f)
+    await userEvent.type(f, '1.700,00{Enter}')
+    expect(await screen.findAllByText(/Preço mudou em outra tela\./)).toHaveLength(1)
+    expect(screen.getByLabelText('Novo preço de DISP-C')).toBeInTheDocument()
+  })
+
+  it('há uma só parada de teclado para o preço de cada linha', async () => {
+    renderSection(makeService())
+    await screen.findByRole('button', { name: 'Alterar preço de DISP-C' })
+    expect(screen.queryByRole('button', { name: 'Preço de DISP-C' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /preço de DISP-C/i })).toHaveLength(1)
   })
 
   it('mostra Vender e Reservar só para unidade disponível e chama as props existentes', async () => {

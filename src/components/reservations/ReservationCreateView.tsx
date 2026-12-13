@@ -1,7 +1,7 @@
 import { WizardEditor, WizardSteps } from './WizardLayout'
 import { PageHeader } from '../layout/PageHeader'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { formatBrlCents, formatIsoDatePtBr, generateIdempotencyKey } from '../../domain/acquisitions'
+import { formatBrlCents, formatCentsForInput, formatIsoDatePtBr, generateIdempotencyKey } from '../../domain/acquisitions'
 import { computeReservationBalanceCents } from '../../domain/reservations'
 import type { InventoryListItem } from '../../inventory/types'
 import type { EligibleReservationItemsPage, ReservationsService } from '../../reservations/types'
@@ -87,6 +87,8 @@ export function ReservationCreateView({
   const headingRef = useRef<HTMLHeadingElement>(null)
   const reviewHeadingRef = useRef<HTMLHeadingElement>(null)
   const restoreFormFocus = useRef(false)
+  // Depois que a pessoa mexe no valor combinado, o preço anunciado nunca mais o sobrescreve.
+  const priceTouched = useRef(false)
 
   // Um resultado definitivo encerra a revisão e relê as versões das unidades selecionadas.
   if (seenRevision !== snapshot.revision) {
@@ -138,6 +140,13 @@ export function ReservationCreateView({
       }
       const { businessDate: day, timezone, items, unavailableItemIds } = res.data
       setCompanyDay({ businessDate: day, timezone })
+      // Atalho do Estoque com uma só unidade: sugere o preço anunciado como valor combinado, que continua editável.
+      const suggested = mode === 'add' && ids.length === 1 ? items[0]?.item.listed_price_cents : null
+      if (suggested && suggested > 0n && !priceTouched.current) {
+        setDraft((previous) =>
+          previous.price === '' ? { ...previous, price: formatCentsForInput(suggested) } : previous,
+        )
+      }
       setSelected((previous) => {
         // Preserva a ordem pedida; o que a pessoa marcou nesse meio tempo vem depois.
         const next = new Map(mode === 'refresh' ? previous : [])
@@ -182,6 +191,7 @@ export function ReservationCreateView({
   }, [])
 
   function updateDraft(patch: Partial<TermsDraft>) {
+    if (patch.price !== undefined) priceTouched.current = true
     setDraft((previous) => ({ ...previous, ...patch }))
     setFormError(null)
   }
@@ -485,13 +495,22 @@ export function ReservationCreateView({
                     value={draft.customerName}
                     onChange={(customerName) => updateDraft({ customerName })}
                   />
-                  <TextField
-                    id="reservation-contact"
-                    label="Contato (opcional)"
-                    maxLength={120}
-                    value={draft.customerContact}
-                    onChange={(customerContact) => updateDraft({ customerContact })}
-                  />
+                  {/* Telefone ou e-mail: o teclado de e-mail tem os dois (números e @). Campo próprio porque o TextField compartilhado só aceita "decimal". */}
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <label htmlFor="reservation-contact" className={FIELD_LABEL}>
+                      Contato (opcional)
+                    </label>
+                    <input
+                      id="reservation-contact"
+                      type="text"
+                      inputMode="email"
+                      autoComplete="off"
+                      maxLength={120}
+                      value={draft.customerContact}
+                      onChange={(event) => updateDraft({ customerContact: event.target.value })}
+                      className={FIELD}
+                    />
+                  </div>
                 </div>
                 <TextField
                   id="reservation-notes"
