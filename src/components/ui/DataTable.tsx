@@ -22,7 +22,7 @@ export function DataTable<Row>({ label, columns, rows, rowKey, openRow, rowActio
   if (!rows.length) return <p className="hm-table-empty">{empty}</p>
 
   return (
-    <div className="hm-table-container">
+    <div className="hm-table-container overflow-x-auto">
       <table className="hm-table" aria-label={label} role="table">
         <thead role="rowgroup">
           <tr role="row">

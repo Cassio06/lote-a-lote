@@ -137,7 +137,8 @@
     padding: .3rem;
   }
   .hm-table tbody tr:hover.hm-table-clickable, .hm-table tbody tr:focus-within.hm-table-clickable { background: var(--hm-surface-elevated); }
-  .hm-table tbody td { border: 0; padding: .35rem .55rem; }
+  .hm-table tbody td { min-width: 0; border: 0; padding: .35rem .55rem; }
+  .hm-table [data-numeric="true"] { white-space: normal; }
   .hm-table td:first-child, .hm-table-actions { grid-column: 1 / -1; }
   .hm-table td[data-label]:not(:first-child)::before {
     content: attr(data-label);
