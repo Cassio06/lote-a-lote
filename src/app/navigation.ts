@@ -69,17 +69,13 @@ export const NAV_ITEMS: readonly NavItem[] = [
   },
 ] as const
 
-/**
- * Seis destinos operacionais na barra inferior mobile (320/390 px, alvos >= 48 px em uma linha).
- * Trocas, Inteligência, Alertas e Importação permanecem acessíveis pela navegação lateral em desktop e pelos
- * atalhos diretos no Início (e módulos relacionados) sem comprimir alvos de toque em 320 px.
- */
-export const MOBILE_NAV_ITEMS: readonly NavItem[] = NAV_ITEMS.filter(
-  (item) =>
-    item.id !== 'trocas' &&
-    item.id !== 'importacao' &&
-    item.id !== 'inteligencia' &&
-    item.id !== 'alertas',
+const MOBILE_NAV_ORDER: readonly NavSectionId[] = ['inicio', 'estoque', 'vendas', 'reservas']
+
+export const MOBILE_NAV_ITEMS: readonly NavItem[] = MOBILE_NAV_ORDER.map(
+  (id) => NAV_ITEMS.find((item) => item.id === id)!,
+)
+export const MOBILE_MORE_ITEMS: readonly NavItem[] = NAV_ITEMS.filter(
+  (item) => !MOBILE_NAV_ORDER.includes(item.id),
 )
 
 export const NAV_GROUPS: readonly { label: string; sections: readonly NavSectionId[] }[] = [

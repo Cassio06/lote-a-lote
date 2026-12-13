@@ -200,6 +200,39 @@
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
+.hm-mobile-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  width: min(100%, 32rem);
+  max-height: calc(100dvh - 1rem);
+  border: 1px solid var(--hm-border);
+  border-bottom: 0;
+  border-radius: 1rem 1rem 0 0;
+  background: var(--hm-sidebar);
+  color: var(--hm-text);
+  overscroll-behavior: contain;
+}
+
+.hm-mobile-sheet-panel { padding-inline: .75rem; padding-top: .5rem; }
+
+.hm-mobile-nav-badge {
+  min-width: 1.125rem;
+  padding: .125rem .25rem;
+  border-radius: 999px;
+  background: var(--hm-action);
+  color: var(--hm-action-text);
+  font-size: .625rem;
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+}
+
+nav .hm-mobile-nav-badge {
+  position: absolute;
+  inset: -.25rem auto auto 65%;
+}
+
 /* O contorno de um bot?o secund?rio identifica uma ?rea clic?vel. */
 button[class*="border-[var(--hm-border)]"],
 button[class*="border-[var(--hm-border-strong)]"] {

@@ -9,6 +9,17 @@ import {
   FIXTURE_BUSINESS_DATE,
 } from './components/dashboard/dashboardFixtures'
 
+const salesModule = vi.hoisted(() => {
+  let finish = () => {}
+  const pending = new Promise<void>((resolve) => { finish = resolve })
+  return { finish, pending }
+})
+
+vi.mock('./components/sales/SalesSection', async () => {
+  await salesModule.pending
+  return { SalesSection: () => <h1>Vendas carregadas</h1> }
+})
+
 function renderDashboard(service = createFixtureDashboardService()) {
   const analyticsService = createFixtureAnalyticsService()
   const authService: AuthService = {
@@ -59,14 +70,30 @@ afterEach(() => {
 })
 
 describe('App · Painel', () => {
+  it('mantém a navegação visível enquanto carrega uma seção', async () => {
+    const { user } = renderDashboard()
+    const nav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
+    try {
+      await user.click(within(nav).getByRole('button', { name: 'Vendas' }))
+      const loading = await screen.findByText('Carregando…')
+      expect(loading).toHaveAttribute('role', 'status')
+      expect(nav).toBeVisible()
+      expect(within(nav).getByRole('button', { name: 'Vendas' })).toHaveAttribute('aria-current', 'page')
+    } finally {
+      salesModule.finish()
+    }
+    expect(await screen.findByRole('heading', { name: 'Vendas carregadas' })).toBeVisible()
+    expect(screen.queryByText('Carregando…')).not.toBeInTheDocument()
+  })
+
   it('abre o estoque com o recorte compatível e volta ao Painel com o filtro aplicado', async () => {
     const { user, service } = renderDashboard()
 
-    await user.click(await screen.findByRole('button', { name: 'Recorte e filtros' }))
+    await user.click(await screen.findByRole('button', { name: 'Recorte e filtros' }, { timeout: 5000 }))
     await user.type(screen.getByLabelText('Categoria'), 'GPU')
     await user.click(screen.getByRole('button', { name: 'Aplicar recorte' }))
     await user.click(await screen.findByRole('button', { name: 'Abrir estoque físico' }))
-    expect(screen.getByRole('status')).toHaveTextContent('ainda não tem filtro exato por categoria')
+    expect(screen.getByText(/ainda não tem filtro exato por categoria/)).toHaveAttribute('role', 'status')
     expect(screen.getByRole('main')).toHaveFocus()
 
     await user.click(screen.getByRole('button', { name: 'Voltar ao Painel' }))
@@ -82,8 +109,8 @@ describe('App · Painel', () => {
   it('abre Inteligência pelo atalho do Início com o Painel disponível', async () => {
     const { user } = renderDashboard()
     await user.click(await screen.findByRole('button', { name: 'Abrir inteligência' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Inteligência' })).toBeVisible()
-    expect(within(screen.getByRole('navigation', { name: 'Navegação inferior' })).getAllByRole('button')).toHaveLength(6)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Inteligência' }, { timeout: 5000 })).toBeVisible()
+    expect(within(screen.getByRole('navigation', { name: 'Navegação inferior' })).getAllByRole('button')).toHaveLength(5)
   })
 
   it('encerra a sessão quando a consulta do Painel expira', async () => {
@@ -105,7 +132,7 @@ describe('App · Painel', () => {
 
     const sidebar = await screen.findByRole('complementary', { name: 'Navegação lateral do aplicativo' })
     await user.click(within(sidebar).getByRole('button', { name: 'Inteligência' }))
-    await screen.findByRole('heading', { name: 'Série mensal' })
+    await screen.findByRole('heading', { name: 'Série mensal' }, { timeout: 5000 })
     const analyticsReads = analyticsService.calls.length
     await user.click(within(sidebar).getByRole('button', { name: 'Sair' }))
     expect(screen.getByRole('status')).toHaveTextContent('Encerrando sessão')

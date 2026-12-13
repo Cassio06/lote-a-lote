@@ -295,7 +295,7 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav) {
   }
   if (checkMobileNav) {
     if (
-      metrics.navCount !== 6 ||
+      metrics.navCount !== 5 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||

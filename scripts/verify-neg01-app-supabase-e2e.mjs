@@ -270,7 +270,7 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav = false) {
   }
   if (checkMobileNav) {
     if (
-      metrics.navCount !== 6 ||
+      metrics.navCount !== 5 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||
@@ -471,7 +471,7 @@ async function main() {
     await cdp.send('Log.enable')
 
     // =========================================================================
-    // VIEWPORT 320x700 · Login real + validação dos 6 destinos em 1 fileira
+    // VIEWPORT 320x700 · Login real + validação dos cinco botões em uma fileira
     // =========================================================================
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 320,
@@ -618,7 +618,8 @@ async function main() {
     await waitForText(cdp, 'Ver reservas')
 
     // Financeiro -> vê entrada de R$ 500,00 -> clica "Ver reserva" -> volta ao Financeiro
-    await clickButtonByText(cdp, 'Financeiro', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Financeiro', '#mobile-more[open]')
     await waitForText(cdp, 'Financeiro')
     await waitForText(cdp, 'Entrada de R$ 500,00')
     await clickButtonByText(cdp, 'Ver reserva')

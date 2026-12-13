@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   clearAllPendingCommandMarkers,
   clearPendingCommandMarker,
@@ -29,7 +29,7 @@ import type { StockAlertsService } from './alerts'
 import { loadPendingPeriodClosingCommandMarker } from './analytics/pendingPeriodClosingCommandStorage'
 import { getAppConfig } from './app/config'
 import { readDashboardDestination } from './app/dashboardNavigation'
-import { MOBILE_NAV_ITEMS, NAV_GROUPS, NAV_ITEMS, type NavSectionId } from './app/navigation'
+import { MOBILE_NAV_ITEMS, MOBILE_MORE_ITEMS, NAV_GROUPS, NAV_ITEMS, type NavSectionId } from './app/navigation'
 import { createSupabaseAuthService } from './auth/supabaseAuthService'
 import type { AuthService } from './auth/types'
 import { useAuth } from './auth/useAuth'
@@ -49,33 +49,22 @@ import {
   WalletIcon,
 } from './components/Icons'
 import { LogoMark } from './components/brand/LogoMark'
-import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
 import {
-  StockAlertsSection,
   resetStockAlertsAppOpenEvaluations,
   useStockAlertsAppOpenEvaluation,
-  type StockAlertsViewState,
-} from './components/alerts'
-import { AnalyticsScreen, clearAllPendingPeriodClosingSessionState } from './components/analytics'
+} from './components/alerts/useStockAlertsAppOpenEvaluation'
+import type { StockAlertsViewState } from './components/alerts/StockAlertsSection'
 import type { Bi03PerformanceViewState } from './components/analytics/acquisition-performance'
-import { hasPeriodClosingWriteSupport } from './components/analytics/pendingPeriodClosingController'
-import { DashboardSection, type DashboardViewState } from './components/dashboard'
+import { clearAllPendingPeriodClosingSessionState, hasPeriodClosingWriteSupport } from './components/analytics/pendingPeriodClosingController'
+import type { DashboardViewState } from './components/dashboard/DashboardSection'
 import { useHomeStock } from './components/dashboard/useHomeStock'
-import { ExchangesSection } from './components/exchanges/ExchangesSection'
 import { resetAllPendingExchangeControllers } from './components/exchanges/pendingExchangeController'
-import { clearAllAdjustmentSessionState } from './components/adjustments'
-import { FinanceSection } from './components/finance/FinanceSection'
+import { clearAllAdjustmentSessionState } from './components/adjustments/adjustmentSessionState'
 import { resetAllPendingFinanceControllers } from './components/finance/pendingFinanceController'
-import { InventorySection } from './components/inventory/InventorySection'
-import {
-  MigrationSection,
-  type ParseBrowserMigrationBatch,
-} from './components/migration/MigrationSection'
+import type { ParseBrowserMigrationBatch } from './components/migration/migrationModel'
 import { resetAllPendingMigrationControllers } from './components/migration/pendingMigrationController'
 import { resetAllPendingOpeningControllers } from './components/migration/pendingOpeningController'
-import { ReservationsSection } from './components/reservations/ReservationsSection'
 import { resetAllPendingReservationControllers } from './components/reservations/pendingReservationController'
-import { SalesSection } from './components/sales/SalesSection'
 import { resetAllPendingSaleControllers } from './components/sales/pendingSaleController'
 import { ITEM_CATEGORY_SUGGESTIONS } from './domain/acquisitions'
 import { DEFAULT_INVENTORY_QUERY } from './domain/inventory'
@@ -120,6 +109,7 @@ import {
 import { createSupabaseExchangesService } from './exchanges/supabaseExchangesService'
 import type { ExchangesService } from './exchanges/types'
 import { createAppSupabaseClient } from './lib/supabaseClient'
+import { parseBrowserMigrationBatch } from './migration/fileParser'
 import {
   clearAllPendingMigrationCommandMarkers,
   clearAllPendingOpeningCommandMarkers,
@@ -127,11 +117,42 @@ import {
   createSupabaseMigrationOpeningService,
   loadPendingMigrationCommandMarker,
   loadPendingOpeningCommandMarker,
-  parseBrowserMigrationBatch,
   type MigrationConfirmationService,
   type MigrationOpeningReviewService,
   type MigrationOpeningService,
 } from './migration'
+import { ToastProvider } from './components/ui/Toast'
+
+const AcquisitionsSection = lazy(() =>
+  import('./components/acquisitions/AcquisitionsSection').then((module) => ({ default: module.AcquisitionsSection })),
+)
+const ExchangesSection = lazy(() =>
+  import('./components/exchanges/ExchangesSection').then((module) => ({ default: module.ExchangesSection })),
+)
+const FinanceSection = lazy(() =>
+  import('./components/finance/FinanceSection').then((module) => ({ default: module.FinanceSection })),
+)
+const InventorySection = lazy(() =>
+  import('./components/inventory/InventorySection').then((module) => ({ default: module.InventorySection })),
+)
+const ReservationsSection = lazy(() =>
+  import('./components/reservations/ReservationsSection').then((module) => ({ default: module.ReservationsSection })),
+)
+const SalesSection = lazy(() =>
+  import('./components/sales/SalesSection').then((module) => ({ default: module.SalesSection })),
+)
+const StockAlertsSection = lazy(() =>
+  import('./components/alerts/StockAlertsSection').then((module) => ({ default: module.StockAlertsSection })),
+)
+const AnalyticsScreen = lazy(() =>
+  import('./components/analytics/AnalyticsScreen').then((module) => ({ default: module.AnalyticsScreen })),
+)
+const DashboardSection = lazy(() =>
+  import('./components/dashboard/DashboardSection').then((module) => ({ default: module.DashboardSection })),
+)
+const MigrationSection = lazy(() =>
+  import('./components/migration/MigrationSection').then((module) => ({ default: module.MigrationSection })),
+)
 
 export interface AppProps {
   readonly authServiceOverride?: AuthService | null
@@ -277,7 +298,15 @@ function executeReloadTechnicalReconcileOnce(
   return promise
 }
 
-export function App({
+export function App(props: AppProps = {}) {
+  return (
+    <ToastProvider>
+      <AppContent {...props} />
+    </ToastProvider>
+  )
+}
+
+function AppContent({
   authServiceOverride,
   acquisitionsServiceOverride,
   inventoryServiceOverride,
@@ -294,7 +323,7 @@ export function App({
   dashboardServiceOverride,
   parseBrowserMigrationBatchOverride,
   configurationIssueOverride,
-}: AppProps = {}) {
+}: AppProps) {
   const config = useMemo(() => getAppConfig(), [])
 
   const sharedSupabaseClient = useMemo(() => {
@@ -2260,6 +2289,11 @@ export function App({
                 ) : null}
               </div>
             ) : null}
+            <Suspense fallback={
+              <p role="status" className="hm-surface rounded-xl p-5 text-sm text-[var(--hm-text-secondary)]">
+                Carregando…
+              </p>
+            }>
             {activeSection === 'inicio' && dashboardService ? (
               <DashboardSection
                 userId={user.id}
@@ -2726,16 +2760,60 @@ export function App({
                 }
               />
             ) : null}
+            </Suspense>
           </main>
         </div>
       </div>
 
-      {/* Navegação inferior: celular e telas menores que lg (6 destinos em uma fileira a 320 px) */}
+      <MobileNavigation activeSection={activeSection} alertsQueueCount={alertsQueueCount} onSelect={handleSelectNavSection} />
+    </div>
+  )
+}
+
+function MobileNavigation({ activeSection, alertsQueueCount, onSelect }: {
+  activeSection: NavSectionId
+  alertsQueueCount: number | null
+  onSelect: (section: NavSectionId) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const lastRef = useRef<HTMLButtonElement>(null)
+  const queueLabel = alertsQueueLabel(alertsQueueCount)
+  const moreIsCurrent = MOBILE_MORE_ITEMS.some((item) => item.id === activeSection)
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const dialog = dialogRef.current!
+    const trigger = triggerRef.current
+    dialog.showModal()
+    closeRef.current?.focus()
+    const desktop = window.matchMedia?.('(min-width: 64rem)')
+    const closeOnDesktop = () => {
+      if (desktop?.matches) setOpen(false)
+    }
+    desktop?.addEventListener('change', closeOnDesktop)
+    return () => {
+      desktop?.removeEventListener('change', closeOnDesktop)
+      dialog.close()
+      trigger?.focus()
+    }
+  }, [open])
+
+  const itemClass = (current: boolean) => current
+    ? 'bg-[var(--hm-action-soft)] text-[var(--hm-action-soft-text)]'
+    : 'text-[var(--hm-text-secondary)] hover:bg-[var(--hm-surface-subtle)] hover:text-[var(--hm-text)]'
+  const barButton = 'flex min-h-12 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10px] font-semibold leading-tight transition-colors sm:gap-1 sm:px-2 sm:text-xs'
+  const badge = queueLabel && <span aria-hidden="true" className="hm-mobile-nav-badge">{alertsQueueCount}</span>
+
+  return (
+    <>
       <nav
         aria-label="Navegação inferior"
         className="hm-safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-[var(--hm-border)] bg-[var(--hm-sidebar)]/95 backdrop-blur-xs lg:hidden"
       >
-        <div className="mx-auto grid max-w-lg grid-cols-6 gap-0.5 px-1 pt-1.5 sm:gap-1 sm:px-2">
+        <div className="mx-auto grid max-w-lg grid-cols-5 gap-0.5 px-1 pt-1.5 sm:gap-1 sm:px-2">
           {MOBILE_NAV_ITEMS.map((item) => {
             const isCurrent = activeSection === item.id
             return (
@@ -2743,22 +2821,88 @@ export function App({
                 key={item.id}
                 type="button"
                 aria-current={isCurrent ? 'page' : undefined}
-                onClick={() => handleSelectNavSection(item.id)}
-                className={[
-                  'flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10px] leading-tight font-semibold transition-colors sm:gap-1 sm:px-2 sm:text-xs cursor-pointer',
-                  isCurrent
-                    ? 'bg-[var(--hm-action-soft)] text-[var(--hm-action-soft-text)]'
-                    : 'text-[var(--hm-text-secondary)] hover:bg-[var(--hm-surface-subtle)] hover:text-[var(--hm-text)]',
-                ].join(' ')}
+                onClick={() => onSelect(item.id)}
+                className={barButton + ' ' + itemClass(isCurrent)}
               >
                 {renderNavIcon(item.id)}
                 <span className="max-w-full truncate">{item.label}</span>
               </button>
             )
           })}
+          <button
+            ref={triggerRef}
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-controls="mobile-more"
+            aria-current={moreIsCurrent ? 'page' : undefined}
+            aria-label={queueLabel ? `Mais, ${queueLabel}` : undefined}
+            onClick={() => setOpen(true)}
+            className={barButton + ' ' + itemClass(moreIsCurrent)}
+          >
+            <span className="relative">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5">
+                <circle cx="5" cy="12" r="1.75" />
+                <circle cx="12" cy="12" r="1.75" />
+                <circle cx="19" cy="12" r="1.75" />
+              </svg>
+              {badge}
+            </span>
+            <span>Mais</span>
+          </button>
         </div>
       </nav>
-    </div>
+      <dialog
+        ref={dialogRef}
+        id="mobile-more"
+        aria-labelledby="mobile-more-title"
+        className="hm-mobile-sheet"
+        onCancel={(event) => {
+          event.preventDefault()
+          setOpen(false)
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) setOpen(false)
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Tab') return
+          if (event.shiftKey && event.target === closeRef.current) {
+            event.preventDefault()
+            lastRef.current?.focus()
+          } else if (!event.shiftKey && event.target === lastRef.current) {
+            event.preventDefault()
+            closeRef.current?.focus()
+          }
+        }}
+      >
+        <div className="hm-mobile-sheet-panel hm-safe-bottom">
+          <div className="flex items-center justify-between gap-3 px-2">
+            <h2 id="mobile-more-title" className="text-base font-semibold">Mais seções</h2>
+            <button ref={closeRef} type="button" className="min-h-11 rounded-lg px-3 text-sm" onClick={() => setOpen(false)}>
+              Fechar
+            </button>
+          </div>
+          {MOBILE_MORE_ITEMS.map((item, index) => (
+            <button
+              key={item.id}
+              ref={index === MOBILE_MORE_ITEMS.length - 1 ? lastRef : undefined}
+              type="button"
+              aria-current={activeSection === item.id ? 'page' : undefined}
+              aria-label={item.id === 'alertas' && queueLabel ? `Alertas, ${queueLabel}` : undefined}
+              onClick={() => {
+                setOpen(false)
+                onSelect(item.id)
+              }}
+              className={'flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-left text-sm font-semibold ' + itemClass(activeSection === item.id)}
+            >
+              {renderNavIcon(item.id)}
+              <span>{item.label}</span>
+              {item.id === 'alertas' && badge}
+            </button>
+          ))}
+        </div>
+      </dialog>
+    </>
   )
 }
 

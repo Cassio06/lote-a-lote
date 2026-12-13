@@ -322,7 +322,7 @@ async function assertLayout(cdp, label, { mobileNav }) {
     throw new Error(`Overflow horizontal em "${label}": scrollWidth=${metrics.scrollWidth} > ${metrics.width}`)
   }
   if (mobileNav) {
-    if (metrics.navCount !== 6 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width) {
+    if (metrics.navCount !== 5 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width) {
       throw new Error(`Navegação inferior inválida em "${label}": ${JSON.stringify(metrics)}`)
     }
     if (metrics.navLabels.includes('Inteligência')) {
@@ -1262,7 +1262,7 @@ async function main() {
     const desktop1280 = await assertLayout(cdp, 'Inteligência (1280px)', { mobileNav: false })
     await assertNoClipping(cdp, 'main', 'Inteligência (1280px)')
 
-    // === 12. 320 px: acesso pelo Início, seis destinos na barra e alvos de toque ===
+    // === 12. 320 px: acesso pelo Início, cinco botões na barra e alvos de toque ===
     await setViewport(cdp, 320, 680, true)
     await clickButton(cdp, 'Início', 'nav[aria-label="Navegação inferior"]')
     const dashboardBI04 = await verifyDashboard(cdp, {

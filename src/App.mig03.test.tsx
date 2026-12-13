@@ -314,9 +314,9 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
       />,
     )
 
-    // Navegação inferior preserva exatamente 6 destinos; Importação abre pelo Início e pela lateral.
+    // A barra inferior tem cinco botões. Importação também abre pelo Início e pela lateral.
     const bottomNav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
-    expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
+    expect(within(bottomNav).getAllByRole('button')).toHaveLength(5)
     expect(within(bottomNav).queryByRole('button', { name: 'Importação' })).toBeNull()
 
     // Etapas 1 a 3 (MIG-01 local em memória) não podem chamar getOpeningState nem reviewOpening.

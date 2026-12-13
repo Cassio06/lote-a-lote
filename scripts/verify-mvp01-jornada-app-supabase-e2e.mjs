@@ -310,7 +310,7 @@ async function assertLayout(cdp, label, { mobileNav }) {
     throw new Error(`Overflow horizontal em "${label}": scrollWidth=${metrics.scrollWidth} > ${metrics.width}`)
   }
   if (mobileNav) {
-    if (metrics.navCount !== 6 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width) {
+    if (metrics.navCount !== 5 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width) {
       throw new Error(`Navegação inferior inválida em "${label}": ${JSON.stringify(metrics)}`)
     }
     if (metrics.navLabels.includes('Inteligência')) {
@@ -647,7 +647,8 @@ async function main() {
     await assertLayout(cdp, 'Início (320px)', { mobileNav: true })
 
     // === 1. Compra em M1 (wizard "Nova aquisição", pagamento à vista em M1) ===
-    await clickButton(cdp, 'Aquisições', NAV)
+    await clickButton(cdp, 'Mais', NAV, { exact: false })
+    await clickButton(cdp, 'Aquisições', '#mobile-more[open]')
     await waitForText(cdp, 'Nova aquisição')
     await clickButton(cdp, 'Nova aquisição')
     await waitForText(cdp, 'Nova aquisição — Dados da compra')
