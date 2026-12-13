@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from 'react'
 import type { ActionResult, AuthScreenState } from '../auth/types'
-import type { UseThemeResult } from '../theme/useTheme'
 import {
   AlertTriangleIcon,
   BrandChipIcon,
@@ -8,12 +7,10 @@ import {
   LockIcon,
   LogOutIcon,
 } from './Icons'
-import { ThemeSelector } from './ThemeSelector'
 
 export interface AuthScreenProps {
   readonly appName: string
   readonly authState: Exclude<AuthScreenState, { readonly status: 'authenticated' }>
-  readonly theme: UseThemeResult
   readonly onSignIn: (email: string, password: string) => Promise<ActionResult>
   readonly onRequestPasswordReset: (email: string) => Promise<ActionResult>
   readonly onUpdatePassword: (newPassword: string) => Promise<ActionResult>
@@ -31,7 +28,6 @@ const INPUT_CLASS =
 export function AuthScreen({
   appName,
   authState,
-  theme,
   onSignIn,
   onRequestPasswordReset,
   onUpdatePassword,
@@ -166,8 +162,8 @@ export function AuthScreen({
           tabIndex={-1}
           className="my-auto py-8 focus:outline-none"
         >
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12 lg:items-start">
-            <section className="hm-surface rounded-2xl p-5 sm:p-7 lg:col-span-7">
+          <div className="grid grid-cols-1 gap-5 mx-auto w-full max-w-xl">
+            <section className="hm-surface rounded-2xl p-5 sm:p-7">
               {authState.status === 'loading' && (
                 <div role="status" aria-live="polite" className="flex flex-col gap-3 py-6">
                   <h1 className="text-xl font-bold tracking-tight text-[var(--hm-text)]">
@@ -541,17 +537,6 @@ export function AuthScreen({
               )}
             </section>
 
-            <aside
-              aria-label="Preferência de tema"
-              className="hm-surface rounded-2xl p-5 sm:p-6 lg:col-span-5"
-            >
-              <ThemeSelector
-                preference={theme.preference}
-                resolvedTheme={theme.resolvedTheme}
-                storageAvailable={theme.storageAvailable}
-                onChange={theme.setPreference}
-              />
-            </aside>
           </div>
         </main>
 

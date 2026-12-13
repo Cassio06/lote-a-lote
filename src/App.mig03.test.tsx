@@ -28,58 +28,10 @@ import type { InventoryService } from './inventory/types'
 import { clearAllPendingMigrationCommandMarkers } from './migration'
 import type { ReservationsService } from './reservations/types'
 import type { SalesService } from './sales/types'
-import { DARK_MEDIA_QUERY, THEME_STORAGE_KEY } from './theme/theme'
 
 type User = ReturnType<typeof userEvent.setup>
 
 const setupUser = () => userEvent.setup({ applyAccept: false })
-
-function mockMatchMedia(initialMatches = false) {
-  let matches = initialMatches
-  const listeners = new Set<(event: MediaQueryListEvent) => void>()
-
-  const mediaQueryList: MediaQueryList = {
-    get matches() {
-      return matches
-    },
-    media: DARK_MEDIA_QUERY,
-    onchange: null,
-    addEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
-      if (typeof listener === 'function') {
-        listeners.add(listener as (event: MediaQueryListEvent) => void)
-      }
-    },
-    removeEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
-      if (typeof listener === 'function') {
-        listeners.delete(listener as (event: MediaQueryListEvent) => void)
-      }
-    },
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    dispatchEvent: vi.fn(() => true),
-  }
-
-  vi.stubGlobal(
-    'matchMedia',
-    vi.fn((query: string) => ({
-      ...mediaQueryList,
-      media: query,
-      get matches() {
-        return query === DARK_MEDIA_QUERY ? matches : false
-      },
-    })),
-  )
-
-  return {
-    setMatches(next: boolean) {
-      matches = next
-      const event = { matches: next, media: DARK_MEDIA_QUERY } as MediaQueryListEvent
-      for (const listener of listeners) {
-        listener(event)
-      }
-    },
-  }
-}
 
 interface FakeAuthOptions {
   readonly initialUser?: AuthSessionUser | null
@@ -271,9 +223,6 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
     clearAllPendingMigrationCommandMarkers()
     resetAllPendingMigrationControllers()
     window.history.replaceState(null, '', '/')
-    document.documentElement.removeAttribute('data-theme')
-    document.documentElement.classList.remove('dark')
-    document.documentElement.style.colorScheme = ''
   })
 
   afterEach(() => {
@@ -282,7 +231,6 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
   })
 
   it('desliga a etapa 5 quando migrationOpeningReviewServiceOverride é null (injeção explícita em testes)', async () => {
-    mockMatchMedia(false)
     const user = setupUser()
     const fakeAuth = createFakeAuthService()
     const ops = createOperationalSpies()
@@ -316,7 +264,6 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
   })
 
   it('executa a etapa 5 no App sem mutações operacionais, com sugestão sem vínculo automático, mês atravessado sem inferência de dia e isolamento por empresa', async () => {
-    mockMatchMedia(false)
     const user = setupUser()
     const fakeAuth = createFakeAuthService()
     const ops = createOperationalSpies()
@@ -461,7 +408,6 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
   })
 
   it('rotula contagens truncadas como limite inferior (“pelo menos N”) em estoque e sobreposição sem autorizar criação distinta', async () => {
-    mockMatchMedia(false)
     const user = setupUser()
     const fakeAuth = createFakeAuthService()
     const openingService = createFakeOpeningService({
@@ -522,8 +468,7 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
     expect(legacyGroup.getByRole('radio', { name: /São ocorrências distintas/i })).toBeDisabled()
   })
 
-  it('exercita carregamento, erro recuperável, conferência cancelada, saída/retorno de seção e tema claro/escuro', async () => {
-    mockMatchMedia(false)
+  it('exercita carregamento, erro recuperável, conferência cancelada, saída/retorno de seção e tema escuro fixo', async () => {
     const user = setupUser()
     const fakeAuth = createFakeAuthService()
     const openingService = createFakeOpeningService()
@@ -543,14 +488,11 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
       />,
     )
 
-    // Aguarda a sessão autenticada no Início e troca o tema para Escuro antes de abrir a Importação.
+    // Aguarda a sessão autenticada no Início antes de abrir a Importação.
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Loja Teste MIG-03' }),
     ).toBeInTheDocument()
-    const themeGroup = screen.getByRole('group', { name: /Selecionar tema da interface/i })
-    await user.click(within(themeGroup).getByRole('button', { name: 'Escuro' }))
     expect(document.documentElement.dataset.theme).toBe('dark')
-    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
 
     // Carregamento inicial de getOpeningState bloqueia conferência até responder.
     const heldState = openingService.holdNextState()
@@ -595,23 +537,21 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
     await user.click(screen.getByRole('button', { name: /5\. Abertura \(prévia\)/i }))
     expect(await screen.findByLabelText('Data de referência')).toHaveValue('2026-12-10')
 
-    // Saída da seção Importação para Aparência durante conferência em voo, troca de tema e retorno.
+    // Saída da seção Importação para o Início durante conferência em voo e retorno.
     const heldWhileLeaving = openingService.holdNextReview()
     await user.click(screen.getByRole('button', { name: 'Conferir a abertura' }))
     await screen.findByText(/Conferindo a abertura no servidor/i)
 
     const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
-    await user.click(within(mainNav).getByRole('button', { name: 'Aparência' }))
-    expect(await screen.findByRole('heading', { level: 1, name: /^Aparência$/i })).toBeInTheDocument()
+    await user.click(within(mainNav).getByRole('button', { name: 'Início' }))
+    expect(await screen.findByRole('heading', { level: 1, name: /^Loja Teste MIG-03$/i })).toBeInTheDocument()
 
     // Resposta tardia após sair da seção é descartada sem erro.
     heldWhileLeaving.release()
     await new Promise((resolve) => setTimeout(resolve, 25))
 
-    // Alterna tema para Claro na tela de Aparência e retorna à Importação com estado limpo.
-    const appearanceThemeGroup = screen.getByRole('group', { name: /Selecionar tema da interface/i })
-    await user.click(within(appearanceThemeGroup).getByRole('button', { name: 'Claro' }))
-    expect(document.documentElement.dataset.theme).toBe('light')
+    // Retorna à Importação com estado limpo.
+    expect(document.documentElement.dataset.theme).toBe('dark')
 
     openingService.failNextState('network', 'Erro temporário ao voltar para abertura.')
     await user.click(within(mainNav).getByRole('button', { name: 'Importação' }))
@@ -619,7 +559,7 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
       await screen.findByRole('heading', { level: 1, name: 'Preparar planilhas para importação' }),
     ).toBeInTheDocument()
     expect(screen.getByText(/Nenhum arquivo na sessão ainda/i)).toBeInTheDocument()
-    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(document.documentElement.dataset.theme).toBe('dark')
 
     // Ao entrar na etapa 5 após o retorno, recupera do erro de getOpeningState com "Tentar de novo".
     const fileInput = document.getElementById('migration-file-input') as HTMLInputElement
@@ -636,7 +576,6 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
   })
 
   it('isola sessão e empresa no logout, na troca de empresa e quando a conferência devolve session_expired', async () => {
-    mockMatchMedia(false)
     const user = setupUser()
     const fakeAuth = createFakeAuthService({
       initialUser: { id: 'user-alfa', email: 'alfa@exemplo.invalid' },

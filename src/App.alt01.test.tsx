@@ -16,25 +16,9 @@ import {
 } from './components/alerts/alertsFixtures'
 import { parseMoneyCents } from './domain/contracts'
 import type { InventoryService } from './inventory/types'
-import { DARK_MEDIA_QUERY } from './theme/theme'
 
 const OWNER: AuthSessionUser = { id: 'user-1', email: 'owner@exemplo.invalid' }
 
-function stubMatchMedia() {
-  vi.stubGlobal(
-    'matchMedia',
-    vi.fn((query: string) => ({
-      matches: false,
-      media: query === DARK_MEDIA_QUERY ? DARK_MEDIA_QUERY : query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(() => true),
-    })),
-  )
-}
 
 function createAuth(company: Partial<AuthorizedCompany> = {}, user: AuthSessionUser = OWNER) {
   let currentUser: AuthSessionUser | null = user
@@ -191,7 +175,6 @@ describe('App · ALT-01 Alertas de estoque', () => {
     window.localStorage.clear()
     window.sessionStorage.clear()
     window.history.replaceState(null, '', '/')
-    stubMatchMedia()
   })
 
   afterEach(() => {

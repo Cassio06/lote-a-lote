@@ -21,7 +21,11 @@ import { describeWindow } from '../analytics/analyticsModel'
 import { Card } from '../analytics/analyticsUi'
 import { ReadError } from '../exchanges/exchangeUi'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
-import { AlertTriangleIcon, RefreshIcon } from '../Icons'
+import { RefreshIcon } from '../Icons'
+import { PageHeader } from '../layout/PageHeader'
+import { HOME_CARD, HOME_TITLE, HomeActiveLots, HomeIndicators, HomeProfitChart, HomeStockAge } from './HomePanels'
+import { homeSummary } from './homeModel'
+import type { HomeStock } from './useHomeStock'
 import { AcquisitionPanel, RankingPanel } from './AnalysisPanels'
 import { BusinessPositionPanel, PendingDecisions, ReconciledPanel, StraddlingNotice } from './BusinessPanels'
 import { DashboardFilters } from './DashboardFilters'
@@ -69,6 +73,9 @@ export interface DashboardSectionProps {
   readonly initialView?: DashboardViewState
   readonly onViewChange?: (view: DashboardViewState) => void
   readonly additionalNavigation?: ReactNode
+  readonly stock?: HomeStock
+  readonly onOpenStockItem?: (itemId: string) => void
+  readonly onRefreshStock?: () => void
   /** Entrega do arquivo exportado; o padrão é o download do navegador. */
   readonly onDownload?: (file: DashboardFile) => void
 }
@@ -78,7 +85,7 @@ export function DashboardSection({ service, ...props }: DashboardSectionProps) {
   if (!service) {
     return (
       <div className="mx-auto flex w-full flex-col gap-4">
-        <h1 className="text-2xl font-bold tracking-tight text-[var(--hm-text)]">Painel</h1>
+        <PageHeader title="Início" />
         <p role="alert" className="hm-surface rounded-2xl p-5 text-sm">
           O resumo do Painel não está disponível neste ambiente. Os cadastros continuam funcionando.
         </p>
@@ -91,14 +98,18 @@ export function DashboardSection({ service, ...props }: DashboardSectionProps) {
   return <Workspace key={scopeKey} scopeKey={scopeKey} service={service} {...props} />
 }
 
-function QuickActions({ actions, onNavigate }: { readonly actions: readonly Bi04QuickAction[]; readonly onNavigate: Navigate }) {
+function QuickActions({ actions, onNavigate, flattened }: {
+  readonly actions: readonly Bi04QuickAction[]
+  readonly onNavigate: Navigate
+  readonly flattened?: boolean
+}) {
   return (
-    <nav aria-label="Ações rápidas" className="flex min-w-0 flex-wrap gap-2">
-      {actions.map((action, index) => (
+    <nav aria-label={flattened ? undefined : 'Ações rápidas'} className={flattened ? 'contents' : 'flex min-w-0 flex-wrap gap-2'}>
+      {actions.map((action) => (
         <button
           key={action.id}
           type="button"
-          className={index === 0 ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+          className={action.id === 'new_sale' ? PRIMARY_BUTTON : SECONDARY_BUTTON}
           onClick={() => onNavigate(action.link)}
         >
           {action.label}
@@ -141,6 +152,9 @@ function Workspace({
   initialView,
   onViewChange,
   additionalNavigation,
+  stock,
+  onOpenStockItem,
+  onRefreshStock,
   onDownload = downloadFile,
 }: Omit<DashboardSectionProps, 'service'> & { readonly service: Bi04DashboardService; readonly scopeKey: string }) {
   const [query, setQuery] = useState<Bi04DashboardQuery>(() =>
@@ -221,7 +235,10 @@ function Workspace({
         ? 'Há alterações nos filtros ainda não aplicadas. Aplique ou desfaça antes de exportar.'
         : null
 
-  const refresh = useCallback(() => setReloadToken((previous) => previous + 1), [])
+  const refresh = useCallback(() => {
+    setReloadToken((previous) => previous + 1)
+    onRefreshStock?.()
+  }, [onRefreshStock])
   // O botão de tentar de novo some com o erro: o foco vai para o título antes disso.
   const retry = useCallback(() => {
     headingRef.current?.focus()
@@ -269,30 +286,88 @@ function Workspace({
 
   // Cadastros não dependem do relatório; os demais atalhos carregam o recorte que o contrato calculou.
   const actions = report ? report.quickActions : REGISTER_ACTIONS
+  const headerActions = ['new_sale', 'new_acquisition', 'new_reservation'].flatMap((id) =>
+    actions.filter((action) => action.id === id),
+  )
+  const otherActions = actions.filter((action) => !headerActions.includes(action))
   const axes = report?.temporalAxes
+  const businessDate = resolveCompanyBusinessDate(timezone)
+  const stockVisible = stock && stock.status !== 'unsupported' && onOpenStockItem
+  const lotsVisible = report !== null && report.rankings.bi03.status !== 'unavailable'
 
   return (
     <div className="mx-auto flex w-full min-w-0 flex-col gap-5">
-      <header className="flex min-w-0 flex-col gap-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <h1 ref={headingRef} tabIndex={-1} className="text-2xl font-bold tracking-tight text-[var(--hm-text)] sm:text-3xl">
-              Painel
-            </h1>
-            <p className="mt-0.5 text-sm break-words text-[var(--hm-text-secondary)]">
-              {companyName ? `${companyName} · ` : ''}Resultado, caixa e estoque em uma leitura.
-              {axes ? ` Posição em ${formatDay(axes.positionDate)}.` : ''}
-            </p>
-          </div>
-          <button type="button" onClick={loading ? undefined : refresh} aria-disabled={loading} className={`${SECONDARY_BUTTON} min-w-11 shrink-0 aria-disabled:opacity-50`}>
-            <RefreshIcon className="h-4 w-4 shrink-0" />
-            <span className="sr-only sm:not-sr-only">{refreshing ? 'Atualizando…' : 'Atualizar'}</span>
-          </button>
-        </div>
-        <QuickActions actions={actions} onNavigate={onNavigate} />
-        {additionalNavigation}
-      </header>
+      <PageHeader
+        title="Início"
+        headingRef={headingRef}
+        context={(
+          <>
+            <p>{companyName ? `${companyName} · ` : ''}{formatDay(businessDate)}</p>
+            <p className="mt-1">{homeSummary(report?.result.focusMonth ?? null, report?.result.series ?? [])}</p>
+          </>
+        )}
+        actions={(
+          <>
+            <QuickActions actions={headerActions} onNavigate={onNavigate} flattened />
+            <button
+              type="button"
+              aria-label={refreshing ? 'Atualizando…' : 'Atualizar'}
+              onClick={loading ? undefined : refresh}
+              aria-disabled={loading}
+              className={`${SECONDARY_BUTTON} w-11 shrink-0 px-0 aria-disabled:opacity-50`}
+            >
+              <RefreshIcon className="size-4 shrink-0" />
+            </button>
+          </>
+        )}
+      />
+      {!report && loading ? (
+        <p role="status" className="text-sm font-semibold text-[var(--hm-text-secondary)]">
+          Carregando o Painel…
+        </p>
+      ) : null}
 
+      {error ? (
+        <ReadError
+          title={
+            report
+              ? 'Não foi possível atualizar. Os números abaixo são da última consulta.'
+              : error.code === 'session_expired'
+                ? 'Sua sessão expirou'
+                : 'Não foi possível carregar o Painel'
+          }
+          message={error.message}
+          onRetry={retry}
+        />
+      ) : null}
+
+      {refreshing ? (
+        <p role="status" className="hm-badge-action rounded-xl p-3 text-sm">
+          Consultando o novo recorte. Até terminar, os números abaixo ainda são do recorte escrito acima.
+        </p>
+      ) : null}
+
+      {report ? (
+        <div aria-busy={refreshing} className="flex min-w-0 flex-col gap-5">
+          {report.reconciled.straddlingCompetence && report.source !== 'reconciled' ? (
+            <StraddlingNotice straddling={report.reconciled.straddlingCompetence} />
+          ) : null}
+          {report.source === 'reconciled' ? <ReconciledPanel reconciled={report.reconciled} onNavigate={onNavigate} /> : null}
+          {report.source !== 'reconciled' ? <HomeIndicators result={report.result} /> : null}
+          <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            {report.source !== 'reconciled' ? <HomeProfitChart result={report.result} businessDate={businessDate} /> : null}
+            <TodayPanel report={report} onNavigate={onNavigate} />
+          </div>
+          {stockVisible || lotsVisible ? (
+            <div className={`grid min-w-0 gap-6 ${stockVisible && lotsVisible ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]' : ''}`}>
+              {stock && onOpenStockItem ? <HomeStockAge stock={stock} onOpenItem={onOpenStockItem} /> : null}
+              <HomeActiveLots section={report.rankings.bi03} onNavigate={onNavigate} />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {otherActions.length > 0 ? <QuickActions actions={otherActions} onNavigate={onNavigate} /> : null}
+      {additionalNavigation}
       <section aria-label="Recorte exibido" className="hm-surface flex min-w-0 flex-col gap-3 rounded-2xl p-4">
         {report && axes ? (
           <p className="text-sm break-words text-[var(--hm-text)]">
@@ -363,48 +438,9 @@ function Workspace({
         </div>
       </section>
 
-      {!report && loading ? (
-        <p role="status" className="text-sm font-semibold text-[var(--hm-text-secondary)]">
-          Carregando o Painel…
-        </p>
-      ) : null}
-
-      {error ? (
-        <ReadError
-          title={
-            report
-              ? 'Não foi possível atualizar. Os números abaixo são da última consulta.'
-              : error.code === 'session_expired'
-                ? 'Sua sessão expirou'
-                : 'Não foi possível carregar o Painel'
-          }
-          message={error.message}
-          onRetry={retry}
-        />
-      ) : null}
-
-      {refreshing ? (
-        <p role="status" className="hm-badge-action rounded-xl p-3 text-sm">
-          Consultando o novo recorte. Até terminar, os números abaixo ainda são do recorte escrito acima.
-        </p>
-      ) : null}
-
       {report ? (
         <div aria-busy={refreshing} className="flex min-w-0 flex-col gap-5">
-          {report.reconciled.straddlingCompetence && report.source !== 'reconciled' ? (
-            <StraddlingNotice straddling={report.reconciled.straddlingCompetence} />
-          ) : null}
-          {report.source === 'reconciled' ? <ReconciledPanel reconciled={report.reconciled} onNavigate={onNavigate} /> : null}
-          {report.source === 'reconciled' ? <TodayPanel report={report} onNavigate={onNavigate} /> : (
-            <div className="grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-12">
-              <div className="min-w-0 lg:col-span-7">
-                <ResultHero result={report.result} onFocusMonth={focusMonth} onNavigate={onNavigate} />
-              </div>
-              <div className="min-w-0 lg:col-span-5">
-                <TodayPanel report={report} onNavigate={onNavigate} />
-              </div>
-            </div>
-          )}
+          {report.source !== 'reconciled' ? <ResultHero result={report.result} onFocusMonth={focusMonth} onNavigate={onNavigate} /> : null}
           <SituationPanel report={report} />
           {report.source !== 'reconciled' && <SeriesPanel result={report.result} onFocusMonth={focusMonth} />}
           <div className="grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-2">
@@ -425,21 +461,26 @@ function Workspace({
 function TodayPanel({ report, onNavigate }: { readonly report: Bi04DashboardReport; readonly onNavigate: Navigate }) {
   const { items, unchecked } = attentionSummary(report)
   return (
-    <Card id="hm-dash-today" title="Para hoje" description={`Pendências na posição de ${formatDay(report.temporalAxes.positionDate)}.`}>
+    <section aria-labelledby="hm-dash-today" className={HOME_CARD}>
+      <h2 id="hm-dash-today" className={HOME_TITLE}>Para hoje</h2>
       {items.length > 0 ? (
-        <ul aria-label="Pendências do dia" className="flex min-w-0 flex-col gap-2">
+        <ul aria-label="Pendências do dia" className="divide-y divide-[var(--hm-border-strong)] border-t border-[var(--hm-border-strong)]">
           {items.map((item) => (
             <li key={item.id} className="min-w-0">
               <button
                 type="button"
                 onClick={() => onNavigate(item.link)}
-                className={`${item.tone === 'attention' ? 'hm-badge-attention' : 'hm-surface-subtle text-[var(--hm-text)]'} flex min-h-11 w-full min-w-0 cursor-pointer items-start gap-2 rounded-xl p-3 text-left`}
+                className="flex min-h-14 w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg px-1 py-2 text-left hover:bg-[var(--hm-surface-subtle)]"
               >
-                {item.tone === 'attention' ? <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" /> : null}
-                <span className="min-w-0">
+                <span
+                  aria-hidden="true"
+                  className={`size-2 shrink-0 rounded-full ${item.id === 'critical-alerts' ? 'bg-[var(--hm-risk)]' : item.tone === 'attention' ? 'bg-[var(--hm-attention)]' : 'bg-[var(--hm-text-muted)]'}`}
+                />
+                <span className="min-w-0 flex-1">
                   <span className="block text-sm font-semibold break-words">{item.text}</span>
-                  <span className="block text-xs">{item.link.label}</span>
+                  <span className="block text-xs text-[var(--hm-text-muted)]">{item.link.label}</span>
                 </span>
+                <span aria-hidden="true" className="text-[var(--hm-text-muted)]">›</span>
               </button>
             </li>
           ))}
@@ -450,7 +491,7 @@ function TodayPanel({ report, onNavigate }: { readonly report: Bi04DashboardRepo
         </p>
       )}
       {unchecked.length > 0 ? <p className={MUTED}>Não verificado nesta consulta: {unchecked.join(', ')}.</p> : null}
-    </Card>
+    </section>
   )
 }
 

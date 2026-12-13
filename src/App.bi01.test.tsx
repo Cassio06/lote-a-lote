@@ -41,25 +41,9 @@ import { createService as createMockSalesService } from './components/sales/sale
 import { saleDetail, saleSummary } from './components/sales/saleTestFixtures'
 import { parseMoneyCents } from './domain/contracts'
 import type { InventoryService } from './inventory/types'
-import { DARK_MEDIA_QUERY } from './theme/theme'
 
 const OWNER: AuthSessionUser = { id: 'user-1', email: 'owner@exemplo.invalid' }
 
-function stubMatchMedia() {
-  vi.stubGlobal(
-    'matchMedia',
-    vi.fn((query: string) => ({
-      matches: false,
-      media: query === DARK_MEDIA_QUERY ? DARK_MEDIA_QUERY : query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(() => true),
-    })),
-  )
-}
 
 function createAuth(company: Partial<AuthorizedCompany> = {}, user: AuthSessionUser = OWNER) {
   let currentUser: AuthSessionUser | null = user
@@ -271,7 +255,6 @@ describe('App · BI-01 Inteligência', () => {
     clearAllPendingOpeningCommandMarkers()
     clearAllPendingSaleCommandMarkers()
     window.history.replaceState(null, '', '/')
-    stubMatchMedia()
     // Só a data é simulada: o relógio de timers segue real para o userEvent e o testing-library.
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-07-12T15:00:00.000Z'))
@@ -301,7 +284,7 @@ describe('App · BI-01 Inteligência', () => {
 
       // Desktop: a navegação lateral marca o destino atual.
       const sidebar = screen.getByRole('navigation', { name: 'Navegação principal' })
-      expect(within(sidebar).getAllByRole('button')).toHaveLength(11)
+      expect(within(sidebar).getAllByRole('button')).toHaveLength(10)
       expect(within(sidebar).getByRole('button', { name: 'Inteligência' })).toHaveAttribute('aria-current', 'page')
       expect(screen.queryByRole('navigation', { name: 'Seções da Inteligência' })).not.toBeInTheDocument()
     })
