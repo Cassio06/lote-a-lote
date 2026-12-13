@@ -605,7 +605,7 @@ async function main() {
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     )
-    const pagesRes = await waitForUrl(`http://127.0.0.1:${CDP_PORT}/json/list`)
+    const pagesRes = await waitForUrl(`http://127.0.0.1:${CDP_PORT}/json/list`, 60_000)
     const pages = await pagesRes.json()
     const target = pages.find((p) => p.type === 'page') ?? pages[0]
     if (!target?.webSocketDebuggerUrl) throw new Error('Alvo CDP do Chromium não encontrado.')

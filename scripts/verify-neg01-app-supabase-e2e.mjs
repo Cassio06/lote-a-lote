@@ -455,7 +455,7 @@ async function main() {
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     )
-    await waitForUrl(`http://127.0.0.1:${CDP_PORT}/json/list`)
+    await waitForUrl(`http://127.0.0.1:${CDP_PORT}/json/list`, 60_000)
 
     const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json()
     const pageTarget = targets.find((t) => t.type === 'page') ?? targets[0]
