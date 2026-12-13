@@ -759,23 +759,7 @@ async function main() {
     await clickButtonByText(cdp, 'Voltar ao financeiro')
     await waitForText(cdp, 'Movimentos de caixa')
 
-    // Verifica contraste e borda de erro/foco no tema CLARO
-    await clickButtonByText(cdp, 'Aparência', 'nav[aria-label="Navegação principal"]')
-    await clickButtonByText(cdp, 'Claro')
-    await clickButtonByText(cdp, 'Financeiro', 'nav[aria-label="Navegação principal"]')
-    await waitForText(cdp, 'Movimentos de caixa')
-    const lightVisualCheck = await assertFinanceVisualBaseInTheme(
-      cdp,
-      'light',
-      companyToday,
-      exchangeDate,
-    )
-
-    // Verifica contraste e borda de erro/foco no tema ESCURO
-    await clickButtonByText(cdp, 'Aparência', 'nav[aria-label="Navegação principal"]')
-    await clickButtonByText(cdp, 'Escuro')
-    await clickButtonByText(cdp, 'Financeiro', 'nav[aria-label="Navegação principal"]')
-    await waitForText(cdp, 'Movimentos de caixa')
+    // Verifica contraste e borda de erro/foco no tema escuro fixo.
     const darkVisualCheck = await assertFinanceVisualBaseInTheme(
       cdp,
       'dark',
@@ -917,12 +901,6 @@ async function main() {
           mobile320Nav,
           mobile390Nav,
           desktopMetrics,
-          lightVisualCheck: {
-            theme: lightVisualCheck.theme,
-            invalidFocusedBorder: lightVisualCheck.invalidFocusedBorder,
-            validBlurredBorder: lightVisualCheck.validBlurredBorder,
-            validFocusedBorder: lightVisualCheck.validFocusedBorder,
-          },
           darkVisualCheck: {
             theme: darkVisualCheck.theme,
             invalidFocusedBorder: darkVisualCheck.invalidFocusedBorder,

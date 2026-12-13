@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import base from '../../index.css?raw'
 import own from './alerts.css?raw'
 
-// Contraste WCAG das faixas da ALT-01 nos dois temas, calculado a partir dos tokens reais
+// Contraste WCAG das faixas da ALT-01 no tema escuro, calculado a partir dos tokens reais
 // (src/index.css + alerts.css). Texto precisa de 4,5:1 contra a própria superfície do selo.
 
 type Rgba = readonly [number, number, number, number]
@@ -49,13 +49,14 @@ function ratio(a: Rgba, b: Rgba): number {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-const THEMES = {
-  claro: { ...parseBlock(base, ':root'), ...parseBlock(own, ':root') },
-  escuro: { ...parseBlock(base, ':root[data-theme="dark"]'), ...parseBlock(own, ':root[data-theme="dark"]') },
-} as const
+const tokens = { ...parseBlock(base, ':root'), ...parseBlock(own, ':root') }
 
-describe.each(Object.entries(THEMES))('contraste das faixas da ALT-01 · tema %s', (_theme, tokens) => {
-  const color = (name: string) => parseColor(tokens[name]!)
+describe('contraste das faixas da ALT-01 · tema escuro', () => {
+  const color = (name: string): Rgba => {
+    const value = tokens[name]!
+    const alias = /^var\((--[\w-]+)\)$/.exec(value)
+    return alias ? color(alias[1]!) : parseColor(value)
+  }
   const surface = color('--hm-surface')
   const subtle = over(color('--hm-surface-subtle'), surface)
 

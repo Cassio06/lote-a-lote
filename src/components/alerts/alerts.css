@@ -1,28 +1,19 @@
 /*
  * ALT-01 · estilos da tela de alertas de estoque parado.
  *
- * Parte dos tokens `--hm-*` de src/index.css (D-21). Acrescenta só o que o sistema não tem: as faixas
- * "parado" (laranja) e "crítico" (vermelho) e o estado de erro/prejuízo. Atenção reutiliza o âmbar do
+ * Parte dos tokens `--hm-*` de src/index.css. Acrescenta só o que o sistema não tem: as faixas
+ * "parado" (âmbar) e "crítico" (vermelho) e o estado de erro/prejuízo. Atenção reutiliza o âmbar do
  * sistema e saudável reutiliza o verde. Nenhuma faixa depende só de cor: todo selo traz o nome e
  * uma marca de severidade (1 a 3 barras). O contraste é validado em `alertsContrast.test.ts`.
  */
 
 :root {
-  --hm-alt-stalled: #9a3412;
-  --hm-alt-stalled-soft: #fff4ed;
-  --hm-alt-stalled-border: #fdba74;
-  --hm-alt-critical: #b42318;
-  --hm-alt-critical-soft: #fef3f2;
-  --hm-alt-critical-border: #f9a99f;
-}
-
-:root[data-theme="dark"] {
-  --hm-alt-stalled: #fdba74;
-  --hm-alt-stalled-soft: rgba(249, 115, 22, 0.16);
-  --hm-alt-stalled-border: rgba(253, 186, 116, 0.4);
-  --hm-alt-critical: #fda29b;
-  --hm-alt-critical-soft: rgba(240, 68, 56, 0.16);
-  --hm-alt-critical-border: rgba(253, 162, 155, 0.4);
+  --hm-alt-stalled: var(--hm-attention);
+  --hm-alt-stalled-soft: var(--hm-attention-soft);
+  --hm-alt-stalled-border: var(--hm-attention-border);
+  --hm-alt-critical: var(--hm-risk);
+  --hm-alt-critical-soft: var(--hm-risk-soft);
+  --hm-alt-critical-border: var(--hm-risk-border);
 }
 
 .hm-alt-band-stalled {

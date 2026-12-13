@@ -1,23 +1,17 @@
 /*
  * BI-01 · estilos da tela de Inteligência.
  *
- * Parte dos tokens `--hm-*` de src/index.css (D-21) e só acrescenta o que a tela precisa e o
+ * Parte dos tokens `--hm-*` de src/index.css e só acrescenta o que a tela precisa e o
  * sistema não tem: o estado de prejuízo (`--hm-bi-loss*`) e a geometria do gráfico mensal.
- * Todo texto e todo marcador gráfico daqui é validado contra as superfícies nos dois temas em
+ * Todo texto e todo marcador gráfico daqui é validado contra as superfícies no tema escuro em
  * `analyticsContrast.test.ts`; nenhum estado depende só de cor (cada um tem texto e/ou padrão).
  */
 
 :root {
-  --hm-bi-loss: #b42318;
-  --hm-bi-loss-soft: #fef3f2;
-  --hm-bi-loss-border: #f9a99f;
   --hm-bi-plot-height: 13rem;
-}
-
-:root[data-theme="dark"] {
-  --hm-bi-loss: #fda29b;
-  --hm-bi-loss-soft: rgba(240, 68, 56, 0.16);
-  --hm-bi-loss-border: rgba(253, 162, 155, 0.4);
+  --hm-bi-loss: var(--hm-risk);
+  --hm-bi-loss-soft: var(--hm-risk-soft);
+  --hm-bi-loss-border: var(--hm-risk-border);
 }
 
 .hm-badge-loss {

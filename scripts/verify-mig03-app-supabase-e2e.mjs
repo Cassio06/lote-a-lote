@@ -852,9 +852,6 @@ async function main() {
 
     // === 3. Login Empresa A, Tema Escuro e fluxo mobile 320px ===
     await loginInBrowser(cdp, emailA, password, companyNameA)
-    await clickButtonByText(cdp, 'Ajustar aparência', 'main', true)
-    await waitForText(cdp, 'Preferência selecionada')
-    await clickButtonByText(cdp, 'Escuro', '[aria-label*="Selecionar tema"]', true)
     const themeDark = await cdp.eval(`document.documentElement.dataset.theme`)
     if (themeDark !== 'dark') {
       throw new Error(`Tema escuro não aplicado antes da abertura: ${themeDark}`)
@@ -1136,12 +1133,10 @@ async function main() {
     await clickButtonByText(cdp, '5. Abertura', 'main', false)
     await waitForText(cdp, 'Data de referência e fonte')
 
-    await clickButtonByText(cdp, 'Aparência', 'aside[aria-label="Navegação lateral do aplicativo"]', true)
-    await waitForText(cdp, 'Preferência selecionada')
-    await clickButtonByText(cdp, 'Claro', '[aria-label*="Selecionar tema"]', true)
-    const themeLight = await cdp.eval(`document.documentElement.dataset.theme`)
-    if (themeLight !== 'light') {
-      throw new Error(`Tema claro não aplicado após saída da abertura: ${themeLight}`)
+    await clickButtonByText(cdp, 'Início', 'aside[aria-label="Navegação lateral do aplicativo"]', true)
+    const themeAfterNavigation = await cdp.eval(`document.documentElement.dataset.theme`)
+    if (themeAfterNavigation !== 'dark') {
+      throw new Error(`Tema escuro não aplicado após saída da abertura: ${themeAfterNavigation}`)
     }
     await clickButtonByText(cdp, 'Importação', 'aside[aria-label="Navegação lateral do aplicativo"]', true)
     await waitForText(cdp, 'Nenhum arquivo na sessão ainda')

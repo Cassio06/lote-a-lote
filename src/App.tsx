@@ -29,7 +29,7 @@ import type { StockAlertsService } from './alerts'
 import { loadPendingPeriodClosingCommandMarker } from './analytics/pendingPeriodClosingCommandStorage'
 import { getAppConfig } from './app/config'
 import { readDashboardDestination } from './app/dashboardNavigation'
-import { MOBILE_NAV_ITEMS, NAV_ITEMS, type NavSectionId } from './app/navigation'
+import { MOBILE_NAV_ITEMS, NAV_GROUPS, NAV_ITEMS, type NavSectionId } from './app/navigation'
 import { createSupabaseAuthService } from './auth/supabaseAuthService'
 import type { AuthService } from './auth/types'
 import { useAuth } from './auth/useAuth'
@@ -45,12 +45,10 @@ import {
   PackageIcon,
   PlusIcon,
   ShoppingBagIcon,
-  SlidersIcon,
   SwapIcon,
   UploadIcon,
   WalletIcon,
 } from './components/Icons'
-import { ThemeSelector } from './components/ThemeSelector'
 import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
 import {
   StockAlertsSection,
@@ -62,6 +60,7 @@ import { AnalyticsScreen, clearAllPendingPeriodClosingSessionState } from './com
 import type { Bi03PerformanceViewState } from './components/analytics/acquisition-performance'
 import { hasPeriodClosingWriteSupport } from './components/analytics/pendingPeriodClosingController'
 import { DashboardSection, type DashboardViewState } from './components/dashboard'
+import { useHomeStock } from './components/dashboard/useHomeStock'
 import { ExchangesSection } from './components/exchanges/ExchangesSection'
 import { resetAllPendingExchangeControllers } from './components/exchanges/pendingExchangeController'
 import { clearAllAdjustmentSessionState } from './components/adjustments'
@@ -133,8 +132,6 @@ import {
   type MigrationOpeningReviewService,
   type MigrationOpeningService,
 } from './migration'
-import { formatPreferenceLabel, formatResolvedThemeLabel } from './theme/theme'
-import { useTheme } from './theme/useTheme'
 
 export interface AppProps {
   readonly authServiceOverride?: AuthService | null
@@ -189,7 +186,7 @@ function renderNavIcon(id: NavSectionId) {
   if (id === 'importacao') {
     return <UploadIcon className={iconClass} />
   }
-  return <SlidersIcon className={iconClass} />
+  return null
 }
 
 function sameAlertsView(a: StockAlertsViewState, b: StockAlertsViewState): boolean {
@@ -466,7 +463,6 @@ export function App({
       ? configurationIssueOverride
       : config.configurationIssue
 
-  const theme = useTheme()
   const auth = useAuth(authService, configurationIssue)
   const authSignOut = auth.signOut
   const [signingOut, setSigningOut] = useState(false)
@@ -1197,9 +1193,27 @@ export function App({
     setActiveSection('aquisicoes')
   }, [])
 
+  useEffect(() => {
+    if (auth.state.status !== 'authenticated' || signingOut) return
+    function openFromKeyboard(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.shiftKey || event.key.toLowerCase() !== 'a') return
+      const target = event.target
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role="textbox"], dialog, [role="dialog"]'))) return
+      if (!event.altKey && !(target instanceof HTMLElement && target.closest('#hm-sidebar'))) return
+      event.preventDefault()
+      handleOpenNewAcquisition()
+    }
+    window.addEventListener('keydown', openFromKeyboard)
+    return () => window.removeEventListener('keydown', openFromKeyboard)
+  }, [auth.state.status, handleOpenNewAcquisition, signingOut])
+
+  const [stockRevision, setStockRevision] = useState(0)
+  const refreshStock = useCallback(() => setStockRevision((revision) => revision + 1), [])
+
   const handleSelectNavSection = useCallback((sectionId: NavSectionId) => {
     setDashboardDestination(null)
     setOpenPerformanceOnMount(false)
+    if (sectionId === 'inicio') refreshStock()
     if (sectionId === 'aquisicoes') {
       setRecoveredDetail(null)
       setReturnAcqOrigin(null)
@@ -1238,7 +1252,7 @@ export function App({
       setSelectedObligationId(null)
     }
     setActiveSection(sectionId)
-  }, [])
+  }, [refreshStock])
 
   const handleOpenOriginAcquisitionFromInventory = useCallback(
     (acquisitionId: string) => {
@@ -1807,6 +1821,9 @@ export function App({
     if (link.targetView === 'new_sale') setSalesInitialView('create_direct')
     if (link.targetView === 'new_reservation') setReservationsInitialView('create')
     if (next.inventory) setInventoryQuery(next.inventory)
+    if (link.targetView === 'physical_stock' && typeof link.supportedParams.itemId === 'string') {
+      setSelectedInventoryItemId(link.supportedParams.itemId)
+    }
     if (next.alerts) setAlertsView({ scope: analyticsScope, view: next.alerts })
     if (next.monthly) {
       setAnalyticsView({ scope: analyticsScope, query: next.monthly.query, selectedMonth: next.monthly.focusMonth })
@@ -2011,6 +2028,24 @@ export function App({
     void resetAndSignOut(SESSION_EXPIRED_NOTICE)
   }, [resetAndSignOut])
 
+  const homeStock = useHomeStock({
+    scope: signingOut || !dashboardService ? null : analyticsScope,
+    companyId: authenticatedCompanyId,
+    service: inventoryService,
+    revision: stockRevision,
+    onSessionExpired: handleSessionExpired,
+  })
+  const stalledCount = homeStock.status === 'ready' ? (homeStock.counts[2] ?? 0) + (homeStock.counts[3] ?? 0) : null
+  const openHomeStockItem = useCallback((itemId: string) => {
+    handleDashboardLink({
+      label: 'Abrir item',
+      targetSection: 'estoque',
+      targetView: 'physical_stock',
+      supportedParams: { itemId },
+      omittedFilters: [],
+    })
+  }, [handleDashboardLink])
+
   // Verificação `app_open` dos alertas: uma vez por serviço, usuário e empresa, em segundo plano. Não bloqueia
   // a rota inicial; só alimenta o contador e a tela de Alertas.
   const alerts = useStockAlertsAppOpenEvaluation({
@@ -2063,7 +2098,6 @@ export function App({
       <AuthScreen
         appName={config.appName}
         authState={auth.state}
-        theme={theme}
         onSignIn={auth.signIn}
         onRequestPasswordReset={auth.requestPasswordReset}
         onUpdatePassword={auth.updatePassword}
@@ -2086,21 +2120,22 @@ export function App({
       <div className="flex min-h-dvh w-full flex-col lg:flex-row">
         {/* Navegação lateral: PC e notebook */}
         <aside
+          id="hm-sidebar"
           aria-label="Navegação lateral do aplicativo"
-          className="hidden lg:flex lg:w-68 lg:shrink-0 lg:flex-col lg:border-r lg:border-[var(--hm-border)] lg:bg-[var(--hm-surface)]"
+          className="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-65 lg:shrink-0 lg:overflow-y-auto lg:flex-col lg:border-r lg:border-[var(--hm-border)] lg:bg-[var(--hm-sidebar)]"
         >
-          <div className="flex items-center gap-3 border-b border-[var(--hm-border)] px-6 py-5">
+          <div className="flex items-center gap-3 px-4 pt-6 pb-2">
             <span
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--hm-action)] text-[var(--hm-action-text)]"
+              className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-xl bg-[var(--hm-action)] text-[var(--hm-action-text)]"
               aria-hidden="true"
             >
               <BrandChipIcon className="h-5 w-5" />
             </span>
             <div className="min-w-0">
-              <p className="truncate text-base font-bold tracking-tight text-[var(--hm-text)]">
+              <p className="truncate font-title text-[19px] font-semibold tracking-tight text-[var(--hm-text)]">
                 {config.appName}
               </p>
-              <p className="truncate text-xs text-[var(--hm-text-muted)]">{company.companyName}</p>
+              <p className="truncate font-mono text-xs tracking-wide text-[var(--hm-text-muted)] uppercase">Revenda · {company.companyName}</p>
             </div>
           </div>
 
@@ -2108,45 +2143,55 @@ export function App({
             <button
               type="button"
               onClick={handleOpenNewAcquisition}
+              aria-keyshortcuts="A Alt+A"
               className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-3.5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] transition-colors hover:bg-[var(--hm-action-hover)] cursor-pointer"
             >
               <PlusIcon className="h-4 w-4 shrink-0" />
               <span>Nova aquisição</span>
+              <kbd aria-hidden="true" className="ml-auto rounded border border-current px-1.5 font-mono text-xs after:content-['A']" />
             </button>
           </div>
 
-          <nav aria-label="Navegação principal" className="flex flex-1 flex-col gap-1.5 p-4">
-            {NAV_ITEMS.map((item) => {
-              const isCurrent = activeSection === item.id
-              const queueLabel = item.id === 'alertas' ? alertsQueueLabel(alertsQueueCount) : null
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-current={isCurrent ? 'page' : undefined}
-                  aria-label={queueLabel ? `${item.label}, ${queueLabel}` : undefined}
-                  onClick={() => handleSelectNavSection(item.id)}
-                  className={[
-                    'flex min-h-11 w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-left text-sm font-semibold transition-colors cursor-pointer',
-                    isCurrent
-                      ? 'bg-[var(--hm-action-soft)] text-[var(--hm-action-soft-text)] ring-1 ring-inset ring-[var(--hm-action-soft-border)]'
-                      : 'text-[var(--hm-text-secondary)] hover:bg-[var(--hm-surface-subtle)] hover:text-[var(--hm-text)]',
-                  ].join(' ')}
-                >
-                  {renderNavIcon(item.id)}
-                  <span className="truncate">{item.label}</span>
-                  {queueLabel ? (
-                    <span
-                      data-testid="alertas-contador-nav"
-                      aria-hidden="true"
-                      className="ml-auto inline-flex min-w-6 items-center justify-center rounded-full bg-[var(--hm-action)] px-2 py-0.5 text-xs font-bold text-[var(--hm-action-text)]"
+          <nav aria-label="Navegação principal" className="flex flex-1 flex-col gap-4 p-4">
+            {NAV_GROUPS.map((group) => (
+              <div key={group.label}>
+                <p className="px-3 pb-1 font-mono text-xs tracking-widest text-[var(--hm-text-muted)] uppercase">{group.label}</p>
+                {group.sections.map((id) => {
+                  const item = NAV_ITEMS.find((entry) => entry.id === id)!
+                  const isCurrent = activeSection === item.id
+                  const queueLabel = item.id === 'alertas' ? alertsQueueLabel(alertsQueueCount) : null
+                  const stalledLabel = item.id === 'estoque' && stalledCount ? `${stalledCount} parados` : null
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-current={isCurrent ? 'page' : undefined}
+                      aria-label={queueLabel ? `${item.label}, ${queueLabel}` : undefined}
+                      onClick={() => handleSelectNavSection(item.id)}
+                      className={[
+                        'flex min-h-11 w-full items-center gap-2.5 rounded-lg border-l-[3px] border-transparent px-3 py-2 text-left text-sm font-medium transition-colors cursor-pointer',
+                        isCurrent
+                          ? 'border-l-[var(--hm-action)] bg-[var(--hm-surface-elevated)] text-[var(--hm-action-soft-text)]'
+                          : 'text-[var(--hm-text-secondary)] hover:bg-[var(--hm-surface-subtle)] hover:text-[var(--hm-text)]',
+                      ].join(' ')}
                     >
-                      {alertsQueueCount}
-                    </span>
-                  ) : null}
-                </button>
-              )
-            })}
+                      {renderNavIcon(item.id)}
+                      <span className="truncate">{item.label}</span>
+                      {stalledLabel ? <span className="ml-auto shrink-0 text-xs text-[var(--hm-attention)]">{stalledLabel}</span> : null}
+                      {queueLabel ? (
+                        <span
+                          data-testid="alertas-contador-nav"
+                          aria-hidden="true"
+                          className="ml-auto inline-flex min-w-6 items-center justify-center rounded-full bg-[var(--hm-action)] px-2 py-0.5 text-xs font-bold text-[var(--hm-action-text)]"
+                        >
+                          {alertsQueueCount}
+                        </span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+              </div>
+            ))}
           </nav>
 
           <div className="border-t border-[var(--hm-border)] p-4">
@@ -2166,7 +2211,7 @@ export function App({
 
         {/* Coluna principal */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 border-b border-[var(--hm-border)] bg-[var(--hm-surface)]/95 backdrop-blur-xs">
+          <header className={`sticky top-0 z-30 border-b border-[var(--hm-border)] bg-[var(--hm-sidebar)]/95 backdrop-blur-xs ${activeSection === 'inicio' ? 'lg:hidden' : ''}`}>
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-6 lg:px-8">
               <div className="flex min-w-0 items-center gap-2.5">
                 <span
@@ -2182,16 +2227,13 @@ export function App({
                   <p className="hidden text-sm font-semibold text-[var(--hm-text)] lg:block">
                     {activeNavItem.label}
                   </p>
-                  <p className="truncate text-xs text-[var(--hm-text-secondary)]">
-                    {activeNavItem.description}
-                  </p>
+                  {activeSection !== 'inicio' ? (
+                    <p className="truncate text-xs text-[var(--hm-text-secondary)]">{activeNavItem.description}</p>
+                  ) : null}
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
-                <span className="hm-surface-subtle hidden items-center rounded-full px-3 py-1 text-xs font-medium text-[var(--hm-text-secondary)] sm:inline-flex">
-                  Tema: {formatResolvedThemeLabel(theme.resolvedTheme)}
-                </span>
                 <button
                   type="button"
                   onClick={handleOpenNewAcquisition}
@@ -2216,7 +2258,7 @@ export function App({
             ref={mainRef}
             id="conteudo-principal"
             tabIndex={-1}
-            className="flex-1 px-3 pt-5 pb-24 focus:outline-none sm:px-6 lg:px-8 lg:py-8"
+            className="flex-1 px-3 pt-5 pb-24 focus:outline-none sm:px-6 lg:px-10 lg:py-8"
           >
             {destinationLink ? (
               <div className="mx-auto mb-4 flex flex-wrap items-center gap-3">
@@ -2242,6 +2284,9 @@ export function App({
                 companyName={company.companyName}
                 timezone={company.timezone}
                 service={dashboardService}
+                stock={homeStock}
+                onOpenStockItem={openHomeStockItem}
+                onRefreshStock={refreshStock}
                 categoryOptions={ITEM_CATEGORY_SUGGESTIONS}
                 onSessionExpired={handleSessionExpired}
                 onNavigate={handleDashboardLink}
@@ -2253,7 +2298,6 @@ export function App({
                       ['trocas', 'Abrir trocas'],
                       ['alertas', 'Abrir alertas'],
                       ['importacao', 'Importar planilhas'],
-                      ['aparencia', 'Ajustar aparência'],
                     ] as const).map(([section, label]) => {
                       const counts = section === 'alertas' ? alertsQueueLabel(alertsQueueCount) : null
                       return (
@@ -2284,7 +2328,7 @@ export function App({
                   className="hm-surface rounded-2xl p-5 sm:p-6 lg:p-7"
                 >
                   <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-                    <div className="flex flex-col gap-3 lg:col-span-7">
+                    <div className="flex flex-col gap-3 lg:col-span-12">
                       <h1
                         id="titulo-inicio"
                         className="text-2xl font-bold tracking-tight text-[var(--hm-text)] sm:text-3xl"
@@ -2393,25 +2437,9 @@ export function App({
                           <UploadIcon className="h-4 w-4 shrink-0" />
                           <span>Importar planilhas</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setActiveSection('aparencia')}
-                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
-                        >
-                          <SlidersIcon className="h-4 w-4 shrink-0" />
-                          <span>Ajustar aparência</span>
-                        </button>
                       </div>
                     </div>
 
-                    <div className="hm-surface-subtle rounded-xl p-4 sm:p-5 lg:col-span-5">
-                      <ThemeSelector
-                        preference={theme.preference}
-                        resolvedTheme={theme.resolvedTheme}
-                        storageAvailable={theme.storageAvailable}
-                        onChange={theme.setPreference}
-                      />
-                    </div>
                   </div>
                 </section>
 
@@ -2714,55 +2742,7 @@ export function App({
                     : (parseBrowserMigrationBatchOverride ?? undefined)
                 }
               />
-            ) : (
-              <div className="mx-auto flex max-w-3xl flex-col gap-5">
-                <section
-                  aria-labelledby="titulo-aparencia"
-                  className="hm-surface flex flex-col gap-5 rounded-2xl p-5 sm:p-6"
-                >
-                  <div className="flex flex-col gap-1.5">
-                    <h1
-                      id="titulo-aparencia"
-                      className="text-2xl font-bold tracking-tight text-[var(--hm-text)]"
-                    >
-                      Aparência
-                    </h1>
-                    <p className="text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-                      Acompanhe automaticamente o tema do aparelho ou escolha entre os modos claro e
-                      escuro. Somente esta preferência visual é guardada neste navegador.
-                    </p>
-                  </div>
-
-                  <div className="hm-surface-subtle rounded-xl p-4 sm:p-5">
-                    <ThemeSelector
-                      preference={theme.preference}
-                      resolvedTheme={theme.resolvedTheme}
-                      storageAvailable={theme.storageAvailable}
-                      onChange={theme.setPreference}
-                    />
-                  </div>
-
-                  <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="hm-surface-subtle rounded-xl p-4">
-                      <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                        Preferência selecionada
-                      </dt>
-                      <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
-                        {formatPreferenceLabel(theme.preference)}
-                      </dd>
-                    </div>
-                    <div className="hm-surface-subtle rounded-xl p-4">
-                      <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                        Exibição atual
-                      </dt>
-                      <dd className="mt-1 text-base font-bold text-[var(--hm-text)]">
-                        {formatResolvedThemeLabel(theme.resolvedTheme)}
-                      </dd>
-                    </div>
-                  </dl>
-                </section>
-              </div>
-            )}
+            ) : null}
           </main>
         </div>
       </div>
@@ -2770,7 +2750,7 @@ export function App({
       {/* Navegação inferior: celular e telas menores que lg (6 destinos em uma fileira a 320 px) */}
       <nav
         aria-label="Navegação inferior"
-        className="hm-safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-[var(--hm-border)] bg-[var(--hm-surface)]/95 backdrop-blur-xs lg:hidden"
+        className="hm-safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-[var(--hm-border)] bg-[var(--hm-sidebar)]/95 backdrop-blur-xs lg:hidden"
       >
         <div className="mx-auto grid max-w-lg grid-cols-6 gap-0.5 px-1 pt-1.5 sm:gap-1 sm:px-2">
           {MOBILE_NAV_ITEMS.map((item) => {

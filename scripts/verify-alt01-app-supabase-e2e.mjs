@@ -1009,13 +1009,10 @@ async function main() {
     assert(/Atualizar verificação/.test(focusInfo.label), `Foco não chegou ao botão: ${JSON.stringify(focusInfo)}`)
     assert(!(/^none/.test(focusInfo.outline) && focusInfo.shadow === 'none'), `Foco sem indicador visível: ${JSON.stringify(focusInfo)}`)
 
-    // Temas claro e escuro: contraste do texto.
+    // Tema escuro fixo: contraste do texto.
     await setViewport(cdp, 1280, 900, false)
-    const themes = {}
-    for (const [theme, button] of [['dark', 'Escuro'], ['light', 'Claro']]) {
-      await clickByLabel(cdp, SIDEBAR, '^Aparência')
-      await waitForText(cdp, 'Preferência selecionada')
-      await clickButton(cdp, button, '[aria-label*="Selecionar tema"]')
+    const theme = 'dark'
+    {
       assert((await cdp.eval(`document.documentElement.dataset.theme`)) === theme, `Tema ${theme} não aplicado.`)
       await openAlertsFromSidebar(cdp)
       await waitQueue(cdp)
@@ -1026,7 +1023,6 @@ async function main() {
         assert(low.length === 0, `Contraste insuficiente (${theme}, ${view}): ${JSON.stringify(low)}`)
       }
       await selectViewTab(cdp, 'Avisos')
-      themes[theme] = { lowContrast: 0 }
     }
 
     // === 12. Isolamento entre empresas e entre sessões ===
@@ -1084,7 +1080,7 @@ async function main() {
           afterPolicy: 6,
           cycle2Key: cycle2.deduplication_key,
           policyFinalVersion: 3,
-          themes,
+          themes: { dark: { lowContrast: 0 } },
           layouts: Object.keys(layouts).length,
           appOpenCallsAfterReload: openCalls.length,
           appOpenEvaluationsA: appOpenEvaluations,

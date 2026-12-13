@@ -79,6 +79,13 @@ describe('App · Painel', () => {
     expect(screen.getByRole('button', { name: 'Importar planilhas' })).toBeVisible()
   })
 
+  it('abre Inteligência pelo atalho do Início com o Painel disponível', async () => {
+    const { user } = renderDashboard()
+    await user.click(await screen.findByRole('button', { name: 'Abrir inteligência' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Inteligência' })).toBeVisible()
+    expect(within(screen.getByRole('navigation', { name: 'Navegação inferior' })).getAllByRole('button')).toHaveLength(6)
+  })
+
   it('encerra a sessão quando a consulta do Painel expira', async () => {
     const service = createFixtureDashboardService({}, () =>
       Promise.resolve({ ok: false, code: 'session_expired', message: 'Sessão expirada.' }),

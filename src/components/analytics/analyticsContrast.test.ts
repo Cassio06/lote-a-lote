@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import base from '../../index.css?raw'
 import own from './analytics.css?raw'
 
-// Contraste WCAG dos estados da BI-01 nos dois temas, calculado a partir dos tokens reais
+// Contraste WCAG dos estados da BI-01 no tema escuro, calculado a partir dos tokens reais
 // (src/index.css + analytics.css). Texto precisa de 4,5:1 e marcas gráficas de 3:1.
 
 type Rgba = readonly [number, number, number, number]
@@ -49,13 +49,14 @@ function ratio(a: Rgba, b: Rgba): number {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-const THEMES = {
-  claro: { ...parseBlock(base, ':root'), ...parseBlock(own, ':root') },
-  escuro: { ...parseBlock(base, ':root[data-theme="dark"]'), ...parseBlock(own, ':root[data-theme="dark"]') },
-} as const
+const tokens = { ...parseBlock(base, ':root'), ...parseBlock(own, ':root') }
 
-describe.each(Object.entries(THEMES))('contraste dos estados da BI-01 · tema %s', (_theme, tokens) => {
-  const color = (name: string) => parseColor(tokens[name]!)
+describe('contraste dos estados da BI-01 · tema escuro', () => {
+  const color = (name: string): Rgba => {
+    const value = tokens[name]!
+    const alias = /^var\((--[\w-]+)\)$/.exec(value)
+    return alias ? color(alias[1]!) : parseColor(value)
+  }
   const surface = color('--hm-surface')
   const subtle = over(color('--hm-surface-subtle'), surface)
   const selected = over(color('--hm-action-soft'), surface)
@@ -93,6 +94,8 @@ describe.each(Object.entries(THEMES))('contraste dos estados da BI-01 · tema %s
     ['barra de prejuízo', '--hm-bi-loss', surface],
     ['contorno do faturamento', '--hm-action', surface],
     ['marcador de caixa', '--hm-text', surface],
+    ['contorno de controle', '--hm-control-border', surface],
+    ['barra neutra do Início', '--hm-chart-bar', surface],
     ['tracejado de sem dados', '--hm-text-muted', surface],
     ['barra de lucro sobre o mês selecionado', '--hm-gain', selected],
     ['barra de prejuízo sobre o mês selecionado', '--hm-bi-loss', selected],

@@ -368,7 +368,7 @@ describe('Painel · controles, exportação e leituras', () => {
 
     await user.click(within(alert).getByRole('button', { name: 'Tentar novamente' }))
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
-    expect(screen.getByRole('heading', { level: 1, name: 'Painel' })).toHaveFocus()
+    expect(screen.getByRole('heading', { level: 1, name: 'Início' })).toHaveFocus()
   })
 
   it('isola empresas: troca de escopo recomeça e ignora recorte e resposta da anterior', async () => {

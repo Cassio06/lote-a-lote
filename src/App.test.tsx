@@ -75,56 +75,7 @@ import type {
   AuthorizedCompany,
   CompanyAccessResult,
 } from './auth/types'
-import { DARK_MEDIA_QUERY, THEME_STORAGE_KEY } from './theme/theme'
 
-type MediaChangeListener = (event: MediaQueryListEvent) => void
-
-function mockMatchMedia(initialMatches: boolean) {
-  let matches = initialMatches
-  const listeners = new Set<MediaChangeListener>()
-
-  const mediaQueryList: MediaQueryList = {
-    get matches() {
-      return matches
-    },
-    media: DARK_MEDIA_QUERY,
-    onchange: null,
-    addEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
-      if (typeof listener === 'function') {
-        listeners.add(listener as MediaChangeListener)
-      }
-    },
-    removeEventListener: (_type: string, listener: EventListenerOrEventListenerObject) => {
-      if (typeof listener === 'function') {
-        listeners.delete(listener as MediaChangeListener)
-      }
-    },
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    dispatchEvent: vi.fn(() => true),
-  }
-
-  vi.stubGlobal(
-    'matchMedia',
-    vi.fn((query: string) => ({
-      ...mediaQueryList,
-      media: query,
-      get matches() {
-        return query === DARK_MEDIA_QUERY ? matches : false
-      },
-    })),
-  )
-
-  return {
-    setMatches(next: boolean) {
-      matches = next
-      const event = { matches: next, media: DARK_MEDIA_QUERY } as MediaQueryListEvent
-      for (const listener of listeners) {
-        listener(event)
-      }
-    },
-  }
-}
 
 interface FakeAuthOptions {
   initialUser?: AuthSessionUser | null
@@ -229,9 +180,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     clearAllPendingMigrationCommandMarkers()
     resetAllPendingMigrationControllers()
     window.history.replaceState(null, '', '/')
-    document.documentElement.removeAttribute('data-theme')
-    document.documentElement.classList.remove('dark')
-    document.documentElement.style.colorScheme = ''
   })
 
   afterEach(() => {
@@ -239,9 +187,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     vi.unstubAllGlobals()
   })
 
-  it('mantém o acesso fechado quando o ambiente não está configurado e preserva o controle de tema', async () => {
-    mockMatchMedia(false)
-    const user = userEvent.setup()
+  it('mantém o acesso fechado quando o ambiente não está configurado e mantém o tema escuro', () => {
 
     render(
       <App
@@ -258,14 +204,10 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     )
     expect(screen.queryByRole('navigation', { name: 'Navegação principal' })).not.toBeInTheDocument()
 
-    const themeGroup = screen.getByRole('group', { name: /Selecionar tema da interface/i })
-    await user.click(within(themeGroup).getByRole('button', { name: 'Escuro' }))
     expect(document.documentElement.dataset.theme).toBe('dark')
-    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
   })
 
   it('bloqueia login inválido, libera login válido com empresa vinculada e preserva tema após sair', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
     const fake = createFakeAuthService()
 
@@ -275,9 +217,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(screen.queryByText(/criar conta|cadastrar/i)).not.toBeInTheDocument()
     expect(() => fake.service.rejectPublicSignUp()).toThrow(/Cadastro público desabilitado/i)
 
-    // Escolhe tema escuro antes de logar
-    const themeGroup = screen.getByRole('group', { name: /Selecionar tema da interface/i })
-    await user.click(within(themeGroup).getByRole('button', { name: 'Escuro' }))
     expect(document.documentElement.dataset.theme).toBe('dark')
 
     // Tenta senha incorreta
@@ -295,10 +234,8 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(await screen.findByRole('heading', { level: 1, name: 'Loja Teste Hardware' })).toBeInTheDocument()
     expect(document.documentElement.dataset.theme).toBe('dark')
 
-    // Navega para Aparência e volta
     const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
-    await user.click(within(mainNav).getByRole('button', { name: 'Aparência' }))
-    expect(screen.getByRole('heading', { level: 1, name: /^Aparência$/i })).toBeInTheDocument()
+    expect(within(mainNav).queryByRole('button', { name: 'Aparência' })).toBeNull()
 
     // Encerra sessão local e confirma preservação do tema
     const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
@@ -307,11 +244,9 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(fake.spies.signOutLocal).toHaveBeenCalledTimes(1)
     expect(await screen.findByRole('heading', { level: 1, name: /Entrar no Lote a Lote/i })).toBeInTheDocument()
     expect(document.documentElement.dataset.theme).toBe('dark')
-    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
   })
 
   it('bloqueia acesso quando a conta autenticada não possui vínculo ativo com empresa', async () => {
-    mockMatchMedia(false)
     const fake = createFakeAuthService({
       initialUser: { id: 'user-sem-vinculo', email: 'sem-vinculo@exemplo.invalid' },
       companyAccess: { status: 'no_company' },
@@ -326,7 +261,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('fecha o acesso e informa o usuário quando a sessão expira', async () => {
-    mockMatchMedia(false)
     const fake = createFakeAuthService({
       initialUser: { id: 'user-1', email: 'owner@exemplo.invalid' },
     })
@@ -344,7 +278,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('mantém a tela aberta ao voltar para a aba (SIGNED_IN/TOKEN_REFRESHED do mesmo usuário) e só recarrega com outro usuário', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
     const owner = { id: 'user-1', email: 'owner@exemplo.invalid' }
     const fake = createFakeAuthService({ initialUser: owner })
@@ -353,8 +286,8 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(await screen.findByRole('heading', { level: 1, name: 'Loja Teste Hardware' })).toBeInTheDocument()
 
     const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
-    await user.click(within(mainNav).getByRole('button', { name: 'Aparência' }))
-    const appearance = screen.getByRole('heading', { level: 1, name: /^Aparência$/i })
+    await user.click(within(mainNav).getByRole('button', { name: 'Estoque' }))
+    const inventoryHeading = screen.getByRole('heading', { level: 1, name: /^Estoque$/i })
     const checksBefore = vi.mocked(fake.service.getAuthorizedCompany).mock.calls.length
 
     act(() => {
@@ -364,7 +297,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     await waitFor(() =>
       expect(vi.mocked(fake.service.getAuthorizedCompany).mock.calls.length).toBe(checksBefore + 1),
     )
-    expect(screen.getByRole('heading', { level: 1, name: /^Aparência$/i })).toBe(appearance)
+    expect(screen.getByRole('heading', { level: 1, name: /^Estoque$/i })).toBe(inventoryHeading)
 
     // Falha transitória na revalidação não derruba a tela em uso.
     fake.setCompanyAccess({ status: 'error', message: 'Rede instável' })
@@ -374,7 +307,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     await waitFor(() =>
       expect(vi.mocked(fake.service.getAuthorizedCompany).mock.calls.length).toBe(checksBefore + 2),
     )
-    expect(screen.getByRole('heading', { level: 1, name: /^Aparência$/i })).toBe(appearance)
+    expect(screen.getByRole('heading', { level: 1, name: /^Estoque$/i })).toBe(inventoryHeading)
 
     // Vínculo removido continua fechando o acesso mesmo na revalidação silenciosa.
     fake.setCompanyAccess({ status: 'no_company' })
@@ -387,7 +320,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('dá resposta neutra no pedido de recuperação e trata link inválido/expirado e redefinição válida', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
     const fake = createFakeAuthService()
 
@@ -446,9 +378,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(await screen.findByRole('heading', { level: 1, name: 'Loja Teste Hardware' })).toBeInTheDocument()
   })
 
-  it('mantém o tema utilizável com aviso quando localStorage está indisponível', async () => {
-    mockMatchMedia(true)
-    const user = userEvent.setup()
+  it('mantém o tema escuro quando localStorage está indisponível', async () => {
 
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new DOMException('Acesso negado', 'SecurityError')
@@ -464,17 +394,12 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     render(<App authServiceOverride={fake.service} configurationIssueOverride={null} />)
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Loja Teste Hardware' })).toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveTextContent(
-      /não foi possível salvar a preferência neste navegador/i,
-    )
+    expect(screen.queryByRole('group', { name: /Selecionar tema/ })).toBeNull()
 
-    const themeGroup = screen.getByRole('group', { name: /Selecionar tema da interface/i })
-    await user.click(within(themeGroup).getByRole('button', { name: 'Claro' }))
-    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(document.documentElement.dataset.theme).toBe('dark')
   })
 
   it('troca o link de recuperação apenas uma vez sob StrictMode e limpa a URL mesmo quando PASSWORD_RECOVERY dispara antes do resolve', async () => {
-    mockMatchMedia(false)
     window.history.replaceState(null, '', '/redefinir-senha?code=codigo-strict-mode')
 
     const fake = createFakeAuthService()
@@ -503,7 +428,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('impede que uma consulta atrasada de vínculo restaure a interface autorizada após logout', async () => {
-    mockMatchMedia(false)
 
     let resolveDelayedAccess: ((value: CompanyAccessResult) => void) | null = null
     const delayedAccessPromise = new Promise<CompanyAccessResult>((resolve) => {
@@ -551,7 +475,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('executa no máximo uma consulta automática de reconciliação na recarga sob falha de rede persistente (regressão P1)', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
 
     savePendingCommandMarker('user-1', 'comp-1', {
@@ -625,7 +548,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('reconcilia alteração de preço pendente no máximo uma vez na recarga sob erro de rede e preserva filtros na navegação item → aquisição → volta', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
 
     savePendingPriceChangeMarker('user-1', 'comp-1', {
@@ -819,7 +741,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('FIN-01 / NEG-01 · exibe os seis destinos mobile em uma fileira (grid-cols-6) e limpa marcadores financeiros e de reservas ao sair', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
     clearAllPendingFinanceCommandMarkers()
     clearAllPendingReservationCommandMarkers()
@@ -916,7 +837,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('FIN-01 · navega Financeiro → Compra de origem → Voltar ao financeiro', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
 
     const fakeAuth = createFakeAuthService({
@@ -1056,7 +976,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('NEG-01 · liga Estoque → Reservar unidade (por ID) e Financeiro → Ver reserva → Voltar ao financeiro', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
     clearAllPendingReservationCommandMarkers()
     resetAllPendingReservationControllers()
@@ -1441,7 +1360,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('NEG-02 · integra Vendas no shell (Estoque -> Vender unidade, Financeiro -> Ver venda -> voltar) e limpa marcadores e controllers de venda ao sair', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
     clearAllPendingSaleCommandMarkers()
     resetAllPendingSaleControllers()
@@ -1644,13 +1562,13 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
       />,
     )
 
-    // Navegação inferior tem os 6 destinos operacionais e lateral tem 11 (com Alertas) (incluindo Trocas, Inteligência, Importação e Aparência)
+    // Navegação inferior tem os 6 destinos operacionais e lateral tem 10, incluindo Trocas, Inteligência, Alertas e Importação
     const bottomNav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
     expect(within(bottomNav).getAllByRole('button')).toHaveLength(6)
     expect(within(bottomNav).getByRole('button', { name: 'Vendas' })).toBeInTheDocument()
     expect(within(bottomNav).queryByRole('button', { name: 'Importação' })).not.toBeInTheDocument()
     const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
-    expect(within(mainNav).getAllByRole('button')).toHaveLength(11)
+    expect(within(mainNav).getAllByRole('button')).toHaveLength(10)
     expect(within(mainNav).getByRole('button', { name: 'Trocas' })).toBeInTheDocument()
     expect(within(mainNav).getByRole('button', { name: 'Importação' })).toBeInTheDocument()
 
@@ -1692,7 +1610,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('NEG-03 · integra Trocas no shell (Estoque -> Trocar unidade por ID, Financeiro -> Ver troca -> voltar) e limpa marcadores/controllers ao sair', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
     clearAllPendingExchangeCommandMarkers()
     resetAllPendingExchangeControllers()
@@ -1902,7 +1819,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('NEG-03 · preserva retorno ao detalhe específico quando a navegação parte da lista (Troca → Venda → Troca e Venda → Troca → Venda)', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
     clearAllPendingExchangeCommandMarkers()
     resetAllPendingExchangeControllers()
@@ -2056,7 +1972,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('MIG-01 · integra prévia local no App (atalho Início + barra 6 itens), processa XLSX/CSV sintéticos com arquivo rejeitado (CA-24/25/26/30/34) e não chama serviços operacionais', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
 
     const fakeAuth = createFakeAuthService({
@@ -2376,7 +2291,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('MIG-01 · passa AbortSignal e sessionContext, cancela leitura e limpa preparação no logout e na troca de empresa', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
 
     const fakeAuth = createFakeAuthService({
@@ -2479,7 +2393,6 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   })
 
   it('MIG-02: direciona para Importação quando há marcador opaco pendente após recarga e limpa marcadores/controladores ao sair', async () => {
-    mockMatchMedia(false)
     const user = userEvent.setup()
     const fakeAuth = createFakeAuthService({
       initialUser: { id: 'u-mig-02', email: 'mig02@exemplo.invalid' },

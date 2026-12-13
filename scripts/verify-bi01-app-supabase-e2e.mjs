@@ -5,7 +5,7 @@
  * Cobre: separação operacional/legado, filtro de competência, caixa por data efetiva, kit misto com
  * caixa sem atribuição, custo desconhecido versus zero confirmado, mês sem fechamento, atalhos para
  * Venda/Estoque/Aquisição com retorno à consulta, janela inicial no fuso da empresa (com o fuso do
- * navegador forçado a ser outro), teclado, tema claro/escuro, 320/1280 px e isolamento entre empresas
+ * navegador forçado a ser outro), teclado, tema escuro, 320/1280 px e isolamento entre empresas
  * e sessões. A tela é somente leitura: o script prova no PostgreSQL que nada foi gravado.
  *
  * Este script NUNCA inicia nem para contêineres Docker/Supabase: consome apenas `SUPABASE_URL`,
@@ -1241,12 +1241,9 @@ async function main() {
     await pressKey(cdp, ' ', 'Space', 32, ' ')
     await waitForText(cdp, `Evidências de ${monthLong(m3)}`)
 
-    // === 11. Temas claro e escuro (desktop) ===
-    const themes = {}
-    for (const [theme, button] of [['dark', 'Escuro'], ['light', 'Claro']]) {
-      await clickButton(cdp, 'Aparência', sidebar)
-      await waitForText(cdp, 'Preferência selecionada')
-      await clickButton(cdp, button, '[aria-label*="Selecionar tema"]')
+    // === 11. Tema escuro fixo (desktop) ===
+    const theme = 'dark'
+    {
       const applied = await cdp.eval(`document.documentElement.dataset.theme`)
       if (applied !== theme) throw new Error(`Tema ${theme} não aplicado: ${applied}`)
       await clickButton(cdp, 'Inteligência', sidebar)
@@ -1255,7 +1252,6 @@ async function main() {
       await assertLayout(cdp, `Inteligência (${theme}, 1280px)`, { mobileNav: false })
       const lowContrast = await lowContrastTexts(cdp, 'main')
       if (lowContrast.length > 0) throw new Error(`Contraste insuficiente no tema ${theme}: ${JSON.stringify(lowContrast)}`)
-      themes[theme] = { lowContrast: 0 }
     }
     const desktop1280 = await assertLayout(cdp, 'Inteligência (1280px)', { mobileNav: false })
     await assertNoClipping(cdp, 'main', 'Inteligência (1280px)')
@@ -1376,7 +1372,7 @@ async function main() {
           windowB: `${monthKey(b.m(5))}..${monthKey(b0)}`,
           browserTimezoneB: browserTzForB,
           returnChecks,
-          themes,
+          themes: { dark: { lowContrast: 0 } },
           desktop1280,
           mobile320,
           dashboardBI04,
