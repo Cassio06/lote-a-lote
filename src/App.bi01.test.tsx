@@ -387,9 +387,10 @@ describe('App · BI-01 Inteligência', () => {
       await openIntelligence(user)
 
       // Filtra por categoria e escolhe março: é essa consulta que precisa voltar intacta.
+      await user.click(screen.getByRole('button', { name: /^Filtros/ }))
       await user.click(screen.getByRole('button', { name: 'Últimos 12 meses' }))
       await user.selectOptions(screen.getByLabelText('Categoria'), 'GPU')
-      await user.click(screen.getByRole('button', { name: 'Aplicar consulta' }))
+      await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
       await waitFor(() => expect(service.calls.at(-1)).toMatchObject({ category: 'GPU', startMonth: '2025-08' }))
       const queryBefore = service.calls.at(-1)
 
@@ -432,8 +433,9 @@ describe('App · BI-01 Inteligência', () => {
       const service = createFixtureAnalyticsService()
       const { user } = renderApp({ analytics: service })
       await openIntelligence(user)
+      await user.click(screen.getByRole('button', { name: /^Filtros/ }))
       await user.click(screen.getByRole('button', { name: 'Últimos 12 meses' }))
-      await user.click(screen.getByRole('button', { name: 'Aplicar consulta' }))
+      await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
       await waitFor(() => expect(service.calls.at(-1)).toMatchObject({ startMonth: '2025-08' }))
 
       const sidebar = screen.getByRole('navigation', { name: 'Navegação principal' })
@@ -450,8 +452,9 @@ describe('App · BI-01 Inteligência', () => {
       const service = createFixtureAnalyticsService()
       const { user, auth } = renderApp({ analytics: service })
       await openIntelligence(user)
+      await user.click(screen.getByRole('button', { name: /^Filtros/ }))
       await user.click(screen.getByRole('button', { name: 'Últimos 12 meses' }))
-      await user.click(screen.getByRole('button', { name: 'Aplicar consulta' }))
+      await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
       await waitFor(() => expect(service.calls.at(-1)).toMatchObject({ startMonth: '2025-08' }))
 
       await user.click(screen.getAllByRole('button', { name: 'Sair' })[0]!)

@@ -45,17 +45,10 @@
   color: var(--hm-alt-critical);
 }
 
-/* Faixa lateral da linha: marca a gravidade sem depender só da cor (a largura cresce com a faixa). */
-.hm-alt-row[data-band="attention"] {
-  border-left: 4px solid var(--hm-attention-border);
-}
-.hm-alt-row[data-band="stalled"] {
-  border-left: 6px solid var(--hm-alt-stalled-border);
-}
-.hm-alt-row[data-band="critical"] {
-  border-left: 8px solid var(--hm-alt-critical);
-}
-.hm-alt-row[data-dim="true"] {
+.hm-stock-alerts td:has([data-band="attention"]) { border-inline-start: 4px solid var(--hm-attention-border); }
+.hm-stock-alerts td:has([data-band="stalled"]) { border-inline-start: 6px solid var(--hm-alt-stalled-border); }
+.hm-stock-alerts td:has([data-band="critical"]) { border-inline-start: 8px solid var(--hm-alt-critical); }
+.hm-stock-alerts tbody tr:has([data-alert-id][data-dim="true"]) {
   opacity: 0.82;
 }
 

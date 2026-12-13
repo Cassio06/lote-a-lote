@@ -167,7 +167,7 @@ const fixture = (service: StockAlertsService | null) => service as FixtureStockA
 async function openAlerts(user: ReturnType<typeof userEvent.setup>) {
   const sidebar = await screen.findByRole('navigation', { name: 'Navegação principal' })
   await user.click(within(sidebar).getByRole('button', { name: /^Alertas/ }))
-  await screen.findByRole('list', { name: /^Avisos:/ })
+  await screen.findByRole('table', { name: /^Avisos:/ })
 }
 
 describe('App · ALT-01 Alertas de estoque', () => {
@@ -211,7 +211,7 @@ describe('App · ALT-01 Alertas de estoque', () => {
     await openAlerts(user)
     expect(fixture(alerts).callsOf('evaluateOnAppOpen')).toHaveLength(1)
 
-    await user.click(within(screen.getByRole('article', { name: /GPU-0001/ })).getByRole('button', { name: /^Resolver/ }))
+    await user.click(within(screen.getByRole('row', { name: /GPU-0001/ })).getByRole('button', { name: /^Resolver/ }))
     await user.click(screen.getByRole('button', { name: 'Confirmar resolução' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Alertas, 4 avisos na fila' })).toBeInTheDocument())
     expect(screen.getByTestId('alertas-contador-nav')).toHaveTextContent('4')
@@ -222,14 +222,14 @@ describe('App · ALT-01 Alertas de estoque', () => {
     await openAlerts(user)
     await user.click(screen.getByRole('tab', { name: /^Capital parado/ }))
     await user.click(screen.getByRole('tab', { name: /^Avisos/ }))
-    await user.click(within(screen.getByRole('article', { name: /GPU-0001/ })).getByRole('button', { name: /^Abrir unidade/ }))
+    await user.click(within(screen.getByRole('row', { name: /GPU-0001/ })).getByRole('button', { name: /^Abrir unidade/ }))
 
     expect(await screen.findByRole('button', { name: 'Voltar aos alertas' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'RTX 3060 12 GB' })).toBeVisible()
     expect(inventory.getItemDetail).toHaveBeenCalledWith(FIXTURE_COMPANY_ID, ITEM_ID)
 
     await user.click(screen.getByRole('button', { name: 'Voltar aos alertas' }))
-    expect(await screen.findByRole('list', { name: /^Avisos:/ })).toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: /^Avisos:/ })).toBeInTheDocument()
   })
 
   it('abre o estoque filtrado pela categoria exata, sem texto de busca, com caminho de volta', async () => {

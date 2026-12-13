@@ -575,7 +575,7 @@ async function openAlertsFromSidebar(cdp) {
 async function waitQueue(cdp) {
   await waitForCondition(
     cdp,
-    `Boolean(document.querySelector('ul[aria-label^="Avisos:"], [data-testid="alertas-vazio"]')) || /Nenhum aviso/.test(document.body.innerText)`,
+    `Boolean(document.querySelector('table[aria-label^="Avisos:"], [data-testid="alertas-vazio"]')) || /Nenhum aviso/.test(document.body.innerText)`,
     'fila de avisos carregada',
     20_000,
   )
@@ -583,27 +583,27 @@ async function waitQueue(cdp) {
 
 /** Títulos das unidades na fila exibida. */
 async function queueTitles(cdp) {
-  return cdp.eval(`Array.from(document.querySelectorAll('ul[aria-label^="Avisos:"] article h3')).map((h) => h.textContent.trim())`)
+  return cdp.eval(`Array.from(document.querySelectorAll('table[aria-label^="Avisos:"] tbody h3')).map((h) => h.textContent.trim())`)
 }
 
 /** Espera a fila exibida satisfazer `check(titles)` (a lista recarrega depois do contador). */
 async function waitQueueTitles(cdp, checkSource, description) {
   await waitForCondition(
     cdp,
-    `(() => { const titles = Array.from(document.querySelectorAll('ul[aria-label^="Avisos:"] article h3')).map((h) => h.textContent.trim()); return (${checkSource})(titles) })()`,
+    `(() => { const titles = Array.from(document.querySelectorAll('table[aria-label^="Avisos:"] tbody h3')).map((h) => h.textContent.trim()); return (${checkSource})(titles) })()`,
     description,
     20_000,
   )
   return queueTitles(cdp)
 }
 
-async function articleText(cdp, title) {
-  return cdp.eval(`(() => { const a = Array.from(document.querySelectorAll('article')).find((x) => x.innerText.includes(${JSON.stringify(title)})); return a ? a.innerText.replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ') : null })()`)
+async function alertRowText(cdp, title) {
+  return cdp.eval(`(() => { const a = Array.from(document.querySelectorAll('table[aria-label^="Avisos:"] tbody tr')).find((x) => x.innerText.includes(${JSON.stringify(title)})); return a ? a.innerText.replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ') : null })()`)
 }
 
-async function clickInArticle(cdp, title, pattern) {
+async function clickInAlertRow(cdp, title, pattern) {
   const ok = await cdp.eval(`(() => {
-    const a = Array.from(document.querySelectorAll('article')).find((x) => x.innerText.includes(${JSON.stringify(title)}));
+    const a = Array.from(document.querySelectorAll('table[aria-label^="Avisos:"] tbody tr')).find((x) => x.innerText.includes(${JSON.stringify(title)}));
     if (!a) return false;
     const re = new RegExp(${JSON.stringify(pattern)});
     const b = Array.from(a.querySelectorAll('button')).find((x) => re.test(x.getAttribute('aria-label') || x.innerText));
@@ -826,7 +826,7 @@ async function main() {
     titles = await waitQueueTitles(cdp, `(t) => t.length === 4 && !t.includes(${JSON.stringify(u6.title)})`, 'fila sem a unidade reservada')
     assert(!titles.includes(u6.title), `A fila deveria esconder a unidade reservada: ${JSON.stringify(titles)}`)
     await selectStatusTab(cdp, 'Suspensos')
-    const suspendedText = await articleText(cdp, u6.title)
+    const suspendedText = await alertRowText(cdp, u6.title)
     assert(suspendedText && /reservad/i.test(suspendedText), `Aviso suspenso deveria citar a reserva: ${suspendedText}`)
     rows = await alertRows(pgClient, A.id)
     assert(rows.find((row) => row.item_title === u6.title).status === 'unread', 'A suspensão por reserva é derivada: o aviso continua não lido no banco.')
@@ -872,7 +872,7 @@ async function main() {
     // === 7. Abrir unidade e categoria no estoque, com retorno ao contexto de alertas ===
     await selectViewTab(cdp, 'Avisos')
     await waitQueue(cdp)
-    await clickInArticle(cdp, u4.title, '^Abrir unidade')
+    await clickInAlertRow(cdp, u4.title, '^Abrir unidade')
     await waitForText(cdp, 'Voltar aos alertas')
     await waitForText(cdp, u4.title)
     await clickButton(cdp, 'Voltar aos alertas', 'main')
@@ -914,7 +914,7 @@ async function main() {
     titles = await waitQueueTitles(cdp, `(t) => !t.includes(${JSON.stringify(u1.title)})`, 'fila sem a unidade vendida')
     assert(!titles.includes(u1.title), 'A unidade vendida não pode continuar na fila.')
     await selectStatusTab(cdp, 'Histórico')
-    const soldText = await articleText(cdp, u1.title)
+    const soldText = await alertRowText(cdp, u1.title)
     assert(soldText && /vend/i.test(soldText), `O histórico deveria mostrar a venda: ${soldText}`)
 
     // === 9. Devolução física: novo ciclo, novo aviso; o aviso do ciclo 1 segue no histórico ===

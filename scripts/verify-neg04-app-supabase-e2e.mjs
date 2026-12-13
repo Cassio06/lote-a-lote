@@ -863,9 +863,10 @@ async function main() {
     // === E. Financeiro: resultado gerencial separado do caixa ===
     await clickButtonByText(cdp, 'Financeiro', NAV_MAIN)
     await waitForText(cdp, 'Resultado gerencial por competência')
+    await clickButtonByText(cdp, 'Filtros')
     await setInputValueBySelector(cdp, '#finance-date-from', rangeFrom)
     await setInputValueBySelector(cdp, '#finance-date-to', today)
-    await clickButtonByText(cdp, 'Aplicar recorte')
+    await clickButtonByText(cdp, 'Aplicar busca e filtros')
     await waitForText(cdp, 'Perda gerencial de descartes')
     await waitForText(cdp, 'Ajustes de receita (contra-receita)')
     await waitForText(cdp, 'Recuperações de encargo')

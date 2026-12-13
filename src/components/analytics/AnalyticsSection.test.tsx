@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { formatBrlCents } from '../../domain/acquisitions'
@@ -31,6 +31,7 @@ function renderSection(props: Partial<AnalyticsSectionProps> = {}, service = cre
       {...props}
     />,
   )
+  fireEvent.click(screen.getByRole('button', { name: /^Filtros(?: \(\d+\))?$/ }))
   return { ...view, service, ...callbacks, user: userEvent.setup() }
 }
 
@@ -136,7 +137,7 @@ describe('BI-01 · tela de Inteligência', () => {
 
       await user.click(screen.getByRole('radio', { name: /Operações do aplicativo/ }))
       expect(screen.getByRole('checkbox', { name: /Incluir caixa efetivo/ })).not.toBeChecked()
-      await user.click(screen.getByRole('button', { name: 'Aplicar consulta' }))
+      await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
       expect(await screen.findByText('Caixa omitido nesta consulta.')).toBeInTheDocument()
     })
   })
@@ -266,7 +267,7 @@ describe('BI-01 · tela de Inteligência', () => {
       const { user, service } = renderSection()
       await loaded()
       await user.selectOptions(screen.getByLabelText('Categoria'), 'GPU')
-      await user.click(screen.getByRole('button', { name: 'Aplicar consulta' }))
+      await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
       await waitFor(() => expect(service.calls.at(-1)?.category).toBe('GPU'))
       expect(await screen.findByText(/Filtro de categoria não se aplica ao caixa/)).toBeInTheDocument()
       expect(screen.getByText('Empresa inteira (filtros por peça não se aplicam ao caixa)')).toBeInTheDocument()
@@ -301,7 +302,7 @@ describe('BI-01 · tela de Inteligência', () => {
 
       await user.selectOptions(screen.getByLabelText('Mês inicial'), '2025-07')
       await user.selectOptions(screen.getByLabelText('Mês final'), '2025-12')
-      await user.click(screen.getByRole('button', { name: 'Aplicar consulta' }))
+      await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
 
       await screen.findByText('Fonte: Histórico legado')
       // O contrato rejeita filtro operacional no legado; a tela nem o envia.
@@ -334,7 +335,7 @@ describe('BI-01 · tela de Inteligência', () => {
       const { user } = renderSection()
       await loaded()
       await user.click(screen.getByRole('radio', { name: /Consolidado conciliado/ }))
-      await user.click(screen.getByRole('button', { name: 'Aplicar consulta' }))
+      await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
 
       const panel = await screen.findByRole('region', { name: 'Consolidado conciliado no Painel' })
       expect(within(panel).getByText('Nenhum total foi calculado.')).toBeInTheDocument()
@@ -350,7 +351,7 @@ describe('BI-01 · tela de Inteligência', () => {
       const calls = service.calls.length
       await user.selectOptions(screen.getByLabelText('Mês inicial'), '2026-07')
       await user.selectOptions(screen.getByLabelText('Mês final'), '2026-03')
-      await user.click(screen.getByRole('button', { name: 'Aplicar consulta' }))
+      await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
       expect(await screen.findByRole('alert')).toHaveTextContent(/começar em um mês anterior ou igual/)
       expect(screen.getByLabelText('Mês inicial')).toHaveFocus()
       expect(screen.getByLabelText('Mês inicial')).toBeInvalid()

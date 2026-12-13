@@ -1,3 +1,4 @@
+import { InfoHint } from '../ui/InfoHint'
 import { useState } from 'react'
 import {
   ITEM_CONDITION_LABELS,
@@ -538,18 +539,26 @@ export function TechnicalRecordPanel({
       className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
     >
       <div>
-        <h2
-          id="titulo-registro-tecnico"
-          className="text-lg font-bold tracking-tight text-[var(--hm-text)]"
-        >
-          {reviewSnapshot
-            ? 'Revisar registro de inspeção, avaria ou manutenção'
-            : 'Registrar inspeção, avaria ou manutenção (EST-03)'}
-        </h2>
-        <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
-          Grava evento imutável e eventual custo direto pré-venda (D-05) na mesma transação. Preserva
-          o custo atribuído da compra e não cria lançamentos de caixa.
-        </p>
+        <div className="flex min-w-0 items-center justify-between gap-2 [&_.hm-info_[role=tooltip]]:left-auto! [&_.hm-info_[role=tooltip]]:right-0!">
+          <h2
+            id="titulo-registro-tecnico"
+            className="text-lg font-bold tracking-tight text-[var(--hm-text)]"
+          >
+            {reviewSnapshot
+              ? 'Revisar registro de inspeção, avaria ou manutenção'
+              : 'Registrar inspeção, avaria ou manutenção (EST-03)'}
+          </h2>
+          <InfoHint label="Sobre o registro técnico">
+            Grava evento imutável e eventual custo direto pré-venda (D-05) na mesma transação. Preserva
+            o custo atribuído da compra e não cria lançamentos de caixa. Exemplos de registro: abertura física,
+            limpeza interna e troca de pasta térmica.
+          </InfoHint>
+        </div>
+        {item.operational_status === 'pending_inspection' && !reviewSnapshot && (
+          <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
+            Para tirar a unidade de Aguardando triagem, registre uma inspeção e selecione Disponível em Situação operacional.
+          </p>
+        )}
       </div>
 
       {notice ? (
@@ -671,7 +680,7 @@ export function TechnicalRecordPanel({
               value={summary}
               disabled={isLocked}
               onChange={(e) => setSummary(e.target.value)}
-              placeholder="Ex.: Abertura física, limpeza interna e troca de pasta térmica"
+              placeholder="Ex.: Limpeza e teste"
               className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
             />
           </div>

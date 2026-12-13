@@ -1,3 +1,4 @@
+import { DataTable } from '../ui/DataTable'
 /**
  * Resultado gerencial por competência (NEG-04 / D-14), separado do caixa.
  *
@@ -18,7 +19,7 @@ import {
 import type { CompanyManagerialResultReport, FinanceService } from '../../finance/types'
 import { ReadError } from '../exchanges/exchangeUi'
 import { AlertTriangleIcon } from '../Icons'
-import { SECONDARY_BUTTON, TABLE, TBODY, TD, THEAD, TH, TR } from './financeStyles'
+import { SECONDARY_BUTTON } from './financeStyles'
 
 export interface ManagerialResultPanelProps {
   readonly companyId: string
@@ -118,7 +119,6 @@ function ShortList<T>({
 }
 
 const ROW = 'hm-surface-subtle flex min-w-0 flex-col gap-1.5 rounded-xl p-3.5'
-const NUM = 'text-sm tabular-nums text-[var(--hm-text)] sm:text-right sm:[&_span:first-child]:sr-only'
 const SMALL = 'text-xs break-words text-[var(--hm-text-secondary)]'
 
 export function ManagerialResultPanel({
@@ -269,45 +269,49 @@ function ReportBody({
 
       {report.byMonth.length > 0 ? (
         <Group id="titulo-gerencial-meses" title="Por mês de competência" note="Cada fato pertence ao mês da sua data efetiva, não ao da venda original.">
-          <div className="min-w-0 overflow-x-auto">
-            <table className={TABLE}>
-              <caption className="sr-only">Resultado por mês</caption>
-              <thead className={THEAD}>
-                <tr>
-                  <th scope="col" className={TH}>Competência</th>
-                  <th scope="col" className={`${TH} sm:text-right`}>Receita</th>
-                  <th scope="col" className={`${TH} sm:text-right`}>Ajustes</th>
-                  <th scope="col" className={`${TH} sm:text-right`}>Recuperações</th>
-                  <th scope="col" className={`${TH} sm:text-right`}>Perda de descartes</th>
-                  <th scope="col" className={`${TH} sm:text-right`}>Resultado conhecido</th>
-                </tr>
-              </thead>
-              <tbody className={TBODY}>
-                {report.byMonth.map((slice) => (
-                  <tr key={`${slice.competenceYear}-${slice.competenceMonth}`} className={TR}>
-                    <th scope="row" className={`${TD} text-sm font-semibold text-[var(--hm-text)]`}>
-                      {competence(slice.competenceYear, slice.competenceMonth)}
-                      {slice.hasIncompleteCostCoverage ? (
-                        <span className="hm-badge-attention ml-2 rounded-full px-2 py-0.5 text-xs">cobertura parcial</span>
-                      ) : null}
-                    </th>
-                    <td className={`${TD} ${NUM}`}><span className={SMALL}>Receita </span>{formatBrlCents(slice.salesNetRevenueCents)}</td>
-                    <td className={`${TD} ${NUM}`}><span className={SMALL}>Ajustes </span>{formatBrlCents(slice.adjustmentsRevenueImpactCents)}</td>
-                    <td className={`${TD} ${NUM}`}><span className={SMALL}>Recuperações </span>{formatBrlCents(slice.chargeRecoveriesTotalCents)}</td>
-                    <td className={`${TD} ${NUM}`}>
-                      <span className={SMALL}>Perda de descartes </span>{formatBrlCents(slice.disposalKnownLossCents)}
-                      {slice.disposalUnknownCostCount > 0 ? (
-                        <span className={`${SMALL} block`}>{`+ ${slice.disposalUnknownCostCount} sem custo apurado`}</span>
-                      ) : null}
-                    </td>
-                    <td className={`${TD} ${NUM} font-semibold`}>
-                      <span className={`${SMALL} font-normal`}>Resultado conhecido </span>{formatBrlCents(slice.netKnownManagerialResultCents)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            label="Resultado por mês"
+            rows={report.byMonth}
+            rowKey={(slice) => `${slice.competenceYear}-${slice.competenceMonth}`}
+            columns={[
+              { label: "Competência", cell: (slice) => (
+                <>
+                  {competence(slice.competenceYear, slice.competenceMonth)}
+                  {slice.hasIncompleteCostCoverage ? (
+                    <span className="hm-badge-attention ml-2 rounded-full px-2 py-0.5 text-xs">cobertura parcial</span>
+                  ) : null}
+                </>
+              ) },
+              { label: "Receita", numeric: true, cell: (slice) => (
+                <>
+                  <span className={SMALL}>Receita </span>{formatBrlCents(slice.salesNetRevenueCents)}
+                </>
+              ) },
+              { label: "Ajustes", numeric: true, cell: (slice) => (
+                <>
+                  <span className={SMALL}>Ajustes </span>{formatBrlCents(slice.adjustmentsRevenueImpactCents)}
+                </>
+              ) },
+              { label: "Recuperações", numeric: true, cell: (slice) => (
+                <>
+                  <span className={SMALL}>Recuperações </span>{formatBrlCents(slice.chargeRecoveriesTotalCents)}
+                </>
+              ) },
+              { label: "Perda de descartes", numeric: true, cell: (slice) => (
+                <>
+                  <span className={SMALL}>Perda de descartes </span>{formatBrlCents(slice.disposalKnownLossCents)}
+                  {slice.disposalUnknownCostCount > 0 ? (
+                    <span className={`${SMALL} block`}>{`+ ${slice.disposalUnknownCostCount} sem custo apurado`}</span>
+                  ) : null}
+                </>
+              ) },
+              { label: "Resultado conhecido", numeric: true, cell: (slice) => (
+                <>
+                  <span className={`${SMALL} font-normal`}>Resultado conhecido </span>{formatBrlCents(slice.netKnownManagerialResultCents)}
+                </>
+              ) },
+            ]}
+          />
         </Group>
       ) : null}
 

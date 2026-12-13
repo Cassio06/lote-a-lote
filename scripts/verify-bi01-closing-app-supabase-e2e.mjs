@@ -382,7 +382,7 @@ async function login(cdp, email, password, companyName) {
 async function waitSeries(cdp) {
   await waitForCondition(
     cdp,
-    `Boolean(document.body) && Boolean(document.querySelector('table tr[data-month-key]')) && !/Consultando|Carregando a inteligência/.test(document.body.innerText ?? '')`,
+    `Boolean(document.body) && Boolean(document.querySelector('table [data-month-key]')) && !/Consultando|Carregando a inteligência/.test(document.body.innerText ?? '')`,
     'série mensal carregada',
     20_000,
   )

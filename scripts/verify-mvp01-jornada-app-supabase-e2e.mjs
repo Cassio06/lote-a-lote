@@ -402,7 +402,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
   await waitForText(cdp, 'Inteligência · rankings')
   await clickButton(cdp, 'Ver cálculo de GPU', 'main')
   await waitForText(cdp, 'Detalhe do cálculo')
-  const rankingCategory = await cdp.eval(`document.querySelector('form[aria-label="Consulta de rankings"] input[id$="-cat"]')?.value`)
+  const rankingCategory = await cdp.eval(`document.querySelector('[aria-label="Consulta de rankings"] input[id$="-cat"]')?.value`)
   const rankingCall = cdp.rpcCalls.slice(rankingsRequestStart).find(
     (call) => call.rpc === 'query_bi02_fact_page',
   )

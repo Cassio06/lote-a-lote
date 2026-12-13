@@ -82,7 +82,7 @@ describe('RefundReviewPanel', () => {
 
     rerender(<Harness review={{ status: 'ready', result: makeRefundReview() }} />)
     expect(screen.getByText('Valor do reembolso', { selector: 'dt' }).parentElement).toHaveTextContent('Saída real de caixa')
-    const effect = screen.getByRole('list', { name: /Efeitos: Revisão do reembolso/ })
+    const effect = screen.getByRole('table', { name: /Efeitos: Revisão do reembolso/ })
     expect(effect).toHaveTextContent('02/05/2026')
     expect(effect).toHaveTextContent('Sem competência')
     expect(effect).toHaveTextContent('Saída de caixa')

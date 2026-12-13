@@ -573,8 +573,10 @@ async function main() {
     }
 
     // Busca no servidor encontra item específico em qualquer página
-    await setInputValueBySelector(cdp, '#unlinked-costs-search', '#002')
-    await clickButtonByText(cdp, 'Buscar custos')
+    const costFilter = '[aria-label="Buscar custos diretos sem obrigação"]'
+    await setInputValueBySelector(cdp, costFilter + ' input[type="search"]', '#002')
+    await clickButtonByText(cdp, 'Filtros', costFilter)
+    await clickButtonByText(cdp, 'Aplicar busca e filtros', costFilter)
     await waitForText(cdp, 'Manutenção sintética #002')
     await assertNoHorizontalOverflow(cdp, 'Financeiro busca custo direto (320px)', true)
 

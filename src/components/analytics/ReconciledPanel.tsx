@@ -14,6 +14,7 @@ const MATCH_REASON_LABELS: Record<CrossSourceOverlapDiagnostic['matchReasons'][n
 export function ReconciledPanel({ report }: { readonly report: ReconciledMonthlyAnalyticsUnavailable }) {
   return (
     <Card
+      descriptionAsHint
       id="titulo-bi-conciliada"
       title="Consolidado conciliado no Painel"
       description="Esta consulta mostra possíveis sobreposições entre as fontes."

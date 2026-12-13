@@ -24,6 +24,7 @@ export interface RecordPanelProps {
 export function RecordPanel({ summary, onSelectMonth }: RecordPanelProps) {
   return (
     <Card
+      descriptionAsHint
       id="titulo-bi-recorde"
       title="Recorde de lucro mensal"
       description="Compara apenas meses fechados com cobertura completa, pelo lucro por competência antes de despesas gerais."

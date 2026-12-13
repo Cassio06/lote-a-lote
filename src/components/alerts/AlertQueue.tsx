@@ -3,13 +3,17 @@
  * abas de estado, lista paginada e ações. As contagens das abas e das faixas são da empresa inteira
  * (`counts`); o total do recorte filtrado (`total`) aparece à parte e identificado como tal.
  */
-import { useId, type FormEvent } from 'react'
+import type { FormEvent } from 'react'
+import { DataTable } from '../ui/DataTable'
+import { FilterBar } from '../ui/FilterBar'
+import { InfoHint } from '../ui/InfoHint'
+import { StatStrip } from '../ui/StatStrip'
 import type { AlertableAgingBand, StockAlertListItem, StockAlertListPage } from '../../alerts'
-import { SearchIcon, ChevronLeftIcon, ChevronRightIcon } from '../Icons'
+import { ChevronLeftIcon, ChevronRightIcon } from '../Icons'
 import { ReadError } from '../exchanges/exchangeUi'
-import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
-import { AlertRow, type AlertActionOutcome } from './AlertRow'
-import { BandBadge, EmptyNote, LoadingBlock, TabList, type TabDefinition } from './alertsUi'
+import { FIELD, FIELD_LABEL, SECONDARY_BUTTON } from '../finance/financeStyles'
+import { AlertActions, AlertFacts, AlertIdentity, type AlertActionOutcome } from './AlertRow'
+import { EmptyNote, LoadingBlock, TabList, type TabDefinition } from './alertsUi'
 import {
   ALERT_BANDS_DESC,
   BAND_META,
@@ -40,6 +44,7 @@ export interface AlertQueueProps {
   readonly load: QueueLoad
   readonly onCategoryDraftChange: (value: string) => void
   readonly onApplyCategory: () => void
+  readonly onRemoveCategory: () => void
   readonly onClearFilters: () => void
   readonly onStatusChange: (status: AlertStatusTabId) => void
   readonly onBandChange: (band: 'all' | AlertableAgingBand) => void
@@ -79,6 +84,7 @@ export function AlertQueue({
   load,
   onCategoryDraftChange,
   onApplyCategory,
+  onRemoveCategory,
   onClearFilters,
   onStatusChange,
   onBandChange,
@@ -89,10 +95,8 @@ export function AlertQueue({
   onResolve,
   onOpenInventoryItem,
 }: AlertQueueProps) {
-  const listId = useId()
   const page = load.kind === 'ready' ? load.page : null
   const hasFilter = filters.category !== '' || filters.band !== 'all'
-  const draftDiffers = categoryDraft.trim() !== filters.category
   const tabs: readonly TabDefinition<AlertStatusTabId>[] = STATUS_TABS.map((tab) => ({
     id: tab.id,
     label: tab.label,
@@ -103,94 +107,54 @@ export function AlertQueue({
 
   function submitCategory(event: FormEvent) {
     event.preventDefault()
-    onApplyCategory()
+    if (categoryDraft.trim() !== filters.category) onApplyCategory()
   }
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <section aria-label="Fila por faixa" className="flex flex-col gap-2">
-        <p className="text-xs text-[var(--hm-text-secondary)]">
-          Fila da empresa inteira, por faixa. As contagens não mudam com a busca por categoria.
-        </p>
-        <ul className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3 lg:gap-6">
-          {ALERT_BANDS_DESC.map((band) => {
-            const count = page ? page.counts.actionableByBand[band] : null
-            const active = filters.band === band
-            return (
-              <li key={band}>
-                <button
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onBandChange(active ? 'all' : band)}
-                  className={`flex min-h-11 w-full cursor-pointer flex-wrap items-center justify-between gap-4 rounded-2xl border p-4 text-left sm:p-6 ${
-                    active
-                      ? 'border-[var(--hm-action-soft-border)] bg-[var(--hm-action-soft)]'
-                      : 'border-[var(--hm-control-border)] bg-[var(--hm-surface)] hover:border-[var(--hm-border-strong)]'
-                  }`}
-                >
-                  <span className="flex min-w-0 flex-col gap-1">
-                    <BandBadge band={band} className="w-fit" />
-                    <span className="text-xs text-[var(--hm-text-secondary)]">{BAND_META[band].rangeHint}</span>
-                  </span>
-                  <span className="text-xl font-semibold text-[var(--hm-text)] tabular-nums sm:text-2xl">
-                    {count === null ? 'Sem dado' : count}
-                    <span className="sr-only"> na fila</span>
-                  </span>
-                </button>
-              </li>
-            )
-          })}
-        </ul>
+        <StatStrip items={ALERT_BANDS_DESC.map((band, index) => ({
+          label: BAND_META[band].label,
+          value: page?.counts.actionableByBand[band],
+          note: BAND_META[band].rangeHint,
+          hint: index === 0 ? <InfoHint label="Sobre a fila por faixa">
+            Fila da empresa inteira, por faixa. As contagens não mudam com a busca por categoria.
+          </InfoHint> : undefined,
+        }))} />
       </section>
 
-      <form onSubmit={submitCategory} role="search" aria-label="Buscar avisos por categoria" className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:flex-row sm:p-6 sm:items-end">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <label htmlFor={`${listId}-categoria`} className={FIELD_LABEL}>
-            Categoria
-          </label>
-          <div className="relative">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--hm-text-muted)]" />
-            <input
-              id={`${listId}-categoria`}
-              type="search"
-              list={`${listId}-categorias`}
-              value={categoryDraft}
-              maxLength={CATEGORY_MAX_LENGTH}
-              onChange={(event) => onCategoryDraftChange(event.target.value)}
-              placeholder="Ex.: GPU, SSD, Fonte"
-              autoComplete="off"
-              className={`${FIELD} pl-9`}
-              aria-describedby={`${listId}-categoria-ajuda`}
-            />
-            <datalist id={`${listId}-categorias`}>
-              {categoryOptions.map((option) => (
-                <option key={option} value={option} />
-              ))}
-            </datalist>
-          </div>
-          <p id={`${listId}-categoria-ajuda`} className="text-xs text-[var(--hm-text-secondary)]">
-            Nome da categoria (sem diferenciar maiúsculas). A busca é feita pelo servidor sobre todos os avisos.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="submit" className={PRIMARY_BUTTON} disabled={!draftDiffers}>
-            Buscar
-          </button>
-          {hasFilter || categoryDraft !== '' ? (
-            <button type="button" className={SECONDARY_BUTTON} onClick={onClearFilters}>
-              Limpar filtros
-            </button>
-          ) : null}
-        </div>
-      </form>
-
-      {hasFilter ? (
-        <p data-testid="active-filters" className="flex flex-wrap items-center gap-2 text-xs text-[var(--hm-text-secondary)]">
-          <span className="font-semibold">Recorte ativo:</span>
-          {filters.category !== '' ? <span className="hm-alt-neutral rounded-full px-2 py-0.5 font-semibold">Categoria {filters.category}</span> : null}
-          {filters.band !== 'all' ? <BandBadge band={filters.band} /> : null}
-        </p>
-      ) : null}
+      <FilterBar
+        search={categoryDraft}
+        searchLabel="Categoria"
+        onSearchChange={(value) => onCategoryDraftChange(value.slice(0, CATEGORY_MAX_LENGTH))}
+        chips={[
+          ...(filters.category ? [{ id: 'category', label: `Categoria ${filters.category}` }] : []),
+          ...(filters.band !== 'all' ? [{ id: 'band', label: BAND_META[filters.band].label }] : []),
+        ]}
+        onRemove={(id) => id === 'band' ? onBandChange('all') : onRemoveCategory()}
+        onClear={onClearFilters}
+        onApply={submitCategory}
+      >
+        <label className={FIELD_LABEL}>
+          Categorias cadastradas
+          <select className={FIELD} value={categoryOptions.includes(categoryDraft) ? categoryDraft : ''}
+            onChange={(event) => onCategoryDraftChange(event.target.value)}>
+            <option value="">Selecionar categoria</option>
+            {categoryOptions.map((option) => <option key={option}>{option}</option>)}
+          </select>
+        </label>
+        <label className={FIELD_LABEL}>
+          Faixa
+          <select className={FIELD} value={filters.band}
+            onChange={(event) => onBandChange(event.target.value as QueueFilters['band'])}>
+            <option value="all">Todas</option>
+            {ALERT_BANDS_DESC.map((band) => <option key={band} value={band}>{BAND_META[band].label}</option>)}
+          </select>
+        </label>
+        <InfoHint label="Sobre a busca por categoria">
+          Nome da categoria (sem diferenciar maiúsculas). A busca é feita pelo servidor sobre todos os avisos.
+        </InfoHint>
+      </FilterBar>
 
       <TabList
         idPrefix={QUEUE_PANEL_PREFIX}
@@ -206,8 +170,6 @@ export function AlertQueue({
         aria-labelledby={`${QUEUE_PANEL_PREFIX}-tab-${filters.status}`}
         className="flex min-w-0 flex-col gap-3"
       >
-        <p className="text-xs text-[var(--hm-text-secondary)]">{activeTab.hint}</p>
-
         {load.kind === 'loading' ? <LoadingBlock label="Carregando avisos…" /> : null}
 
         {load.kind === 'error' ? (
@@ -216,44 +178,42 @@ export function AlertQueue({
 
         {load.kind === 'ready' ? (
           <div aria-busy={load.refreshing} className="hm-alt-busy flex min-w-0 flex-col gap-3">
-            <p role="status" data-testid="slice-total" className="text-sm font-semibold text-[var(--hm-text)]">
-              {hasFilter
-                ? `${plural(load.page.total, 'aviso', 'avisos')} neste recorte`
-                : `${plural(load.page.total, 'aviso', 'avisos')} nesta aba`}
-              {load.refreshing ? <span className="ml-2 text-xs font-normal text-[var(--hm-text-secondary)]">Atualizando…</span> : null}
-            </p>
+            <div className="flex items-center gap-1">
+              <p role="status" data-testid="slice-total" className="text-sm font-semibold text-[var(--hm-text)]">
+                {hasFilter
+                  ? `${plural(load.page.total, 'aviso', 'avisos')} neste recorte`
+                  : `${plural(load.page.total, 'aviso', 'avisos')} nesta aba`}
+                {load.refreshing ? <span className="ml-2 text-xs font-normal text-[var(--hm-text-secondary)]">Atualizando…</span> : null}
+              </p>
+              <InfoHint label={activeTab.label}>{activeTab.hint}</InfoHint>
+            </div>
 
             {load.page.items.length === 0 ? (
               <EmptyNote>{emptyMessageFor(filters.status, hasFilter)}</EmptyNote>
             ) : (
-              <ul aria-label={"Avisos: " + activeTab.label} className="flex min-w-0 flex-col gap-6">
-                {ALERT_BANDS_DESC.map((band) => {
-                  const items = load.page.items.filter((item) => item.band === band)
-                  if (items.length === 0) return null
-                  const headingId = [listId, "faixa", band].join("-")
-                  return (
-                    <li key={band} aria-labelledby={headingId} className="flex min-w-0 flex-col gap-4">
-                      <h2 id={headingId}>
-                        <BandBadge band={band} />
-                      </h2>
-                      <ul className="flex flex-col gap-4">
-                        {items.map((item) => (
-                          <AlertRow
-                            key={item.id}
-                            item={item}
-                            businessDate={load.page.businessDate}
-                            busy={load.refreshing}
-                            onMarkRead={onMarkRead}
-                            onSnooze={onSnooze}
-                            onResolve={onResolve}
-                            onOpenInventoryItem={onOpenInventoryItem}
-                          />
-                        ))}
-                      </ul>
-                    </li>
-                  )
-                })}
-              </ul>
+              <DataTable
+                label={`Avisos: ${activeTab.label}`}
+                rows={ALERT_BANDS_DESC.flatMap((band) => load.page.items.filter((item) => item.band === band))}
+                rowKey={(item) => item.id}
+                openRow={onOpenInventoryItem ? (item) => ({
+                  label: `Abrir unidade: ${item.itemSku} · ${item.itemTitle}`,
+                  onClick: () => onOpenInventoryItem(item.itemId),
+                }) : undefined}
+                columns={[
+                  { label: 'Unidade', cell: (item) => <AlertIdentity item={item} /> },
+                  { label: 'Aviso', cell: (item) => <AlertFacts item={item} /> },
+                ]}
+                rowActions={(item) => (
+                  <AlertActions
+                    item={item}
+                    businessDate={load.page.businessDate}
+                    busy={load.refreshing}
+                    onMarkRead={onMarkRead}
+                    onSnooze={onSnooze}
+                    onResolve={onResolve}
+                  />
+                )}
+              />
             )}
 
             {load.page.pageCount > 1 ? (

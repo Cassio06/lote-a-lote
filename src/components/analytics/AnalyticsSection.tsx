@@ -1,3 +1,4 @@
+import { InfoHint } from '../ui/InfoHint'
 /**
  * Tela de Inteligência (BI-01): série mensal por competência, evidências por mês, conferência e
  * fechamento mensal auditável (política v1), resultado após despesas gerais separado do lucro por
@@ -321,7 +322,7 @@ function AnalyticsWorkspace({
     <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
       <PageHeader
         title="Inteligência"
-        context="Resultado mensal por competência, separado do caixa. Cada número diz de que fonte vem e quanto do mês ele cobre."
+        hint={<InfoHint label="Sobre a inteligência mensal">Resultado mensal por competência, separado do caixa. Cada número diz de que fonte vem e quanto do mês ele cobre.</InfoHint>}
         actions={
           <button type="button" onClick={retry} disabled={loading} className={SECONDARY_BUTTON}>
             <RefreshIcon className="h-4 w-4 shrink-0" />
@@ -382,6 +383,23 @@ function AnalyticsWorkspace({
       {report && report.source !== 'reconciled' ? (
         <div aria-busy={refreshing} className="flex min-w-0 flex-col gap-5">
           <Card
+            descriptionAsHint
+            id="titulo-bi-meses"
+            title="Meses, fechamento e cobertura"
+            description="Estado explícito de cada mês. Mês sem fechamento informado fica pendente, mês sem registros fica sem dados, e nenhum dos dois vira R$ 0,00."
+          >
+            <MonthLedger
+              rows={rows}
+              selectedKey={selectedKey}
+              showCash={cashMode === 'available'}
+              recordKeys={recordKeys}
+              recordIsTie={recordSummary?.isTie ?? false}
+              onSelect={(key) => selectMonth(key, true)}
+            />
+          </Card>
+
+          <Card
+            descriptionAsHint
             id="titulo-bi-serie"
             title="Série mensal"
             description={`Meses de ${describeWindow(report.query.startMonth, report.query.endMonth)}, na fonte ${ANALYTICS_DATA_SOURCE_LABELS[report.source]}. Cada mês é um botão; a tabela abaixo traz os mesmos valores.`}
@@ -423,21 +441,6 @@ function AnalyticsWorkspace({
               onSelectMonth={(key) => selectMonth(key, true)}
             />
           ) : null}
-
-          <Card
-            id="titulo-bi-meses"
-            title="Meses, fechamento e cobertura"
-            description="Estado explícito de cada mês. Mês sem fechamento informado fica pendente, mês sem registros fica sem dados, e nenhum dos dois vira R$ 0,00."
-          >
-            <MonthLedger
-              rows={rows}
-              selectedKey={selectedKey}
-              showCash={cashMode === 'available'}
-              recordKeys={recordKeys}
-              recordIsTie={recordSummary?.isTie ?? false}
-              onSelect={(key) => selectMonth(key, true)}
-            />
-          </Card>
 
           <MonthEvidencePanel
             ref={evidenceHeadingRef}

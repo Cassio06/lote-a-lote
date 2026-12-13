@@ -70,7 +70,7 @@ describe('ChargeRecoveryPanel', () => {
     expect(onRequestReview).toHaveBeenCalledWith(makeRecoveryDraft())
 
     rerender(<Harness review={{ status: 'ready', result }} onConfirm={onConfirm} />)
-    const effect = screen.getByRole('list', { name: /Efeitos: Revisão da recuperação/ })
+    const effect = screen.getByRole('table', { name: /Efeitos: Revisão da recuperação/ })
     expect(effect).toHaveTextContent('Entrada de caixa')
     expect(effect).toHaveTextContent('maio de 2026')
     expect(effect).toHaveTextContent('10/05/2026')
