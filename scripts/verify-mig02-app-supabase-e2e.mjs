@@ -773,7 +773,8 @@ async function main() {
     await waitForText(cdp, companyName)
     const mobile320Home = await assertViewportLayout(cdp, 'Início MIG-02 (320px)', true)
 
-    await clickButtonByText(cdp, 'Importar planilhas')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Importação', 'dialog', true)
     await waitForText(cdp, 'Preparar planilhas para importação')
 
     await attachFilesToInput(cdp, '#migration-file-input', [fixturePaths.firstXlsx])
@@ -1022,7 +1023,7 @@ async function main() {
     // Recarga normal: nenhum marcador, nenhum aviso de confirmação pendente, sessão mantida.
     await reloadPage(cdp)
     await waitForText(cdp, companyName)
-    await waitForText(cdp, 'Importar planilhas')
+    await waitForText(cdp, 'Importação')
     const pendingAfterNormalReload = await cdp.eval(`(() => {
       const keys = [];
       for (let i = 0; i < window.sessionStorage.length; i += 1) {
@@ -1035,8 +1036,8 @@ async function main() {
       throw new Error(`Recarga normal não deveria ter marcador nem painel pendente: ${JSON.stringify(pendingAfterNormalReload)}`)
     }
 
-    // Acesso pelo App: Início -> Importar planilhas -> Histórico de lotes.
-    await clickButtonByText(cdp, 'Importar planilhas')
+    // Acesso pelo App: Início -> Importação -> Histórico de lotes.
+    await clickButtonByText(cdp, 'Importação', 'nav[aria-label="Navegação principal"]', true)
     await waitForText(cdp, 'Preparar planilhas para importação')
     await clickButtonByText(cdp, 'Histórico de lotes', 'nav[aria-label="Áreas da importação"]', true)
     await waitForText(cdp, 'Histórico de lotes importados')

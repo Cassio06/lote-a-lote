@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { strToU8, zipSync } from 'fflate'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
+import { IDLE_LIMIT_MS, IDLE_NOTICE } from './auth/useIdleLogout'
 import type { ParseBrowserMigrationBatch } from './components/migration/MigrationSection'
 import {
   getPendingMigrationController,
@@ -185,6 +186,60 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  function stubSingleTabLocks() {
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async (name: string, options: LockOptions, callback: LockGrantedCallback<unknown>) =>
+          callback({ name, mode: options.mode ?? 'exclusive' }),
+      },
+    })
+  }
+
+  it('confere a inatividade ao abrir usando o horário persistido e explica a saída no login', async () => {
+    stubSingleTabLocks()
+    const fake = createFakeAuthService({ initialUser: { id: 'user-1', email: 'owner@exemplo.invalid' } })
+    localStorage.setItem('hm.auth.activity:user-1', String(Date.now() - IDLE_LIMIT_MS))
+
+    render(<App authServiceOverride={fake.service} />)
+
+    expect(await screen.findByText(IDLE_NOTICE)).toBeVisible()
+    expect(fake.spies.signOutLocal).toHaveBeenCalledTimes(1)
+  })
+
+  it('compartilha a atividade entre abas e preserva uma chave pendente ao voltar do repouso', async () => {
+    stubSingleTabLocks()
+    const fake = createFakeAuthService({ initialUser: { id: 'user-1', email: 'owner@exemplo.invalid' } })
+    const start = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    const activityKey = 'hm.auth.activity:user-1'
+    const storageKey = 'hm.fin01.pending-command.v1:user-1:comp-1'
+
+    render(<App authServiceOverride={fake.service} />)
+    await screen.findByRole('heading', { name: 'Loja Teste Hardware' })
+
+    localStorage.setItem(activityKey, String(start + 60_000))
+    clock.mockReturnValue(start + IDLE_LIMIT_MS)
+    fireEvent.focus(window)
+    expect(fake.spies.signOutLocal).not.toHaveBeenCalled()
+
+    expect(savePendingFinanceCommandMarker('user-1', 'comp-1', {
+      commandType: 'record_financial_settlement',
+      idempotencyKey: 'liquidacao-sem-resposta',
+      obligationId: 'ob-1',
+      startedAt: new Date().toISOString(),
+    })).toBe(true)
+    clock.mockReturnValue(start + IDLE_LIMIT_MS + 60_000)
+    fireEvent.focus(window)
+    expect(fake.spies.signOutLocal).not.toHaveBeenCalled()
+    expect(loadPendingFinanceCommandMarker('user-1', 'comp-1'))
+      .toMatchObject({ idempotencyKey: 'liquidacao-sem-resposta' })
+
+    sessionStorage.removeItem(storageKey)
+    fireEvent.focus(window)
+    expect(await screen.findByText(IDLE_NOTICE)).toBeVisible()
+    expect(fake.spies.signOutLocal).toHaveBeenCalledTimes(1)
   })
 
   it('mantém o acesso fechado quando o ambiente não está configurado e mantém o tema escuro', () => {
@@ -969,7 +1024,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
       />,
     )
 
-    await user.click(await screen.findByRole('button', { name: 'Abrir financeiro' }))
+    await user.click(await screen.findByRole('button', { name: 'Financeiro' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
 
     await user.click(await screen.findByRole('button', { name: /Ver compra de origem: Lote Navegação/i }))
@@ -1337,7 +1392,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     )
 
     // 1. Estoque -> detalhe da unidade disponível -> Reservar unidade -> consulta pontual por ID
-    await user.click(await screen.findByRole('button', { name: 'Consultar estoque' }))
+    await user.click(await within(await screen.findByRole('navigation', { name: 'Navegação inferior' })).findByRole('button', { name: /^Estoque/ }))
     const detailBtns = await screen.findAllByRole('button', {
       name: /Ver detalhe de RTX 4070 Reserva Nav/i,
     })
@@ -1576,7 +1631,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(within(mainNav).getByRole('button', { name: 'Importação' })).toBeInTheDocument()
 
     // 1. Estoque -> detalhe da unidade disponível -> Vender unidade -> consulta pontual por ID
-    await user.click(screen.getByRole('button', { name: 'Consultar estoque' }))
+    await user.click(within(screen.getByRole('navigation', { name: 'Navegação inferior' })).getByRole('button', { name: /^Estoque/ }))
     const detailBtns = await screen.findAllByRole('button', {
       name: /Ver detalhe de RTX 4070 Venda Nav/i,
     })
@@ -1788,7 +1843,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     )
 
     // 1. Estoque -> detalhe da unidade disponível -> Trocar unidade -> initialDeliveredItemIds via getEligibleItemsByIds
-    await user.click(await screen.findByRole('button', { name: 'Consultar estoque' }))
+    await user.click(await within(await screen.findByRole('navigation', { name: 'Navegação inferior' })).findByRole('button', { name: /^Estoque/ }))
     const detailBtns = await screen.findAllByRole('button', { name: /Ver detalhe de RTX 4060 Troca Nav/i })
     await user.click(detailBtns[0]!)
     await user.click(await screen.findByRole('button', { name: 'Trocar unidade' }))
@@ -2231,7 +2286,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     expect(within(mainNav).getByRole('button', { name: 'Importação' })).toBeInTheDocument()
 
     // Abre pelo atalho do Início (mesmo caminho disponível em 320/390px)
-    await user.click(screen.getByRole('button', { name: 'Importar planilhas' }))
+    await user.click(screen.getByRole('button', { name: 'Importação' }))
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Preparar planilhas para importação' }),
     ).toBeInTheDocument()

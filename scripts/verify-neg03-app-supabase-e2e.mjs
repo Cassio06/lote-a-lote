@@ -622,9 +622,10 @@ async function main() {
       mobile: true,
     })
     await clickButtonByText(cdp, 'Início', 'nav[aria-label="Navegação inferior"]')
-    await waitForText(cdp, 'Abrir trocas')
+    await waitForText(cdp, 'Mais')
     const mobile390Nav = await assertViewportLayout(cdp, 'Início (390px)', true)
-    await clickButtonByText(cdp, 'Abrir trocas')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Trocas', 'dialog', true)
     await waitForText(cdp, 'Parceiro CA-51 E2E')
     await assertViewportLayout(cdp, 'Lista de trocas (390px)', true)
 

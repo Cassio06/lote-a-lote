@@ -1314,7 +1314,7 @@ async function runMig05RehearsalPhase({ cdp, corpusDir, setNetworkAudit, finaliz
 
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })
   setNetworkAudit(true)
-  await clickButtonByText(cdp, 'Importar planilhas')
+  await clickButtonByText(cdp, 'Importação', 'nav[aria-label="Navegação principal"]', true)
   await waitForText(cdp, 'Preparar planilhas para importação')
   await attachFilesToInput(
     cdp,
@@ -1667,7 +1667,8 @@ async function main() {
     // Inicia auditoria estrita de rede: a partir daqui, ZERO chamadas ao backend/rede externa durante a prévia!
     monitoringMigrationNetwork = true
 
-    await clickButtonByText(cdp, 'Importar planilhas')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Importação', 'dialog', true)
     await waitForText(cdp, 'Preparar planilhas para importação')
     const mobile320Empty = await assertViewportLayout(cdp, 'Importação vazia (320px)', true)
 

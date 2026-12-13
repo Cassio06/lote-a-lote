@@ -496,7 +496,8 @@ async function main() {
     await clickButtonByText(cdp, 'Entrar', 'form', true)
     await waitForText(cdp, companyName)
 
-    await clickButtonByText(cdp, 'Importar planilhas')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Importação', 'dialog', true)
     await waitForText(cdp, 'Preparar planilhas para importação')
     await attachFilesToInput(cdp, '#migration-file-input', [csvPath])
     await waitForText(cdp, CSV_NAME)

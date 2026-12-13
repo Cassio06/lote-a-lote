@@ -165,7 +165,7 @@ function createOperationalSpies() {
 }
 
 async function openOpeningFromAppHome(user: User, files: File[] = [stockCsvFile()], includeDdr5 = true) {
-  await user.click(await screen.findByRole('button', { name: 'Importar planilhas' }))
+  await user.click(await screen.findByRole('button', { name: 'Importação' }))
   await screen.findByRole('heading', { level: 1, name: 'Preparar planilhas para importação' })
   const fileInput = document.getElementById('migration-file-input') as HTMLInputElement
   expect(fileInput).not.toBeNull()
@@ -250,7 +250,7 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
       />,
     )
 
-    await user.click(await screen.findByRole('button', { name: 'Importar planilhas' }))
+    await user.click(await screen.findByRole('button', { name: 'Importação' }))
     await screen.findByRole('heading', { level: 1, name: 'Preparar planilhas para importação' })
     const fileInput = document.getElementById('migration-file-input') as HTMLInputElement
     fireEvent.change(fileInput, { target: { files: [stockCsvFile()] } })
@@ -320,7 +320,7 @@ describe('App · integração MIG-03 (etapa 5 somente leitura)', () => {
     expect(within(bottomNav).queryByRole('button', { name: 'Importação' })).toBeNull()
 
     // Etapas 1 a 3 (MIG-01 local em memória) não podem chamar getOpeningState nem reviewOpening.
-    await user.click(await screen.findByRole('button', { name: 'Importar planilhas' }))
+    await user.click(await screen.findByRole('button', { name: 'Importação' }))
     await screen.findByRole('heading', { level: 1, name: 'Preparar planilhas para importação' })
     const fileInput = document.getElementById('migration-file-input') as HTMLInputElement
     fireEvent.change(fileInput, { target: { files: [stockCsvFile()] } })
