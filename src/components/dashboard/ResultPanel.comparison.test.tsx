@@ -30,7 +30,7 @@ function renderSeries(result: Bi04ResultSection) {
 }
 
 function getComparisonControls() {
-  const region = screen.getByRole('region', { name: 'Comparação de competências' })
+  const region = screen.getByRole('region', { name: 'Comparação entre meses' })
   const leftSelect = within(region).getByLabelText('Competência A (base)') as HTMLSelectElement
   const rightSelect = within(region).getByLabelText('Competência B (comparada)') as HTMLSelectElement
   return { region, leftSelect, rightSelect }
@@ -58,7 +58,7 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
 
     const toggle = screen.getByRole('button', { name: 'Comparar meses' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('region', { name: 'Comparação de competências' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Comparação entre meses' })).not.toBeInTheDocument()
 
     await user.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
@@ -190,7 +190,7 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
     await user.selectOptions(rightSelect, '2026-03')
     const sameDelta = within(region).getByText('Diferença de lucro (mar/2026 − mar/2026)').closest('div')!
     expect(sameDelta.querySelector('[data-state]')).toHaveAttribute('data-state', 'unavailable')
-    expect(plain(sameDelta)).toContain('Escolha duas competências diferentes')
+    expect(plain(sameDelta)).toContain('Escolha dois meses diferentes')
   })
 
   it('preserva precisão exata em bigint acima de Number.MAX_SAFE_INTEGER no delta de lucro', async () => {
@@ -246,6 +246,6 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
     // Com apenas um mês no recorte, não abre seletores de comparação.
     rerender(<SeriesPanel result={single.result} onFocusMonth={onFocusMonth} />)
     expect(screen.queryByRole('button', { name: 'Comparar meses' })).not.toBeInTheDocument()
-    expect(screen.getByText(/Selecione ao menos dois meses no recorte para comparar competências/i)).toBeInTheDocument()
+    expect(screen.getByText(/Selecione ao menos dois meses no recorte para comparar/i)).toBeInTheDocument()
   })
 })

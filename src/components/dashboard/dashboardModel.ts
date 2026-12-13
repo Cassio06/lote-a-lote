@@ -116,7 +116,7 @@ export function validateDraft(draft: FilterDraft): DraftErrors {
   } else if (draft.startMonth > draft.endMonth) {
     errors.months = 'O mês inicial vem depois do final.'
   } else if (shiftMonth(draft.startMonth as CompetenceMonthKey, MAX_DASHBOARD_MONTHS - 1) < draft.endMonth) {
-    errors.months = `Use no máximo ${MAX_DASHBOARD_MONTHS} meses de competência.`
+    errors.months = `Use no máximo ${MAX_DASHBOARD_MONTHS} meses de vendas.`
   }
   if (!DAY_PATTERN.test(draft.cashStart) || !DAY_PATTERN.test(draft.cashEnd)) {
     errors.cash = 'Informe as duas datas da janela de caixa.'
@@ -194,6 +194,14 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   ...METRIC_UNAVAILABLE_REASON_LABELS,
   ...BI04_SOURCE_UNAVAILABLE_LABELS,
   ...BI04_POSITION_UNAVAILABLE_LABELS,
+  no_data: 'Sem dados no período',
+  missing_period_coverage_evidence: 'Os registros do período ainda precisam ser conferidos',
+  partial_period_coverage: 'Período ainda em andamento',
+  incomplete_cost_coverage: 'Faltam custos no período',
+  zero_confirmed_cost_denominator: 'O custo confirmado foi zero',
+  non_positive_cost_denominator: 'O custo líquido foi zero ou negativo',
+  non_positive_revenue_denominator: 'A receita líquida foi zero ou negativa',
+  reconciled_pending_mig03: 'Confira a abertura e os registros do mês',
   legacy_history_does_not_create_cash_entries: 'Histórico legado não gera movimentações de caixa',
 }
 
@@ -324,9 +332,9 @@ export function attentionSummary(report: Bi04DashboardReport): AttentionSummary 
   push('critical-alerts', critical, 'attention', (n) => plural(n, 'alerta crítico de estoque parado', 'alertas críticos de estoque parado'), stock.drillDowns.criticalAlerts)
   push(
     'alerts',
-    stock.alerts ? stock.alerts.actionableCount - (critical ?? 0) : null,
+    stock.alerts?.actionableCount ?? null,
     'action',
-    (n) => plural(n, 'outro alerta de estoque na fila', 'outros alertas de estoque na fila'),
+    (n) => plural(n, 'alerta de estoque na fila', 'alertas de estoque na fila'),
     stock.drillDowns.alerts,
   )
   push('payables-overdue', commitments.payablesOverdueCount, 'attention', (n) => {
@@ -337,14 +345,12 @@ export function attentionSummary(report: Bi04DashboardReport): AttentionSummary 
     ...finance.receivables,
     supportedParams: { receivableStatus: 'overdue' },
   })
-  push('reservations-expired', commitments.expiredPendingReservationCount, 'attention', (n) => plural(n, 'reserva vencida aguardando decisão', 'reservas vencidas aguardando decisão'), finance.reservations)
   push('sale-charges', commitments.saleChargesPendingCount, 'action', (n) => plural(n, 'venda com encargo em aberto', 'vendas com encargos em aberto'), {
     ...finance.receivables,
     targetView: 'sale_charges',
     label: 'Abrir vendas com encargos pendentes',
   })
   push('cost-missing', stock.costMissingCount, 'action', (n) => plural(n, 'peça sem custo apurado', 'peças sem custo apurado'), stock.drillDowns.stock)
-  push('price-missing', stock.priceMissingCount, 'action', (n) => plural(n, 'peça sem preço anunciado', 'peças sem preço anunciado'), stock.drillDowns.stock)
 
   const currentMonth = report.temporalAxes.positionDate.slice(0, 7)
   const openPastMonths = report.result.series.filter(

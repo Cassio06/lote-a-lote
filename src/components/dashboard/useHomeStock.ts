@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { DEFAULT_INVENTORY_QUERY } from '../../domain/inventory'
 import type { InventoryListItem, InventoryService } from '../../inventory/types'
 import { AGE_RANGES, stockAgeRange } from './homeModel'
@@ -8,6 +8,11 @@ interface HomeStockData {
   readonly counts: readonly number[]
   readonly ageUnavailable: number
   readonly stalledItems: readonly InventoryListItem[]
+}
+
+export interface StockAttention {
+  readonly pendingInspection: number | null
+  readonly missingPrice: number | null
 }
 
 interface StockRequest {
@@ -27,6 +32,24 @@ export function useHomeStock({
   onSessionExpired: () => void
 }) {
   const [load, setLoad] = useState<StockRequest | null>(null)
+  const readAttention = useCallback(async (signal: AbortSignal): Promise<StockAttention | null> => {
+    if (!scope || !companyId || !service) return null
+    const [inspection, missingPrice] = await Promise.allSettled([
+      service.queryInventory(companyId, { ...DEFAULT_INVENTORY_QUERY, status: 'pending_inspection' }, 1),
+      service.queryInventory(companyId, { ...DEFAULT_INVENTORY_QUERY, status: 'physical', priceMode: 'missing' }, 1),
+    ])
+    if (signal.aborted) return null
+    if ([inspection, missingPrice].some((result) =>
+      result.status === 'fulfilled' && !result.value.ok && result.value.code === 'session_expired',
+    )) {
+      onSessionExpired()
+      return null
+    }
+    return {
+      pendingInspection: inspection.status === 'fulfilled' && inspection.value.ok ? inspection.value.data.filtered.total : null,
+      missingPrice: missingPrice.status === 'fulfilled' && missingPrice.value.ok ? missingPrice.value.data.filtered.total : null,
+    }
+  }, [companyId, onSessionExpired, scope, service])
   useEffect(() => {
     if (!scope || !companyId || !service) return
     let cancelled = false
@@ -67,9 +90,9 @@ export function useHomeStock({
   }, [companyId, onSessionExpired, revision, scope, service])
 
   if (!scope || !companyId || !service) return { status: 'unsupported' } as const
-  if (load?.scope !== scope || load.service !== service || load.revision !== revision) return { status: 'loading' } as const
-  if (!load.data) return { status: 'unavailable' } as const
-  return { status: 'ready', ...load.data } as const
+  if (load?.scope !== scope || load.service !== service || load.revision !== revision) return { status: 'loading', readAttention } as const
+  if (!load.data) return { status: 'unavailable', readAttention } as const
+  return { status: 'ready', ...load.data, readAttention } as const
 }
 
 export type HomeStock = ReturnType<typeof useHomeStock>

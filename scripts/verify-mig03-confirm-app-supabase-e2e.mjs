@@ -1082,7 +1082,7 @@ async function verifyOpeningSettlements(cdp, sidebar, net, db, companyId, today)
       throw new Error('Estorno não retirou a perda no Painel')
     }
     await selectDashboardSource(cdp, 'Operações do aplicativo')
-    await waitForText(cdp, 'Resultado por competência')
+    await waitForText(cdp, 'Resultado por mês de venda')
   }
   await openFinance()
   await clickButton(cdp, 'Não vou receber', panel)
@@ -1186,10 +1186,17 @@ function competenceLabel(key) {
 async function openDashboard(cdp, sidebar) {
   await clickButton(cdp, 'Início', sidebar, true)
   await waitForText(cdp, 'Para hoje')
+  await openDashboardAnalyses(cdp)
+}
+
+async function openDashboardAnalyses(cdp) {
+  await waitForCondition(cdp, "Boolean(document.querySelector('#hm-dash-analyses > summary'))", 'análises do Início disponíveis')
+  await cdp.eval("document.querySelector('#hm-dash-analyses:not([open]) > summary')?.click()")
 }
 
 /** Escolhe a fonte no recorte do Painel e aplica; não faz nada quando a fonte já é a escolhida. */
 async function selectDashboardSource(cdp, sourceText) {
+  await openDashboardAnalyses(cdp)
   const formSelector = 'form[aria-label="Recorte e filtros do Painel"]'
   const toggleExpanded = `Array.from(document.querySelectorAll('button[aria-expanded]')).some((b) => (b.innerText || '').trim().startsWith('Recorte e filtros') && b.getAttribute('aria-expanded') === 'true')`
   if (!(await cdp.eval(toggleExpanded))) await clickButton(cdp, 'Recorte e filtros', 'main', false)
@@ -1242,7 +1249,7 @@ async function readIntegrity(cdp) {
       text: sectionText,
       months: Array.from(section.querySelectorAll('li'), (li) => clean(li.textContent)),
       cardRest: clean(unchangedContent?.textContent),
-      historicalStatuses: Array.from(card?.querySelectorAll('ul[aria-label="Situação de cada competência no consolidado"] li') ?? [], (li) => clean(li.textContent)),
+      historicalStatuses: Array.from(card?.querySelectorAll('ul[aria-label="Situação de cada mês no consolidado"] li') ?? [], (li) => clean(li.textContent)),
     };
   })()`)
   if (!result) throw new Error('Seção "Base mensal da abertura" ausente')
@@ -1338,7 +1345,7 @@ function verifyExpensesCardWithRent(card, seededMonth, label) {
   if (card.month !== competenceLabel(seededMonth) || !card.options.includes(competenceLabel(seededMonth))) problems.push('competência')
   if (card.tiles.length !== 3) problems.push('quantidade de blocos')
   if (legacy?.title !== 'Despesas das planilhas' || legacy.summary !== '1 despesa · R$ 1.200,00' ||
-    legacy.items.length !== 1 || legacy.items[0] !== 'Aluguel R$ 1.200,00 Só competência mensal') problems.push('fonte legada')
+    legacy.items.length !== 1 || legacy.items[0] !== 'Aluguel R$ 1.200,00 Somente o mês informado') problems.push('fonte legada')
   if (operational?.title !== 'Despesas do aplicativo' || operational.summary !== '2 despesas · R$ 2.400,00' ||
     operational.items.length !== 2 ||
     operational.items[0] !== `Aluguel R$ 1.200,00 ${dayLabel('05')} · Registrada depois da abertura` ||
@@ -1348,7 +1355,7 @@ function verifyExpensesCardWithRent(card, seededMonth, label) {
   for (const day of ['05', '20']) {
     const matching = pairs.filter((pair) => pair.includes(pairText(day)))
     const [pair] = matching
-    if (matching.length !== 1 || !pair.includes('Planilha: Aluguel · Só competência mensal') || !pair.includes(pairText(day)) ||
+    if (matching.length !== 1 || !pair.includes('Planilha: Aluguel · Somente o mês informado') || !pair.includes(pairText(day)) ||
       !pair.includes('Mesmo valor · Mesmo rótulo · Pendente de conferência')) problems.push(`par ${day}`)
   }
   if (card.emptyCandidates) problems.push('sem pares')
@@ -1442,7 +1449,7 @@ function verifyChangedDiagnostic(changed, unchanged, monthly, label) {
 }
 
 async function verifyDashboardCash(cdp, sidebar, openingCash) {
-  await clickButton(cdp, 'Início', sidebar, true)
+  await openDashboard(cdp, sidebar)
   await waitForCondition(cdp, `(() => {
     const situation = document.querySelector('section[aria-labelledby="hm-dash-situation"]');
     const tile = Array.from(situation?.querySelectorAll('dt') ?? []).find((dt) => dt.textContent === 'Saldo de caixa');

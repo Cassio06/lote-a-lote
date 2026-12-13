@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -76,7 +76,7 @@ describe('Painel · situação, ações e atalhos', () => {
       { companyId: FIXTURE_COMPANY_ID, query: DEFAULT_QUERY },
     ])
     expect(plain(screen.getByRole('region', { name: 'Recorte exibido' }))).toContain(
-      'competência fev/2026 a jul/2026 · caixa de 01/07/2026 a 12/07/2026 · posição em 12/07/2026',
+      'vendas de fev/2026 a jul/2026 · caixa de 01/07/2026 a 12/07/2026 · posição em 12/07/2026',
     )
     expect(screen.getByText('Sem filtros além de fonte e períodos.')).toBeVisible()
 
@@ -88,7 +88,8 @@ describe('Painel · situação, ações e atalhos', () => {
     await user.click(today.getByRole('button', { name: /1 conta vencida a pagar/ }))
     expect(onNavigate).toHaveBeenLastCalledWith(expect.objectContaining({ targetSection: 'financeiro', targetView: 'payables' }))
     expect(today.getByRole('button', { name: /1 recebível vencido/ })).toBeVisible()
-    expect(today.getByRole('button', { name: /1 reserva vencida/ })).toBeVisible()
+    expect(today.getByText(/1 reserva vencida/)).toBeVisible()
+    expect(today.queryByRole('button', { name: /1 reserva vencida/ })).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Registrar venda' }))
     expect(onNavigate).toHaveBeenLastCalledWith(expect.objectContaining({ targetSection: 'vendas', targetView: 'new_sale' }))
@@ -99,7 +100,7 @@ describe('Painel · situação, ações e atalhos', () => {
     await ready()
     const report = createFixtureDashboardReport(DEFAULT_QUERY)
 
-    expect(card('Resultado por competência').textContent).toContain('Lucro segue o mês da venda, não a data do dinheiro.')
+    expect(card('Resultado por mês de venda').textContent).toContain('Lucro segue o mês da venda, não a data do dinheiro.')
     const cash = card('Caixa e compromissos')
     expect(plain(cash)).toContain('Fluxo por data efetiva de 01/07/2026 a 12/07/2026')
     expect(plain(cash)).toContain(brl(210_000n))
@@ -110,11 +111,12 @@ describe('Painel · situação, ações e atalhos', () => {
     expect(plain(stock)).toContain(brl(report.stockAndAlerts.listedSaleValue!.completeTotalCents!))
     expect(plain(stock)).toContain('Estimativa confirmada de liquidação ainda não modelada')
 
+    fireEvent.click(screen.getByText('Ver análises do negócio'))
     const position = card('Posição empresarial')
     expect(within(position).getByText('Total incompleto')).toBeVisible()
     expect(within(position).queryByText('Posição líquida')).toBeNull()
     expect(within(position).getByRole('list', { name: 'Motivos do total incompleto' })).toHaveTextContent('saldo inicial')
-    expect(within(position).getByText(/Fotografias patrimoniais históricas após o MVP/)).toBeVisible()
+    expect(within(position).getByText(/O histórico da posição da empresa ainda não está disponível/)).toBeVisible()
     expect(within(position).queryByRole('button')).toBeNull()
     // Sem saldo de abertura o caixa é parcial, então a posição líquida não sai como completa.
     expect(within(position).getAllByText('parcial').length).toBeGreaterThan(0)
@@ -152,7 +154,7 @@ describe('Painel · situação, ações e atalhos', () => {
     const chips = screen.getByRole('list', { name: 'Filtros em vigor' })
     expect(within(chips).getByRole('button', { name: 'Remover filtro de marca' })).toBeVisible()
     expect(plain(card('Caixa e compromissos'))).toContain('Este bloco não aplica: categoria, marca.')
-    expect(plain(card('Resultado por competência'))).toContain('Este bloco não aplica: marca.')
+    expect(plain(card('Resultado por mês de venda'))).toContain('Este bloco não aplica: marca.')
     expect(plain(card('Estoque e capital parado'))).toContain('O destino não recebe: marca.')
 
     await user.click(within(chips).getByRole('button', { name: 'Remover filtro de marca' }))
@@ -230,10 +232,11 @@ describe('Painel · estados dos valores', () => {
     })
     await ready()
 
+    fireEvent.click(screen.getByText('Ver análises do negócio'))
     const consolidated = card('Consolidado conciliado')
     expect(plain(consolidated)).toContain('Consolidado bloqueado: faltam provas')
     expect(plain(consolidated)).toContain('Nenhum valor consolidado pode ser calculado com as provas atuais.')
-    expect(screen.queryByRole('heading', { name: 'Resultado por competência' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Resultado por mês de venda' })).toBeNull()
   })
 
   it('mostra a transição, a receita sem custo e o motivo do resultado provisório', async () => {
@@ -319,7 +322,8 @@ describe('Painel · controles, exportação e leituras', () => {
     const onViewChange = vi.fn()
     const { user, service } = renderPanel({ onViewChange })
     await ready()
-    const list = screen.getByRole('list', { name: 'Lucro realizado por competência' })
+    await user.click(screen.getByText('Ver análises do negócio'))
+    const list = screen.getByRole('list', { name: 'Lucro realizado por mês' })
     const may = within(list).getByRole('button', { name: /mai\/2026/ })
     may.focus()
     await user.keyboard('{Enter}')
@@ -341,7 +345,8 @@ describe('Painel · controles, exportação e leituras', () => {
     const { user } = renderPanel({ service })
     await ready()
 
-    const list = screen.getByRole('list', { name: 'Lucro realizado por competência' })
+    await user.click(screen.getByText('Ver análises do negócio'))
+    const list = screen.getByRole('list', { name: 'Lucro realizado por mês' })
     await user.click(within(list).getByRole('button', { name: /mai\/2026/ }))
     expect(screen.getByRole('button', { name: 'Exportar CSV' })).toHaveAttribute('aria-disabled', 'true')
     await user.click(within(list).getByRole('button', { name: /jun\/2026/ }))
