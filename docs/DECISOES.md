@@ -30,6 +30,11 @@ Registro inicial de 11/12/2026, vinculado à seção 16 do [documento mestre](..
 - **Escopo após o MVP.** Fotos privadas das peças (EST-04), restauração da rolagem e do cartão de origem na volta do ranking ao Painel, e exportação completa e reimportável dos dados.
 - **CA-19 · Exportação.** O backup do banco, já provado pelos ensaios do MVP-02, junto com os CSVs de estoque, caixa efetivo e contas a pagar (RF-08), atende ao CA-19 no MVP.
 
+## Confirmações de Cássio · 13/12/2026
+
+- **D-26 · visual:** o app inteiro adota o esboço "B, refinado e acabado", que substitui a direção visual da D-21. O tema é só escuro, sem seletor. Do esboço A ficam os lotes em cartões no celular e uma frase curta de resumo no Início. A meta de ROI e a busca Ctrl+K ficam fora. A entrega é feita em fases por área (VIS-01 a VIS-06), uma branch e um PR por fase.
+- **D-27 · histórico legado:** março a dezembro de 2026, das planilhas, continuam como histórico legado. As vendas legadas aparecem na aba "Histórico (planilhas)" de Vendas e entram nos rankings por produto. Caixa e estoque operacionais não mudam, e nenhuma data é inventada. Dezembro fica como legado, com conciliação explícita na abertura, cujo corte é 12/12/2026.
+
 ## Liberação de FND-01 · 11/12/2026
 
 Cássio autorizou o início após validar a direção visual. Para FND-01, o Codex registra React, TypeScript, Vite e Tailwind como base de trabalho. Supabase Auth e PostgreSQL permanecem como direção de backend, sujeitos às tarefas de autenticação e modelagem. O primeiro incremento entrega somente ambiente local, ferramentas e interface responsiva mínima.
@@ -79,7 +84,7 @@ Adotados durante a autonomia da madrugada para a primeira persistência da abert
 
 | ID | Proposta | Decisão solicitada e momento |
 |---|---|---|
-| D-01, D-21 | Manter Lote a Lote como nome provisório. Direção visual aprovada para o início. | Validar nome definitivo e jornadas completas desktop/celular em UX-01, antes do acabamento. |
+| D-01, D-21 | Manter Lote a Lote como nome provisório. A direção visual da D-21 foi substituída pela D-26 em 13/12/2026. | Validar nome definitivo e jornadas completas desktop/celular em UX-01, antes do acabamento. |
 | D-08 | Alertas internos nas transições de 16, 31 e 46 dias, configuráveis por categoria. | Confirmar faixas e se itens reservados ou em manutenção geram o mesmo aviso, antes de ALT-01. |
 | D-12, D-16 | Incluir cadastro manual da garantia e vencimentos básicos e fotos essenciais privadas se couberem na fundação. | Confirmar prioridade, quais fotos/documentos e seus limites de retenção antes de EST-04/GAR-01. |
 | D-13 | **Aprovada em 12/12/2026**: Cloudflare Pages e Supabase São Paulo no plano Free, com teto de R$ 0; backup próprio diário criptografado no R2, retenção de 30 dias, RPO de 24 h e RTO de 4 h. Ver as confirmações de 12/12/2026. | Autorizar o deploy e a conexão das contas no momento da execução. |
