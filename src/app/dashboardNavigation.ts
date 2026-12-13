@@ -53,7 +53,12 @@ export function readDashboardDestination({ targetView, supportedParams }: Bi04Dr
   switch (targetView) {
     case 'physical_stock':
       return {
-        inventory: { ...DEFAULT_INVENTORY_QUERY, status: 'physical', condition },
+        inventory: {
+          ...DEFAULT_INVENTORY_QUERY,
+          status: value('status') === 'pending_inspection' ? 'pending_inspection' : 'physical',
+          priceMode: value('priceMode') === 'missing' ? 'missing' : 'any',
+          condition,
+        },
         notice: category ? 'O estoque físico aplica a condição. A lista ainda não tem filtro exato por categoria.' : undefined,
       }
     case 'actionable_alerts':

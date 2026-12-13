@@ -88,7 +88,7 @@ export function BusinessPositionPanel({ position }: { readonly position: Bi04Bus
           <p className={MUTED}>{note}</p>
         </div>
       ) : null}
-      <p className={MUTED}>Fotografias patrimoniais históricas após o MVP.</p>
+      <p className={MUTED}>O histórico da posição da empresa ainda não está disponível.</p>
     </Card>
   )
 }
@@ -171,7 +171,7 @@ export function ReconciledPanel({
       {reconciled.snapshotFreshness === 'live' ? (
         <>
           <p className={MUTED}>Melhor mês por lucro entre meses fechados e completos — {reconciled.bestMonths.map((key) => monthLabel(key)).join(', ') || 'Sem mês elegível'}</p>
-          <ul aria-label="Situação de cada competência no consolidado" className="flex flex-col gap-4">
+          <ul aria-label="Situação de cada mês no consolidado" className="flex flex-col gap-4">
             {reconciled.months.map((month) => (
               <li key={month.competenceKey} data-competence={month.competenceKey} className={`${TILE} gap-3 [overflow-wrap:anywhere]`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -211,7 +211,7 @@ export function ReconciledPanel({
           </ul>
         </>
       ) : (
-        <ul aria-label="Situação de cada competência no consolidado" className={MUTED}>
+        <ul aria-label="Situação de cada mês no consolidado" className={MUTED}>
           {reconciled.months.map((month) => (
             <li key={month.competenceKey}><span>{monthLabel(month.competenceKey)}</span> · {MONTH_STATUS_LABELS[month.status]}</li>
           ))}

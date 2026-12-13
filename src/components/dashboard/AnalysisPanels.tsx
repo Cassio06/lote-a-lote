@@ -45,7 +45,7 @@ export function RankingPanel({
   return (
     <Card
       id="hm-dash-ranking"
-      title="Giro e rankings"
+      title="Giro e desempenho"
       description={`${BI02_RANKING_METRIC_LABELS[section.selectedMetric]} por grupo${section.window ? `, vendas de ${formatDay(section.window.startDate)} a ${formatDay(section.window.endDate)}` : ''}.`}
     >
       <ScopeNote scope={section.filterScope} />
@@ -109,7 +109,7 @@ function lotPercent(metric: Bi03Metric<number>): Figure {
 
 const BI03_METRIC_LABELS: Record<Bi03RankingMetric, string> = {
   realizedProfit: 'lucro realizado',
-  knownRoi: 'ROI conhecido',
+  knownRoi: 'Retorno sobre o custo',
   recoveryDays: 'prazo de recuperação',
   closureDays: 'prazo de encerramento',
 }

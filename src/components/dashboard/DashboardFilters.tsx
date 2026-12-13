@@ -57,9 +57,9 @@ export function DashboardFilters({
         </label>
 
         <fieldset className="grid min-w-0 grid-cols-1 gap-2 min-[400px]:grid-cols-2 sm:col-span-1 lg:col-span-1">
-          <legend className="sr-only">Período de competência</legend>
+          <legend className="sr-only">Período das vendas</legend>
           <label className="flex min-w-0 flex-col gap-1">
-            <span className={FIELD_LABEL}>Competência de</span>
+            <span className={FIELD_LABEL}>Vendas de</span>
             <input type="month" className={FIELD} value={draft.startMonth} onChange={(e) => set('startMonth', e.target.value)} {...described('months')} />
           </label>
           <label className="flex min-w-0 flex-col gap-1">
