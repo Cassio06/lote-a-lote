@@ -22,6 +22,7 @@ import {
   type Figure,
 } from './dashboardModel'
 import { type Navigate } from './dashboardUi'
+import { profitChartScale } from './profitChartScale'
 import { AGE_RANGES, displayValue, isPartialMonth, profitComparison } from './homeModel'
 import type { HomeStock } from './useHomeStock'
 
@@ -49,10 +50,12 @@ function figureNote(figure: Figure | null, ...extra: readonly (string | null | u
  * Topo do Início: lucro (pela data da venda) e caixa (pela data do pagamento) nunca se misturam e
  * ficam em indicadores separados. Valor sem dado aparece como indisponível, com o motivo, nunca como zero.
  */
-export function HomeIndicators({ result, finance, showResult = true }: {
+export function HomeIndicators({ result, finance, showResult = true, consolidated = false }: {
   result: Bi04ResultSection
   finance: Bi04FinanceSection
   showResult?: boolean
+  /** Valores somados da planilha e do app: a contagem de unidades não é apurada. */
+  consolidated?: boolean
 }) {
   const point = result.focusMonth
   const comparison = profitComparison(point, result.series)
@@ -86,7 +89,7 @@ export function HomeIndicators({ result, finance, showResult = true }: {
     note: figureNote(cash, 'Pela data do pagamento ou recebimento', cashDetail, ignored),
   })
   const others: readonly { label: string; figure: Figure | null; note?: string | null }[] = showResult && point ? [
-    { label: 'Receita líquida', figure: metricFigure(point.netRevenue, zero), note: plural(point.soldUnitCount, 'unidade vendida', 'unidades vendidas') },
+    { label: 'Receita líquida', figure: metricFigure(point.netRevenue, zero), note: consolidated ? null : plural(point.soldUnitCount, 'unidade vendida', 'unidades vendidas') },
     { label: 'Margem', figure: percentFigure(point.marginPercent) },
     { label: 'Retorno sobre o custo', figure: percentFigure(point.roiPercent) },
   ] : []
@@ -126,19 +129,7 @@ export function HomeProfitChart({ result, businessDate }: { result: Bi04ResultSe
     label: SHORT_MONTH.format(new Date(`${month.competenceKey}-01T12:00:00Z`)).replace('.', ''),
     partial: isPartialMonth(month),
   }))
-  const lower = points.reduce((min, { value }) => value !== null && value < min ? value : min, 0n)
-  const upper = points.reduce((max, { value }) => value !== null && value > max ? value : max, 0n)
-  // Passos em centavos inteiros. As porcentagens servem apenas para posicionar as barras.
-  const target = (upper - lower + 3n) / 4n || 1n
-  const power = 10n ** BigInt(String(target).length - 1)
-  const step = ([1n, 2n, 5n, 10n].find((factor) => factor * power >= target) ?? 10n) * power
-  const floor = lower < 0n ? -((-lower + step - 1n) / step) * step : 0n
-  const ceiling = upper > 0n ? ((upper + step - 1n) / step) * step : 0n
-  const span = ceiling - floor || step * 4n
-  const position = (value: bigint) => Number((value - floor) * 10000n / span) / 100
-  const top = floor + span
-  const ticks = Array.from({ length: Number(span / step) + 1 }, (_, index) => top - BigInt(index) * step)
-  const zero = position(0n)
+  const { position, ticks, zero } = profitChartScale(points.map(({ value }) => value))
   if (points.every(({ value }) => value === null)) return <p className={SMALL}>Sem dados de lucro no período.</p>
   return (
     <section className={HOME_CARD} aria-labelledby={id}>

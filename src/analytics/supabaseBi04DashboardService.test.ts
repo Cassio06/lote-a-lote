@@ -854,4 +854,75 @@ describe('BI-04 · leitor do Painel · caixa depois da abertura', () => {
     expect(fakeV3.called()).not.toContain('query_opening_cash_position')
     expect(finV3.cashPosition.reconciledCashBalance).toEqual(balance(290_000n))
   })
+
+  describe('lucro por mês', () => {
+    const RECONCILED = 'query_bi04_reconciled_months'
+    const part = (revenue: string, cost: string) => ({
+      count: 1, missing: 0, expenseCount: 0, expenses: null, revenue, cost, profit: String(BigInt(revenue) - BigInt(cost)),
+    })
+    function monthsPayload(over: Record<string, Record<string, unknown>> = {}, companyId = COMPANY_A) {
+      const keys: string[] = []
+      for (let index = 0; index < 120; index += 1) {
+        const total = 2017 * 12 + index
+        keys.push(`${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}`)
+      }
+      return {
+        data: {
+          contractVersion: 'bi04-reconciled-months.v1', singleSnapshot: true, companyId,
+          opening: {
+            openingId: 'open-1', referenceDate: '2026-11-15', reviewVersion: 'rv-1',
+            cutoffSemantics: 'end_of_day_inclusive', serverTimezone: 'America/Sao_Paulo',
+          },
+          months: keys.map((month) => ({
+            month, history: null, operation: null, linked: 0, closed: false, zero: false, attested: false, details: [], ...over[month],
+          })),
+        },
+        error: null,
+      } satisfies RpcReply
+    }
+    const withOpening = openingReply({ referenceDate: '2026-11-15' })
+    const fakeWith = (reconciled: RpcReply, opening: RpcReply = withOpening) =>
+      fakeClient({ get_migration_opening_state: opening, [RECONCILED]: reconciled })
+
+    it('lê o consolidado uma vez, do mês atual para trás, e devolve do primeiro registro ao atual', async () => {
+      const fake = fakeWith(monthsPayload({
+        '2026-10': { history: part('90000', '60000') },
+        '2026-12': { operation: part('10000', '9000') },
+      }))
+      const result = await service(fake.client).queryMonthlyProfit!(COMPANY_A)
+      expect(result).toMatchObject({ ok: true, data: { status: 'ready' } })
+      if (!result.ok || result.data.status !== 'ready') throw new Error('leitura esperada')
+      expect(result.data.report.entries.map((e) => e.competenceKey)).toEqual(['2026-10', '2026-11', '2026-12'])
+      expect(result.data.report.totals?.realizedProfit).toBe(31_000n)
+      const reads = fake.rpc.mock.calls.filter(([fn]) => fn === RECONCILED)
+      expect(reads).toEqual([[RECONCILED, { p_company_id: COMPANY_A, p_from_month: '2017-01-01', p_to_month: '2026-12-01' }]])
+      expect(fake.called().filter((fn) => WRITE_RPC.test(fn))).toEqual([])
+    })
+
+    it('sem abertura confirmada responde assim, sem inventar meses', async () => {
+      const fake = fakeWith(FAILURE, NO_OPENING)
+      const result = await service(fake.client).queryMonthlyProfit!(COMPANY_A)
+      expect(result).toEqual({ ok: true, data: { status: 'no_opening' } })
+      expect(fake.called()).toEqual(['get_migration_opening_state'])
+    })
+
+    it('falha, sessão expirada, outra empresa e leitura fora da abertura viram erro', async () => {
+      expect(await service(fakeWith(FAILURE).client).queryMonthlyProfit!(COMPANY_A)).toMatchObject({ ok: false })
+      expect(await service(fakeWith(EXPIRED).client).queryMonthlyProfit!(COMPANY_A)).toMatchObject({ ok: false, code: 'session_expired' })
+      expect(await service(fakeWith(monthsPayload({}, 'company-b')).client).queryMonthlyProfit!(COMPANY_A)).toMatchObject({ ok: false })
+      // Histórico depois do corte contradiz a abertura.
+      const wrong = monthsPayload({ '2026-12': { history: part('1', '1') } })
+      expect(await service(fakeWith(wrong).client).queryMonthlyProfit!(COMPANY_A)).toMatchObject({ ok: false, code: 'unknown' })
+      expect(await service(fakeWith({ data: { months: [] }, error: null }).client).queryMonthlyProfit!(COMPANY_A)).toMatchObject({ ok: false })
+    })
+
+    it('recusa empresa vazia e consulta já cancelada sem ler nada', async () => {
+      const fake = fakeWith(monthsPayload())
+      expect(await service(fake.client).queryMonthlyProfit!('  ')).toMatchObject({ ok: false, code: 'validation' })
+      const request = new AbortController()
+      request.abort()
+      expect(await service(fake.client).queryMonthlyProfit!(COMPANY_A, request.signal)).toMatchObject({ ok: false, code: 'network' })
+      expect(fake.rpc).not.toHaveBeenCalled()
+    })
+  })
 })

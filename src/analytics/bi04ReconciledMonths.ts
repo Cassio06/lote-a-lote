@@ -124,6 +124,29 @@ export function parseLiveMonths(raw: unknown): LiveMonths | null {
   }
 }
 
+/**
+ * A leitura só vale se vier da mesma abertura confirmada, cobrir exatamente os meses pedidos e
+ * respeitar o corte: sem histórico depois dele e sem operação antes dele.
+ */
+export function verifyLiveMonths(
+  liveMonths: LiveMonths | undefined,
+  persisted: Pick<PersistedOpeningState, 'openingId' | 'referenceDate' | 'reviewVersion' | 'serverTimezone' | 'cutoffSemantics'>,
+  keys: readonly string[],
+  cutoffMonth: string,
+  cutoffIsMidMonth: boolean,
+): liveMonths is LiveMonths {
+  const opening = liveMonths?.opening
+  return !!liveMonths && !!opening &&
+    opening.openingId === persisted.openingId && opening.referenceDate === persisted.referenceDate &&
+    opening.reviewVersion === persisted.reviewVersion && opening.serverTimezone === persisted.serverTimezone &&
+    opening.cutoffSemantics === persisted.cutoffSemantics && liveMonths.months.length === keys.length &&
+    keys.every((key, index) => {
+      const entry = liveMonths.months[index]
+      return entry?.month === key && !(entry.history && key > cutoffMonth) &&
+        !(entry.operation && (key < cutoffMonth || (key === cutoffMonth && !cutoffIsMidMonth)))
+    })
+}
+
 export const PROVISIONAL_REASON = 'As despesas gerais ainda não têm cobertura atestada para todo o mês.'
 export const CHECK_CONFLICTS = 'Confira o histórico em Importação e os lançamentos em Vendas ou Financeiro.'
 

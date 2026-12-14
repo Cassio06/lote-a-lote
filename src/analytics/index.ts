@@ -33,6 +33,7 @@ export * from './bi04MonthlyHistoryEvidence'
 export * from './bi04MonthlySalesValues'
 export * from './bi04PrecutoffExpenses'
 export * from './bi04Domain'
+export * from './bi04MonthlyProfit'
 export {
   createSupabaseBi04DashboardService,
   type SupabaseBi04ServiceOptions,
