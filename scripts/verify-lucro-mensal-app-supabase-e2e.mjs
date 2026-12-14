@@ -704,6 +704,10 @@ async function main() {
     const indicator = await readIndicator(cdp)
     check(indicator?.includes(brl(saleProfit)), `Lucro do mês no topo: ${indicator} esperado ${brl(saleProfit)}`)
     check(await cdp.eval(`!Array.from(document.querySelectorAll('h2')).some((h) => h.textContent.trim() === 'Lucro realizado por mês')`), 'O gráfico antigo continua na tela')
+    const noticeShown = () => cdp.eval(`(document.body.innerText || '').includes('é o mês de transição')`)
+    check(!(await noticeShown()), 'O aviso da transição devia sumir quando o topo usa o valor somado')
+    const appOnly = await cdp.eval(`Array.from(document.querySelectorAll('#hm-dash-analyses p')).filter((p) => p.textContent.trim() === 'Só vendas lançadas no app, sem as planilhas.').length`)
+    check(appOnly === 2, `Esperava o texto "só app" duas vezes em Ver análises, achei ${appOnly}`)
     const desktop = await assertLayout(cdp, 'Início 1440', false)
     await shot(cdp, 'lucro-mensal-1440-cartao-todos.png', { selector: true })
 
@@ -715,6 +719,8 @@ async function main() {
     await waitForText(cdp, 'Não foi possível ler o lucro de todos os meses')
     const failed = await readCard(cdp)
     check(failed.retry, 'Sem "Tentar novamente" depois da falha')
+    check(await noticeShown(), 'Com a leitura falha, o topo lê só o app e o aviso da transição devia voltar')
+    check(await cdp.eval(`!Array.from(document.querySelectorAll('#hm-dash-analyses p')).some((p) => p.textContent.includes('Só vendas lançadas no app'))`), 'O texto "só app" não vale sem o cartão novo')
     check(await cdp.eval(`Array.from(document.querySelectorAll('h2')).some((h) => h.textContent.trim() === 'Para hoje')`), 'A falha derrubou o resto do Início')
     check(reconciledCalls.length === callsBeforeRefresh + 1, 'Atualizar devia fazer uma única leitura')
     await shot(cdp, 'lucro-mensal-1440-erro.png', { selector: true })
@@ -723,6 +729,7 @@ async function main() {
     await waitForCondition(cdp, `document.querySelectorAll('tbody tr').length > 3`, 'tabela depois de tentar de novo')
     cdp.allowSimulatedNetworkErrors = false
     check(reconciledCalls.length === callsBeforeRefresh + 2, 'Tentar de novo devia fazer uma única leitura')
+    check(!(await noticeShown()), 'Depois de recuperar, o aviso da transição devia sumir de novo')
 
     // 6. Celular de 390 px, com a página aberta já nessa largura.
     await setViewport(cdp, 390, 844, true)
@@ -742,6 +749,41 @@ async function main() {
       return chart.scrollLeft + chart.clientWidth >= chart.scrollWidth - 2;
     })()`)
     check(atEnd, 'O gráfico devia abrir mostrando os meses mais recentes')
+    const compact = await cdp.eval(`(() => {
+      const table = document.querySelector('table[aria-label^="Lucro por mês"]');
+      const rows = Array.from(table.querySelectorAll('tbody tr'));
+      const box = (el) => el.getBoundingClientRect();
+      const measure = (tr) => {
+        const name = tr.querySelector('.hm-profit-name');
+        const lucro = tr.querySelector('td.hm-profit-lucro');
+        const sold = tr.querySelector('td.hm-profit-sold');
+        const cost = tr.querySelector('td.hm-profit-cost');
+        return {
+          month: name.textContent.trim(), height: Math.round(box(tr).height), kind: tr.dataset.kind,
+          nameTop: Math.round(box(name).top), nameLeft: Math.round(box(name).left),
+          profitTop: lucro.offsetParent ? Math.round(box(lucro).top) : null, profitRight: lucro.offsetParent ? Math.round(box(lucro).right) : null,
+          profitWeight: Number(getComputedStyle(lucro).fontWeight),
+          soldTop: sold.offsetParent ? Math.round(box(sold).top) : null, costTop: cost.offsetParent ? Math.round(box(cost).top) : null,
+          soldLabel: getComputedStyle(sold, '::before').content, costLabel: getComputedStyle(cost, '::before').content,
+          rowRight: Math.round(box(tr).right),
+        };
+      };
+      return { rows: rows.map(measure), listHeight: Math.round(box(table).height) };
+    })()`)
+    const recordedRow = compact.rows.find((row) => row.kind === 'recorded' && row.month !== monthLabelLong(currentKey))
+    const currentRow = compact.rows.find((row) => row.month === monthLabelLong(currentKey))
+    const emptyRow = compact.rows.find((row) => row.kind === 'empty')
+    check(recordedRow && emptyRow, 'Sem linha de mês com valor e linha de mês vazio no celular')
+    check(recordedRow.height <= 72, `Linha de mês alta demais: ${JSON.stringify(recordedRow)}`)
+    check(currentRow.height <= 96, `Linha do mês atual (com notas) alta demais: ${JSON.stringify(currentRow)}`)
+    check(Math.abs(recordedRow.nameTop - recordedRow.profitTop) <= 8 && recordedRow.profitRight > 300 && recordedRow.profitRight <= recordedRow.rowRight,
+      `Mês e lucro devem ficar na mesma linha, lucro à direita: ${JSON.stringify(recordedRow)}`)
+    check(recordedRow.profitWeight >= 700, `Lucro devia estar em negrito: ${recordedRow.profitWeight}`)
+    check(recordedRow.soldTop !== null && recordedRow.soldTop === recordedRow.costTop && recordedRow.soldTop > recordedRow.nameTop,
+      `Vendido e custo devem dividir a segunda linha: ${JSON.stringify(recordedRow)}`)
+    check(recordedRow.soldLabel.includes('Vendido') && recordedRow.costLabel.includes('Custo'), `Rótulos da segunda linha: ${recordedRow.soldLabel} ${recordedRow.costLabel}`)
+    check(emptyRow.height <= 44 && emptyRow.soldTop === null && emptyRow.profitTop === null, `Mês sem registro devia ocupar uma linha: ${JSON.stringify(emptyRow)}`)
+    check(compact.listHeight <= 12 * 78, `Lista de 12 meses alta demais no celular: ${compact.listHeight}px`)
     const phone = await assertLayout(cdp, 'Início 390', true)
     check(phone.scrollWidth <= 390, `A página estourou em 390 px: ${phone.scrollWidth}`)
     await shot(cdp, 'lucro-mensal-390-inicio.png')
@@ -762,6 +804,7 @@ async function main() {
     console.log(JSON.stringify({
       ok: true, months: expectedKeys.length, history: history.length, total: brl(expectedTotal), currentMonth: current,
       desktopScrollWidth: desktop.scrollWidth, phoneScrollWidth: phone.scrollWidth, chartScroll: [mobile.chart.scrollWidth, mobile.chart.clientWidth],
+      mobileList: { rowHeight: recordedRow.height, emptyRowHeight: emptyRow.height, listHeight: compact.listHeight },
       reconciledCalls: reconciledCalls.length, shots: SHOTS_DIR || null,
     }, null, 2))
   } finally {

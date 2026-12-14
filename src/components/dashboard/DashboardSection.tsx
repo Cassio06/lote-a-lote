@@ -317,6 +317,12 @@ function Workspace({
     ? withMonthlyProfit(report.result, monthlyProfit.report)
     : null
   const headerResult = consolidatedResult ?? report?.result ?? null
+  // O topo já mostra o valor somado: o aviso da transição fica só onde o topo lê só o app.
+  const topIsConsolidated = consolidatedResult !== null && consolidatedResult !== report?.result
+  // Em "Ver análises", o resultado por mês segue só com as vendas do app.
+  const appOnlyNote = monthlyProfit.status === 'ready' && report?.source === 'operational'
+    ? <p className={MUTED}>Só vendas lançadas no app, sem as planilhas.</p>
+    : null
   const businessDate = resolveCompanyBusinessDate(timezone)
   const stockVisible = stock && stock.status !== 'unsupported' && onOpenStockItem
   const lotsVisible = report !== null && report.rankings.bi03.status !== 'unavailable'
@@ -375,11 +381,11 @@ function Workspace({
 
       {report ? (
         <div aria-busy={refreshing} className="flex min-w-0 flex-col gap-5">
-          {report.reconciled.straddlingCompetence && report.source !== 'reconciled' ? (
+          {report.reconciled.straddlingCompetence && report.source !== 'reconciled' && !topIsConsolidated ? (
             <StraddlingNotice straddling={report.reconciled.straddlingCompetence} />
           ) : null}
           <HomeIndicators result={consolidatedResult ?? report.result} finance={report.finance} showResult={report.source !== 'reconciled'}
-            consolidated={consolidatedResult !== null && consolidatedResult !== report.result} />
+            consolidated={topIsConsolidated} />
           <TodayPanel report={report} onNavigate={onNavigate} stock={stock}
             companyId={companyId} reservationsService={reservationsService}
             onOpenReservations={onOpenReservations} onSessionExpired={onSessionExpired}
@@ -467,9 +473,9 @@ function Workspace({
                 {lotsVisible ? <HomeActiveLots section={report.rankings.bi03} onNavigate={onNavigate} /> : null}
               </div>
             ) : null}
-            {report.source !== 'reconciled' ? <ResultHero result={report.result} onFocusMonth={focusMonth} onNavigate={onNavigate} /> : null}
+            {report.source !== 'reconciled' ? <div className="flex min-w-0 flex-col gap-2">{appOnlyNote}<ResultHero result={report.result} onFocusMonth={focusMonth} onNavigate={onNavigate} /></div> : null}
             <SituationPanel report={report} />
-            {report.source !== 'reconciled' && <SeriesPanel result={report.result} onFocusMonth={focusMonth} />}
+            {report.source !== 'reconciled' && <div className="flex min-w-0 flex-col gap-2">{appOnlyNote}<SeriesPanel result={report.result} onFocusMonth={focusMonth} /></div>}
             <div className="grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-2">
               <CashPanel finance={report.finance} onNavigate={onNavigate} />
               <StockPanel stock={report.stockAndAlerts} onNavigate={onNavigate} />

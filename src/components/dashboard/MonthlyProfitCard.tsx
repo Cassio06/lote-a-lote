@@ -3,8 +3,8 @@ import type { Bi04MonthlyProfitEntry, Bi04MonthlyProfitReport } from '../../anal
 import { formatBrlCents } from '../../domain/acquisitions'
 import { monthLabel, monthLabelLong } from '../analytics/analyticsModel'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
-import { DataTable } from '../ui/DataTable'
 import { HOME_CARD, HOME_TITLE } from './HomePanels'
+import './monthlyProfit.css'
 import { profitChartScale } from './profitChartScale'
 import type { MonthlyProfitState } from './useMonthlyProfit'
 
@@ -120,16 +120,59 @@ function Totals({ report }: { readonly report: Bi04MonthlyProfitReport }) {
       <p className="text-sm font-semibold">
         Total em {counted(totals.monthCount, 'mês', 'meses')}
       </p>
-      <dl className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-1 text-sm min-[420px]:grid-cols-3">
-        <div><dt className={SMALL}>Vendido</dt><dd className="font-semibold tabular-nums">{formatBrlCents(totals.netRevenue)}</dd></div>
-        <div><dt className={SMALL}>Custo</dt><dd className="font-semibold tabular-nums">{formatBrlCents(totals.recognizedCost)}</dd></div>
+      <dl className="grid min-w-0 grid-cols-3 gap-x-3 gap-y-1 text-sm">
+        <div><dt className={SMALL}>Vendido</dt><dd className="font-semibold tabular-nums break-words">{formatBrlCents(totals.netRevenue)}</dd></div>
+        <div><dt className={SMALL}>Custo</dt><dd className="font-semibold tabular-nums break-words">{formatBrlCents(totals.recognizedCost)}</dd></div>
         <div>
           <dt className={SMALL}>Lucro</dt>
-          <dd className={`font-semibold tabular-nums ${totals.realizedProfit < 0n ? 'text-[var(--hm-risk)]' : ''}`}>{formatBrlCents(totals.realizedProfit)}</dd>
+          <dd className={`font-semibold tabular-nums break-words ${totals.realizedProfit < 0n ? 'text-[var(--hm-risk)]' : ''}`}>{formatBrlCents(totals.realizedProfit)}</dd>
         </div>
       </dl>
       {notes.length > 0 ? <p className={SMALL}>{notes.join(' · ')}</p> : null}
     </section>
+  )
+}
+
+/** Mesma tabela no desktop e no celular; o desenho compacto do celular está em monthlyProfit.css. */
+function MonthList({ rows }: { readonly rows: readonly Bi04MonthlyProfitEntry[] }) {
+  return (
+    <div className="hm-table-container hm-profit overflow-x-auto">
+      <table className="hm-table" role="table" aria-label="Lucro por mês, do mais recente ao mais antigo">
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader">Mês</th>
+            <th scope="col" role="columnheader" data-numeric="true">Vendido</th>
+            <th scope="col" role="columnheader" data-numeric="true">Custo</th>
+            <th scope="col" role="columnheader" data-numeric="true">Lucro</th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {rows.map((entry) => {
+            const profit = known(entry.realizedProfit)
+            const negative = entry.kind === 'recorded' && profit !== null && profit < 0n
+            return (
+              <tr key={entry.competenceKey} role="row" data-kind={entry.kind}>
+                <td role="cell" data-label="Mês" className="hm-profit-month">
+                  <span className="hm-profit-name">{monthLabelLong(entry.competenceKey)}</span>
+                  <span className="hm-profit-notes">
+                    {entryNotes(entry).map((note) => <span key={note} className="hm-profit-note">{note}</span>)}
+                  </span>
+                </td>
+                <td role="cell" data-label="Vendido" data-numeric="true" className="hm-profit-sold">
+                  {entry.kind === 'recorded' ? formatBrlCents(known(entry.netRevenue) ?? 0n) : '—'}
+                </td>
+                <td role="cell" data-label="Custo" data-numeric="true" className="hm-profit-cost">
+                  {plainMoney(entry.recognizedCost, entry.kind)}
+                </td>
+                <td role="cell" data-label="Lucro" data-numeric="true" className="hm-profit-lucro">
+                  <span className={negative ? 'hm-profit-negative' : undefined}>{plainMoney(entry.realizedProfit, entry.kind)}</span>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -179,32 +222,7 @@ export function MonthlyProfitCard({ state, onRetry }: { readonly state: MonthlyP
       </div>
       <p className={SMALL}>Soma as planilhas importadas e o app, sem contar a mesma venda duas vezes. Lucro pela data da venda.</p>
       <Bars entries={entries} />
-      <DataTable
-        label="Lucro por mês, do mais recente ao mais antigo"
-        rows={rows}
-        rowKey={(entry) => entry.competenceKey}
-        columns={[
-          {
-            label: 'Mês',
-            cell: (entry) => (
-              <span className="block min-w-0 break-words">
-                <span className="font-medium">{monthLabelLong(entry.competenceKey)}</span>
-                {entryNotes(entry).map((note) => <span key={note} className={`block ${SMALL}`}>{note}</span>)}
-              </span>
-            ),
-          },
-          { label: 'Vendido', numeric: true, cell: (entry) => entry.kind === 'recorded' ? formatBrlCents(known(entry.netRevenue) ?? 0n) : '—' },
-          { label: 'Custo', numeric: true, cell: (entry) => plainMoney(entry.recognizedCost, entry.kind) },
-          {
-            label: 'Lucro',
-            numeric: true,
-            cell: (entry) => {
-              const value = known(entry.realizedProfit)
-              return <span className={`font-semibold ${value !== null && value < 0n && entry.kind === 'recorded' ? 'text-[var(--hm-risk)]' : ''}`}>{plainMoney(entry.realizedProfit, entry.kind)}</span>
-            },
-          },
-        ]}
-      />
+      <MonthList rows={rows} />
       {entries.length > VISIBLE_ROWS ? (
         <div>
           <button type="button" className={SECONDARY_BUTTON} aria-expanded={all} onClick={() => setAll((previous) => !previous)}>

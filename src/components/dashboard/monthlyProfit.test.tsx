@@ -7,7 +7,7 @@ import { DashboardSection, type DashboardSectionProps } from './DashboardSection
 import { createDefaultDashboardQuery } from './dashboardModel'
 import {
   createFixtureDashboardService, FIXTURE_BUSINESS_DATE, FIXTURE_COMPANY_ID, FIXTURE_OTHER_COMPANY_ID, FIXTURE_USER_ID,
-  fixtureMonthlyProfit, monthPart,
+  fixtureMonthlyProfit, monthPart, openingState,
 } from './dashboardFixtures'
 
 const query = createDefaultDashboardQuery(FIXTURE_BUSINESS_DATE)
@@ -225,5 +225,101 @@ describe('Início · lucro por mês', () => {
     await screen.findByRole('region', { name: 'Indicadores do resultado' })
     expect(screen.queryByRole('region', { name: 'Lucro por mês' })).toBeNull()
     expect(screen.getByRole('heading', { name: 'Lucro realizado por mês' })).toBeInTheDocument()
+  })
+})
+
+describe('Início · lista compacta e avisos do lucro por mês', () => {
+  it('a lista é uma tabela só, com cabeçalhos, tipo de cada mês e rótulos para o celular', async () => {
+    renderHome()
+    const card = await findCard()
+    // Uma só lista para todos: o desenho do celular é CSS, sem segunda cópia para o leitor de tela.
+    expect(within(card).getAllByRole('table')).toHaveLength(1)
+    const table = within(card).getByRole('table', { name: 'Lucro por mês, do mais recente ao mais antigo' })
+    expect(within(table).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['Mês', 'Vendido', 'Custo', 'Lucro'])
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows[0]).toHaveAttribute('data-kind', 'recorded')
+    expect(within(rows[0]!).getAllByRole('cell').map((cell) => cell.getAttribute('data-label'))).toEqual(['Mês', 'Vendido', 'Custo', 'Lucro'])
+    const may = rowOf(card, 'maio de 2026')
+    expect(may).toHaveAttribute('data-kind', 'empty')
+    expect(may).toHaveTextContent('Sem registro')
+    // Cada valor aparece uma vez no texto da lista (nada duplicado para o leitor de tela).
+    expect(within(table).getAllByText(formatBrlCents(15_000n))).toHaveLength(1)
+    // O total vem em três blocos.
+    expect(within(card).getByRole('region', { name: 'Total do período' }).querySelector('dl')).toHaveClass('grid-cols-3')
+  })
+
+  it('mês em conflito é marcado como bloqueado na lista', async () => {
+    const months = tenMonths()
+    months['2025-07'] = { history: monthPart(70_000n, 10_000n), conflicts: ['Venda x com divergência.'] }
+    renderHome(createFixtureDashboardService({}, undefined, async () => ok(fixtureMonthlyProfit(months))))
+    const card = await findCard()
+    await userEvent.setup().click(within(card).getByRole('button', { name: /Ver todos/ }))
+    expect(rowOf(card, 'julho de 2025')).toHaveAttribute('data-kind', 'blocked')
+  })
+
+  const NOTICE = /é o mês de transição/
+  const withOpening = () => ({ openingState: { status: 'loaded' as const, data: openingState() } })
+  const monthly = async () => ok(fixtureMonthlyProfit(tenMonths()))
+
+  it('esconde o aviso da transição quando o topo já usa o valor somado e o mantém nos demais casos', async () => {
+    // Com o topo somado: sem aviso.
+    const { unmount } = renderHome(createFixtureDashboardService(withOpening(), undefined, monthly))
+    await findCard()
+    expect(screen.queryByText(NOTICE)).toBeNull()
+    unmount()
+    // Serviço sem a leitura nova: o topo lê só o app e o aviso fica.
+    const old = renderHome(createFixtureDashboardService(withOpening()))
+    expect(await screen.findByText(NOTICE)).toBeVisible()
+    old.unmount()
+    // Falha na leitura: o topo lê só o app e o aviso fica.
+    const failed = renderHome(createFixtureDashboardService(withOpening(), undefined, async () => ({ ok: false, code: 'network', message: 'x' })))
+    await findCard()
+    expect(screen.getByText(NOTICE)).toBeVisible()
+    failed.unmount()
+    // Sem abertura na leitura nova: o aviso fica.
+    renderHome(createFixtureDashboardService(withOpening(), undefined, async () => ok({ status: 'no_opening' })))
+    await findCard()
+    expect(screen.getByText(NOTICE)).toBeVisible()
+  })
+
+  it('com filtro aplicado o topo volta a ler o recorte e o aviso da transição volta', async () => {
+    const user = userEvent.setup()
+    renderHome(createFixtureDashboardService(withOpening(), undefined, monthly))
+    await findCard()
+    expect(screen.queryByText(NOTICE)).toBeNull()
+    await user.click(screen.getByRole('button', { name: /Recorte e filtros/ }))
+    await user.type(screen.getByRole('combobox', { name: 'Categoria' }), 'GPU')
+    await user.click(screen.getByRole('button', { name: 'Aplicar recorte' }))
+    expect(await screen.findByText(NOTICE)).toBeVisible()
+  })
+
+  const APP_ONLY = 'Só vendas lançadas no app, sem as planilhas.'
+
+  it('em "Ver análises", o resultado e a série dizem que são só do app quando o cartão novo está pronto', async () => {
+    renderHome()
+    await findCard()
+    const analyses = screen.getByText('Ver análises do negócio').closest('details')!
+    const notes = within(analyses).getAllByText(APP_ONLY)
+    expect(notes).toHaveLength(2)
+    const hero = within(analyses).getByRole('heading', { name: 'Resultado por mês de venda' }).closest('section')!
+    expect(notes[0]!.nextElementSibling).toBe(hero)
+    // O texto só aparece em "Ver análises", nunca no cartão novo nem no topo.
+    expect(within(await findCard()).queryByText(APP_ONLY)).toBeNull()
+  })
+
+  it('o texto "só app" não aparece sem o cartão novo pronto nem em outra fonte', async () => {
+    const failed = renderHome(createFixtureDashboardService({}, undefined, async () => ({ ok: false, code: 'network', message: 'x' })))
+    await findCard()
+    expect(screen.queryByText(APP_ONLY)).toBeNull()
+    failed.unmount()
+    const old = renderHome(createFixtureDashboardService())
+    await screen.findByRole('region', { name: 'Indicadores do resultado' })
+    expect(screen.queryByText(APP_ONLY)).toBeNull()
+    old.unmount()
+    renderHome(undefined, {
+      initialView: { scopeKey: `${FIXTURE_USER_ID}:${FIXTURE_COMPANY_ID}`, query: { ...query, source: 'legacy' } },
+    })
+    await findCard()
+    expect(screen.queryByText(APP_ONLY)).toBeNull()
   })
 })
