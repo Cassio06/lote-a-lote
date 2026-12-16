@@ -1,38 +1,23 @@
 # Handoff
 
-**Atualizado:** 13/12/2026 · Claude (Opus) coordena e revisa. Codex e Claude Sonnet implementam em worktrees próprios.
+**Atualizado em 16/12/2026.** Cássio decide prioridades e aprova a integração. Codex assumiu a execução técnica e o acompanhamento dos PRs.
 
-## Base
+## Versão em uso
 
-- **`main` em `b79c58e`:** inclui a renomeação para Lote a Lote (#4), a largura total (#5), a sessão mantida ao voltar à aba (#6), o VEN-HIST (#7), o VIS-01 (#8) e o logo (#9).
-- **Produção:** Supabase `frkpxwkbbulkudmseglt` (São Paulo) e Cloudflare Pages `lotealote.pages.dev`, com cadastro público desligado. Cada PR gera uma prévia na Cloudflare.
-- Cada mudança sai de `main` numa branch própria, com PR pequeno (D-20). Integrar exige autorização explícita de Cássio por PR.
+- Base da aplicação na `main` em `3c5d53f` (#34). O cartão **Lucro por mês**, integrado no #31, usa a leitura conciliada e mostra o resultado operacional quando a conciliação está indisponível.
+- As seis fases do redesenho D-26 foram integradas (#8, #10–#12, #14 e #15). O acabamento #17–#20 e as melhorias #21–#30 incluem navegação móvel, venda rápida, ações de estoque e carregamento de telas sob demanda.
+- O endereço de produção é [lote-a-lote.pages.dev](https://lote-a-lote.pages.dev), com Cloudflare Pages e Supabase em São Paulo. Use essa origem para conferir a configuração de Auth. O PR #16 registra a aplicação da migration VEN-HIST em produção.
+- Cada entrega segue em branch própria. A integração à `main` depende de CI, revisão e autorização de Cássio (D-20).
 
-## Redesenho D-26 em andamento
+## Entregas e validação
 
-| Fase | Área | Estado |
-|---|---|---|
-| VIS-01 | Casca, cabeçalho e Início | Integrada (#8) |
-| VIS-02 | Estoque, Alertas e Ajustes | PR #10 |
-| VIS-03 | Aquisições | PR #11 |
-| VIS-05 | Financeiro e Inteligência | PR #12 |
-| VIS-04 | Reservas, Vendas e Trocas | Em implementação |
-| VIS-06 | Importação e login, com botão "Ir para 5. Abertura" | Em implementação |
+- O GitHub Actions voltou a executar os testes da aplicação em 15/12. A regressão reproduzida no Linux fazia a barra de filtros ultrapassar a janela de 320 px em Alertas. [CI que detectou o problema](https://github.com/Cassio06/lote-a-lote/actions/runs/49560060103)
+- **#33 · Filtros móveis.** Correção em `9329200`, com CI Linux verde incluindo os 20 testes de navegador. [PR #33](https://github.com/Cassio06/lote-a-lote/pull/33) · [CI](https://github.com/Cassio06/lote-a-lote/actions/runs/49901166196)
+- **#34 · Lotes ativos.** O cartão distingue principal pago, saldo a pagar e recuperação líquida de caixa. O BI-03 fornece os valores e a cobertura. Código curto do lote e contagem de peças vendidas seguem como propostas. [PR #34](https://github.com/Cassio06/lote-a-lote/pull/34) · [CI](https://github.com/Cassio06/lote-a-lote/actions/runs/49909126912)
+- **#35 · Lucro mensal no CI.** O ensaio cobre corte e venda no mesmo mês e em meses consecutivos. [PR #35](https://github.com/Cassio06/lote-a-lote/pull/35) · [CI](https://github.com/Cassio06/lote-a-lote/actions/runs/49908143841)
 
-- As fases não editam `App.tsx`, `index.css` nem `layout/`. Cada uma roda a suíte e os E2E afetados com Supabase descartável próprio.
-- **LUCRO-MENSAL:** cartão "Lucro por mês" no Início, do primeiro mês com registro ao atual, somando planilha e app pela leitura `query_bi04_reconciled_months`. O topo "Lucro do mês" usa o mesmo valor sem filtro. Sem abertura ou com falha, mantém o gráfico operacional com "Tentar novamente". Prova: `scripts/verify-lucro-mensal-app-supabase-e2e.mjs`.
-- Pendente: RPC `query_dashboard_active_lots` (código do lote e vendidas/total) para os lotes do Início.
-- **LOTES-RECUPERACAO:** o cartão "Lotes ativos" não diz mais "Quitado". Mostra pago, falta pagar, recuperação líquida (caixa) e "Pago já voltou" ou "Pago ainda não voltou" (parcial quando há lacuna), e "Sem pagamento registrado" sem percentual. Só apresentação; `netRecoveryCents` e `principalIncompleteReason` vêm do BI-03 para o destaque.
+## Operação
 
-## Depende de Cássio
-
-- **GitHub Actions bloqueado por cobrança desde 13/12:** os jobs não iniciam ("recent account payments have failed or your spending limit needs to be increased"). Enquanto isso, a validação é local.
-- Aplicar a migration do VEN-HIST em produção: `git pull` e `npx supabase db push --remote`.
-- Concluir a abertura real: confirmar a aquisição "PC 2080 Super (Restante)", registrar a reserva da memória de 32 GB (sinal de R$ 500) e trocar a senha do app.
-- Ativar os segredos do backup no R2 e testar a restauração. Fazer o aceite físico no celular, no PC e no notebook.
-
-## Limites conhecidos
-
-- O CSV de contas a receber não inclui os saldos da abertura.
-- A posição líquida completa existe só para o dia atual. As fotografias históricas ficam para a MIG-04, após o MVP (D-17).
-- Após o MVP: EST-04 (fotos) e a exportação completa reimportável.
+- O backup agendado de 16/12 terminou com a etapa de cópia pulada por falta de configuração. A ativação foi adiada até a preparação do servidor próprio. A comprovação operacional exige uma cópia recuperável e um ensaio separado, conforme D-13. [Execução de 16/12](https://github.com/Cassio06/lote-a-lote/actions/runs/49858171318) · [Roteiro de recuperação](IMPLANTACAO.md)
+- A abertura e a aquisição remanescente foram reportadas como confirmadas por Cássio em 13/12. A situação da reserva e da troca de senha ainda precisa de conferência no ambiente autorizado. O aceite físico segue pendente no celular, PC e notebook.
+- A posição líquida completa vale para o dia atual. Fotografias patrimoniais (MIG-04), fotos (EST-04) e exportação integral reimportável estão previstas após o MVP. O CSV de contas a receber cobre as vendas operacionais.
