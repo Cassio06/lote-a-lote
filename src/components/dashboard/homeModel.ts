@@ -1,6 +1,11 @@
-import type { Bi04CompetenceMonthView } from '../../analytics'
+import type { Bi04CompetenceMonthView, Bi04InProgressLotHighlight } from '../../analytics'
 import { shiftMonth } from './dashboardModel'
-import { formatPercent } from '../analytics/analyticsModel'
+import { formatPercent, type MetricDisplay } from '../analytics/analyticsModel'
+import {
+  describeAmount,
+  describeKnownAmount,
+  describeRatio,
+} from '../analytics/acquisition-performance/performanceModel'
 
 export const AGE_RANGES = [
   { label: '0–15 dias', min: 0, max: 15, color: 'var(--hm-action)' },
@@ -64,4 +69,58 @@ export function homeSummary(
   if (comparison.delta === 0n) return `${title}${qualifier} tem o mesmo lucro realizado de ${comparison.previous}.`
   const direction = comparison.delta > 0n ? 'acima' : 'abaixo'
   return `${title}${qualifier} está ${comparison.percent} ${direction} de ${comparison.previous} em lucro realizado.`
+}
+
+export interface ActiveLotView {
+  readonly paid: MetricDisplay
+  readonly remaining: MetricDisplay
+  readonly netRecovery: MetricDisplay
+  /** Sem pagamento, não existe base para o percentual: já vem resolvido com o texto de ausência. */
+  readonly percent: MetricDisplay
+  readonly status: { readonly text: string; readonly tone: 'covered' | 'not-covered' | 'neutral' }
+}
+
+/** Saldo de principal a pagar: sem obrigação registrada nunca vira R$ 0,00 como dívida zerada. */
+function describeRemaining(metric: Bi04InProgressLotHighlight['principalRemainingCents']): MetricDisplay {
+  if (metric.status === 'unavailable' && metric.reason === 'no_principal_obligation_recorded') {
+    return { tone: 'unavailable', text: 'Sem obrigação registrada', note: '', spoken: 'Sem obrigação registrada' }
+  }
+  if (metric.status === 'available' && metric.value === 0n) {
+    return { tone: 'value', text: 'Nada a pagar', note: 'Sem saldo de principal em aberto', spoken: 'Nada a pagar. Sem saldo de principal em aberto' }
+  }
+  if (metric.status === 'partial' && metric.knownValue === 0n) {
+    const shown = describeAmount({ status: 'unavailable', value: null, reason: metric.reason })
+    return { ...shown, tone: 'partial', text: 'Sem saldo conhecido', note: shown.note }
+  }
+  return describeAmount(metric)
+}
+
+/**
+ * Leitura de um lote ativo para o Início. Só traduz o que o BI-03 já entrega: o valor pago é
+ * qualificado pela lacuna do principal e a recuperação líquida pela lacuna do caixa. O rótulo de
+ * cobertura fala do principal pago, nunca de quitação, e fica parcial quando algum dos dois é incompleto.
+ */
+export function activeLotView(lot: Bi04InProgressLotHighlight): ActiveLotView {
+  const noPayment = lot.principalPaidCents <= 0n
+  // Com lacuna no principal, zero pago não prova que não houve pagamento: só "registrado" quando a leitura é completa.
+  const absence = lot.principalIncompleteReason === null ? 'Sem pagamento registrado' : 'Sem pagamento comprovado'
+  const incomplete = lot.cashIncompleteReason !== null || lot.principalIncompleteReason !== null
+  const covered = lot.paidPrincipalRecovery.currentlyCovered
+  const qualify = (text: string) => (incomplete ? `${text} (parcial)` : text)
+  const status: ActiveLotView['status'] = noPayment
+    ? { text: absence, tone: 'neutral' }
+    : covered === null
+      ? { text: 'Sem prova de cobertura', tone: 'neutral' }
+      : covered
+        ? { text: qualify('Pago já voltou'), tone: 'covered' }
+        : { text: qualify('Pago ainda não voltou'), tone: 'not-covered' }
+  return {
+    paid: describeKnownAmount(lot.principalPaidCents, lot.principalIncompleteReason),
+    remaining: describeRemaining(lot.principalRemainingCents),
+    netRecovery: describeKnownAmount(lot.netRecoveryCents, lot.cashIncompleteReason),
+    percent: noPayment
+      ? { tone: 'unavailable', text: absence, note: '', spoken: absence }
+      : describeRatio(lot.recoveryOverPrincipalPaidPercent),
+    status,
+  }
 }
