@@ -270,7 +270,7 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav = false) {
   }
   if (checkMobileNav) {
     if (
-      metrics.navCount !== 6 ||
+      metrics.navCount !== 5 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||
@@ -471,7 +471,7 @@ async function main() {
     await cdp.send('Log.enable')
 
     // =========================================================================
-    // VIEWPORT 320x700 · Login real + validação dos 6 destinos em 1 fileira
+    // VIEWPORT 320x700 · Login real + validação dos cinco botões em uma fileira
     // =========================================================================
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 320,
@@ -610,14 +610,16 @@ async function main() {
     await waitForText(cdp, 'Estoque físico')
     await waitForText(cdp, '28')
     await waitForText(cdp, '27')
-    await setInputValueBySelector(cdp, '#estoque-busca', ca05Item.sku)
+    await setInputValueBySelector(cdp, 'form[aria-label="Busca e filtros"] input[type="search"]', ca05Item.sku)
+    await clickButtonByText(cdp, 'Filtros')
     await clickButtonByText(cdp, 'Aplicar busca e filtros')
     await waitForText(cdp, ca05Item.title)
     await clickButtonByText(cdp, `Ver detalhe de ${ca05Item.title}`)
     await waitForText(cdp, 'Ver reservas')
 
     // Financeiro -> vê entrada de R$ 500,00 -> clica "Ver reserva" -> volta ao Financeiro
-    await clickButtonByText(cdp, 'Financeiro', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Financeiro', '#mobile-more[open]')
     await waitForText(cdp, 'Financeiro')
     await waitForText(cdp, 'Entrada de R$ 500,00')
     await clickButtonByText(cdp, 'Ver reserva')
@@ -934,7 +936,8 @@ async function main() {
     await assertViewportLayout(cdp, 'Estoque desktop (1280px)', false)
 
     // Busca unidade profunda (28ª, fora da 1ª página do Estoque/picker) e abre "Reservar unidade"
-    await setInputValueBySelector(cdp, '#estoque-busca', deepItem.sku)
+    await setInputValueBySelector(cdp, 'form[aria-label="Busca e filtros"] input[type="search"]', deepItem.sku)
+    await clickButtonByText(cdp, 'Filtros')
     await clickButtonByText(cdp, 'Aplicar busca e filtros')
     await waitForText(cdp, deepTitle)
     await clickButtonByText(cdp, `Ver detalhe de ${deepTitle}`)

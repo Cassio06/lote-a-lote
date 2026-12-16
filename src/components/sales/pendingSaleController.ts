@@ -147,8 +147,8 @@ function describeOutcome(outcome: CommandOutcome, recovered: boolean): string {
       const withheld = result.withheldFeeCents + result.withheldFreightCents
       const cash =
         result.netCashInflowCents > 0
-          ? ` Entrada no caixa: ${formatBrlCents(result.netCashInflowCents)}${withheld > 0 ? ', já descontada a retenção' : ''}.`
-          : ' Todo o valor foi retido: nenhuma entrada no caixa.'
+          ? ` Entrada no caixa: ${formatBrlCents(result.netCashInflowCents)}${withheld > 0 ? ', após descontar taxa ou frete' : ''}.`
+          : ' Todo o valor foi descontado do pagamento: nenhuma entrada no caixa.'
       const opening = recovered
         ? `Recebimento de ${gross} em ${date} já estava gravado e foi recuperado sem duplicação.`
         : `Recebimento de ${gross} em ${date} confirmado.`
@@ -160,9 +160,9 @@ function describeOutcome(outcome: CommandOutcome, recovered: boolean): string {
       const date = formatIsoDatePtBr(result.effectiveDate)
       const kind = SALE_CHARGE_KIND_LABELS[result.chargeKind]
       const opening = recovered
-        ? `Liquidação de ${amount} (${kind}) em ${date} já estava gravada no caixa e foi recuperada sem duplicação.`
-        : `Liquidação de ${amount} (${kind}) confirmada com saída no caixa em ${date}.`
-      return `${opening} Saldo deste encargo: ${formatBrlCents(result.chargeRemainingCents)}.`
+        ? `O pagamento de ${amount} (${kind}) já constava no caixa em ${date}.`
+        : `Pagamento de ${amount} (${kind}) registrado no caixa em ${date}.`
+      return `${opening} Falta pagar: ${formatBrlCents(result.chargeRemainingCents)}.`
     }
   }
 }

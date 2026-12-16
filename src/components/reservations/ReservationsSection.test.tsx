@@ -1,3 +1,8 @@
+Object.defineProperties(HTMLDialogElement.prototype, {
+  showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
+  close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
+})
+
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -133,9 +138,10 @@ describe('NEG-01 · lista de reservas', () => {
     })
     renderSection(service)
 
+    await user.click(screen.getByRole('button', { name: 'Filtros' }))
     await user.selectOptions(await screen.findByLabelText('Situação'), 'expired_pending')
     await user.type(screen.getByLabelText('Buscar reserva'), 'SKU')
-    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
     await user.click(await screen.findByRole('button', { name: 'Próxima' }))
 
     expect(await screen.findByText('Cliente página 2')).toBeInTheDocument()
@@ -169,8 +175,9 @@ describe('NEG-01 · lista de reservas', () => {
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
     expect(await screen.findByText(/Nenhuma reserva registrada/)).toBeInTheDocument()
 
+    await user.click(screen.getByRole('button', { name: 'Filtros' }))
     await user.selectOptions(screen.getByLabelText('Situação'), 'cancelled')
-    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
     expect(await screen.findByText(/Nenhuma reserva neste recorte/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Limpar filtros' })).toBeInTheDocument()
   })
@@ -203,7 +210,9 @@ describe('NEG-01 · lista de reservas', () => {
     })
     renderSection(service, { onOpenInventoryItem })
 
-    expect(await screen.findByText(/Data de entrada: Não informada/)).toBeInTheDocument()
+    const legacy = within(await screen.findByRole('table', { name: 'Reservadas sem reserva de origem' }))
+    expect(legacy.getByRole('columnheader', { name: 'Data de entrada' })).toBeInTheDocument()
+    expect(legacy.getByRole('cell', { name: 'Não informada' })).toBeInTheDocument()
     expect(screen.getByText(/Mostrando 1 de 3 unidades sem origem/)).toBeInTheDocument()
     expect(screen.getByText(money('R$ 90.071.992.547.409,93'))).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Ver no estoque: SKU-0099' }))
@@ -521,6 +530,51 @@ describe('NEG-01 · criação de reserva', () => {
       limit: 25,
     })
   })
+
+  it('vindo do Estoque, sugere o preço anunciado como valor combinado e não sobrescreve o que foi digitado', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    renderSection(service, { initialItemIds: ['item-1'] })
+
+    const price = await screen.findByLabelText('Valor combinado (R$)')
+    await waitFor(() => expect(price).toHaveValue('1.600,00'))
+
+    await user.clear(price)
+    await user.type(price, '1.450,00')
+    expect(price).toHaveValue('1.450,00')
+    // Contato aceita telefone ou e-mail: o teclado de e-mail tem números e @.
+    expect(screen.getByLabelText('Contato (opcional)')).toHaveAttribute('inputmode', 'email')
+  })
+
+  it('não sobrescreve o valor digitado antes de a consulta do Estoque responder', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    const gate = deferred<void>()
+    service.getEligibleItemsByIds.mockImplementation(async (_company, ids) => {
+      await gate.promise
+      return { ok: true, data: byIds(ids) }
+    })
+    renderSection(service, { initialItemIds: ['item-1'] })
+
+    const price = await screen.findByLabelText('Valor combinado (R$)')
+    await user.type(price, '900,00')
+    await act(async () => gate.resolve())
+    expect(await screen.findByText('1 unidade selecionada')).toBeInTheDocument()
+    expect(price).toHaveValue('900,00')
+  })
+
+  it('vindo do Estoque, deixa o valor combinado vazio quando a unidade não tem preço anunciado', async () => {
+    const service = createService()
+    const semPreco = eligible()
+    service.getEligibleItemsByIds.mockImplementation(async (_company, ids) => ({
+      ok: true,
+      data: byIds(ids, [{ ...semPreco, item: { ...semPreco.item, listed_price_cents: null } }]),
+    }))
+    renderSection(service, { initialItemIds: ['item-1'] })
+
+    expect(await screen.findByText('1 unidade selecionada')).toBeInTheDocument()
+    expect(screen.getByLabelText('Valor combinado (R$)')).toHaveValue('')
+  })
 })
 
 describe('NEG-01 · detalhe, recebimento, devolução e encerramento', () => {
@@ -639,9 +693,9 @@ describe('NEG-01 · detalhe, recebimento, devolução e encerramento', () => {
     await user.click(screen.getByRole('checkbox', { name: /Confirmo a retenção/ }))
     await user.click(screen.getByRole('button', { name: 'Revisar encerramento' }))
     expect(screen.getByRole('alert')).toHaveTextContent('Informe o motivo da retenção')
-    expect(screen.getByLabelText('Motivo da retenção')).toHaveFocus()
+    expect(screen.getByLabelText('Motivo para ficar com parte do sinal')).toHaveFocus()
 
-    await user.type(screen.getByLabelText('Motivo da retenção'), 'Combinado com o cliente')
+    await user.type(screen.getByLabelText('Motivo para ficar com parte do sinal'), 'Combinado com o cliente')
     await user.click(screen.getByRole('button', { name: 'Revisar encerramento' }))
     expect(service.closeReservation).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Confirmar cancelamento' }))
@@ -708,7 +762,7 @@ describe('NEG-01 · detalhe, recebimento, devolução e encerramento', () => {
     await user.click(await screen.findByRole('button', { name: 'Cancelar reserva' }))
     await user.type(screen.getByLabelText('Motivo do encerramento'), 'Desistência')
     await user.click(screen.getByRole('checkbox', { name: /Confirmo a retenção/ }))
-    await user.type(screen.getByLabelText('Motivo da retenção'), 'Combinado')
+    await user.type(screen.getByLabelText('Motivo para ficar com parte do sinal'), 'Combinado')
     await user.click(screen.getByRole('button', { name: 'Revisar encerramento' }))
 
     // Outra operação devolveu parte do sinal e o prazo passou.
@@ -736,7 +790,7 @@ describe('NEG-01 · detalhe, recebimento, devolução e encerramento', () => {
     expect(screen.queryByRole('button', { name: /^Confirmar/ })).toBeNull()
 
     await user.click(retain)
-    expect(screen.getByLabelText('Motivo da retenção')).toHaveValue('Combinado')
+    expect(screen.getByLabelText('Motivo para ficar com parte do sinal')).toHaveValue('Combinado')
     await user.click(screen.getByRole('button', { name: 'Revisar encerramento' }))
     await user.click(screen.getByRole('button', { name: 'Confirmar encerramento' }))
 
@@ -856,10 +910,12 @@ describe('NEG-01 · retomada após recarga', () => {
     renderSection(service)
 
     await user.click(screen.getByRole('button', { name: 'Cancelar tentativa anterior' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar cancelamento' }))
     expect(await screen.findByText(/Não foi possível confirmar o cancelamento/)).toBeInTheDocument()
     expect(storedKey()).toBe('neg01-create-antiga')
 
     await user.click(screen.getByRole('button', { name: 'Cancelar tentativa anterior' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar cancelamento' }))
     expect(await screen.findByText(/não poderá mais gravar/)).toBeInTheDocument()
     expect(service.abandonCommand).toHaveBeenLastCalledWith(
       'comp-1',

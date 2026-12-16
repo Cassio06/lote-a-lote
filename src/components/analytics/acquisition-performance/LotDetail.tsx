@@ -194,7 +194,7 @@ export function LotDetail({ lot, report, headingRef, onClose, onOpenAcquisition 
             Ficha · {lot.title}
           </h2>
           <p className={SMALL_TEXT}>
-            {ACQUISITION_TYPE_LABELS[lot.acquisitionType]} · competência da aquisição {formatDate(lot.competenceDate)}
+            {ACQUISITION_TYPE_LABELS[lot.acquisitionType]} · data de referência da aquisição {formatDate(lot.competenceDate)}
             {lot.counterpartyName ? ` · ${lot.counterpartyName}` : ''} · números até {formatDate(report.businessDate)}
           </p>
         </div>
@@ -342,7 +342,7 @@ export function LotDetail({ lot, report, headingRef, onClose, onOpenAcquisition 
       </div>
       <Timeline points={recovery.timeline} partial={coverageIncomplete || declaresPartialHistory(recovery)} />
 
-      <Block title="Resultado realizado" description="Lucro por competência da venda ou troca, com custo alocado por linha. Não é caixa nem projeção.">
+      <Block title="Resultado realizado" description="Lucro por mês de referência da venda ou troca, com custo alocado por linha. Não é caixa nem projeção.">
         {realizedReason ? <Notice tone="attention" role="note">{gapLabel(realizedReason)}</Notice> : null}
         <dl className={GRID}>
           <Stat label="Lucro realizado">
@@ -356,7 +356,7 @@ export function LotDetail({ lot, report, headingRef, onClose, onOpenAcquisition 
           </Stat>
         </dl>
         {realized.byCompetenceMonth.length > 0 ? (
-          <ul aria-label="Resultado por competência" className="flex min-w-0 flex-col gap-1">
+          <ul aria-label="Resultado por mês de referência" className="flex min-w-0 flex-col gap-1">
             {realized.byCompetenceMonth.map((month) => (
               <li key={month.competenceKey} className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
                 <span className="text-[var(--hm-text-secondary)]">{monthLabel(month.competenceKey)}</span>

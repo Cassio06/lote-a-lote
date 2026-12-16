@@ -1,3 +1,4 @@
+import { CancelAttemptButton } from '../ui/ConfirmDialog'
 import { useEffect, useRef } from 'react'
 import { formatBrlCents, formatIsoDatePtBr, formatTimestampPtBr } from '../../domain/acquisitions'
 import { parseMoneyCents } from '../../domain/contracts'
@@ -28,9 +29,9 @@ const COMMAND_COPY: Record<
     resend: 'Reenviar mesmo recebimento',
   },
   record_sale_charge_settlement: {
-    title: 'Liquidação de encargo',
-    sending: 'Enviando liquidação',
-    resend: 'Reenviar mesma liquidação',
+    title: 'Pagamento de taxa ou frete',
+    sending: 'Enviando pagamento',
+    resend: 'Reenviar o mesmo pagamento',
   },
 }
 
@@ -67,7 +68,7 @@ function AttemptPreview({ attempt }: { readonly attempt: SaleAttempt }) {
         <dl className={FACTS_GRID}>
           <Fact label="Valor pago pelo cliente" value={formatBrlCents(payload.grossAmountCents)} />
           <Fact
-            label="Retido na fonte"
+            label="Taxa e frete descontados do pagamento"
             value={formatBrlCents(
               parseMoneyCents((payload.withheldFeeCents ?? 0) + (payload.withheldFreightCents ?? 0)),
             )}
@@ -213,14 +214,13 @@ export function PendingSaleCommandPanel({
                 {copy.resend}
               </button>
             ) : null}
-            <button
-              type="button"
+            <CancelAttemptButton
               disabled={busy}
-              onClick={() => void controller.abandon()}
+              onConfirm={() => void controller.abandon()}
               className={SECONDARY_BUTTON}
             >
               Cancelar tentativa anterior
-            </button>
+            </CancelAttemptButton>
           </>
         ) : null}
         {saleId && saleId !== viewedSaleId ? (

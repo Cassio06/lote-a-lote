@@ -1,8 +1,3 @@
-.acquisition-table-scroll {
-  min-width: 0;
-  overflow-x: auto;
-}
-
 .acquisition-wizard-footer {
   position: sticky;
   bottom: calc(4.5rem + env(safe-area-inset-bottom));
@@ -25,89 +20,8 @@
   }
 }
 
-@media (min-width: 641px) {
-  .acquisition-list {
-    padding: 1.5rem;
-    border: 1px solid var(--hm-border);
-    border-radius: 1rem;
-    background: var(--hm-surface);
-  }
-}
-
 @media (min-width: 1024px) {
   .acquisition-wizard-footer {
     bottom: 0;
-  }
-}
-
-.acquisition-table {
-  width: 100%;
-  text-align: left;
-  font-size: 0.875rem;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-.acquisition-table thead {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  letter-spacing: 0.025em;
-  color: var(--hm-text-muted);
-  text-transform: uppercase;
-}
-
-.acquisition-table th,
-.acquisition-table td {
-  padding: 0.75rem 0.5rem;
-}
-
-.acquisition-table tbody tr {
-  border-top: 1px solid var(--hm-border-strong);
-}
-
-@media (max-width: 640px) {
-  .acquisition-table-cards,
-  .acquisition-table-cards tbody {
-    display: block;
-  }
-
-  .acquisition-table-cards thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-
-  .acquisition-table-cards tbody {
-    display: grid;
-    gap: 1rem;
-  }
-
-  .acquisition-table-cards tbody tr {
-    display: grid;
-    gap: 0.5rem;
-    padding: 1rem;
-    background: var(--hm-surface);
-    border: 1px solid var(--hm-border);
-    border-radius: 1rem;
-  }
-
-  .acquisition-table-cards tbody :is(th, td) {
-    padding: 0;
-  }
-
-  .acquisition-table-cards td[data-label] {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.5rem;
-    text-align: right;
-  }
-
-  .acquisition-table-cards td[data-label]::before {
-    content: attr(data-label) / "";
-    color: var(--hm-text-secondary);
-    text-align: left;
   }
 }

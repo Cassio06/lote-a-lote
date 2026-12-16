@@ -1,7 +1,7 @@
 /**
  * Verificação E2E real no App + Supabase efêmero + Chromium headless para a confirmação
  * da abertura (MIG-03):
- * - Fluxo real: login → Importação → CSV sintético → mapeamento → prévia → 5. Abertura →
+ * - Fluxo real: login → Importação → CSV sintético → mapeamento → prévia → 5. Estoque e saldos iniciais →
  *   conferência → ciência explícita por teclado (Space) → envio por teclado (Enter).
  * - Resposta perdida (Fetch interceptado em Response após commit no Postgres) → marcador
  *   estritamente opaco em sessionStorage (sem payload) → F5 (Page.reload) → redirecionamento
@@ -541,7 +541,7 @@ async function assertLayout(cdp, label, mobileNav) {
   if (metrics.scrollWidth > metrics.width) {
     throw new Error(`Overflow horizontal em "${label}": scrollWidth=${metrics.scrollWidth} > ${metrics.width}`)
   }
-  if (mobileNav && (metrics.navCount !== 6 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width)) {
+  if (mobileNav && (metrics.navCount !== 5 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width)) {
     throw new Error(`Navegação inferior inválida em "${label}": ${JSON.stringify(metrics)}`)
   }
   return metrics
@@ -562,8 +562,8 @@ async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, descript
 
   await uploadFile(cdp, csvPath)
   await clickButton(cdp, 'Avançar para o mapeamento', 'main', false)
-  await clickButton(cdp, 'Gerar prévia em memória', 'main', true)
-  await waitForText(cdp, 'Revisar a prévia em memória')
+  await clickButton(cdp, 'Gerar prévia (não grava nada)', 'main', true)
+  await waitForText(cdp, 'Revisar a prévia, que não grava nada')
 
   // Inclui também a linha 3 (sem custo/data) e a linha 4 (reservado) na seleção da prévia.
   await cdp.eval(`(() => {
@@ -575,7 +575,7 @@ async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, descript
     }
   })()`)
 
-  await clickButton(cdp, '5. Abertura', 'main', true)
+  await clickButton(cdp, '5. Estoque e saldos iniciais', 'main', true)
   await waitForText(cdp, 'Data de referência e fonte')
 
   await setInputByLabel(cdp, 'Data de referência', referenceDateIso)
@@ -639,7 +639,7 @@ async function fillOpeningFormAndReview(cdp, csvPath, referenceDateIso, descript
   await waitForText(cdp, 'Lançamentos de caixa até o corte')
   await waitForText(cdp, 'Base mensal até o corte')
   if (expectedMonthly) {
-    await waitForText(cdp, 'Competência inicial')
+    await waitForText(cdp, 'Primeiro mês de referência')
     await waitForText(cdp, 'candidata a ser guardada como prova da abertura')
   } else {
     await waitForText(cdp, 'Não há histórico mensal até o corte.')
@@ -703,7 +703,7 @@ async function verifyMonthlyEvidence(pgClient, { companyId, label, ui, reviewPro
   if (reviewProof?.status !== 'available') problems.push(`revisão não devolveu available: ${JSON.stringify(reviewProof)}`)
   if (evidence.source_months_digest !== reviewProof?.sourceMonthsDigest) problems.push('digest gravado difere do devolvido pela revisão')
   if (ui.facts['Resumo da base (início)'] !== evidence.source_months_digest.slice(0, 12)) problems.push('digest exibido difere do gravado')
-  if (ui.facts['Competência inicial'] !== expected.windowLabel || evidence.window_from !== expected.windowFromMonth) problems.push('competência inicial divergente')
+  if (ui.facts['Primeiro mês de referência'] !== expected.windowLabel || evidence.window_from !== expected.windowFromMonth) problems.push('competência inicial divergente')
   if (reviewProof?.windowFromMonth !== expected.windowFromMonth) problems.push('competência da revisão divergente')
   if (String(evidence.month_count) !== ui.facts['Meses na base'] || evidence.month_count !== expected.monthCount) problems.push('número de meses divergente')
   if (reviewProof?.monthCount !== expected.monthCount) problems.push('monthCount da revisão divergente')
@@ -1082,7 +1082,7 @@ async function verifyOpeningSettlements(cdp, sidebar, net, db, companyId, today)
       throw new Error('Estorno não retirou a perda no Painel')
     }
     await selectDashboardSource(cdp, 'Operações do aplicativo')
-    await waitForText(cdp, 'Resultado por competência')
+    await waitForText(cdp, 'Resultado por mês de venda')
   }
   await openFinance()
   await clickButton(cdp, 'Não vou receber', panel)
@@ -1186,10 +1186,17 @@ function competenceLabel(key) {
 async function openDashboard(cdp, sidebar) {
   await clickButton(cdp, 'Início', sidebar, true)
   await waitForText(cdp, 'Para hoje')
+  await openDashboardAnalyses(cdp)
+}
+
+async function openDashboardAnalyses(cdp) {
+  await waitForCondition(cdp, "Boolean(document.querySelector('#hm-dash-analyses > summary'))", 'análises do Início disponíveis')
+  await cdp.eval("document.querySelector('#hm-dash-analyses:not([open]) > summary')?.click()")
 }
 
 /** Escolhe a fonte no recorte do Painel e aplica; não faz nada quando a fonte já é a escolhida. */
 async function selectDashboardSource(cdp, sourceText) {
+  await openDashboardAnalyses(cdp)
   const formSelector = 'form[aria-label="Recorte e filtros do Painel"]'
   const toggleExpanded = `Array.from(document.querySelectorAll('button[aria-expanded]')).some((b) => (b.innerText || '').trim().startsWith('Recorte e filtros') && b.getAttribute('aria-expanded') === 'true')`
   if (!(await cdp.eval(toggleExpanded))) await clickButton(cdp, 'Recorte e filtros', 'main', false)
@@ -1242,7 +1249,7 @@ async function readIntegrity(cdp) {
       text: sectionText,
       months: Array.from(section.querySelectorAll('li'), (li) => clean(li.textContent)),
       cardRest: clean(unchangedContent?.textContent),
-      historicalStatuses: Array.from(card?.querySelectorAll('ul[aria-label="Situação de cada competência no consolidado"] li') ?? [], (li) => clean(li.textContent)),
+      historicalStatuses: Array.from(card?.querySelectorAll('ul[aria-label="Situação de cada mês no consolidado"] li') ?? [], (li) => clean(li.textContent)),
     };
   })()`)
   if (!result) throw new Error('Seção "Base mensal da abertura" ausente')
@@ -1338,7 +1345,7 @@ function verifyExpensesCardWithRent(card, seededMonth, label) {
   if (card.month !== competenceLabel(seededMonth) || !card.options.includes(competenceLabel(seededMonth))) problems.push('competência')
   if (card.tiles.length !== 3) problems.push('quantidade de blocos')
   if (legacy?.title !== 'Despesas das planilhas' || legacy.summary !== '1 despesa · R$ 1.200,00' ||
-    legacy.items.length !== 1 || legacy.items[0] !== 'Aluguel R$ 1.200,00 Só competência mensal') problems.push('fonte legada')
+    legacy.items.length !== 1 || legacy.items[0] !== 'Aluguel R$ 1.200,00 Somente o mês informado') problems.push('fonte legada')
   if (operational?.title !== 'Despesas do aplicativo' || operational.summary !== '2 despesas · R$ 2.400,00' ||
     operational.items.length !== 2 ||
     operational.items[0] !== `Aluguel R$ 1.200,00 ${dayLabel('05')} · Registrada depois da abertura` ||
@@ -1348,7 +1355,7 @@ function verifyExpensesCardWithRent(card, seededMonth, label) {
   for (const day of ['05', '20']) {
     const matching = pairs.filter((pair) => pair.includes(pairText(day)))
     const [pair] = matching
-    if (matching.length !== 1 || !pair.includes('Planilha: Aluguel · Só competência mensal') || !pair.includes(pairText(day)) ||
+    if (matching.length !== 1 || !pair.includes('Planilha: Aluguel · Somente o mês informado') || !pair.includes(pairText(day)) ||
       !pair.includes('Mesmo valor · Mesmo rótulo · Pendente de conferência')) problems.push(`par ${day}`)
   }
   if (card.emptyCandidates) problems.push('sem pares')
@@ -1442,7 +1449,7 @@ function verifyChangedDiagnostic(changed, unchanged, monthly, label) {
 }
 
 async function verifyDashboardCash(cdp, sidebar, openingCash) {
-  await clickButton(cdp, 'Início', sidebar, true)
+  await openDashboard(cdp, sidebar)
   await waitForCondition(cdp, `(() => {
     const situation = document.querySelector('section[aria-labelledby="hm-dash-situation"]');
     const tile = Array.from(situation?.querySelectorAll('dt') ?? []).find((dt) => dt.textContent === 'Saldo de caixa');
@@ -1647,7 +1654,7 @@ async function main() {
     const reviewProofA = await waitForReviewProof(cdp, 1)
     const uiMonthlyA = await readMonthlyRegion(cdp)
     if (
-      uiMonthlyA.facts['Competência inicial'] !== monthly.windowLabel ||
+      uiMonthlyA.facts['Primeiro mês de referência'] !== monthly.windowLabel ||
       uiMonthlyA.facts['Meses na base'] !== String(monthly.monthCount) ||
       !uiMonthlyA.text.includes('Nenhum valor financeiro é mostrado aqui')
     ) {
@@ -1977,7 +1984,7 @@ async function main() {
       throw new Error(`Revisão da Empresa B deveria devolver apenas {status:'empty'}: ${JSON.stringify(reviewProofB)}`)
     }
     const uiMonthlyB = await readMonthlyRegion(cdp)
-    if (uiMonthlyB.facts['Competência inicial'] !== undefined || uiMonthlyB.facts['Meses na base'] !== undefined) {
+    if (uiMonthlyB.facts['Primeiro mês de referência'] !== undefined || uiMonthlyB.facts['Meses na base'] !== undefined) {
       throw new Error(`Empresa B não pode exibir competência nem meses: ${JSON.stringify(uiMonthlyB)}`)
     }
     await cdp.eval(`(() => {

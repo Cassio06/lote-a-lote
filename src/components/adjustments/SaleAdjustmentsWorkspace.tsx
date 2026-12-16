@@ -11,6 +11,7 @@
  * - Depois de confirmar, o fluxo volta ao histórico e a venda é relida.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useToast } from '../ui/Toast'
 import { SALE_ADJUSTMENT_KIND_LABELS } from '../../domain/sales'
 import type {
   RecordSaleAdjustmentInput,
@@ -151,13 +152,16 @@ export function SaleAdjustmentsWorkspace({
   }
 
   // Fora da renderização: invalida leituras em curso e pede a releitura da venda gravada.
+  const { show } = useToast()
   const lastConfirmedRef = useRef(snapshot.confirmed)
   useEffect(() => {
     if (lastConfirmedRef.current === snapshot.confirmed) return
     lastConfirmedRef.current = snapshot.confirmed
+    const kind = snapshot.resolution?.commandType
+    show(kind === 'record_sale_refund' ? 'Reembolso registrado.' : kind === 'record_sale_charge_recovery' ? 'Valor recuperado registrado.' : 'Ajuste da venda registrado.', 'success')
     requestRef.current += 1
     onReloadSale()
-  }, [onReloadSale, snapshot.confirmed])
+  }, [onReloadSale, show, snapshot.confirmed, snapshot.resolution])
 
   const open = flow.kind !== 'overview'
   useEffect(() => {
@@ -407,7 +411,7 @@ export function SaleAdjustmentsWorkspace({
       <Panel
         id={headingId}
         title="Ajustes pós-venda"
-        note="A venda original nunca é reescrita. Cada ajuste vira um fato novo, com data e competência próprias."
+        note="A venda original nunca é reescrita. Cada ajuste vira um fato novo, com data e mês de referência próprias."
       >
         {noticeBlock}
         {lockReason ? (

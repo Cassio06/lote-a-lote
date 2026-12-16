@@ -1,3 +1,7 @@
+import { DataTable } from '../ui/DataTable'
+import { RecordValue } from '../reservations/RecordValue'
+import { InfoHint } from '../ui/InfoHint'
+import { StatStrip } from '../ui/StatStrip'
 import { PageHeader } from '../layout/PageHeader'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -24,13 +28,13 @@ import {
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ArrowLeftIcon, RefreshIcon } from '../Icons'
 import { describeMethod, plural } from '../reservations/reservationFormat'
-import { FACTS_GRID, Fact, Notice, Panel } from '../reservations/reservationUi'
+import { FACTS_GRID, Fact, Panel } from '../reservations/reservationUi'
 import type { PendingSaleController, PendingSaleSnapshot } from './pendingSaleController'
 import { SaleChargeForm } from './SaleChargeForm'
 import { describeProfitGap, formatCompetence, formatProfit } from './saleFormat'
 import { SaleWarranty } from './Warranties'
 import { SaleReceiptForm } from './SaleReceiptForm'
-import { ActionBar, ChargeBadge, OriginBadge, ReadError, ReceivableBadge, SummaryItem } from './saleUi'
+import { ChargeBadge, Disclosure, OriginBadge, ReadError, ReceivableBadge } from './saleUi'
 
 interface SaleDetailViewProps {
   readonly companyId: string
@@ -44,6 +48,7 @@ interface SaleDetailViewProps {
   readonly inventoryService?: ItemVersionSource | null
   readonly backLabel: string
   readonly onBack: () => void
+  readonly onCreateDirect: () => void
   readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
   readonly onOpenReservation?: (reservationId: string) => void
@@ -59,7 +64,6 @@ interface DetailLoad {
 
 type ActionMode = { readonly kind: 'receipt' } | { readonly kind: 'charge'; readonly chargeId: string }
 
-const ITEM = 'hm-surface-subtle flex min-w-0 flex-col gap-2 rounded-xl p-3.5'
 const SMALL = 'text-xs break-words text-[var(--hm-text-secondary)]'
 const CASH_ID = 'font-mono text-[11px] break-all text-[var(--hm-text-muted)]'
 const BLOCK_TITLE = 'text-sm font-bold text-[var(--hm-text)]'
@@ -75,6 +79,7 @@ export function SaleDetailView({
   inventoryService = null,
   backLabel,
   onBack,
+  onCreateDirect,
   onOpenInventoryItem,
   onOpenAcquisition,
   onOpenReservation,
@@ -154,7 +159,13 @@ export function SaleDetailView({
   const closeAction = () => setMode(null)
 
   const sale = detail?.sale ?? null
+  const title = sale?.customerName ? 'Venda para ' + sale.customerName : 'Venda sem cliente informado'
+  const firstItem = detail?.lines[0]
+  const stockReturn = backLabel === 'Voltar ao item no estoque' || backLabel === 'Voltar ao estoque'
+  const openStock = stockReturn ? onBack : onOpenInventoryItem && firstItem
+    ? () => onOpenInventoryItem(firstItem.itemId) : null
   const openCharge = detail?.charges.find((charge) => charge.remainingAmountCents > 0)
+  const overdueChargeCount = detail?.charges.filter((charge) => charge.isOverdue).length ?? 0
   const formProps = detail
     ? { companyId, detail, controller, snapshot, outdated, onClose: closeAction }
     : null
@@ -164,10 +175,10 @@ export function SaleDetailView({
 
   const navigationActions = (
     <>
-      <button type="button" onClick={onBack} className={SECONDARY_BUTTON}>
+      {(!stockReturn || !detail) && <button type="button" onClick={onBack} className={SECONDARY_BUTTON}>
         <ArrowLeftIcon className="h-4 w-4 shrink-0" />
         <span>{backLabel}</span>
-      </button>
+      </button>}
       <button type="button" onClick={reload} disabled={reloading} className={SECONDARY_BUTTON}>
         <RefreshIcon className="h-4 w-4 shrink-0" />
         <span>{reloading && detail ? 'Atualizando...' : 'Atualizar'}</span>
@@ -176,12 +187,12 @@ export function SaleDetailView({
   )
 
   return (
-    <div className="flex min-w-0 flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-3">
       {detail && sale ? (
         <PageHeader
-          title={`Venda para ${sale.customerName ?? 'cliente não informado'}`}
+          title={title}
           headingRef={headingRef}
-          context={<>Entrega em {formatIsoDatePtBr(sale.deliveryDate)} · competência{' '}
+          context={<>Entrega em {formatIsoDatePtBr(sale.deliveryDate)} · mês da venda{' '}
               {formatCompetence(sale.competenceYear, sale.competenceMonth)}</>}
           actions={navigationActions}
         />
@@ -207,96 +218,77 @@ export function SaleDetailView({
 
       {detail && sale ? (
         <>
-          <section
-            aria-label={`Venda para ${sale.customerName ?? 'cliente não informado'}`}
-            className="hm-surface flex flex-col gap-5 rounded-2xl p-4 sm:p-6"
-          >
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <OriginBadge origin={sale.originKind} />
-                <ReceivableBadge
-                  status={sale.receivableStatus}
-                  overdue={sale.overdueInstallmentCount > 0}
-                />
-                <ChargeBadge status={sale.chargeSettlementStatus} />
-              </div>
-
-              {sale.customerContact ? <p className={SMALL}>{sale.customerContact}</p> : null}
-              <p className="text-xs text-[var(--hm-text-muted)]">
-                Data da empresa: {formatIsoDatePtBr(detail.businessDate)} ({detail.timezone})
-                {sale.salesChannel ? ` · Canal: ${SALE_CHANNEL_LABELS[sale.salesChannel]}` : ''}
-                {sale.salesChannelNote ? ` (${sale.salesChannelNote})` : ''}
+          <section aria-label="Resumo da venda" className="hm-surface flex min-w-0 flex-col gap-3 rounded-2xl p-4 sm:p-5">
+            <div className="flex flex-wrap items-center gap-2">
+              <OriginBadge origin={sale.originKind} />
+              <ReceivableBadge
+                status={sale.receivableStatus}
+                overdue={sale.overdueInstallmentCount > 0}
+              />
+              <ChargeBadge status={sale.chargeSettlementStatus} />
+            </div>
+            <StatStrip items={[
+              { label: 'Peças', value: sale.itemCount },
+              { label: 'Valor cobrado', value: formatBrlCents(sale.chargedAmountCents, 'Sem dado') },
+              { label: 'Recebido', value: formatBrlCents(sale.totalReceivableSettledCents, 'Sem dado'),
+                hint: <InfoHint label="Sobre o valor recebido">Valor bruto pago pelo cliente, incluindo o sinal aproveitado da reserva. Consulte Devolução e estorno para ver eventuais reembolsos.</InfoHint> },
+              { label: 'A receber', value: formatBrlCents(sale.receivableRemainingCents, 'Sem dado'),
+                note: sale.nextDueDate && sale.receivableRemainingCents > 0
+                  ? 'Próxima previsão em ' + formatIsoDatePtBr(sale.nextDueDate) : undefined },
+              { label: 'Lucro', value: formatProfit(sale.profitCents),
+                note: describeProfitGap(sale.costCompleteness, sale.unknownCostItemCount, sale.itemCount) ?? undefined },
+              ...(openCharge ? [{
+                label: 'Taxa e frete a pagar',
+                value: formatBrlCents(sale.chargesRemainingTotalCents, 'Sem dado'),
+                note: overdueChargeCount > 0
+                  ? plural(overdueChargeCount, 'pagamento vencido', 'pagamentos vencidos') : undefined,
+              }] : []),
+            ]} />
+            {firstItem ? (
+              <p className={SMALL}>
+                {firstItem.sku} · {firstItem.title}
+                {detail.lines.length > 1 ? ' e mais ' + plural(detail.lines.length - 1, 'peça', 'peças') : null}
               </p>
-              {sale.notes ? <p className={`mt-1 ${SMALL}`}>{sale.notes}</p> : null}
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <h2 className={BLOCK_TITLE}>Resultado por competência</h2>
-              <dl className={FACTS_GRID}>
-                <Fact label="Bruto" value={formatBrlCents(sale.grossAmountCents)} />
-                <Fact label="Desconto" value={formatBrlCents(sale.discountAmountCents)} />
-                <Fact label="Valor cobrado" value={formatBrlCents(sale.chargedAmountCents)} />
-                <Fact label="Taxa" value={formatBrlCents(sale.feeAmountCents)} />
-                <Fact label="Frete suportado" value={formatBrlCents(sale.sellerFreightAmountCents)} />
-                <Fact label="Receita líquida" value={formatBrlCents(sale.netRevenueAmountCents)} />
-                <Fact
-                  label="Custo"
-                  value={formatBrlCents(sale.totalCostCents, 'Indisponível')}
-                />
-                <Fact
-                  label="Lucro"
-                  value={formatProfit(sale.profitCents)}
-                  note={
-                    describeProfitGap(sale.costCompleteness, sale.unknownCostItemCount, sale.itemCount) ??
-                    (margin === null ? undefined : `Margem ${margin.toLocaleString('pt-BR')}%`)
-                  }
-                />
-              </dl>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <h2 className={BLOCK_TITLE}>Recebível do cliente</h2>
-              <dl className={FACTS_GRID}>
-                <Fact
-                  label="Sinal já creditado"
-                  value={formatBrlCents(sale.carriedReservationDepositCents)}
-                  note={sale.carriedReservationDepositCents > 0 ? 'Entrou nas datas originais' : undefined}
-                />
-                <Fact label="Recebido nesta venda" value={formatBrlCents(sale.directReceiptsGrossCents)} />
-                <Fact label="Quitado" value={formatBrlCents(sale.totalReceivableSettledCents)} />
-                <Fact
-                  label="Saldo a receber"
-                  value={formatBrlCents(sale.receivableRemainingCents)}
-                  note={
-                    sale.nextDueDate && sale.receivableRemainingCents > 0
-                      ? `Próxima previsão: ${formatIsoDatePtBr(sale.nextDueDate)}`
-                      : undefined
-                  }
-                />
-              </dl>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <h2 className={BLOCK_TITLE}>Caixa efetivo</h2>
-              <dl className={FACTS_GRID}>
-                <Fact
-                  label="Entradas líquidas"
-                  value={formatBrlCents(sale.totalCashCollectedCents)}
-                  note="Sinal creditado e recebimentos"
-                />
-                <Fact label="Retido na fonte" value={formatBrlCents(sale.chargesWithheldTotalCents)} />
-                <Fact
-                  label="Encargos pagos à parte"
-                  value={formatBrlCents(sale.chargesPaidSeparatelyTotalCents)}
-                />
-                <Fact label="Efeito no caixa" value={formatBrlCents(sale.netCashEffectCents)} />
-              </dl>
-            </div>
-
-            {onOpenFinance ? (
-              <button type="button" onClick={onOpenFinance} className={`${SECONDARY_BUTTON} self-start`}>
-                Ver caixa no Financeiro
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={onCreateDirect}
+                disabled={locked || mode !== null || adjustmentOpen || warrantyOpen} className={PRIMARY_BUTTON}>
+                Nova venda
               </button>
+              {openStock ? (
+                <button type="button" onClick={openStock}
+                  disabled={locked || mode !== null || adjustmentOpen || warrantyOpen} className={SECONDARY_BUTTON}>
+                  Voltar ao estoque
+                </button>
+              ) : null}
+            </div>
+            {mode === null && !adjustmentOpen && !warrantyOpen && (sale.receivableRemainingCents > 0 || openCharge) ? (
+              <div className="flex flex-wrap gap-2">
+                {sale.receivableRemainingCents > 0 ? (
+                  <button
+                    type="button"
+                    id="acao-receber"
+                    disabled={locked || outdated}
+                    onClick={(event) => openAction({ kind: 'receipt' }, event.currentTarget)}
+                    className={SECONDARY_BUTTON}
+                  >
+                    Registrar recebimento
+                  </button>
+                ) : null}
+                {openCharge ? (
+                  <button
+                    type="button"
+                    id="acao-liquidar"
+                    disabled={locked || outdated}
+                    onClick={(event) =>
+                      openAction({ kind: 'charge', chargeId: openCharge.id }, event.currentTarget)
+                    }
+                    className={SECONDARY_BUTTON}
+                  >
+                    Pagar taxa ou frete
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </section>
 
@@ -307,336 +299,319 @@ export function SaleDetailView({
             <SaleChargeForm key={mode.chargeId} {...formProps} initialChargeId={mode.chargeId} />
           ) : null}
 
-          <Panel
-            id="titulo-unidades-vendidas"
-            title={`Unidades (${detail.lines.length})`}
-            note="Valores rateados em centavos pelo servidor, com a origem de cada unidade."
+          <Disclosure
+            summary="Recebimentos, taxas e frete"
           >
-            <ul className="flex flex-col gap-2.5">
-              {detail.lines.map((line) => (
-                <SaleLine
-                  key={line.id}
-                  line={line}
-                  onOpenInventoryItem={onOpenInventoryItem}
-                  onOpenAcquisition={onOpenAcquisition}
-                  onOpenExchange={onOpenExchange}
-                />
-              ))}
-            </ul>
-          </Panel>
-
-          {service.queryWarranties && service.recordWarranty && (
-            <SaleWarranty key={requestKey} companyId={companyId} service={service} controller={controller}
-              detail={detail} locked={locked || outdated || mode !== null || adjustmentOpen} onRefresh={reload}
-              onFlowOpenChange={setWarrantyOpen} />
-          )}
-
-          {detail.conversionSource ? (
-            <Panel
-              id="titulo-sinal-reserva"
-              title="Reserva convertida"
-              note="Os recebimentos abaixo já estavam no caixa; a conversão não criou nova entrada."
-            >
-              <dl className={FACTS_GRID}>
-                <Fact
-                  label="Valor combinado na reserva"
-                  value={formatBrlCents(detail.conversionSource.reservationAgreedAmountCents)}
-                />
-                <Fact
-                  label="Recebido"
-                  value={formatBrlCents(detail.conversionSource.reservationTotalReceivedCents)}
-                />
-                <Fact
-                  label="Devolvido"
-                  value={formatBrlCents(detail.conversionSource.reservationTotalRefundedCents)}
-                />
-                <Fact
-                  label="Sinal líquido creditado"
-                  value={formatBrlCents(detail.conversionSource.reservationNetDepositCents)}
-                />
-              </dl>
-              <ul aria-label="Recibos da reserva" className="flex flex-col gap-2.5">
-                {detail.carriedReservationPayments.map((payment) => (
-                  <li key={payment.reservationPaymentId} className={`${ITEM} tabular-nums`}>
-                    <p className="text-sm font-bold break-words text-[var(--hm-text)]">
-                      {formatBrlCents(payment.netAppliedCents)} creditado · recebido em{' '}
-                      {formatIsoDatePtBr(payment.effectiveDate)}
-                    </p>
-                    <p className={SMALL}>
-                      {describeMethod(payment.paymentMethod)} ·{' '}
-                      {RECONCILIATION_STATUS_LABELS[payment.reconciliationStatus]} · original{' '}
-                      {formatBrlCents(payment.originalAmountCents)}
-                      {payment.refundedAmountCents > 0
-                        ? `, devolvido ${formatBrlCents(payment.refundedAmountCents)}`
-                        : ''}
-                    </p>
-                    <p className={CASH_ID}>Entrada de caixa: {payment.cashEntryId}</p>
-                  </li>
-                ))}
-              </ul>
-              {onOpenReservation ? (
-                <button
-                  type="button"
-                  onClick={() => onOpenReservation(detail.conversionSource!.reservationId)}
-                  className={`${SECONDARY_BUTTON} self-start`}
+            <div className="flex min-w-0 flex-col gap-3 pb-4">
+              {detail.conversionSource ? (
+                <Panel compact
+                  id="titulo-sinal-reserva"
+                  title="Reserva convertida"
+                  note="Os recebimentos abaixo já estavam no caixa; a conversão não criou nova entrada."
                 >
-                  Ver reserva
-                </button>
+                  <dl className={FACTS_GRID}>
+                    <Fact
+                      label="Valor combinado na reserva"
+                      value={formatBrlCents(detail.conversionSource.reservationAgreedAmountCents)}
+                    />
+                    <Fact
+                      label="Recebido"
+                      value={formatBrlCents(detail.conversionSource.reservationTotalReceivedCents)}
+                    />
+                    <Fact
+                      label="Devolvido"
+                      value={formatBrlCents(detail.conversionSource.reservationTotalRefundedCents)}
+                    />
+                    <Fact
+                      label="Sinal líquido creditado"
+                      value={formatBrlCents(detail.conversionSource.reservationNetDepositCents)}
+                    />
+                  </dl>
+                  <DataTable label="Recibos da reserva" rows={detail.carriedReservationPayments}
+                    rowKey={(payment) => payment.reservationPaymentId}
+                    columns={[
+                      { label: 'Data do recebimento', cell: (payment) => formatIsoDatePtBr(payment.effectiveDate) },
+                      { label: 'Pagamento', cell: (payment) => (
+                        <RecordValue note={RECONCILIATION_STATUS_LABELS[payment.reconciliationStatus]}>
+                          {describeMethod(payment.paymentMethod)}
+                        </RecordValue>
+                      ) },
+                      { label: 'Creditado', numeric: true, cell: (payment) => formatBrlCents(payment.netAppliedCents, 'Sem dado') },
+                      { label: 'Original', numeric: true, cell: (payment) => formatBrlCents(payment.originalAmountCents, 'Sem dado') },
+                      { label: 'Devolvido', numeric: true, cell: (payment) => formatBrlCents(payment.refundedAmountCents, 'Sem dado') },
+                      { label: 'Entrada de caixa', cell: (payment) => <span className={CASH_ID}>Entrada de caixa: {payment.cashEntryId}</span> },
+                    ]}
+                  />
+                  {onOpenReservation ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenReservation(detail.conversionSource!.reservationId)}
+                      className={`${SECONDARY_BUTTON} self-start`}
+                    >
+                      Ver reserva
+                    </button>
+                  ) : null}
+                </Panel>
               ) : null}
-            </Panel>
-          ) : null}
 
-          <Panel
-            id="titulo-previsoes-detalhe"
-            title={`Previsões (${detail.installments.length})`}
-            note="Planejamento e vencimentos. Não movimentam o caixa."
-          >
-            {detail.installments.length === 0 ? (
-              <Notice>Nenhuma previsão informada.</Notice>
-            ) : (
-              <ol className="flex flex-col gap-2.5">
-                {detail.installments.map((installment) => (
-                  <li key={installment.id} className={ITEM}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="min-w-0 text-sm font-bold break-words text-[var(--hm-text)]">
-                        {installment.sequenceNumber}. {installment.label ?? 'Previsão'} · vence em{' '}
-                        {formatIsoDatePtBr(installment.dueDate)}
-                      </p>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                          installment.isOverdue
-                            ? 'hm-badge-attention'
-                            : installment.status === 'received'
-                              ? 'hm-badge-gain'
-                              : 'hm-badge-action'
-                        }`}
-                      >
-                        {SALE_INSTALLMENT_STATUS_LABELS[installment.status]}
-                        {installment.isOverdue && installment.status !== 'overdue' ? ' · Vencida' : ''}
+              <Panel compact
+                id="titulo-previsoes-detalhe"
+                title={`Previsões (${detail.installments.length})`}
+                note="Planejamento e vencimentos. Não movimentam o caixa."
+              >
+                <DataTable label="Previsões" rows={detail.installments} rowKey={(item) => item.id}
+                  empty="Nenhuma previsão informada."
+                  columns={[
+                    { label: 'Previsão', cell: (item) => <strong>{item.sequenceNumber}. {item.label ?? 'Previsão'}</strong> },
+                    { label: 'Vencimento', cell: (item) => formatIsoDatePtBr(item.dueDate) },
+                    { label: 'Situação', cell: (item) => (
+                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                        item.isOverdue ? 'hm-badge-attention' : item.status === 'received' ? 'hm-badge-gain' : 'hm-badge-action'
+                      }`}>
+                        {SALE_INSTALLMENT_STATUS_LABELS[item.status]}
+                        {item.isOverdue && item.status !== 'overdue' ? ' · Vencida' : ''}
                       </span>
-                    </div>
-                    <dl className="grid grid-cols-3 gap-2">
-                      <Fact label="Previsto" value={formatBrlCents(installment.expectedAmountCents)} />
-                      <Fact label="Recebido" value={formatBrlCents(installment.receivedAmountCents)} />
-                      <Fact label="Falta" value={formatBrlCents(installment.remainingAmountCents)} />
-                    </dl>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </Panel>
+                    ) },
+                    { label: 'Previsto', numeric: true, cell: (item) => formatBrlCents(item.expectedAmountCents, 'Sem dado') },
+                    { label: 'Recebido', numeric: true, cell: (item) => formatBrlCents(item.receivedAmountCents, 'Sem dado') },
+                    { label: 'Falta', numeric: true, cell: (item) => formatBrlCents(item.remainingAmountCents, 'Sem dado') },
+                  ]}
+                />
+              </Panel>
 
-          <Panel
-            id="titulo-recebimentos-venda"
-            title={`Recebimentos (${detail.receipts.length})`}
-            note="Cada recebimento tem no máximo uma entrada líquida no caixa."
-          >
-            {detail.receipts.length === 0 ? (
-              <Notice>Nenhum recebimento registrado diretamente nesta venda.</Notice>
-            ) : (
-              <ol className="flex flex-col gap-2.5">
-                {detail.receipts.map((receipt) => (
-                  <li key={receipt.id} className={`${ITEM} tabular-nums`}>
-                    <p className="text-sm font-bold break-words text-[var(--hm-text)]">
-                      {formatBrlCents(receipt.grossAmountCents)} em{' '}
-                      {formatIsoDatePtBr(receipt.effectiveDate)} · entrou{' '}
-                      {formatBrlCents(receipt.netCashInflowCents)}
-                    </p>
-                    <p className={SMALL}>
-                      Taxa retida {formatBrlCents(receipt.withheldFeeCents)} · frete retido{' '}
-                      {formatBrlCents(receipt.withheldFreightCents)}
-                    </p>
-                    <p className={SMALL}>
-                      {describeMethod(receipt.paymentMethod)} ·{' '}
-                      {RECONCILIATION_STATUS_LABELS[receipt.reconciliationStatus]}
-                      {receipt.notes ? ` · ${receipt.notes}` : ''}
-                    </p>
-                    <p className={CASH_ID}>
-                      {receipt.cashEntryId
-                        ? `Entrada de caixa: ${receipt.cashEntryId}`
-                        : 'Sem entrada de caixa: valor todo retido'}
-                    </p>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </Panel>
+              <Panel compact
+                id="titulo-recebimentos-venda"
+                title={`Recebimentos (${detail.receipts.length})`}
+                note="Cada recebimento tem no máximo uma entrada líquida no caixa."
+              >
+                <DataTable label="Recebimentos da venda" rows={detail.receipts} rowKey={(receipt) => receipt.id}
+                  empty="Nenhum recebimento registrado diretamente nesta venda."
+                  columns={[
+                    { label: 'Data efetiva', cell: (receipt) => <strong>{formatIsoDatePtBr(receipt.effectiveDate)}</strong> },
+                    { label: 'Pagamento', cell: (receipt) => (
+                      <RecordValue note={RECONCILIATION_STATUS_LABELS[receipt.reconciliationStatus] + (receipt.notes ? ` · ${receipt.notes}` : '')}>
+                        {describeMethod(receipt.paymentMethod)}
+                      </RecordValue>
+                    ) },
+                    { label: 'Recebido', numeric: true, cell: (receipt) => formatBrlCents(receipt.grossAmountCents, 'Sem dado') },
+                    { label: 'Líquido no caixa', numeric: true, cell: (receipt) => formatBrlCents(receipt.netCashInflowCents, 'Sem dado') },
+                    { label: 'Taxa descontada do pagamento', numeric: true, cell: (receipt) => formatBrlCents(receipt.withheldFeeCents, 'Sem dado') },
+                    { label: 'Frete descontado do pagamento', numeric: true, cell: (receipt) => formatBrlCents(receipt.withheldFreightCents, 'Sem dado') },
+                    { label: 'Entrada de caixa', cell: (receipt) => (
+                      <span className={CASH_ID}>{receipt.cashEntryId ?? 'Sem entrada no caixa: todo o valor foi descontado'}</span>
+                    ) },
+                  ]}
+                />
+              </Panel>
 
-          <Panel
-            id="titulo-encargos"
-            title={`Encargos (${detail.charges.length})`}
-            note="Já descontados da receita líquida. O pagamento só afeta o caixa quando acontece."
-          >
-            {detail.charges.length === 0 ? (
-              <Notice>Esta venda não tem taxa nem frete suportado.</Notice>
-            ) : (
-              <ul className="flex flex-col gap-2.5">
-                {detail.charges.map((charge) => (
-                  <li key={charge.id} className={ITEM}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="min-w-0 text-sm font-bold break-words text-[var(--hm-text)]">
-                        {SALE_CHARGE_KIND_LABELS[charge.chargeKind]}
-                      </p>
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                          charge.status === 'settled' ? 'hm-badge-gain' : 'hm-badge-attention'
-                        }`}
-                      >
-                        {SALE_CHARGE_STATUS_LABELS[charge.status]}
-                        {charge.isOverdue ? ' · Vencido' : ''}
+              <Panel compact
+                id="titulo-encargos"
+                title={`Taxa e frete (${detail.charges.length})`}
+                note="Já descontados da receita líquida. O pagamento só afeta o caixa quando acontece."
+              >
+                <DataTable label="Taxa e frete" rows={detail.charges} rowKey={(charge) => charge.id}
+                  empty="Esta venda não tem taxa nem frete suportado."
+                  columns={[
+                    { label: 'Despesa', cell: (charge) => (
+                      <RecordValue note={<>
+                        {charge.counterpartyName ?? 'Favorecido não informado'}
+                        {charge.dueDate ? ` · vence em ${formatIsoDatePtBr(charge.dueDate)}` : ''}
+                      </>}>{SALE_CHARGE_KIND_LABELS[charge.chargeKind]}</RecordValue>
+                    ) },
+                    { label: 'Situação', cell: (charge) => (
+                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                        charge.status === 'settled' ? 'hm-badge-gain' : 'hm-badge-attention'
+                      }`}>
+                        {SALE_CHARGE_STATUS_LABELS[charge.status]}{charge.isOverdue ? ' · Vencido' : ''}
                       </span>
-                    </div>
-                    <p className={SMALL}>
-                      {charge.counterpartyName ?? 'Favorecido não informado'}
-                      {charge.dueDate ? ` · vence em ${formatIsoDatePtBr(charge.dueDate)}` : ''}
-                    </p>
-                    <dl className={FACTS_GRID}>
-                      <Fact label="Valor" value={formatBrlCents(charge.originalAmountCents)} />
-                      <Fact label="Retido" value={formatBrlCents(charge.withheldAmountCents)} />
-                      <Fact label="Pago à parte" value={formatBrlCents(charge.paidSeparatelyCents)} />
-                      <Fact label="Falta" value={formatBrlCents(charge.remainingAmountCents)} />
-                    </dl>
-                    {charge.remainingAmountCents > 0 ? (
-                      <button
-                        type="button"
-                        id={`liquidar-${charge.id}`}
-                        disabled={locked}
-                        onClick={(event) =>
-                          openAction({ kind: 'charge', chargeId: charge.id }, event.currentTarget)
-                        }
-                        aria-label={`Liquidar encargo: ${SALE_CHARGE_KIND_LABELS[charge.chargeKind]}`}
-                        className={`${SECONDARY_BUTTON} self-start`}
-                      >
+                    ) },
+                    { label: 'Valor', numeric: true, cell: (charge) => formatBrlCents(charge.originalAmountCents, 'Sem dado') },
+                    { label: 'Descontado do pagamento', numeric: true, cell: (charge) => formatBrlCents(charge.withheldAmountCents, 'Sem dado') },
+                    { label: 'Pago à parte', numeric: true, cell: (charge) => formatBrlCents(charge.paidSeparatelyCents, 'Sem dado') },
+                    { label: 'Falta', numeric: true, cell: (charge) => formatBrlCents(charge.remainingAmountCents, 'Sem dado') },
+                  ]}
+                  rowActions={detail.charges.some((charge) => charge.remainingAmountCents > 0) ? (charge) => (
+                    charge.remainingAmountCents > 0 ? (
+                      <button type="button" id={`liquidar-${charge.id}`} disabled={locked || outdated || mode !== null || adjustmentOpen || warrantyOpen}
+                        aria-label={`Pagar despesa: ${SALE_CHARGE_KIND_LABELS[charge.chargeKind]}`}
+                        onClick={(event) => openAction({ kind: 'charge', chargeId: charge.id }, event.currentTarget)}
+                        className={SECONDARY_BUTTON}>
                         Liquidar
                       </button>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {detail.chargeSettlements.length > 0 ? (
-              <ol aria-label="Liquidações em separado" className="flex flex-col gap-2.5">
-                {detail.chargeSettlements.map((settlement) => (
-                  <li key={settlement.id} className={`${ITEM} tabular-nums`}>
-                    <p className="text-sm font-bold break-words text-[var(--hm-text)]">
-                      {formatBrlCents(settlement.amountCents)} em{' '}
-                      {formatIsoDatePtBr(settlement.effectiveDate)} ·{' '}
-                      {SALE_CHARGE_KIND_LABELS[settlement.chargeKind]}
-                    </p>
-                    <p className={SMALL}>
-                      {describeMethod(settlement.paymentMethod)}
-                      {settlement.notes ? ` · ${settlement.notes}` : ''}
-                    </p>
-                    <p className={CASH_ID}>Saída de caixa: {settlement.cashEntryId}</p>
-                  </li>
-                ))}
-              </ol>
-            ) : null}
-          </Panel>
+                    ) : null
+                  ) : undefined}
+                />
+                {detail.chargeSettlements.length > 0 ? (
+                  <DataTable label="Pagamentos feitos à parte" rows={detail.chargeSettlements} rowKey={(settlement) => settlement.id}
+                    columns={[
+                      { label: 'Despesa', cell: (settlement) => SALE_CHARGE_KIND_LABELS[settlement.chargeKind] },
+                      { label: 'Data efetiva', cell: (settlement) => formatIsoDatePtBr(settlement.effectiveDate) },
+                      { label: 'Pagamento', cell: (settlement) => (
+                        <RecordValue note={settlement.notes ?? undefined}>{describeMethod(settlement.paymentMethod)}</RecordValue>
+                      ) },
+                      { label: 'Valor', numeric: true, cell: (settlement) => formatBrlCents(settlement.amountCents, 'Sem dado') },
+                      { label: 'Saída de caixa', cell: (settlement) => <span className={CASH_ID}>{settlement.cashEntryId}</span> },
+                    ]}
+                  />
+                ) : null}
+              </Panel>
+            </div>
+          </Disclosure>
+
+          {service.queryWarranties && service.recordWarranty ? (
+            <SaleWarranty revision={requestKey} companyId={companyId} service={service} controller={controller}
+              detail={detail} locked={locked || outdated || mode !== null || adjustmentOpen} onRefresh={reload}
+              onFlowOpenChange={setWarrantyOpen} />
+          ) : null}
 
           {adjustmentController && adjustmentSnapshot ? (
-            <SaleAdjustmentsWorkspace
-              key={`${detail.sale.id}`}
-              companyId={companyId}
-              detail={detail}
-              controller={adjustmentController}
-              snapshot={adjustmentSnapshot}
-              inventory={inventoryService}
-              outdated={outdated}
-              externalLockReason={
-                snapshot.marker !== null
-                  ? 'Há uma confirmação de venda pendente. Resolva-a antes de iniciar um ajuste.'
-                  : warrantyOpen ? 'Conclua a edição da garantia antes de iniciar um ajuste.' : undefined
-              }
-              onReloadSale={reload}
-              onFlowOpenChange={setAdjustmentOpen}
-            />
+            <Disclosure
+              forceOpen={adjustmentOpen || adjustmentSnapshot.marker !== null}
+              summary={<>
+                Devolução e estorno
+                {adjustmentSnapshot.marker !== null && adjustmentSnapshot.activity !== 'submitting' ? (
+                  <span className="hm-badge-attention ml-2 rounded-lg px-2.5 py-1 text-xs">Confirmação pendente</span>
+                ) : null}
+              </>}
+            >
+              <div className="flex min-w-0 flex-col gap-3 pb-4">
+                <SaleAdjustmentsWorkspace
+                  key={`${detail.sale.id}`}
+                  companyId={companyId}
+                  detail={detail}
+                  controller={adjustmentController}
+                  snapshot={adjustmentSnapshot}
+                  inventory={inventoryService}
+                  outdated={outdated}
+                  externalLockReason={
+                    snapshot.marker !== null
+                      ? 'Há uma confirmação de venda pendente. Resolva-a antes de iniciar um ajuste.'
+                      : warrantyOpen ? 'Conclua a edição da garantia antes de iniciar um ajuste.'
+                      : mode !== null ? 'Conclua a operação de pagamento antes de iniciar um ajuste.' : undefined
+                  }
+                  onReloadSale={reload}
+                  onFlowOpenChange={setAdjustmentOpen}
+                />
+              </div>
+            </Disclosure>
           ) : null}
 
-          {mode === null && !adjustmentOpen && !warrantyOpen ? (
-            <ActionBar
-              summary={
-                <>
-                  <SummaryItem label="A receber" value={formatBrlCents(sale.receivableRemainingCents)} />
-                  <SummaryItem label="Encargos a pagar" value={formatBrlCents(sale.chargesRemainingTotalCents)} />
-                  <SummaryItem label="Lucro" value={formatProfit(sale.profitCents)} />
-                </>
-              }
-            >
-              {sale.receivableRemainingCents > 0 ? (
-                <button
-                  type="button"
-                  id="acao-receber"
-                  disabled={locked}
-                  onClick={(event) => openAction({ kind: 'receipt' }, event.currentTarget)}
-                  className={PRIMARY_BUTTON}
-                >
-                  Registrar recebimento
+          <Disclosure summary="Histórico e detalhes da venda">
+            <div className="flex min-w-0 flex-col gap-3 pb-4">
+              <div className="min-w-0 break-words">
+                {sale.customerContact ? <p className={SMALL}>{sale.customerContact}</p> : null}
+                <p className="text-xs text-[var(--hm-text-muted)]">
+                  Data da empresa: {formatIsoDatePtBr(detail.businessDate)} ({detail.timezone})
+                  {sale.salesChannel ? ` · Canal: ${SALE_CHANNEL_LABELS[sale.salesChannel]}` : ''}
+                  {sale.salesChannelNote ? ` (${sale.salesChannelNote})` : ''}
+                </p>
+                {sale.notes ? <p className={`mt-1 ${SMALL}`}>{sale.notes}</p> : null}
+              </div>
+              <div className="grid min-w-0 gap-4 xl:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-2 xl:row-span-2">
+                  <h2 className={BLOCK_TITLE}>Resultado no mês da entrega</h2>
+                  <StatStrip items={[
+                    { label: 'Antes do desconto', value: formatBrlCents(sale.grossAmountCents, 'Sem dado') },
+                    { label: 'Desconto', value: formatBrlCents(sale.discountAmountCents, 'Sem dado') },
+                    { label: 'Valor cobrado', value: formatBrlCents(sale.chargedAmountCents, 'Sem dado') },
+                    { label: 'Taxa', value: formatBrlCents(sale.feeAmountCents, 'Sem dado') },
+                  ]} />
+                  <StatStrip items={[
+                    { label: 'Frete suportado', value: formatBrlCents(sale.sellerFreightAmountCents, 'Sem dado') },
+                    { label: 'Receita líquida', value: formatBrlCents(sale.netRevenueAmountCents, 'Sem dado') },
+                    { label: 'Custo', value: formatBrlCents(sale.totalCostCents, 'Sem dado') },
+                    { label: 'Lucro', value: sale.profitCents === null ? 'Sem dado' : formatProfit(sale.profitCents), note: describeProfitGap(sale.costCompleteness, sale.unknownCostItemCount, sale.itemCount) ??
+                      (margin === null ? undefined : `Margem ${margin.toLocaleString('pt-BR')}%`) },
+                  ]} />
+                </div>
+
+                <div className="flex min-w-0 flex-col gap-2">
+                  <h2 className={BLOCK_TITLE}>A receber do cliente</h2>
+                  <StatStrip items={[
+                    { label: 'Sinal já creditado', value: formatBrlCents(sale.carriedReservationDepositCents, 'Sem dado'), note: sale.carriedReservationDepositCents > 0 ? 'Entrou nas datas originais' : undefined },
+                    { label: 'Recebido nesta venda', value: formatBrlCents(sale.directReceiptsGrossCents, 'Sem dado') },
+                    { label: 'Quitado', value: formatBrlCents(sale.totalReceivableSettledCents, 'Sem dado') },
+                    { label: 'Saldo a receber', value: formatBrlCents(sale.receivableRemainingCents, 'Sem dado'), note: sale.nextDueDate && sale.receivableRemainingCents > 0
+                      ? `Próxima previsão: ${formatIsoDatePtBr(sale.nextDueDate)}`
+                      : undefined },
+                  ]} />
+                </div>
+
+                <div className="flex min-w-0 flex-col gap-2">
+                  <h2 className={BLOCK_TITLE}>Caixa efetivo</h2>
+                  <StatStrip items={[
+                    { label: 'Entradas líquidas', value: formatBrlCents(sale.totalCashCollectedCents, 'Sem dado'), note: 'Sinal creditado e recebimentos' },
+                    { label: 'Taxa e frete descontados do pagamento', value: formatBrlCents(sale.chargesWithheldTotalCents, 'Sem dado') },
+                    { label: 'Taxa e frete pagos à parte', value: formatBrlCents(sale.chargesPaidSeparatelyTotalCents, 'Sem dado') },
+                    { label: 'Efeito no caixa', value: formatBrlCents(sale.netCashEffectCents, 'Sem dado') },
+                  ]} />
+                </div>
+              </div>
+
+              {onOpenFinance ? (
+                <button type="button" onClick={onOpenFinance} className={`${SECONDARY_BUTTON} self-start`}>
+                  Ver caixa no Financeiro
                 </button>
               ) : null}
-              {openCharge ? (
-                <button
-                  type="button"
-                  id="acao-liquidar"
-                  disabled={locked}
-                  onClick={(event) =>
-                    openAction({ kind: 'charge', chargeId: openCharge.id }, event.currentTarget)
-                  }
-                  className={sale.receivableRemainingCents > 0 ? SECONDARY_BUTTON : PRIMARY_BUTTON}
-                >
-                  Liquidar encargo
-                </button>
-              ) : null}
-            </ActionBar>
-          ) : null}
+              <Panel compact
+                id="titulo-unidades-vendidas"
+                title={`Unidades (${detail.lines.length})`}
+                note="Valores rateados em centavos pelo servidor, com a origem de cada unidade."
+              >
+                <DataTable label="Unidades da venda" rows={detail.lines} rowKey={(line) => line.id}
+                  openRow={onOpenInventoryItem ? (line) => ({
+                    label: `Ver no estoque: ${line.sku}`,
+                    onClick: () => onOpenInventoryItem(line.itemId),
+                  }) : undefined}
+                  columns={[
+                    { label: 'Unidade', cell: (line) => (
+                      <RecordValue note={`${line.category} · ${ITEM_CONDITION_LABELS[line.condition]} · Origem: ${line.originAcquisitionTitle ?? 'sem compra vinculada'}`}>
+                        {line.sku} · {line.title}
+                      </RecordValue>
+                    ) },
+                    { label: 'Cobrado', numeric: true, cell: (line) => formatBrlCents(line.chargedAmountCents, 'Sem dado') },
+                    { label: 'Receita líquida', numeric: true, cell: (line) => formatBrlCents(line.netRevenueAmountCents, 'Sem dado') },
+                    { label: 'Custo', numeric: true, cell: (line) => (
+                      <RecordValue note={SALE_LINE_COST_ORIGIN_LABELS[line.costOrigin]}>
+                        {formatBrlCents(line.totalCostCents, 'Sem dado')}
+                      </RecordValue>
+                    ) },
+                    { label: 'Lucro', numeric: true, cell: (line) => formatBrlCents(line.profitCents, 'Sem dado') },
+                  ]}
+                  rowActions={(line) => (
+                    <SaleLineActions line={line} onOpenAcquisition={onOpenAcquisition} onOpenExchange={onOpenExchange} />
+                  )}
+                />
+              </Panel>
+            </div>
+          </Disclosure>
         </>
       ) : null}
     </div>
   )
 }
 
-function SaleLine({
+function SaleLineActions({
   line,
-  onOpenInventoryItem,
   onOpenAcquisition,
   onOpenExchange,
 }: {
   readonly line: SaleLineItem
-  readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
   readonly onOpenExchange?: (exchangeId: string) => void
 }) {
   return (
-    <li className={ITEM}>
-      <div className="min-w-0">
-        <p className="text-sm font-bold break-words text-[var(--hm-text)]">
-          {line.sku} · {line.title}
-        </p>
-        <p className={SMALL}>
-          {line.category} · {ITEM_CONDITION_LABELS[line.condition]} · Origem:{' '}
-          {line.originAcquisitionTitle ?? 'sem compra vinculada'}
-        </p>
-      </div>
-      <dl className={FACTS_GRID}>
-        <Fact label="Cobrado" value={formatBrlCents(line.chargedAmountCents)} />
-        <Fact label="Receita líquida" value={formatBrlCents(line.netRevenueAmountCents)} />
-        <Fact
-          label="Custo"
-          value={formatBrlCents(line.totalCostCents, 'Desconhecido')}
-          note={SALE_LINE_COST_ORIGIN_LABELS[line.costOrigin]}
-        />
-        <Fact label="Lucro" value={formatProfit(line.profitCents)} />
-      </dl>
+    <div className="flex min-w-0 flex-col gap-1">
       <details>
-        <summary className="flex min-h-11 cursor-pointer items-center text-xs font-semibold text-[var(--hm-text)]">
+        <summary className="min-h-11 cursor-pointer py-3 text-xs font-semibold text-[var(--hm-text)]">
           Composição e origem de {line.sku}
         </summary>
-        <dl className={FACTS_GRID}>
-          <Fact label="Bruto" value={formatBrlCents(line.grossAmountCents)} />
+        <dl className="grid gap-2 sm:grid-cols-2">
+          <Fact label="Antes do desconto" value={formatBrlCents(line.grossAmountCents)} />
           <Fact label="Desconto" value={formatBrlCents(line.discountAmountCents)} />
           <Fact label="Taxa" value={formatBrlCents(line.feeAmountCents)} />
           <Fact label="Frete" value={formatBrlCents(line.sellerFreightAmountCents)} />
-          <Fact label="Custo-base" value={formatBrlCents(line.allocatedCostCents, 'Desconhecido')} />
+          <Fact label="Custo de entrada" value={formatBrlCents(line.allocatedCostCents, 'Desconhecido')} />
           <Fact
             label="Custo direto"
             value={formatBrlCents(line.directCostCents)}
@@ -645,26 +620,16 @@ function SaleLine({
           <Fact label="Anunciado (referência)" value={formatBrlCents(line.listedPriceCents, 'Não informado')} />
           <Fact label="Entrada no estoque" value={formatIsoDatePtBr(line.itemEntryDate)} />
           <Fact
-            label="Competência da compra"
+            label="Mês da compra"
             value={formatIsoDatePtBr(line.originAcquisitionCompetenceDate)}
           />
           <Fact
-            label="Competência da venda"
+            label="Mês da venda"
             value={formatCompetence(line.competenceYear, line.competenceMonth)}
           />
         </dl>
       </details>
       <div className="flex flex-wrap gap-2">
-        {onOpenInventoryItem ? (
-          <button
-            type="button"
-            onClick={() => onOpenInventoryItem(line.itemId)}
-            aria-label={`Ver no estoque: ${line.sku}`}
-            className={SECONDARY_BUTTON}
-          >
-            Ver no estoque
-          </button>
-        ) : null}
         {line.originAcquisitionId && onOpenAcquisition ? (
           <button
             type="button"
@@ -686,6 +651,6 @@ function SaleLine({
           </button>
         ) : null}
       </div>
-    </li>
+    </div>
   )
 }

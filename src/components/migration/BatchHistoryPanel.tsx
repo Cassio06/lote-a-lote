@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { StatStrip } from '../ui/StatStrip'
 import { formatTimestampPtBr } from '../../domain/acquisitions'
 import {
   type MigrationBatchListItem,
@@ -17,7 +18,6 @@ import {
   pluralizeFiles,
 } from './historyModel'
 import { shortHash } from './migrationLabels'
-import { Stat } from './migrationUi'
 import { useBatchDetail, useBatchList, type HistoryFailure } from './useBatchHistory'
 
 const NO_LABELS: Readonly<Record<string, string>> = {}
@@ -297,11 +297,7 @@ function BatchListCard({
         </div>
       </div>
 
-      <dl aria-label="Contagens do lote" className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-        {batchCounts(item).map((count) => (
-          <Stat key={count.label} label={count.label} value={count.value} />
-        ))}
-      </dl>
+      <StatStrip items={batchCounts(item).map((count) => ({ label: count.label, value: count.value }))} />
 
       <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <p className="break-all font-mono text-[11px] text-[var(--hm-text-muted)]">
@@ -390,11 +386,11 @@ function BatchDetailView({
 
       {receipt ? (
         <>
-          <dl aria-label="Resumo do lote" className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
-            <Stat label="Status" value={batchStatusLabel()} tone="gain" />
-            <Stat label="Período das competências" value={describeBatchPeriod(receipt.summary)} />
-            <Stat label="Arquivos de origem" value={receipt.auditFiles.length} />
-          </dl>
+          <StatStrip items={[
+            { label: 'Status', value: batchStatusLabel() },
+            { label: 'Período de referência', value: describeBatchPeriod(receipt.summary) },
+            { label: 'Arquivos de origem', value: receipt.auditFiles.length },
+          ]} />
           <BatchReceiptBody receipt={receipt} labels={NO_LABELS} showReplay={false} />
           <div>
             <button type="button" onClick={onClose} className={SECONDARY_BUTTON}>

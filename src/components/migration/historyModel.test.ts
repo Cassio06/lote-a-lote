@@ -28,7 +28,7 @@ describe('historyModel', () => {
     expect(describeBatchPeriod(range.summary)).toBe('11/2025 a 05/2026')
   })
 
-  it('não inventa mês para competência ausente', () => {
+  it('não inventa mês paro mês de referência ausente', () => {
     const base = makeReceipt(3, { competences: [{ year: 2026, month: 3 }] })
     const unknown = {
       ...base.summary.byCompetence[0]!,
@@ -37,10 +37,10 @@ describe('historyModel', () => {
       competenceYear: null,
       competenceMonth: null,
     }
-    expect(describeBatchPeriod({ byCompetence: [unknown] })).toBe('Competência ausente')
+    expect(describeBatchPeriod({ byCompetence: [unknown] })).toBe('Mês de referência ausente')
     expect(describeBatchPeriod({ byCompetence: [...base.summary.byCompetence, unknown] })).toBe(
-      '03/2026 · inclui linhas sem competência',
+      '03/2026 · inclui linhas sem mês de referência',
     )
-    expect(describeBatchPeriod({ byCompetence: [] })).toBe('Sem competência registrada')
+    expect(describeBatchPeriod({ byCompetence: [] })).toBe('Sem mês de referência registrado')
   })
 })

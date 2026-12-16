@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
@@ -167,7 +167,7 @@ const fixture = (service: StockAlertsService | null) => service as FixtureStockA
 async function openAlerts(user: ReturnType<typeof userEvent.setup>) {
   const sidebar = await screen.findByRole('navigation', { name: 'Navegação principal' })
   await user.click(within(sidebar).getByRole('button', { name: /^Alertas/ }))
-  await screen.findByRole('list', { name: /^Avisos:/ })
+  await screen.findByRole('table', { name: /^Avisos:/ })
 }
 
 describe('App · ALT-01 Alertas de estoque', () => {
@@ -182,10 +182,10 @@ describe('App · ALT-01 Alertas de estoque', () => {
     vi.unstubAllGlobals()
   })
 
-  it('verifica ao abrir sem bloquear o Início, mostra o contador e mantém seis destinos na barra inferior', async () => {
+  it('verifica ao abrir sem bloquear o Início e mostra o contador na barra, na folha e na lateral', async () => {
     const service = createFixtureStockAlertsService()
     const hold = service.holdNext('evaluateOnAppOpen')
-    renderApp({ alerts: service })
+    const { user } = renderApp({ alerts: service })
 
     // A rota inicial aparece enquanto a verificação ainda não respondeu.
     expect(await screen.findByRole('heading', { level: 1, name: 'Loja Alertas ALT-01' })).toBeInTheDocument()
@@ -201,8 +201,36 @@ describe('App · ALT-01 Alertas de estoque', () => {
     expect(service.callsOf('evaluateOnAppOpen')[0]!.args[0]).toEqual({ companyId: FIXTURE_COMPANY_ID, trigger: 'app_open' })
 
     const bottom = screen.getByRole('navigation', { name: 'Navegação inferior' })
-    expect(within(bottom).getAllByRole('button')).toHaveLength(6)
-    expect(within(bottom).queryByRole('button', { name: /Alertas/ })).not.toBeInTheDocument()
+    expect(within(bottom).getAllByRole('button')).toHaveLength(5)
+    for (const name of ['Início', 'Estoque', 'Vendas', 'Reservas']) {
+      expect(within(bottom).getByRole('button', { name })).toBeVisible()
+    }
+    const more = within(bottom).getByRole('button', { name: 'Mais, 5 avisos na fila' })
+    expect(within(more).getByText('5')).toBeVisible()
+    const sheet = document.querySelector<HTMLDialogElement>('#mobile-more')!
+    // JSDOM only implements the open attribute. Chromium supplies the modal and cancel event.
+    sheet.showModal = () => { sheet.open = true }
+    sheet.close = () => { sheet.open = false }
+    await user.click(more)
+    expect(screen.getByRole('dialog', { name: 'Mais seções' })).toBe(sheet)
+    const close = within(sheet).getByRole('button', { name: 'Fechar' })
+    expect(close).toHaveFocus()
+    await user.tab({ shift: true })
+    expect(within(sheet).getByRole('button', { name: 'Importação' })).toHaveFocus()
+    await user.tab()
+    expect(close).toHaveFocus()
+    fireEvent(sheet, new Event('cancel', { cancelable: true }))
+    expect(sheet).not.toHaveAttribute('open')
+    expect(more).toHaveFocus()
+    await user.click(more)
+    await user.click(sheet)
+    expect(sheet).not.toHaveAttribute('open')
+    await user.click(more)
+    const alerts = within(sheet).getByRole('button', { name: 'Alertas, 5 avisos na fila' })
+    expect(within(alerts).getByText('5')).toBeVisible()
+    await user.click(alerts)
+    expect(sheet).not.toHaveAttribute('open')
+    expect(more).toHaveAttribute('aria-current', 'page')
   })
 
   it('não repete a verificação ao abrir a tela de Alertas e atualiza o contador quando a fila muda', async () => {
@@ -211,7 +239,7 @@ describe('App · ALT-01 Alertas de estoque', () => {
     await openAlerts(user)
     expect(fixture(alerts).callsOf('evaluateOnAppOpen')).toHaveLength(1)
 
-    await user.click(within(screen.getByRole('article', { name: /GPU-0001/ })).getByRole('button', { name: /^Resolver/ }))
+    await user.click(within(screen.getByRole('row', { name: /GPU-0001/ })).getByRole('button', { name: /^Resolver/ }))
     await user.click(screen.getByRole('button', { name: 'Confirmar resolução' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Alertas, 4 avisos na fila' })).toBeInTheDocument())
     expect(screen.getByTestId('alertas-contador-nav')).toHaveTextContent('4')
@@ -222,14 +250,14 @@ describe('App · ALT-01 Alertas de estoque', () => {
     await openAlerts(user)
     await user.click(screen.getByRole('tab', { name: /^Capital parado/ }))
     await user.click(screen.getByRole('tab', { name: /^Avisos/ }))
-    await user.click(within(screen.getByRole('article', { name: /GPU-0001/ })).getByRole('button', { name: /^Abrir unidade/ }))
+    await user.click(within(screen.getByRole('row', { name: /GPU-0001/ })).getByRole('button', { name: /^Abrir unidade/ }))
 
     expect(await screen.findByRole('button', { name: 'Voltar aos alertas' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'RTX 3060 12 GB' })).toBeVisible()
     expect(inventory.getItemDetail).toHaveBeenCalledWith(FIXTURE_COMPANY_ID, ITEM_ID)
 
     await user.click(screen.getByRole('button', { name: 'Voltar aos alertas' }))
-    expect(await screen.findByRole('list', { name: /^Avisos:/ })).toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: /^Avisos:/ })).toBeInTheDocument()
   })
 
   it('abre o estoque filtrado pela categoria exata, sem texto de busca, com caminho de volta', async () => {
@@ -242,13 +270,13 @@ describe('App · ALT-01 Alertas de estoque', () => {
       const last = vi.mocked(inventory.queryInventory).mock.calls.at(-1)
       expect(last?.[1]).toMatchObject({ category: 'SSD', search: '' })
     })
-    const filters = await screen.findByRole('region', { name: 'Busca e filtros' })
-    expect(within(filters).getByText('Categoria aplicada:')).toBeInTheDocument()
+    const filters = await screen.findByRole('form', { name: 'Busca e filtros' })
+    expect(within(filters).getByText(/^Categoria:/)).toBeInTheDocument()
     expect(within(filters).getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i)).toHaveValue('')
 
     // A busca é um campo separado e não derruba a categoria.
     await user.type(within(filters).getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), 'Kingston')
-    await user.click(within(filters).getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
     await waitFor(() => {
       const last = vi.mocked(inventory.queryInventory).mock.calls.at(-1)
       expect(last?.[1]).toMatchObject({ category: 'SSD', search: 'Kingston', page: 0 })
@@ -260,7 +288,7 @@ describe('App · ALT-01 Alertas de estoque', () => {
       expect(last?.[1]).toMatchObject({ search: 'Kingston' })
       expect(last?.[1].category ?? null).toBeNull()
     })
-    expect(screen.queryByText('Categoria aplicada:')).toBeNull()
+    expect(screen.queryByText(/^Categoria:/)).toBeNull()
 
     await user.click(await screen.findByRole('button', { name: 'Voltar aos alertas' }))
     expect(await screen.findByRole('tab', { name: /^Capital parado/ })).toBeInTheDocument()
@@ -271,9 +299,9 @@ describe('App · ALT-01 Alertas de estoque', () => {
     await openAlerts(user)
     await user.click(screen.getByRole('tab', { name: /^Capital parado/ }))
     await user.click(await screen.findByRole('button', { name: 'Abrir SSD no estoque' }))
-    await screen.findByText('Categoria aplicada:')
+    await screen.findByText(/^Categoria:/)
     await user.type(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), 'Kingston')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
     await waitFor(() => expect(vi.mocked(inventory.queryInventory).mock.calls.at(-1)?.[1]).toMatchObject({ category: 'SSD', search: 'Kingston' }))
 
     const sidebar = screen.getByRole('navigation', { name: 'Navegação principal' })
@@ -284,9 +312,9 @@ describe('App · ALT-01 Alertas de estoque', () => {
       const last = vi.mocked(inventory.queryInventory).mock.calls.at(-1)
       expect(last?.[1]).toMatchObject({ category: 'SSD', search: 'Kingston' })
     })
-    expect(await screen.findByText('Categoria aplicada:')).toBeInTheDocument()
+    expect(await screen.findByText(/^Categoria:/)).toBeInTheDocument()
 
-    expect(await screen.findByText('Categoria aplicada:')).toBeInTheDocument()
+    expect(await screen.findByText(/^Categoria:/)).toBeInTheDocument()
     expect(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i)).toHaveValue('Kingston')
   })
 
@@ -295,9 +323,9 @@ describe('App · ALT-01 Alertas de estoque', () => {
     await openAlerts(user)
     await user.click(screen.getByRole('tab', { name: /^Capital parado/ }))
     await user.click(await screen.findByRole('button', { name: 'Abrir SSD no estoque' }))
-    await screen.findByText('Categoria aplicada:')
+    await screen.findByText(/^Categoria:/)
     await user.type(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), 'abc')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
     await user.click(await screen.findByRole('button', { name: 'Voltar aos alertas' }))
     await user.click(await screen.findByRole('button', { name: 'Abrir SSD no estoque' }))
 

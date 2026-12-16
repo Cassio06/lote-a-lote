@@ -1,3 +1,8 @@
+Object.defineProperties(HTMLDialogElement.prototype, {
+  showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
+  close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
+})
+
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -66,9 +71,16 @@ const pendingPanel = () => screen.getByRole('region', { name: /Confirmação pen
 
 type User = ReturnType<typeof userEvent.setup>
 
+async function openCompleteSale(user: User) {
+  await user.clear(screen.getByLabelText('Preço final (R$)'))
+  await user.click(screen.getByRole('button', { name: 'Mais opções' }))
+  await user.click(screen.getByRole('checkbox', { name: /Já recebi um valor/ }))
+}
+
 /** Venda de R$ 900 com taxa de R$ 30 sobre a unidade com custo-base de R$ 600 e reparo de R$ 50. */
 async function reviewDirectSale(user: User) {
   await screen.findByRole('checkbox', { name: /SKU-0001/ })
+  await openCompleteSale(user)
   await user.type(screen.getByLabelText('Valor de venda de SKU-0001 (R$)'), '900,00')
   await user.type(screen.getByLabelText('Taxa de venda (R$)'), '30,00')
   await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
@@ -77,6 +89,7 @@ async function reviewDirectSale(user: User) {
 /** Preenche somente preço e taxa, sem revisar. */
 async function reviewDirectSaleFields(user: User) {
   await screen.findByRole('checkbox', { name: /SKU-0001/ })
+  await openCompleteSale(user)
   await user.type(screen.getByLabelText('Valor de venda de SKU-0001 (R$)'), '900,00')
   await user.type(screen.getByLabelText('Taxa de venda (R$)'), '30,00')
 }
@@ -85,7 +98,7 @@ async function openReceiptReview(user: User, amount: string, fee = '') {
   await user.click(await screen.findByRole('button', { name: 'Registrar recebimento' }))
   await user.type(screen.getByLabelText('Valor pago pelo cliente (R$)'), amount)
   if (fee) {
-    await user.type(screen.getByLabelText('Taxa retida na fonte (R$)'), fee)
+    await user.type(screen.getByLabelText('Taxa descontada do pagamento (R$)'), fee)
   }
   await user.click(screen.getByRole('button', { name: 'Revisar recebimento' }))
 }
@@ -106,14 +119,16 @@ describe('NEG-02 · lista de vendas', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Carregando vendas')
     const totals = await screen.findByRole('region', { name: 'Totais do recorte' })
     expect(totals).toHaveTextContent('Somam 1 venda')
-    expect(within(totals).getByText('Competência (pela entrega)')).toBeInTheDocument()
-    expect(within(totals).getByText('Previsão e caixa pendente')).toBeInTheDocument()
+    await user.click(within(totals).getByRole('button', { name: 'Sobre os totais de vendas' }))
+    const hint = within(totals).getByRole('tooltip')
+    expect(hint).toHaveTextContent('O mês da entrega reúne o valor cobrado, a receita e o lucro')
+    expect(hint).toHaveTextContent('falta receber dos clientes e pagar em taxas e fretes')
     expect(within(totals).getByText(money('R$ 220,00'))).toBeInTheDocument()
     // Cobrado e a receber: dois totais distintos com o mesmo valor.
     expect(within(totals).getAllByText(money('R$ 900,00'), { selector: 'dd' })).toHaveLength(2)
 
     const open = screen.getByRole('button', { name: 'Abrir venda: Cliente Sintético · SKU-0001' })
-    open.focus()
+    act(() => open.focus())
     await user.keyboard('{Enter}')
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Venda para Cliente Sintético' }),
@@ -173,18 +188,18 @@ describe('NEG-02 · lista de vendas', () => {
     })
     renderSection(service)
 
-    const toggle = await screen.findByRole('button', { name: 'Mais filtros' })
+    const toggle = await screen.findByRole('button', { name: 'Filtros' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByLabelText('Recebível')).not.toBeVisible()
+    expect(screen.getByLabelText('A receber')).not.toBeVisible()
 
     await user.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    await user.selectOptions(screen.getByLabelText('Recebível'), 'open_or_partial')
+    await user.selectOptions(screen.getByLabelText('A receber'), 'open_or_partial')
     await user.selectOptions(screen.getByLabelText('Custo'), 'incomplete')
     await user.type(screen.getByLabelText('Entrega a partir de'), '2026-12-01')
     await user.type(screen.getByLabelText('Buscar venda'), 'SKU')
-    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
-    expect(screen.getByRole('button', { name: /Ocultar filtros \(3\)/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
+    expect(screen.getByRole('button', { name: /Filtros \(4\)/ })).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: 'Próxima' }))
 
     expect(await screen.findByText('Cliente página 2')).toBeInTheDocument()
@@ -221,12 +236,12 @@ describe('NEG-02 · lista de vendas', () => {
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
     expect(await screen.findByText(/Nenhuma venda registrada/)).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Mais filtros' }))
+    await user.click(screen.getByRole('button', { name: 'Filtros' }))
     await user.selectOptions(screen.getByLabelText('Origem'), 'reservation_conversion')
-    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
-    expect(await screen.findByText(/Nenhuma venda neste recorte/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
+    expect(await screen.findByText(/Nenhuma venda corresponde à busca e aos filtros/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Limpar filtros' }))
-    expect(await screen.findByRole('rowheader', { name: /^Cliente Sintético/ })).toBeInTheDocument()
+    expect(await screen.findByRole('cell', { name: /^Cliente Sintético/ })).toBeInTheDocument()
   })
 
   it('encerra a seção e limpa os marcadores quando a sessão expira na leitura', async () => {
@@ -275,6 +290,32 @@ describe('NEG-02 · lista de vendas', () => {
   })
 })
 
+describe('AUD-C · lista e resumo da venda', () => {
+  it('põe Nova venda como primeira ação da lista, antes de Atualizar, Garantias e Converter reserva', async () => {
+    renderSection(createService())
+    const names = (await screen.findAllByRole('button'))
+      .map((button) => button.textContent?.trim())
+      .filter((name) => ['Nova venda', 'Atualizar', 'Converter reserva'].includes(name ?? ''))
+    expect(names).toEqual(['Nova venda', 'Atualizar', 'Converter reserva'])
+  })
+
+  it('mantém saldo a receber e recebimento à vista, sem alerta permanente, com todos os blocos recolhidos', async () => {
+    const service = createService()
+    service.getSaleDetail.mockResolvedValue({ ok: true, data: convertedDetail() })
+    renderSection(service, { initialSaleId: 'sale-1' })
+
+    const summary = await screen.findByRole('region', { name: 'Resumo da venda' })
+    expect(within(summary).getByText('A receber', { selector: 'dt' }).nextElementSibling).toHaveTextContent(/R\$\s1\.000,00/)
+    expect(within(summary).getByRole('button', { name: 'Registrar recebimento' })).toBeEnabled()
+    // Não existe ação para marcar um pagamento como conferido: um alerta aqui nunca sairia da tela.
+    expect(summary).not.toHaveTextContent('a conferir')
+    expect(summary).not.toHaveTextContent(/[0-9a-f]{8}-[0-9a-f]{4}-/)
+    for (const name of ['Recebimentos, taxas e frete', 'Histórico e detalhes da venda']) {
+      expect(screen.getByText(name, { selector: 'summary' }).closest('details')).not.toHaveAttribute('open')
+    }
+  })
+})
+
 describe('NEG-02 · venda direta', () => {
   it('devolve o foco ao título da lista ao desistir', async () => {
     const user = userEvent.setup()
@@ -288,6 +329,91 @@ describe('NEG-02 · venda direta', () => {
     )
   })
 
+  it('pede o preço quando o anúncio não tem valor e mantém o cliente ao remover a peça', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    service.getEligibleItemsByIds.mockResolvedValueOnce({
+      ok: true,
+      data: byIds(['item-1'], [inventoryRow('item-1', 'SKU-0001', 4, { listed: null })]),
+    })
+    renderSection(service, { initialItemIds: ['item-1'] })
+    await screen.findByText('1 unidade selecionada')
+    const price = screen.getByLabelText('Preço final (R$)')
+    expect(price).toHaveValue('')
+    await user.type(screen.getByLabelText('Cliente (opcional)'), 'Cliente teste')
+    await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Informe um preço final maior que zero')
+    expect(price).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: 'Remover SKU-0001 da venda' }))
+    expect(screen.getByRole('checkbox', { name: /SKU-0001/ })).not.toBeChecked()
+    expect(screen.getByLabelText('Cliente (opcional)')).toHaveValue('Cliente teste')
+    expect(service.confirmSale).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('envia os mesmos dados com Mais opções aberto (%s)', async (expanded) => {
+    const user = userEvent.setup()
+    const service = createService()
+    renderSection(service, { initialItemIds: ['item-1', 'item-2'] })
+    await screen.findByText('2 unidades selecionadas')
+    expect(screen.getByRole('checkbox', { name: /SKU-0001/ })).toBeChecked()
+    const price = screen.getByLabelText('Preço final (R$)')
+    expect(price).toHaveValue('1.900,00')
+    expect(screen.queryByLabelText('Canal de venda')).toBeNull()
+    await user.clear(price)
+    await user.type(price, '1.000,01')
+    await user.selectOptions(screen.getByLabelText('Forma de pagamento'), 'cash')
+    await user.type(screen.getByLabelText('Cliente (opcional)'), 'Cliente teste')
+    if (expanded) {
+      await user.click(screen.getByRole('button', { name: 'Mais opções' }))
+      expect(screen.getByLabelText('Valor pago pelo cliente (R$)')).toHaveValue('1.000,01')
+      expect(screen.getByLabelText('Meio de pagamento (opcional)')).toHaveValue('cash')
+      expect(screen.getByLabelText('Cliente')).toHaveValue('Cliente teste')
+      expect(screen.getByLabelText('Data em que entrou')).toHaveValue('2026-12-11')
+    }
+    await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
+    expect(service.confirmSale).not.toHaveBeenCalled()
+    if (!expanded) {
+      expect(screen.getByText('Recebimento à vista').parentElement).toHaveTextContent('11/12/2026')
+      expect(screen.getByText('Preço final').parentElement).toHaveTextContent(money('R$ 1.000,01'))
+      await user.click(screen.getByRole('button', { name: /Editar/ }))
+      expect(screen.getByLabelText('Preço final (R$)')).toHaveFocus()
+      await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
+    }
+    await user.click(screen.getByRole('button', { name: 'Confirmar venda' }))
+    expect(service.confirmSale).toHaveBeenCalledWith({
+      companyId: 'comp-1',
+      idempotencyKey: expect.any(String),
+      originKind: 'direct',
+      deliveryDate: '2026-12-11',
+      items: [
+        { itemId: 'item-1', expectedVersion: 4, grossAmountCents: 50001 },
+        { itemId: 'item-2', expectedVersion: 7, grossAmountCents: 50000 },
+      ],
+      discountAmountCents: 0,
+      feeAmountCents: 0,
+      feeCounterpartyName: null,
+      feeDueDate: null,
+      sellerFreightAmountCents: 0,
+      sellerFreightCounterpartyName: null,
+      sellerFreightDueDate: null,
+      customerName: 'Cliente teste',
+      customerContact: null,
+      salesChannel: null,
+      salesChannelNote: null,
+      notes: null,
+      installments: [],
+      initialReceipt: {
+        grossAmountCents: 100001,
+        effectiveDate: '2026-12-11',
+        paymentMethod: 'cash',
+        withheldFeeCents: 0,
+        withheldFreightCents: 0,
+        installmentSequence: null,
+      },
+      initialChargeSettlements: [],
+    })
+  })
+
   it('revisa R$ 900 com taxa de R$ 30, custo R$ 650 e envia a versão exibida', async () => {
     const user = userEvent.setup()
     const service = createService()
@@ -295,8 +421,8 @@ describe('NEG-02 · venda direta', () => {
     await reviewDirectSale(user)
 
     expect(screen.getByRole('heading', { name: 'Revise antes de confirmar' })).toHaveFocus()
-    const result = screen.getByRole('region', { name: 'Competência da venda' })
-    expect(result).toHaveTextContent('Resultado por competência 12/2026')
+    const result = screen.getByRole('region', { name: 'Mês da venda' })
+    expect(result).toHaveTextContent('Resultado no mês da entrega 12/2026')
     expect(within(result).getByText('Receita líquida').nextElementSibling).toHaveTextContent(
       money('R$ 870,00'),
     )
@@ -334,6 +460,7 @@ describe('NEG-02 · venda direta', () => {
     const user = userEvent.setup()
     renderSection(createService(), { initialItemIds: ['item-1'] })
     await screen.findByRole('checkbox', { name: /SKU-0001/ })
+    await openCompleteSale(user)
 
     const bar = screen.getByRole('group', { name: 'Resumo e ação principal' })
     expect(within(bar).getByText('Valor cobrado').nextElementSibling).toHaveTextContent('—')
@@ -360,6 +487,7 @@ describe('NEG-02 · venda direta', () => {
     renderSection(service, { initialItemIds: ['item-1', 'item-2'] })
 
     await screen.findByText('2 unidades selecionadas')
+    await openCompleteSale(user)
     await user.type(screen.getByLabelText('Total do kit (R$, opcional)'), '1.500,00')
     await user.click(screen.getByRole('button', { name: 'Distribuir entre as unidades' }))
     expect(screen.getByLabelText('Valor de venda de SKU-0001 (R$)')).toHaveValue('500,00')
@@ -377,7 +505,7 @@ describe('NEG-02 · venda direta', () => {
     expect(within(second!).getByText('Lucro previsto').nextElementSibling).toHaveTextContent(
       'Indisponível',
     )
-    const summary = screen.getByRole('region', { name: 'Competência da venda' })
+    const summary = screen.getByRole('region', { name: 'Mês da venda' })
     expect(within(summary).getByText('Lucro previsto').nextElementSibling).toHaveTextContent(
       'Indisponível',
     )
@@ -405,14 +533,14 @@ describe('NEG-02 · venda direta', () => {
     await user.type(screen.getByLabelText('Vencimento'), '2027-01-10')
     await user.click(screen.getByRole('checkbox', { name: /Já recebi um valor/ }))
     await user.type(screen.getByLabelText('Valor pago pelo cliente (R$)'), '300,00')
-    await user.type(screen.getByLabelText('Taxa retida neste recebimento (R$)'), '30,00')
+    await user.type(screen.getByLabelText('Taxa descontada deste pagamento (R$)'), '30,00')
     await user.selectOptions(screen.getByLabelText('Vincular a uma previsão'), '1')
     await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
 
     const cash = screen.getByRole('region', { name: 'Caixa nesta confirmação' })
     expect(cash).toHaveTextContent(money('R$ 270,00'))
-    expect(cash).toHaveTextContent('retido')
-    const plan = screen.getByRole('region', { name: 'Recebível e previsões' })
+    expect(cash).toHaveTextContent('descontado do pagamento')
+    const plan = screen.getByRole('region', { name: 'Valores a receber' })
     expect(plan).toHaveTextContent(money('R$ 600,00'))
     expect(plan).toHaveTextContent('não movimentam o caixa')
 
@@ -436,10 +564,11 @@ describe('NEG-02 · venda direta', () => {
 
     await screen.findByRole('checkbox', { name: /SKU-0001/ })
     await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
-    expect(screen.getByRole('alert')).toHaveTextContent('Selecione ao menos uma unidade')
+    expect(screen.getByRole('alert')).toHaveTextContent('Escolha pelo menos uma peça')
     expect(screen.getByLabelText('Buscar unidade disponível')).toHaveFocus()
 
     await user.click(screen.getByRole('checkbox', { name: /SKU-0001/ }))
+    await openCompleteSale(user)
     await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
     expect(screen.getByRole('alert')).toHaveTextContent('Informe o valor de venda de SKU-0001')
     expect(screen.getByLabelText('Valor de venda de SKU-0001 (R$)')).toHaveFocus()
@@ -460,11 +589,11 @@ describe('NEG-02 · venda direta', () => {
 
     await user.clear(screen.getByLabelText('Valor pago pelo cliente (R$)'))
     await user.type(screen.getByLabelText('Valor pago pelo cliente (R$)'), '50,00')
-    await user.type(screen.getByLabelText('Taxa retida neste recebimento (R$)'), '15,00')
+    await user.type(screen.getByLabelText('Taxa descontada deste pagamento (R$)'), '15,00')
     await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
     expect(screen.getByRole('alert')).toHaveTextContent('não pode superar a taxa da venda')
 
-    await user.clear(screen.getByLabelText('Taxa retida neste recebimento (R$)'))
+    await user.clear(screen.getByLabelText('Taxa descontada deste pagamento (R$)'))
     await user.click(screen.getByRole('checkbox', { name: /Já paguei a taxa em separado/ }))
     await user.type(screen.getByLabelText('Taxa paga (R$)'), '12,00')
     await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
@@ -551,6 +680,7 @@ describe('NEG-02 · venda direta', () => {
     })
     renderSection(service, { initialItemIds: ['item-1', 'item-2'] })
     await screen.findByText('2 unidades selecionadas')
+    await openCompleteSale(user)
     await user.type(screen.getByLabelText('Valor de venda de SKU-0001 (R$)'), '900,00')
     await user.type(screen.getByLabelText('Valor de venda de SKU-0002 (R$)'), '100,00')
     await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
@@ -640,6 +770,7 @@ describe('NEG-02 · retomada após recarga e reconciliação', () => {
     renderSection(service)
 
     await user.click(await screen.findByRole('button', { name: 'Cancelar tentativa anterior' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar cancelamento' }))
     expect(await screen.findByText(/não gravou e não poderá mais gravar/)).toBeInTheDocument()
     expect(service.abandonCommand).toHaveBeenCalledWith(
       'comp-1',
@@ -711,7 +842,7 @@ describe('NEG-02 · conversão de reserva', () => {
     expect(screen.getByLabelText('Valor de venda de SKU-0001 (R$)')).toHaveValue('1.500,00')
     await user.click(screen.getByRole('button', { name: 'Revisar venda' }))
 
-    const plan = screen.getByRole('region', { name: 'Recebível e previsões' })
+    const plan = screen.getByRole('region', { name: 'Valores a receber' })
     expect(within(plan).getByText('Sinal já creditado').nextElementSibling).toHaveTextContent(
       money('R$ 500,00'),
     )
@@ -875,17 +1006,19 @@ describe('NEG-02 · detalhe da venda', () => {
     }
     renderSection(createService(), { ...open, ...handlers, detailBackLabel: 'Voltar ao estoque' })
 
-    expect(await screen.findByText(/Entrega em 10\/12\/2026 · competência 12\/2026/)).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Resultado por competência' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Recebível do cliente' })).toBeInTheDocument()
+    expect(await screen.findByText(/Entrega em 10\/12\/2026 · mês da venda 12\/2026/)).toBeInTheDocument()
+    await user.click(screen.getByText('Histórico e detalhes da venda', { selector: 'summary' }))
+    await user.click(screen.getByText('Recebimentos, taxas e frete', { selector: 'summary' }))
+    expect(screen.getByRole('heading', { name: 'Resultado no mês da entrega' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'A receber do cliente' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Caixa efetivo' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Previsões (1)' })).toHaveTextContent(
       'Não movimentam o caixa',
     )
-    expect(screen.getByRole('region', { name: 'Encargos (1)' })).toHaveTextContent('Marketplace Sintético')
+    expect(screen.getByRole('region', { name: 'Taxa e frete (1)' })).toHaveTextContent('Marketplace Sintético')
 
     const line = screen.getByRole('region', { name: 'Unidades (1)' })
-    expect(line).toHaveTextContent('Competência da compra')
+    expect(line).toHaveTextContent('Mês da compra')
     expect(line).toHaveTextContent('05/11/2026')
     expect(line).toHaveTextContent('Anunciado (referência)')
 
@@ -906,11 +1039,11 @@ describe('NEG-02 · detalhe da venda', () => {
     service.getSaleDetail.mockResolvedValue({ ok: true, data: convertedDetail() })
     renderSection(service, { ...open, onOpenReservation })
 
+    await user.click(await screen.findByText('Recebimentos, taxas e frete', { selector: 'summary' }))
     const source = await screen.findByRole('region', { name: 'Reserva convertida' })
     expect(source).toHaveTextContent('a conversão não criou nova entrada')
-    expect(within(source).getByRole('list', { name: 'Recibos da reserva' })).toHaveTextContent(
-      'recebido em 28/11/2026',
-    )
+    const receipts = within(source).getByRole('table', { name: 'Recibos da reserva' })
+    expect(within(receipts).getByRole('cell', { name: '28/11/2026' })).toBeInTheDocument()
     const receivable = screen.getByText('Sinal já creditado')
     expect(receivable.nextElementSibling).toHaveTextContent(money('R$ 500,00'))
     expect(screen.getByText('Saldo a receber').nextElementSibling).toHaveTextContent(money('R$ 1.000,00'))
@@ -952,9 +1085,37 @@ describe('NEG-02 · detalhe da venda', () => {
     })
     renderSection(service, open)
 
-    expect(await screen.findByText('1 de 2 unidades sem custo conhecido')).toBeInTheDocument()
-    expect(screen.getAllByText('Lucro')[0]!.nextElementSibling).toHaveTextContent('Indisponível')
+    const summary = await screen.findByRole('region', { name: 'Resumo da venda' })
+    expect(within(summary).getByText('1 de 2 unidades sem custo conhecido')).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Resumo da venda' })).getByText('Lucro').nextElementSibling).toHaveTextContent('Indisponível')
+    await userEvent.click(screen.getByText('Histórico e detalhes da venda', { selector: 'summary' }))
+    const result = screen.getByRole('heading', { name: 'Resultado no mês da entrega' }).parentElement!
+    expect(within(result).getByText('Lucro').nextElementSibling).toHaveTextContent('Sem dado')
     expect(screen.getAllByText('Custo desconhecido').length).toBeGreaterThan(0)
+  })
+
+  it('exibe o resumo sem cliente, mantém o saldo visível e permite começar outra venda', async () => {
+    const user = userEvent.setup()
+    const service = createService()
+    service.getSaleDetail.mockResolvedValue({
+      ok: true,
+      data: saleDetail({ charges: [feeCharge({ dueDate: '2026-12-10', isOverdue: true })] }, { customerName: null }),
+    })
+    const onOpenInventoryItem = vi.fn()
+    renderSection(service, { ...open, onOpenInventoryItem })
+
+    await screen.findByRole('heading', { name: 'Venda sem cliente informado' })
+    const summary = screen.getByRole('region', { name: 'Resumo da venda' })
+    expect(summary).toHaveTextContent('SKU-0001')
+    expect(within(summary).getByText('1 pagamento vencido')).toBeVisible()
+    expect(within(summary).getByText('A receber', { selector: 'dt' }).nextElementSibling).toHaveTextContent(money('R$ 900,00'))
+    for (const name of ['Recebimentos, taxas e frete', 'Histórico e detalhes da venda']) {
+      expect(screen.getByText(name, { selector: 'summary' }).closest('details')).not.toHaveAttribute('open')
+    }
+    await user.click(within(summary).getByRole('button', { name: 'Voltar ao estoque' }))
+    expect(onOpenInventoryItem).toHaveBeenCalledWith('item-1')
+    await user.click(within(summary).getByRole('button', { name: 'Nova venda' }))
+    await screen.findByRole('heading', { name: 'Nova venda' })
   })
 
   it('distingue erro recuperável de carregamento e relê pelo botão', async () => {
@@ -985,7 +1146,7 @@ describe('NEG-02 · detalhe da venda', () => {
     await user.click(screen.getByRole('button', { name: 'Confirmar recebimento' }))
 
     const done = await screen.findByText(/Recebimento de R\$\s300,00 em 11\/12\/2026 confirmado/)
-    expect(done).toHaveTextContent(/Entrada no caixa: R\$\s270,00, já descontada a retenção/)
+    expect(done).toHaveTextContent(/Entrada no caixa: R\$\s270,00, após descontar taxa ou frete/)
     expect(done).toHaveTextContent(money('Saldo a receber: R$ 600,01'))
     expect(service.recordReceipt.mock.calls[0]![0]).toMatchObject({
       saleId: 'sale-1',
@@ -1010,7 +1171,7 @@ describe('NEG-02 · detalhe da venda', () => {
     renderSection(service, open)
 
     await openReceiptReview(user, '30,00', '30,00')
-    expect(screen.getByText(/Valor todo retido: nenhuma entrada/)).toBeInTheDocument()
+    expect(screen.getByText(/Todo o valor foi descontado do pagamento: nenhuma entrada/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Confirmar recebimento' }))
     expect(await screen.findByText(/nenhuma entrada no caixa/)).toBeInTheDocument()
   })
@@ -1026,12 +1187,12 @@ describe('NEG-02 · detalhe da venda', () => {
 
     await user.clear(screen.getByLabelText('Valor pago pelo cliente (R$)'))
     await user.type(screen.getByLabelText('Valor pago pelo cliente (R$)'), '300,00')
-    await user.type(screen.getByLabelText('Taxa retida na fonte (R$)'), '40,00')
+    await user.type(screen.getByLabelText('Taxa descontada do pagamento (R$)'), '40,00')
     await user.click(screen.getByRole('button', { name: 'Revisar recebimento' }))
-    expect(screen.getByRole('alert')).toHaveTextContent(/retenção de taxa vai até R\$\s30,00/)
-    expect(screen.getByLabelText('Taxa retida na fonte (R$)')).toHaveFocus()
+    expect(screen.getByRole('alert')).toHaveTextContent(/taxa descontada do pagamento pode ser de até R\$\s30,00/)
+    expect(screen.getByLabelText('Taxa descontada do pagamento (R$)')).toHaveFocus()
 
-    await user.clear(screen.getByLabelText('Taxa retida na fonte (R$)'))
+    await user.clear(screen.getByLabelText('Taxa descontada do pagamento (R$)'))
     await user.selectOptions(screen.getByLabelText('Vincular a uma previsão'), 'inst-1')
     await user.clear(screen.getByLabelText('Valor pago pelo cliente (R$)'))
     await user.type(screen.getByLabelText('Valor pago pelo cliente (R$)'), '900,00')
@@ -1217,18 +1378,18 @@ describe('NEG-02 · detalhe da venda', () => {
     renderSection(service, open)
 
     await user.click(
-      await screen.findByRole('button', { name: 'Liquidar encargo: Taxa de venda / intermediação' }),
+      await screen.findByRole('button', { name: 'Pagar despesa: Taxa de venda / intermediação' }),
     )
     await user.type(screen.getByLabelText('Valor pago (R$)'), '30,00{Enter}')
-    expect(screen.getByRole('alert')).toHaveTextContent(/excede o saldo do encargo \(R\$\s20,00\)/)
+    expect(screen.getByRole('alert')).toHaveTextContent(/excede o valor que falta pagar \(R\$\s20,00\)/)
     await user.click(screen.getByRole('button', { name: 'Saldo total' }))
     expect(screen.getByLabelText('Valor pago (R$)')).toHaveValue('20,00')
-    await user.click(screen.getByRole('button', { name: 'Revisar liquidação' }))
+    await user.click(screen.getByRole('button', { name: 'Revisar pagamento' }))
     expect(screen.getByText('Sai do caixa').nextElementSibling).toHaveTextContent(money('R$ 20,00'))
-    await user.click(screen.getByRole('button', { name: 'Confirmar liquidação' }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar pagamento' }))
 
-    const done = await screen.findByText(/confirmada com saída no caixa em 11\/12\/2026/)
-    expect(done).toHaveTextContent(money('Saldo deste encargo: R$ 12,34'))
+    const done = await screen.findByText(/Pagamento de .* registrado no caixa em 11\/12\/2026/)
+    expect(done).toHaveTextContent(money('Falta pagar: R$ 12,34'))
     expect(service.recordChargeSettlement.mock.calls[0]![0]).toMatchObject({
       saleId: 'sale-1',
       expectedVersion: 3,
@@ -1255,7 +1416,7 @@ describe('NEG-02 · detalhe da venda', () => {
 
     expect(await screen.findByText('Recebida integralmente')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Registrar recebimento' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Liquidar encargo' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Pagar taxa ou frete' })).toBeNull()
     expect(screen.getByText(/não tem taxa nem frete suportado/)).toBeInTheDocument()
   })
 
@@ -1275,7 +1436,7 @@ describe('NEG-02 · detalhe da venda', () => {
     renderSection(createService(), { initialSaleId: 'sale-1' })
 
     expect(await screen.findByRole('button', { name: 'Registrar recebimento' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Liquidar encargo' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Pagar taxa ou frete' })).toBeDisabled()
   })
 })
 
@@ -1291,12 +1452,12 @@ describe('BI-04 · entrada por initialQuery no SalesSection', () => {
     renderSection(service, { initialQuery })
 
     await waitFor(() => expect(service.listSales).toHaveBeenCalledWith('comp-1', initialQuery))
-    const toggle = await screen.findByRole('button', { name: /Mais filtros \(1\)/ })
+    const toggle = await screen.findByRole('button', { name: /Filtros \(1\)/ })
     await user.click(toggle)
-    expect(screen.getByLabelText('Recebível')).toHaveValue('open_or_partial')
+    expect(screen.getByLabelText('A receber')).toHaveValue('open_or_partial')
 
-    await user.selectOptions(screen.getByLabelText('Recebível'), 'all')
-    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
+    await user.selectOptions(screen.getByLabelText('A receber'), 'all')
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
     await waitFor(() =>
       expect(service.listSales).toHaveBeenLastCalledWith('comp-1', DEFAULT_SALE_LIST_QUERY),
     )
@@ -1317,7 +1478,7 @@ describe('BI-04 · entrada por initialQuery no SalesSection', () => {
     ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Voltar às vendas' }))
     await waitFor(() => expect(service.listSales).toHaveBeenCalledWith('comp-1', initialQuery))
-    expect(screen.getByRole('button', { name: /Mais filtros \(1\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Filtros \(1\)/ })).toBeInTheDocument()
   })
 })
 

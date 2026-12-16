@@ -182,17 +182,20 @@ function Workspace({
     if (hasSelectedLot) headingRef.current?.focus()
   }, [hasSelectedLot, selectedId])
 
-  function openLot(acquisitionId: string, event: MouseEvent<HTMLButtonElement>) {
-    openerRef.current = event.currentTarget
+  function openLot(acquisitionId: string, event?: MouseEvent<HTMLButtonElement>) {
+    openerRef.current = event?.currentTarget ?? null
     setSelectedId(acquisitionId)
   }
 
   function closeLot() {
     const opener = openerRef.current?.isConnected
       ? openerRef.current
-      : Array.from(lotListRef.current?.querySelectorAll<HTMLButtonElement>('button[data-open-lot]') ?? []).find(
-          (button) => button.dataset.openLot === selectedId,
-        )
+      : Array.from(lotListRef.current?.querySelectorAll<HTMLElement>('[data-open-lot]') ?? [])
+          .filter((element) => element.dataset.openLot === selectedId)
+          .map((element) => element instanceof HTMLButtonElement
+            ? element
+            : element.closest('tr')?.querySelector<HTMLButtonElement>('button.hm-table-open'))
+          .find(Boolean)
     setSelectedId(null)
     window.requestAnimationFrame(() => opener?.focus())
   }
@@ -203,7 +206,7 @@ function Workspace({
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-[var(--hm-text)]">Desempenho das aquisições</h1>
           <p className="mt-0.5 text-sm text-[var(--hm-text-secondary)]">
-            Quanto cada compra já rendeu e recuperou. Lucro segue a competência; recuperação segue o caixa nas datas efetivas.
+            Quanto cada compra já rendeu e recuperou. Lucro segue o mês de referência; recuperação segue o caixa nas datas efetivas.
           </p>
         </div>
         <button type="button" onClick={retry} disabled={loading} className={SECONDARY_BUTTON}>

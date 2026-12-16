@@ -10,8 +10,8 @@ import {
 } from '../../migration'
 import { FIELD_LABEL, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ConflictPanel } from './ConflictPanel'
-import { shortHash, sourceLabel } from './migrationLabels'
-import { RECORD_CELL, RECORD_ROW, IssueList } from './migrationUi'
+import { sourceLabel } from './migrationLabels'
+import { RECORD_CELL, RECORD_ROW, IssueList, RowProvenance } from './migrationUi'
 import {
   EXPENSE_BASE_LABELS,
   EXPENSE_DISPOSITION_LABELS,
@@ -106,13 +106,15 @@ function ExpenseReviewRowView({ row, result, stale, highlighted, onUpdate }: Exp
     >
       <td role="cell" className={RECORD_CELL}>
         <div className="flex min-w-0 items-start gap-3">
-          <input
-            type="checkbox"
-            checked={selected}
-            onChange={(event) => edit((current) => setExpenseSelected(current, event.target.checked))}
-            aria-label={`Incluir despesa no lote: linha ${provenance.rowNumber} · ${row.label}`}
-            className="mt-1 h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
-          />
+          <label className="-mx-3 -my-2 flex size-11 shrink-0 cursor-pointer items-center justify-center">
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={(event) => edit((current) => setExpenseSelected(current, event.target.checked))}
+              aria-label={`Incluir despesa no lote: linha ${provenance.rowNumber} · ${row.label}`}
+              className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
+            />
+          </label>
           <div className="min-w-0 flex-1">
             <p className="break-words text-sm font-semibold text-[var(--hm-text)]">{row.label}</p>
             <p className="text-[11px] text-[var(--hm-text-muted)]">
@@ -183,7 +185,7 @@ function ExpenseReviewRowView({ row, result, stale, highlighted, onUpdate }: Exp
                 {MODES.map((option) => {
                   const optionId = `${uid}-mode-${option}`
                   return (
-                    <div key={option} className="flex min-w-0 items-start gap-2.5">
+                    <div key={option} className="relative flex min-h-11 min-w-0 items-start gap-2.5 py-1">
                       <input
                         id={optionId}
                         type="radio"
@@ -193,7 +195,7 @@ function ExpenseReviewRowView({ row, result, stale, highlighted, onUpdate }: Exp
                         className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
                       />
                       <div className="min-w-0">
-                        <label htmlFor={optionId} className="cursor-pointer text-xs font-semibold text-[var(--hm-text)]">
+                        <label htmlFor={optionId} className="cursor-pointer text-xs font-semibold text-[var(--hm-text)] after:absolute after:inset-0">
                           {EXPENSE_MODE_LABELS[option]}
                         </label>
                         <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">{MODE_HINTS[option]}</p>
@@ -316,7 +318,7 @@ function ExpenseReviewRowView({ row, result, stale, highlighted, onUpdate }: Exp
 
                 <TextField
                   id={`${uid}-competence`}
-                  label="Competência (mês e ano)"
+                  label="Mês e ano de referência"
                   type="month"
                   value={row.texts.competence}
                   onChange={setText('competence')}
@@ -388,10 +390,7 @@ function ExpenseReviewRowView({ row, result, stale, highlighted, onUpdate }: Exp
             </>
           ) : null}
 
-          <p className="break-words text-[11px] text-[var(--hm-text-muted)]">
-            Fonte: {provenance.fileName} · aba “{provenance.sheetName}” · linha {provenance.rowNumber} · SHA-256{' '}
-            <span className="font-mono">{shortHash(provenance.contentSha256)}</span> · mapeamento {provenance.mappingVersion}
-          </p>
+          <RowProvenance provenance={provenance} />
 
           {revisedByUser || Object.keys(row.textErrors).length > 0 ? (
             <div>

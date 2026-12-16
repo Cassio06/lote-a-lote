@@ -1,11 +1,12 @@
+import { describeImportNote } from './migrationModel'
 import { formatBrlCents } from '../../domain/acquisitions'
+import { StatStrip } from '../ui/StatStrip'
 import type {
   MigrationBatchEffectSummary,
   MigrationCompetenceSummary,
   MigrationFieldValidationError,
 } from '../../migration'
 import { CheckCircleIcon } from '../Icons'
-import { Stat } from './migrationUi'
 import { competenceSummaryLabel } from './reviewLabels'
 
 const NON_EFFECTS: readonly { readonly key: keyof MigrationBatchEffectSummary['nonEffects']; readonly label: string }[] = [
@@ -35,7 +36,7 @@ export function CompetenceTable({ items }: { readonly items: readonly MigrationC
     return null
   }
   return (
-    <ul aria-label="Resumo por competência" className="flex min-w-0 flex-col gap-2">
+    <ul aria-label="Resumo por mês de referência" className="flex min-w-0 flex-col gap-2">
       {items.map((item) => (
         <li key={item.competenceKey} className="hm-surface-subtle flex min-w-0 flex-col gap-1.5 rounded-xl p-3 text-xs">
           <p className="text-sm font-semibold text-[var(--hm-text)]">{competenceSummaryLabel(item)}</p>
@@ -108,7 +109,7 @@ export function PendingPoliciesNote() {
         <li>Vincular “operação em andamento” a uma aquisição real.</li>
         <li>Desfazer um lote confirmado. A exclusão em cascata continua proibida.</li>
         <li>Confirmar zeros em massa e exportar o relatório: aguardam decisão de produto.</li>
-        <li>Estoque inicial e saldos de abertura: MIG-03. Fotografias patrimoniais: MIG-04.</li>
+        <li>O estoque e os saldos iniciais são registrados na etapa Estoque e saldos iniciais. O histórico de patrimônio está previsto para uma etapa futura.</li>
       </ul>
     </details>
   )
@@ -124,39 +125,26 @@ export function EffectStats({
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <dl aria-label="Efeito por tipo de linha" className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-        <Stat label={settled ? 'Vendas gravadas no histórico' : 'Vendas a gravar no histórico'} value={summary.salesReadyToConfirmCount} tone="gain" />
-        <Stat label={settled ? 'Despesas gravadas no histórico' : 'Despesas a gravar no histórico'} value={summary.expensesReadyToConfirmCount} tone="gain" />
-        <Stat
-          label="Mantidas em revisão"
-          value={summary.salesKeptInReviewCount + summary.expensesKeptInReviewCount}
-        />
-        <Stat label="Ignoradas" value={summary.salesIgnoredCount + summary.expensesIgnoredCount} />
-        <Stat
-          label="Origem já importada"
-          value={summary.salesAlreadyExistingCount + summary.expensesAlreadyExistingCount}
-        />
-        <Stat
-          label="Linhas bloqueadas"
-          value={summary.salesBlockedCount + summary.expensesBlockedCount}
-          tone={summary.salesBlockedCount + summary.expensesBlockedCount > 0 ? 'attention' : 'default'}
-        />
-        <Stat
-          label="Conflitos (sem decisão / total)"
-          value={`${summary.conflictsUnresolvedCount} / ${summary.conflictsTotalCount}`}
-          tone={summary.conflictsUnresolvedCount > 0 ? 'attention' : 'default'}
-        />
-        <Stat label="Zeros confirmados por campo" value={summary.confirmedZeroFieldsCount} />
-        <Stat label="Vendas com custo desconhecido" value={summary.confirmedAbsentCostCount} />
-        <Stat label="Fora da seleção da prévia" value={summary.unselectedCandidateRowsCount} />
-        <Stat label="Unidades vendidas" value={summary.totalSalesQuantity} />
-        <Stat
-          label={summary.confirmedAbsentCostCount > 0 ? 'Custo total (só as vendas com custo)' : 'Custo total das vendas'}
-          value={formatBrlCents(summary.totalSalesCostAggregateCents)}
-        />
-        <Stat label="Receita total das vendas" value={formatBrlCents(summary.totalSalesRevenueAggregateCents)} />
-        <Stat label="Total das despesas" value={formatBrlCents(summary.totalExpensesAggregateCents)} />
-      </dl>
+      <StatStrip items={[
+        { label: settled ? 'Vendas gravadas no histórico' : 'Vendas a gravar no histórico', value: summary.salesReadyToConfirmCount },
+        { label: settled ? 'Despesas gravadas no histórico' : 'Despesas a gravar no histórico', value: summary.expensesReadyToConfirmCount },
+        { label: 'Mantidas em revisão', value: summary.salesKeptInReviewCount + summary.expensesKeptInReviewCount },
+        { label: 'Ignoradas', value: summary.salesIgnoredCount + summary.expensesIgnoredCount },
+        { label: 'Origem já importada', value: summary.salesAlreadyExistingCount + summary.expensesAlreadyExistingCount },
+      ]} />
+      <StatStrip items={[
+        { label: 'Linhas bloqueadas', value: summary.salesBlockedCount + summary.expensesBlockedCount },
+        { label: 'Conflitos (sem decisão / total)', value: `${summary.conflictsUnresolvedCount} / ${summary.conflictsTotalCount}` },
+        { label: 'Zeros confirmados por campo', value: summary.confirmedZeroFieldsCount },
+        { label: 'Vendas com custo desconhecido', value: summary.confirmedAbsentCostCount },
+        { label: 'Fora da seleção da prévia', value: summary.unselectedCandidateRowsCount },
+      ]} />
+      <StatStrip items={[
+        { label: 'Unidades vendidas', value: summary.totalSalesQuantity },
+        { label: summary.confirmedAbsentCostCount > 0 ? 'Custo total (só as vendas com custo)' : 'Custo total das vendas', value: formatBrlCents(summary.totalSalesCostAggregateCents) },
+        { label: 'Receita total das vendas', value: formatBrlCents(summary.totalSalesRevenueAggregateCents) },
+        { label: 'Total das despesas', value: formatBrlCents(summary.totalExpensesAggregateCents) },
+      ]} />
     </div>
   )
 }
@@ -188,7 +176,7 @@ export function BlockerList({
           >
             <span className="min-w-0 break-words">
               <strong>{labels[error.rowId!] ?? 'Linha'}: </strong>
-              {error.message}
+              {describeImportNote(error.message)}
             </span>
             <button
               type="button"

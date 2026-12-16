@@ -1,9 +1,10 @@
+import { DataTable } from '../ui/DataTable'
 import { useEffect, useState, type FormEvent } from 'react'
 import { ITEM_CONDITION_LABELS, formatBrlCents } from '../../domain/acquisitions'
 import { EXCHANGE_PAGE_SIZE } from '../../domain/exchanges'
 import type { EligibleExchangeItemsPage, ExchangesService } from '../../exchanges/types'
 import type { InventoryListItem } from '../../inventory/types'
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
+import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ChevronLeftIcon, ChevronRightIcon } from '../Icons'
 import { plural } from '../reservations/reservationFormat'
 import { Notice, Panel, TextField } from '../reservations/reservationUi'
@@ -99,12 +100,12 @@ export function EligibleExchangeItemsPicker({
   }
 
   return (
-    <Panel
+    <Panel compact
       id="titulo-unidades-troca"
       title="Unidades a entregar"
-      note="Somente unidades disponíveis com custo-base conhecido. Várias unidades exigem a mesma aquisição; unidade sem aquisição vinculada sai sozinha, em troca 1:1."
+      note="Somente unidades disponíveis com custo de entrada conhecido. Várias unidades exigem a mesma aquisição; unidade sem aquisição vinculada sai sozinha, em troca 1:1."
     >
-      <form onSubmit={applySearch} className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[1fr_auto]">
+      <form onSubmit={applySearch} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
         <TextField
           id="exchange-item-search"
           label="Buscar unidade disponível"
@@ -132,7 +133,7 @@ export function EligibleExchangeItemsPicker({
           <button
             type="button"
             onClick={() => setReloadToken((previous) => previous + 1)}
-            className={PRIMARY_BUTTON}
+            className={SECONDARY_BUTTON}
           >
             Tentar novamente
           </button>
@@ -143,18 +144,17 @@ export function EligibleExchangeItemsPicker({
         <Notice>
           {search
             ? 'Nenhuma unidade disponível corresponde à busca.'
-            : 'Não há unidades disponíveis com custo-base conhecido para trocar.'}
+            : 'Não há unidades disponíveis com custo de entrada conhecido para trocar.'}
         </Notice>
       ) : null}
 
       {page && page.items.length > 0 ? (
-        <ul aria-label="Unidades disponíveis" className="flex flex-col gap-2">
-          {page.items.map((row) => {
+        <DataTable label="Unidades disponíveis" rows={page.items} rowKey={(row) => row.item.id}
+          columns={[{ label: 'Selecionar unidade', cell: (row) => {
             const selected = selectedIds.has(row.item.id)
             const reason = selected ? null : blockReasonFor(row)
             const reasonId = `exchange-block-${row.item.id}`
             return (
-              <li key={row.item.id}>
                 <label
                   className={`hm-surface-subtle flex min-h-11 items-start gap-3 rounded-xl p-3 ${
                     reason ? 'opacity-70' : 'cursor-pointer'
@@ -177,7 +177,7 @@ export function EligibleExchangeItemsPicker({
                       {row.origin?.title ?? 'sem aquisição vinculada'}
                     </span>
                     <span className="block text-xs tabular-nums text-[var(--hm-text-secondary)]">
-                      Custo-base {formatBrlCents(row.item.allocated_cost_cents, 'não informado')}
+                      Custo de entrada {formatBrlCents(row.item.allocated_cost_cents, 'não informado')}
                       {row.directCostCents != null && row.directCostCents > 0
                         ? ` + custos diretos ${formatBrlCents(row.directCostCents)}`
                         : ''}
@@ -189,10 +189,9 @@ export function EligibleExchangeItemsPicker({
                     ) : null}
                   </span>
                 </label>
-              </li>
             )
-          })}
-        </ul>
+          } }]}
+        />
       ) : null}
 
       {page && pageCount > 1 ? (

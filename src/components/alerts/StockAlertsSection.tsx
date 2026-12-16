@@ -1,3 +1,4 @@
+import { useToast } from '../ui/Toast'
 import { PageHeader } from '../layout/PageHeader'
 /**
  * Alertas de estoque parado (ALT-01 · RF-09, CA-13, CA-14, D-08).
@@ -25,7 +26,8 @@ import { DEFAULT_BUSINESS_TIMEZONE } from '../../app/businessDate'
 import { formatIsoDatePtBr } from '../../domain/acquisitions'
 import { ReadError } from '../exchanges/exchangeUi'
 import { RefreshIcon } from '../Icons'
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
+import { InfoHint } from '../ui/InfoHint'
+import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { type AlertActionOutcome } from './AlertRow'
 import { AlertQueue, type QueueFilters, type QueueLoad } from './AlertQueue'
 import { CapitalPanel, MoneyFigure } from './CapitalPanel'
@@ -138,6 +140,7 @@ function StockAlertsWorkspace({
   onOpenInventoryItem,
   onOpenInventoryCategory,
 }: StockAlertsSectionProps & { readonly service: StockAlertsService }) {
+  const { show } = useToast()
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -321,10 +324,12 @@ function StockAlertsWorkspace({
   async function settle<T>(
     promise: Promise<StockAlertResult<T>>,
     successText: string,
+    toastText: string,
   ): Promise<AlertActionOutcome> {
     const result = await promise
     if (!alive.current) return { ok: true }
     if (result.ok) {
+      show(toastText, 'success')
       announce(successText)
       reloadAll()
       return { ok: true }
@@ -342,18 +347,20 @@ function StockAlertsWorkspace({
   }
 
   const handleMarkRead = (item: StockAlertListItem) =>
-    settle(service.markAlertRead({ companyId, alertId: item.id }), `Aviso de ${item.itemSku} marcado como lido.`)
+    settle(service.markAlertRead({ companyId, alertId: item.id }), `Aviso de ${item.itemSku} marcado como lido.`, 'Leitura registrada.')
 
   const handleSnooze = (item: StockAlertListItem, until: string) =>
     settle(
       service.snoozeAlert({ companyId, alertId: item.id, snoozedUntilBusinessDate: until }),
       `Aviso de ${item.itemSku} adiado até ${formatIsoDatePtBr(until)}.`,
+      'Adiamento salvo.',
     )
 
   const handleResolve = (item: StockAlertListItem, note: string) =>
     settle(
       service.resolveAlert({ companyId, alertId: item.id, note: note === '' ? null : note }),
       `Aviso de ${item.itemSku} resolvido. Ele continua no histórico.`,
+      'Resolução registrada.',
     )
 
   async function handleRefresh() {
@@ -434,24 +441,23 @@ function StockAlertsWorkspace({
     <div className="hm-stock-alerts mx-auto flex w-full min-w-0 flex-col gap-6">
       <PageHeader
         title="Alertas de estoque"
+        hint={<InfoHint label="Sobre os alertas de estoque">
+          Unidades paradas por idade no estoque. Faixas padrão: atenção a partir de 16 dias, parado de 31 e crítico de 46, configuráveis por categoria.
+          A verificação acontece ao abrir o app e ao atualizar; não há aviso com o app fechado.
+        </InfoHint>}
         context={(
           <>
-            <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
-              Unidades paradas por idade no estoque. Faixas padrão: atenção a partir de 16 dias, parado de 31 e crítico de 46, configuráveis por
-              categoria.
-            </p>
             <p data-testid="evaluation-info" className="mt-1 text-xs text-[var(--hm-text-secondary)]">
               {evaluation
                 ? `Última verificação ${formatEvaluatedAt(evaluation.evaluatedAt, evaluation.timezone)} · dia de negócio ${formatIsoDatePtBr(evaluation.businessDate)} · ${describeEvaluation(evaluation)}.`
                 : gateOpen
                   ? 'Sem verificação registrada nesta sessão. Os avisos exibidos são os já gravados.'
-                  : 'Verificando o estoque…'}{' '}
-              A verificação acontece ao abrir o app e ao atualizar; não há aviso com o app fechado.
+                  : 'Verificando o estoque…'}
             </p>
           </>
         )}
         actions={(
-          <button type="button" onClick={() => void handleRefresh()} disabled={refreshing || !gateOpen} className={PRIMARY_BUTTON}>
+          <button type="button" onClick={() => void handleRefresh()} disabled={refreshing || !gateOpen} className={SECONDARY_BUTTON}>
             <RefreshIcon className="h-4 w-4 shrink-0" />
             <span>{refreshing ? 'Verificando…' : 'Atualizar verificação'}</span>
           </button>
@@ -485,13 +491,6 @@ function StockAlertsWorkspace({
       <div role="tabpanel" id="alt-view-panel" aria-labelledby={`alt-view-tab-${view}`} className="flex min-w-0 flex-col gap-6">
         {view === 'alerts' ? (
           <>
-            <CapitalStrip
-              report={report}
-              loading={reportLoading}
-              error={reportError}
-              scopeLabel={scopeLabel}
-              onSeeCapital={() => setView('capital')}
-            />
             <AlertQueue
               filters={filters}
               categoryDraft={categoryDraft}
@@ -499,6 +498,10 @@ function StockAlertsWorkspace({
               load={queueLoad}
               onCategoryDraftChange={setCategoryDraft}
               onApplyCategory={applyCategory}
+              onRemoveCategory={() => {
+                setCategoryDraft('')
+                setFilters((previous) => ({ ...previous, category: '', page: 1 }))
+              }}
               onClearFilters={clearFilters}
               onStatusChange={(status) => setFilters((previous) => ({ ...previous, status, page: 1 }))}
               onBandChange={(band) => setFilters((previous) => ({ ...previous, band, page: 1 }))}
@@ -508,6 +511,13 @@ function StockAlertsWorkspace({
               onSnooze={handleSnooze}
               onResolve={handleResolve}
               onOpenInventoryItem={onOpenInventoryItem}
+            />
+            <CapitalStrip
+              report={report}
+              loading={reportLoading}
+              error={reportError}
+              scopeLabel={scopeLabel}
+              onSeeCapital={() => setView('capital')}
             />
           </>
         ) : null}

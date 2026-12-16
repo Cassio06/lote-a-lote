@@ -1,3 +1,8 @@
+Object.defineProperties(HTMLDialogElement.prototype, {
+  showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
+  close: { configurable: true, value(this: HTMLDialogElement) { this.open = false } },
+})
+
 import { useState } from 'react'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -118,10 +123,13 @@ function makePage(items: readonly InventoryListItem[], overrides: Partial<Invent
   }
 }
 
+// Callbacks estáveis: um novo vi.fn() a cada render refaria a consulta da lista.
+const noopCallback = () => {}
+
 function StatefulInventoryHarness({
   service,
-  onOpenAcquisition = vi.fn(),
-  onSessionExpired = vi.fn(),
+  onOpenAcquisition = noopCallback,
+  onSessionExpired = noopCallback,
   initialQuery = DEFAULT_INVENTORY_QUERY,
 }: {
   readonly service: InventoryService
@@ -235,13 +243,18 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
 
     render(<StatefulInventoryHarness service={service} onOpenAcquisition={onOpenAcquisition} />)
 
+    // A lista abre só com o que está em estoque; o chip permite ver todas.
+    expect(await screen.findByText(/Escopo dos totais: conjunto filtrado \(1 filtro ativo\)/i)).toBeInTheDocument()
+    expect(querySpy).toHaveBeenLastCalledWith('comp-1', expect.objectContaining({ status: 'physical' }))
+    await user.click(screen.getByRole('button', { name: 'Mostrar todas, inclusive vendidas' }))
     expect(await screen.findByText(/Escopo dos totais: estoque completo da empresa/i)).toBeInTheDocument()
+    expect(querySpy).toHaveBeenLastCalledWith('comp-1', expect.objectContaining({ status: 'all' }))
     expect(screen.getAllByText('GPU-0001').length).toBeGreaterThan(0)
     expect(screen.getAllByText('GPU-0002').length).toBeGreaterThan(0)
 
     // Filtra pelo SKU da segunda unidade idêntica
     await user.type(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), 'GPU-0002')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
 
     expect(await screen.findByText(/Escopo dos totais: conjunto filtrado/i)).toBeInTheDocument()
     expect(querySpy).toHaveBeenLastCalledWith(
@@ -468,6 +481,7 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
 
     // 3. Cancelamento definitivo no servidor libera a trava
     await user.click(screen.getByRole('button', { name: /Cancelar tentativa anterior no servidor/i }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar cancelamento' }))
     expect(abandonSpy).toHaveBeenCalledTimes(1)
     expect(loadPendingPriceChangeMarker('user-1', 'comp-1')).toBeNull()
     expect(await screen.findByRole('status')).toHaveTextContent(/cancelada definitivamente no servidor/i)
@@ -505,10 +519,11 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
     ).toBeInTheDocument()
 
     // Valida faixa invertida (mínimo > máximo)
+    await user.click(screen.getByRole('button', { name: /^Filtros/ }))
     await user.selectOptions(screen.getByLabelText(/Idade em estoque/i), 'range')
     await user.type(screen.getByLabelText(/Mínimo \(dias\)/i), '30')
     await user.type(screen.getByLabelText(/Máximo \(dias\)/i), '10')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
 
     expect(screen.getByRole('alert')).toHaveTextContent(/idade mínima não pode ser maior/i)
     expect(querySpy).toHaveBeenCalledTimes(2)
@@ -663,31 +678,32 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
 
     render(<StatefulInventoryHarness service={service} />)
 
-    // 1. Primeira abertura sem filtros + cliques repetidos em Limpar filtros mantém resultado visível
+    // 1. Primeira abertura sem filtros mantém o resultado visível
     expect(await screen.findAllByText('GPU-0001')).not.toHaveLength(0)
     expect(querySpy).toHaveBeenCalledTimes(1)
+    expect(querySpy).toHaveBeenLastCalledWith('comp-1', expect.objectContaining({ status: 'physical' }))
 
-    await user.click(screen.getByRole('button', { name: /^Limpar filtros$/i }))
-    await user.click(screen.getByRole('button', { name: /^Limpar filtros$/i }))
+    // Só o chip de "em estoque" está ativo; ao abrir não há outro filtro.
+    expect(screen.getAllByRole('button', { name: /Mostrar todas, inclusive vendidas/ })).toHaveLength(1)
     expect(screen.queryByText(/Carregando estoque/i)).not.toBeInTheDocument()
     expect(screen.getAllByText('GPU-0001').length).toBeGreaterThan(0)
     expect(querySpy).toHaveBeenCalledTimes(1)
 
     // 2. Limpeza após filtro aplicado volta à lista padrão concluindo o carregamento
     await user.type(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), 'NAO-EXISTE')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
     expect(await screen.findByText(/Nenhuma unidade encontrada com os filtros atuais/i)).toBeInTheDocument()
 
     const clearButtons = screen.getAllByRole('button', { name: /Limpar filtros/i })
     await user.click(clearButtons[0]!)
     expect(await screen.findAllByText('GPU-0001')).not.toHaveLength(0)
 
-    // 3. Recuperação a partir de erro na consulta padrão via Limpar filtros
+    // 3. Recuperação a partir de erro na consulta padrão via ação de recuperação
     failNext = true
     await user.click(screen.getByRole('button', { name: /Atualizar/i }))
     expect(await screen.findByText(/Erro ao consultar o estoque/i)).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /^Limpar filtros$/i }))
+    await user.click(screen.getByRole('button', { name: /Tentar novamente/i }))
     expect(await screen.findAllByText('GPU-0001')).not.toHaveLength(0)
     expect(screen.queryByText(/Erro ao consultar o estoque/i)).not.toBeInTheDocument()
   })
@@ -925,6 +941,7 @@ describe('InventorySection — consulta, filtros, detalhe e preço anunciado (ES
     expect(rawStorage).not.toContain('Inspeção inicial GPU')
 
     await user.click(screen.getByRole('button', { name: /Cancelar tentativa anterior no servidor/i }))
+    await user.click(screen.getByRole('button', { name: 'Confirmar cancelamento' }))
     expect(abandonSpy).toHaveBeenCalledTimes(1)
     expect(loadPendingTechnicalEventMarker('user-1', 'comp-1')).toBeNull()
   })
@@ -970,7 +987,7 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
     // Aplica filtro ativo e digita rascunho não aplicado na busca.
     const searchInput = screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i)
     await user.type(searchInput, 'GPU-0001')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
     await waitFor(() => expect(querySpy).toHaveBeenLastCalledWith('comp-1', expect.objectContaining({ search: 'GPU-0001' })))
     await user.type(searchInput, ' rascunho')
     expect(searchInput).toHaveValue('GPU-0001 rascunho')
@@ -1327,7 +1344,7 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
 
     // Novo filtro inicia consulta #2; resposta #2 chega antes da #1 (tardia).
     await user.type(screen.getByLabelText(/Buscar por modelo, marca, categoria ou SKU/i), 'GPU-0002')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
     await waitFor(() => expect(querySpy).toHaveBeenCalledTimes(2))
 
     await act(async () => {
@@ -1456,6 +1473,7 @@ describe('InventorySection — CA-17: reconsulta ao voltar ao foco ou reconectar
       window.dispatchEvent(new Event('focus'))
     })
     await waitFor(() => expect(querySpy).toHaveBeenCalledTimes(4))
-    expect(querySpy).toHaveBeenLastCalledWith('comp-2', DEFAULT_INVENTORY_QUERY)
+    // A abertura sem filtro mostra só o que está em estoque (o pai deste teste não confirma a mudança).
+    expect(querySpy).toHaveBeenLastCalledWith('comp-2', { ...DEFAULT_INVENTORY_QUERY, status: 'physical' })
   })
 })

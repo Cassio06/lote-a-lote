@@ -7,8 +7,7 @@ import {
 } from '../../migration'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ConflictPanel } from './ConflictPanel'
-import { shortHash } from './migrationLabels'
-import { RECORD_CELL, RECORD_ROW, IssueList } from './migrationUi'
+import { RECORD_CELL, RECORD_ROW, IssueList, RowProvenance } from './migrationUi'
 import { REVIEW_STATE_LABELS, SALES_DISPOSITION_LABELS } from './reviewLabels'
 import {
   computeLocalSalesTotals,
@@ -90,14 +89,16 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
     >
       <td role="cell" className={RECORD_CELL}>
         <div className="flex min-w-0 items-start gap-3">
-          <input
-            id={`${uid}-selected`}
-            type="checkbox"
-            checked={selected}
-            onChange={(event) => edit((current) => setSalesSelected(current, event.target.checked))}
-            aria-label={`Incluir no lote: linha ${provenance.rowNumber} · ${row.label}`}
-            className="mt-1 h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
-          />
+          <label className="-mx-3 -my-2 flex size-11 shrink-0 cursor-pointer items-center justify-center">
+            <input
+              id={`${uid}-selected`}
+              type="checkbox"
+              checked={selected}
+              onChange={(event) => edit((current) => setSalesSelected(current, event.target.checked))}
+              aria-label={`Incluir no lote: linha ${provenance.rowNumber} · ${row.label}`}
+              className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
+            />
+          </label>
           <div className="min-w-0 flex-1">
             <p className="break-words text-sm font-semibold text-[var(--hm-text)]">{row.label}</p>
             <p className="text-[11px] text-[var(--hm-text-muted)]">
@@ -154,7 +155,7 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
 
                 <TextField
                   id={`${uid}-competence`}
-                  label="Competência (mês e ano)"
+                  label="Mês e ano de referência"
                   type="month"
                   value={row.texts.competence}
                   onChange={setText('competence')}
@@ -164,7 +165,7 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
                   stale={stale}
                 >
                   <p className="text-[11px] text-[var(--hm-text-muted)]">
-                    Mês conhecido não registra dia, data de pagamento nem giro. Vazio = sem competência.
+                    Mês conhecido não registra dia, data de pagamento nem giro. Vazio = sem mês de referência.
                   </p>
                 </TextField>
 
@@ -332,10 +333,7 @@ function SalesReviewRowView({ row, result, stale, highlighted, onUpdate }: Sales
             </>
           ) : null}
 
-          <p className="break-words text-[11px] text-[var(--hm-text-muted)]">
-            Fonte: {provenance.fileName} · aba “{provenance.sheetName}” · linha {provenance.rowNumber} · SHA-256{' '}
-            <span className="font-mono">{shortHash(provenance.contentSha256)}</span> · mapeamento {provenance.mappingVersion}
-          </p>
+          <RowProvenance provenance={provenance} />
 
           {revisedByUser || Object.keys(row.textErrors).length > 0 ? (
             <div>

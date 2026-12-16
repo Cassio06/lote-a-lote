@@ -114,7 +114,7 @@ export function ReservationCloseForm({
               value={formatBrlCents(reservation.totalRefundedCents)}
             />
             <Fact
-              label="Retenção confirmada"
+              label="Valor do sinal que ficou com a loja"
               value={
                 review.payload.retainedAmountCents
                   ? formatBrlCents(review.payload.retainedAmountCents)
@@ -171,7 +171,7 @@ export function ReservationCloseForm({
               {retain ? (
                 <TextField
                   id="close-retention-reason"
-                  label="Motivo da retenção"
+                  label="Motivo para ficar com parte do sinal"
                   maxLength={240}
                   value={retentionReason}
                   onChange={(value) => {

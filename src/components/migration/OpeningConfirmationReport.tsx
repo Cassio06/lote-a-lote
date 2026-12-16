@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { StatStrip } from '../ui/StatStrip'
 import { formatBrlCents, formatTimestampPtBr } from '../../domain/acquisitions'
 import {
   formatCompetencePeriod,
@@ -10,7 +11,6 @@ import {
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { CheckCircleIcon } from '../Icons'
 import { shortHash } from './migrationLabels'
-import { Stat } from './migrationUi'
 import { CashCutoffReceipt } from './OpeningCashCutoff'
 import { HistoryDigestView, PendingItemsList } from './OpeningEffectSummary'
 import { BALANCE_NATURE_LABELS } from './openingLabels'
@@ -110,24 +110,18 @@ export function OpeningReceiptBody({
 
       <section aria-label="Resumo gravado da abertura" className="flex min-w-0 flex-col gap-2">
         <h4 className="text-sm font-bold text-[var(--hm-text)]">Resumo gravado da abertura</h4>
-        <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-          <Stat label="Unidades criadas" value={receipt.counters.createdUnits} />
-          <Stat label="Unidades vinculadas" value={receipt.counters.linkedUnits} />
-          <Stat
-            label="Mantidas em revisão"
-            value={receipt.counters.keptInReviewUnits}
-            tone={receipt.counters.keptInReviewUnits > 0 ? 'attention' : 'default'}
-          />
-          <Stat label="Ignoradas" value={receipt.counters.ignoredUnits} />
-          <Stat
-            label="Reservadas fora do estoque novo"
-            value={receipt.counters.reservedKeptOrIgnoredUnits}
-            tone={receipt.counters.reservedKeptOrIgnoredUnits > 0 ? 'attention' : 'default'}
-          />
-          <Stat label="Saldos independentes" value={receipt.counters.balances} />
-          <Stat label="Itens de detalhamento" value={receipt.counters.balanceItems} />
-          <Stat label="Candidatas fora da seleção" value={receipt.counters.unselectedCandidateUnits} />
-        </dl>
+        <StatStrip items={[
+          { label: 'Unidades criadas', value: receipt.counters.createdUnits },
+          { label: 'Unidades vinculadas', value: receipt.counters.linkedUnits },
+          { label: 'Mantidas em revisão', value: receipt.counters.keptInReviewUnits },
+          { label: 'Ignoradas', value: receipt.counters.ignoredUnits },
+        ]} />
+        <StatStrip items={[
+          { label: 'Reservadas fora do estoque novo', value: receipt.counters.reservedKeptOrIgnoredUnits },
+          { label: 'Saldos independentes', value: receipt.counters.balances },
+          { label: 'Itens de detalhamento', value: receipt.counters.balanceItems },
+          { label: 'Candidatas fora da seleção', value: receipt.counters.unselectedCandidateUnits },
+        ]} />
       </section>
 
       <section aria-label="Saldos gravados na abertura" className="flex min-w-0 flex-col gap-2">
@@ -239,7 +233,7 @@ export function OpeningReceiptBody({
             <ul className="flex flex-col gap-1 text-xs text-[var(--hm-text-secondary)]">
               {receipt.straddlingMonths.map((month) => (
                 <li key={month.monthId} className="hm-surface-subtle rounded-lg px-2.5 py-1.5">
-                  Competência {String(month.competenceMonth).padStart(2, '0')}/{month.competenceYear} ·{' '}
+                  Data de referência {String(month.competenceMonth).padStart(2, '0')}/{month.competenceYear} ·{' '}
                   <strong>
                     {month.status === 'explicitly_reconciled' ? 'Conciliação explícita registrada' : 'Pendente de conciliação'}
                   </strong>

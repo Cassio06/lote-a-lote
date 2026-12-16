@@ -78,6 +78,7 @@ export interface PendingPeriodClosingSnapshot {
 export interface PendingPeriodClosingHandlers {
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void
+  readonly onSaved?: (message: string) => void
 }
 
 export interface PendingPeriodClosingController {
@@ -249,6 +250,7 @@ function createController(
       confirmed: snapshot.confirmed + (options.wasConfirmed ? 1 : 0),
       refreshNeeded: snapshot.refreshNeeded + (options.shouldRefresh ? 1 : 0),
     })
+    if (options.wasConfirmed) handlers.onSaved?.('Fechamento do mês registrado.')
     handlers.onPendingMarkerChanged?.()
   }
 
@@ -338,7 +340,7 @@ function createController(
         {
           tone: 'error',
           message:
-            'As evidências da competência mudaram desde a conferência anterior (conflito). Nada foi gravado com esta confirmação; leia a evidência atualizada antes de confirmar novamente.',
+            'As evidências do mês de referência mudaram desde a conferência anterior (conflito). Nada foi gravado com esta confirmação; leia a evidência atualizada antes de confirmar novamente.',
           receipt: null,
           code: 'conflict',
           requiresFreshReview: true,
@@ -483,7 +485,7 @@ function createController(
           {
             tone: 'info',
             message:
-              'A tentativa anterior já estava abandonada no servidor: ela não gravou nada. Uma nova confirmação exige nova conferência da competência.',
+              'A tentativa anterior já estava abandonada no servidor: ela não gravou nada. Uma nova confirmação exige nova conferência do mês de referência.',
             receipt: null,
             code: 'abandoned',
             requiresFreshReview: true,
@@ -534,7 +536,7 @@ function createController(
         {
           tone: 'info',
           message:
-            'Tentativa anterior abandonada no servidor: ela não gravou e não poderá mais gravar com esta chave. Uma nova confirmação exige nova conferência da competência.',
+            'Tentativa anterior abandonada no servidor: ela não gravou e não poderá mais gravar com esta chave. Uma nova confirmação exige nova conferência do mês de referência.',
           receipt: null,
           code: 'abandoned',
           requiresFreshReview: true,

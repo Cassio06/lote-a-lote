@@ -318,7 +318,7 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav) {
   }
   if (checkMobileNav) {
     if (
-      metrics.navCount !== 6 ||
+      metrics.navCount !== 5 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||
@@ -637,7 +637,9 @@ async function main() {
 
     await clickButtonByText(cdp, 'Vendas', NAV_BOTTOM)
     await waitForText(cdp, 'Cliente E2E NEG-04 Kit')
-    await clickButtonByText(cdp, 'Abrir venda: Cliente E2E NEG-04 Kit')
+    await clickButtonByText(cdp, 'Abrir venda: Cliente E2E NEG-04 Kit', 'table[aria-label="Vendas"]')
+    await waitForText(cdp, 'Devolução e estorno')
+    await cdp.eval('document.getElementById("ajustes-pos-venda-titulo")?.closest("details")?.setAttribute("open", "")')
     await waitForText(cdp, 'Ajustes pós-venda')
     await setCheckboxByLabel(cdp, 'RTX 4070 Kit NEG04', true)
     await waitForEnabledButton(cdp, 'Continuar com a devolução')
@@ -739,8 +741,11 @@ async function main() {
     // === C. Desktop: cancelamento de saldo (sem caixa), reembolsos em datas distintas e recuperação de encargo ===
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
     // A venda original segue aberta; recarrega para ler a unidade devolvida e a revenda já existente.
+    await waitForEnabledButton(cdp, 'Atualizar')
     await clickButtonByText(cdp, 'Atualizar')
     await waitForEnabledButton(cdp, 'Atualizar')
+    await waitForText(cdp, 'Devolução e estorno')
+    await cdp.eval('document.getElementById("ajustes-pos-venda-titulo")?.closest("details")?.setAttribute("open", "")')
     await waitForText(cdp, 'Ajustes pós-venda')
     await waitForText(cdp, 'Devolvida')
 
@@ -785,7 +790,9 @@ async function main() {
     await waitForText(cdp, companyName)
     await clickButtonByText(cdp, 'Vendas', NAV_MAIN)
     await waitForText(cdp, 'Cliente E2E NEG-04 Kit')
-    await clickButtonByText(cdp, 'Abrir venda: Cliente E2E NEG-04 Kit')
+    await clickButtonByText(cdp, 'Abrir venda: Cliente E2E NEG-04 Kit', 'table[aria-label="Vendas"]')
+    await waitForText(cdp, 'Devolução e estorno')
+    await cdp.eval('document.getElementById("ajustes-pos-venda-titulo")?.closest("details")?.setAttribute("open", "")')
     await waitForText(cdp, 'Confirmação pendente')
     await clickButtonByText(cdp, 'Verificar no servidor')
     await waitForText(cdp, 'já estava gravado no caixa e foi recuperado sem duplicação')
@@ -862,10 +869,11 @@ async function main() {
 
     // === E. Financeiro: resultado gerencial separado do caixa ===
     await clickButtonByText(cdp, 'Financeiro', NAV_MAIN)
-    await waitForText(cdp, 'Resultado gerencial por competência')
+    await waitForText(cdp, 'Resultado gerencial por mês de referência')
+    await clickButtonByText(cdp, 'Filtros')
     await setInputValueBySelector(cdp, '#finance-date-from', rangeFrom)
     await setInputValueBySelector(cdp, '#finance-date-to', today)
-    await clickButtonByText(cdp, 'Aplicar recorte')
+    await clickButtonByText(cdp, 'Aplicar busca e filtros')
     await waitForText(cdp, 'Perda gerencial de descartes')
     await waitForText(cdp, 'Ajustes de receita (contra-receita)')
     await waitForText(cdp, 'Recuperações de encargo')

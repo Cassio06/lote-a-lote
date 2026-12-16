@@ -1,3 +1,4 @@
+import { DataTable } from '../../ui/DataTable'
 /**
  * Rankings definitivos: ordem, posições, empates, base e exclusões vêm de `report.rankings`.
  * Cada posição mostra lucro, ROI, prazos e capital juntos e abre a ficha da aquisição.
@@ -20,7 +21,7 @@ import {
 } from './performanceModel'
 import { Figure, TabList } from './performanceUi'
 
-export type OpenLot = (acquisitionId: string, event: MouseEvent<HTMLButtonElement>) => void
+export type OpenLot = (acquisitionId: string, event?: MouseEvent<HTMLButtonElement>) => void
 
 export interface RankingsViewProps {
   readonly report: Bi03PerformanceReport
@@ -34,6 +35,7 @@ export function RankingsView({ report, metric, onMetricChange, onOpenLot }: Rank
   const lots = lotsById(report)
   const ranking = report.rankings[metric]
   const definition = RANKING_DEFINITIONS[metric]
+  const rows = ranking.ranked.map((entry) => ({ entry, lot: lots.get(entry.acquisitionId) }))
   const titleOf = (id: string) => lots.get(id)?.title ?? id
 
   return (
@@ -57,79 +59,35 @@ export function RankingsView({ report, metric, onMetricChange, onOpenLot }: Rank
         {ranking.ranked.length === 0 ? (
           <EmptyNote>Nenhuma aquisição tem evidência suficiente para este ranking. Os motivos aparecem abaixo.</EmptyNote>
         ) : (
-          <div className="hm-bi-table-wrap">
-            <table className="hm-bi-table text-sm" data-ranking={metric}>
-              <caption className="sr-only">Ranking: {definition.title}</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Posição</th>
-                  <th scope="col">Aquisição</th>
-                  <th scope="col" data-numeric="true">{definition.valueLabel}</th>
-                  {metric !== 'realizedProfit' ? <th scope="col" data-numeric="true">Lucro realizado</th> : null}
-                  {metric !== 'knownRoi' ? <th scope="col" data-numeric="true">ROI conhecido</th> : null}
-                  {metric !== 'recoveryDays' ? <th scope="col" data-numeric="true">Dias até cobrir o contratado</th> : null}
-                  {metric !== 'closureDays' ? <th scope="col" data-numeric="true">Dias até o encerramento</th> : null}
-                  <th scope="col" data-numeric="true">Valor contratado</th>
-                  <th scope="col" data-numeric="true">Principal pago</th>
-                  <th scope="col"><span className="sr-only">Ações</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {ranking.ranked.map((entry) => {
-                  const lot = lots.get(entry.acquisitionId)
-                  return (
-                    <tr key={entry.acquisitionId} data-ranked={entry.acquisitionId}>
-                      <th scope="row" className="font-bold text-[var(--hm-text)]">
-                        <span className="tabular-nums">{entry.rank}º</span>
-                      </th>
-                      <td data-label="Aquisição" className="text-left">
-                        <span className="block min-w-0 font-bold break-words text-[var(--hm-text)]">{titleOf(entry.acquisitionId)}</span>
-                        {entry.isTied ? (
-                          <span className="block text-xs break-words text-[var(--hm-text-secondary)]">
-                            Empate com {entry.tiedAcquisitionIds.map(titleOf).join(', ')}
-                          </span>
-                        ) : null}
-                      </td>
-                      <td data-label={definition.valueLabel} data-numeric="true" className="font-semibold tabular-nums">
-                        {formatRankingValue(metric, entry.value)}
-                      </td>
-                      {lot && metric !== 'realizedProfit' ? (
-                        <td data-label="Lucro realizado" data-numeric="true"><Figure display={describeMoney(lot.realized.accumulatedRealizedProfit)} /></td>
-                      ) : null}
-                      {lot && metric !== 'knownRoi' ? (
-                        <td data-label="ROI conhecido" data-numeric="true"><Figure display={describePercent(lot.realized.roiPercent)} /></td>
-                      ) : null}
-                      {lot && metric !== 'recoveryDays' ? (
-                        <td data-label="Dias até cobrir o contratado" data-numeric="true"><Figure display={describeDayCount(lot.recovery.recoveryDays)} /></td>
-                      ) : null}
-                      {lot && metric !== 'closureDays' ? (
-                        <td data-label="Dias até o encerramento" data-numeric="true"><Figure display={describeDayCount(lot.closureDays)} /></td>
-                      ) : null}
-                      {lot ? (
-                        <>
-                          <td data-label="Valor contratado" data-numeric="true"><Figure display={describeAmount(lot.recovery.contractedComparableCents)} /></td>
-                          <td data-label="Principal pago" data-numeric="true">
-                            <Figure display={describeKnownAmount(lot.recovery.principalPaidCents, lot.recovery.principalIncompleteReason)} />
-                          </td>
-                        </>
-                      ) : null}
-                      <td data-label="">
-                        <button
-                          type="button"
-                          onClick={(event) => onOpenLot(entry.detailRef, event)}
-                          data-open-lot={entry.detailRef}
-                          className={`${SECONDARY_BUTTON} w-full sm:w-auto`}
-                          aria-label={`Ver ficha de ${titleOf(entry.acquisitionId)}`}
-                        >
-                          Ver ficha
-                        </button>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            label={`Ranking: ${definition.title}`}
+            rows={rows}
+            rowKey={({ entry }) => entry.acquisitionId}
+            openRow={({ entry }) => ({
+              label: `Ver ficha de ${titleOf(entry.acquisitionId)}`,
+              onClick: () => onOpenLot(entry.detailRef),
+            })}
+            columns={[
+              { label: 'Posição', cell: ({ entry }) => <strong data-open-lot={entry.detailRef} data-ranked={entry.acquisitionId}>{entry.rank}º</strong> },
+              { label: 'Aquisição', cell: ({ entry }) => (
+                <>
+                  <strong>{titleOf(entry.acquisitionId)}</strong>
+                  {entry.isTied && (
+                    <span className="block text-xs text-[var(--hm-text-secondary)]">
+                      Empate com {entry.tiedAcquisitionIds.map(titleOf).join(', ')}
+                    </span>
+                  )}
+                </>
+              ) },
+              { label: definition.valueLabel, numeric: true, cell: ({ entry }) => formatRankingValue(metric, entry.value) },
+              ...(metric !== 'realizedProfit' ? [{ label: 'Lucro realizado', numeric: true, cell: ({ lot }: (typeof rows)[number]) => lot ? <Figure display={describeMoney(lot.realized.accumulatedRealizedProfit)} /> : 'Sem dado' }] : []),
+              ...(metric !== 'knownRoi' ? [{ label: 'ROI conhecido', numeric: true, cell: ({ lot }: (typeof rows)[number]) => lot ? <Figure display={describePercent(lot.realized.roiPercent)} /> : 'Sem dado' }] : []),
+              ...(metric !== 'recoveryDays' ? [{ label: 'Dias até cobrir o contratado', numeric: true, cell: ({ lot }: (typeof rows)[number]) => lot ? <Figure display={describeDayCount(lot.recovery.recoveryDays)} /> : 'Sem dado' }] : []),
+              ...(metric !== 'closureDays' ? [{ label: 'Dias até o encerramento', numeric: true, cell: ({ lot }: (typeof rows)[number]) => lot ? <Figure display={describeDayCount(lot.closureDays)} /> : 'Sem dado' }] : []),
+              { label: 'Valor contratado', numeric: true, cell: ({ lot }) => lot ? <Figure display={describeAmount(lot.recovery.contractedComparableCents)} /> : 'Sem dado' },
+              { label: 'Principal pago', numeric: true, cell: ({ lot }) => lot ? <Figure display={describeKnownAmount(lot.recovery.principalPaidCents, lot.recovery.principalIncompleteReason)} /> : 'Sem dado' },
+            ]}
+          />
         )}
 
         {ranking.excluded.length > 0 ? (

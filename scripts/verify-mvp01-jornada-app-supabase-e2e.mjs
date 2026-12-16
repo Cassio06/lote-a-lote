@@ -310,7 +310,7 @@ async function assertLayout(cdp, label, { mobileNav }) {
     throw new Error(`Overflow horizontal em "${label}": scrollWidth=${metrics.scrollWidth} > ${metrics.width}`)
   }
   if (mobileNav) {
-    if (metrics.navCount !== 6 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width) {
+    if (metrics.navCount !== 5 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width) {
       throw new Error(`Navegação inferior inválida em "${label}": ${JSON.stringify(metrics)}`)
     }
     if (metrics.navLabels.includes('Inteligência')) {
@@ -342,10 +342,16 @@ async function assertNoClipping(cdp, scopeSelector, label) {
   if (clipped.count > 0) throw new Error(`Conteúdo fora da janela em "${label}": ${JSON.stringify(clipped)}`)
 }
 
+async function openDashboardAnalyses(cdp) {
+  await waitForCondition(cdp, "Boolean(document.querySelector('#hm-dash-analyses > summary'))", 'análises do Início disponíveis')
+  await cdp.eval("document.querySelector('#hm-dash-analyses:not([open]) > summary')?.click()")
+}
+
 async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashEnd, expectedProfitCents }) {
   await waitForText(cdp, 'Abrir inteligência')
   const layout = await assertLayout(cdp, 'Painel (320px)', { mobileNav: true })
   await assertNoClipping(cdp, 'main', 'Painel (320px)')
+  await openDashboardAnalyses(cdp)
   const seriesReads = cdp.rpcCalls.filter((call) => call.rpc === 'query_bi01_operational_dataset').length
   await clickButton(cdp, 'Comparar meses', 'main')
   await waitForText(cdp, 'Diferença de lucro')
@@ -355,7 +361,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
     throw new Error('A comparação do Painel deve reutilizar os pontos já carregados.')
   }
   await clickButton(cdp, 'Recorte e filtros', 'main')
-  await setFieldByLabel(cdp, 'Competência de', competenceKey)
+  await setFieldByLabel(cdp, 'Vendas de', competenceKey)
   await setFieldByLabel(cdp, 'até', competenceKey)
   await setFieldByLabel(cdp, 'Caixa de', cashStart)
   await setFieldByLabel(cdp, 'Caixa até', cashEnd)
@@ -402,7 +408,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
   await waitForText(cdp, 'Inteligência · rankings')
   await clickButton(cdp, 'Ver cálculo de GPU', 'main')
   await waitForText(cdp, 'Detalhe do cálculo')
-  const rankingCategory = await cdp.eval(`document.querySelector('form[aria-label="Consulta de rankings"] input[id$="-cat"]')?.value`)
+  const rankingCategory = await cdp.eval(`document.querySelector('[aria-label="Consulta de rankings"] input[id$="-cat"]')?.value`)
   const rankingCall = cdp.rpcCalls.slice(rankingsRequestStart).find(
     (call) => call.rpc === 'query_bi02_fact_page',
   )
@@ -412,9 +418,10 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
     throw new Error(`Ranking não recebeu o recorte do Painel: ${JSON.stringify(rankingCall)}`)
   }
   const returnRequestStart = cdp.rpcCalls.length
-  await clickButton(cdp, 'Voltar ao Painel', 'main')
+  await clickButton(cdp, 'Voltar ao início', 'main')
   await waitForText(cdp, 'Abrir inteligência')
   await waitForCondition(cdp, 'document.querySelector(\'button[aria-label="Remover filtro de categoria"]\') !== null', 'filtro restaurado no Painel')
+  await openDashboardAnalyses(cdp)
   // CA-46: a volta preserva competência, valor, recorte da consulta e origem (foco).
   await waitForCondition(cdp, `(document.body.innerText ?? '').replace(/\\u00a0/g, ' ').includes(${JSON.stringify(brl(expectedProfitCents))})`,
     'lucro do recorte exibido no Painel após a volta')
@@ -429,12 +436,12 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
     const el = label ? (label.htmlFor ? document.getElementById(label.htmlFor) : label.querySelector('input, select, textarea')) : null;
     return el ? el.value : null;
   })()`)
-  if (await readWrappedField('Competência de') === null) {
+  if (await readWrappedField('Vendas de') === null) {
     await clickButton(cdp, 'Recorte e filtros', 'main')
-    await waitForCondition(cdp, `Array.from(document.querySelectorAll('label')).some((l) => (l.innerText || '').trim() === 'Competência de')`,
+    await waitForCondition(cdp, `Array.from(document.querySelectorAll('label')).some((l) => (l.innerText || '').trim() === 'Vendas de')`,
       'campos do recorte visíveis no Painel após a volta')
   }
-  const returnedFrom = await readWrappedField('Competência de')
+  const returnedFrom = await readWrappedField('Vendas de')
   const returnedTo = await readWrappedField('até')
   if (returnedFrom !== competenceKey || returnedTo !== competenceKey) {
     throw new Error(`A volta ao Painel perdeu a competência aplicada: de=${returnedFrom} até=${returnedTo}, esperado ${competenceKey}.`)
@@ -647,9 +654,10 @@ async function main() {
     await assertLayout(cdp, 'Início (320px)', { mobileNav: true })
 
     // === 1. Compra em M1 (wizard "Nova aquisição", pagamento à vista em M1) ===
-    await clickButton(cdp, 'Aquisições', NAV)
+    await clickButton(cdp, 'Mais', NAV, { exact: false })
+    await clickButton(cdp, 'Aquisições', '#mobile-more[open]')
     await waitForText(cdp, 'Nova aquisição')
-    await clickButton(cdp, 'Nova aquisição')
+    await clickButton(cdp, 'Nova aquisição', 'main')
     await waitForText(cdp, 'Nova aquisição — Dados da compra')
     await setInputValueBySelector(cdp, '#acq-title', `Compra Jornada MVP01 ${runId}`)
     await setInputValueBySelector(cdp, '#acq-date', purchaseDate)
@@ -659,6 +667,7 @@ async function main() {
     await clickButton(cdp, 'Continuar para unidades', 'body', { exact: false })
     await waitForText(cdp, 'Unidades físicas e alocação do custo')
     await setInputValueBySelector(cdp, 'input[id^="unit-title-"]', purchasedTitle)
+    await setInputValueBySelector(cdp, 'input[id^="unit-category-"]', 'GPU')
     await clickButton(cdp, 'Revisar antes de confirmar', 'body', { exact: false })
     await waitForText(cdp, 'Revisão financeira e saídas efetivas no caixa')
     await assertLayout(cdp, 'Revisão da compra (320px)', { mobileNav: true })
@@ -729,13 +738,13 @@ async function main() {
     await waitForText(cdp, 'Trocar unidade')
     await clickButton(cdp, 'Trocar unidade', 'body', { exact: false })
     await waitForText(cdp, 'Nova troca')
-    await waitForText(cdp, `Valor atribuído a ${purchasedItem.sku} (R$)`)
-    await setInputByLabel(cdp, `Valor atribuído a ${purchasedItem.sku} (R$)`, '1.100,00')
+    await waitForText(cdp, `Valor combinado a ${purchasedItem.sku} (R$)`)
+    await setInputByLabel(cdp, `Valor combinado a ${purchasedItem.sku} (R$)`, '1.100,00')
     await setInputByLabel(cdp, 'SKU da unidade recebida 1', receivedSku)
     await setInputByLabel(cdp, 'Nome da unidade recebida 1', receivedTitle)
     await setInputByLabel(cdp, 'Categoria da unidade recebida 1', 'GPU')
     await setInputByLabel(cdp, 'Condição da unidade recebida 1', 'used')
-    await setInputByLabel(cdp, 'Valor atribuído da unidade recebida 1 (R$)', '800,00')
+    await setInputByLabel(cdp, 'Valor combinado da unidade recebida 1 (R$)', '800,00')
     await clickRadioByLabel(cdp, 'Disponível para venda/troca')
     await setInputValueBySelector(cdp, '#exchange-date', exchangeDate)
     await clickRadioByLabel(cdp, 'Volta recebida na data efetiva')
@@ -760,6 +769,8 @@ async function main() {
     await waitForText(cdp, 'Vender unidade')
     await clickButton(cdp, 'Vender unidade', 'body', { exact: false })
     await waitForText(cdp, 'Nova venda')
+    await waitForText(cdp, '1 unidade selecionada')
+    await clickButton(cdp, 'Mais opções')
     await waitForText(cdp, `Valor de venda de ${receivedSku}`)
     await setInputByLabel(cdp, `Valor de venda de ${receivedSku}`, '900,00')
     await setInputValueBySelector(cdp, '#sale-delivery-date', saleDate)

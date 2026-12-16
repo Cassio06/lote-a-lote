@@ -84,10 +84,10 @@ export function SaleTermsForm({
       onSubmit={onSubmit}
       className="flex flex-col gap-6"
     >
-      <Panel embedded
+      <Panel compact embedded
         id="titulo-precos-venda"
         title="Preço por unidade"
-        note="O anúncio é só referência. Desconto, taxa e frete são rateados pelo servidor em centavos exatos."
+        note="Desconto, taxa e frete são divididos entre as peças."
       >
         {units.length === 0 ? <Notice>Selecione ao menos uma unidade para informar preços.</Notice> : null}
 
@@ -171,10 +171,10 @@ export function SaleTermsForm({
         </ul>
       </Panel>
 
-      <Panel embedded
+      <Panel compact embedded
         id="titulo-entrega-valores"
-        title="Entrega, desconto e encargos"
-        note="A data da entrega define a competência da venda. Encargos reduzem a receita líquida uma única vez."
+        title="Entrega, desconto, taxa e frete"
+        note="A venda entra no mês da entrega. Taxa e frete pagos pela loja reduzem o valor que sobra."
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <TextField
@@ -201,7 +201,7 @@ export function SaleTermsForm({
           />
           <TextField
             {...field('sale-freight')}
-            label="Frete suportado pelo negócio (R$)"
+            label="Frete pago pela loja (R$)"
             inputMode="decimal"
             value={draft.freight}
             onChange={(value) => onChange({ freight: value })}
@@ -245,7 +245,7 @@ export function SaleTermsForm({
         </div>
       </Panel>
 
-      <Panel embedded id="titulo-cliente-venda" title="Cliente e canal" note="Tudo opcional.">
+      <Panel compact embedded id="titulo-cliente-venda" title="Cliente e canal" note="Tudo opcional.">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <TextField
             id="sale-customer"
@@ -296,10 +296,10 @@ export function SaleTermsForm({
         />
       </Panel>
 
-      <Panel embedded
+      <Panel compact embedded
         id="titulo-previsoes-venda"
         title="Previsões de recebimento"
-        note="Previsão informa o vencimento e não movimenta o caixa."
+        note="Informe quando o cliente vai pagar. O dinheiro só entra no caixa quando você registrar o recebimento."
       >
         {draft.installments.map((installment, index) => (
           <div
@@ -360,7 +360,7 @@ export function SaleTermsForm({
         <FieldIssueMessage fieldId="sale-add-installment" />
       </Panel>
 
-      <Panel embedded
+      <Panel compact embedded
         id="titulo-recebimento-venda"
         title="Recebimento agora"
         note="Só o que já entrou. A data é a do caixa, não a da entrega."
@@ -394,7 +394,7 @@ export function SaleTermsForm({
             {fee > 0 ? (
               <TextField
                 {...field('sale-receipt-fee')}
-                label="Taxa retida neste recebimento (R$)"
+                label="Taxa descontada deste pagamento (R$)"
                 inputMode="decimal"
                 value={draft.receiptWithheldFee}
                 onChange={(receiptWithheldFee) => onChange({ receiptWithheldFee })}
@@ -403,7 +403,7 @@ export function SaleTermsForm({
             {freight > 0 ? (
               <TextField
                 {...field('sale-receipt-freight')}
-                label="Frete retido neste recebimento (R$)"
+                label="Frete descontado deste pagamento (R$)"
                 inputMode="decimal"
                 value={draft.receiptWithheldFreight}
                 onChange={(receiptWithheldFreight) => onChange({ receiptWithheldFreight })}
@@ -441,10 +441,10 @@ export function SaleTermsForm({
       </Panel>
 
       {fee > 0 || freight > 0 ? (
-        <Panel embedded
+        <Panel compact embedded
           id="titulo-encargos-pagos"
-          title="Encargos já pagos em separado"
-          note="Marque apenas o que saiu do caixa à parte. O que foi retido no recebimento não é pago de novo."
+          title="Taxa e frete já pagos à parte"
+          note="Marque apenas o que saiu do caixa à parte. O que foi descontado do pagamento não é pago de novo."
         >
           {fee > 0 ? (
             <SettlementFields

@@ -884,7 +884,7 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav) {
   }
   if (checkMobileNav) {
     if (
-      metrics.navCount !== 6 ||
+      metrics.navCount !== 5 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||
@@ -966,13 +966,17 @@ const MIG05_READ_TAB_EXPRESSION = String.raw`(() => {
     const label = cb ? cb.getAttribute('aria-label') || '' : '';
     const m = /^Incluir na revisão: linha (\d+) · (.*?)( \(pendente\))?$/.exec(label);
     const fields = {};
-    for (const div of li.querySelectorAll('dl > div')) {
-      const dt = div.querySelector('dt');
-      const dd = div.querySelector('dd');
-      if (dt && dd) fields[norm(dt.textContent)] = norm(dd.innerText);
+    for (const td of li.querySelectorAll('td[data-label]')) {
+      const label = td.getAttribute('data-label');
+      if (label === 'Registro' || label === 'Pendências') continue;
+      fields[label] = norm((td.querySelector('span') || td).innerText);
     }
     const provenance = Array.from(li.querySelectorAll('p'))
-      .map((p) => norm(p.textContent))
+      .map((p) => {
+        const caption = norm(Array.from(p.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join(''));
+        const detail = norm(p.querySelector('[role=tooltip]')?.textContent);
+        return detail ? caption + ' · ' + detail : caption;
+      })
       .find((t) => t.startsWith('Fonte:')) || null;
     return {
       rowNumber: m ? Number(m[1]) : null,
@@ -1033,7 +1037,7 @@ const MIG05_READ_TAB_EXPRESSION = String.raw`(() => {
     stats,
     rows,
     coverage,
-    summary: pairs(document.querySelector('dl[aria-label="Resumo da prévia"]')),
+    summary: pairs(document.querySelector('dl.hm-stat-strip')),
     tabs: Array.from(document.querySelectorAll('[role="tablist"][aria-label="Abas da prévia"] [role="tab"]')).map((t) => ({
       text: norm(t.innerText),
       selected: t.getAttribute('aria-selected') === 'true',
@@ -1310,7 +1314,7 @@ async function runMig05RehearsalPhase({ cdp, corpusDir, setNetworkAudit, finaliz
 
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })
   setNetworkAudit(true)
-  await clickButtonByText(cdp, 'Importar planilhas')
+  await clickButtonByText(cdp, 'Importação', 'nav[aria-label="Navegação principal"]', true)
   await waitForText(cdp, 'Preparar planilhas para importação')
   await attachFilesToInput(
     cdp,
@@ -1350,15 +1354,15 @@ async function runMig05RehearsalPhase({ cdp, corpusDir, setNetworkAudit, finaliz
   await waitForEnabledButton(cdp, 'Avançar para o mapeamento')
   await clickButtonByText(cdp, 'Avançar para o mapeamento')
   await waitForText(cdp, 'Conferir o mapeamento e a competência')
-  await waitForEnabledButton(cdp, 'Gerar prévia em memória')
+  await waitForEnabledButton(cdp, 'Gerar prévia (não grava nada)')
   const mappingTabs = await cdp.eval(String.raw`Array.from(document.querySelectorAll('[role="tablist"][aria-label="Abas para mapeamento"] [role="tab"]')).map((t) => (t.innerText || '').replace(/\s+/g, ' ').trim())`)
   mig05ExpectEqual(mappingTabs.length, monthlyFiles.length, 'abas na etapa de mapeamento (sem o modelo vazio)')
   for (const file of monthlyFiles) {
     const mappingTab = mappingTabs.find((text) => text.startsWith(file.fileName))
     mig05Expect(Boolean(mappingTab?.endsWith('Vendas mensais')), `mapeamento de ${file.fileName}: ${mappingTab}`)
   }
-  await clickButtonByText(cdp, 'Gerar prévia em memória')
-  await waitForText(cdp, 'Revisar a prévia em memória')
+  await clickButtonByText(cdp, 'Gerar prévia (não grava nada)')
+  await waitForText(cdp, 'Revisar a prévia, que não grava nada')
 
   const tabResults = []
   const perFile = {}
@@ -1577,7 +1581,7 @@ async function main() {
       }
     })
 
-    // === 1. Mobile 320px: login, barra com 6 destinos e acesso à Importação via Início ===
+    // === 1. Mobile 320px: login, barra com cinco botões e acesso à Importação via Início ===
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 320,
       height: 680,
@@ -1663,7 +1667,8 @@ async function main() {
     // Inicia auditoria estrita de rede: a partir daqui, ZERO chamadas ao backend/rede externa durante a prévia!
     monitoringMigrationNetwork = true
 
-    await clickButtonByText(cdp, 'Importar planilhas')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Importação', 'dialog', true)
     await waitForText(cdp, 'Preparar planilhas para importação')
     const mobile320Empty = await assertViewportLayout(cdp, 'Importação vazia (320px)', true)
 
@@ -1694,8 +1699,8 @@ async function main() {
     await waitForText(cdp, 'Conferir o mapeamento e a competência')
     const mobile390Mapping = await assertViewportLayout(cdp, 'Mapeamento (390px)', true)
 
-    await clickButtonByText(cdp, 'Gerar prévia em memória')
-    await waitForText(cdp, 'Revisar a prévia em memória')
+    await clickButtonByText(cdp, 'Gerar prévia (não grava nada)')
+    await waitForText(cdp, 'Revisar a prévia, que não grava nada')
     await waitForText(cdp, 'RTX 4060 Sintética')
     await waitForText(cdp, 'Total Cooler 240mm')
     await waitForText(cdp, 'SSD Custo Zero')
@@ -1713,12 +1718,12 @@ async function main() {
       const hasCommitButton = Array.from(document.querySelectorAll('button')).some((b) =>
         /efetivar|confirmar importação|gravar importação/i.test((b.innerText || '').trim()),
       );
-      const bodyText = (document.body.innerText || '').replace(/\\s+/g, ' ');
+      const rowsWithSource = Array.from(document.querySelectorAll('main p')).filter((p) => p.textContent.startsWith('Fonte: vendas-sinteticas-2026-08.xlsx'));
       return {
         checkCount: checks.length,
         byLabel,
         hasCommitButton,
-        hasOriginSha: /Fonte: vendas-sinteticas-2026-08\\.xlsx .* SHA-256 [a-f0-9]{12}/.test(bodyText),
+        hasOriginSha: rowsWithSource.some((p) => /SHA-256 [a-f0-9]{12}/.test(p.querySelector('[role=tooltip]')?.textContent || '')),
       };
     })()`)
 
@@ -1772,7 +1777,7 @@ async function main() {
     await clickButtonByText(cdp, 'lote-sintetico-2026-08.csv', '[role="tablist"]')
     await waitForText(cdp, 'Gabinete "Airflow", Preto')
 
-    const mobile390Preview = await assertViewportLayout(cdp, 'Prévia em memória (390px)', true)
+    const mobile390Preview = await assertViewportLayout(cdp, 'Prévia que não grava nada (390px)', true)
 
     // === 3. Desktop 1280px: teclado, foco visível, temas claro/escuro e reset no logout ===
     await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -1781,7 +1786,7 @@ async function main() {
       deviceScaleFactor: 1,
       mobile: false,
     })
-    const desktopPreview = await assertViewportLayout(cdp, 'Prévia em memória (1280px)', false)
+    const desktopPreview = await assertViewportLayout(cdp, 'Prévia que não grava nada (1280px)', false)
 
     // Verifica teclado (ArrowLeft no tablist + Space no checkbox) e foco visível
     const keyboardCheck = await cdp.eval(`(() => {
@@ -1825,12 +1830,13 @@ async function main() {
     const expectedTheme = 'dark'
     {
       await clickButtonByText(cdp, 'Limpar preparação', 'main', true)
+      await clickButtonByText(cdp, 'Descartar preparação', 'dialog[open]', true)
       await waitForText(cdp, 'Nenhum arquivo na sessão ainda.')
       await attachFilesToInput(cdp, '#migration-file-input', [fixturePaths.validCsv])
       await waitForText(cdp, 'lote-sintetico-2026-08.csv')
       await waitForEnabledButton(cdp, 'Avançar para o mapeamento')
       await clickButtonByText(cdp, 'Avançar para o mapeamento')
-      await clickButtonByText(cdp, 'Gerar prévia em memória')
+      await clickButtonByText(cdp, 'Gerar prévia (não grava nada)')
       await waitForText(cdp, 'Gabinete "Airflow", Preto')
       const themeInfo = await cdp.eval(`(() => {
         const search = document.querySelector('input[type="search"]');

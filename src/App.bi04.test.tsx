@@ -8,8 +8,21 @@ import {
   createFixtureDashboardService,
   FIXTURE_BUSINESS_DATE,
 } from './components/dashboard/dashboardFixtures'
+import { createService, listPage, summary } from './components/reservations/reservationTestFixtures'
+import type { ReservationsService } from './reservations/types'
 
-function renderDashboard(service = createFixtureDashboardService()) {
+const salesModule = vi.hoisted(() => {
+  let finish = () => {}
+  const pending = new Promise<void>((resolve) => { finish = resolve })
+  return { finish, pending }
+})
+
+vi.mock('./components/sales/SalesSection', async () => {
+  await salesModule.pending
+  return { SalesSection: () => <h1>Vendas carregadas</h1> }
+})
+
+function renderDashboard(service = createFixtureDashboardService(), reservations?: ReservationsService) {
   const analyticsService = createFixtureAnalyticsService()
   const authService: AuthService = {
     getSessionUser: async () => ({ id: 'user-1', email: 'owner@exemplo.invalid' }),
@@ -37,6 +50,7 @@ function renderDashboard(service = createFixtureDashboardService()) {
       authServiceOverride={authService}
       configurationIssueOverride={null}
       dashboardServiceOverride={service}
+      reservationsServiceOverride={reservations}
       analyticsServiceOverride={analyticsService}
     />,
   )
@@ -59,31 +73,79 @@ afterEach(() => {
 })
 
 describe('App · Painel', () => {
+  it('abre Reservas pelo Início com o vencimento inclusivo e separa as vencidas', async () => {
+    const reservations = createService()
+    const near = summary({ id: 'near', customerName: 'Cliente do prazo', expiresOn: '2027-01-02' })
+    const later = summary({ id: 'later', customerName: 'Cliente do mês seguinte', expiresOn: '2027-01-03' })
+    const expired = summary({ id: 'expired', customerName: 'Cliente com reserva vencida', displayState: 'expired_pending', expiresOn: '2026-12-29' })
+    const base = listPage({ companyId: FIXTURE_COMPANY_ID, businessDate: '2026-12-30' })
+    reservations.listReservations.mockImplementation(async (_companyId, query) => ({
+      ok: true,
+      data: {
+        ...base,
+        totals: { ...base.totals, expiredPendingCount: 1 },
+        items: query?.status === 'expired_pending' ? [expired] : query?.page === 0 ? [later] : [near],
+        hasMore: query?.status === 'open' && query.page === 0,
+      },
+    }))
+    const { user } = renderDashboard(undefined, reservations)
+    // Inclui a partida do App inteiro (cerca de 500 ms com a máquina livre): o limite padrão de 1 s
+    // não dá margem quando a suíte completa disputa a CPU.
+    await user.click(await screen.findByRole('button', { name: /1 reserva vence em até 3 dias/ }, { timeout: 4000 }))
+    expect(await screen.findByText('Cliente do prazo')).toBeVisible()
+    expect(screen.queryByText('Cliente do mês seguinte')).not.toBeInTheDocument()
+    expect(screen.getByText('Vence até 02/01/2027')).toBeVisible()
+    const nav = screen.getByRole('navigation', { name: 'Navegação inferior' })
+    await user.click(within(nav).getByRole('button', { name: 'Início' }))
+    await user.click(await screen.findByRole('button', { name: /1 reserva vencida aguardando decisão/ }))
+    expect(await screen.findByText('Cliente com reserva vencida')).toBeVisible()
+    expect(reservations.listReservations).toHaveBeenLastCalledWith(
+      FIXTURE_COMPANY_ID, expect.objectContaining({ status: 'expired_pending', page: 0 }),
+    )
+    expect(screen.queryByText('Cliente do prazo')).not.toBeInTheDocument()
+  })
+
+  it('mantém a navegação visível enquanto carrega uma seção', async () => {
+    const { user } = renderDashboard()
+    const nav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
+    try {
+      await user.click(within(nav).getByRole('button', { name: 'Vendas' }))
+      const loading = await screen.findByText('Carregando…')
+      expect(loading).toHaveAttribute('role', 'status')
+      expect(nav).toBeVisible()
+      expect(within(nav).getByRole('button', { name: 'Vendas' })).toHaveAttribute('aria-current', 'page')
+    } finally {
+      salesModule.finish()
+    }
+    expect(await screen.findByRole('heading', { name: 'Vendas carregadas' })).toBeVisible()
+    expect(screen.queryByText('Carregando…')).not.toBeInTheDocument()
+  })
+
   it('abre o estoque com o recorte compatível e volta ao Painel com o filtro aplicado', async () => {
     const { user, service } = renderDashboard()
 
-    await user.click(await screen.findByRole('button', { name: 'Recorte e filtros' }))
+    await user.click(await screen.findByRole('button', { name: 'Recorte e filtros' }, { timeout: 5000 }))
     await user.type(screen.getByLabelText('Categoria'), 'GPU')
     await user.click(screen.getByRole('button', { name: 'Aplicar recorte' }))
     await user.click(await screen.findByRole('button', { name: 'Abrir estoque físico' }))
-    expect(screen.getByRole('status')).toHaveTextContent('ainda não tem filtro exato por categoria')
+    expect(screen.getByText(/ainda não tem filtro exato por categoria/)).toHaveAttribute('role', 'status')
     expect(screen.getByRole('main')).toHaveFocus()
 
-    await user.click(screen.getByRole('button', { name: 'Voltar ao Painel' }))
+    await user.click(screen.getByRole('button', { name: 'Voltar ao início' }))
     await screen.findByRole('button', { name: 'Remover filtro de categoria' })
     expect(screen.getByRole('main')).toHaveFocus()
     expect(service.calls.at(-1)).toMatchObject({
       companyId: FIXTURE_COMPANY_ID,
       query: { filters: { category: 'GPU' } },
     })
-    expect(screen.getByRole('button', { name: 'Importar planilhas' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Importação' })).toBeVisible()
   })
 
-  it('abre Inteligência pelo atalho do Início com o Painel disponível', async () => {
+  it('abre Inteligência pelo menu com o Painel disponível', async () => {
     const { user } = renderDashboard()
-    await user.click(await screen.findByRole('button', { name: 'Abrir inteligência' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Inteligência' })).toBeVisible()
-    expect(within(screen.getByRole('navigation', { name: 'Navegação inferior' })).getAllByRole('button')).toHaveLength(6)
+    await user.click(await screen.findByRole('button', { name: 'Inteligência' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Inteligência' }, { timeout: 5000 })).toBeVisible()
+    expect(within(screen.getByRole('navigation', { name: 'Navegação inferior' })).getAllByRole('button')).toHaveLength(5)
   })
 
   it('encerra a sessão quando a consulta do Painel expira', async () => {
@@ -105,7 +167,7 @@ describe('App · Painel', () => {
 
     const sidebar = await screen.findByRole('complementary', { name: 'Navegação lateral do aplicativo' })
     await user.click(within(sidebar).getByRole('button', { name: 'Inteligência' }))
-    await screen.findByRole('heading', { name: 'Série mensal' })
+    await screen.findByRole('heading', { name: 'Série mensal' }, { timeout: 5000 })
     const analyticsReads = analyticsService.calls.length
     await user.click(within(sidebar).getByRole('button', { name: 'Sair' }))
     expect(screen.getByRole('status')).toHaveTextContent('Encerrando sessão')

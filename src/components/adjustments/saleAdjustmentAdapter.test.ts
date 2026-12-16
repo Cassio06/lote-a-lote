@@ -82,7 +82,7 @@ describe('toOriginalSaleView · venda original preservada', () => {
     })
     const history = toOriginalSaleView(detail).history
     expect(history.map((entry) => entry.key)).toEqual(['carried-rpay-1', 'sale-sale-1', 'receipt-rec-1', 'adjustment-adj-1', 'refund-ref-1'])
-    expect(history[2]?.note).toContain('Retido na fonte')
+    expect(history[2]?.note).toContain('Taxa e frete descontados do pagamento')
     expect(history[3]).toMatchObject({ label: 'Devolução física com ajuste gerencial', amountCents: 60001 })
     expect(history[4]).toMatchObject({ label: 'Reembolso efetivo', amountCents: 30000 })
   })
@@ -309,7 +309,7 @@ describe('prepareRefund · saída efetiva por origem (CA-36)', () => {
 })
 
 describe('prepareChargeRecovery · recuperação documentada', () => {
-  it('só lista encargos efetivamente suportados e recupera na competência da data do crédito', () => {
+  it('só lista encargos efetivamente suportados e recupera no mês de referência da data do crédito', () => {
     const detail = kitDetail({ charges: [feeCharge({ id: 'charge-fee', settledAmountCents: cents(5000), withheldAmountCents: cents(5000), recoverableRemainingCents: cents(5000) }), feeCharge({ id: 'charge-open', settledAmountCents: cents(0) })] })
     expect(toRecoverableCharges(detail).map((charge) => [charge.chargeId, charge.recoverableRemainingCents])).toEqual([['charge-fee', 5000]])
 
@@ -330,7 +330,7 @@ describe('prepareChargeRecovery · recuperação documentada', () => {
     const detail = kitDetail()
     const over = prepareChargeRecovery({ companyId: 'c', detail, draft: { ...initialChargeRecoveryDraft(detail), chargeId: 'charge-fee', amount: '50,01', reason: 'x' } })
     expect(over.input).toBeNull()
-    expect(over.review.blockers[0]).toMatch(/supera o valor efetivamente pago ou retido/)
+    expect(over.review.blockers[0]).toMatch(/supera o valor efetivamente pago ou descontado do pagamento/)
 
     const ok = prepareChargeRecovery({ companyId: 'c', detail, draft: { ...initialChargeRecoveryDraft(detail), chargeId: 'charge-fee', amount: '20,00', reason: 'x' } })
     expect(ok.input?.creditReference).toBeNull()

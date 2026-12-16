@@ -319,7 +319,7 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav) {
   }
   if (checkMobileNav) {
     if (
-      metrics.navCount !== 6 ||
+      metrics.navCount !== 5 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||
@@ -496,14 +496,15 @@ async function main() {
     await clickButtonByText(cdp, 'Entrar', 'form', true)
     await waitForText(cdp, companyName)
 
-    await clickButtonByText(cdp, 'Importar planilhas')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Importação', 'dialog', true)
     await waitForText(cdp, 'Preparar planilhas para importação')
     await attachFilesToInput(cdp, '#migration-file-input', [csvPath])
     await waitForText(cdp, CSV_NAME)
     await clickButtonByText(cdp, 'Avançar para o mapeamento')
     await waitForText(cdp, 'Conferir o mapeamento e a competência')
-    await clickButtonByText(cdp, 'Gerar prévia em memória')
-    await waitForText(cdp, 'Revisar a prévia em memória')
+    await clickButtonByText(cdp, 'Gerar prévia (não grava nada)')
+    await waitForText(cdp, 'Revisar a prévia, que não grava nada')
     await waitForText(cdp, PRODUCT_ABSENT_ROW)
 
     // Inclui na revisão as linhas que a prévia deixa pendentes (sem custo e custo zero).
@@ -522,7 +523,7 @@ async function main() {
     }
 
     // === 2. Em branco sem escolha continua pendente; zero sem confirmação também ===
-    await clickButtonByText(cdp, 'Conferir o lote (pré-voo)')
+    await clickButtonByText(cdp, 'Conferir o lote')
     await waitForText(cdp, 'O lote ainda tem pendências')
     await waitForText(cdp, 'Custo unitário não informado')
     await waitForText(cdp, 'Falta confirmar o zero')

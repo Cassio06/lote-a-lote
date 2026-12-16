@@ -151,7 +151,7 @@ export const VOLUME_EXCLUSION_LABELS: Record<Bi02VolumeExclusionReason, string> 
   ...BI02_NON_SALE_MOVEMENT_LABELS,
   duplicate_cycle_identity: 'Segundo evento de venda do mesmo ciclo (contado uma vez)',
   legacy_month_not_fully_inside_window: 'Mês legado só parcialmente dentro da janela (não se divide um mês)',
-  legacy_competence_unknown: 'Legado sem competência conhecida',
+  legacy_competence_unknown: 'Legado sem mês de referência conhecida',
 }
 
 export const TURNOVER_EXCLUSION_LABELS: Record<Bi02TurnoverExclusionReason, string> = {
@@ -186,7 +186,7 @@ export const TIEBREAKER_LABELS: Record<string, string> = {
   sample_size_descending: 'maior amostra',
   cohort_size_descending: 'maior coorte',
   net_units_descending: 'mais unidades líquidas',
-  total_profit_descending: 'maior lucro por competência',
+  total_profit_descending: 'maior lucro por mês de referência',
   group_key_ascending: 'chave do grupo em ordem crescente',
 }
 
@@ -247,10 +247,10 @@ export const RANKING_DEFINITIONS: Record<Bi02RankingMetric, RankingDefinition> =
   total_profit: {
     metric: 'total_profit',
     tabLabel: 'Maior lucro total',
-    description: 'Lucro realizado por competência: coorte de vendas mais ajustes efetivos na janela sobre vendas anteriores.',
+    description: 'Lucro realizado por mês de referência: coorte de vendas mais ajustes efetivos na janela sobre vendas anteriores.',
     unit: 'R$ (centavos exatos)',
     base: 'competence',
-    baseLabel: 'Competência',
+    baseLabel: 'Mês de referência',
     baseNote:
       'Ajustes de vendas anteriores entram no grupo da venda original, na janela da data efetiva. Só resultados completos são ordenados.',
     sampleRule: 'not_applicable',
@@ -308,8 +308,8 @@ export const BASE_TAGS: Record<MetricBase, StateTag> = {
   },
   competence: {
     id: 'base_competence',
-    label: 'Base: competência',
-    shortLabel: 'Competência',
+    label: 'Base: mês de referência',
+    shortLabel: 'Mês de referência',
     tone: 'gain',
     icon: 'check',
     description: 'Coorte de vendas mais ajustes efetivos na janela sobre vendas anteriores.',
@@ -541,7 +541,7 @@ export function unattributedGapMessage(report: Bi02RankingsReport): string {
     return 'O histórico legado não tem ajustes posteriores à venda; não há lacuna de atribuição nesta fonte.'
   }
   if (profitCoverage.narrowFilterActive) {
-    return `${formatCount(count)} ${noun} da empresa sem venda comprovada. Eles não têm categoria, marca nem condição, então não é possível dizer se pertencem ao recorte filtrado: o lucro por competência dos grupos pode estar incompleto, e o valor abaixo é da empresa inteira, não deste filtro.`
+    return `${formatCount(count)} ${noun} da empresa sem venda comprovada. Eles não têm categoria, marca nem condição, então não é possível dizer se pertencem ao recorte filtrado: o lucro por mês de referência dos grupos pode estar incompleto, e o valor abaixo é da empresa inteira, não deste filtro.`
   }
-  return `${formatCount(count)} ${noun} da empresa sem venda comprovada ficam fora dos grupos: o lucro total por competência dos grupos pode estar incompleto. O valor abaixo não foi somado a nenhum grupo.`
+  return `${formatCount(count)} ${noun} da empresa sem venda comprovada ficam fora dos grupos: o lucro total por mês de referência dos grupos pode estar incompleto. O valor abaixo não foi somado a nenhum grupo.`
 }

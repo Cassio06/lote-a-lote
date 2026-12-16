@@ -1,5 +1,5 @@
 import { openingLines } from './openingEffects'
-import { bestClosedMonths, evaluateLiveMonth, PROVISIONAL_REASON, CHECK_CONFLICTS, type LiveMonths } from './bi04ReconciledMonths'
+import { bestClosedMonths, evaluateLiveMonth, verifyLiveMonths, PROVISIONAL_REASON, CHECK_CONFLICTS, type LiveMonths } from './bi04ReconciledMonths'
 import { escapeCsvField, sanitizeCsvCell } from '../app/csv'
 import { formatBrlCents } from '../domain/acquisitions'
 import type { AggregateMoneyCents, CurrencyCode } from '../domain/contracts'
@@ -159,12 +159,12 @@ export function resolveBi04CompetenceWindow(startMonth: CompetenceMonthKey, endM
   }
 }
 
-function extractMonthFromIsoDate(isoDate: string): CompetenceMonthKey {
+export function extractMonthFromIsoDate(isoDate: string): CompetenceMonthKey {
   parseBi02IsoDay(isoDate, 'data ISO')
   return isoDate.slice(0, 7) as CompetenceMonthKey
 }
 
-function isMidMonthDate(isoDate: string): boolean {
+export function isMidMonthDate(isoDate: string): boolean {
   parseBi02IsoDay(isoDate, 'data de corte')
   const year = Number(isoDate.slice(0, 4))
   const month = Number(isoDate.slice(5, 7))
@@ -1861,16 +1861,8 @@ export function evaluateBi04ReconciledIntersection(params: {
       : null
 
   if (liveMonths) assertSameCompany(companyId, liveMonths.companyId, 'Consolidado')
-  const opening = liveMonths?.opening
-  const verified = !unsupported && liveMonths && opening &&
-    opening.openingId === persistedOpening.openingId && opening.referenceDate === persistedOpening.referenceDate &&
-    opening.reviewVersion === persistedOpening.reviewVersion && opening.serverTimezone === persistedOpening.serverTimezone &&
-    opening.cutoffSemantics === persistedOpening.cutoffSemantics && liveMonths.months.length === months.length &&
-    months.every(({ competenceKey }, index) => {
-      const entry = liveMonths.months[index]
-      return entry?.month === competenceKey && !(entry.history && competenceKey > cutoffMonth) &&
-        !(entry.operation && (competenceKey < cutoffMonth || (competenceKey === cutoffMonth && !cutoffIsMidMonth)))
-    })
+  const verified = !unsupported && verifyLiveMonths(liveMonths, persistedOpening,
+    months.map(({ competenceKey }) => competenceKey), cutoffMonth, cutoffIsMidMonth)
   if (!unsupported && !verified) pushGap({
     code: 'live_read_unavailable',
     category: 'coverage_incomplete', blocksCalculation: true, decisionIds: [],

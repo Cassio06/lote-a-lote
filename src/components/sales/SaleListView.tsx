@@ -1,10 +1,13 @@
+import { FilterBar, type FilterChip } from '../ui/FilterBar'
+import { InfoHint } from '../ui/InfoHint'
+import { StatStrip } from '../ui/StatStrip'
 import { PageHeader } from '../layout/PageHeader'
-import { RecordRow, RecordsTable, RecordValue, type RecordColumn } from '../reservations/RecordsTable'
+import { DataTable, type DataColumn } from '../ui/DataTable'
+import { RecordValue } from '../reservations/RecordValue'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatBrlCents, formatIsoDatePtBr } from '../../domain/acquisitions'
 import {
   DEFAULT_SALE_LIST_QUERY,
-  SALE_CHARGE_FILTER_LABELS,
   SALE_COST_COMPLETENESS_FILTER_LABELS,
   SALE_ORIGIN_FILTER_LABELS,
   SALE_RECEIVABLE_FILTER_LABELS,
@@ -19,7 +22,7 @@ import type { SaleListPage, SaleSummary, SalesService } from '../../sales/types'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { ChevronLeftIcon, ChevronRightIcon, PlusIcon, RefreshIcon } from '../Icons'
 import { plural } from '../reservations/reservationFormat'
-import { Indicator, Notice, Panel, TextField } from '../reservations/reservationUi'
+import { Notice, TextField } from '../reservations/reservationUi'
 import type { PendingSaleController } from './pendingSaleController'
 import { describeProfitGap, formatCompetence, formatProfit } from './saleFormat'
 import { WarrantyAlerts } from './Warranties'
@@ -49,7 +52,13 @@ interface ListLoad {
 
 const RECEIVABLE_FILTERS = Object.keys(SALE_RECEIVABLE_FILTER_LABELS) as SaleReceivableFilter[]
 const ORIGIN_FILTERS = Object.keys(SALE_ORIGIN_FILTER_LABELS) as SaleOriginFilter[]
-const CHARGE_FILTERS = Object.keys(SALE_CHARGE_FILTER_LABELS) as SaleChargeFilter[]
+const CHARGE_FILTER_LABELS: Record<SaleChargeFilter, string> = {
+  all: 'Qualquer situação',
+  pending: 'Com taxa ou frete a pagar',
+  settled: 'Com taxa e frete pagos',
+  none: 'Sem taxa nem frete',
+}
+const CHARGE_FILTERS = Object.keys(CHARGE_FILTER_LABELS) as SaleChargeFilter[]
 const COST_FILTERS = Object.keys(SALE_COST_COMPLETENESS_FILTER_LABELS) as SaleCostCompletenessFilter[]
 
 function SelectField<T extends string>({
@@ -88,80 +97,54 @@ function SelectField<T extends string>({
   )
 }
 
-function countActiveFilters(query: SaleListQuery): number {
-  return [
-    query.receivableStatus !== 'all',
-    query.originKind !== 'all',
-    query.chargeStatus !== 'all',
-    query.costCompleteness !== 'all',
-    query.dateFrom !== '',
-    query.dateTo !== '',
-  ].filter(Boolean).length
-}
-
-const RECORD_COLUMNS: readonly RecordColumn[] = [
-  { label: 'Cliente' },
-  { label: 'Itens' },
-  { label: 'Situação' },
-  { label: 'Valor cobrado', numeric: true },
-  { label: 'Receita líquida', numeric: true },
-  { label: 'Lucro', numeric: true },
-  { label: 'A receber', numeric: true },
-  { label: 'Encargos a pagar', numeric: true },
-  { label: 'Ações' },
-]
-
-function SaleRow({
-  sale,
-  columns,
-  openRef,
-  onOpen,
-}: {
-  readonly sale: SaleSummary
-  readonly columns: readonly RecordColumn[]
-  readonly openRef?: React.Ref<HTMLButtonElement>
-  readonly onOpen: () => void
-}) {
-  const name = sale.customerName ?? 'Cliente não informado'
-  const skus = sale.itemSkus.join(', ')
-  const showProfit = columns.some(({ label }) => label === 'Lucro')
-  const profitGap = describeProfitGap(sale.costCompleteness, sale.unknownCostItemCount, sale.itemCount)
-  return (
-    <RecordRow columns={columns} values={[
-      <RecordValue note={`Entrega em ${formatIsoDatePtBr(sale.deliveryDate)} · competência ${formatCompetence(sale.competenceYear, sale.competenceMonth)}`}>
-        {name}
-      </RecordValue>,
-      <span>{plural(sale.itemCount, 'unidade', 'unidades')}{skus ? ` · ${skus}` : ''}</span>,
+function recordColumns(showProfit: boolean): DataColumn<SaleSummary>[] {
+  const columns: DataColumn<SaleSummary>[] = [
+    { label: 'Cliente', cell: (sale) => (
+      <div id={`sale-row-${sale.id}`}>
+        <RecordValue note={`Entrega em ${formatIsoDatePtBr(sale.deliveryDate)} · mês da venda ${formatCompetence(sale.competenceYear, sale.competenceMonth)}`}>
+          {sale.customerName ?? 'Cliente não informado'}
+        </RecordValue>
+      </div>
+    ) },
+    { label: 'Itens', cell: (sale) => {
+      const skus = sale.itemSkus.join(', ')
+      return (
+        <span>{plural(sale.itemCount, 'unidade', 'unidades')}{skus ? ` · ${skus}` : ''}</span>
+      )
+    } },
+    { label: 'Situação', cell: (sale) => (
       <div className="flex flex-wrap gap-1">
         <OriginBadge origin={sale.originKind} />
         <ReceivableBadge status={sale.receivableStatus} overdue={sale.overdueInstallmentCount > 0} />
         <ChargeBadge status={sale.chargeSettlementStatus} />
-      </div>,
-      <RecordValue>{formatBrlCents(sale.chargedAmountCents)}</RecordValue>,
-      <RecordValue note={!showProfit ? <>
-        Lucro <span className="lowercase">{formatProfit(sale.profitCents)}</span>
-        {profitGap ? <span className="block">{profitGap}</span> : null}
-      </> : undefined}>{formatBrlCents(sale.netRevenueAmountCents)}</RecordValue>,
-      ...(showProfit ? [
+      </div>
+    ) },
+    { label: 'Valor cobrado', numeric: true, cell: (sale) => <RecordValue>{formatBrlCents(sale.chargedAmountCents)}</RecordValue> },
+    { label: 'Receita líquida', numeric: true, cell: (sale) => {
+      const profitGap = describeProfitGap(sale.costCompleteness, sale.unknownCostItemCount, sale.itemCount)
+      return (
+        <RecordValue note={!showProfit ? <>
+          Lucro <span className="lowercase">{formatProfit(sale.profitCents)}</span>
+          {profitGap ? <span className="block">{profitGap}</span> : null}
+        </> : undefined}>{formatBrlCents(sale.netRevenueAmountCents)}</RecordValue>
+      )
+    } },
+    { label: 'Lucro', numeric: true, cell: (sale) => {
+      const profitGap = describeProfitGap(sale.costCompleteness, sale.unknownCostItemCount, sale.itemCount)
+      return (
         <RecordValue note={profitGap}>
           {formatProfit(sale.profitCents)}
-        </RecordValue>,
-      ] : []),
+        </RecordValue>
+      )
+    } },
+    { label: 'A receber', numeric: true, cell: (sale) => (
       <RecordValue note={sale.nextDueDate && sale.receivableRemainingCents > 0 ? `Previsão: ${formatIsoDatePtBr(sale.nextDueDate)}` : undefined}>
         {formatBrlCents(sale.receivableRemainingCents)}
-      </RecordValue>,
-      <RecordValue>{formatBrlCents(sale.chargesRemainingTotalCents)}</RecordValue>,
-      <button
-        type="button"
-        ref={openRef}
-        onClick={onOpen}
-        aria-label={`Abrir venda: ${name} · ${skus}`}
-        className={SECONDARY_BUTTON}
-      >
-        Abrir
-      </button>,
-    ]} />
-  )
+      </RecordValue>
+    ) },
+    { label: 'Taxa e frete a pagar', numeric: true, cell: (sale) => <RecordValue>{formatBrlCents(sale.chargesRemainingTotalCents)}</RecordValue> },
+  ]
+  return showProfit ? columns : columns.filter(({ label }) => label !== 'Lucro')
 }
 
 export function SaleListView({
@@ -181,9 +164,7 @@ export function SaleListView({
   const [reloadToken, setReloadToken] = useState(0)
   const [load, setLoad] = useState<ListLoad | null>(null)
   const [draft, setDraft] = useState(query)
-  const [filtersOpen, setFiltersOpen] = useState(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const restoreRef = useRef<HTMLButtonElement>(null)
   const pendingFocus = useRef(true)
 
   const queryKey = JSON.stringify([
@@ -238,7 +219,10 @@ export function SaleListView({
     if (data && pendingFocus.current) {
       pendingFocus.current = false
       // `null` é a entrada na seção: não tira o foco de onde a pessoa está.
-      const target = restoreFocusId === null ? null : (restoreRef.current ?? headingRef.current)
+      if (restoreFocusId === null) return
+      const cell = document.getElementById(`sale-row-${restoreFocusId}`)?.parentElement
+      const rowButton = cell?.querySelector<HTMLButtonElement>('button.hm-table-open')
+      const target = rowButton ?? headingRef.current
       target?.focus()
     }
   }, [data, restoreFocusId])
@@ -264,23 +248,36 @@ export function SaleListView({
     onQueryChange(DEFAULT_SALE_LIST_QUERY)
   }
 
+  function removeFilter(id: string) {
+    const key = id as 'receivableStatus' | 'originKind' | 'chargeStatus' | 'costCompleteness' | 'dateFrom' | 'dateTo' | 'search'
+    patch({ [key]: DEFAULT_SALE_LIST_QUERY[key] })
+    onQueryChange({ ...query, [key]: DEFAULT_SALE_LIST_QUERY[key], page: 0 })
+  }
+
+  const chips: FilterChip[] = []
+  if (query.search) chips.push({ id: 'search', label: `Busca: ${query.search}` })
+  if (query.receivableStatus !== 'all') chips.push({ id: 'receivableStatus', label: `A receber: ${SALE_RECEIVABLE_FILTER_LABELS[query.receivableStatus]}` })
+  if (query.originKind !== 'all') chips.push({ id: 'originKind', label: `Origem: ${SALE_ORIGIN_FILTER_LABELS[query.originKind]}` })
+  if (query.chargeStatus !== 'all') chips.push({ id: 'chargeStatus', label: `Taxa e frete: ${CHARGE_FILTER_LABELS[query.chargeStatus]}` })
+  if (query.costCompleteness !== 'all') chips.push({ id: 'costCompleteness', label: `Custo: ${SALE_COST_COMPLETENESS_FILTER_LABELS[query.costCompleteness]}` })
+  if (query.dateFrom !== '') chips.push({ id: 'dateFrom', label: `Entrega a partir de: ${formatIsoDatePtBr(query.dateFrom)}` })
+  if (query.dateTo !== '') chips.push({ id: 'dateTo', label: `Entrega até: ${formatIsoDatePtBr(query.dateTo)}` })
+
   const totals = data?.totals
-  const active = countActiveFilters(query)
-  const hasActiveSearchOrFilters = active > 0 || query.search.trim() !== ''
   const pageCount = data ? Math.max(1, Math.ceil(data.filteredTotalCount / query.limit)) : 1
 
-  const columns = data?.items.some(({ profitCents }) => profitCents !== null)
-    ? RECORD_COLUMNS : RECORD_COLUMNS.filter(({ label }) => label !== 'Lucro')
-
   return (
-    <div className="flex min-w-0 flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-4">
       <PageHeader
         title="Vendas e recebíveis"
         headingRef={headingRef}
-        context={data
-              ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})`
-              : 'A venda é reconhecida na entrega. O caixa só muda quando o valor entra ou sai.'}
+        context={data ? `Data da empresa: ${formatIsoDatePtBr(data.businessDate)} (${data.timezone})` : undefined}
+        hint={<InfoHint label="Sobre vendas">A venda é reconhecida na entrega. O caixa só muda quando o valor entra ou sai. A busca aceita cliente ou SKU.</InfoHint>}
         actions={<>
+          <button type="button" onClick={onCreateDirect} disabled={locked} className={PRIMARY_BUTTON}>
+            <PlusIcon className="h-4 w-4 shrink-0" />
+            <span>Nova venda</span>
+          </button>
           <button type="button" onClick={reload} disabled={refreshing} className={SECONDARY_BUTTON}>
             <RefreshIcon className="h-4 w-4 shrink-0" />
             <span>{refreshing && data ? 'Atualizando...' : 'Atualizar'}</span>
@@ -289,10 +286,6 @@ export function SaleListView({
           <button type="button" onClick={onConvertReservation} disabled={locked} className={SECONDARY_BUTTON}>
             Converter reserva
           </button>
-          <button type="button" onClick={onCreateDirect} disabled={locked} className={PRIMARY_BUTTON}>
-            <PlusIcon className="h-4 w-4 shrink-0" />
-            <span>Nova venda</span>
-          </button>
         </>}
       />
 
@@ -300,94 +293,48 @@ export function SaleListView({
         controller={controller} onOpen={onWarranties} />}
 
       {totals ? (
-        <section aria-labelledby="titulo-totais-vendas" className="hm-surface rounded-2xl p-4 sm:p-6">
-          <h2 id="titulo-totais-vendas" className="text-base font-bold text-[var(--hm-text)]">
+        <section aria-label="Totais do recorte">
+          <div className="hm-hint-heading flex items-center gap-1 text-sm font-semibold">
             Totais do recorte
-          </h2>
-          <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-            Somam {plural(totals.totalCount, 'venda', 'vendas')} · {totals.directCount} diretas,{' '}
-            {totals.reservationConversionCount} de reserva.
-          </p>
-          <div className="mt-3 grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <div>
-              <h3 className="text-xs font-semibold text-[var(--hm-text-secondary)]">
-                Competência (pela entrega)
-              </h3>
-              <dl className="mt-2 grid grid-cols-1 gap-4 min-[380px]:grid-cols-2">
-                <Indicator label="Valor cobrado" value={formatBrlCents(totals.chargedTotalCents)} />
-                <Indicator label="Receita líquida" value={formatBrlCents(totals.netRevenueTotalCents)} />
-                <Indicator
-                  label="Lucro conhecido"
-                  value={formatBrlCents(totals.knownProfitTotalCents)}
-                  note={
-                    totals.incompleteCostSaleCount > 0
-                      ? `Só ${plural(totals.completeCostSaleCount, 'venda com custo completo', 'vendas com custo completo')}; ${plural(totals.incompleteCostSaleCount, 'venda sem lucro disponível', 'vendas sem lucro disponível')}`
-                      : `${plural(totals.completeCostSaleCount, 'venda com custo completo', 'vendas com custo completo')}`
-                  }
-                />
-              </dl>
-            </div>
-            <div>
-              <h3 className="text-xs font-semibold text-[var(--hm-text-secondary)]">
-                Previsão e caixa pendente
-              </h3>
-              <dl className="mt-2 grid grid-cols-1 gap-4 min-[380px]:grid-cols-2">
-                <Indicator
-                  label="A receber"
-                  value={formatBrlCents(totals.receivableRemainingTotalCents)}
-                  note={
-                    totals.overdueReceivableCount > 0
-                      ? plural(totals.overdueReceivableCount, 'venda com parcela vencida', 'vendas com parcela vencida')
-                      : undefined
-                  }
-                />
-                <Indicator
-                  label="Encargos a pagar"
-                  value={formatBrlCents(totals.chargeRemainingTotalCents)}
-                  note={plural(totals.pendingChargeCount, 'venda com encargo pendente', 'vendas com encargo pendente')}
-                />
-              </dl>
-            </div>
+            <InfoHint label="Sobre os totais de vendas">
+              O mês da entrega reúne o valor cobrado, a receita e o lucro. Veja também o que falta receber dos clientes e pagar em taxas e fretes.
+            </InfoHint>
+            <span className="text-xs font-normal text-[var(--hm-text-secondary)]">
+              Somam {plural(totals.totalCount, 'venda', 'vendas')} · {plural(totals.directCount, 'direta', 'diretas')},{' '}
+              {totals.reservationConversionCount} de reserva.
+            </span>
           </div>
+          <StatStrip items={[
+            { label: 'Valor cobrado', value: formatBrlCents(totals.chargedTotalCents, 'Sem dado') },
+            { label: 'Receita líquida', value: formatBrlCents(totals.netRevenueTotalCents, 'Sem dado') },
+            { label: 'Lucro conhecido', value: formatBrlCents(totals.knownProfitTotalCents, 'Sem dado'),
+              note: plural(totals.completeCostSaleCount, 'venda com custo completo', 'vendas com custo completo'),
+              hint: totals.incompleteCostSaleCount > 0 ? <InfoHint label="Sobre o lucro conhecido">
+                Só {plural(totals.completeCostSaleCount, 'venda com custo completo', 'vendas com custo completo')};{' '}
+                {plural(totals.incompleteCostSaleCount, 'venda sem lucro disponível', 'vendas sem lucro disponível')}.
+              </InfoHint> : undefined },
+            { label: 'A receber', value: formatBrlCents(totals.receivableRemainingTotalCents, 'Sem dado'),
+              note: totals.overdueReceivableCount > 0
+                ? plural(totals.overdueReceivableCount, 'venda com parcela vencida', 'vendas com parcela vencida') : undefined },
+            { label: 'Taxa e frete a pagar', value: formatBrlCents(totals.chargeRemainingTotalCents, 'Sem dado'),
+              note: plural(totals.pendingChargeCount, 'venda com taxa ou frete a pagar', 'vendas com taxa ou frete a pagar') },
+          ]} />
         </section>
       ) : null}
 
-      <form
-        onSubmit={applyFilters}
-        aria-label="Filtrar vendas"
-        className="hm-surface flex flex-col gap-3 rounded-2xl p-4 sm:p-6"
+      <FilterBar
+        search={draft.search}
+        searchLabel="Buscar venda"
+        onSearchChange={(search) => patch({ search })}
+        chips={chips}
+        onRemove={removeFilter}
+        onClear={clearFilters}
+        onApply={applyFilters}
       >
-        <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[1fr_auto_auto]">
-          <TextField
-            id="sale-search"
-            label="Buscar venda"
-            type="search"
-            value={draft.search}
-            onChange={(search) => patch({ search })}
-            placeholder="Cliente ou SKU"
-          />
-          <button
-            type="button"
-            aria-expanded={filtersOpen}
-            aria-controls="sale-filters"
-            onClick={() => setFiltersOpen((open) => !open)}
-            className={SECONDARY_BUTTON}
-          >
-            {filtersOpen ? 'Ocultar filtros' : 'Mais filtros'}
-            {active > 0 ? ` (${active})` : ''}
-          </button>
-          <button type="submit" className={SECONDARY_BUTTON}>
-            Aplicar
-          </button>
-        </div>
-        <div
-          id="sale-filters"
-          hidden={!filtersOpen}
-          className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
-        >
+        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <SelectField
             id="sale-filter-receivable"
-            label="Recebível"
+            label="A receber"
             value={draft.receivableStatus}
             options={RECEIVABLE_FILTERS}
             labels={SALE_RECEIVABLE_FILTER_LABELS}
@@ -403,10 +350,10 @@ export function SaleListView({
           />
           <SelectField
             id="sale-filter-charge"
-            label="Encargos"
+            label="Taxa e frete"
             value={draft.chargeStatus}
             options={CHARGE_FILTERS}
-            labels={SALE_CHARGE_FILTER_LABELS}
+            labels={CHARGE_FILTER_LABELS}
             onChange={(chargeStatus) => patch({ chargeStatus })}
           />
           <SelectField
@@ -432,7 +379,7 @@ export function SaleListView({
             onChange={(dateTo) => patch({ dateTo })}
           />
         </div>
-      </form>
+      </FilterBar>
 
       {!data && !error ? (
         <p role="status" className="hm-surface rounded-2xl p-6 text-sm text-[var(--hm-text-secondary)]">
@@ -453,19 +400,16 @@ export function SaleListView({
       ) : null}
 
       {data ? (
-        <Panel id="titulo-lista-vendas" title="Vendas">
+        <section aria-label="Vendas" className="flex min-w-0 flex-col gap-2">
           {data.items.length === 0 ? (
-            !hasActiveSearchOrFilters && data.totals.totalCount === 0 ? (
+            chips.length === 0 && data.totals.totalCount === 0 ? (
               <Notice>
                 Nenhuma venda registrada. Use "Nova venda" para vender unidades disponíveis ou
                 "Converter reserva" para fechar uma reserva aberta.
               </Notice>
             ) : (
               <div className="flex flex-col items-start gap-3">
-                <Notice>Nenhuma venda neste recorte de busca e filtros.</Notice>
-                <button type="button" onClick={clearFilters} className={SECONDARY_BUTTON}>
-                  Limpar filtros
-                </button>
+                <Notice>Nenhuma venda corresponde à busca e aos filtros.</Notice>
               </div>
             )
           ) : (
@@ -474,17 +418,16 @@ export function SaleListView({
                 Exibindo {data.offset + 1}–{data.offset + data.items.length} de{' '}
                 {plural(data.filteredTotalCount, 'venda', 'vendas')}
               </p>
-              <RecordsTable label="Vendas" columns={columns}>
-                {data.items.map((sale) => (
-                  <SaleRow
-                    key={sale.id}
-                    sale={sale}
-                    columns={columns}
-                    openRef={sale.id === restoreFocusId ? restoreRef : undefined}
-                    onOpen={() => onOpenSale(sale.id)}
-                  />
-                ))}
-              </RecordsTable>
+              <DataTable
+                label="Vendas"
+                columns={recordColumns(data.items.some(({ profitCents }) => profitCents !== null))}
+                rows={data.items}
+                rowKey={({ id }) => id}
+                openRow={(sale) => ({
+                  label: `Abrir venda: ${sale.customerName ?? 'Cliente não informado'} · ${sale.itemSkus.join(', ')}`,
+                  onClick: () => onOpenSale(sale.id),
+                })}
+              />
             </>
           )}
 
@@ -513,7 +456,7 @@ export function SaleListView({
               </button>
             </nav>
           ) : null}
-        </Panel>
+        </section>
       ) : null}
     </div>
   )

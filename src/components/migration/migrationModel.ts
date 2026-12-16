@@ -9,7 +9,7 @@
  * configuração por aba partem do rascunho de UI preservado em
  * `C:/Users/cassi/orca/workspaces/hardware-manager/mig-01/src/components/migration`
  * (rascunho sem commit próprio, registrado sob autoria de Antigravity no checkpoint 94e341a).
- * A leitura de arquivos, a seleção, a competência e as regras de bloqueio foram reescritas
+ * A leitura de arquivos, a seleção, o mês de referência e as regras de bloqueio foram reescritas
  * sobre o contrato congelado `src/migration/index.ts` (mig-01-contract.v1).
  */
 import { parseLegacyBusinessDate, type LegacyBusinessDate } from '../../domain/contracts'
@@ -464,4 +464,11 @@ export function selectAllReadyKeepingConfirmed(
     selectedRowIds: Array.from(new Set([...ready, ...confirmed])),
     confirmedPendingRowIds: confirmed,
   }
+}
+
+export function describeImportNote(message: string): string {
+  return message
+    .replace(/(?:segue|continua) em MIG-04(?: \(D-17\/D-23\))?/g, 'está prevista para uma etapa futura')
+    .replace(/ \((?:MIG|D)-\d{2}(?:\/(?:MIG|D)-\d{2})*\)/g, '')
+    .replace(/1:N ou N:1/g, 'um registro ligado a vários')
 }

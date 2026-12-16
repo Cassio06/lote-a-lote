@@ -1,6 +1,6 @@
 /**
  * Origem por aquisição e lacunas de atribuição (CA-50). Cada aquisição soma o resultado das suas
- * unidades na competência da venda; o caixa atribuído fica separado. Kits mistos não são rateados:
+ * unidades no mês de referência da venda; o caixa atribuído fica separado. Kits mistos não são rateados:
  * o que não é verificável fica no nível da empresa e aparece como lacuna.
  */
 import { formatBrlCents, formatIsoDatePtBr } from '../../domain/acquisitions'
@@ -28,6 +28,7 @@ export function OriginPanel({ rollups, gaps, activeAcquisitionId, onFilterAcquis
   return (
     <>
       <Card
+        descriptionAsHint
         id="titulo-bi-origem"
         title="Resultado por aquisição de origem"
         description="Cada unidade vendida entra uma vez, no mês da venda. O acumulado da aquisição soma os meses; o caixa atribuído fica à parte."
@@ -45,8 +46,9 @@ export function OriginPanel({ rollups, gaps, activeAcquisitionId, onFilterAcquis
       </Card>
 
       <Card
+        descriptionAsHint
         id="titulo-bi-lacunas"
-        title="Lacunas de atribuição"
+        title="Valores sem origem identificada"
         description="O que não pode ser ligado com segurança a uma aquisição, como recebimento de kit com peças de lotes diferentes."
       >
         <GapList gaps={gaps} />
@@ -109,7 +111,7 @@ function RollupRow({
         <p className={`${SMALL_TEXT} tabular-nums`}>
           Caixa atribuído ({cash.cashWindow.kind === 'query_period' ? describeWindow(cash.cashWindow.startMonth, cash.cashWindow.endMonth) : 'todo o histórico carregado'}): entradas{' '}
           {formatBrlCents(cash.inflowsCents)}, saídas {formatBrlCents(cash.outflowsCents)}, saldo {formatBrlCents(cash.netCashCents)}. Recuperação de capital
-          segue a política definitiva da BI-03.
+          segue as regras da tela Desempenho das aquisições.
         </p>
       ) : (
         <p className={SMALL_TEXT}>Caixa atribuído omitido nesta consulta.</p>
@@ -146,12 +148,12 @@ function RollupRow({
 
 function GapList({ gaps }: { readonly gaps: OperationalSliceAttributionGaps }) {
   if (!gaps.hasGaps) {
-    return <EmptyNote>Nenhuma lacuna de atribuição no recorte atual.</EmptyNote>
+    return <EmptyNote>Nenhum valor sem origem identificada no período.</EmptyNote>
   }
   return (
     <div className="flex min-w-0 flex-col gap-2.5">
       {gaps.note ? <Notice tone="attention" role="note">{gaps.note}</Notice> : null}
-      <ul aria-label="Lacunas de atribuição" className="flex flex-col gap-2">
+      <ul aria-label="Valores sem origem identificada" className="flex flex-col gap-2">
         {gaps.unattributedCashEntryCount > 0 ? (
           <li className={ROW_CLASS}>
             <p className="text-sm font-bold text-[var(--hm-text)]">Movimentos de caixa sem atribuição</p>

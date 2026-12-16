@@ -1,5 +1,7 @@
+import { DataTable } from '../ui/DataTable'
+import { InfoHint } from '../ui/InfoHint'
 import { PageHeader } from '../layout/PageHeader'
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { formatIsoDatePtBr as date, generateIdempotencyKey } from '../../domain/acquisitions'
 import type { SaleDetail, SaleResult, SalesService } from '../../sales/types'
 import type {
@@ -9,7 +11,7 @@ import type {
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { Notice, Panel } from '../reservations/reservationUi'
 import type { PendingSaleController } from './pendingSaleController'
-import { ReadError } from './saleUi'
+import { Disclosure, ReadError } from './saleUi'
 
 type Source = {
   companyId: string
@@ -31,10 +33,12 @@ const muted = 'text-sm text-[var(--hm-text-secondary)]'
 const actions = 'flex flex-wrap items-center gap-2'
 const attention = 'hm-badge-attention rounded-lg px-2.5 py-1 text-xs font-semibold'
 
-function WarrantyRead({ companyId, service, controller, saleId, filter, offset, children }: Source & {
+function WarrantyRead({ companyId, service, controller, saleId, filter, offset, revision, frame, children }: Source & {
   saleId?: string
   filter?: WarrantyFilter
   offset?: number
+  revision?: string
+  frame?: (content: ReactNode, page?: WarrantyPage, failed?: boolean) => ReactNode
   children: (page: WarrantyPage) => ReactNode
 }) {
   const [result, setResult] = useState<SaleResult<WarrantyPage> | null>(null)
@@ -47,11 +51,13 @@ function WarrantyRead({ companyId, service, controller, saleId, filter, offset, 
       else setResult(res)
     })
     return () => { active = false }
-  }, [companyId, service, controller, saleId, filter, offset, retry])
-  if (!result) return <p role="status" className={muted}>Consultando garantias…</p>
-  if (!result.ok) return <ReadError title="Garantias indisponíveis" message={result.message}
-    onRetry={() => { setResult(null); setRetry(retry + 1) }} />
-  return children(result.data)
+  }, [companyId, service, controller, saleId, filter, offset, retry, revision])
+  const page = result?.ok ? result.data : undefined
+  const content = !result ? <p role="status" className={muted}>Consultando garantias…</p>
+    : result.ok ? children(result.data)
+    : <ReadError title="Garantias indisponíveis" message={result.message}
+        onRetry={() => { setResult(null); setRetry(retry + 1) }} />
+  return frame ? frame(content, page, result !== null && !result.ok) : content
 }
 
 function Status({ sale }: { sale: WarrantySummary }) {
@@ -97,7 +103,7 @@ export function WarrantyList({ query, onChange, onOpen, onBack, ...source }: Sou
   return (
     <>
       <PageHeader title="Garantias" headingRef={heading}
-        context="Alertas incluem vencimentos de hoje até os próximos 30 dias e atendimentos abertos."
+        hint={<InfoHint label="Sobre alertas de garantia">Alertas incluem vencimentos de hoje até os próximos 30 dias e atendimentos abertos.</InfoHint>}
         actions={<>
           <button type="button" className={SECONDARY_BUTTON} onClick={onBack}>Voltar às vendas</button>
           <button type="button" className={SECONDARY_BUTTON} onClick={() => setReload(reload + 1)}>Atualizar garantias</button>
@@ -114,19 +120,19 @@ export function WarrantyList({ query, onChange, onOpen, onBack, ...source }: Sou
           <>
             <p role="status" className={muted}>{total} {total === 1 ? 'venda' : 'vendas'} · {date(today)} ({timezone})</p>
             {items.length === 0 && <Notice>Nenhuma venda neste filtro. Selecione “Todas as vendas” para informar uma garantia.</Notice>}
-            <ul className="flex flex-col gap-3">
-              {items.map(s => (
-                <li key={s.saleId} className="hm-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4 text-sm">
-                  <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1 break-words">
-                    <strong>{s.item}{s.itemCount > 1 ? ' + ' + (s.itemCount - 1) : ''}</strong>
-                    <p className={muted}>{s.customer ?? 'Cliente não informado'} · Entrega em {date(s.deliveryDate)}</p>
-                    <Status sale={s} />
-                  </div>
-                  <button className={SECONDARY_BUTTON} onClick={() => onOpen(s.saleId)}
-                    aria-label={'Abrir venda de ' + s.item}>Abrir venda</button>
-                </li>
-              ))}
-            </ul>
+            {items.length > 0 && (
+              <DataTable label="Garantias" rows={items} rowKey={(sale) => sale.saleId}
+                openRow={(sale) => ({ label: 'Abrir venda de ' + sale.item, onClick: () => onOpen(sale.saleId) })}
+                columns={[
+                  { label: 'Unidades', cell: (sale) => (
+                    <strong>{sale.item}{sale.itemCount > 1 ? ' + ' + (sale.itemCount - 1) : ''}</strong>
+                  ) },
+                  { label: 'Cliente', cell: (sale) => sale.customer ?? 'Cliente não informado' },
+                  { label: 'Entrega', cell: (sale) => date(sale.deliveryDate) },
+                  { label: 'Situação', cell: (sale) => <Status sale={sale} /> },
+                ]}
+              />
+            )}
             {(offset > 0 || total > items.length) && (
               <div className={actions}>
                 <button className={SECONDARY_BUTTON} disabled={!offset}
@@ -302,7 +308,7 @@ function WarrantyContent({ page, detail, locked, controller, companyId, onFlowOp
             {history.length ? 'Corrigir garantia' : 'Informar garantia'}
           </button>
           {sale.coverage === 'covered' && (
-            <button id="novo-atendimento" className={PRIMARY_BUTTON} disabled={busy} onClick={e => edit('open', e.currentTarget)}>Novo atendimento</button>
+            <button id="novo-atendimento" className={SECONDARY_BUTTON} disabled={busy} onClick={e => edit('open', e.currentTarget)}>Novo atendimento</button>
           )}
         </div>
       )}
@@ -325,14 +331,41 @@ function WarrantyContent({ page, detail, locked, controller, companyId, onFlowOp
   )
 }
 
-export function SaleWarranty(props: DetailProps & { onRefresh: () => void }) {
+export function SaleWarranty(props: DetailProps & { onRefresh: () => void; revision: string }) {
+  const [flowOpen, setFlowOpen] = useState(false)
+  const { onFlowOpenChange } = props
+  const trackFlow = useCallback((open: boolean) => {
+    setFlowOpen(open)
+    onFlowOpenChange(open)
+  }, [onFlowOpenChange])
   return (
-    <Panel id="garantia-venda" title="Garantia da venda">
-      <WarrantyRead {...props} saleId={props.detail.sale.id}>
-        {page => page.items[0]?.saleVersion === props.detail.sale.version
-          ? <WarrantyContent {...props} page={page} />
-          : <ReadError title="A venda mudou" message="Atualize a ficha para conferir a cobertura." onRetry={props.onRefresh} />}
-      </WarrantyRead>
-    </Panel>
+    <WarrantyRead {...props} saleId={props.detail.sale.id} frame={(content, page, failed) => {
+      const warranty = page?.items[0]
+      const openCount = warranty?.openCount ?? 0
+      const outdated = !!warranty && warranty.saleVersion !== props.detail.sale.version
+      return (
+        <Disclosure
+          forceOpen={flowOpen || !!failed || outdated}
+          summary={<>
+            Garantia
+            {openCount > 0 && (
+              <span className={attention + ' ml-2'}>
+                {openCount === 1 ? '1 atendimento aberto' : openCount + ' atendimentos abertos'}
+              </span>
+            )}
+            {warranty?.expiring && <span className={attention + ' ml-2'}>Vence em breve</span>}
+            {(failed || outdated) && <span className={attention + ' ml-2'}>Não foi possível conferir</span>}
+          </>}
+        >
+          <div className="pb-4">
+            <Panel compact id="garantia-venda" title="Garantia da venda">{content}</Panel>
+          </div>
+        </Disclosure>
+      )
+    }}>
+      {page => page.items[0]?.saleVersion === props.detail.sale.version
+        ? <WarrantyContent key={props.revision} {...props} onFlowOpenChange={trackFlow} page={page} />
+        : <ReadError title="A venda mudou" message="Atualize a ficha para conferir a cobertura." onRetry={props.onRefresh} />}
+    </WarrantyRead>
   )
 }

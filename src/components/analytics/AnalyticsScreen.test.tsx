@@ -1,4 +1,5 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { ToastProvider } from '../ui/Toast'
+import { render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BI01_CLOSING_COMMAND_TYPE, type Bi02RankingQuery } from '../../analytics'
@@ -8,6 +9,11 @@ import { FIXTURE_COMPANY_ID, createFixtureAnalyticsService } from './analyticsFi
 import { createFixturePeriodClosingService } from './periodClosingFixtures'
 import { createFixtureBi03Service } from './acquisition-performance/performanceFixtures'
 import { createFixtureBi02Service } from './rankings/rankingsFixtures'
+
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 const USER_ID = 'user-bi04-test'
 

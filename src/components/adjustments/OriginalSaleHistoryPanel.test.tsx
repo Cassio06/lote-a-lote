@@ -64,8 +64,8 @@ describe('OriginalSaleHistoryPanel · venda original e kit', () => {
     expect(screen.getByText(/A venda original fica como está/)).toBeInTheDocument()
     expect(screen.getByText('Valor cobrado').nextElementSibling).toHaveTextContent('R$ 2.500,01')
 
-    const history = screen.getByRole('list', { name: 'Histórico da venda original' })
-    expect(within(history).getAllByRole('listitem')).toHaveLength(3)
+    const history = screen.getByRole('table', { name: 'Histórico da venda original' })
+    expect(within(history).getAllByRole('row').slice(1)).toHaveLength(3)
     expect(within(history).getByText('Reaproveitado da reserva')).toBeInTheDocument()
 
     const first = screen.getByRole('checkbox', { name: /GPU RTX 4070 Teste/ }).closest('label')!

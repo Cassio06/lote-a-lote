@@ -1,3 +1,4 @@
+import { describeImportNote } from './migrationModel'
 import { useEffect, useRef, useState } from 'react'
 import { formatBrlCents } from '../../domain/acquisitions'
 import {
@@ -245,7 +246,7 @@ export function ConflictPanel({
         <Badge tone="neutral">{CONFLICT_SCOPE_LABELS[conflict.sourceScope]}</Badge>
         <Badge tone="action">Decisão só para esta linha</Badge>
       </div>
-      <p className="break-words text-xs leading-relaxed text-[var(--hm-text-secondary)]">{conflict.message}</p>
+      <p className="break-words text-xs leading-relaxed text-[var(--hm-text-secondary)]">{describeImportNote(conflict.message)}</p>
 
       {mismatchedKinds.length > 0 ? (
         <p role="note" className="hm-badge-attention rounded-lg p-2 text-[11px] leading-snug">
@@ -374,7 +375,7 @@ export function ConflictPanel({
           {options.map((option) => {
             const optionId = `${idBase}-conflict-${option.action}`
             return (
-              <div key={option.action} className="flex min-w-0 items-start gap-2.5">
+              <div key={option.action} className="relative flex min-h-11 min-w-0 items-start gap-2.5 py-1">
                 <input
                   id={optionId}
                   type="radio"
@@ -384,7 +385,7 @@ export function ConflictPanel({
                   className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
                 />
                 <div className="min-w-0">
-                  <label htmlFor={optionId} className="cursor-pointer text-xs font-semibold text-[var(--hm-text)]">
+                  <label htmlFor={optionId} className="cursor-pointer text-xs font-semibold text-[var(--hm-text)] after:absolute after:inset-0">
                     {option.label}
                   </label>
                   <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">{option.hint}</p>

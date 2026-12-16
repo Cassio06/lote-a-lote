@@ -1,3 +1,4 @@
+import { CancelAttemptButton } from '../ui/ConfirmDialog'
 import { useEffect, useRef } from 'react'
 import { formatBrlCents, formatIsoDatePtBr, formatTimestampPtBr } from '../../domain/acquisitions'
 import { RESERVATION_CLOSE_ACTION_LABELS } from '../../domain/reservations'
@@ -88,7 +89,7 @@ function AttemptPreview({ attempt }: { readonly attempt: ReservationAttempt }) {
           <Fact label="Ação" value={RESERVATION_CLOSE_ACTION_LABELS[payload.action]} />
           <Fact label="Motivo" value={payload.reason} />
           <Fact
-            label="Retenção confirmada"
+            label="Valor do sinal que ficou com a loja"
             value={payload.retainedAmountCents ? formatBrlCents(payload.retainedAmountCents) : 'Nenhuma'}
             note={payload.retentionReason ?? undefined}
           />
@@ -212,14 +213,13 @@ export function PendingReservationCommandPanel({
                 {copy.resend}
               </button>
             ) : null}
-            <button
-              type="button"
+            <CancelAttemptButton
               disabled={busy}
-              onClick={() => void controller.abandon()}
+              onConfirm={() => void controller.abandon()}
               className={SECONDARY_BUTTON}
             >
               Cancelar tentativa anterior
-            </button>
+            </CancelAttemptButton>
           </>
         ) : null}
         {targetId && targetId !== viewedReservationId ? (

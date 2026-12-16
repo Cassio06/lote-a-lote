@@ -1,3 +1,4 @@
+import { InfoHint } from '../ui/InfoHint'
 import { useContext, type ReactNode, type Ref } from 'react'
 import { FieldIssueContext } from './fieldIssueContext'
 import { PAYMENT_METHOD_OPTIONS, type PaymentMethod } from '../../domain/finance'
@@ -23,26 +24,30 @@ export function Panel({
   title,
   note,
   embedded = false,
+  compact = false,
   children,
 }: {
   readonly id: string
   readonly title: string
   readonly note?: string
   readonly embedded?: boolean
+  readonly compact?: boolean
   readonly children: ReactNode
 }) {
   return (
     <section
       aria-labelledby={id}
       className={embedded
-        ? "flex min-w-0 flex-col gap-4 border-t border-[var(--hm-border-strong)] pt-6"
-        : "hm-surface flex min-w-0 flex-col gap-6 rounded-2xl p-4 sm:p-6"}
+        ? `flex min-w-0 flex-col border-t border-[var(--hm-border-strong)] ${compact ? 'gap-3 pt-4' : 'gap-4 pt-6'}`
+        : `hm-surface flex min-w-0 flex-col rounded-2xl ${compact ? 'gap-3 p-3 sm:p-4' : 'gap-6 p-4 sm:p-6'}`}
     >
-      <div>
+      <div className={compact ? "hm-hint-heading flex items-center gap-1" : undefined}>
         <h2 id={id} className="text-lg font-bold tracking-tight text-[var(--hm-text)]">
           {title}
         </h2>
-        {note ? <p className="mt-1 text-xs text-[var(--hm-text-secondary)] sm:text-sm">{note}</p> : null}
+        {note && (compact
+          ? <InfoHint label={`Sobre ${title.toLocaleLowerCase('pt-BR')}`}>{note}</InfoHint>
+          : <p className="mt-1 text-xs text-[var(--hm-text-secondary)] sm:text-sm">{note}</p>)}
       </div>
       {children}
     </section>
@@ -72,23 +77,6 @@ export function Fact({
       <dt className="text-xs text-[var(--hm-text-muted)]">{label}</dt>
       <dd className="text-sm font-bold break-words tabular-nums text-[var(--hm-text)]">{value}</dd>
       {note ? <dd className="text-xs break-words text-[var(--hm-text-secondary)]">{note}</dd> : null}
-    </div>
-  )
-}
-
-export function Indicator({ label, value, note }: {
-  readonly label: string
-  readonly value: ReactNode
-  readonly note?: ReactNode
-}) {
-  const missing = value === null || value === 'Sem dado'
-  return (
-    <div className={`hm-surface flex min-w-0 flex-col gap-2 rounded-2xl p-4 sm:p-6 ${missing ? 'hm-home-gap border-dashed' : ''}`}>
-      <dt className="text-sm text-[var(--hm-text-secondary)]">{label}</dt>
-      <dd className="text-xl leading-tight font-semibold [overflow-wrap:anywhere] tabular-nums sm:text-[clamp(1.125rem,2vw,1.875rem)]">
-        {value ?? 'Sem dado'}
-      </dd>
-      {note ? <dd className="text-xs break-words text-[var(--hm-text-muted)]">{note}</dd> : null}
     </div>
   )
 }
@@ -148,17 +136,19 @@ export function TextField({
 
 export function PaymentMethodField({
   id,
+  label = 'Meio de pagamento (opcional)',
   value,
   onChange,
 }: {
   readonly id: string
+  readonly label?: string
   readonly value: PaymentMethod | ''
   readonly onChange: (value: PaymentMethod | '') => void
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className={FIELD_LABEL}>
-        Meio de pagamento (opcional)
+        {label}
       </label>
       <select
         id={id}

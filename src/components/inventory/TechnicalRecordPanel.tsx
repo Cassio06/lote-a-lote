@@ -1,3 +1,6 @@
+import { useToast } from '../ui/Toast'
+import { CancelAttemptButton } from '../ui/ConfirmDialog'
+import { InfoHint } from '../ui/InfoHint'
 import { useState } from 'react'
 import {
   ITEM_CONDITION_LABELS,
@@ -137,6 +140,7 @@ export function TechnicalRecordPanel({
     readonly currentVersion?: number
   } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const { show } = useToast()
   const [notice, setNotice] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [checking, setChecking] = useState(false)
@@ -404,6 +408,7 @@ export function TechnicalRecordPanel({
     const banner = result.data.replayed
       ? `${TECHNICAL_RECORD_KIND_LABELS[result.data.recordKind]} reaproveitado sem duplicar eventos ou custos.`
       : `${TECHNICAL_RECORD_KIND_LABELS[result.data.recordKind]} registrado${costSuffix}.`
+    show('Registro técnico salvo.', 'success')
     onRecorded(banner)
   }
 
@@ -452,6 +457,7 @@ export function TechnicalRecordPanel({
       onPendingMarkerChanged?.()
       setLockedSubmission(null)
       setReviewSnapshot(null)
+      show('Registro técnico salvo.', 'success')
       onRecorded(
         `${TECHNICAL_RECORD_KIND_LABELS[res.data.result.recordKind]} recuperado com segurança: já havia sido gravado no banco sem duplicação.`,
       )
@@ -509,6 +515,7 @@ export function TechnicalRecordPanel({
     setLockedSubmission(null)
 
     if (res.data.outcome === 'completed') {
+      show('Registro técnico salvo.', 'success')
       setReviewSnapshot(null)
       onRecorded(
         'O registro técnico anterior concluiu no servidor antes do cancelamento — recuperado sem duplicação.',
@@ -538,18 +545,26 @@ export function TechnicalRecordPanel({
       className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
     >
       <div>
-        <h2
-          id="titulo-registro-tecnico"
-          className="text-lg font-bold tracking-tight text-[var(--hm-text)]"
-        >
-          {reviewSnapshot
-            ? 'Revisar registro de inspeção, avaria ou manutenção'
-            : 'Registrar inspeção, avaria ou manutenção (EST-03)'}
-        </h2>
-        <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
-          Grava evento imutável e eventual custo direto pré-venda (D-05) na mesma transação. Preserva
-          o custo atribuído da compra e não cria lançamentos de caixa.
-        </p>
+        <div className="flex min-w-0 items-center justify-between gap-2 [&_.hm-info_[role=tooltip]]:left-auto! [&_.hm-info_[role=tooltip]]:right-0!">
+          <h2
+            id="titulo-registro-tecnico"
+            className="text-lg font-bold tracking-tight text-[var(--hm-text)]"
+          >
+            {reviewSnapshot
+              ? 'Revisar registro de inspeção, avaria ou manutenção'
+              : 'Registrar inspeção, avaria ou manutenção'}
+          </h2>
+          <InfoHint label="Sobre o registro técnico">
+            Grava evento imutável e eventual custo direto antes da venda de uma só vez. Preserva
+            o custo atribuído da compra e não cria lançamentos de caixa. Exemplos de registro: abertura física,
+            limpeza interna e troca de pasta térmica.
+          </InfoHint>
+        </div>
+        {item.operational_status === 'pending_inspection' && !reviewSnapshot && (
+          <p className="mt-1 text-sm text-[var(--hm-text-secondary)]">
+            Para tirar a unidade de Aguardando triagem, registre uma inspeção e selecione Disponível em Situação operacional.
+          </p>
+        )}
       </div>
 
       {notice ? (
@@ -671,7 +686,7 @@ export function TechnicalRecordPanel({
               value={summary}
               disabled={isLocked}
               onChange={(e) => setSummary(e.target.value)}
-              placeholder="Ex.: Abertura física, limpeza interna e troca de pasta térmica"
+              placeholder="Ex.: Limpeza e teste"
               className="mt-1 min-h-11 w-full rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-3 py-2 text-sm text-[var(--hm-text)]"
             />
           </div>
@@ -1159,7 +1174,7 @@ export function TechnicalRecordPanel({
           {supportsCost ? (
             <div className="hm-surface-subtle flex flex-col gap-3 rounded-xl p-3.5">
               <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">
-                Custo direto pré-venda na unidade (D-05 · opcional, sem caixa/frete/rateio)
+                Custo direto antes da venda na unidade (opcional, sem caixa, frete ou rateio)
               </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
@@ -1350,16 +1365,15 @@ export function TechnicalRecordPanel({
                     {checking ? 'Verificando no servidor...' : 'Verificar se já foi confirmada'}
                   </span>
                 </button>
-                <button
-                  type="button"
+                <CancelAttemptButton
                   disabled={submitting || checking || abandoning}
-                  onClick={() => void handleAbandonPending()}
+                  onConfirm={() => void handleAbandonPending()}
                   className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
                 >
                   {abandoning
                     ? 'Cancelando no servidor...'
                     : 'Cancelar tentativa anterior no servidor'}
-                </button>
+                </CancelAttemptButton>
               </>
             ) : (
               <>

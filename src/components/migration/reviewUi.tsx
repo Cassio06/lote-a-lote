@@ -1,3 +1,4 @@
+import { describeImportNote } from './migrationModel'
 import type { ChangeEvent, ReactNode } from 'react'
 import type { MigrationFieldValidationError } from '../../migration'
 import { AlertTriangleIcon } from '../Icons'
@@ -51,7 +52,7 @@ export function FieldMessages({
           <AlertTriangleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 break-words">
             {stale ? 'Conferência anterior: ' : error.severity === 'warning' ? 'Aviso: ' : 'Erro: '}
-            {error.message}
+            {describeImportNote(error.message)}
           </span>
         </li>
       ))}
@@ -140,7 +141,7 @@ export function CheckField({
 }) {
   const hintId = `${id}-hint`
   return (
-    <div className="flex min-w-0 items-start gap-2.5">
+    <div className="relative flex min-h-11 min-w-0 items-start gap-2.5 py-1.5">
       <input
         id={id}
         type="checkbox"
@@ -150,7 +151,7 @@ export function CheckField({
         className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
       />
       <div className="min-w-0">
-        <label htmlFor={id} className="cursor-pointer text-xs leading-snug font-semibold text-[var(--hm-text)]">
+        <label htmlFor={id} className="cursor-pointer text-xs leading-snug font-semibold text-[var(--hm-text)] after:absolute after:inset-0">
           {children}
         </label>
         {hint ? (

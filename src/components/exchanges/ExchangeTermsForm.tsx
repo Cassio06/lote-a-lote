@@ -92,7 +92,7 @@ function UnitOutCard({
             {unit.category} · Origem: {unit.originTitle ?? 'sem aquisição vinculada'}
           </p>
           <p className="text-xs tabular-nums text-[var(--hm-text-secondary)]">
-            Custo-base {formatBrlCents(unit.allocatedCostCents)}
+            Custo de entrada {formatBrlCents(unit.allocatedCostCents)}
             {unit.directCostCents != null && unit.directCostCents > 0
               ? ` + custos diretos ${formatBrlCents(unit.directCostCents)}`
               : ''}
@@ -118,7 +118,7 @@ function UnitOutCard({
       </div>
       <MoneyField
         id={agreedOutFieldId(unit.itemId)}
-        label={`Valor atribuído a ${unit.sku} (R$)`}
+        label={`Valor combinado a ${unit.sku} (R$)`}
         value={value}
         onChange={onChange}
         invalid={invalid}
@@ -203,7 +203,7 @@ function ReceivedCard({
           </div>
           <MoneyField
             id={id('agreed')}
-            label={`Valor atribuído da ${label.toLowerCase()} (R$)`}
+            label={`Valor combinado da ${label.toLowerCase()} (R$)`}
             value={line.agreed}
             onChange={(agreed) => onChange({ agreed })}
             invalid={invalid('agreed')}
@@ -321,10 +321,10 @@ export function ExchangeTermsForm({
       aria-label="Dados da troca"
       className="flex flex-col gap-6"
     >
-      <Panel embedded
+      <Panel compact embedded
         id="titulo-entregues"
         title="Valores das unidades entregues"
-        note="O valor atribuído é uma conferência comercial da troca. Não é receita, não entra no caixa e não substitui o custo."
+        note="O valor combinado é uma conferência comercial da troca. Não é receita, não entra no caixa e não substitui o custo."
       >
         {units.length === 0 ? (
           <Notice>Escolha acima as unidades que saem em troca.</Notice>
@@ -346,7 +346,7 @@ export function ExchangeTermsForm({
         )}
       </Panel>
 
-      <Panel embedded
+      <Panel compact embedded
         id="titulo-recebidas"
         title="Unidades recebidas"
         note="Cada unidade recebida vira uma peça nova no estoque, sem criar compra. Ela herda a origem e o custo carregado da troca."
@@ -387,7 +387,7 @@ export function ExchangeTermsForm({
         </div>
       </Panel>
 
-      <Panel embedded
+      <Panel compact embedded
         id="titulo-data-volta"
         title="Data e volta em dinheiro"
         note="A data efetiva da volta é a do caixa e não é copiada da data da troca."
@@ -425,14 +425,14 @@ export function ExchangeTermsForm({
             className="hm-surface-subtle flex min-h-11 flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-sm text-[var(--hm-text-muted)]"
           >
             <span>Volta paga pelo negócio</span>
-            <PendingDecisionBadge decision="D-22" />
+            <PendingDecisionBadge />
           </div>
           <div
             aria-disabled="true"
             className="hm-surface-subtle flex min-h-11 flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-sm text-[var(--hm-text-muted)]"
           >
             <span>Volta a receber depois</span>
-            <PendingDecisionBadge decision="D-07" />
+            <PendingDecisionBadge />
           </div>
           <p className="text-xs text-[var(--hm-text-secondary)]">
             Volta paga pelo negócio e volta a receber depois aguardam decisão e não podem ser
@@ -472,11 +472,11 @@ export function ExchangeTermsForm({
         ) : null}
       </Panel>
 
-      <Panel embedded id="titulo-contraparte" title="Contraparte e observações">
+      <Panel compact embedded id="titulo-contraparte" title="Outra parte da troca e observações">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <TextField
             id="exchange-counterparty"
-            label="Contraparte (opcional)"
+            label="Outra parte da troca (opcional)"
             value={draft.counterpartyName}
             onChange={(counterpartyName) => onChange({ counterpartyName })}
             maxLength={120}
@@ -490,7 +490,7 @@ export function ExchangeTermsForm({
           />
           <TextField
             id="exchange-evidence"
-            label="Evidência ou comprovante (opcional)"
+            label="Comprovante ou referência (opcional)"
             value={draft.evidence}
             onChange={(evidence) => onChange({ evidence })}
             maxLength={300}

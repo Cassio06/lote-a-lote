@@ -98,8 +98,8 @@ export function ExchangeReviewPanel({
   const difference = breakdown?.agreedBalanceDifferenceCents ?? null
   const divergenceDirection =
     difference !== null && difference > 0
-      ? 'superam o valor atribuído às entregues'
-      : 'ficam abaixo do valor atribuído às entregues'
+      ? 'superam o valor combinado para as peças entregues'
+      : 'ficam abaixo do valor combinado para as peças entregues'
   const absDifference = difference === null ? null : parseMoneyCents(Math.abs(difference))
   const hasBoot = (breakdown?.bootReceivedCents ?? 0) > 0
   const confirmDisabled = busy || stale || !confirmable || manualDirty || !acknowledged
@@ -160,7 +160,7 @@ export function ExchangeReviewPanel({
                 </p>
               ) : null}
               <dl className={FACTS_GRID}>
-                <Fact label="Custo-base" value={formatBrlCents(item.allocatedCostCents, 'Pendente')} />
+                <Fact label="Custo de entrada" value={formatBrlCents(item.allocatedCostCents, 'Pendente')} />
                 <Fact
                   label="Custos diretos"
                   value={formatBrlCents(item.directCostCents)}
@@ -171,7 +171,7 @@ export function ExchangeReviewPanel({
                   value={formatBrlCents(item.originCostBasisCents, 'Indisponível')}
                 />
                 <Fact
-                  label="Valor atribuído"
+                  label="Valor combinado"
                   value={formatBrlCents(item.agreedValueCents)}
                   note={`Versão conferida: ${item.currentVersion}`}
                 />
@@ -218,7 +218,7 @@ export function ExchangeReviewPanel({
                     {EXCHANGE_RECEIVED_INITIAL_STATUS_LABELS[item.initialOperationalStatus]}
                   </p>
                   <dl className={FACTS_GRID}>
-                    <Fact label="Valor atribuído" value={formatBrlCents(item.agreedValueCents)} />
+                    <Fact label="Valor combinado" value={formatBrlCents(item.agreedValueCents)} />
                     <Fact
                       label="Custo de origem recebido"
                       value={formatBrlCents(item.allocatedOriginCostCents, 'Indisponível')}
@@ -368,10 +368,10 @@ export function ExchangeReviewPanel({
       ) : null}
 
       {breakdown ? (
-        <section aria-label="Valores atribuídos e divergência" className={SECTION}>
-          <h4 className={HEADING}>Conferência dos valores atribuídos</h4>
+        <section aria-label="Valores combinados e divergência" className={SECTION}>
+          <h4 className={HEADING}>Conferência dos valores combinados</h4>
           <p className={NOTE}>
-            Valor atribuído é só a avaliação comercial da troca. Não é receita, não entra no caixa e
+            Valor combinado é só a avaliação comercial da troca. Não é receita, não entra no caixa e
             não altera o custo.
           </p>
           <dl className={FACTS_GRID}>
@@ -388,7 +388,7 @@ export function ExchangeReviewPanel({
           </dl>
           {breakdown.agreedValuesReconcile ? (
             <p className="hm-badge-gain rounded-xl p-3 text-sm">
-              Os valores atribuídos fecham: recebidas mais a volta igualam as entregues.
+              Os valores combinados fecham: recebidas mais a volta igualam as entregues.
             </p>
           ) : (
             <p role="note" className="hm-badge-attention rounded-xl p-3 text-sm">
@@ -425,14 +425,14 @@ export function ExchangeReviewPanel({
             />
           </dl>
           <p className={`${NOTE} flex flex-wrap items-center gap-2`}>
-            <PendingDecisionBadge decision="D-22" />
+            <PendingDecisionBadge />
             <span>
               O indicador definitivo de recuperação do investimento ainda não foi aprovado: aqui
               aparecem só os fatos de caixa.
             </span>
           </p>
           <p className={`${NOTE} flex flex-wrap items-center gap-2`}>
-            <PendingDecisionBadge decision="D-07" />
+            <PendingDecisionBadge />
             <span>Depois de confirmada, a troca não pode ser corrigida pelo sistema.</span>
           </p>
         </section>
@@ -441,7 +441,7 @@ export function ExchangeReviewPanel({
       <dl className={FACTS_GRID}>
         <Fact label="Data da troca" value={formatIsoDatePtBr(exchange.exchangeDate)} />
         <Fact
-          label="Contraparte"
+          label="Outra parte da troca"
           value={exchange.counterpartyName ?? 'Não informada'}
           note={exchange.counterpartyContact ?? undefined}
         />
@@ -459,7 +459,7 @@ export function ExchangeReviewPanel({
             className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--hm-action)]"
           />
           <span>
-            Conferi a divisão do custo e da volta e os valores atribuídos
+            Conferi a divisão do custo e da volta e os valores combinados
             {difference !== null && difference !== 0
               ? `, inclusive a diferença de ${formatBrlCents(absDifference)}`
               : ''}

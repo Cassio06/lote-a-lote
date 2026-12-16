@@ -148,13 +148,13 @@ export const PENDING_KIND_LABELS: Readonly<Record<OpeningPendingKind, string>> =
 export const DECISION_LABELS: Readonly<Record<OpeningPendingDecisionId, string>> = {
   'MIG03-CUTOFF-REAL': 'Data de corte e valores reais',
   'MIG03-CUTOFF-INCLUSIVITY': 'Corte no fim ou no início do dia',
-  'MIG03-STRADDLING-METHOD': 'Como conciliar o mês atravessado',
+  'MIG03-STRADDLING-METHOD': 'Como tratar o mês em que ocorreu a abertura',
   'MIG03-RESERVED-UNITS': 'Unidades reservadas na abertura',
   'MIG03-PARTIAL-OPENING': 'Abertura só com parte dos saldos',
   'MIG03-CASH-BOXES': 'Caixa único ou por caixa',
   'MIG03-OBLIGATION-DETAIL': 'Detalhe de a receber e a pagar',
   'MIG03-OVERLAP-VALUE-PRECEDENCE': 'Qual fonte vale quando os valores divergem',
-  'MIG03-OVERLAP-CARDINALITY': 'Vínculo 1:N ou N:1',
+  'MIG03-OVERLAP-CARDINALITY': 'Vínculo de um registro com vários',
   'MIG03-REOPENING': 'Corrigir ou refazer a abertura',
   'MIG03-NEGATIVE-CASH': 'Caixa negativo',
 }

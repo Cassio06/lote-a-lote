@@ -1,3 +1,5 @@
+import { useToast } from '../ui/Toast'
+import { DataTable } from '../ui/DataTable'
 /**
  * Política de envelhecimento por categoria (RF-09 / D-08): limites crescentes de atenção, parado e
  * crítico, mais a escolha de avisar ou suspender unidades reservadas e em manutenção. Atualizar ou
@@ -74,6 +76,7 @@ function flagLabel(on: boolean, subject: string): string {
 }
 
 export function PolicyPanel({ service, categoryOptions, timezone, onSessionExpired, onPolicyChanged }: PolicyPanelProps) {
+  const { show } = useToast()
   const [load, setLoad] = useState<PoliciesLoad>({ kind: 'loading' })
   const [reloadToken, setReloadToken] = useState(0)
   const [editing, setEditing] = useState<Editing | null>(null)
@@ -158,6 +161,7 @@ export function PolicyPanel({ service, categoryOptions, timezone, onSessionExpir
     setEditing(null)
     setConflict(null)
     await refreshPolicies()
+    show('Prazo da categoria salvo.', 'success')
     announce(`Política de ${result.data.policy.category} salva (versão ${result.data.policy.version}). Fila reavaliada: ${describeEvaluation(result.data.evaluation)}.`)
     onPolicyChanged(result.data.evaluation)
     return null
@@ -185,6 +189,7 @@ export function PolicyPanel({ service, categoryOptions, timezone, onSessionExpir
     }
     setRemoving(null)
     await refreshPolicies()
+    show('Prazo da categoria removido.', 'success')
     announce(`Política de ${result.data.deletedCategory} removida. A categoria volta aos limites padrão. Fila reavaliada: ${describeEvaluation(result.data.evaluation)}.`)
     onPolicyChanged(result.data.evaluation)
   }
@@ -304,52 +309,49 @@ export function PolicyPanel({ service, categoryOptions, timezone, onSessionExpir
           <EmptyNote>Nenhuma política própria. Todas as categorias usam os limites padrão.</EmptyNote>
         ) : null}
         {load.kind === 'ready' && policies.length > 0 ? (
-          <ul aria-label="Políticas por categoria" className="flex flex-col gap-2">
-            {policies.map((record) => (
-              <li key={record.id} className="hm-surface-subtle flex min-w-0 flex-col gap-2 rounded-xl p-3.5">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-bold break-words text-[var(--hm-text)]">{record.category}</h3>
-                    <p className="text-xs text-[var(--hm-text-secondary)]">{describeThresholds(record.thresholds)}</p>
-                  </div>
-                  <p className="text-xs text-[var(--hm-text-secondary)] tabular-nums">
-                    Versão {record.version} · {formatEvaluatedAt(record.updatedAt, timezone)}
-                  </p>
-                </div>
-                <p className="text-xs text-[var(--hm-text-secondary)]">
-                  {flagLabel(record.alertOnReserved, 'Reservadas')}. {flagLabel(record.alertOnInMaintenance, 'Em manutenção')}.
-                </p>
-                {editing === null && conflict === null && removing === null ? (
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className={SECONDARY_BUTTON}
-                      aria-label={`Editar política de ${record.category}`}
-                      onClick={() => {
-                        setFeedback(null)
-                        setActionError(null)
-                        setEditing({ kind: 'edit', record })
-                      }}
-                    >
-                      Editar
-                    </button>
-                    <button
-                      type="button"
-                      className={SECONDARY_BUTTON}
-                      aria-label={`Remover política de ${record.category}`}
-                      onClick={() => {
-                        setFeedback(null)
-                        setActionError(null)
-                        setRemoving(record)
-                      }}
-                    >
-                      Remover
-                    </button>
-                  </div>
-                ) : null}
-              </li>
-            ))}
-          </ul>
+          <DataTable
+            label="Políticas por categoria"
+            rows={policies}
+            rowKey={(record) => record.id}
+            columns={[
+              { label: 'Categoria', cell: (record) => <h3 className="font-semibold">{record.category}</h3> },
+              { label: 'Limites', cell: (record) => describeThresholds(record.thresholds) },
+              { label: 'Cobertura', cell: (record) => (
+                <>{flagLabel(record.alertOnReserved, 'Reservadas')}. {flagLabel(record.alertOnInMaintenance, 'Em manutenção')}.</>
+              ) },
+              { label: 'Versão', cell: (record) => (
+                <>Versão {record.version} · {formatEvaluatedAt(record.updatedAt, timezone)}</>
+              ) },
+            ]}
+            rowActions={editing === null && conflict === null && removing === null ? (record) => (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className={SECONDARY_BUTTON}
+                  aria-label={`Editar política de ${record.category}`}
+                  onClick={() => {
+                    setFeedback(null)
+                    setActionError(null)
+                    setEditing({ kind: 'edit', record })
+                  }}
+                >
+                  Editar
+                </button>
+                <button
+                  type="button"
+                  className={SECONDARY_BUTTON}
+                  aria-label={`Remover política de ${record.category}`}
+                  onClick={() => {
+                    setFeedback(null)
+                    setActionError(null)
+                    setRemoving(record)
+                  }}
+                >
+                  Remover
+                </button>
+              </div>
+            ) : undefined}
+          />
         ) : null}
       </Card>
     </div>
@@ -565,25 +567,16 @@ function ConflictReview({
             differences.length === 0 ? (
               <p className="text-xs font-semibold">Seu rascunho já é igual à versão atual. Não há o que gravar.</p>
             ) : (
-              <table className="w-full text-left text-xs">
-                <caption className="sr-only">Diferenças entre o seu rascunho e a versão atual</caption>
-                <thead>
-                  <tr>
-                    <th scope="col" className="py-1 pr-2">Campo</th>
-                    <th scope="col" className="py-1 pr-2">Seu rascunho</th>
-                    <th scope="col" className="py-1">Versão {server.version}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {differences.map((row) => (
-                    <tr key={row.field}>
-                      <th scope="row" className="py-1 pr-2 font-semibold">{row.field}</th>
-                      <td className="py-1 pr-2">{row.mine}</td>
-                      <td className="py-1">{row.current}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <DataTable
+                label="Diferenças entre o seu rascunho e a versão atual"
+                rows={differences}
+                rowKey={(row) => row.field}
+                columns={[
+                  { label: "Campo", cell: (row) => row.field },
+                  { label: "Seu rascunho", cell: (row) => row.mine },
+                  { label: "Versão {server.version}", cell: (row) => row.current },
+                ]}
+              />
             )
           ) : (
             <p className="text-xs">Limites atuais: {describeThresholds(server.thresholds)}.</p>

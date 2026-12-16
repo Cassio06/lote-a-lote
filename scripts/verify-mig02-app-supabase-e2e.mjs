@@ -494,7 +494,7 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav) {
   }
   if (checkMobileNav) {
     if (
-      metrics.navCount !== 6 ||
+      metrics.navCount !== 5 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||
@@ -589,7 +589,7 @@ async function readHistoryCards(cdp) {
     const cards = Array.from(document.querySelectorAll('ul[aria-label="Lotes confirmados"] > li'));
     return cards.map((li) => {
       const counts = {};
-      for (const group of li.querySelectorAll('dl[aria-label="Contagens do lote"] > div')) {
+      for (const group of li.querySelectorAll('dl.hm-stat-strip > div')) {
         counts[group.querySelector('dt')?.innerText.trim() ?? ''] = group.querySelector('dd')?.innerText.trim() ?? '';
       }
       const ids = (li.querySelector('p.font-mono')?.innerText ?? '').match(/lote ([0-9a-f-]{12})/);
@@ -773,7 +773,8 @@ async function main() {
     await waitForText(cdp, companyName)
     const mobile320Home = await assertViewportLayout(cdp, 'Início MIG-02 (320px)', true)
 
-    await clickButtonByText(cdp, 'Importar planilhas')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Importação', 'dialog', true)
     await waitForText(cdp, 'Preparar planilhas para importação')
 
     await attachFilesToInput(cdp, '#migration-file-input', [fixturePaths.firstXlsx])
@@ -782,8 +783,8 @@ async function main() {
     await waitForText(cdp, 'Conferir o mapeamento e a competência')
     const mobile320Mapping = await assertViewportLayout(cdp, 'Mapeamento MIG-02 (320px)', true)
 
-    await clickButtonByText(cdp, 'Gerar prévia em memória')
-    await waitForText(cdp, 'Revisar a prévia em memória')
+    await clickButtonByText(cdp, 'Gerar prévia (não grava nada)')
+    await waitForText(cdp, 'Revisar a prévia, que não grava nada')
     await waitForText(cdp, 'Placa de Vídeo RTX 4060 — Edição çãõ')
     await waitForText(cdp, 'SSD Custo Zero çãõ')
 
@@ -827,7 +828,7 @@ async function main() {
     })()`)
 
     // Pré-voo inicial antes de confirmar custo zero e aceitar despesa deve bloquear no servidor
-    await clickButtonByText(cdp, 'Conferir o lote (pré-voo)')
+    await clickButtonByText(cdp, 'Conferir o lote')
     await waitForText(cdp, 'O que esta confirmação faz')
     await waitForText(cdp, 'O lote ainda tem pendências')
     await waitForText(cdp, 'Falta confirmar o zero')
@@ -858,6 +859,7 @@ async function main() {
 
     // Inicia nova preparação limpa
     await clickButtonByText(cdp, 'Preparar outro lote')
+    await clickButtonByText(cdp, 'Descartar preparação', 'dialog[open]')
     await waitForText(cdp, 'Nenhum arquivo na sessão ainda.')
 
     // === 3. Desktop 1280px: falha de resposta após commit + F5 + reconciliação sem duplicação ===
@@ -871,12 +873,12 @@ async function main() {
     await waitForText(cdp, 'lote-recarga-2026-09.csv')
     await clickButtonByText(cdp, 'Avançar para o mapeamento')
     await waitForText(cdp, 'Conferir o mapeamento e a competência')
-    await clickButtonByText(cdp, 'Gerar prévia em memória')
+    await clickButtonByText(cdp, 'Gerar prévia (não grava nada)')
     await waitForText(cdp, 'Fonte Recarga MIG02 çãõ')
     await clickButtonByText(cdp, 'Continuar para a revisão')
     await waitForText(cdp, 'Revisar, corrigir e confirmar o histórico')
 
-    await clickButtonByText(cdp, 'Conferir o lote (pré-voo)')
+    await clickButtonByText(cdp, 'Conferir o lote')
     await waitForText(cdp, 'O que esta confirmação faz')
     await waitForText(cdp, 'Entendo o efeito e quero confirmar este lote')
     await setCheckboxByLabel(cdp, 'Entendo o efeito e quero confirmar este lote', true)
@@ -1021,7 +1023,7 @@ async function main() {
     // Recarga normal: nenhum marcador, nenhum aviso de confirmação pendente, sessão mantida.
     await reloadPage(cdp)
     await waitForText(cdp, companyName)
-    await waitForText(cdp, 'Importar planilhas')
+    await waitForText(cdp, 'Importação')
     const pendingAfterNormalReload = await cdp.eval(`(() => {
       const keys = [];
       for (let i = 0; i < window.sessionStorage.length; i += 1) {
@@ -1034,8 +1036,8 @@ async function main() {
       throw new Error(`Recarga normal não deveria ter marcador nem painel pendente: ${JSON.stringify(pendingAfterNormalReload)}`)
     }
 
-    // Acesso pelo App: Início -> Importar planilhas -> Histórico de lotes.
-    await clickButtonByText(cdp, 'Importar planilhas')
+    // Acesso pelo App: Início -> Importação -> Histórico de lotes.
+    await clickButtonByText(cdp, 'Importação', 'nav[aria-label="Navegação principal"]', true)
     await waitForText(cdp, 'Preparar planilhas para importação')
     await clickButtonByText(cdp, 'Histórico de lotes', 'nav[aria-label="Áreas da importação"]', true)
     await waitForText(cdp, 'Histórico de lotes importados')
@@ -1100,7 +1102,7 @@ async function main() {
     }
     await pressKey(cdp, 'Enter')
     await waitForText(cdp, `Detalhe do lote ${oldShortId}`)
-    await waitForText(cdp, 'Período das competências')
+    await waitForText(cdp, 'Período de referência')
     await waitForCondition(
       cdp,
       `document.activeElement && document.activeElement.id === 'titulo-detalhe-lote'`,
@@ -1110,7 +1112,7 @@ async function main() {
     // Detalhe do lote antigo real: identificação, proveniência, competência e valores ao centavo.
     const detail = {
       status: await readDetailStat(cdp, 'Status'),
-      period: await readDetailStat(cdp, 'Período das competências'),
+      period: await readDetailStat(cdp, 'Período de referência'),
       sourceFiles: await readDetailStat(cdp, 'Arquivos de origem'),
       salesWritten: await readDetailStat(cdp, 'Vendas gravadas no histórico'),
       expensesWritten: await readDetailStat(cdp, 'Despesas gravadas no histórico'),
@@ -1137,7 +1139,7 @@ async function main() {
       throw new Error(`Valores esperados do lote antigo mudaram de significado: ${JSON.stringify(expectedDetail)}`)
     }
 
-    const detailText = await cdp.eval(`(document.querySelector('#titulo-detalhe-lote')?.closest('section')?.innerText ?? '').replace(/\\s+/g, ' ')`)
+    const detailText = await cdp.eval(`(document.querySelector('#titulo-detalhe-lote')?.closest('section')?.textContent ?? '').replace(/\\s+/g, ' ')`)
     const sourceSha12 = hashesBefore.firstXlsx.slice(0, 12)
     const mustContain = [
       oldestDbBatch.id,
@@ -1162,7 +1164,7 @@ async function main() {
     if (/recibo recuperado|primeira gravação/.test(detailText)) {
       throw new Error('Detalhe do histórico não deveria exibir "recibo recuperado" nem "primeira gravação".')
     }
-    const detailBlockedActions = await cdp.eval(`Array.from(document.querySelectorAll('#titulo-detalhe-lote ~ button, section[aria-labelledby="titulo-detalhe-lote"] button')).map((b) => (b.innerText || '').trim()).filter((t) => t !== 'Voltar ao histórico')`)
+    const detailBlockedActions = await cdp.eval(`Array.from(document.querySelectorAll('#titulo-detalhe-lote ~ button, section[aria-labelledby="titulo-detalhe-lote"] button:not(.hm-info button)')).map((b) => (b.innerText || '').trim()).filter((t) => t !== 'Voltar ao histórico')`)
     if (detailBlockedActions.length > 0) {
       throw new Error(`Detalhe só pode oferecer "Voltar ao histórico": ${JSON.stringify(detailBlockedActions)}`)
     }

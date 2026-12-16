@@ -61,7 +61,7 @@ export function ResultHero({
   return (
     <Card
       id="hm-dash-result"
-      title="Resultado por competência"
+      title="Resultado por mês de venda"
       description={`Fonte: ${sourceLabel(result.source)}. Lucro segue o mês da venda, não a data do dinheiro.`}
     >
       <ScopeNote scope={result.filterScope} />
@@ -93,7 +93,7 @@ export function ResultHero({
             <Fact label="Receita líquida" figure={metricFigure(point.netRevenue, isConfirmedZero(point))} hint={plural(point.soldUnitCount, 'unidade vendida', 'unidades vendidas')} />
             <Fact label="Custo reconhecido" figure={metricFigure(point.recognizedCost, isConfirmedZero(point))} />
             <Fact label="Margem" figure={percentFigure(point.marginPercent)} />
-            <Fact label="ROI sobre o custo" figure={percentFigure(point.roiPercent)} />
+            <Fact label="Retorno sobre o custo" figure={percentFigure(point.roiPercent)} />
           </dl>
           <dl className="grid min-w-0 grid-cols-1">
             {openingLines(point.openingEffects).map(line => (
@@ -153,7 +153,7 @@ function profitDeltaFigure(left: Bi04CompetenceMonthView, right: Bi04CompetenceM
     return {
       state: 'unavailable',
       text: 'Indisponível',
-      note: 'Escolha duas competências diferentes para calcular a diferença de lucro.',
+      note: 'Escolha dois meses diferentes para calcular a diferença de lucro.',
       negative: false,
     }
   }
@@ -250,7 +250,7 @@ function MonthComparison({
   const rightId = useId()
 
   if (series.length < 2) {
-    return <p className={MUTED}>Selecione ao menos dois meses no recorte para comparar competências.</p>
+    return <p className={MUTED}>Selecione ao menos dois meses no recorte para comparar.</p>
   }
 
   const [defaultLeft, defaultRight] = defaultComparisonPair(series, focusMonth)
@@ -276,10 +276,10 @@ function MonthComparison({
         </button>
       </div>
       {open ? (
-        <section id={panelId} aria-label="Comparação de competências" className="flex min-w-0 flex-col gap-3">
+        <section id={panelId} aria-label="Comparação entre meses" className="flex min-w-0 flex-col gap-3">
           <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
             <label htmlFor={leftId} className="flex min-w-0 flex-col gap-1">
-              <span className={FIELD_LABEL}>Competência A (base)</span>
+              <span className={FIELD_LABEL}>Mês de referência</span>
               <select
                 id={leftId}
                 className={FIELD}
@@ -294,7 +294,7 @@ function MonthComparison({
               </select>
             </label>
             <label htmlFor={rightId} className="flex min-w-0 flex-col gap-1">
-              <span className={FIELD_LABEL}>Competência B (comparada)</span>
+              <span className={FIELD_LABEL}>Mês comparado</span>
               <select
                 id={rightId}
                 className={FIELD}
@@ -310,8 +310,8 @@ function MonthComparison({
             </label>
           </div>
           <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
-            <ComparisonColumn roleLabel="Competência A (base)" point={left} />
-            <ComparisonColumn roleLabel="Competência B (comparada)" point={right} />
+            <ComparisonColumn roleLabel="Mês de referência" point={left} />
+            <ComparisonColumn roleLabel="Mês comparado" point={right} />
           </div>
           <dl className="grid min-w-0 grid-cols-1">
             <Fact
@@ -351,7 +351,7 @@ export function SeriesPanel({
         <Fact label="Receita líquida do período" figure={metricFigure(periodSummary.netRevenue)} />
         <Fact label="Margem do período" figure={percentFigure(periodSummary.marginPercent)} />
       </dl>
-      <ul aria-label="Lucro realizado por competência" className="flex min-w-0 flex-col gap-1.5">
+      <ul aria-label="Lucro realizado por mês" className="flex min-w-0 flex-col gap-1.5">
         {series.map((point) => {
           const figure = metricFigure(point.realizedProfit, isConfirmedZero(point))
           const revenue = metricFigure(point.netRevenue, isConfirmedZero(point))

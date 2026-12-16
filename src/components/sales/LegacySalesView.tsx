@@ -1,10 +1,14 @@
 import { PageHeader } from '../layout/PageHeader'
-import { RecordRow, RecordsTable, RecordValue } from '../reservations/RecordsTable'
+import { RecordValue } from '../reservations/RecordValue'
+import { DataTable, type DataColumn } from '../ui/DataTable'
+import { FilterBar } from '../ui/FilterBar'
+import { InfoHint } from '../ui/InfoHint'
+import { StatStrip } from '../ui/StatStrip'
 import { useEffect, useRef, useState } from 'react'
 import { formatBrlCents } from '../../domain/acquisitions'
 import type { LegacySalesPage, SaleResult, SalesService } from '../../sales/types'
-import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
-import { Indicator, FACTS_GRID, Notice, Panel } from '../reservations/reservationUi'
+import { FIELD, FIELD_LABEL, SECONDARY_BUTTON } from '../finance/financeStyles'
+import { Notice, Panel } from '../reservations/reservationUi'
 import type { PendingSaleController } from './pendingSaleController'
 import { formatCompetence } from './saleFormat'
 import { ReadError } from './saleUi'
@@ -24,21 +28,19 @@ function money(value: bigint | null) {
 
 function HistoryTotals({ page }: { page: LegacySalesPage }) {
   const { totals } = page
+  const costNote = totals.missingCost === 0 ? undefined : (
+    (totals.missingCost === 1 ? '1 venda sem custo informado ficou' :
+      `${totals.missingCost} vendas sem custo informado ficaram`) +
+    ' fora dos totais de custo e lucro. A receita inclui todas as vendas.'
+  )
   return (
-    <Panel id="history-totals" title="Totais do recorte">
-      <dl className={FACTS_GRID}>
-        <Indicator label="Vendas" value={totals.sales.toLocaleString('pt-BR')} note="Registros da planilha" />
-        <Indicator label="Receita" value={money(totals.revenueCents)} />
-        <Indicator label="Custo" value={money(totals.costCents)} />
-        <Indicator label="Lucro" value={money(totals.profitCents)} />
-      </dl>
-      {totals.missingCost > 0 && (
-        <Notice>
-          {totals.missingCost === 1 ? '1 venda sem custo informado ficou' :
-            `${totals.missingCost} vendas sem custo informado ficaram`} fora dos totais de custo e lucro.
-          A receita inclui todas as vendas.
-        </Notice>
-      )}
+    <Panel compact id="history-totals" title="Totais do recorte" note={costNote}>
+      <StatStrip items={[
+        { label: 'Vendas', value: totals.sales.toLocaleString('pt-BR'), note: 'Registros da planilha' },
+        { label: 'Receita', value: money(totals.revenueCents) },
+        { label: 'Custo', value: money(totals.costCents) },
+        { label: 'Lucro', value: money(totals.profitCents) },
+      ]} />
     </Panel>
   )
 }
@@ -47,34 +49,23 @@ function HistoryRows({ page }: { page: LegacySalesPage }) {
   const { items } = page
   if (!items.length) return <Notice>Nenhuma venda encontrada no histórico para este recorte.</Notice>
   const hasCost = items.some(({ costCents }) => costCents !== null)
-  const columns = [
-    { label: 'Produto' },
-    { label: 'Competência' },
-    { label: 'Quantidade', numeric: true },
-    { label: 'Receita total', numeric: true },
-    ...(hasCost ? [{ label: 'Custo total', numeric: true }, { label: 'Lucro', numeric: true }] : []),
+  const columns: DataColumn<LegacySalesPage['items'][number]>[] = [
+    { label: 'Produto', cell: (item) => (
+      <RecordValue note={<>
+        {item.fileName} · Lote de importação {item.batchId}
+        {!hasCost ? <span className="block">Custo e lucro · Sem dado</span> : null}
+      </>}>{item.product}</RecordValue>
+    ) },
+    { label: 'Mês da venda', cell: (item) => formatCompetence(item.year, item.month) },
+    { label: 'Quantidade', numeric: true, cell: (item) => item.quantity.toLocaleString('pt-BR') },
+    { label: 'Receita total', numeric: true, cell: (item) => money(item.revenueCents) },
   ]
-  return (
-    <Panel id="history-records" title="Vendas das planilhas">
-      <RecordsTable label="Vendas das planilhas" columns={columns}>
-        {items.map((item) => (
-          <RecordRow key={item.id} columns={columns} values={[
-            <RecordValue note={<>
-              {item.fileName} · Lote de importação {item.batchId}
-              {!hasCost ? <span className="block">Custo e lucro · Sem dado</span> : null}
-            </>}>{item.product}</RecordValue>,
-            formatCompetence(item.year, item.month),
-            item.quantity.toLocaleString('pt-BR'),
-            money(item.revenueCents),
-            ...(hasCost ? [
-              money(item.costCents),
-              money(item.costCents === null ? null : item.revenueCents - item.costCents),
-            ] : []),
-          ]} />
-        ))}
-      </RecordsTable>
-    </Panel>
+  if (hasCost) columns.push(
+    { label: 'Custo total', numeric: true, cell: (item) => money(item.costCents) },
+    { label: 'Lucro', numeric: true, cell: (item) => money(item.costCents === null ? null : item.revenueCents - item.costCents) },
   )
+
+  return <DataTable label="Vendas das planilhas" columns={columns} rows={items} rowKey={({ id }) => id} />
 }
 
 export function LegacySalesView({ companyId, read, controller }: Props) {
@@ -105,30 +96,34 @@ export function LegacySalesView({ companyId, read, controller }: Props) {
   return (
     <>
       <PageHeader title="Histórico de vendas" headingRef={heading}
-        context="Vendas das planilhas por competência, sem movimentar caixa ou estoque." />
+        hint={<InfoHint label="Sobre o histórico">Vendas antigas agrupadas por mês. Consultá-las não altera o caixa nem o estoque.</InfoHint>} />
       {result?.ok && result.data.items.length > 0 ? <HistoryTotals page={result.data} /> : null}
-      <Panel id="history-filters" title="Filtros">
-        <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+      <FilterBar search={draft.search} searchLabel="Produto"
+        onSearchChange={(search) => setDraft({ ...draft, search: search.slice(0, 2000) })}
+        chips={[
+          ...(query.month ? [{ id: 'month', label: `Mês da venda: ${query.month}` }] : []),
+          ...(query.search ? [{ id: 'search', label: `Produto: ${query.search}` }] : []),
+        ]}
+        onApply={(event) => {
           event.preventDefault()
-          setQuery({ ...draft, cursors: [] })
-        }}>
-          <label className={`${FIELD_LABEL} flex min-w-0 flex-col gap-1.5`}>
-            Competência
-            <input type="month" min="1970-01" max="2100-12" className={FIELD} value={draft.month}
-              onChange={(event) => setDraft({ ...draft, month: event.target.value })} />
-          </label>
-          <label className={`${FIELD_LABEL} flex min-w-0 flex-1 basis-52 flex-col gap-1.5`}>
-            Produto
-            <input type="search" maxLength={2000} className={FIELD} value={draft.search}
-              onChange={(event) => setDraft({ ...draft, search: event.target.value })} />
-          </label>
-          <button type="submit" className={PRIMARY_BUTTON}>Aplicar filtros</button>
-          <button type="button" className={SECONDARY_BUTTON} onClick={() => {
-            setDraft(initial)
-            setQuery({ ...initial, cursors: [] })
-          }}>Limpar filtros</button>
-        </form>
-      </Panel>
+          if (event.currentTarget.reportValidity()) setQuery({ ...draft, cursors: [] })
+        }}
+        onRemove={(id) => {
+          const field = id as keyof typeof initial
+          setDraft({ ...draft, [field]: '' })
+          setQuery({ ...query, [field]: '', cursors: [] })
+        }}
+        onClear={() => {
+          setDraft(initial)
+          setQuery({ ...initial, cursors: [] })
+        }}
+      >
+        <label className={`${FIELD_LABEL} flex min-w-0 flex-col gap-1.5`}>
+          Mês da venda
+          <input type="month" min="1970-01" max="2100-12" className={FIELD} value={draft.month}
+            onChange={(event) => setDraft({ ...draft, month: event.target.value })} />
+        </label>
+      </FilterBar>
       {!result ? <p role="status">Carregando histórico…</p> : !result.ok ? (
         <ReadError title="Falha ao carregar o histórico" message={result.message} onRetry={() => setQuery({ ...query })} />
       ) : (

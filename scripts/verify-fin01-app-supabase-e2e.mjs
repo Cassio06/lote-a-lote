@@ -210,7 +210,7 @@ async function assertNoHorizontalOverflow(cdp, contextLabel, checkMobileNav = fa
   }
   if (checkMobileNav) {
     if (
-      metrics.navCount !== 6 ||
+      metrics.navCount !== 5 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||
@@ -425,9 +425,10 @@ async function main() {
     const navMetrics320 = await assertNoHorizontalOverflow(cdp, 'Início 320px', true)
 
     // 5. P1.1 — Compra à vista no App real + falha de sessionStorage bloqueia envio (0 efeitos no banco) e recuperação preserva chave
-    await clickButtonByText(cdp, 'Aquisições', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Aquisições', '#mobile-more[open]')
     await waitForText(cdp, 'Base EST-03 E2E 101')
-    await clickButtonByText(cdp, 'Nova aquisição')
+    await clickButtonByText(cdp, 'Nova aquisição', 'main')
     await waitForText(cdp, 'Nova aquisição — Dados da compra')
 
     const cashPurchaseTitle = `Compra À Vista E2E P1.1 ${runId}`
@@ -439,6 +440,7 @@ async function main() {
     await waitForText(cdp, 'Unidades físicas e alocação do custo')
 
     await setInputValueBySelector(cdp, 'input[id^="unit-title-"]', 'RTX 4070 E2E P1.1')
+    await setInputValueBySelector(cdp, 'input[id^="unit-category-"]', 'GPU')
     await clickButtonByText(cdp, 'Revisar antes de confirmar')
     await waitForText(cdp, 'Revisão financeira e saídas efetivas no caixa')
     await assertNoHorizontalOverflow(cdp, 'Wizard compra revisão 320px', true)
@@ -531,7 +533,8 @@ async function main() {
     }
 
     // 6. P1.2 — 101 custos diretos elegíveis no Financeiro em 320px, paginação até o 101º mais antigo, liquidação e atualização da lista
-    await clickButtonByText(cdp, 'Financeiro', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Financeiro', '#mobile-more[open]')
     await waitForText(cdp, 'Custos de peças sem obrigação vinculada (101)')
     await waitForText(cdp, 'Mostrando 1–25 de 101 custos diretos elegíveis · página 1 de 5.')
     const finPage1Metrics = await assertNoHorizontalOverflow(cdp, 'Financeiro pág 1 (320px)', true)
@@ -573,8 +576,10 @@ async function main() {
     }
 
     // Busca no servidor encontra item específico em qualquer página
-    await setInputValueBySelector(cdp, '#unlinked-costs-search', '#002')
-    await clickButtonByText(cdp, 'Buscar custos')
+    const costFilter = '[aria-label="Buscar custos diretos sem obrigação"]'
+    await setInputValueBySelector(cdp, costFilter + ' input[type="search"]', '#002')
+    await clickButtonByText(cdp, 'Filtros', costFilter)
+    await clickButtonByText(cdp, 'Aplicar busca e filtros', costFilter)
     await waitForText(cdp, 'Manutenção sintética #002')
     await assertNoHorizontalOverflow(cdp, 'Financeiro busca custo direto (320px)', true)
 

@@ -1,5 +1,7 @@
+import { useToast } from '../ui/Toast'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { DataTable } from '../ui/DataTable'
 import { PageHeader } from '../layout/PageHeader'
-import './acquisitionTables.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   clearAllPendingCommandMarkers,
@@ -117,6 +119,8 @@ export function AcquisitionDetailView({
   onAllocationCompleted,
   onPendingMarkerChanged,
 }: AcquisitionDetailViewProps) {
+  const { show } = useToast()
+  const [confirmation, setConfirmation] = useState<'allocation' | 'obligation' | null>(null)
   const [state, setState] = useState<DetailState>({ status: 'loading' })
   const [reloadToken, setReloadToken] = useState(0)
   const [banner, setBanner] = useState<string | null>(initialBanner)
@@ -403,7 +407,7 @@ export function AcquisitionDetailView({
       )
     ) {
       setOpenObError(
-        'Já existe outra confirmação financeira pendente de reconciliação nesta empresa. Resolva a tentativa pendente no Financeiro antes de confirmar uma nova obrigação.',
+        'Já existe outra confirmação financeira que ainda precisa ser verificada nesta empresa. Resolva a tentativa pendente no Financeiro antes de confirmar uma nova obrigação.',
       )
       return
     }
@@ -460,6 +464,7 @@ export function AcquisitionDetailView({
     setLockedOpenOb(null)
     setOpenObReview(null)
     setOpenObForm(false)
+    show('Obrigação financeira salva.', 'success')
     setBanner(
       res.data.replayed
         ? `Obrigação de ${formatBrlCents(res.data.originalAmountCents)} já estava confirmada para esta chave (sem duplicação).`
@@ -516,6 +521,7 @@ export function AcquisitionDetailView({
       setLockedOpenOb(null)
       setOpenObReview(null)
       setOpenObForm(false)
+      show('Obrigação financeira salva.', 'success')
       setBanner(
         `Obrigação anterior de ${formatBrlCents(res.data.result.originalAmountCents)} recuperada com segurança (sem duplicação).`,
       )
@@ -579,6 +585,7 @@ export function AcquisitionDetailView({
 
     if (res.data.outcome === 'completed' && res.data.commandType === 'create_financial_obligation') {
       setOpenObForm(false)
+      show('Obrigação financeira salva.', 'success')
       setBanner(
         `Obrigação original de ${formatBrlCents(res.data.result.originalAmountCents)} concluiu antes do cancelamento e foi recuperada sem duplicação.`,
       )
@@ -723,6 +730,7 @@ export function AcquisitionDetailView({
         ? 'Alocação inicial já estava confirmada para esta chave (resposta reaproveitada sem duplicação).'
         : `Primeira alocação confirmada (${ALLOCATION_METHOD_LABELS[result.data.costAllocationMethod]}): ${formatBrlCents(result.data.allocatedTotalCents)} distribuídos em ${result.data.itemCount} ${result.data.itemCount === 1 ? 'unidade' : 'unidades'}.`,
     )
+    show('Distribuição de custo salva.', 'success')
     onAllocationCompleted?.()
     triggerReload()
   }
@@ -820,6 +828,7 @@ export function AcquisitionDetailView({
       setBanner(
         `Alocação inicial recuperada com segurança: já havia sido confirmada no banco (${formatBrlCents(checkRes.data.result.allocatedTotalCents)}).`,
       )
+      show('Distribuição de custo salva.', 'success')
       onAllocationCompleted?.()
       triggerReload()
       return
@@ -890,6 +899,7 @@ export function AcquisitionDetailView({
       setBanner(
         `A alocação original concluiu no servidor antes do cancelamento — recuperada com segurança (${formatBrlCents(abandonRes.data.result.allocatedTotalCents)}).`,
       )
+      show('Distribuição de custo salva.', 'success')
       onAllocationCompleted?.()
       triggerReload()
       return
@@ -1013,7 +1023,7 @@ export function AcquisitionDetailView({
             <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 xl:gap-6">
               <div className="hm-surface rounded-2xl p-4 sm:p-6">
                 <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                  Competência da compra
+                  Data de referência da compra
                 </dt>
                 <dd className="mt-2 text-xl font-semibold break-words tabular-nums text-[var(--hm-text)]">
                   {formatIsoDatePtBr(detail.acquisition.competence_date)}
@@ -1036,7 +1046,7 @@ export function AcquisitionDetailView({
 
               <div className="hm-surface rounded-2xl p-4 sm:p-6">
                 <dt className="text-xs font-semibold text-[var(--hm-text-muted)]">
-                  Base distribuível · unidades
+                  Valor a dividir · unidades
                 </dt>
                 <dd className="mt-2 text-xl font-semibold break-words tabular-nums text-[var(--hm-text)]">
                   {formatBrlCents(distributableBaseCents, 'Sem dado')}
@@ -1074,10 +1084,10 @@ export function AcquisitionDetailView({
                 <div className="flex items-start gap-2.5 text-sm leading-relaxed">
                   <ClockIcon className="mt-0.5 h-4 w-4 shrink-0" />
                   <div>
-                    <p className="font-semibold">Alocação inicial de custo pendente (D-04)</p>
+                    <p className="font-semibold">Alocação inicial de custo pendente</p>
                     <p className="mt-0.5 text-xs sm:text-sm">
-                      As unidades estão com custo alocado nulo. O lucro individual fica indisponível até
-                      que a primeira alocação seja concluída.
+                      As peças estão com o custo ainda não informado. O lucro de cada peça fica
+                      indisponível até você dividir o custo.
                     </p>
                   </div>
                 </div>
@@ -1115,7 +1125,7 @@ export function AcquisitionDetailView({
                 <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>
                   <strong>Custo de aquisição desconhecido:</strong> o valor contratado e os custos
-                  individuais permanecem ausentes (nulo), distintos de zero explícito.
+                  de cada peça ficam como "ainda não informado", o que é diferente de R$ 0,00.
                 </span>
               </div>
             )}
@@ -1187,7 +1197,7 @@ export function AcquisitionDetailView({
                       {
                         value: 'proportional',
                         label: 'Proporcional por pesos positivos',
-                        hint: 'Maior resto com desempate determinístico na ordem das unidades.',
+                        hint: 'Os centavos que sobram vão, um a um, para as peças com maior sobra, e a soma fecha no centavo.',
                       },
                       {
                         value: 'manual',
@@ -1376,18 +1386,33 @@ export function AcquisitionDetailView({
                 ) : null}
 
                 {lockedAllocation && service.abandonIdempotentCommand ? (
-                  <button
-                    type="button"
-                    disabled={allocSubmitting || allocChecking || allocAbandoning}
-                    onClick={() => void handleAbandonAllocationOnServer()}
-                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:bg-[var(--hm-surface-elevated)] disabled:opacity-60 cursor-pointer"
-                  >
-                    <span>
-                      {allocAbandoning
-                        ? 'Cancelando no servidor...'
-                        : 'Cancelar tentativa anterior e liberar edição'}
-                    </span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      disabled={allocSubmitting || allocChecking || allocAbandoning}
+                      onClick={() => setConfirmation('allocation')}
+                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:bg-[var(--hm-surface-elevated)] disabled:opacity-60 cursor-pointer"
+                    >
+                      <span>
+                        {allocAbandoning
+                          ? 'Cancelando no servidor...'
+                          : 'Cancelar tentativa anterior e liberar edição'}
+                      </span>
+                    </button>
+                    <ConfirmDialog
+                      open={confirmation === 'allocation'}
+                      title="Cancelar esta tentativa?"
+                      description="Se ainda estiver pendente, a tentativa será cancelada de forma definitiva. Uma gravação já concluída será preservada."
+                      confirmLabel="Confirmar cancelamento"
+                      cancelLabel="Voltar"
+                      tone="danger"
+                      onConfirm={() => {
+                        setConfirmation(null)
+                        void handleAbandonAllocationOnServer()
+                      }}
+                      onCancel={() => setConfirmation(null)}
+                    />
+                  </>
                 ) : null}
 
                 <button
@@ -1668,7 +1693,7 @@ export function AcquisitionDetailView({
                         className="text-sm font-bold text-[var(--hm-text)] focus:outline-none"
                       >
                         {lockedOpenOb
-                          ? 'Confirmação pendente de reconciliação no servidor'
+                          ? 'Ainda falta verificar se foi gravado'
                           : 'Revisão antes de confirmar a obrigação'}
                       </p>
 
@@ -1714,7 +1739,7 @@ export function AcquisitionDetailView({
                                 {formatBrlCents(reviewPayload.originalAmountCents)}
                               </dd>
                               <dd className="text-xs text-[var(--hm-text-secondary)]">
-                                Competência {formatIsoDatePtBr(reviewPayload.competenceDate)}
+                                Data de referência {formatIsoDatePtBr(reviewPayload.competenceDate)}
                               </dd>
                             </div>
                             <div>
@@ -1775,16 +1800,31 @@ export function AcquisitionDetailView({
                                 {openObChecking ? 'Verificando...' : 'Verificar no servidor'}
                               </span>
                             </button>
-                            <button
-                              type="button"
-                              disabled={isOpenObBusy}
-                              onClick={() => void handleAbandonOpenAcqObligationOnServer()}
-                              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-attention-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-attention)] cursor-pointer"
-                            >
-                              {openObAbandoning
-                                ? 'Cancelando...'
-                                : 'Cancelar tentativa anterior e liberar edição'}
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                disabled={isOpenObBusy}
+                                onClick={() => setConfirmation('obligation')}
+                                className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-attention-border)] bg-[var(--hm-attention-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--hm-attention)] cursor-pointer"
+                              >
+                                {openObAbandoning
+                                  ? 'Cancelando...'
+                                  : 'Cancelar tentativa anterior e liberar edição'}
+                              </button>
+                              <ConfirmDialog
+                                open={confirmation === 'obligation'}
+                                title="Cancelar esta tentativa?"
+                                description="Se ainda estiver pendente, a tentativa será cancelada de forma definitiva. Uma gravação já concluída será preservada."
+                                confirmLabel="Confirmar cancelamento"
+                                cancelLabel="Voltar"
+                                tone="danger"
+                                onConfirm={() => {
+                                  setConfirmation(null)
+                                  void handleAbandonOpenAcqObligationOnServer()
+                                }}
+                                onCancel={() => setConfirmation(null)}
+                              />
+                            </>
                           </>
                         )}
 
@@ -1881,48 +1921,33 @@ export function AcquisitionDetailView({
               </p>
             </div>
 
-            {detail.items.length === 0 ? (
-              <p className="hm-surface-subtle rounded-xl p-4 text-sm text-[var(--hm-text-secondary)]">
-                Nenhuma unidade física vinculada a esta aquisição.
-              </p>
-            ) : (
-              <div className="acquisition-table-scroll">
-                <table className="acquisition-table acquisition-table-cards" role="table" aria-labelledby="titulo-unidades-vinculadas">
-                  <thead role="rowgroup">
-                    <tr role="row">
-                      <th role="columnheader" scope="col">Unidade</th>
-                      <th role="columnheader" scope="col">Status</th>
-                      <th role="columnheader" scope="col" className="text-right">Custo alocado</th>
-                    </tr>
-                  </thead>
-                  <tbody role="rowgroup">
-                    {detail.items.map((item, index) => (
-                      <tr key={item.id} role="row">
-                        <th role="rowheader" scope="row" className="font-normal">
-                          <p className="font-semibold">#{index + 1} · {item.title}</p>
-                          <p className="mt-1 text-xs text-[var(--hm-text-secondary)]">
-                            {item.category} · {ITEM_CONDITION_LABELS[item.condition]}
-                            {item.brand ? ` · ${item.brand}` : ''}
-                            {item.model ? ` ${item.model}` : ''}
-                          </p>
-                          <p className="mt-1 font-mono text-xs text-[var(--hm-text-muted)]">
-                            {item.sku} · ID: {item.id}
-                          </p>
-                        </th>
-                        <td role="cell" data-label="Status">
-                          <span className="hm-surface-subtle inline-block rounded-full px-2.5 py-1 text-xs font-semibold">
-                            {OPERATIONAL_STATUS_LABELS[item.operational_status]}
-                          </span>
-                        </td>
-                        <td role="cell" data-label="Custo alocado" className="text-right font-semibold">
-                          {formatBrlCents(item.allocated_cost_cents, 'Sem dado')}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            <DataTable
+              label="Unidades vinculadas"
+              rows={detail.items.map((item, index) => ({ item, index }))}
+              rowKey={({ item }) => item.id}
+              empty="Nenhuma unidade física vinculada a esta aquisição."
+              columns={[
+                { label: 'Unidade', cell: ({ item, index }) => (
+                  <>
+                    <p className="font-semibold">#{index + 1} · {item.title}</p>
+                    <p className="mt-1 text-xs text-[var(--hm-text-secondary)]">
+                      {item.category} · {ITEM_CONDITION_LABELS[item.condition]}
+                      {item.brand ? ` · ${item.brand}` : ''}
+                      {item.model ? ` ${item.model}` : ''}
+                    </p>
+                    <p className="mt-1 font-mono text-xs text-[var(--hm-text-muted)]">
+                      {item.sku} · ID: {item.id}
+                    </p>
+                  </>
+                ) },
+                { label: 'Status', cell: ({ item }) => (
+                  <span className="hm-surface-subtle inline-block rounded-full px-2.5 py-1 text-xs font-semibold">
+                    {OPERATIONAL_STATUS_LABELS[item.operational_status]}
+                  </span>
+                ) },
+                { label: 'Custo alocado', numeric: true, cell: ({ item }) => formatBrlCents(item.allocated_cost_cents, 'Sem dado') },
+              ]}
+            />
           </section>
 
           <section
@@ -1960,7 +1985,7 @@ export function AcquisitionDetailView({
                           {unitInfo ? ` · ${unitInfo.sku}` : ''}
                         </span>
                         <span className="text-xs text-[var(--hm-text-muted)]">
-                          Competência {formatIsoDatePtBr(evt.business_date)} · Registrado em{' '}
+                          Data de referência {formatIsoDatePtBr(evt.business_date)} · Registrado em{' '}
                           {formatTimestampPtBr(evt.recorded_at)}
                         </span>
                       </div>

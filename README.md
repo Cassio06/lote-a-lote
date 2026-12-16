@@ -1,117 +1,117 @@
 # Lote a Lote
 
-Gestão da revenda de hardware, da compra de um PC, kit ou lote à saída de cada peça e à apuração do resultado da operação.
+Hardware resale management, from purchasing a PC, kit, or lot to selling its individual parts and calculating the financial result.
 
-**Status — fundação local revisada.** FND-01 foi implementada e aprovada tecnicamente na branch de trabalho. A direção visual segue o esboço confirmado por Cássio. O documento mestre v0.3.1 e as decisões pendentes continuam como referência.
+**Status — local foundation reviewed.** FND-01 was implemented and passed technical review on the working branch. The visual direction follows the mockup Cássio approved. The master document (v0.3.1) and the open decisions remain the references for the work.
 
-## Escopo do MVP
+## MVP scope
 
-| Área | Entrega prevista |
+| Area | Planned features |
 |---|---|
-| Aquisições e estoque | Origem de cada unidade, alocação de custos, avarias, manutenção, testes, preços e alertas |
-| Negociações e financeiro | Reservas e sinais, vendas à vista e a prazo, trocas encadeadas, recebíveis, caixa e reversões auditáveis |
-| Inteligência comercial | Lucro mensal, recordes, faturamento, margens, ROI, giro, rankings de produtos e lotes, recuperação de capital e evolução patrimonial |
-| Migração e exportação | Importação seletiva de XLSX e CSV, histórico mensal, posição inicial conciliada, fotografias patrimoniais opcionais e exportação |
-| Experiência e acesso | Interface em português para PC e celular, sessão privada, sincronização e detalhamento dos cálculos |
+| Purchasing and inventory | Item-level sourcing, cost allocation, damage tracking, maintenance, testing, pricing, and alerts |
+| Deals and finance | Reservations and deposits, cash and installment sales, linked trade-ins, receivables, cash flow, and auditable reversals |
+| Business analytics | Monthly profit, records, revenue, margins, ROI, inventory turnover, product and lot rankings, capital recovery, and changes in net worth |
+| Migration and export | Selective XLSX and CSV imports, monthly history, reconciled opening balances, optional net worth snapshots, and exports |
+| Experience and access | Portuguese-language interface for desktop and mobile, private sessions, synchronization, and calculation breakdowns |
 
-Garantias básicas e fotos privadas têm prioridade pendente de validação. A entrega inicial tem foco gerencial. O documento mestre define os limites do MVP e as evoluções posteriores.
+Basic warranties and private photos are still awaiting prioritization. The initial release focuses on managing the business. The master document defines what is in scope for the MVP and what comes later.
 
-## Documentação
+## Documentation
 
-| Documento | Conteúdo |
+| Document | Contents |
 |---|---|
-| [Documento mestre](DOCUMENTO_MESTRE.md) | Requisitos oficiais, critérios de aceitação e decisões pendentes |
-| [Arquitetura proposta](docs/ARQUITETURA.md) | Viabilidade, desenho relacional, invariantes e riscos |
-| [Modelagem do banco (FND-03)](docs/MODELAGEM_BANCO.md) | Schema fundacional, integridade composta, RLS, idempotência, precisão monetária/legado e decisões em aberto |
-| [Decisões](docs/DECISOES.md) | Propostas para aprovação, responsáveis e momento da decisão |
-| [Backlog](docs/BACKLOG.md) | Tarefas, dependências, aceites e evidências esperadas |
-| [Quadro de trabalho](docs/ESTADO_ATUAL.md#quadro-de-trabalho) · [Gestão das entregas](docs/GESTAO_ENTREGAS.md) | Estado das frentes, fluxo Kanban e marcos de produto |
-| [Revisões](docs/REVISOES.md) | Pareceres, verificações e checkpoints |
-| [Guia de operação](docs/GUIA_OPERACAO.md) | Preparação da migração, conciliação, uso e recuperação |
-| [Contribuição](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) | Fluxo de trabalho, revisão e histórico por marco |
+| [Master document](DOCUMENTO_MESTRE.md) | Requirements, acceptance criteria, and open decisions |
+| [Proposed architecture](docs/ARQUITETURA.md) | Feasibility, relational design, invariants, and risks |
+| [Database model (FND-03)](docs/MODELAGEM_BANCO.md) | Foundational schema, composite integrity constraints, RLS, idempotency, monetary precision and legacy data, and open decisions |
+| [Decisions](docs/DECISOES.md) | Proposals awaiting approval, owners, and decision timing |
+| [Backlog](docs/BACKLOG.md) | Tasks, dependencies, acceptance criteria, and expected evidence |
+| [Work board](docs/ESTADO_ATUAL.md#quadro-de-trabalho) · [Delivery management](docs/GESTAO_ENTREGAS.md) | Workstream status, Kanban flow, and product milestones |
+| [Reviews](docs/REVISOES.md) | Findings, verification, and checkpoints |
+| [Operations guide](docs/GUIA_OPERACAO.md) | Migration preparation, reconciliation, operation, and recovery |
+| [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) | Workflow, review, and changes by milestone |
 
 ## Roadmap
 
-1. Aprovar as decisões de arquitetura e do núcleo financeiro.
-2. Montar ambiente local reproduzível, autenticação privada e fundação responsiva.
-3. Entregar aquisições, estoque, inspeções e manutenção.
-4. Entregar reservas, vendas, trocas, recebimentos, despesas e reversões.
-5. Entregar relatórios, alertas e migração de dados com reconciliação.
-6. Validar o fluxo integrado, sincronização PC/celular e restauração em ambiente separado.
+1. Approve the architecture and financial core decisions.
+2. Set up a reproducible local environment, private authentication, and a responsive foundation.
+3. Deliver purchasing, inventory, inspections, and maintenance.
+4. Deliver reservations, sales, trade-ins, payments received, expenses, and reversals.
+5. Deliver reporting, alerts, and data migration with reconciliation.
+6. Validate the end-to-end workflow, desktop and mobile synchronization, and restore procedures in a separate environment.
 
-Cássio define o produto e autoriza a integração. O Codex define arquitetura e contratos e verifica as entregas de forma independente. Antigravity lidera backend e integração. Claude Code lidera frontend e experiência de uso. Acompanhe os checkpoints e responsáveis no [estado atual](docs/ESTADO_ATUAL.md).
+Cássio defines the product and approves integration. Codex defines the architecture and contracts and verifies deliverables independently. Antigravity leads backend and integration. Claude Code leads frontend development and user experience. See the [current status](docs/ESTADO_ATUAL.md) for checkpoints and owners.
 
-## Execução local em Windows
+## Run locally on Windows
 
-A fundação web roda localmente com React, TypeScript (modo estrito), Vite e Tailwind CSS, sem conta externa, chaves privadas ou dados reais.
+The web foundation runs locally with React, TypeScript in strict mode, Vite, and Tailwind CSS. It does not require an external account, private keys, or real data.
 
-### Pré-requisitos e versões verificadas
+### Prerequisites and verified versions
 
-- **Node.js**: `^22.13.0 || ^24.0.0 || >=26.0.0` (recomendado usar uma linha LTS suportada ou a versão verificada neste ambiente: **Node.js `26.13.1`**)
-- **npm**: `>=10.0.0` (verificado com **npm `11.20.0`**)
-- **Sistema verificado**: Windows com PowerShell
+- **Node.js**: `^22.13.0 || ^24.0.0 || >=26.0.0`. Use a supported LTS release or the version verified here, **Node.js `26.13.1`**.
+- **npm**: `>=10.0.0`, verified with **npm `11.20.0`**.
+- **Verified environment**: Windows with PowerShell.
 
-### Configuração opcional de ambiente
+### Optional environment configuration
 
-Sem configuração válida do Supabase, a interface permanece fechada em estado claro de indisponibilidade, mantendo apenas o controle de tema funcional. Para conectar a uma instância local descartável, copie [`.env.example`](.env.example) para `.env`:
+Without a valid Supabase configuration, the application shows an unavailable state and only the theme control remains usable. To connect to a disposable local instance, copy [`.env.example`](.env.example) to `.env`:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Variáveis efetivamente lidas pela interface (todas públicas):
+The frontend reads the following public variables:
 
-| Variável | Padrão | Finalidade |
+| Variable | Default | Purpose |
 |---|---|---|
-| `VITE_APP_NAME` | `Lote a Lote` | Nome exibido na barra lateral, cabeçalho e título principal |
-| `VITE_SUPABASE_URL` | *(sem padrão)* | URL pública da API do Supabase (ex.: `http://127.0.0.1:54321`) |
-| `VITE_SUPABASE_PUBLISHABLE_KEY` | *(sem padrão)* | Chave pública (`publishable` ou `anon`) do Supabase |
+| `VITE_APP_NAME` | `Lote a Lote` | Name shown in the sidebar, header, and main heading |
+| `VITE_SUPABASE_URL` | *None* | Public Supabase API URL, e.g. `http://127.0.0.1:54321` |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | *None* | Supabase public key (`publishable` or `anon`) |
 
-> Nunca armazene chaves administrativas (`service_role` / `sb_secret_`), credenciais de banco ou dados reais em variáveis `VITE_*` nem em arquivos rastreados pelo Git. O cliente também bloqueia chaves privilegiadas caso sejam informadas por engano.
+> Keep administrative keys (`service_role` / `sb_secret_`), database credentials, and real data out of `VITE_*` variables and files tracked by Git. The client also rejects privileged keys if they are supplied accidentally.
 
-### Instalar, executar, verificar e compilar
+### Install, run, check, and build
 
-No PowerShell, na raiz do repositório:
+Run these commands in PowerShell from the repository root:
 
 ```powershell
-# 1. Instalar dependências de forma reproduzível a partir do package-lock.json
+# 1. Install dependencies reproducibly from package-lock.json
 npm ci
 
-# 2. Iniciar o servidor local de desenvolvimento
+# 2. Start the local development server
 npm run dev
 ```
 
-Por padrão, o Vite abre a aplicação em `http://localhost:5173`.
+By default, Vite serves the application at `http://localhost:5173`.
 
-Comandos de verificação e compilação (executam localmente sem Docker, sem credenciais e em modo não interativo):
+The following checks and build commands run locally and noninteractively without Docker or credentials:
 
 ```powershell
-# Análise estática (ESLint)
+# Static analysis (ESLint)
 npm run lint
 
-# Checagem estrita de tipos (TypeScript)
+# Strict TypeScript type checking
 npm run typecheck
 
-# Testes unitários e de comportamento da interface (Vitest + Testing Library)
+# Frontend unit and behavior tests (Vitest + Testing Library)
 npm test
 
-# Compilação de produção (saída em dist/)
+# Production build (output in dist/)
 npm run build
 
-# Pré-visualização local da compilação gerada em dist/
+# Preview the production build locally
 npm run preview
 ```
 
-### Autenticação privada, provisionamento e testes com Supabase real
+### Private authentication, provisioning, and Supabase integration tests
 
-- **Cadastro público desabilitado:** tanto a interface quanto `supabase/config.jsonc` (`enable_signup = false`) bloqueiam criação de contas pelo navegador.
-- **Provisionamento controlado (administrativo):** novas empresas e vínculos de proprietário são criados fora do navegador com [scripts/provision-owner.mjs](scripts/provision-owner.mjs), usando apenas variáveis de servidor (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PROVISION_EMAIL`, `PROVISION_PASSWORD`, `PROVISION_COMPANY_NAME`). Nenhum dado real deve ser usado em testes.
-- **Isolamento no banco (RLS e grants mínimos):** a migration [20261211000100_fnd02_companies_and_memberships.sql](supabase/migrations/20261211000100_fnd02_companies_and_memberships.sql) ativa `ENABLE` e `FORCE ROW LEVEL SECURITY` em `public.companies` e `public.company_memberships`, revoga privilégios de `public`/`anon`/`authenticated` e concede apenas `SELECT` restrito à identidade autenticada (`auth.uid()`) com vínculo ativo.
-- **Modelagem fundacional (FND-03):** as migrations aditivas [20261211000200_fnd03_acquisitions_inventory_and_events.sql](supabase/migrations/20261211000200_fnd03_acquisitions_inventory_and_events.sql) e [20261211000300_fnd03_internal_command_idempotency.sql](supabase/migrations/20261211000300_fnd03_internal_command_idempotency.sql) criam `public.acquisitions`, `public.inventory_items`, `public.inventory_item_events` e o schema interno `internal` (fora da API pública PostgREST) para idempotência e concorrência transacional. Detalhes completos em [docs/MODELAGEM_BANCO.md](docs/MODELAGEM_BANCO.md).
-- **Recuperação de senha e limitação entre navegadores (PKCE):** o fluxo oficial utiliza PKCE (`flowType: 'pkce'`) com redirecionamento restrito a `/redefinir-senha` na origem atual e resposta neutra independente da existência da conta. Por segurança do PKCE, o link enviado por e-mail deve ser aberto **no mesmo navegador** em que a solicitação foi feita; abrir em outro navegador ou reutilizar um link já consumido/expirado é rejeitado com instrução para solicitar novo envio.
-- **Saída local por dispositivo:** clicar em `Sair` executa `signOut({ scope: 'local' })`, encerrando apenas a sessão do dispositivo atual e preservando a preferência visual de tema.
-- **Integração real em ambiente efêmero (GitHub Actions / Linux com Docker):** no Windows atual sem Docker/WSL, a suíte real (`npm run test:integration`) é executada automaticamente em runner Linux padrão pelo workflow [.github/workflows/ci-supabase.yml](.github/workflows/ci-supabase.yml) com a CLI `supabase` fixada em `devDependencies` (`3.6.0`), containers descartáveis (Postgres, GoTrue, PostgREST e Mailpit local para captura de e-mails), sem projeto remoto, sem deploy e sem imprimir credenciais nos logs.
+- **Public sign-up is disabled.** The frontend and `supabase/config.jsonc` (`enable_signup = false`) prevent browser-based account creation.
+- **Administrator-controlled provisioning.** Create companies and owner memberships outside the browser with [scripts/provision-owner.mjs](scripts/provision-owner.mjs) and server-side variables only (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PROVISION_EMAIL`, `PROVISION_PASSWORD`, `PROVISION_COMPANY_NAME`). Use test data in tests.
+- **Database isolation with RLS and minimal grants.** The [20261211000100_fnd02_companies_and_memberships.sql](supabase/migrations/20261211000100_fnd02_companies_and_memberships.sql) migration applies `ENABLE` and `FORCE ROW LEVEL SECURITY` to `public.companies` and `public.company_memberships`, revokes privileges from `public`, `anon`, and `authenticated`, and grants only `SELECT` access scoped to the authenticated identity (`auth.uid()`) with an active membership.
+- **Foundational model (FND-03).** The additive migrations [20261211000200_fnd03_acquisitions_inventory_and_events.sql](supabase/migrations/20261211000200_fnd03_acquisitions_inventory_and_events.sql) and [20261211000300_fnd03_internal_command_idempotency.sql](supabase/migrations/20261211000300_fnd03_internal_command_idempotency.sql) create `public.acquisitions`, `public.inventory_items`, `public.inventory_item_events`, and the `internal` schema for idempotency and transactional concurrency. PostgREST does not expose this schema. See [the database model](docs/MODELAGEM_BANCO.md) for details.
+- **Password recovery and browser requirements (PKCE).** The official flow uses PKCE (`flowType: 'pkce'`), restricts redirects to `/redefinir-senha` on the current origin, and returns the same response whether the account exists or not. Open the email link **in the same browser** used to request it. If the link is opened in another browser, has already been used, or has expired, request a new one.
+- **Local sign-out.** The `Sair` button runs `signOut({ scope: 'local' })`, ending only the session on the current device and preserving the theme preference.
+- **Integration tests in a disposable environment.** On Windows without Docker or WSL, the [GitHub Actions workflow](.github/workflows/ci-supabase.yml) runs `npm run test:integration` automatically on a standard Linux runner. It uses the Supabase CLI pinned to `3.6.0` in `devDependencies` and disposable Postgres, GoTrue, PostgREST, and Mailpit containers. It does not use a remote project, deploy anything, or print credentials to the logs.
 
-### Preferências locais
+### Local preferences
 
-A aplicação grava no `localStorage` a preferência visual de tema (`Sistema`, `Claro` ou `Escuro`, chave `hm.themePreference`), preservada ao recarregar ou sair da conta. Se o armazenamento local estiver bloqueado ou indisponível, o tema continua utilizável durante a sessão e exibe um aviso de atenção. A sessão autenticada segue a persistência do SDK oficial do Supabase e é encerrada localmente ao sair.
+The application stores the theme preference in `localStorage` under `hm.themePreference`. The options are `Sistema`, `Claro`, and `Escuro` (System, Light, and Dark). The preference persists across reloads and sign-outs. If local storage is blocked or unavailable, the theme still works for the current session and the application displays a warning. The official Supabase SDK handles session persistence, and signing out ends the session locally.

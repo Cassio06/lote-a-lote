@@ -1,3 +1,5 @@
+import { DataTable } from '../ui/DataTable'
+import { StatStrip } from '../ui/StatStrip'
 import type { ReactNode } from 'react'
 import './adjustments.css'
 import { formatIsoDatePtBr } from '../../domain/acquisitions'
@@ -116,65 +118,36 @@ export function IssueList({
 
 /** Fatos de uma revisão, cada um com data efetiva, competência e valor próprios. */
 export function EffectList({ effects, label }: { readonly effects: readonly EffectLineView[]; readonly label: string }) {
-  if (effects.length === 0) {
-    return (
-      <p className="hm-surface-subtle rounded-xl p-3 text-sm text-[var(--hm-text-secondary)]">
-        A revisão não devolveu nenhum efeito para exibir.
-      </p>
-    )
-  }
   return (
-    <ul aria-label={label} className="flex flex-col gap-2">
-      {effects.map((effect) => (
-        <li key={effect.key} className="hm-surface-subtle flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-6">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-bold text-[var(--hm-text)]">{effect.label || EFFECT_KIND_LABELS[effect.kind]}</span>
-            <Badge tone={effect.cashMovement === 'none' ? 'neutral' : 'attention'}>{CASH_MOVEMENT_LABELS[effect.cashMovement]}</Badge>
-          </div>
-          <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <div className="min-w-0">
-              <dt className="text-xs text-[var(--hm-text-muted)]">Data efetiva</dt>
-              <dd className="text-sm font-semibold break-words tabular-nums text-[var(--hm-text)]">
-                {effect.effectiveDate ? formatIsoDatePtBr(effect.effectiveDate) : 'Não informada'}
-              </dd>
-            </div>
-            <div className="min-w-0">
-              <dt className="text-xs text-[var(--hm-text-muted)]">Competência</dt>
-              <dd className="text-sm font-semibold break-words text-[var(--hm-text)]">
-                {formatCompetenceMonth(effect.competenceMonth)}
-              </dd>
-            </div>
-            <div className="min-w-0">
-              <dt className="text-xs text-[var(--hm-text-muted)]">Valor</dt>
-              <dd
-                className={`text-sm font-bold break-words tabular-nums ${effect.amountCents === null ? 'text-[var(--hm-attention)]' : 'text-[var(--hm-text)]'}`}
-              >
-                {formatMoneyOrUnavailable(effect.amountCents)}
-              </dd>
-            </div>
-          </dl>
-          {effect.note ? <p className="text-xs break-words text-[var(--hm-text-secondary)]">{effect.note}</p> : null}
-        </li>
-      ))}
-    </ul>
+    <DataTable
+      label={label}
+      rows={effects}
+      rowKey={(effect) => effect.key}
+      empty="A revisão não devolveu nenhum efeito para exibir."
+      columns={[
+        { label: 'Efeito', cell: (effect) => (
+          <>
+            <strong>{effect.label || EFFECT_KIND_LABELS[effect.kind]}</strong>
+            {effect.note ? <span className="block text-xs text-[var(--hm-text-secondary)]">{effect.note}</span> : null}
+          </>
+        ) },
+        { label: 'Data efetiva', cell: (effect) => effect.effectiveDate ? formatIsoDatePtBr(effect.effectiveDate) : 'Não informada' },
+        { label: 'Mês de referência', cell: (effect) => formatCompetenceMonth(effect.competenceMonth) },
+        { label: 'Valor', numeric: true, cell: (effect) => formatMoneyOrUnavailable(effect.amountCents) },
+        { label: 'Caixa', cell: (effect) => (
+          <Badge tone={effect.cashMovement === 'none' ? 'neutral' : 'attention'}>{CASH_MOVEMENT_LABELS[effect.cashMovement]}</Badge>
+        ) },
+      ]}
+    />
   )
 }
 
-/** Números da revisão calculados pelo domínio; ausência aparece como "não apurado". */
 export function ReviewFacts({ facts }: { readonly facts: readonly ReviewFactView[] }) {
-  return (
-    <dl className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-6">
-      {facts.map((fact) => (
-        <div key={fact.key} className="hm-surface-subtle min-w-0 rounded-2xl p-4 sm:p-6">
-          <dt className="text-sm text-[var(--hm-text-secondary)]">{fact.label}</dt>
-          <dd className="mt-2 break-words text-xl leading-tight font-semibold tabular-nums">
-            {fact.text ?? formatMoneyOrUnavailable(fact.cents, fact.emptyLabel)}
-          </dd>
-          {fact.note ? <dd className="mt-2 text-xs text-[var(--hm-text-secondary)]">{fact.note}</dd> : null}
-        </div>
-      ))}
-    </dl>
-  )
+  return <StatStrip items={facts.map((fact) => ({
+    label: fact.label,
+    value: fact.text ?? (fact.cents == null && !fact.emptyLabel ? null : formatMoneyOrUnavailable(fact.cents, fact.emptyLabel)),
+    note: fact.note,
+  }))} />
 }
 
 /**

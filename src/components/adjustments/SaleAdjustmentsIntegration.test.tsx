@@ -1,9 +1,12 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { ToastProvider } from '../ui/Toast'
+import './dialogTestSetup'
+import { act, render as renderView, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadPendingSaleAdjustmentCommandMarkers } from '../../sales/pendingSaleAdjustmentCommandStorage'
-import type { RecordSaleAdjustmentInput, SaleDetail } from '../../sales/types'
+import type { RecordSaleAdjustmentInput, RecordSaleAdjustmentResult, SaleDetail, SaleResult } from '../../sales/types'
 import { resetAllPendingSaleControllers } from '../sales/pendingSaleController'
+import { deferred } from '../sales/saleTestFixtures'
 import { SalesSection } from '../sales/SalesSection'
 import { resetAllAdjustmentCommandControllers } from './adjustmentCommandController'
 import {
@@ -18,6 +21,10 @@ import type { ItemVersionSource } from './currentItemVersions'
 
 const money = (value: string) => new RegExp(value.replace('R$ ', 'R\\$\\s').replace(/\./g, '\\.'))
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+function render(ui: Parameters<typeof renderView>[0]) {
+  return renderView(ui, { wrapper: ToastProvider })
+}
 
 interface Options {
   readonly detail?: SaleDetail
@@ -42,7 +49,7 @@ function renderSale({ detail = kitDetail(), inventory = createVersionSource(), s
 }
 
 async function openPhysicalReturn(user: ReturnType<typeof userEvent.setup>, unit = 'GPU Teste') {
-  await screen.findByRole('heading', { name: 'Ajustes pós-venda' })
+  await openAdjustments()
   await user.click(screen.getByRole('checkbox', { name: new RegExp(unit) }))
   await user.click(screen.getByRole('button', { name: 'Continuar com a devolução' }))
 }
@@ -61,6 +68,12 @@ afterEach(() => {
   window.sessionStorage.clear()
   vi.restoreAllMocks()
 })
+
+async function openAdjustments() {
+  const summary = await screen.findByText('Devolução e estorno', { selector: 'summary' })
+  if (!summary.closest('details')?.open) await userEvent.click(summary)
+  return screen.findByRole('heading', { name: 'Ajustes pós-venda' })
+}
 
 describe('Ajustes pós-venda montados no detalhe da venda', () => {
   it('mostra o histórico original com a seleção de linhas do kit e não aparece sem as operações no serviço', async () => {
@@ -195,15 +208,26 @@ describe('Ajustes pós-venda montados no detalhe da venda', () => {
   it('resposta incerta: mantém o marcador, trava novos ajustes e reenvia a MESMA tentativa pela mesma chave', async () => {
     const user = userEvent.setup()
     const service = createAdjustmentService()
-    service.recordAdjustment.mockResolvedValueOnce(adjustmentFailure('network'))
+    const response = deferred<SaleResult<RecordSaleAdjustmentResult>>()
+    service.recordAdjustment.mockReturnValueOnce(response.promise)
     renderSale({ service })
     await openPhysicalReturn(user)
     await reviewReturn(user)
     await screen.findByRole('heading', { name: 'Revisão do ajuste' })
     await user.click(screen.getByRole('button', { name: 'Confirmar devolução e ajuste' }))
 
+    const summary = screen.getByText('Devolução e estorno', { selector: 'summary' })
+    expect(service.recordAdjustment).toHaveBeenCalledTimes(1)
+    expect(within(summary).queryByText('Confirmação pendente')).not.toBeInTheDocument()
+    await act(async () => response.resolve(adjustmentFailure('network')))
+
     const pending = await screen.findByRole('heading', { name: 'Confirmação pendente' })
     expect(pending).toHaveFocus()
+    // A pendência nunca fica escondida: o bloco segue aberto, sinaliza a pendência e não fecha.
+    expect(summary.closest('details')).toHaveAttribute('open')
+    expect(within(summary).getByText('Confirmação pendente')).toBeInTheDocument()
+    await user.click(summary)
+    expect(summary.closest('details')).toHaveAttribute('open')
     expect(loadPendingSaleAdjustmentCommandMarkers('user-1', 'comp-1')).toHaveLength(1)
     const firstKey = (service.recordAdjustment.mock.calls[0]![0] as RecordSaleAdjustmentInput).idempotencyKey
     expect(loadPendingSaleAdjustmentCommandMarkers('user-1', 'comp-1')[0]!.idempotencyKey).toBe(firstKey)
@@ -240,6 +264,7 @@ describe('Ajustes pós-venda montados no detalhe da venda', () => {
     expect(reloaded.recordAdjustment).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: /Cancelar tentativa/ }))
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar cancelamento' }))
     await waitFor(() => expect(reloaded.abandonAdjustmentCommand).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(loadPendingSaleAdjustmentCommandMarkers('user-1', 'comp-1')).toEqual([]))
   })

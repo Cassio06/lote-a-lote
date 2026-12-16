@@ -1,4 +1,6 @@
-import type { ChangeEvent } from 'react'
+import { useState, type ChangeEvent } from 'react'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { InfoHint } from '../ui/InfoHint'
 import {
   DEFAULT_MIGRATION_LIMITS,
   formatBytesHuman,
@@ -13,6 +15,7 @@ import {
   shortHash,
 } from './migrationLabels'
 import {
+  describeImportNote,
   makeSheetKey,
   type AcceptedFileEntry,
   type NoticeView,
@@ -56,6 +59,7 @@ export function FilesStep({
   onToggleSheet,
   onNext,
 }: FilesStepProps) {
+  const [removing, setRemoving] = useState<{ id: string; name: string } | null>(null)
   const limits = DEFAULT_MIGRATION_LIMITS
   const duplicateIds = new Set(duplicateGroups.flatMap((group) => group.fileIds))
 
@@ -69,6 +73,19 @@ export function FilesStep({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
+      <ConfirmDialog
+        open={removing !== null}
+        title="Remover este arquivo?"
+        description={removing ? "As escolhas feitas para " + removing.name + " serão descartadas." : ""}
+        confirmLabel="Remover arquivo"
+        cancelLabel="Voltar"
+        tone="danger"
+        onConfirm={() => {
+          if (removing) onRemoveAccepted(removing.id)
+          setRemoving(null)
+        }}
+        onCancel={() => setRemoving(null)}
+      />
       <div className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-5">
         <div className="relative flex min-w-0 flex-col gap-2">
           <input
@@ -126,7 +143,7 @@ export function FilesStep({
         <div role="alert" className="flex flex-col gap-2">
           {notices.map((notice, index) => (
             <Notice key={`${notice.message}-${index}`} severity={notice.severity}>
-              {notice.message}
+              {describeImportNote(notice.message)}
             </Notice>
           ))}
         </div>
@@ -136,7 +153,8 @@ export function FilesStep({
         <section aria-label="Arquivos com conteúdo idêntico" className="flex flex-col gap-2">
           {duplicateGroups.map((group) => (
             <Notice key={group.contentSha256} severity="info">
-              Conteúdo idêntico (SHA-256 {shortHash(group.contentSha256)}…) em {group.fileNames.join(' e ')}.
+              <InfoHint label="Como os arquivos foram comparados">Código do conteúdo (SHA-256) {shortHash(group.contentSha256)}…</InfoHint>
+              Conteúdo idêntico em {group.fileNames.join(' e ')}.
               Nenhum foi descartado: remova o que não deve ser preparado. Linhas repetidas dentro de um
               mesmo arquivo continuam sendo registros distintos.
             </Notice>
@@ -155,8 +173,8 @@ export function FilesStep({
                 <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <div className="min-w-0">
                   <h3 className="break-words text-sm font-semibold">Arquivo recusado: {entry.fileName}</h3>
-                  <p className="mt-0.5 break-words">{entry.error.message}</p>
-                  {entry.error.detail ? <p className="mt-0.5 break-words">{entry.error.detail}</p> : null}
+                  <p className="mt-0.5 break-words">{describeImportNote(entry.error.message)}</p>
+                  {entry.error.detail ? <InfoHint label="Detalhe da falha de leitura">{entry.error.detail}</InfoHint> : null}
                   <p className="mt-1 text-[11px]">
                     {ERROR_CODE_LABELS[entry.error.code]} · {formatBytesHuman(entry.sizeBytes)}
                   </p>
@@ -188,12 +206,15 @@ export function FilesStep({
                       <span className="min-w-0">{file.fileName}</span>
                     </h3>
                     <p className="mt-1 break-words text-[11px] text-[var(--hm-text-muted)]">
-                      {formatBytesHuman(file.sizeBytes)} · {file.sheets.length} aba(s) · SHA-256{' '}
-                      <span className="font-mono">{shortHash(file.contentSha256)}…</span> · ID da sessão{' '}
-                      <span className="font-mono">{file.fileId}</span>
-                      {file.extension === '.csv'
-                        ? ` · separador ${file.detectedDelimiter === '\t' ? 'tabulação' : (file.detectedDelimiter ?? 'não detectado')} · codificação ${file.detectedEncoding ?? 'não detectada'}`
-                        : ''}
+                      <InfoHint label="Detalhes da leitura do arquivo">
+                        SHA-256{' '}
+                        <span className="font-mono">{shortHash(file.contentSha256)}…</span> · ID da sessão{' '}
+                        <span className="font-mono">{file.fileId}</span>
+                        {file.extension === '.csv'
+                          ? ` · separador ${file.detectedDelimiter === '\t' ? 'tabulação' : (file.detectedDelimiter ?? 'não detectado')} · codificação ${file.detectedEncoding ?? 'não detectada'}`
+                          : ''}
+                      </InfoHint>
+                      {formatBytesHuman(file.sizeBytes)} · {file.sheets.length} aba(s)
                     </p>
                     {duplicateIds.has(file.fileId) ? (
                       <p className="hm-badge-action mt-1.5 inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold">
@@ -204,7 +225,7 @@ export function FilesStep({
                   <button
                     type="button"
                     disabled={reading !== null}
-                    onClick={() => onRemoveAccepted(file.fileId)}
+                    onClick={() => setRemoving({ id: file.fileId, name: file.fileName })}
                     aria-label={`Remover arquivo ${file.fileName} (${file.fileId})`}
                     className={SECONDARY_BUTTON}
                   >
@@ -253,7 +274,7 @@ export function FilesStep({
                           </span>
                           <span className="break-words text-xs text-[var(--hm-text-secondary)]">{profile.layoutReason}</span>
                           <span className="text-[11px] text-[var(--hm-text-muted)]">
-                            {sheet.rowCount} linha(s) · competência sugerida:{' '}
+                            {sheet.rowCount} linha(s) · período sugerido:{' '}
                             {formatCompetencePeriod(profile.suggestedCompetence)}
                           </span>
                         </span>

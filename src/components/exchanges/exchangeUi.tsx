@@ -5,12 +5,12 @@ import {
   EXCHANGE_UNIT_RESALE_STATUS_LABELS,
   type ExchangeBootKind,
   type ExchangeChainResaleStatus,
-  type ExchangePendingDecisionId,
+
   type ExchangeScopeGuardIssue,
   type ExchangeUnitResaleStatus,
 } from '../../domain/exchanges'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
-import { PENDING_FLOWS } from './exchangeFormat'
+import { describeExchangeRestriction, PENDING_FLOWS } from './exchangeFormat'
 
 const BADGE = 'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold'
 const NEUTRAL = 'hm-surface-subtle text-[var(--hm-text-secondary)]'
@@ -41,8 +41,8 @@ export function BootBadge({ kind }: { readonly kind: ExchangeBootKind }) {
 }
 
 /** Decisão ainda não tomada por Cássio: identifica o fluxo sem oferecer ação. */
-export function PendingDecisionBadge({ decision }: { readonly decision: ExchangePendingDecisionId | string }) {
-  return <span className={`${BADGE} hm-badge-attention`}>Aguarda {decision}</span>
+export function PendingDecisionBadge() {
+  return <span className={`${BADGE} hm-badge-attention`}>Ainda em definição</span>
 }
 
 export function SummaryItem({ label, value }: { readonly label: string; readonly value: string }) {
@@ -119,12 +119,12 @@ export function GuardIssueList({
       {issues.map((issue, index) => (
         <li key={`${issue.reason}-${index}`} className="hm-badge-attention flex flex-col gap-1 rounded-xl p-3 text-sm">
           <span className="flex flex-wrap items-center gap-2">
-            {issue.pendingDecisionId ? <PendingDecisionBadge decision={issue.pendingDecisionId} /> : null}
+            {issue.pendingDecisionId ? <PendingDecisionBadge /> : null}
             <span className="font-semibold">
               {issue.kind === 'pending_decision' ? 'Fluxo ainda não liberado' : 'Corrija antes de confirmar'}
             </span>
           </span>
-          <span className="break-words">{issue.message}</span>
+          <span className="break-words">{describeExchangeRestriction(issue.message)}</span>
         </li>
       ))}
     </ul>
@@ -145,10 +145,10 @@ export function PendingFlowsPanel() {
           <li key={flow.reason} className="hm-surface-subtle flex min-w-0 flex-col gap-1 rounded-xl p-3">
             <span className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-semibold text-[var(--hm-text)]">{flow.title}</span>
-              <PendingDecisionBadge decision={flow.decision} />
+              <PendingDecisionBadge />
             </span>
             <span className="text-xs break-words text-[var(--hm-text-secondary)]">
-              {EXCHANGE_SCOPE_GUARD_LABELS[flow.reason]}
+              {describeExchangeRestriction(EXCHANGE_SCOPE_GUARD_LABELS[flow.reason])}
             </span>
           </li>
         ))}

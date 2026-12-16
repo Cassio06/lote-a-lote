@@ -1,3 +1,4 @@
+import { InfoHint } from '../ui/InfoHint'
 import { useId, type FormEvent, type ReactNode } from 'react'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { FormError, Notice, Panel } from '../reservations/reservationUi'
@@ -87,9 +88,13 @@ export function CommandReviewShell<TDraft, TReview extends CommandReviewView<TDr
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <Panel id={`${baseId}-titulo`} title={title} note={note}>
+      <section aria-labelledby={`${baseId}-titulo`} className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-5">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 id={`${baseId}-titulo`} className="text-lg font-bold break-words text-[var(--hm-text)]">{title}</h2>
+          <InfoHint label={'Sobre ' + title}>{note}</InfoHint>
+        </div>
         {intro}
-        <form onSubmit={handleSubmit} noValidate aria-busy={reviewing || operation.status === 'saving'} className="adjustment-form flex flex-col gap-6">
+        <form onSubmit={handleSubmit} noValidate aria-busy={reviewing || operation.status === 'saving'} className="adjustment-form flex flex-col gap-4">
           <fieldset disabled={locked} className="flex min-w-0 flex-col gap-4 border-0 p-0">
             <legend className="mb-4 font-title text-base font-semibold text-[var(--hm-text)]">{legend}</legend>
             {fields}
@@ -101,12 +106,12 @@ export function CommandReviewShell<TDraft, TReview extends CommandReviewView<TDr
             <button type="button" onClick={onCancel} disabled={operation.status === 'saving'} className={SECONDARY_BUTTON}>
               Voltar
             </button>
-            <button type="submit" disabled={locked || reviewing} className={result && !stale ? SECONDARY_BUTTON : PRIMARY_BUTTON}>
+            <button type="submit" disabled={locked || reviewing} className={result ? SECONDARY_BUTTON : PRIMARY_BUTTON}>
               {reviewing ? 'Calculando efeitos…' : result ? 'Revisar de novo' : labels.request}
             </button>
           </StepActions>
         </form>
-      </Panel>
+      </section>
 
       {review.status === 'loading' ? (
         <p role="status" className="hm-surface rounded-2xl p-4 text-sm font-semibold text-[var(--hm-text-secondary)]">

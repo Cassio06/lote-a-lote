@@ -169,7 +169,7 @@ export function TabList<Id extends string>({
       role="tablist"
       aria-label={label}
       onKeyDown={handleKeyDown}
-      className="flex max-w-full gap-1 overflow-x-auto rounded-xl border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] p-1"
+      className="flex max-w-full flex-wrap gap-1 rounded-xl border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] p-1"
     >
       {tabs.map((tab) => {
         const active = tab.id === selected

@@ -1,3 +1,6 @@
+import { useToast } from '../ui/Toast'
+import { CancelAttemptButton } from '../ui/ConfirmDialog'
+import { InfoHint } from '../ui/InfoHint'
 import { PageHeader } from '../layout/PageHeader'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -162,6 +165,7 @@ export function InventoryItemDetailView({
   const nextLoadSourceRef = useRef<'standard' | 'recovery'>('standard')
   const mutationBusyRef = useRef(false)
   const detailSeqRef = useRef(0)
+  const { show } = useToast()
   const [banner, setBanner] = useState<string | null>(initialBanner)
 
   const [pendingMarker, setPendingMarker] = useState<PendingPriceChangeMarker | null>(() =>
@@ -512,6 +516,7 @@ export function InventoryItemDetailView({
     setLockedSubmission(null)
     setReviewDraft(null)
     setEditorOpen(false)
+    show('Preço anunciado salvo.', 'success')
     setBanner(
       result.data.replayed
         ? `Alteração anterior reaproveitada sem duplicar eventos: preço anunciado em ${formatBrlCents(result.data.listedPriceCents)}.`
@@ -577,6 +582,7 @@ export function InventoryItemDetailView({
       setLockedSubmission(null)
       setReviewDraft(null)
       setEditorOpen(false)
+      show('Preço anunciado salvo.', 'success')
       setBanner(
         `Alteração de preço recuperada com segurança: já havia sido confirmada no banco (${formatBrlCents(checkRes.data.result.listedPriceCents)}).`,
       )
@@ -640,6 +646,7 @@ export function InventoryItemDetailView({
     if (abandonRes.data.outcome === 'completed') {
       setReviewDraft(null)
       setEditorOpen(false)
+      show('Preço anunciado salvo.', 'success')
       setBanner(
         `A alteração anterior concluiu no servidor antes do cancelamento — recuperada sem duplicação (${formatBrlCents(abandonRes.data.result.listedPriceCents)}).`,
       )
@@ -674,6 +681,7 @@ export function InventoryItemDetailView({
     if (res.data.status === 'completed') {
       clearPendingTechnicalEventMarker(userId, companyId)
       syncPendingMarker()
+      show('Registro técnico salvo.', 'success')
       setBanner(
         `${TECHNICAL_RECORD_KIND_LABELS[res.data.result.recordKind]} anterior recuperado com segurança (sem duplicação).`,
       )
@@ -719,6 +727,7 @@ export function InventoryItemDetailView({
     clearPendingTechnicalEventMarker(userId, companyId)
     syncPendingMarker()
     if (res.data.outcome === 'completed') {
+      show('Registro técnico salvo.', 'success')
       setBanner(
         'O registro técnico anterior concluiu no servidor antes do cancelamento — recuperado sem duplicação.',
       )
@@ -792,16 +801,15 @@ export function InventoryItemDetailView({
               <RefreshIcon className="h-4 w-4 shrink-0" />
               <span>{checking ? 'Verificando no servidor...' : 'Verificar alteração pendente'}</span>
             </button>
-            <button
-              type="button"
+            <CancelAttemptButton
               disabled={checking || abandoning}
-              onClick={() => void handleAbandonPending(pendingMarker.idempotencyKey)}
+              onConfirm={() => void handleAbandonPending(pendingMarker.idempotencyKey)}
               className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
             >
               <span>
                 {abandoning ? 'Cancelando no servidor...' : 'Cancelar tentativa anterior no servidor'}
               </span>
-            </button>
+            </CancelAttemptButton>
           </div>
         </section>
       ) : null}
@@ -840,10 +848,9 @@ export function InventoryItemDetailView({
                 {techReconciling ? 'Verificando no servidor...' : 'Verificar registro pendente'}
               </span>
             </button>
-            <button
-              type="button"
+            <CancelAttemptButton
               disabled={techReconciling || techAbandoning}
-              onClick={() => void handleAbandonExternalTechnicalMarker()}
+              onConfirm={() => void handleAbandonExternalTechnicalMarker()}
               className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
             >
               <span>
@@ -851,7 +858,7 @@ export function InventoryItemDetailView({
                   ? 'Cancelando no servidor...'
                   : 'Cancelar tentativa anterior no servidor'}
               </span>
-            </button>
+            </CancelAttemptButton>
           </div>
         </section>
       ) : null}
@@ -920,10 +927,17 @@ export function InventoryItemDetailView({
               isEligibleForTechnicalWorkflow(item.operational_status) &&
               Boolean(service.recordTechnicalEvent)
 
+            const needsTriage = canRecordTechnical && item.operational_status === 'pending_inspection'
+
             return (
               <>
                 <PageHeader
                   title={item.title}
+                  hint={needsTriage ? (
+                    <InfoHint label="Como concluir a triagem">
+                      Abra Inspeção / manutenção e registre uma inspeção com situação operacional Disponível.
+                    </InfoHint>
+                  ) : undefined}
                   context={(
                     <>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1042,7 +1056,12 @@ export function InventoryItemDetailView({
                               relatedDefectId: null,
                             })
                           }
-                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                          className={[
+                            'inline-flex min-h-11 items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer',
+                            needsTriage
+                              ? 'bg-[var(--hm-action)] text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)]'
+                              : 'border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] text-[var(--hm-text)] hover:border-[var(--hm-border-strong)]',
+                          ].join(' ')}
                         >
                           <WrenchIcon className="h-4 w-4 shrink-0" />
                           <span>Inspeção / manutenção</span>
@@ -1056,7 +1075,7 @@ export function InventoryItemDetailView({
                           onClick={openPriceEditor}
                           className={[
                             'inline-flex min-h-11 items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer',
-                            canSell
+                            canSell || needsTriage
                               ? 'border border-[var(--hm-control-border)] bg-[var(--hm-surface-subtle)] text-[var(--hm-text)] hover:border-[var(--hm-action)]'
                               : 'bg-[var(--hm-action)] text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)]',
                           ].join(' ')}
@@ -1072,6 +1091,33 @@ export function InventoryItemDetailView({
                     </>
                   )}
                 />
+                {/* Painel de inspeção, avarias, testes e manutenção (EST-03) */}
+                {techPanelState.open ? (
+                  <TechnicalRecordPanel
+                    key={`${techPanelState.kind}:${techPanelState.relatedDefectId ?? 'none'}`}
+                    userId={userId}
+                    companyId={companyId}
+                    detail={detail}
+                    service={service}
+                    defects={defects}
+                    initialKind={techPanelState.kind}
+                    initialRelatedDefectId={techPanelState.relatedDefectId}
+                    externalLocked={pendingTechnicalMarker !== null}
+                    onClose={() =>
+                      setTechPanelState({ open: false, kind: 'inspection', relatedDefectId: null })
+                    }
+                    onRecorded={(successBanner) => {
+                      setTechPanelState({ open: false, kind: 'inspection', relatedDefectId: null })
+                      setBanner(successBanner)
+                      onItemUpdated?.()
+                      triggerReload()
+                    }}
+                    onRequestReload={triggerReload}
+                    onSessionExpired={onSessionExpired}
+                    onPendingMarkerChanged={syncPendingMarker}
+                  />
+                ) : null}
+
                 <section aria-label="Dados da unidade" className="hm-surface flex min-w-0 flex-col gap-6 rounded-2xl p-4 sm:p-6">
                   <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     <div className="hm-surface-subtle rounded-xl p-3.5">
@@ -1221,7 +1267,7 @@ export function InventoryItemDetailView({
                             {origin.title}
                           </p>
                           <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-                            {ACQUISITION_TYPE_LABELS[origin.acquisition_type]} · Competência{' '}
+                            {ACQUISITION_TYPE_LABELS[origin.acquisition_type]} · Mês da compra{' '}
                             {formatIsoDatePtBr(origin.competence_date)} · Contratado:{' '}
                             <span className="font-semibold text-[var(--hm-text)] tabular-nums">
                               {formatBrlCents(origin.contracted_amount_cents, 'Desconhecido')}
@@ -1267,11 +1313,6 @@ export function InventoryItemDetailView({
                     </div>
                   ) : null}
 
-                  <p className="text-xs leading-relaxed text-[var(--hm-text-muted)]">
-                    Escopo atual (EST-01 a EST-03 e NEG-04): fotos privadas (EST-04), caixa e
-                    pagamentos (FIN-01), reservas, vendas, trocas e faixas de alerta de giro (D-08 /
-                    ALT-01) pertencem às tarefas próprias.
-                  </p>
                 </section>
 
                 {/* Peça devolvida e descarte (NEG-04): liberar a peça continua sendo só pela avaliação (EST-03) */}
@@ -1299,33 +1340,6 @@ export function InventoryItemDetailView({
                       onItemUpdated?.()
                       triggerReload()
                     }}
-                  />
-                ) : null}
-
-                {/* Painel de inspeção, avarias, testes e manutenção (EST-03) */}
-                {techPanelState.open ? (
-                  <TechnicalRecordPanel
-                    key={`${techPanelState.kind}:${techPanelState.relatedDefectId ?? 'none'}`}
-                    userId={userId}
-                    companyId={companyId}
-                    detail={detail}
-                    service={service}
-                    defects={defects}
-                    initialKind={techPanelState.kind}
-                    initialRelatedDefectId={techPanelState.relatedDefectId}
-                    externalLocked={pendingTechnicalMarker !== null}
-                    onClose={() =>
-                      setTechPanelState({ open: false, kind: 'inspection', relatedDefectId: null })
-                    }
-                    onRecorded={(successBanner) => {
-                      setTechPanelState({ open: false, kind: 'inspection', relatedDefectId: null })
-                      setBanner(successBanner)
-                      onItemUpdated?.()
-                      triggerReload()
-                    }}
-                    onRequestReload={triggerReload}
-                    onSessionExpired={onSessionExpired}
-                    onPendingMarkerChanged={syncPendingMarker}
                   />
                 ) : null}
 
@@ -1567,16 +1581,15 @@ export function InventoryItemDetailView({
                                     : 'Verificar se já foi confirmada'}
                                 </span>
                               </button>
-                              <button
-                                type="button"
+                              <CancelAttemptButton
                                 disabled={submitting || checking || abandoning}
-                                onClick={() => void handleAbandonPending()}
+                                onConfirm={() => void handleAbandonPending()}
                                 className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--hm-control-border)] bg-[var(--hm-surface)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:opacity-90 disabled:opacity-60 cursor-pointer"
                               >
                                 {abandoning
                                   ? 'Cancelando no servidor...'
                                   : 'Cancelar tentativa anterior no servidor'}
-                              </button>
+                              </CancelAttemptButton>
                             </>
                           ) : (
                             <>
@@ -1737,7 +1750,7 @@ export function InventoryItemDetailView({
                   )}
                 </section>
 
-                {/* Custos diretos pré-venda (D-05) */}
+                {/* Custos diretos antes da venda */}
                 <section
                   aria-labelledby="titulo-custos-diretos"
                   className="hm-surface flex flex-col gap-4 rounded-2xl p-4 sm:p-6"
@@ -1747,7 +1760,7 @@ export function InventoryItemDetailView({
                       id="titulo-custos-diretos"
                       className="text-base font-bold text-[var(--hm-text)] sm:text-lg"
                     >
-                      Custos diretos pré-venda (D-05)
+                      Custos diretos antes da venda
                     </h2>
                     <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
                       Lançamentos imutáveis vinculados uma única vez ao evento de teste ou reparo

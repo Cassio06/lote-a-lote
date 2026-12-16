@@ -15,17 +15,22 @@ import {
   type Bi04FilterKey,
   type Bi04QuickAction,
   type CompetenceMonthKey,
+  withMonthlyProfit,
 } from '../../analytics'
 import { resolveCompanyBusinessDate } from '../../app/businessDate'
+import type { ReservationsService } from '../../reservations/types'
 import { describeWindow } from '../analytics/analyticsModel'
 import { Card } from '../analytics/analyticsUi'
 import { ReadError } from '../exchanges/exchangeUi'
 import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 import { RefreshIcon } from '../Icons'
 import { PageHeader } from '../layout/PageHeader'
+import { InfoHint } from '../ui/InfoHint'
+import { MonthlyProfitCard } from './MonthlyProfitCard'
+import { useMonthlyProfit } from './useMonthlyProfit'
 import { HOME_CARD, HOME_TITLE, HomeActiveLots, HomeIndicators, HomeProfitChart, HomeStockAge } from './HomePanels'
 import { homeSummary } from './homeModel'
-import type { HomeStock } from './useHomeStock'
+import type { HomeStock, StockAttention } from './useHomeStock'
 import { AcquisitionPanel, RankingPanel } from './AnalysisPanels'
 import { BusinessPositionPanel, PendingDecisions, ReconciledPanel, StraddlingNotice } from './BusinessPanels'
 import { DashboardFilters } from './DashboardFilters'
@@ -41,6 +46,7 @@ import {
   formatDay,
   isDraftDirty,
   positionFigure,
+  plural,
   queryFromDraft,
   REGISTER_ACTIONS,
   sourceLabel,
@@ -51,6 +57,7 @@ import {
 import { Fact, MUTED, type Navigate } from './dashboardUi'
 import { CashPanel, StockPanel } from './PositionPanels'
 import { ResultHero, SeriesPanel } from './ResultPanel'
+import { readTodayReservations, type TodayReservationFilter } from './todayReservations'
 
 /** O que o shell guarda para devolver o mesmo recorte na volta de um atalho. */
 export interface DashboardViewState {
@@ -76,6 +83,8 @@ export interface DashboardSectionProps {
   readonly stock?: HomeStock
   readonly onOpenStockItem?: (itemId: string) => void
   readonly onRefreshStock?: () => void
+  readonly reservationsService?: Pick<ReservationsService, 'listReservations'> | null
+  readonly onOpenReservations?: (filter: TodayReservationFilter) => void
   /** Entrega do arquivo exportado; o padrão é o download do navegador. */
   readonly onDownload?: (file: DashboardFile) => void
 }
@@ -155,6 +164,8 @@ function Workspace({
   stock,
   onOpenStockItem,
   onRefreshStock,
+  reservationsService,
+  onOpenReservations,
   onDownload = downloadFile,
 }: Omit<DashboardSectionProps, 'service'> & { readonly service: Bi04DashboardService; readonly scopeKey: string }) {
   const [query, setQuery] = useState<Bi04DashboardQuery>(() =>
@@ -235,6 +246,15 @@ function Workspace({
         ? 'Há alterações nos filtros ainda não aplicadas. Aplique ou desfaça antes de exportar.'
         : null
 
+  const reportSessionExpired = useCallback(() => {
+    if (sessionReported.current) return
+    sessionReported.current = true
+    onSessionExpiredRef.current()
+  }, [])
+  const { state: monthlyProfit, retry: retryMonthlyProfit } = useMonthlyProfit({
+    service, companyId, reloadToken, onSessionExpired: reportSessionExpired,
+  })
+
   const refresh = useCallback(() => {
     setReloadToken((previous) => previous + 1)
     onRefreshStock?.()
@@ -291,6 +311,18 @@ function Workspace({
   )
   const otherActions = actions.filter((action) => !headerActions.includes(action))
   const axes = report?.temporalAxes
+  // Sem filtro e na fonte padrão, o topo usa o mesmo valor da barra do mês. Com filtro ou outra fonte, mantém a leitura do recorte.
+  const consolidatedResult = report && monthlyProfit.status === 'ready' && report.source === 'operational' &&
+    activeFilterChips(report).length === 0
+    ? withMonthlyProfit(report.result, monthlyProfit.report)
+    : null
+  const headerResult = consolidatedResult ?? report?.result ?? null
+  // O topo já mostra o valor somado: o aviso da transição fica só onde o topo lê só o app.
+  const topIsConsolidated = consolidatedResult !== null && consolidatedResult !== report?.result
+  // Em "Ver análises", o resultado por mês segue só com as vendas do app.
+  const appOnlyNote = monthlyProfit.status === 'ready' && report?.source === 'operational'
+    ? <p className={MUTED}>Só vendas lançadas no app, sem as planilhas.</p>
+    : null
   const businessDate = resolveCompanyBusinessDate(timezone)
   const stockVisible = stock && stock.status !== 'unsupported' && onOpenStockItem
   const lotsVisible = report !== null && report.rankings.bi03.status !== 'unavailable'
@@ -303,7 +335,7 @@ function Workspace({
         context={(
           <>
             <p>{companyName ? `${companyName} · ` : ''}{formatDay(businessDate)}</p>
-            <p className="mt-1">{homeSummary(report?.result.focusMonth ?? null, report?.result.series ?? [])}</p>
+            <p className="mt-1">{homeSummary(headerResult?.focusMonth ?? null, headerResult?.series ?? [])}</p>
           </>
         )}
         actions={(
@@ -349,21 +381,16 @@ function Workspace({
 
       {report ? (
         <div aria-busy={refreshing} className="flex min-w-0 flex-col gap-5">
-          {report.reconciled.straddlingCompetence && report.source !== 'reconciled' ? (
+          {report.reconciled.straddlingCompetence && report.source !== 'reconciled' && !topIsConsolidated ? (
             <StraddlingNotice straddling={report.reconciled.straddlingCompetence} />
           ) : null}
-          {report.source === 'reconciled' ? <ReconciledPanel reconciled={report.reconciled} onNavigate={onNavigate} /> : null}
-          {report.source !== 'reconciled' ? <HomeIndicators result={report.result} /> : null}
-          <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            {report.source !== 'reconciled' ? <HomeProfitChart result={report.result} businessDate={businessDate} /> : null}
-            <TodayPanel report={report} onNavigate={onNavigate} />
-          </div>
-          {stockVisible || lotsVisible ? (
-            <div className={`grid min-w-0 gap-6 ${stockVisible && lotsVisible ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]' : ''}`}>
-              {stock && onOpenStockItem ? <HomeStockAge stock={stock} onOpenItem={onOpenStockItem} /> : null}
-              <HomeActiveLots section={report.rankings.bi03} onNavigate={onNavigate} />
-            </div>
-          ) : null}
+          <HomeIndicators result={consolidatedResult ?? report.result} finance={report.finance} showResult={report.source !== 'reconciled'}
+            consolidated={topIsConsolidated} />
+          <TodayPanel report={report} onNavigate={onNavigate} stock={stock}
+            companyId={companyId} reservationsService={reservationsService}
+            onOpenReservations={onOpenReservations} onSessionExpired={onSessionExpired}
+            reloadToken={reloadToken} />
+          <MonthlyProfitCard state={monthlyProfit} onRetry={retryMonthlyProfit} />
         </div>
       ) : null}
       {otherActions.length > 0 ? <QuickActions actions={otherActions} onNavigate={onNavigate} /> : null}
@@ -371,8 +398,9 @@ function Workspace({
       <section aria-label="Recorte exibido" className="hm-surface flex min-w-0 flex-col gap-3 rounded-2xl p-4">
         {report && axes ? (
           <p className="text-sm break-words text-[var(--hm-text)]">
-            <strong>{sourceLabel(report.source)}</strong> · competência {describeWindow(axes.competencePeriod.startMonth, axes.competencePeriod.endMonth)} · caixa de{' '}
-            {formatDay(axes.cashWindow.startDate)} a {formatDay(axes.cashWindow.endDate)} · posição em {formatDay(axes.positionDate)}
+            {report.source === 'operational' ? 'Mostrando' : <>Mostrando <strong>{sourceLabel(report.source)}</strong>:</>}{' '}
+            as vendas de {describeWindow(axes.competencePeriod.startMonth, axes.competencePeriod.endMonth)} e o caixa de{' '}
+            {formatDay(axes.cashWindow.startDate)} a {formatDay(axes.cashWindow.endDate)}.
           </p>
         ) : null}
         {report && activeFilterChips(report).length > 0 ? (
@@ -386,10 +414,8 @@ function Workspace({
               </li>
             ))}
           </ul>
-        ) : report ? (
-          <p className={MUTED}>Sem filtros além de fonte e períodos.</p>
         ) : null}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             ref={filtersToggleRef}
             type="button"
@@ -408,18 +434,15 @@ function Workspace({
               <button type="button" className={`${SECONDARY_BUTTON} aria-disabled:opacity-50`} aria-disabled={exportBlock !== null} aria-describedby={exportBlock ? exportHintId : undefined} onClick={() => exportReport('json')}>
                 Exportar JSON
               </button>
+              <InfoHint label="Sobre a exportação">
+                O arquivo inclui os valores e seus períodos. Os avisos ficam só na tela.
+              </InfoHint>
             </>
           ) : null}
         </div>
         {report && exportBlock ? (
           <p id={exportHintId} className={MUTED}>
             {exportBlock}
-          </p>
-        ) : null}
-        {report ? (
-          <p className={MUTED}>
-            O arquivo leva os valores deste recorte, cada um com o período ou a data a que se refere; percentuais e prazos saem com duas
-            casas. Avisos e textos explicativos, como as decisões em aberto, ficam só na tela.
           </p>
         ) : null}
         <p role="status" className={MUTED}>
@@ -439,57 +462,146 @@ function Workspace({
       </section>
 
       {report ? (
-        <div aria-busy={refreshing} className="flex min-w-0 flex-col gap-5">
-          {report.source !== 'reconciled' ? <ResultHero result={report.result} onFocusMonth={focusMonth} onNavigate={onNavigate} /> : null}
-          <SituationPanel report={report} />
-          {report.source !== 'reconciled' && <SeriesPanel result={report.result} onFocusMonth={focusMonth} />}
-          <div className="grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-2">
-            <CashPanel finance={report.finance} onNavigate={onNavigate} />
-            <StockPanel stock={report.stockAndAlerts} onNavigate={onNavigate} />
-            <RankingPanel section={report.rankings.bi02} onNavigate={onNavigate} />
-            <AcquisitionPanel section={report.rankings.bi03} onNavigate={onNavigate} />
+        <details id="hm-dash-analyses" aria-busy={refreshing} className="hm-surface min-w-0 rounded-2xl px-4">
+          <summary className="min-h-11 cursor-pointer py-3 font-semibold">Ver análises do negócio</summary>
+          <div className="flex min-w-0 flex-col gap-5 pb-4">
+            {report.source === 'reconciled' ? <ReconciledPanel reconciled={report.reconciled} onNavigate={onNavigate} /> : null}
+            {report.source !== 'reconciled' && monthlyProfit.status !== 'ready' ? <HomeProfitChart result={report.result} businessDate={businessDate} /> : null}
+            {stockVisible || lotsVisible ? (
+              <div className={`grid min-w-0 gap-5 ${stockVisible && lotsVisible ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]' : ''}`}>
+                {stockVisible && stock && onOpenStockItem ? <HomeStockAge stock={stock} onOpenItem={onOpenStockItem} /> : null}
+                {lotsVisible ? <HomeActiveLots section={report.rankings.bi03} onNavigate={onNavigate} /> : null}
+              </div>
+            ) : null}
+            {report.source !== 'reconciled' ? <div className="flex min-w-0 flex-col gap-2">{appOnlyNote}<ResultHero result={report.result} onFocusMonth={focusMonth} onNavigate={onNavigate} /></div> : null}
+            <SituationPanel report={report} />
+            {report.source !== 'reconciled' && <div className="flex min-w-0 flex-col gap-2">{appOnlyNote}<SeriesPanel result={report.result} onFocusMonth={focusMonth} /></div>}
+            <div className="grid min-w-0 grid-cols-1 items-start gap-5 lg:grid-cols-2">
+              <CashPanel finance={report.finance} onNavigate={onNavigate} />
+              <StockPanel stock={report.stockAndAlerts} onNavigate={onNavigate} />
+              <RankingPanel section={report.rankings.bi02} onNavigate={onNavigate} />
+              <AcquisitionPanel section={report.rankings.bi03} onNavigate={onNavigate} />
+            </div>
+            <BusinessPositionPanel position={report.businessPosition} />
+            <PendingDecisions decisions={report.pendingDecisions} />
           </div>
-          <BusinessPositionPanel position={report.businessPosition} />
-          <PendingDecisions decisions={report.pendingDecisions} />
-        </div>
+        </details>
       ) : null}
     </div>
   )
 }
 
-/** Pendências do dia que o relatório comprova, cada uma levando ao lugar de resolver. */
-function TodayPanel({ report, onNavigate }: { readonly report: Bi04DashboardReport; readonly onNavigate: Navigate }) {
+function TodayPanel({
+  report, onNavigate, stock, companyId, reservationsService, onOpenReservations, onSessionExpired, reloadToken,
+}: Pick<DashboardSectionProps,
+  'onNavigate' | 'stock' | 'companyId' | 'reservationsService' | 'onOpenReservations' | 'onSessionExpired'
+> & { readonly report: Bi04DashboardReport; readonly reloadToken: number }) {
+  const readAttention = stock && stock.status !== 'unsupported' ? stock.readAttention : undefined
+  const [stockLoad, setStockLoad] = useState<{
+    readAttention: typeof readAttention
+    reloadToken: number
+    counts: StockAttention | null
+  } | null>(null)
+  useEffect(() => {
+    if (!readAttention) return
+    const request = new AbortController()
+    const finish = (counts: StockAttention | null) => {
+      if (!request.signal.aborted) setStockLoad({ readAttention, reloadToken, counts })
+    }
+    void readAttention(request.signal).then(finish, () => finish(null))
+    return () => request.abort()
+  }, [readAttention, reloadToken])
+
+  const [reservationLoad, setReservationLoad] = useState<{
+    service: DashboardSectionProps['reservationsService']
+    reloadToken: number
+    counts: { dueSoon: number; expiresThrough: string; expired: number } | null
+  } | null>(null)
+  useEffect(() => {
+    if (!reservationsService) return
+    const request = new AbortController()
+    void readTodayReservations(reservationsService, companyId, request.signal).then((result) => {
+      if (request.signal.aborted) return
+      if (result && !result.ok && result.code === 'session_expired') onSessionExpired()
+      setReservationLoad({ service: reservationsService, reloadToken, counts: result?.ok ? result.data : null })
+    }).catch(() => {
+      if (!request.signal.aborted) setReservationLoad({ service: reservationsService, reloadToken, counts: null })
+    })
+    return () => request.abort()
+  }, [companyId, onSessionExpired, reloadToken, reservationsService])
+
   const { items, unchecked } = attentionSummary(report)
+  const rows: {
+    id: string
+    text: string
+    tone: 'action' | 'attention'
+    label?: string
+    open?: () => void
+  }[] = items.map((item) => ({ ...item, label: item.link.label, open: () => onNavigate(item.link) }))
+  const zeros: string[] = []
+  const stockCounts = stockLoad?.readAttention === readAttention && stockLoad?.reloadToken === reloadToken
+    ? stockLoad.counts : null
+  const reserves = reservationLoad?.service === reservationsService && reservationLoad?.reloadToken === reloadToken
+    ? reservationLoad.counts : null
+
+  function addRow(id: string, count: number | null | undefined, one: string, many: string, zero: string,
+    label: string, open?: () => void, tone: 'action' | 'attention' = 'action') {
+    if (count === 0) zeros.push(zero)
+    if (count && count > 0) rows.push({ id, text: plural(count, one, many), label, open, tone })
+  }
+
+  const openStock = (label: string, supportedParams: { status: string } | { priceMode: string }) => () =>
+    onNavigate({ targetSection: 'estoque', targetView: 'physical_stock', label, supportedParams, omittedFilters: [] })
+  addRow('pending-inspection', stockCounts?.pendingInspection, 'unidade aguardando triagem', 'unidades aguardando triagem',
+    'triagem', 'Abrir triagem', openStock('Abrir triagem', { status: 'pending_inspection' }))
+  addRow('price-missing', stockCounts?.missingPrice, 'peça sem preço', 'peças sem preço',
+    'preços', 'Abrir peças sem preço', openStock('Abrir peças sem preço', { priceMode: 'missing' }))
+  addRow('reservations-expired', reservationsService ? reserves?.expired : report.finance.commitments.expiredPendingReservationCount,
+    'reserva vencida aguardando decisão', 'reservas vencidas aguardando decisão', 'reservas vencidas',
+    'Abrir reservas vencidas', onOpenReservations && (() => onOpenReservations({ status: 'expired_pending' })), 'attention')
+  addRow('reservations-due', reserves?.dueSoon, 'reserva vence em até 3 dias', 'reservas vencem em até 3 dias',
+    'vencimentos próximos', 'Abrir reservas a vencer', onOpenReservations && reserves
+      ? () => onOpenReservations({ status: 'open', expiresThrough: reserves.expiresThrough }) : undefined)
+  if (report.stockAndAlerts.alerts?.actionableCount === 0) zeros.push('alertas')
+
   return (
     <section aria-labelledby="hm-dash-today" className={HOME_CARD}>
       <h2 id="hm-dash-today" className={HOME_TITLE}>Para hoje</h2>
-      {items.length > 0 ? (
-        <ul aria-label="Pendências do dia" className="divide-y divide-[var(--hm-border-strong)] border-t border-[var(--hm-border-strong)]">
-          {items.map((item) => (
-            <li key={item.id} className="min-w-0">
-              <button
-                type="button"
-                onClick={() => onNavigate(item.link)}
-                className="flex min-h-14 w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg px-1 py-2 text-left hover:bg-[var(--hm-surface-subtle)]"
-              >
+      {rows.length > 0 ? (
+        <ul aria-label="Pendências do dia" className="grid gap-x-6 lg:grid-cols-2">
+          {rows.map((item) => {
+            const content = (
+              <>
                 <span
                   aria-hidden="true"
                   className={`size-2 shrink-0 rounded-full ${item.id === 'critical-alerts' ? 'bg-[var(--hm-risk)]' : item.tone === 'attention' ? 'bg-[var(--hm-attention)]' : 'bg-[var(--hm-text-muted)]'}`}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold break-words">{item.text}</span>
-                  <span className="block text-xs text-[var(--hm-text-muted)]">{item.link.label}</span>
+                  <span className={`block text-sm font-semibold break-words ${item.id === 'reservations-expired' ? 'text-[var(--hm-attention)]' : ''}`}>{item.text}</span>
+                  {item.open ? <span className="block text-xs text-[var(--hm-text-muted)]">{item.label}</span> : null}
                 </span>
-                <span aria-hidden="true" className="text-[var(--hm-text-muted)]">›</span>
-              </button>
-            </li>
-          ))}
+                {item.open ? <span aria-hidden="true" className="text-[var(--hm-text-muted)]">›</span> : null}
+              </>
+            )
+            const style = 'flex min-h-12 w-full min-w-0 items-center gap-3 px-1 py-2 text-left'
+            return (
+              <li key={item.id} className="min-w-0 border-t border-[var(--hm-border-strong)]">
+                {item.open
+                  ? <button type="button" onClick={item.open} className={`${style} cursor-pointer rounded-lg hover:bg-[var(--hm-surface-subtle)]`}>{content}</button>
+                  : <div className={style}>{content}</div>}
+              </li>
+            )
+          })}
         </ul>
-      ) : (
+      ) : zeros.length === 0 ? (
         <p className="text-sm text-[var(--hm-text)]">
           {unchecked.length === 0 ? 'Nenhuma pendência nas fontes consultadas.' : 'Nenhuma pendência nas fontes que responderam.'}
         </p>
-      )}
+      ) : null}
+      {zeros.length ? <p className={MUTED}>Tudo em dia · {zeros.join(', ')}</p> : null}
+      {reservationsService && reservationLoad?.reloadToken === reloadToken && !reserves ? (
+        <p className={MUTED}>Não foi possível conferir os vencimentos das reservas.</p>
+      ) : null}
       {unchecked.length > 0 ? <p className={MUTED}>Não verificado nesta consulta: {unchecked.join(', ')}.</p> : null}
     </section>
   )

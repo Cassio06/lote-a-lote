@@ -152,7 +152,7 @@ export const EXCHANGE_STATUS_LABELS: Record<ExchangeStatus, string> = {
 }
 
 export const EXCHANGE_ALLOCATION_MODE_LABELS: Record<ExchangeAllocationMode, string> = {
-  proportional: 'Proporcional aos valores atribuídos (padrão)',
+  proportional: 'Proporcional aos valores combinados (padrão)',
   manual: 'Ajuste manual na conferência',
 }
 
@@ -206,7 +206,7 @@ export const EXCHANGE_SCOPE_GUARD_LABELS: Record<ExchangeScopeGuardReason, strin
   unknown_origin_acquisition_for_multi_exchange_pending_d07:
     'Troca com múltiplas unidades no recorte aprovado exige origem de aquisição conhecida e idêntica em todas as unidades entregues; origens nulas não são tratadas como um único lote (aguarda complementos de D-07).',
   unknown_origin_cost_pending_decision:
-    'Troca de unidade com custo-base nulo/pendente não está fechada no recorte aprovado.',
+    'Troca de unidade com custo de entrada nulo/pendente não está fechada no recorte aprovado.',
   boot_paid_pending_decision:
     'Volta paga pelo negócio aguarda definição de composição de capital e tratamento em D-07/D-22.',
   boot_deferred_pending_d07:
@@ -224,11 +224,11 @@ export const EXCHANGE_ITEM_INELIGIBILITY_LABELS: Record<
   string
 > = {
   not_found: 'Unidade não encontrada na empresa selecionada',
-  reserved: 'Unidade reservada (concorre com NEG-01 — libere ou converta a reserva antes)',
+  reserved: 'Unidade reservada (libere ou converta a reserva antes)',
   already_exited: 'Unidade já possui saída definitiva (vendida, trocada ou descartada)',
   not_available: 'Unidade precisa estar com situação "Disponível" para sair em troca',
   unknown_cost_pending_decision:
-    'Unidade com custo-base desconhecido/pendente — bloqueada até definição de regra',
+    'Unidade com custo de entrada desconhecido/pendente — bloqueada até definição de regra',
 }
 
 export interface ExchangeListQuery {
@@ -337,7 +337,7 @@ export function allocateExchangeAmountDeterministically(
   const weightSum = safeWeights.reduce((acc, current) => acc + current, 0n)
   if (weightSum <= 0n) {
     throw new RangeError(
-      'Para rateio proporcional com várias unidades recebidas, a soma dos valores atribuídos deve ser maior que zero.',
+      'Para rateio proporcional com várias unidades recebidas, a soma dos valores combinados deve ser maior que zero.',
     )
   }
 
@@ -844,7 +844,7 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
         message:
           error instanceof Error
             ? error.message
-            : `Valor atribuído da unidade entregue ${index + 1} inválido.`,
+            : `Valor combinado da unidade entregue ${index + 1} inválido.`,
       })
     }
 
@@ -924,7 +924,7 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
         message:
           error instanceof Error
             ? error.message
-            : `Valor atribuído da unidade recebida ${index + 1} inválido.`,
+            : `Valor combinado da unidade recebida ${index + 1} inválido.`,
       })
     }
   }
@@ -944,7 +944,7 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
     try {
       deliveredAllocatedCostTotalCents = sumSafeMoneyBigInt(
         deliveredAllocatedCosts,
-        'Soma do custo-base entregue',
+        'Soma do custo de entrada entregue',
       )
       deliveredDirectCostTotalCents = sumSafeMoneyBigInt(
         deliveredDirectCosts,
@@ -968,7 +968,7 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
     try {
       deliveredAgreedTotalCents = sumSafeMoneyBigInt(
         deliveredAgreedValues,
-        'Soma dos valores atribuídos entregues',
+        'Soma dos valores combinados entregues',
       )
     } catch (error) {
       issues.push({
@@ -976,7 +976,7 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
         reason: 'validation',
         pendingDecisionId: null,
         message:
-          error instanceof Error ? error.message : 'Valores atribuídos entregues fora da faixa.',
+          error instanceof Error ? error.message : 'Valores combinados entregues fora da faixa.',
       })
     }
   }
@@ -985,7 +985,7 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
     try {
       receivedAgreedTotalCents = sumSafeMoneyBigInt(
         receivedAgreedValues,
-        'Soma dos valores atribuídos recebidos',
+        'Soma dos valores combinados recebidos',
       )
     } catch (error) {
       issues.push({
@@ -993,7 +993,7 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
         reason: 'validation',
         pendingDecisionId: null,
         message:
-          error instanceof Error ? error.message : 'Valores atribuídos recebidos fora da faixa.',
+          error instanceof Error ? error.message : 'Valores combinados recebidos fora da faixa.',
       })
     }
   }
@@ -1124,7 +1124,7 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
             reason: 'validation',
             pendingDecisionId: null,
             message:
-              'Para rateio proporcional entre várias unidades recebidas, informe valores atribuídos cuja soma seja maior que zero ou use ajuste manual.',
+              'Para rateio proporcional entre várias unidades recebidas, informe valores combinados cuja soma seja maior que zero ou use ajuste manual.',
           },
         ],
       }
@@ -1279,7 +1279,7 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
           reason: 'validation',
           pendingDecisionId: null,
           message:
-            'A soma dos valores atribuídos das unidades recebidas com a volta excede a faixa segura.',
+            'A soma dos valores combinados das unidades recebidas com a volta excede a faixa segura.',
         },
       ],
     }
@@ -1289,7 +1289,7 @@ export function evaluateExchangeBreakdown(input: ExchangeEvaluationInput): Excha
   const deliveredSideAgreedTotalCents = deliveredAgreedTotalCents
   const agreedBalanceDifferenceCents = toSignedSafeCents(
     BigInt(receivedSideAgreedTotalCents) - BigInt(deliveredSideAgreedTotalCents),
-    'Diferença dos valores atribuídos na troca',
+    'Diferença dos valores combinados na troca',
   )
 
   return {

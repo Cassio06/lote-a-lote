@@ -1,35 +1,30 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { TodayReservationFilter } from './components/dashboard/todayReservations'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   clearAllPendingCommandMarkers,
   clearPendingCommandMarker,
   loadPendingCommandMarker,
 } from './acquisitions/pendingCommandStorage'
-import { createSupabaseAcquisitionsService } from './acquisitions/supabaseAcquisitionsService'
 import type {
   AcquisitionsService,
   IdempotentCommandType,
   ReconciledCommandResult,
   ServiceResult,
 } from './acquisitions/types'
-import {
-  createSupabaseAnalyticsService,
-  createSupabaseBi02AnalyticsService,
-  createSupabaseBi03AnalyticsService,
-  createSupabaseBi04DashboardService,
-  type AnalyticsService,
-  type Bi02AnalyticsService,
-  type Bi03AnalyticsService,
-  type Bi04DashboardService,
-  type Bi04DrillDownLink,
-  type CompetenceMonthKey,
-  type MonthlyAnalyticsQuery,
+import type {
+  AnalyticsService,
+  Bi02AnalyticsService,
+  Bi03AnalyticsService,
+  Bi04DashboardService,
+  Bi04DrillDownLink,
+  CompetenceMonthKey,
+  MonthlyAnalyticsQuery,
 } from './analytics'
-import { createSupabaseStockAlertsService } from './alerts'
 import type { StockAlertsService } from './alerts'
 import { loadPendingPeriodClosingCommandMarker } from './analytics/pendingPeriodClosingCommandStorage'
 import { getAppConfig } from './app/config'
 import { readDashboardDestination } from './app/dashboardNavigation'
-import { MOBILE_NAV_ITEMS, NAV_GROUPS, NAV_ITEMS, type NavSectionId } from './app/navigation'
+import { MOBILE_NAV_ITEMS, MOBILE_MORE_ITEMS, NAV_GROUPS, NAV_ITEMS, type NavSectionId } from './app/navigation'
 import { createSupabaseAuthService } from './auth/supabaseAuthService'
 import type { AuthService } from './auth/types'
 import { useAuth } from './auth/useAuth'
@@ -49,34 +44,24 @@ import {
   WalletIcon,
 } from './components/Icons'
 import { LogoMark } from './components/brand/LogoMark'
-import { AcquisitionsSection } from './components/acquisitions/AcquisitionsSection'
 import {
-  StockAlertsSection,
   resetStockAlertsAppOpenEvaluations,
   useStockAlertsAppOpenEvaluation,
-  type StockAlertsViewState,
-} from './components/alerts'
-import { AnalyticsScreen, clearAllPendingPeriodClosingSessionState } from './components/analytics'
+} from './components/alerts/useStockAlertsAppOpenEvaluation'
+import type { StockAlertsViewState } from './components/alerts/StockAlertsSection'
 import type { Bi03PerformanceViewState } from './components/analytics/acquisition-performance'
-import { hasPeriodClosingWriteSupport } from './components/analytics/pendingPeriodClosingController'
-import { DashboardSection, type DashboardViewState } from './components/dashboard'
-import { useHomeStock } from './components/dashboard/useHomeStock'
-import { ExchangesSection } from './components/exchanges/ExchangesSection'
-import { resetAllPendingExchangeControllers } from './components/exchanges/pendingExchangeController'
-import { clearAllAdjustmentSessionState } from './components/adjustments'
-import { FinanceSection } from './components/finance/FinanceSection'
-import { resetAllPendingFinanceControllers } from './components/finance/pendingFinanceController'
-import { InventorySection } from './components/inventory/InventorySection'
-import {
-  MigrationSection,
-  type ParseBrowserMigrationBatch,
-} from './components/migration/MigrationSection'
-import { resetAllPendingMigrationControllers } from './components/migration/pendingMigrationController'
-import { resetAllPendingOpeningControllers } from './components/migration/pendingOpeningController'
-import { ReservationsSection } from './components/reservations/ReservationsSection'
-import { resetAllPendingReservationControllers } from './components/reservations/pendingReservationController'
-import { SalesSection } from './components/sales/SalesSection'
-import { resetAllPendingSaleControllers } from './components/sales/pendingSaleController'
+import { clearAllPendingPeriodClosingCommandMarkers } from './analytics/pendingPeriodClosingCommandStorage'
+import { clearAllPendingDisposalMarkers } from './components/adjustments/pendingDisposalStorage'
+import { clearSaleAdjustmentMarkers, hasPendingCommand, readPendingSections } from './app/pendingCommands'
+import { resetSectionControllers, resetPeriodClosingControllers } from './app/resetSectionControllers'
+import { AppErrorBoundary } from './app/AppErrorBoundary'
+import { lazySection, loadSectionModule } from './app/lazySection'
+import { SectionResources, SectionLoading } from './app/SectionResources'
+import { useSectionService } from './app/useSectionService'
+import { useIdleLogout } from './auth/useIdleLogout'
+import type { DashboardViewState } from './components/dashboard/DashboardSection'
+import type { HomeStock } from './components/dashboard/useHomeStock'
+import type { ParseBrowserMigrationBatch } from './components/migration/migrationModel'
 import { ITEM_CATEGORY_SUGGESTIONS } from './domain/acquisitions'
 import { DEFAULT_INVENTORY_QUERY } from './domain/inventory'
 import { withInventoryCategory } from './components/inventory/inventoryCategoryScope'
@@ -90,7 +75,6 @@ import {
   clearPendingTechnicalEventMarker,
   loadPendingTechnicalEventMarker,
 } from './inventory/pendingTechnicalEventStorage'
-import { createSupabaseInventoryService } from './inventory/supabaseInventoryService'
 import type {
   InventoryQuery,
   InventoryResult,
@@ -99,39 +83,106 @@ import type {
   TechnicalEventReconciliation,
 } from './inventory/types'
 import { clearAllPendingFinanceCommandMarkers } from './finance/pendingFinanceCommandStorage'
-import { createSupabaseFinanceService } from './finance/supabaseFinanceService'
 import type { FinanceService } from './finance/types'
 import {
   clearAllPendingReservationCommandMarkers,
   loadPendingReservationCommandMarker,
 } from './reservations/pendingReservationCommandStorage'
-import { createSupabaseReservationsService } from './reservations/supabaseReservationsService'
 import type { ReservationsService } from './reservations/types'
 import {
   clearAllPendingSaleCommandMarkers,
   loadPendingSaleCommandMarker,
 } from './sales/pendingSaleCommandStorage'
-import { createSupabaseSalesService } from './sales/supabaseSalesService'
 import type { SalesService } from './sales/types'
 import {
   clearAllPendingExchangeCommandMarkers,
   loadPendingExchangeCommandMarker,
 } from './exchanges/pendingExchangeCommandStorage'
-import { createSupabaseExchangesService } from './exchanges/supabaseExchangesService'
 import type { ExchangesService } from './exchanges/types'
 import { createAppSupabaseClient } from './lib/supabaseClient'
-import {
-  clearAllPendingMigrationCommandMarkers,
-  clearAllPendingOpeningCommandMarkers,
-  createSupabaseMigrationConfirmationService,
-  createSupabaseMigrationOpeningService,
-  loadPendingMigrationCommandMarker,
-  loadPendingOpeningCommandMarker,
-  parseBrowserMigrationBatch,
-  type MigrationConfirmationService,
-  type MigrationOpeningReviewService,
-  type MigrationOpeningService,
-} from './migration'
+import { clearAllPendingMigrationCommandMarkers, loadPendingMigrationCommandMarker } from './migration/pendingMigrationCommandStorage'
+import { clearAllPendingOpeningCommandMarkers, loadPendingOpeningCommandMarker } from './migration/pendingOpeningCommandStorage'
+import type { MigrationConfirmationService } from './migration/confirmationTypes'
+import type { MigrationOpeningReviewService, MigrationOpeningService } from './migration/openingTypes'
+import { ToastProvider } from './components/ui/Toast'
+
+type AppClient = ReturnType<typeof createAppSupabaseClient>
+
+const parseBrowserMigrationBatch: ParseBrowserMigrationBatch = async (...args) =>
+  (await import('./migration/fileParser')).parseBrowserMigrationBatch(...args)
+
+const loadAcquisitions = async (client: AppClient) =>
+  (await loadSectionModule(() => import('./acquisitions/supabaseAcquisitionsService'))).createSupabaseAcquisitionsService(client)
+
+const loadInventory = async (client: AppClient) =>
+  (await loadSectionModule(() => import('./inventory/supabaseInventoryService'))).createSupabaseInventoryService(client)
+
+const loadFinance = async (client: AppClient) =>
+  (await loadSectionModule(() => import('./finance/supabaseFinanceService'))).createSupabaseFinanceService(client)
+
+const loadReservations = async (client: AppClient, inventory: InventoryService | null) =>
+  inventory ? (await loadSectionModule(() => import('./reservations/supabaseReservationsService'))).createSupabaseReservationsService(client, inventory) : null
+
+const loadSales = async (client: AppClient, inventory: InventoryService | null) =>
+  inventory ? (await loadSectionModule(() => import('./sales/supabaseSalesService'))).createSupabaseSalesService(client, inventory) : null
+
+const loadExchanges = async (client: AppClient) =>
+  (await loadSectionModule(() => import('./exchanges/supabaseExchangesService'))).createSupabaseExchangesService(client)
+
+const loadMigrationConfirmation = async (client: AppClient) =>
+  (await loadSectionModule(() => import('./migration/supabaseMigrationConfirmationService'))).createSupabaseMigrationConfirmationService(client)
+
+const loadMigrationOpening = async (client: AppClient) =>
+  (await loadSectionModule(() => import('./migration/supabaseMigrationOpeningReviewService'))).createSupabaseMigrationOpeningService(client, { includeMonthlyHistoryProof: true })
+
+const loadAnalytics = async (client: AppClient) =>
+  (await loadSectionModule(() => import('./analytics/supabaseAnalyticsService'))).createSupabaseAnalyticsService(client)
+
+const loadBi02Analytics = async (client: AppClient) =>
+  (await loadSectionModule(() => import('./analytics/supabaseBi02AnalyticsService'))).createSupabaseBi02AnalyticsService(client)
+
+const loadBi03Analytics = async (client: AppClient) =>
+  (await loadSectionModule(() => import('./analytics/supabaseBi03AnalyticsService'))).createSupabaseBi03AnalyticsService(client)
+
+const loadStockAlerts = async (client: AppClient) =>
+  (await loadSectionModule(() => import('./alerts/supabaseStockAlertsService'))).createSupabaseStockAlertsService(client)
+
+const loadBi04Dashboard = async (client: AppClient) =>
+  (await loadSectionModule(() => import('./analytics/supabaseBi04DashboardService'))).createSupabaseBi04DashboardService(client)
+
+const HomeStockLoader = lazySection(() =>
+  import('./app/HomeStockLoader').then((module) => ({ default: module.HomeStockLoader })),
+)
+const AcquisitionsSection = lazySection(() =>
+  import('./components/acquisitions/AcquisitionsSection').then((module) => ({ default: module.AcquisitionsSection })),
+)
+const ExchangesSection = lazySection(() =>
+  import('./components/exchanges/ExchangesSection').then((module) => ({ default: module.ExchangesSection })),
+)
+const FinanceSection = lazySection(() =>
+  import('./components/finance/FinanceSection').then((module) => ({ default: module.FinanceSection })),
+)
+const InventorySection = lazySection(() =>
+  import('./components/inventory/InventorySection').then((module) => ({ default: module.InventorySection })),
+)
+const ReservationsSection = lazySection(() =>
+  import('./components/reservations/ReservationsSection').then((module) => ({ default: module.ReservationsSection })),
+)
+const SalesSection = lazySection(() =>
+  import('./components/sales/SalesSection').then((module) => ({ default: module.SalesSection })),
+)
+const StockAlertsSection = lazySection(() =>
+  import('./components/alerts/StockAlertsSection').then((module) => ({ default: module.StockAlertsSection })),
+)
+const AnalyticsScreen = lazySection(() =>
+  import('./components/analytics/AnalyticsScreen').then((module) => ({ default: module.AnalyticsScreen })),
+)
+const DashboardSection = lazySection(() =>
+  import('./components/dashboard/DashboardSection').then((module) => ({ default: module.DashboardSection })),
+)
+const MigrationSection = lazySection(() =>
+  import('./components/migration/MigrationSection').then((module) => ({ default: module.MigrationSection })),
+)
 
 export interface AppProps {
   readonly authServiceOverride?: AuthService | null
@@ -277,7 +328,17 @@ function executeReloadTechnicalReconcileOnce(
   return promise
 }
 
-export function App({
+export function App(props: AppProps = {}) {
+  return (
+    <AppErrorBoundary>
+      <ToastProvider>
+        <AppContent {...props} />
+      </ToastProvider>
+    </AppErrorBoundary>
+  )
+}
+
+function AppContent({
   authServiceOverride,
   acquisitionsServiceOverride,
   inventoryServiceOverride,
@@ -294,7 +355,7 @@ export function App({
   dashboardServiceOverride,
   parseBrowserMigrationBatchOverride,
   configurationIssueOverride,
-}: AppProps = {}) {
+}: AppProps) {
   const config = useMemo(() => getAppConfig(), [])
 
   const sharedSupabaseClient = useMemo(() => {
@@ -348,116 +409,6 @@ export function App({
     return createSupabaseAuthService(sharedSupabaseClient)
   }, [authServiceOverride, sharedSupabaseClient])
 
-  const acquisitionsService = useMemo(() => {
-    if (acquisitionsServiceOverride !== undefined) {
-      return acquisitionsServiceOverride
-    }
-    if (!sharedSupabaseClient) {
-      return null
-    }
-    return createSupabaseAcquisitionsService(sharedSupabaseClient)
-  }, [acquisitionsServiceOverride, sharedSupabaseClient])
-
-  const inventoryService = useMemo(() => {
-    if (inventoryServiceOverride !== undefined) {
-      return inventoryServiceOverride
-    }
-    if (!sharedSupabaseClient) {
-      return null
-    }
-    return createSupabaseInventoryService(sharedSupabaseClient)
-  }, [inventoryServiceOverride, sharedSupabaseClient])
-
-  const financeService = useMemo(() => {
-    if (financeServiceOverride !== undefined) {
-      return financeServiceOverride
-    }
-    if (!sharedSupabaseClient) {
-      return null
-    }
-    return createSupabaseFinanceService(sharedSupabaseClient)
-  }, [financeServiceOverride, sharedSupabaseClient])
-
-  const reservationsService = useMemo(() => {
-    if (reservationsServiceOverride !== undefined) {
-      return reservationsServiceOverride
-    }
-    if (!sharedSupabaseClient || !inventoryService) {
-      return null
-    }
-    return createSupabaseReservationsService(sharedSupabaseClient, inventoryService)
-  }, [inventoryService, reservationsServiceOverride, sharedSupabaseClient])
-
-  const salesService = useMemo(() => {
-    if (salesServiceOverride !== undefined) {
-      return salesServiceOverride
-    }
-    if (!sharedSupabaseClient || !inventoryService) {
-      return null
-    }
-    return createSupabaseSalesService(sharedSupabaseClient, inventoryService)
-  }, [inventoryService, salesServiceOverride, sharedSupabaseClient])
-
-  const exchangesService = useMemo(() => {
-    if (exchangesServiceOverride !== undefined) {
-      return exchangesServiceOverride
-    }
-    if (!sharedSupabaseClient) {
-      return null
-    }
-    return createSupabaseExchangesService(sharedSupabaseClient)
-  }, [exchangesServiceOverride, sharedSupabaseClient])
-
-  const migrationConfirmationService = useMemo(() => {
-    if (migrationConfirmationServiceOverride !== undefined) {
-      return migrationConfirmationServiceOverride
-    }
-    if (!sharedSupabaseClient) {
-      return null
-    }
-    return createSupabaseMigrationConfirmationService(sharedSupabaseClient)
-  }, [migrationConfirmationServiceOverride, sharedSupabaseClient])
-
-  const migrationOpeningService = useMemo<MigrationOpeningReviewService | MigrationOpeningService | null>(() => {
-    if (migrationOpeningReviewServiceOverride !== undefined) {
-      return migrationOpeningReviewServiceOverride
-    }
-    if (!sharedSupabaseClient) {
-      return null
-    }
-    return createSupabaseMigrationOpeningService(sharedSupabaseClient, { includeMonthlyHistoryProof: true })
-  }, [migrationOpeningReviewServiceOverride, sharedSupabaseClient])
-
-  const analyticsService = useMemo<AnalyticsService | null>(() => {
-    if (analyticsServiceOverride !== undefined) {
-      return analyticsServiceOverride
-    }
-    if (!sharedSupabaseClient) {
-      return null
-    }
-    return createSupabaseAnalyticsService(sharedSupabaseClient)
-  }, [analyticsServiceOverride, sharedSupabaseClient])
-
-  const rankingsService = useMemo<Bi02AnalyticsService | null>(() => {
-    if (rankingsServiceOverride !== undefined) return rankingsServiceOverride
-    return sharedSupabaseClient ? createSupabaseBi02AnalyticsService(sharedSupabaseClient) : null
-  }, [rankingsServiceOverride, sharedSupabaseClient])
-
-  const performanceService = useMemo<Bi03AnalyticsService | null>(() => {
-    if (performanceServiceOverride !== undefined) return performanceServiceOverride
-    return sharedSupabaseClient ? createSupabaseBi03AnalyticsService(sharedSupabaseClient) : null
-  }, [performanceServiceOverride, sharedSupabaseClient])
-
-  const stockAlertsService = useMemo<StockAlertsService | null>(() => {
-    if (stockAlertsServiceOverride !== undefined) return stockAlertsServiceOverride
-    return sharedSupabaseClient ? createSupabaseStockAlertsService(sharedSupabaseClient) : null
-  }, [sharedSupabaseClient, stockAlertsServiceOverride])
-
-  const dashboardService = useMemo(() => {
-    if (dashboardServiceOverride !== undefined) return dashboardServiceOverride
-    return sharedSupabaseClient ? createSupabaseBi04DashboardService(sharedSupabaseClient) : null
-  }, [dashboardServiceOverride, sharedSupabaseClient])
-
   const configurationIssue =
     configurationIssueOverride !== undefined
       ? configurationIssueOverride
@@ -501,6 +452,7 @@ export function App({
     | { readonly kind: 'alertas' }
   >(null)
   const [selectedObligationId, setSelectedObligationId] = useState<string | null>(null)
+  const [reservationsInitialFilter, setReservationsInitialFilter] = useState<TodayReservationFilter>()
   const [reservationsInitialId, setReservationsInitialId] = useState<string | null>(null)
   const [reservationsInitialItemIds, setReservationsInitialItemIds] = useState<
     readonly string[] | undefined
@@ -589,6 +541,68 @@ export function App({
       ? `${authenticatedUserId}:${authenticatedCompanyId}`
       : null
 
+  const pending = authenticatedUserId && authenticatedCompanyId
+    ? readPendingSections(authenticatedUserId, authenticatedCompanyId)
+    : null
+
+  const acquisitionsResource = useSectionService(sharedSupabaseClient, acquisitionsServiceOverride,
+    Boolean(authenticatedScope && (activeSection === 'aquisicoes' || pending?.acquisitions)), loadAcquisitions)
+  const acquisitionsService = acquisitionsResource.value
+  const inventoryResource = useSectionService(sharedSupabaseClient, inventoryServiceOverride,
+    Boolean(authenticatedScope && (activeSection === 'estoque' || pending?.price || pending?.technical || pending?.reservations || pending?.sales || activeSection === 'inicio' || activeSection === 'reservas' || activeSection === 'vendas')), loadInventory)
+  const inventoryService = inventoryResource.value
+  const financeResource = useSectionService(sharedSupabaseClient, financeServiceOverride,
+    Boolean(authenticatedScope && (activeSection === 'financeiro' || activeSection === 'aquisicoes')), loadFinance)
+  const financeService = financeResource.value
+  const reservationsResource = useSectionService(sharedSupabaseClient, reservationsServiceOverride,
+    Boolean(authenticatedScope && inventoryService && (activeSection === 'reservas' || pending?.reservations || activeSection === 'inicio')), loadReservations, inventoryService)
+  const reservationsService = reservationsResource.value
+  const salesResource = useSectionService(sharedSupabaseClient, salesServiceOverride,
+    Boolean(authenticatedScope && inventoryService && (activeSection === 'vendas' || pending?.sales)), loadSales, inventoryService)
+  const salesService = salesResource.value
+  const exchangesResource = useSectionService(sharedSupabaseClient, exchangesServiceOverride,
+    Boolean(authenticatedScope && (activeSection === 'trocas' || pending?.exchanges)), loadExchanges)
+  const exchangesService = exchangesResource.value
+  const migrationConfirmationResource = useSectionService(sharedSupabaseClient, migrationConfirmationServiceOverride,
+    Boolean(authenticatedScope && (activeSection === 'importacao' || pending?.migration)), loadMigrationConfirmation)
+  const migrationConfirmationService = migrationConfirmationResource.value
+  const migrationOpeningResource = useSectionService(sharedSupabaseClient, migrationOpeningReviewServiceOverride,
+    Boolean(authenticatedScope && (activeSection === 'importacao' || pending?.opening)), loadMigrationOpening)
+  const migrationOpeningService = migrationOpeningResource.value
+  const analyticsResource = useSectionService(sharedSupabaseClient, analyticsServiceOverride,
+    Boolean(authenticatedScope && (activeSection === 'inteligencia' || pending?.periodClosing)), loadAnalytics)
+  const analyticsService = analyticsResource.value
+  const rankingsResource = useSectionService(sharedSupabaseClient, rankingsServiceOverride,
+    Boolean(authenticatedScope && (activeSection === 'inteligencia')), loadBi02Analytics)
+  const rankingsService = rankingsResource.value
+  const performanceResource = useSectionService(sharedSupabaseClient, performanceServiceOverride,
+    Boolean(authenticatedScope && (activeSection === 'inteligencia')), loadBi03Analytics)
+  const performanceService = performanceResource.value
+  const stockAlertsResource = useSectionService(sharedSupabaseClient, stockAlertsServiceOverride,
+    Boolean(authenticatedScope), loadStockAlerts)
+  const stockAlertsService = stockAlertsResource.value
+  const dashboardResource = useSectionService(sharedSupabaseClient, dashboardServiceOverride,
+    Boolean(authenticatedScope && (activeSection === 'inicio')), loadBi04Dashboard)
+  const dashboardService = dashboardResource.value
+
+  const currentResources = {
+    inicio: [dashboardResource, inventoryResource, reservationsResource],
+    aquisicoes: [acquisitionsResource, financeResource],
+    estoque: [inventoryResource],
+    financeiro: [financeResource],
+    reservas: [inventoryResource, reservationsResource],
+    vendas: [inventoryResource, salesResource],
+    trocas: [exchangesResource],
+    importacao: [migrationConfirmationResource, migrationOpeningResource],
+    inteligencia: [analyticsResource, rankingsResource, performanceResource],
+    alertas: [stockAlertsResource],
+  }[activeSection]
+
+  const hadAuthenticatedSession = useRef(false)
+  useEffect(() => {
+    if (authenticatedScope) hadAuthenticatedSession.current = true
+  }, [authenticatedScope])
+
   // Limpa marcadores opacos sempre que não houver sessão autorizada ativa (logout/expiração/visitante).
   useEffect(() => {
     if (
@@ -611,19 +625,18 @@ export function App({
       clearAllPendingPriceChangeMarkers()
       clearAllPendingTechnicalEventMarkers()
       clearAllPendingFinanceCommandMarkers()
-      resetAllPendingFinanceControllers()
+      clearAllPendingDisposalMarkers()
+      clearSaleAdjustmentMarkers()
+      if (hadAuthenticatedSession.current) {
+        hadAuthenticatedSession.current = false
+        void resetSectionControllers()
+      }
       clearAllPendingReservationCommandMarkers()
-      resetAllPendingReservationControllers()
       clearAllPendingSaleCommandMarkers()
-      resetAllPendingSaleControllers()
-      clearAllAdjustmentSessionState()
       clearAllPendingExchangeCommandMarkers()
-      resetAllPendingExchangeControllers()
       clearAllPendingMigrationCommandMarkers()
-      resetAllPendingMigrationControllers()
       clearAllPendingOpeningCommandMarkers()
-      resetAllPendingOpeningControllers()
-      clearAllPendingPeriodClosingSessionState()
+      clearAllPendingPeriodClosingCommandMarkers()
       // Sem sessão autorizada, a verificação de alertas recomeça do zero no próximo acesso.
       if (stockAlertsService) resetStockAlertsAppOpenEvaluations(stockAlertsService)
     }
@@ -639,7 +652,8 @@ export function App({
       lastAuthenticatedScopeRef.current !== authenticatedScope
     ) {
       handledPeriodClosingReloadKeyRef.current = null
-      clearAllPendingPeriodClosingSessionState()
+      clearAllPendingPeriodClosingCommandMarkers()
+      void resetPeriodClosingControllers()
       // A verificação dos alertas pertence ao par usuário/empresa anterior; a do novo par começa limpa.
       if (stockAlertsService) resetStockAlertsAppOpenEvaluations(stockAlertsService)
     }
@@ -692,7 +706,7 @@ export function App({
       if (!checkRes.ok) {
         if (checkRes.code === 'session_expired') {
           clearAllPendingCommandMarkers()
-          clearAllPendingPeriodClosingSessionState()
+          clearAllPendingPeriodClosingCommandMarkers()
           await authSignOut({ notice: SESSION_EXPIRED_NOTICE })
           return
         }
@@ -807,7 +821,7 @@ export function App({
         if (checkRes.code === 'session_expired') {
           clearAllPendingCommandMarkers()
           clearAllPendingPriceChangeMarkers()
-          clearAllPendingPeriodClosingSessionState()
+          clearAllPendingPeriodClosingCommandMarkers()
           await authSignOut({ notice: SESSION_EXPIRED_NOTICE })
           return
         }
@@ -918,7 +932,7 @@ export function App({
           clearAllPendingCommandMarkers()
           clearAllPendingPriceChangeMarkers()
           clearAllPendingTechnicalEventMarkers()
-          clearAllPendingPeriodClosingSessionState()
+          clearAllPendingPeriodClosingCommandMarkers()
           await authSignOut({ notice: SESSION_EXPIRED_NOTICE })
           return
         }
@@ -1145,7 +1159,8 @@ export function App({
       !authenticatedUserId ||
       !authenticatedCompanyId ||
       !analyticsService ||
-      !hasPeriodClosingWriteSupport(analyticsService)
+      typeof analyticsService.reviewPeriodClosing !== 'function' ||
+      typeof analyticsService.confirmPeriodClosing !== 'function'
     ) {
       return
     }
@@ -1228,6 +1243,7 @@ export function App({
       setInventoryReconcileFeedback(null)
     }
     if (sectionId === 'reservas') {
+      setReservationsInitialFilter(undefined)
       setReservationsInitialId(null)
       setReservationsInitialItemIds(undefined)
       setReservationsInitialView(undefined)
@@ -1471,6 +1487,7 @@ export function App({
   }, [returnItemOrigin])
 
   const handleReserveItemFromInventory = useCallback((itemId: string) => {
+    setReservationsInitialFilter(undefined)
     setReservationsInitialId(null)
     setReservationsInitialItemIds([itemId])
     setReservationsInitialView('create')
@@ -1478,7 +1495,13 @@ export function App({
     setActiveSection('reservas')
   }, [])
 
+  const handleOpenReservationsFromDashboard = useCallback((filter: TodayReservationFilter) => {
+    handleSelectNavSection('reservas')
+    setReservationsInitialFilter(filter)
+  }, [handleSelectNavSection])
+
   const handleOpenReservationsFromInventory = useCallback(() => {
+    setReservationsInitialFilter(undefined)
     setReservationsInitialId(null)
     setReservationsInitialItemIds(undefined)
     setReservationsInitialView('list')
@@ -1487,6 +1510,7 @@ export function App({
   }, [])
 
   const handleOpenReservationFromFinance = useCallback((reservationId: string) => {
+    setReservationsInitialFilter(undefined)
     setReservationsInitialId(reservationId)
     setReservationsInitialItemIds(undefined)
     setReservationsInitialView(undefined)
@@ -1496,6 +1520,7 @@ export function App({
 
   const handleOpenOriginReservationFromSale = useCallback((reservationId: string) => {
     clearOneShotSaleComposerProps()
+    setReservationsInitialFilter(undefined)
     setReservationsInitialId(reservationId)
     setReservationsInitialItemIds(undefined)
     setReservationsInitialView(undefined)
@@ -1507,6 +1532,7 @@ export function App({
     if (reservationsReturnOrigin?.kind === 'estoque') {
       const targetItemId = reservationsReturnOrigin.itemId
       setReservationsReturnOrigin(null)
+      setReservationsInitialFilter(undefined)
       setReservationsInitialId(null)
       setReservationsInitialItemIds(undefined)
       setReservationsInitialView(undefined)
@@ -1518,6 +1544,7 @@ export function App({
     }
     if (reservationsReturnOrigin?.kind === 'vendas') {
       setReservationsReturnOrigin(null)
+      setReservationsInitialFilter(undefined)
       setReservationsInitialId(null)
       setReservationsInitialItemIds(undefined)
       setReservationsInitialView(undefined)
@@ -1525,6 +1552,7 @@ export function App({
       return
     }
     setReservationsReturnOrigin(null)
+    setReservationsInitialFilter(undefined)
     setReservationsInitialId(null)
     setReservationsInitialItemIds(undefined)
     setReservationsInitialView(undefined)
@@ -1642,6 +1670,7 @@ export function App({
       setSalesInitialItemIds(undefined)
       setSalesInitialReservationId(null)
       setSalesInitialView(undefined)
+      setReservationsInitialFilter(undefined)
       setReservationsInitialId(targetResId)
       setReservationsInitialItemIds(undefined)
       setReservationsInitialView(undefined)
@@ -1967,24 +1996,22 @@ export function App({
     clearAllPendingPriceChangeMarkers()
     clearAllPendingTechnicalEventMarkers()
     clearAllPendingFinanceCommandMarkers()
-    resetAllPendingFinanceControllers()
+    clearAllPendingDisposalMarkers()
+    clearSaleAdjustmentMarkers()
+    hadAuthenticatedSession.current = false
+    const controllerCleanup = resetSectionControllers()
     clearAllPendingReservationCommandMarkers()
-    resetAllPendingReservationControllers()
     clearAllPendingSaleCommandMarkers()
-    resetAllPendingSaleControllers()
-    clearAllAdjustmentSessionState()
     clearAllPendingExchangeCommandMarkers()
-    resetAllPendingExchangeControllers()
     clearAllPendingMigrationCommandMarkers()
-    resetAllPendingMigrationControllers()
     clearAllPendingOpeningCommandMarkers()
-    resetAllPendingOpeningControllers()
-    clearAllPendingPeriodClosingSessionState()
+    clearAllPendingPeriodClosingCommandMarkers()
     if (stockAlertsService) resetStockAlertsAppOpenEvaluations(stockAlertsService)
     setRecoveredDetail(null)
     setReturnAcqOrigin(null)
     setReturnItemOrigin(null)
     setSelectedObligationId(null)
+    setReservationsInitialFilter(undefined)
     setReservationsInitialId(null)
     setReservationsInitialItemIds(undefined)
     setReservationsInitialView(undefined)
@@ -2014,6 +2041,7 @@ export function App({
     setAlertsView(null)
     try {
       await authSignOut(notice === null ? undefined : { notice })
+      await controllerCleanup
       setActiveSection('inicio')
     } finally {
       signingOutRef.current = false
@@ -2028,13 +2056,30 @@ export function App({
     void resetAndSignOut(SESSION_EXPIRED_NOTICE)
   }, [resetAndSignOut])
 
-  const homeStock = useHomeStock({
-    scope: signingOut || !dashboardService ? null : analyticsScope,
-    companyId: authenticatedCompanyId,
-    service: inventoryService,
-    revision: stockRevision,
-    onSessionExpired: handleSessionExpired,
-  })
+  useIdleLogout(authenticatedUserId, hasPendingCommand, resetAndSignOut)
+
+  const [homeStockSnapshot, setHomeStockSnapshot] = useState<{
+    scope: string | null
+    service: InventoryService | null
+    revision: number
+    value: HomeStock
+  } | null>(null)
+  const updateHomeStock = useCallback((value: HomeStock) => {
+    setHomeStockSnapshot((previous) => {
+      if (previous?.scope === analyticsScope && previous.service === inventoryService &&
+          previous.revision === stockRevision && previous.value.status === value.status) {
+        if (previous.value.status === 'unsupported' || value.status === 'unsupported') return previous
+        if (previous.value.readAttention === value.readAttention &&
+            (previous.value.status !== 'ready' || value.status !== 'ready' ||
+             previous.value.counts === value.counts)) return previous
+      }
+      return { scope: analyticsScope, service: inventoryService, revision: stockRevision, value }
+    })
+  }, [analyticsScope, inventoryService, stockRevision])
+  const homeStock: HomeStock = homeStockSnapshot?.scope === analyticsScope &&
+    homeStockSnapshot.service === inventoryService && homeStockSnapshot.revision === stockRevision
+    ? homeStockSnapshot.value
+    : { status: 'unsupported' }
   const stalledCount = homeStock.status === 'ready' ? (homeStock.counts[2] ?? 0) + (homeStock.counts[3] ?? 0) : null
   const openHomeStockItem = useCallback((itemId: string) => {
     handleDashboardLink({
@@ -2109,13 +2154,27 @@ export function App({
   }
 
   const { company, user } = auth.state
-  const activeNavItem = NAV_ITEMS.find((item) => item.id === activeSection) ?? NAV_ITEMS[0]!
+  const alertCountLabel = alertsQueueLabel(alertsQueueCount)
 
   return (
     <div className="min-h-dvh bg-[var(--hm-bg)] text-[var(--hm-text)]">
       <a href="#conteudo-principal" className="hm-skip-link">
-        Pular para o conteúdo principal
+        Pular para o conteúdo
       </a>
+      {dashboardService && inventoryService ? (
+        <AppErrorBoundary key={authenticatedScope} fallback={null}>
+          <Suspense fallback={null}>
+            <HomeStockLoader
+              scope={analyticsScope}
+              companyId={authenticatedCompanyId}
+              service={inventoryService}
+              revision={stockRevision}
+              onSessionExpired={handleSessionExpired}
+              onChange={updateHomeStock}
+            />
+          </Suspense>
+        </AppErrorBoundary>
+      ) : null}
 
       <div className="flex min-h-dvh w-full flex-col lg:flex-row">
         {/* Navegação lateral: PC e notebook */}
@@ -2142,7 +2201,7 @@ export function App({
               className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-[var(--hm-action)] px-3.5 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] transition-colors hover:bg-[var(--hm-action-hover)] cursor-pointer"
             >
               <PlusIcon className="h-4 w-4 shrink-0" />
-              <span>Nova aquisição</span>
+              <span>Nova compra</span>
               <kbd aria-hidden="true" className="ml-auto rounded border border-current px-1.5 font-mono text-xs after:content-['A']" />
             </button>
           </div>
@@ -2206,31 +2265,25 @@ export function App({
 
         {/* Coluna principal */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className={`sticky top-0 z-30 border-b border-[var(--hm-border)] bg-[var(--hm-sidebar)]/95 backdrop-blur-xs ${activeSection === 'inicio' ? 'lg:hidden' : ''}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-6 lg:px-8">
-              <div className="flex min-w-0 items-center gap-2.5">
+          <header className="sticky top-0 z-30 border-b border-[var(--hm-border)] bg-[var(--hm-sidebar)]/95 backdrop-blur-xs lg:hidden">
+            <div className="flex items-center justify-between gap-2 px-3 py-2 sm:px-6">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <LogoMark size={36} className="shrink-0 lg:hidden" />
                 <div className="min-w-0">
                   <p className="truncate text-sm font-bold text-[var(--hm-text)] lg:hidden">
                     {company.companyName}
                   </p>
-                  <p className="hidden text-sm font-semibold text-[var(--hm-text)] lg:block">
-                    {activeNavItem.label}
-                  </p>
-                  {activeSection !== 'inicio' ? (
-                    <p className="truncate text-xs text-[var(--hm-text-secondary)]">{activeNavItem.description}</p>
-                  ) : null}
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
                   onClick={handleOpenNewAcquisition}
-                  className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg bg-[var(--hm-action)] px-3 py-2 text-xs font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] lg:hidden cursor-pointer"
+                  className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border border-[var(--hm-control-border)] px-3 py-2 text-xs font-semibold text-[var(--hm-text)] hover:border-[var(--hm-action)] lg:hidden cursor-pointer"
                 >
                   <PlusIcon className="h-4 w-4 shrink-0" />
-                  <span>Nova</span>
+                  <span>Nova compra</span>
                 </button>
                 <button
                   type="button"
@@ -2260,13 +2313,19 @@ export function App({
                     handleSelectNavSection('inicio')
                   }}
                 >
-                  Voltar ao Painel
+                  Voltar ao início
                 </button>
                 {destination?.notice ? (
                   <p role="status" className="text-sm text-[var(--hm-text-secondary)]">{destination.notice}</p>
                 ) : null}
               </div>
             ) : null}
+            <AppErrorBoundary
+              key={`${authenticatedScope}:${activeSection}`}
+              onRetry={() => currentResources.forEach((resource) => resource.retry?.())}
+            >
+              <Suspense fallback={<SectionLoading />}>
+                <SectionResources resources={currentResources}>
             {activeSection === 'inicio' && dashboardService ? (
               <DashboardSection
                 userId={user.id}
@@ -2275,6 +2334,8 @@ export function App({
                 timezone={company.timezone}
                 service={dashboardService}
                 stock={homeStock}
+                reservationsService={reservationsService}
+                onOpenReservations={handleOpenReservationsFromDashboard}
                 onOpenStockItem={openHomeStockItem}
                 onRefreshStock={refreshStock}
                 categoryOptions={ITEM_CATEGORY_SUGGESTIONS}
@@ -2282,33 +2343,19 @@ export function App({
                 onNavigate={handleDashboardLink}
                 initialView={dashboardView?.scopeKey === analyticsScope ? dashboardView : undefined}
                 onViewChange={setDashboardView}
-                additionalNavigation={(
-                  <nav aria-label="Outros módulos" className="flex flex-wrap gap-2">
-                    {([
-                      ['trocas', 'Abrir trocas'],
-                      ['alertas', 'Abrir alertas'],
-                      ['importacao', 'Importar planilhas'],
-                    ] as const).map(([section, label]) => {
-                      const counts = section === 'alertas' ? alertsQueueLabel(alertsQueueCount) : null
-                      return (
-                        <button
-                          key={section}
-                          type="button"
-                          aria-label={counts ? `${label}, ${counts}` : undefined}
-                          onClick={() => handleSelectNavSection(section)}
-                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] px-3 text-sm font-semibold text-[var(--hm-text-secondary)] hover:border-[var(--hm-border-strong)]"
-                        >
-                          {label}
-                          {counts ? (
-                            <span data-testid="alertas-contador-inicio" aria-hidden="true" className="hm-badge-action rounded-full px-2 text-xs">
-                              {alertsQueueCount}
-                            </span>
-                          ) : null}
-                        </button>
-                      )
-                    })}
-                  </nav>
-                )}
+                additionalNavigation={alertCountLabel ? (
+                  <button
+                    type="button"
+                    aria-label={`Abrir alertas, ${alertCountLabel}`}
+                    onClick={() => handleSelectNavSection('alertas')}
+                    className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[var(--hm-border)] px-3 text-sm font-semibold text-[var(--hm-text-secondary)] hover:border-[var(--hm-border-strong)]"
+                  >
+                    Abrir alertas
+                    <span data-testid="alertas-contador-inicio" aria-hidden="true" className="hm-badge-action rounded-full px-2 text-xs">
+                      {alertsQueueCount}
+                    </span>
+                  </button>
+                ) : undefined}
               />
             ) :
             activeSection === 'inicio' ? (
@@ -2341,75 +2388,14 @@ export function App({
                           <PlusIcon className="h-4 w-4 shrink-0" />
                           <span>Registrar aquisição</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectNavSection('estoque')}
-                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
-                        >
-                          <PackageIcon className="h-4 w-4 shrink-0" />
-                          <span>Consultar estoque</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectNavSection('aquisicoes')}
-                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
-                        >
-                          <LayersIcon className="h-4 w-4 shrink-0" />
-                          <span>Ver aquisições</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectNavSection('reservas')}
-                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
-                        >
-                          <BookmarkIcon className="h-4 w-4 shrink-0" />
-                          <span>Abrir reservas</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectNavSection('vendas')}
-                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
-                        >
-                          <ShoppingBagIcon className="h-4 w-4 shrink-0" />
-                          <span>Abrir vendas</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectNavSection('trocas')}
-                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
-                        >
-                          <SwapIcon className="h-4 w-4 shrink-0" />
-                          <span>Abrir trocas</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectNavSection('financeiro')}
-                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
-                        >
-                          <WalletIcon className="h-4 w-4 shrink-0" />
-                          <span>Abrir financeiro</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectNavSection('inteligencia')}
-                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
-                        >
-                          <ChartIcon className="h-4 w-4 shrink-0" />
-                          <span>Abrir inteligência</span>
-                        </button>
-                        <button
+                        {alertCountLabel ? <button
                           type="button"
                           onClick={() => handleSelectNavSection('alertas')}
-                          aria-label={
-                            alertsQueueLabel(alertsQueueCount)
-                              ? `Abrir alertas, ${alertsQueueLabel(alertsQueueCount)}`
-                              : undefined
-                          }
+                          aria-label={`Abrir alertas, ${alertCountLabel}`}
                           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
                         >
                           <AlertTriangleIcon className="h-4 w-4 shrink-0" />
                           <span>Abrir alertas</span>
-                          {alertsQueueLabel(alertsQueueCount) ? (
                             <span
                               data-testid="alertas-contador-inicio"
                               aria-hidden="true"
@@ -2417,16 +2403,7 @@ export function App({
                             >
                               {alertsQueueCount}
                             </span>
-                          ) : null}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectNavSection('importacao')}
-                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--hm-border)] bg-[var(--hm-surface-subtle)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-text)] hover:border-[var(--hm-border-strong)] cursor-pointer"
-                        >
-                          <UploadIcon className="h-4 w-4 shrink-0" />
-                          <span>Importar planilhas</span>
-                        </button>
+                        </button> : null}
                       </div>
                     </div>
 
@@ -2441,22 +2418,12 @@ export function App({
                     id="titulo-operacao-disponivel"
                     className="text-base font-semibold text-[var(--hm-text)]"
                   >
-                    Operações disponíveis nesta etapa (EST-01 a EST-03, FIN-01, NEG-01 a NEG-03 e MIG-01)
+                    O que você pode fazer
                   </h2>
                   <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[var(--hm-text-secondary)]">
-                    Os módulos de <strong>Aquisições</strong>, <strong>Estoque</strong>,{' '}
-                    <strong>Reservas</strong>, <strong>Vendas</strong>, <strong>Trocas</strong> e{' '}
-                    <strong>Financeiro</strong> operam sobre o banco autorizado com cadastro de
-                    lotes, alocação de custo em centavos, busca e filtros combinados, histórico
-                    auditável de preço anunciado, inspeções e custos diretos pré-venda, reservas com
-                    sinal e conversão integral em venda, vendas diretas e em kit com recebíveis,
-                    retenção na fonte e liquidação de encargos, e trocas rastreáveis 1:1 ou
-                    multi-unidade com volta, custo carregado líquido e linhagem multi-salto. O
-                    módulo de <strong>Importação</strong> (MIG-01) oferece prévia local em memória
-                    de planilhas XLSX e CSV sem gravação operacional. Estornos (NEG-04), efetivação
-                    de importação (MIG-02/03) e módulos complementares chegam nas próximas etapas. O
-                    módulo de <strong>Inteligência</strong> (BI-01) mostra o resultado mensal por
-                    competência, com o caixa efetivo separado e a fonte de cada número.
+                    Registre compras, acompanhe as unidades em estoque, faça reservas e registre vendas
+                    ou trocas. No Financeiro, consulte o que entrou e saiu do caixa. Em Inteligência,
+                    veja o resultado de cada mês. Em Importação, revise seus dados antes de gravar.
                   </p>
                 </section>
               </div>
@@ -2591,6 +2558,7 @@ export function App({
                 initialReservationId={reservationsInitialId}
                 initialItemIds={reservationsInitialItemIds}
                 initialView={reservationsInitialView}
+                initialFilter={reservationsInitialFilter}
                 detailBackLabel={
                   reservationsReturnOrigin?.kind === 'financeiro'
                     ? 'Voltar ao financeiro'
@@ -2733,16 +2701,62 @@ export function App({
                 }
               />
             ) : null}
+                </SectionResources>
+              </Suspense>
+            </AppErrorBoundary>
           </main>
         </div>
       </div>
 
-      {/* Navegação inferior: celular e telas menores que lg (6 destinos em uma fileira a 320 px) */}
+      <MobileNavigation activeSection={activeSection} alertsQueueCount={alertsQueueCount} onSelect={handleSelectNavSection} />
+    </div>
+  )
+}
+
+function MobileNavigation({ activeSection, alertsQueueCount, onSelect }: {
+  activeSection: NavSectionId
+  alertsQueueCount: number | null
+  onSelect: (section: NavSectionId) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const lastRef = useRef<HTMLButtonElement>(null)
+  const queueLabel = alertsQueueLabel(alertsQueueCount)
+  const moreIsCurrent = MOBILE_MORE_ITEMS.some((item) => item.id === activeSection)
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const dialog = dialogRef.current!
+    const trigger = triggerRef.current
+    dialog.showModal()
+    closeRef.current?.focus()
+    const desktop = window.matchMedia?.('(min-width: 64rem)')
+    const closeOnDesktop = () => {
+      if (desktop?.matches) setOpen(false)
+    }
+    desktop?.addEventListener('change', closeOnDesktop)
+    return () => {
+      desktop?.removeEventListener('change', closeOnDesktop)
+      dialog.close()
+      trigger?.focus()
+    }
+  }, [open])
+
+  const itemClass = (current: boolean) => current
+    ? 'bg-[var(--hm-action-soft)] text-[var(--hm-action-soft-text)]'
+    : 'text-[var(--hm-text-secondary)] hover:bg-[var(--hm-surface-subtle)] hover:text-[var(--hm-text)]'
+  const barButton = 'flex min-h-12 min-w-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10px] font-semibold leading-tight transition-colors sm:gap-1 sm:px-2 sm:text-xs'
+  const badge = queueLabel && <span aria-hidden="true" className="hm-mobile-nav-badge">{alertsQueueCount}</span>
+
+  return (
+    <>
       <nav
         aria-label="Navegação inferior"
         className="hm-safe-bottom fixed inset-x-0 bottom-0 z-40 border-t border-[var(--hm-border)] bg-[var(--hm-sidebar)]/95 backdrop-blur-xs lg:hidden"
       >
-        <div className="mx-auto grid max-w-lg grid-cols-6 gap-0.5 px-1 pt-1.5 sm:gap-1 sm:px-2">
+        <div className="mx-auto grid max-w-lg grid-cols-5 gap-0.5 px-1 pt-1.5 sm:gap-1 sm:px-2">
           {MOBILE_NAV_ITEMS.map((item) => {
             const isCurrent = activeSection === item.id
             return (
@@ -2750,22 +2764,88 @@ export function App({
                 key={item.id}
                 type="button"
                 aria-current={isCurrent ? 'page' : undefined}
-                onClick={() => handleSelectNavSection(item.id)}
-                className={[
-                  'flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1.5 text-[10px] leading-tight font-semibold transition-colors sm:gap-1 sm:px-2 sm:text-xs cursor-pointer',
-                  isCurrent
-                    ? 'bg-[var(--hm-action-soft)] text-[var(--hm-action-soft-text)]'
-                    : 'text-[var(--hm-text-secondary)] hover:bg-[var(--hm-surface-subtle)] hover:text-[var(--hm-text)]',
-                ].join(' ')}
+                onClick={() => onSelect(item.id)}
+                className={barButton + ' ' + itemClass(isCurrent)}
               >
                 {renderNavIcon(item.id)}
                 <span className="max-w-full truncate">{item.label}</span>
               </button>
             )
           })}
+          <button
+            ref={triggerRef}
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-controls="mobile-more"
+            aria-current={moreIsCurrent ? 'page' : undefined}
+            aria-label={queueLabel ? `Mais, ${queueLabel}` : undefined}
+            onClick={() => setOpen(true)}
+            className={barButton + ' ' + itemClass(moreIsCurrent)}
+          >
+            <span className="relative">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5">
+                <circle cx="5" cy="12" r="1.75" />
+                <circle cx="12" cy="12" r="1.75" />
+                <circle cx="19" cy="12" r="1.75" />
+              </svg>
+              {badge}
+            </span>
+            <span>Mais</span>
+          </button>
         </div>
       </nav>
-    </div>
+      <dialog
+        ref={dialogRef}
+        id="mobile-more"
+        aria-labelledby="mobile-more-title"
+        className="hm-mobile-sheet"
+        onCancel={(event) => {
+          event.preventDefault()
+          setOpen(false)
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) setOpen(false)
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Tab') return
+          if (event.shiftKey && event.target === closeRef.current) {
+            event.preventDefault()
+            lastRef.current?.focus()
+          } else if (!event.shiftKey && event.target === lastRef.current) {
+            event.preventDefault()
+            closeRef.current?.focus()
+          }
+        }}
+      >
+        <div className="hm-mobile-sheet-panel hm-safe-bottom">
+          <div className="flex items-center justify-between gap-3 px-2">
+            <h2 id="mobile-more-title" className="text-base font-semibold">Mais seções</h2>
+            <button ref={closeRef} type="button" className="min-h-11 rounded-lg px-3 text-sm" onClick={() => setOpen(false)}>
+              Fechar
+            </button>
+          </div>
+          {MOBILE_MORE_ITEMS.map((item, index) => (
+            <button
+              key={item.id}
+              ref={index === MOBILE_MORE_ITEMS.length - 1 ? lastRef : undefined}
+              type="button"
+              aria-current={activeSection === item.id ? 'page' : undefined}
+              aria-label={item.id === 'alertas' && queueLabel ? `Alertas, ${queueLabel}` : undefined}
+              onClick={() => {
+                setOpen(false)
+                onSelect(item.id)
+              }}
+              className={'flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-left text-sm font-semibold ' + itemClass(activeSection === item.id)}
+            >
+              {renderNavIcon(item.id)}
+              <span>{item.label}</span>
+              {item.id === 'alertas' && badge}
+            </button>
+          ))}
+        </div>
+      </dialog>
+    </>
   )
 }
 

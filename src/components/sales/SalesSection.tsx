@@ -1,3 +1,5 @@
+import { useToast } from '../ui/Toast'
+import '../reservations/operationsLayout.css'
 import { PageHeader } from '../layout/PageHeader'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_SALE_LIST_QUERY, type SaleListQuery } from '../../domain/sales'
@@ -11,7 +13,7 @@ import {
   useAdjustmentSnapshot,
   type ItemVersionSource,
 } from '../adjustments'
-import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
+import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { LegacySalesView } from './LegacySalesView'
 import { AlertTriangleIcon, ArrowLeftIcon, CheckCircleIcon } from '../Icons'
 import { ConversionSaleView } from './ConversionSaleView'
@@ -168,15 +170,38 @@ function SalesWorkspace({
   }
 
   const resolutionRef = useRef<HTMLDivElement>(null)
+  const { show } = useToast()
+  const notifiedConfirmation = useRef(snapshot.confirmed)
+  const notifiedAdjustment = useRef(adjustmentSnapshot?.confirmed ?? 0)
   const seenResolutionId = useRef(resolution?.id ?? null)
 
   useEffect(() => {
+    if (!adjustmentSnapshot?.resolution || adjustmentSnapshot.confirmed === notifiedAdjustment.current) return
+    notifiedAdjustment.current = adjustmentSnapshot.confirmed
+    show({
+      record_sale_adjustment: 'Ajuste da venda salvo.',
+      record_sale_refund: 'Devolução da venda salva.',
+      record_sale_charge_recovery: 'Recuperação da taxa salva.',
+    }[adjustmentSnapshot.resolution.commandType], 'success')
+  }, [adjustmentSnapshot, show])
+
+  useEffect(() => {
+    if (resolution && notifiedConfirmation.current !== snapshot.confirmed) {
+      notifiedConfirmation.current = snapshot.confirmed
+      const message = {
+        confirm_sale: 'Venda salva.',
+        record_sale_receipt: 'Recebimento salvo.',
+        record_sale_charge_settlement: 'Pagamento de taxa salvo.',
+        record_sale_warranty: 'Garantia atualizada.',
+      }[resolution.commandType]
+      show(message, 'success')
+    }
     const id = resolution?.id ?? null
     if (seenResolutionId.current !== id) {
       seenResolutionId.current = id
       resolutionRef.current?.focus()
     }
-  }, [resolution])
+  }, [resolution, show, snapshot.confirmed])
 
   useEffect(() => {
     if (view.kind === 'direct' || view.kind === 'conversion') {
@@ -200,6 +225,11 @@ function SalesWorkspace({
     setView({ kind: 'detail', saleId, fromWarranties: view.kind === 'warranties' })
   }
 
+  function createDirectSale() {
+    controller.dismissResolution()
+    setView({ kind: 'direct', itemIds: [] })
+  }
+
   function backToList() {
     controller.dismissResolution()
     // Vindo da criação não há linha de origem: o foco vai para o título da lista.
@@ -210,7 +240,7 @@ function SalesWorkspace({
   const composing = view.kind === 'direct' || view.kind === 'conversion'
 
   return (
-    <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
+    <div className="hm-operations mx-auto flex w-full min-w-0 flex-col gap-4">
       <PendingSaleCommandPanel
         snapshot={snapshot}
         controller={controller}
@@ -281,10 +311,10 @@ function SalesWorkspace({
       {service.listLegacySales && (view.kind === 'list' || view.kind === 'history') ? (
         <div role="group" aria-label="Origem das vendas" className="flex flex-wrap gap-2">
           <button type="button" aria-pressed={view.kind === 'list'}
-            className={view.kind === 'list' ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+            className={SECONDARY_BUTTON + ' aria-pressed:border-[var(--hm-action)] aria-pressed:text-[var(--hm-action)]'}
             onClick={() => setView({ kind: 'list' })}>Vendas</button>
           <button type="button" aria-pressed={view.kind === 'history'}
-            className={view.kind === 'history' ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+            className={SECONDARY_BUTTON + ' aria-pressed:border-[var(--hm-action)] aria-pressed:text-[var(--hm-action)]'}
             onClick={() => setView({ kind: 'history' })}>Histórico (planilhas)</button>
         </div>
       ) : null}
@@ -307,6 +337,7 @@ function SalesWorkspace({
           inventoryService={inventoryService}
           backLabel={view.fromWarranties ? 'Voltar às garantias' : detailBackLabel ?? 'Voltar às vendas'}
           onBack={view.fromWarranties ? () => setView({ kind: 'warranties' }) : onDetailBackOverride ?? backToList}
+          onCreateDirect={createDirectSale}
           onOpenInventoryItem={onOpenInventoryItem}
           onOpenAcquisition={onOpenAcquisition}
           onOpenReservation={onOpenReservation}
@@ -350,10 +381,7 @@ function SalesWorkspace({
             setWarrantyQuery({ filter: 'alerts', offset: 0 })
             setView({ kind: 'warranties' })
           } : undefined}
-          onCreateDirect={() => {
-            controller.dismissResolution()
-            setView({ kind: 'direct', itemIds: [] })
-          }}
+          onCreateDirect={createDirectSale}
           onConvertReservation={() => {
             controller.dismissResolution()
             setView({ kind: 'conversion', reservationId: null })

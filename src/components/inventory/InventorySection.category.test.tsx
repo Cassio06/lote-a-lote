@@ -133,18 +133,19 @@ describe('InventorySection · categoria aplicada vinda de fora (ALT-01)', () => 
     expect(await screen.findByText(/Escopo dos totais: conjunto filtrado \(1 filtro ativo\)/)).toBeInTheDocument()
     expect(queryInventory).toHaveBeenLastCalledWith('comp-1', expect.objectContaining({ category: 'GPU', search: '', page: 0 }))
     expect(screen.getByLabelText(SEARCH_LABEL)).toHaveValue('')
-    const filters = screen.getByRole('region', { name: 'Busca e filtros' })
-    expect(within(filters).getByText('Categoria aplicada:')).toBeInTheDocument()
-    expect(within(filters).getAllByText('GPU').length).toBeGreaterThan(0)
-    expect(within(filters).getByRole('button', { name: 'Limpar filtros (1)' })).toBeInTheDocument()
+    const filters = screen.getByRole('form', { name: 'Busca e filtros' })
+    expect(within(filters).getByText(/^Categoria:/)).toBeInTheDocument()
+    expect(within(filters).getByText(/^Categoria: GPU/)).toBeInTheDocument()
+    expect(within(filters).getByRole('button', { name: 'Filtros (1)' })).toBeInTheDocument()
   })
 
   it('sem categoria (ausente, nula ou em branco) não mostra escopo e consulta todas', async () => {
     for (const initial of [DEFAULT_INVENTORY_QUERY, { ...DEFAULT_INVENTORY_QUERY, category: null }, { ...DEFAULT_INVENTORY_QUERY, category: '  ' }]) {
       const { service } = makeService()
       const { unmount } = render(<Harness service={service} initialQuery={initial} />)
-      expect(await screen.findByText(/Escopo dos totais: estoque completo da empresa/)).toBeInTheDocument()
-      expect(screen.queryByText('Categoria aplicada:')).toBeNull()
+      // Sem categoria: só o filtro padrão de "em estoque" vale; nenhum chip de categoria aparece.
+      expect(await screen.findByText(/Escopo dos totais: conjunto filtrado \(1 filtro ativo\)/)).toBeInTheDocument()
+      expect(screen.queryByText(/^Categoria:/)).toBeNull()
       unmount()
     }
   })
@@ -157,7 +158,7 @@ describe('InventorySection · categoria aplicada vinda de fora (ALT-01)', () => 
 
     // Busca textual: campo separado, a categoria continua.
     await user.type(screen.getByLabelText(SEARCH_LABEL), 'RTX')
-    await user.click(screen.getByRole('button', { name: /Aplicar busca e filtros/i }))
+    await user.keyboard('{Enter}')
     await waitFor(() => expect(queryInventory).toHaveBeenLastCalledWith('comp-1', expect.objectContaining({ category: 'GPU', search: 'RTX', page: 0 })))
     expect(screen.getByText(/conjunto filtrado \(2 filtros ativos\)/)).toBeInTheDocument()
 
@@ -166,6 +167,7 @@ describe('InventorySection · categoria aplicada vinda de fora (ALT-01)', () => 
     await waitFor(() => expect(queryInventory).toHaveBeenLastCalledWith('comp-1', expect.objectContaining({ category: 'GPU', search: 'RTX', page: 1 })))
 
     // Ordenação volta à página 0 sem perder a categoria.
+    await user.click(screen.getByRole('button', { name: /^Filtros/ }))
     await user.selectOptions(screen.getByLabelText('Ordenação'), 'sku_asc')
     await waitFor(() => expect(queryInventory).toHaveBeenLastCalledWith('comp-1', expect.objectContaining({ category: 'GPU', sort: 'sku_asc', page: 0 })))
 
@@ -180,7 +182,7 @@ describe('InventorySection · categoria aplicada vinda de fora (ALT-01)', () => 
     // Abre o detalhe e volta: o escopo continua aplicado.
     await user.click(screen.getAllByRole('button', { name: /Ver detalhe de RTX 4070 Dual OC \(GPU-0001\)/i })[0]!)
     await user.click(await screen.findByRole('button', { name: /Voltar ao estoque/i }))
-    expect(await screen.findByText('Categoria aplicada:')).toBeInTheDocument()
+    expect(await screen.findByText(/^Categoria:/)).toBeInTheDocument()
     expect(queryInventory).toHaveBeenLastCalledWith('comp-1', expect.objectContaining({ category: 'GPU', search: 'RTX' }))
   })
 
@@ -188,10 +190,10 @@ describe('InventorySection · categoria aplicada vinda de fora (ALT-01)', () => 
     const user = userEvent.setup()
     const { service, queryInventory } = makeService()
     render(<Harness service={service} initialQuery={{ ...CATEGORY_QUERY, search: 'RTX', page: 2 }} />)
-    await screen.findByText('Categoria aplicada:')
+    await screen.findByText(/^Categoria:/)
 
     await user.click(screen.getByRole('button', { name: 'Remover categoria' }))
-    await waitFor(() => expect(screen.queryByText('Categoria aplicada:')).toBeNull())
+    await waitFor(() => expect(screen.queryByText(/^Categoria:/)).toBeNull())
     const last = queryInventory.mock.calls.at(-1)![1]
     expect(last.search).toBe('RTX')
     expect(last.page).toBe(0)
@@ -203,10 +205,10 @@ describe('InventorySection · categoria aplicada vinda de fora (ALT-01)', () => 
     const user = userEvent.setup()
     const { service, queryInventory } = makeService()
     render(<Harness service={service} initialQuery={{ ...CATEGORY_QUERY, search: 'RTX' }} />)
-    await screen.findByText('Categoria aplicada:')
+    await screen.findByText(/^Categoria:/)
 
-    await user.click(screen.getByRole('button', { name: 'Limpar filtros (2)' }))
-    await waitFor(() => expect(screen.queryByText('Categoria aplicada:')).toBeNull())
+    await user.click(screen.getByRole('button', { name: 'Limpar filtros' }))
+    await waitFor(() => expect(screen.queryByText(/^Categoria:/)).toBeNull())
     expect(queryInventory).toHaveBeenLastCalledWith('comp-1', DEFAULT_INVENTORY_QUERY)
     expect(screen.getByLabelText(SEARCH_LABEL)).toHaveValue('')
     expect(await screen.findByText(/estoque completo da empresa/)).toBeInTheDocument()

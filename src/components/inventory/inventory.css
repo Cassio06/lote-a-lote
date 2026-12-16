@@ -1,0 +1,33 @@
+/* Cartão do Estoque no celular: compacto, sem rótulos repetidos. Vale só dentro da lista de unidades. */
+@media (max-width: 640px) {
+  .hm-inventory-list .hm-table tbody tr { row-gap: 0; }
+  .hm-inventory-list .hm-table tbody td[data-label="Origem"],
+  .hm-inventory-list .hm-table tbody td[data-label="Entrada / Idade"] { display: none; }
+  .hm-inventory-list .hm-table tbody td:first-child { grid-column: 1 / -1; grid-row: 1; padding-bottom: .1rem; }
+  .hm-inventory-list .hm-table tbody td[data-numeric="true"] { text-align: left; }
+  /* Situação e condição ocupam a linha do código, à direita; custo e preço ficam lado a lado embaixo. */
+  .hm-inventory-list .hm-table tbody td[data-label="Situação e condição"] { grid-column: 2; grid-row: 1; justify-self: end; align-self: start; text-align: right; }
+  .hm-inventory-list .hm-table tbody td[data-label="Situação e condição"]::before { display: none; }
+  .hm-inventory-list .hm-table tbody td[data-label="Situação e condição"] > p { display: inline; margin: 0 0 0 .35rem; }
+  .hm-inventory-list .hm-table tbody td[data-label]:not(:first-child)::before { font-size: .6875rem; line-height: 1.2; }
+  .hm-inventory-list .hm-inv-note { display: none; }
+  .hm-inventory-list .hm-price-btn p { white-space: nowrap; }
+  /* O ícone ao lado do valor é o único sinal, no toque, de que o preço pode ser alterado. */
+  .hm-inventory-list .hm-price-btn { justify-content: flex-start; }
+  .hm-inventory-list .hm-price-btn svg { color: var(--hm-action); }
+  .hm-inventory-list .hm-table tbody td.hm-table-actions { grid-column: 1 / -1; padding-block: .1rem 0; }
+  .hm-inventory-list .hm-inv-actions { flex-wrap: nowrap; gap: .4rem; }
+  .hm-inventory-list .hm-inv-actions button { padding-inline: .6rem; }
+  /* Edição de preço: o campo ocupa a largura toda do cartão. */
+  .hm-inventory-list .hm-table tbody td:has(.hm-price-edit) { grid-column: 1 / -1; order: 1; }
+  .hm-inventory-list .hm-table tbody td:has(.hm-price-edit)::before { display: none; }
+  .hm-inventory-list .hm-table tbody td.hm-table-actions { order: 2; }
+
+  /* Totais em uma linha. */
+  .hm-inventory-stats .hm-stat-strip { grid-auto-flow: column; grid-template-columns: none; }
+  .hm-inventory-stats .hm-stat { padding: .25rem .5rem .5rem; }
+  .hm-inventory-stats .hm-stat:last-child:nth-child(odd) { grid-column: auto; }
+  .hm-inventory-stats .hm-stat dt { font-size: .75rem; }
+  .hm-inventory-stats .hm-stat dt .hm-info { margin-inline-end: -.7rem; }
+  .hm-inventory-stats .hm-stat .hm-stat-note { font-size: .6875rem; }
+}

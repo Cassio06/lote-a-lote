@@ -6,7 +6,7 @@ import { Card, EmptyNote, Notice, ShortList } from './analyticsUi'
 import { ROW_CLASS, SMALL_TEXT } from './analyticsStyles'
 
 const MATCH_REASON_LABELS: Record<CrossSourceOverlapDiagnostic['matchReasons'][number], string> = {
-  same_competence_month: 'mesmo mês de competência',
+  same_competence_month: 'mesmo mês de referência',
   similar_title: 'título parecido',
   equal_revenue: 'mesmo valor de venda',
 }
@@ -14,6 +14,7 @@ const MATCH_REASON_LABELS: Record<CrossSourceOverlapDiagnostic['matchReasons'][n
 export function ReconciledPanel({ report }: { readonly report: ReconciledMonthlyAnalyticsUnavailable }) {
   return (
     <Card
+      descriptionAsHint
       id="titulo-bi-conciliada"
       title="Consolidado conciliado no Painel"
       description="Esta consulta mostra possíveis sobreposições entre as fontes."

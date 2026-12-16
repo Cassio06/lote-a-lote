@@ -35,11 +35,11 @@ function renderSection(
 }
 
 async function queueLoaded() {
-  await screen.findByRole('list', { name: /^Avisos:/ })
+  await screen.findByRole('table', { name: /^Avisos:/ })
 }
 
 function row(sku: string) {
-  return screen.getByRole('article', { name: new RegExp(sku) })
+  return screen.getByRole('row', { name: new RegExp(sku) })
 }
 
 async function openView(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -55,10 +55,10 @@ describe('ALT-01 · fila de avisos', () => {
     expect(service.callsOf('evaluateOnAppOpen')[0]!.args[0]).toEqual({ companyId: FIXTURE_COMPANY_ID, trigger: 'app_open' })
 
     // Fila: críticos, parados, atenção, ordenados do mais grave ao menos grave.
-    const fila = screen.getByRole('list', { name: 'Avisos: Fila' })
+    const fila = screen.getByRole('table', { name: 'Avisos: Fila' })
     const titles = within(fila).getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)
     expect(titles[0]).toBe('RTX 3070 Gigabyte (sintética)')
-    expect(within(fila).getAllByRole('article')).toHaveLength(5)
+    expect(within(fila).getAllByRole('row').slice(1)).toHaveLength(5)
 
     expect(screen.getByRole('tab', { name: /^Fila: 5/ })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /^Não lidos: 6/ })).toBeInTheDocument()
@@ -68,25 +68,26 @@ describe('ALT-01 · fila de avisos', () => {
     expect(screen.getByRole('tab', { name: /^Todos: 10/ })).toBeInTheDocument()
 
     const tiles = screen.getByRole('region', { name: 'Fila por faixa' })
-    expect(within(tiles.querySelector('button:nth-of-type(1)') as HTMLElement).getByText('2')).toBeInTheDocument()
-    expect(within(tiles).getAllByRole('button')).toHaveLength(3)
+    expect(within(tiles).getByText('Crítico').closest('.hm-stat')).toHaveTextContent('2')
+    expect(within(tiles).getAllByRole('term')).toHaveLength(3)
   })
 
   it('envia a categoria ao serviço, preserva as contagens da empresa e identifica o total do recorte', async () => {
     const { service, user } = renderSection()
     await queueLoaded()
 
-    await user.type(screen.getByRole('combobox', { name: 'Categoria' }), 'gpu')
-    await user.click(screen.getByRole('button', { name: 'Buscar' }))
+    await user.type(screen.getByRole('searchbox', { name: 'Categoria' }), 'gpu')
+    await user.click(screen.getByRole('button', { name: /^Filtros/ }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
 
     await waitFor(() => expect(screen.getByTestId('slice-total')).toHaveTextContent('2 avisos neste recorte'))
     const lastList = service.callsOf('listAlerts').at(-1)!
     expect(lastList.args[1]).toMatchObject({ category: 'gpu', page: 1, status: 'actionable', band: 'all' })
     // A categoria não foi filtrada no cliente: o serviço devolveu só os avisos de GPU.
-    expect(screen.queryByRole('article', { name: /SSD-0002/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('row', { name: /SSD-0002/ })).not.toBeInTheDocument()
     // As abas continuam com os números da empresa inteira.
     expect(screen.getByRole('tab', { name: /^Fila: 5/ })).toBeInTheDocument()
-    expect(screen.getByTestId('active-filters')).toHaveTextContent('Categoria gpu')
+    expect(screen.getByRole('button', { name: 'Remover Categoria gpu' })).toHaveTextContent('Categoria gpu')
     // O escopo do capital acompanha o recorte e diz isso.
     expect(screen.getByTestId('strip-scope')).toHaveTextContent('escopo: categoria gpu')
     await waitFor(() => expect(service.callsOf('getAgingReport').at(-1)!.args[1]).toEqual({ category: 'gpu' }))
@@ -96,14 +97,14 @@ describe('ALT-01 · fila de avisos', () => {
     expect(screen.getByTestId('strip-scope')).toHaveTextContent('escopo: empresa inteira')
   })
 
-  it('filtra por faixa com o botão de faixa e volta para a primeira página', async () => {
+  it('filtra pela faixa selecionada e volta para a primeira página', async () => {
     const { service, user } = renderSection()
     await queueLoaded()
-    const tiles = screen.getByRole('region', { name: 'Fila por faixa' })
-    await user.click(within(tiles).getByRole('button', { name: /Crítico/ }))
+    await user.click(screen.getByRole('button', { name: 'Filtros' }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Faixa' }), 'critical')
     await waitFor(() => expect(screen.getByTestId('slice-total')).toHaveTextContent('2 avisos neste recorte'))
     expect(service.callsOf('listAlerts').at(-1)!.args[1]).toMatchObject({ band: 'critical', page: 1 })
-    expect(within(tiles).getByRole('button', { name: /Crítico/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Remover Crítico' })).toBeInTheDocument()
   })
 
   it('pagina a lista e informa a página', async () => {
@@ -117,7 +118,7 @@ describe('ALT-01 · fila de avisos', () => {
     await user.click(within(nav).getByRole('button', { name: /Próxima/ }))
     await waitFor(() => expect(screen.getByText('Página 2 de 3')).toBeInTheDocument())
     expect(service.callsOf('listAlerts').at(-1)!.args[1]).toMatchObject({ page: 2, limit: 25 })
-    expect(screen.getAllByRole('article')).toHaveLength(25)
+    expect(screen.getAllByRole('row').slice(1)).toHaveLength(25)
   })
 
   it('marca como lido e atualiza o estado do aviso', async () => {
@@ -199,7 +200,7 @@ describe('ALT-01 · fila de avisos', () => {
     expect(screen.getByRole('tab', { name: /^Histórico: 3/ })).toBeInTheDocument()
 
     await openView(user, 'Histórico: 3 avisos')
-    await screen.findByRole('article', { name: /GPU-0001/ })
+    await screen.findByRole('row', { name: /GPU-0001/ })
     expect(within(row('GPU-0001')).getByText(/Resolvido manualmente/)).toBeInTheDocument()
     expect(within(row('GPU-0001')).getByText(/Observação: Cliente vai retirar\./)).toBeInTheDocument()
   })
@@ -221,14 +222,14 @@ describe('ALT-01 · fila de avisos', () => {
     expect(screen.queryByRole('article', { name: /GPU-0007/ })).not.toBeInTheDocument()
 
     await openView(user, 'Suspensos: 2 avisos')
-    await screen.findByRole('article', { name: /GPU-0007/ })
+    await screen.findByRole('row', { name: /GPU-0007/ })
     const reserved = row('GPU-0007')
     expect(within(reserved).getByText('Suspenso: reservada')).toBeInTheDocument()
-    expect(within(reserved).getByText(/Informação derivada do estado atual; não é uma resolução/)).toBeInTheDocument()
+    expect(within(reserved).getByText(/O aviso volta quando a unidade ficar disponível/)).toBeInTheDocument()
     expect(within(row('SSD-0008')).getByText('Suspenso: em manutenção')).toBeInTheDocument()
 
     await openView(user, 'Histórico: 2 avisos')
-    await screen.findByRole('article', { name: /GPU-0009/ })
+    await screen.findByRole('row', { name: /GPU-0009/ })
     expect(within(row('GPU-0009')).getByText(/Resolvido por venda em 08\/12\/2026/)).toBeInTheDocument()
     expect(within(row('RAM-0010')).getByText(/Resolvido manualmente/)).toBeInTheDocument()
     expect(within(row('RAM-0010')).getByText(/Peça enviada para conserto\./)).toBeInTheDocument()
@@ -239,11 +240,11 @@ describe('ALT-01 · fila de avisos', () => {
   it('mostra faixas puladas, adiamentos e limites aplicados em cada aviso', async () => {
     const { user } = renderSection()
     await queueLoaded()
-    expect(within(row('GPU-0001')).getByText(/Atenção, Parado \(sem aviso retroativo\)/)).toBeInTheDocument()
+    expect(within(row('GPU-0001')).getByText(/Atenção, Parado \(sem aviso na época\)/)).toBeInTheDocument()
     expect(within(row('GPU-0003')).getByText(/Atenção 10\+ · Parado 20\+ · Crítico 40\+ dias \(política da categoria GPU\)/)).toBeInTheDocument()
     expect(within(row('GPU-0001')).getByText(/limites padrão/)).toBeInTheDocument()
     await openView(user, 'Adiados: 1 aviso')
-    await screen.findByRole('article', { name: /GPU-0006/ })
+    await screen.findByRole('row', { name: /GPU-0006/ })
     expect(within(row('GPU-0006')).getByText('Adiado até 20/12/2026')).toBeInTheDocument()
   })
 
@@ -267,6 +268,22 @@ describe('ALT-01 · fila de avisos', () => {
     renderSection({ onOpenInventoryItem: undefined, onOpenInventoryCategory: undefined })
     await queueLoaded()
     expect(screen.queryByRole('button', { name: /^Abrir unidade/ })).not.toBeInTheDocument()
+  })
+
+  it('abre pelo teclado e mantém Adiar e Resolver como ações independentes', async () => {
+    const { user, onOpenInventoryItem } = renderSection()
+    await queueLoaded()
+    const alert = within(row('GPU-0001'))
+    await user.click(alert.getByRole('button', { name: /^Adiar/ }))
+    expect(onOpenInventoryItem).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    await user.click(alert.getByRole('button', { name: /^Resolver/ }))
+    expect(onOpenInventoryItem).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+
+    alert.getByRole('button', { name: /^Abrir unidade/ }).focus()
+    await user.keyboard('{Enter}')
+    expect(onOpenInventoryItem).toHaveBeenCalledExactlyOnceWith('item-a-001')
   })
 })
 
@@ -331,7 +348,7 @@ describe('ALT-01 · verificação, atualização e estados da tela', () => {
     expect(alert).toHaveTextContent('Verifique a conexão')
     await user.click(within(alert).getByRole('button', { name: 'Tentar novamente' }))
     await queueLoaded()
-    expect(screen.getAllByRole('article').length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('row').slice(1).length).toBeGreaterThan(0)
   })
 
   it('mostra o estado vazio com texto próprio para cada situação', async () => {
@@ -340,9 +357,30 @@ describe('ALT-01 · verificação, atualização e estados da tela', () => {
     expect(await screen.findByText(/Nenhum aviso aberto\./)).toBeInTheDocument()
     await openView(user, 'Histórico: 0 avisos')
     expect(await screen.findByText('O histórico ainda não tem avisos resolvidos.')).toBeInTheDocument()
-    await user.type(screen.getByRole('combobox', { name: 'Categoria' }), 'Monitor')
-    await user.click(screen.getByRole('button', { name: 'Buscar' }))
+    await user.type(screen.getByRole('searchbox', { name: 'Categoria' }), 'Monitor')
+    await user.click(screen.getByRole('button', { name: /^Filtros/ }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
     expect(await screen.findByText(/Nenhum aviso neste recorte/)).toBeInTheDocument()
+  })
+
+  it('sem peças paradas, troca as faixas zeradas por uma frase e mantém abas e limites acessíveis', async () => {
+    const service = createFixtureStockAlertsService({ alerts: [] })
+    renderSection({}, service)
+    expect(await screen.findByText('Nenhuma peça parada')).toBeInTheDocument()
+    const strip = screen.getByRole('region', { name: 'Fila por faixa' })
+    expect(within(strip).queryAllByRole('term')).toHaveLength(0)
+    expect(screen.getByRole('tab', { name: /^Suspensos: 0/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /^Histórico: 0/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Limites por categoria' })).toBeInTheDocument()
+  })
+
+  it('com a leitura indisponível não afirma que não há peça parada', async () => {
+    const service = createFixtureStockAlertsService({ alerts: [] })
+    service.failNext('listAlerts', 'network', 'Sem conexão.')
+    renderSection({}, service)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível carregar os avisos')
+    expect(screen.queryByText('Nenhuma peça parada')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Sem dado').length).toBeGreaterThan(0)
   })
 
   it('encerra a sessão uma vez quando o serviço responde session_expired', async () => {
@@ -396,7 +434,7 @@ describe('ALT-01 · verificação, atualização e estados da tela', () => {
     const { onViewChange, user } = renderSection({ initialView: { view: 'alerts', status: 'resolved', category: 'GPU', band: 'critical', page: 1 } })
     await queueLoaded()
     expect(onViewChange).toHaveBeenLastCalledWith({ view: 'alerts', status: 'resolved', band: 'critical', category: 'GPU', page: 1 })
-    expect(screen.getByRole('combobox', { name: 'Categoria' })).toHaveValue('GPU')
+    expect(screen.getByRole('searchbox', { name: 'Categoria' })).toHaveValue('GPU')
     await openView(user, 'Capital parado')
     expect(onViewChange).toHaveBeenLastCalledWith(expect.objectContaining({ view: 'capital' }))
   })
@@ -471,7 +509,7 @@ describe('ALT-01 · capital parado', () => {
     await user.click(screen.getByRole('button', { name: 'Ver avisos de SSD' }))
     await waitFor(() => expect(screen.getByRole('tab', { name: /^Avisos/, selected: true })).toBeInTheDocument())
     await waitFor(() => expect(service.callsOf('listAlerts').at(-1)!.args[1]).toMatchObject({ category: 'SSD', page: 1 }))
-    expect(screen.getByRole('combobox', { name: 'Categoria' })).toHaveValue('SSD')
+    expect(screen.getByRole('searchbox', { name: 'Categoria' })).toHaveValue('SSD')
   })
 
   it('mostra o erro do relatório sem esconder a fila', async () => {
@@ -480,7 +518,7 @@ describe('ALT-01 · capital parado', () => {
     renderSection({}, service)
     await queueLoaded()
     expect(await screen.findByText(/Não foi possível carregar o capital parado/)).toBeInTheDocument()
-    expect(screen.getAllByRole('article').length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('row').slice(1).length).toBeGreaterThan(0)
   })
 
   it('não oferece entrada de preço nem de capital', async () => {
@@ -499,7 +537,7 @@ describe('ALT-01 · limites por categoria', () => {
     const rendered = renderSection(props, service)
     await queueLoaded()
     await openView(rendered.user, 'Limites por categoria')
-    await screen.findByRole('list', { name: 'Políticas por categoria' })
+    await screen.findByRole('table', { name: 'Políticas por categoria' })
     return rendered
   }
 
@@ -507,7 +545,7 @@ describe('ALT-01 · limites por categoria', () => {
     await openPolicies()
     expect(screen.getByRole('region', { name: 'Política padrão' })).toHaveTextContent('Atenção 16+ · Parado 31+ · Crítico 46+ dias')
     expect(screen.getByRole('region', { name: 'Política padrão' })).toHaveTextContent('Reservadas: suspendem o aviso')
-    const item = screen.getByRole('list', { name: 'Políticas por categoria' })
+    const item = screen.getByRole('table', { name: 'Políticas por categoria' })
     expect(within(item).getByText(/Atenção 10\+ · Parado 20\+ · Crítico 40\+ dias/)).toBeInTheDocument()
     expect(within(item).getByText(/Versão 1/)).toBeInTheDocument()
   })
@@ -564,7 +602,7 @@ describe('ALT-01 · limites por categoria', () => {
       expectedVersion: null,
     })
     expect(await screen.findByText(/Política de SSD salva \(versão 1\)\. Fila reavaliada: 1 aviso novo/)).toBeInTheDocument()
-    expect(screen.getByRole('list', { name: 'Políticas por categoria' })).toHaveTextContent('SSD')
+    expect(screen.getByRole('table', { name: 'Políticas por categoria' })).toHaveTextContent('SSD')
     expect(onEvaluated).toHaveBeenLastCalledWith(expect.objectContaining({ trigger: 'policy_change' }))
     // A fila e o capital são recarregados depois da mudança.
     await waitFor(() => expect(service.callsOf('listAlerts').length).toBeGreaterThanOrEqual(2))
@@ -648,7 +686,7 @@ describe('ALT-01 · limites por categoria', () => {
     const { user } = renderSection({ categoryOptions: ['Placa-mãe', 'gpu'] }, service)
     await queueLoaded()
     await openView(user, 'Limites por categoria')
-    await screen.findByRole('list', { name: 'Políticas por categoria' })
+    await screen.findByRole('table', { name: 'Políticas por categoria' })
     await user.click(screen.getByRole('button', { name: 'Nova política' }))
     const options = Array.from(document.querySelectorAll('datalist option')).map((option) => option.getAttribute('value'))
     expect(options).toContain('Placa-mãe')

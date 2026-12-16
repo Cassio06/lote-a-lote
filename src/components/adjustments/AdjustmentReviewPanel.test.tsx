@@ -144,13 +144,13 @@ describe('AdjustmentReviewPanel · revisão separa os fatos', () => {
     expect(fact('Saldo a cancelar')).toHaveTextContent('Sem movimento de caixa')
     expect(screen.getByText('Calculada sobre a versão 7 da venda.')).toBeInTheDocument()
 
-    const items = within(screen.getByRole('list', { name: /Efeitos: Revisão do ajuste/ })).getAllByRole('listitem')
+    const items = within(screen.getByRole('table', { name: /Efeitos: Revisão do ajuste/ })).getAllByRole('row').slice(1)
     expect(items).toHaveLength(3)
     expect(items[0]).toHaveTextContent('Ajuste de receita (contra-receita)')
     expect(items[0]).toHaveTextContent('abril de 2026')
     expect(items[1]).toHaveTextContent('Retorno físico ao estoque · 2 unidades')
     expect(items[2]).toHaveTextContent('Cancelamento de saldo a receber')
-    expect(items[2]).toHaveTextContent('Sem competência')
+    expect(items[2]).toHaveTextContent('Sem mês de referência')
     for (const item of items) expect(item).toHaveTextContent('Sem movimento de caixa')
   })
 
@@ -159,7 +159,7 @@ describe('AdjustmentReviewPanel · revisão separa os fatos', () => {
     expect(fact('Custo reintegrado')).toHaveTextContent('Custo desconhecido')
     expect(fact('Impacto no lucro')).toHaveTextContent('Indisponível')
     expect(fact('Custo reintegrado')).not.toHaveTextContent('R$')
-    const physical = within(screen.getByRole('list', { name: /Efeitos/ })).getAllByRole('listitem')[1]!
+    const physical = within(screen.getByRole('table', { name: /Efeitos/ })).getAllByRole('row').slice(1)[1]!
     expect(physical).toHaveTextContent('Não apurado')
   })
 

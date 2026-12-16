@@ -164,8 +164,8 @@ describe('Estoque · explicação do custo por ciclo (MIG-02 parte B)', () => {
 
     // Segundo ciclo sem gastos novos: o total é a base, e a lista mostra o total (não o custo original de 600).
     expect(screen.getAllByText(/Base do ciclo \(inclui os custos herdados da venda anterior\), sem gastos neste ciclo/).length).toBeGreaterThan(0)
-    const lists = screen.getAllByRole('list', { name: 'Lista de unidades em estoque' })
-    const card = within(lists[0]!).getByText('Placa segundo ciclo sem gasto').closest('li')!
+    const table = screen.getByRole('table', { name: 'Unidades em estoque' })
+    const card = within(table).getByText('Placa segundo ciclo sem gasto').closest('tr')!
     expect(within(card).getByText('Custo total')).toBeInTheDocument()
     expect(card).toHaveTextContent(/R\$\s*700,00/)
     expect(card).not.toHaveTextContent(/Compra R\$\s*600,00/)

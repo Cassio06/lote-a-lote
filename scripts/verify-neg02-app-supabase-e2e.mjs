@@ -295,7 +295,7 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav) {
   }
   if (checkMobileNav) {
     if (
-      metrics.navCount !== 6 ||
+      metrics.navCount !== 5 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||
@@ -499,6 +499,8 @@ async function main() {
     await waitForText(cdp, 'Vender unidade')
     await clickButtonByText(cdp, 'Vender unidade')
     await waitForText(cdp, 'Nova venda')
+    await waitForText(cdp, '1 unidade selecionada')
+    await clickButtonByText(cdp, 'Mais opções')
     await waitForText(cdp, `Valor de venda de ${unitRetida.sku}`)
 
     await setInputByLabel(cdp, `Valor de venda de ${unitRetida.sku}`, '900,00')
@@ -506,12 +508,13 @@ async function main() {
     await setInputValueBySelector(cdp, '#sale-customer', 'Cliente Retida E2E')
     await setCheckboxByLabel(cdp, 'Já recebi um valor do cliente', true)
     await setInputByLabel(cdp, 'Valor pago pelo cliente', '900,00')
-    await setInputByLabel(cdp, 'Taxa retida neste recebimento', '30,00')
+    await setInputByLabel(cdp, 'Taxa descontada deste pagamento', '30,00')
     await clickButtonByText(cdp, 'Revisar venda')
     await waitForText(cdp, 'Confirmar venda')
     await assertViewportLayout(cdp, 'Revisão venda direta CA-08 (320px)', true)
     await clickButtonByText(cdp, 'Confirmar venda')
     await waitForText(cdp, 'Venda para Cliente Retida E2E')
+    await cdp.eval('document.querySelector("#titulo-unidades-vendidas").closest("details").open = true')
     await waitForText(cdp, '870,00')
     await waitForText(cdp, '220,00')
     const detailFocusId = await cdp.eval(`document.activeElement?.id ?? ''`)
@@ -543,6 +546,8 @@ async function main() {
     await waitForText(cdp, 'SSD Custo Zero Confirmado')
     await setCheckboxByLabel(cdp, unitKitZero.sku, true)
     await setCheckboxByLabel(cdp, unitKitNull.sku, true)
+    await clickButtonByText(cdp, 'Mais opções')
+    await setCheckboxByLabel(cdp, 'Já recebi um valor do cliente', false)
     await setInputByLabel(cdp, `Valor de venda de ${unitKitZero.sku}`, '500,00')
     await setInputByLabel(cdp, `Valor de venda de ${unitKitNull.sku}`, '500,00')
     await setInputByLabel(cdp, 'Desconto (R$)', '100,00')
@@ -559,7 +564,7 @@ async function main() {
     // === 4. Conversão de reserva vigente via atalho em Reservas -> "Converter em venda" (CA-06) ===
     await clickButtonByText(cdp, 'Reservas', 'nav[aria-label="Navegação inferior"]')
     await waitForText(cdp, 'Cliente Reserva CA06 E2E')
-    await clickButtonByText(cdp, 'Abrir reserva: Cliente Reserva CA06 E2E')
+    await clickButtonByText(cdp, 'Abrir reserva: Cliente Reserva CA06 E2E', 'table[aria-label="Reservas"]')
     await waitForText(cdp, 'Converter em venda')
     await clickButtonByText(cdp, 'Converter em venda')
     await waitForText(cdp, 'Converter reserva em venda')
@@ -581,6 +586,7 @@ async function main() {
     await waitForText(cdp, 'Recebida integralmente')
 
     // Navega à origem da reserva convertida e volta para a venda
+    await cdp.eval('document.querySelector("#titulo-sinal-reserva").closest("details").open = true')
     await clickButtonByText(cdp, 'Ver reserva')
     await waitForText(cdp, 'Convertida em venda')
     await clickButtonByText(cdp, 'Abrir venda')
@@ -600,6 +606,8 @@ async function main() {
     await clickButtonByText(cdp, 'Nova venda')
     await waitForText(cdp, 'RX 7800 XT CA08 Separada')
     await setCheckboxByLabel(cdp, unitSeparada.sku, true)
+    await clickButtonByText(cdp, 'Mais opções')
+    await setCheckboxByLabel(cdp, 'Já recebi um valor do cliente', false)
     await setInputByLabel(cdp, `Valor de venda de ${unitSeparada.sku}`, '900,00')
     await setInputByLabel(cdp, 'Taxa de venda', '30,00')
     await setInputValueBySelector(cdp, '#sale-customer', 'Cliente Separada E2E')
@@ -617,12 +625,12 @@ async function main() {
     await waitForText(cdp, 'Parcialmente recebida')
 
     // Liquida taxa de R$ 30,00 em separado
-    await clickButtonByText(cdp, 'Liquidar encargo')
+    await clickButtonByText(cdp, 'Pagar taxa ou frete')
     await setInputByLabel(cdp, 'Valor pago (R$)', '30,00')
-    await clickButtonByText(cdp, 'Revisar liquidação')
-    await waitForText(cdp, 'Confirmar liquidação')
-    await clickButtonByText(cdp, 'Confirmar liquidação')
-    await waitForText(cdp, 'Encargos liquidados')
+    await clickButtonByText(cdp, 'Revisar pagamento')
+    await waitForText(cdp, 'Confirmar pagamento')
+    await clickButtonByText(cdp, 'Confirmar pagamento')
+    await waitForText(cdp, 'Taxa e frete pagos')
 
     // Confere Financeiro: valores e direções reais no DOM e navegação Ver venda -> Voltar ao financeiro
     await clickButtonByText(cdp, 'Financeiro', 'nav[aria-label="Navegação principal"]')
@@ -651,14 +659,15 @@ async function main() {
     await waitForText(cdp, 'Somam 4 vendas')
 
     // Recorte filtrado com resultado: prova que "Totais do recorte" soma só o recorte
-    await setInputValueBySelector(cdp, '#sale-search', 'Cliente Retida E2E')
-    await clickButtonByText(cdp, 'Aplicar')
+    await clickButtonByText(cdp, 'Filtros', 'form[aria-label="Busca e filtros"]', true)
+    await setInputValueBySelector(cdp, 'form[aria-label="Busca e filtros"] input[type="search"]', 'Cliente Retida E2E')
+    await clickButtonByText(cdp, 'Aplicar busca e filtros')
     await waitForText(cdp, 'Somam 1 venda')
 
     // Recorte filtrado sem resultado: distingue de "Nenhuma venda registrada"
-    await setInputValueBySelector(cdp, '#sale-search', 'TermoInexistenteNEG02')
-    await clickButtonByText(cdp, 'Aplicar')
-    await waitForText(cdp, 'Nenhuma venda neste recorte de busca e filtros.')
+    await setInputValueBySelector(cdp, 'form[aria-label="Busca e filtros"] input[type="search"]', 'TermoInexistenteNEG02')
+    await clickButtonByText(cdp, 'Aplicar busca e filtros')
+    await waitForText(cdp, 'Nenhuma venda corresponde à busca e aos filtros.')
     const showedWrongEmpty = await cdp.eval(
       `document.body.innerText.includes('Nenhuma venda registrada')`,
     )
@@ -673,6 +682,7 @@ async function main() {
     await clickButtonByText(cdp, 'Nova venda')
     await waitForText(cdp, 'Fonte Recarga E2E')
     await setCheckboxByLabel(cdp, unitRecarga.sku, true)
+    await clickButtonByText(cdp, 'Mais opções')
     await setInputByLabel(cdp, `Valor de venda de ${unitRecarga.sku}`, '350,00')
     await setInputValueBySelector(cdp, '#sale-customer', 'Cliente Recarga E2E')
     await setCheckboxByLabel(cdp, 'Já recebi um valor do cliente', true)

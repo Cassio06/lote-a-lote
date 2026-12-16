@@ -1,3 +1,4 @@
+import { ToastProvider } from '../ui/Toast'
 import { StrictMode } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -148,7 +149,7 @@ function setup(
       />
     </StrictMode>
   )
-  return { exportEntries, queryOverview, onSessionExpired, view, ...render(view()) }
+  return { exportEntries, queryOverview, onSessionExpired, view, ...render(view(), { wrapper: ToastProvider }) }
 }
 
 const CASH_BUTTON = 'Exportar caixa efetivo (CSV)'
@@ -174,9 +175,10 @@ describe('FinanceOverviewView · exportações em CSV (MVP-02)', () => {
       } else if (transition === 'trocar empresa') {
         ui.rerender(ui.view('comp-2'))
       } else {
+        await userEvent.click(screen.getByRole('button', { name: /^Filtros/ }))
         for (const value of ['2026-12-02', APPLIED.dateFrom]) {
           fireEvent.change(screen.getByLabelText('Caixa de'), { target: { value } })
-          await userEvent.click(screen.getByRole('button', { name: 'Aplicar recorte' }))
+          await userEvent.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
         }
         await waitFor(() => expect(button()).toBeEnabled())
         await userEvent.click(button())

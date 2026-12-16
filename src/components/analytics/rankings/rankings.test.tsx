@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { formatBrlCents } from '../../../domain/acquisitions'
@@ -33,6 +33,8 @@ function renderPanel(
       {...props}
     />,
   )
+  const filters = screen.queryByRole('button', { name: /^Filtros(?: \(\d+\))?$/ })
+  if (filters) fireEvent.click(filters)
   return { ...view, service, onSessionExpired, user: userEvent.setup() }
 }
 
@@ -41,7 +43,7 @@ async function loaded() {
 }
 
 function table(metric: string) {
-  const element = document.querySelector(`table[data-ranking="${metric}"]`)
+  const element = document.querySelector(`[data-ranking="${metric}"] table`)
   if (!element) throw new Error(`Sem tabela do ranking ${metric}`)
   return element as HTMLElement
 }
@@ -164,8 +166,8 @@ describe('BI-02 · rankings de Inteligência', () => {
       renderPanel()
       await loaded()
       const rows = Array.from(table('volume').querySelectorAll('tbody tr'))
-      expect(rows.map((row) => row.getAttribute('data-rank'))).toEqual(['1', '2', '3', '3', '3', '3', '7'])
-      expect(rows[0]).toHaveAttribute('data-group-key', 'category:GPU')
+      expect(rows.map((row) => row.querySelector('[data-rank]')?.getAttribute('data-rank'))).toEqual(['1', '2', '3', '3', '3', '3', '7'])
+      expect(rows[0]?.querySelector('[data-group-key]')).toHaveAttribute('data-group-key', 'category:GPU')
       expect(rowOf('volume', 'GPU')).toHaveTextContent('9 un.')
     })
 
@@ -200,7 +202,7 @@ describe('BI-02 · rankings de Inteligência', () => {
 
       await openTab(user, 'Maior lucro total')
       const profitPanel = screen.getByRole('tabpanel')
-      expect(profitPanel).toHaveTextContent('Base: competência')
+      expect(profitPanel).toHaveTextContent('Base: mês de referência')
       expect(profitPanel).toHaveTextContent('R$ (centavos exatos)')
 
       await openTab(user, 'Sell-through')
@@ -215,7 +217,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       const { user } = renderPanel()
       await loaded()
       await openTab(user, 'Giro mais rápido')
-      const ranked = Array.from(table('turnover').querySelectorAll('tbody tr')).map((row) => row.getAttribute('data-group-key'))
+      const ranked = Array.from(table('turnover').querySelectorAll('tbody tr')).map((row) => row.querySelector('[data-group-key]')?.getAttribute('data-group-key'))
       expect(ranked).toEqual(['category:RAM', 'category:GPU', 'category:CPU', 'category:CASE', 'category:MOBO'])
       const cooler = unrankedItem('category:COOLER')
       expect(cooler).toHaveTextContent('Amostra pequena')
@@ -233,7 +235,7 @@ describe('BI-02 · rankings de Inteligência', () => {
     it('volume e lucro total não são filtrados pela amostra: o grupo de 1 unidade segue ranqueado', async () => {
       const { user } = renderPanel()
       await loaded()
-      expect(rowOf('volume', 'COOLER')).toHaveAttribute('data-rank', '7')
+      expect(rowOf('volume', 'COOLER').querySelector('[data-rank]')).toHaveAttribute('data-rank', '7')
       await openTab(user, 'Maior lucro total')
       expect(rowOf('total_profit', 'COOLER')).toBeInTheDocument()
       expect(rowOf('total_profit', 'COOLER')).toHaveTextContent(money(6000))
@@ -267,7 +269,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       const mobo = rowOf('total_profit', 'MOBO')
       expect(mobo).toHaveTextContent(money(-70000))
       expect(within(mobo).getAllByText('Resultado negativo:', { exact: false }).length).toBeGreaterThan(0)
-      expect(mobo).toHaveAttribute('data-rank', '6')
+      expect(mobo.querySelector('[data-rank]')).toHaveAttribute('data-rank', '6')
     })
 
     it('sell-through mostra só coortes comprovadas e justifica as demais', async () => {
@@ -286,7 +288,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       await user.click(screen.getByRole('button', { name: 'Ver cálculo de GPU' }))
       const heading = await screen.findByRole('heading', { name: 'Cálculo de GPU' })
       await waitFor(() => expect(heading).toHaveFocus())
-      expect(screen.getByRole('button', { name: 'Ver cálculo de GPU' })).toHaveAttribute('aria-pressed', 'true')
+      expect(rowOf('volume', 'GPU').querySelector('[data-selected]')).toHaveAttribute('data-selected', 'true')
 
       const volume = screen.getByRole('region', { name: 'Volume de vendas' })
       expect(volume).toHaveTextContent('Vendidas (brutas)')
@@ -307,14 +309,14 @@ describe('BI-02 · rankings de Inteligência', () => {
       await screen.findByRole('heading', { name: 'Cálculo de CPU' })
 
       const cohort = screen.getByRole('region', { name: 'Rentabilidade · coorte de vendas' })
-      const competence = screen.getByRole('region', { name: 'Lucro por competência' })
+      const competence = screen.getByRole('region', { name: 'Lucro por mês de referência' })
       expect(cohort).not.toBe(competence)
 
       expect(cohort).toHaveTextContent(money(63000))
       expect(competence).toHaveTextContent('Lucro da coorte de vendas')
       expect(competence).toHaveTextContent('Ajustes de vendas anteriores à janela')
       expect(competence).toHaveTextContent(money(-30000))
-      expect(competence).toHaveTextContent('Lucro total por competência')
+      expect(competence).toHaveTextContent('Lucro total por mês de referência')
       expect(competence).toHaveTextContent(money(33000))
       expect(competence).toHaveTextContent('1 linha(s) efetiva(s) na janela')
       expect(screen.getByTestId('prior-adjustment-refs').getAttribute('title')).toContain('AJ-CPU-MAIO:CPU-MAIO')
@@ -346,7 +348,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       const cash = await screen.findByRole('region', { name: 'Caixa líquido atribuído' })
       expect(cash).toHaveTextContent('Recebimentos e estornos pelas datas efetivas de caixa')
       expect(cash).toHaveTextContent(BI02_UNAVAILABLE_REASON_LABELS.no_data)
-      const competence = screen.getByRole('region', { name: 'Lucro por competência' })
+      const competence = screen.getByRole('region', { name: 'Lucro por mês de referência' })
       expect(competence).not.toHaveTextContent('Caixa líquido')
     })
 
@@ -387,7 +389,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       renderPanel()
       await loaded()
       const gap = screen.getByTestId('unattributed-gap')
-      expect(gap).toHaveTextContent('Lacuna de atribuição')
+      expect(gap).toHaveTextContent('Valor sem origem identificada')
       expect(gap).toHaveTextContent('pode estar incompleto')
       expect(gap).not.toHaveTextContent('recorte filtrado')
     })
@@ -443,7 +445,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       expect(screen.getByText(/Nenhum grupo tem resultado comparável/)).toBeInTheDocument()
     })
 
-    it('mostra a competência e o motivo da cobertura parcial ou ausente', async () => {
+    it('mostra o mês de referência e o motivo da cobertura parcial ou ausente', async () => {
       const service = createFixtureBi02Service({
         coverage: {
           declared: 'partial',
@@ -463,7 +465,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       const { user } = renderPanel({}, service)
       await loaded()
       expect(screen.getByText('O fechamento mudou durante a leitura.')).toBeVisible()
-      await user.click(screen.getByText('Cobertura por competência'))
+      await user.click(screen.getByText('Cobertura por mês de referência'))
       expect(screen.getByText('06/2026 · Fechamento invalidado por alteração retroativa')).toBeVisible()
     })
 
@@ -507,7 +509,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       await loaded()
       const rows = Array.from(table('volume').querySelectorAll('tbody tr'))
       expect(rows).toHaveLength(1)
-      expect(rows[0]).toHaveAttribute('data-group-key', 'pending_classification')
+      expect(rows[0]?.querySelector('[data-group-key]')).toHaveAttribute('data-group-key', 'pending_classification')
       expect(rows[0]).toHaveTextContent('Classificação pendente')
       expect(screen.queryByText('GPU')).not.toBeInTheDocument()
     })
@@ -556,7 +558,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       await user.selectOptions(screen.getByLabelText('Agrupar por'), 'brand')
       expect(screen.getByText('Alterações ainda não aplicadas.')).toBeInTheDocument()
       expect(service.calls).toHaveLength(1)
-      await user.click(screen.getByRole('button', { name: 'Aplicar consulta' }))
+      await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
       await waitFor(() => expect(service.calls).toHaveLength(2))
       expect(service.calls[1]).toMatchObject({ groupBy: 'brand', source: 'operational' })
       await waitFor(() => expect(document.querySelector('td[data-label="Grupo"]')).toHaveTextContent(/AMD|Intel|NVIDIA|Marca Sintética/))
@@ -567,7 +569,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       const { user } = renderPanel({}, service)
       await loaded()
       await user.type(screen.getByLabelText('Amostra mínima (unidades elegíveis)'), '0')
-      await user.click(screen.getByRole('button', { name: 'Aplicar consulta' }))
+      await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
       expect(await screen.findByRole('alert')).toHaveTextContent(/amostra/i)
       expect(service.calls).toHaveLength(1)
     })
@@ -588,7 +590,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       await user.click(screen.getByRole('radio', { name: /Operação \+ histórico/ }))
       expect(screen.getByLabelText('Agrupar por')).toHaveValue('product')
       expect(screen.getByRole('group', { name: 'Filtros' })).toBeDisabled()
-      await user.click(screen.getByRole('button', { name: 'Aplicar consulta' }))
+      await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
       await waitFor(() => expect(rowOf('volume', 'Placa de vídeo 3060 12g')).toBeInTheDocument())
       expect(screen.getByRole('region', { name: 'Resumo do recorte' })).toHaveTextContent('Operação + histórico')
     })
@@ -633,7 +635,7 @@ describe('BI-02 · rankings de Inteligência', () => {
       await loaded()
       const panel = screen.getByRole('tabpanel')
       expect(panel).toHaveAccessibleName('Mais vendidos')
-      expect(table('volume').querySelector('caption')).toHaveTextContent(/Empates dividem a mesma posição/)
+      expect(table('volume')).toHaveAccessibleName(/Empates dividem a mesma posição/)
     })
 
     it('a tabela é navegável por teclado: o botão Cálculo é alcançável pela tecla Tab e aciona com Enter', async () => {

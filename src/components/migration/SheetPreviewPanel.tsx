@@ -1,13 +1,12 @@
 import { useId, useState } from 'react'
+import { StatStrip } from '../ui/StatStrip'
 import { formatBrlCents } from '../../domain/acquisitions'
 import {
   clearSheetSelection,
   formatCompetencePeriod,
   summarizeSheetSelection,
   toggleRowSelection,
-  type PreparedSalesRow,
   type PreparedSheetPreview,
-  type PreparedStockRow,
   type SheetLocalSelectionState,
 } from '../../migration'
 import { FIELD, FIELD_LABEL, SECONDARY_BUTTON } from '../finance/financeStyles'
@@ -21,8 +20,10 @@ import {
   selectAllReadyKeepingConfirmed,
   type RowStatusFilter,
 } from './migrationModel'
-import { MigrationTable, IssueList, Notice, Stat } from './migrationUi'
-import { SalesRowItem, StockRowItem } from './PreparedRows'
+import { IssueList, Notice } from './migrationUi'
+import { describeImportNote } from './migrationModel'
+import { PreparedRowsTable } from './PreparedRows'
+import { InfoHint } from '../ui/InfoHint'
 import { SheetCoverage } from './SheetCoverage'
 
 const PAGE_SIZE = 25
@@ -70,20 +71,21 @@ export function SheetPreviewPanel({ preview, selection, onChangeSelection }: She
         </h3>
         <p className="text-xs text-[var(--hm-text-secondary)]">
           {preview.isPatrimonyNotice
-            ? 'Histórico patrimonial opcional (MIG-04): fora de vendas e estoque.'
+            ? 'Histórico de patrimônio opcional, separado das vendas e do estoque.'
             : isStock
               ? 'Estoque inicial: revisão antes de qualquer efetivação, sem criar unidades.'
               : 'Vendas históricas: período mensal conhecido, sem data de venda nem caixa.'}
         </p>
         <dl className="grid min-w-0 grid-cols-1 gap-2 text-xs sm:grid-cols-2 lg:grid-cols-4">
           <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
-            <dt className="text-[11px] text-[var(--hm-text-muted)]">Arquivo e identidade</dt>
-            <dd className="mt-0.5 break-words font-mono text-[11px] font-semibold text-[var(--hm-text)]">
-              {preview.fileId} · SHA-256 {shortHash(preview.contentSha256)}
+            <dt className="text-[11px] text-[var(--hm-text-muted)]">Arquivo de origem</dt>
+            <dd className="mt-0.5 break-words font-semibold">
+              <InfoHint label="Identificação do arquivo">{preview.fileId} · SHA-256 {shortHash(preview.contentSha256)}</InfoHint>
+              {preview.fileName}
             </dd>
           </div>
           <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
-            <dt className="text-[11px] text-[var(--hm-text-muted)]">Competência</dt>
+            <dt className="text-[11px] text-[var(--hm-text-muted)]">Mês de referência</dt>
             <dd className="mt-0.5 break-words font-semibold text-[var(--hm-text)]">
               {isStock ? 'Não se aplica ao estoque' : formatCompetencePeriod(preview.suggestedCompetence)}
             </dd>
@@ -95,8 +97,8 @@ export function SheetPreviewPanel({ preview, selection, onChangeSelection }: She
             </dd>
           </div>
           <div className="hm-surface-subtle min-w-0 rounded-lg p-2.5">
-            <dt className="text-[11px] text-[var(--hm-text-muted)]">Mapeamento</dt>
-            <dd className="mt-0.5 font-semibold text-[var(--hm-text)]">{preview.mappingVersion}</dd>
+            <dt className="text-[11px] text-[var(--hm-text-muted)]">Leitura das colunas</dt>
+            <dd className="mt-0.5 font-semibold text-[var(--hm-text)]"><InfoHint label="Versão da leitura">{preview.mappingVersion}</InfoHint> Colunas conferidas</dd>
           </div>
         </dl>
       </div>
@@ -105,7 +107,7 @@ export function SheetPreviewPanel({ preview, selection, onChangeSelection }: She
         <div className="flex flex-col gap-2">
           {warnings.map((warning) => (
             <Notice key={warning} severity="warning">
-              {warning}
+              {describeImportNote(warning)}
             </Notice>
           ))}
         </div>
@@ -133,37 +135,19 @@ export function SheetPreviewPanel({ preview, selection, onChangeSelection }: She
             aria-label="Resumo da seleção da aba"
             className="hm-surface-subtle flex min-w-0 flex-col gap-3 rounded-xl p-3"
           >
-            <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-5">
-              <Stat label="Linhas candidatas" value={rows.length} />
-              <Stat label="Incluídas na revisão" value={summary.selectedRowsCount} />
-              <Stat label="Prontas incluídas" value={summary.selectedReadyRowsCount} tone="gain" />
-              <Stat label="Pendentes incluídas" value={summary.selectedPendingRowsCount} tone="attention" />
-              <Stat label="Pendentes fora" value={summary.unselectedPendingRowsCount} tone="attention" />
-            </dl>
-            <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-              <Stat label="Unidades nas linhas incluídas" value={summary.selectedQuantity} />
-              <Stat
-                label={isStock ? 'Custo calculável incluído' : 'Custo total calculável'}
-                value={formatBrlCents(summary.selectedCostCents, 'Acima do limite exibível')}
-              />
-              <Stat
-                label={isStock ? 'Valor anunciado calculável' : 'Receita total calculável'}
-                value={formatBrlCents(summary.selectedRevenueCents, 'Acima do limite exibível')}
-              />
-              <Stat
-                label="Linhas sem valor calculável"
-                value={`${missing.selectedWithoutCalculatedCost} no custo · ${missing.selectedWithoutCalculatedRevenue} na receita`}
-                tone={
-                  missing.selectedWithoutCalculatedCost + missing.selectedWithoutCalculatedRevenue > 0
-                    ? 'attention'
-                    : 'default'
-                }
-              />
-            </dl>
-            <p className="text-[11px] text-[var(--hm-text-muted)]">
-              Os somatórios ignoram linhas sem valor: ausência não vira zero. A seleção é só uma revisão local em
-              memória e não altera vendas, estoque, caixa nem indicadores.
-            </p>
+            <StatStrip items={[
+              { label: 'Linhas candidatas', value: rows.length },
+              { label: 'Incluídas na revisão', value: summary.selectedRowsCount },
+              { label: 'Prontas incluídas', value: summary.selectedReadyRowsCount },
+              { label: 'Pendentes incluídas', value: summary.selectedPendingRowsCount },
+              { label: 'Pendentes fora', value: summary.unselectedPendingRowsCount },
+            ]} />
+            <StatStrip items={[
+              { label: 'Unidades nas linhas incluídas', value: summary.selectedQuantity },
+              { label: isStock ? 'Custo calculável incluído' : 'Custo total calculável', value: formatBrlCents(summary.selectedCostCents, 'Acima do limite exibível') },
+              { label: isStock ? 'Valor anunciado calculável' : 'Receita total calculável', value: formatBrlCents(summary.selectedRevenueCents, 'Acima do limite exibível') },
+              { label: 'Linhas sem valor calculável', value: `${missing.selectedWithoutCalculatedCost} no custo · ${missing.selectedWithoutCalculatedRevenue} na receita` },
+            ]} />
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -181,6 +165,9 @@ export function SheetPreviewPanel({ preview, selection, onChangeSelection }: She
               >
                 Limpar seleção da aba
               </button>
+              <InfoHint label="Sobre os somatórios e a seleção">
+                Os somatórios ignoram linhas sem valor: ausência não vira zero. A seleção é só uma revisão local em memória e não altera vendas, estoque, caixa nem indicadores.
+              </InfoHint>
             </div>
           </div>
 
@@ -235,25 +222,7 @@ export function SheetPreviewPanel({ preview, selection, onChangeSelection }: She
           </p>
 
           {visible.length > 0 ? (
-            <MigrationTable label="Linhas da prévia" detail="Valores e pendências">
-              {isStock
-                ? (visible as readonly PreparedStockRow[]).map((row) => (
-                    <StockRowItem
-                      key={row.id}
-                      row={row}
-                      checked={selectedIds.has(row.id)}
-                      onToggle={() => toggle(row.id)}
-                    />
-                  ))
-                : (visible as readonly PreparedSalesRow[]).map((row) => (
-                    <SalesRowItem
-                      key={row.id}
-                      row={row}
-                      checked={selectedIds.has(row.id)}
-                      onToggle={() => toggle(row.id)}
-                    />
-                  ))}
-            </MigrationTable>
+            <PreparedRowsTable isStock={isStock} rows={visible} selectedIds={selectedIds} onToggle={toggle} />
           ) : null}
 
           {pageCount > 1 ? (

@@ -322,7 +322,7 @@ async function assertLayout(cdp, label, { mobileNav }) {
     throw new Error(`Overflow horizontal em "${label}": scrollWidth=${metrics.scrollWidth} > ${metrics.width}`)
   }
   if (mobileNav) {
-    if (metrics.navCount !== 6 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width) {
+    if (metrics.navCount !== 5 || !metrics.singleRow || metrics.minW < 44 || metrics.minH < 44 || metrics.maxRight > metrics.width) {
       throw new Error(`Navegação inferior inválida em "${label}": ${JSON.stringify(metrics)}`)
     }
     if (metrics.navLabels.includes('Inteligência')) {
@@ -399,7 +399,7 @@ async function lowContrastTexts(cdp, scopeSelector) {
 /** Linhas do razão mensal pela chave do mês: { texto, células } com NBSP normalizado. */
 async function ledgerRow(cdp, key) {
   return cdp.eval(`(() => {
-    const row = document.querySelector('table tr[data-month-key="${key}"]');
+    const row = document.querySelector('table [data-month-key="${key}"]')?.closest('tr');
     if (!row) return null;
     const cells = {};
     for (const td of row.querySelectorAll('td[data-label]')) cells[td.getAttribute('data-label')] = td.innerText.replace(/\\u00a0/g, ' ').trim();
@@ -408,22 +408,26 @@ async function ledgerRow(cdp, key) {
 }
 
 async function ledgerKeys(cdp) {
-  return cdp.eval(`Array.from(document.querySelectorAll('table tr[data-month-key]')).map((r) => r.getAttribute('data-month-key'))`)
+  return cdp.eval(`Array.from(document.querySelectorAll('table [data-month-key]')).map((r) => r.getAttribute('data-month-key'))`)
 }
 
 async function cashTable(cdp) {
   return cdp.eval(`(() => {
-    const table = Array.from(document.querySelectorAll('table')).find((t) => (t.querySelector('caption')?.textContent || '').includes('Entradas, saídas e saldo de caixa por mês'));
+    const table = Array.from(document.querySelectorAll('table')).find((t) => (t.getAttribute('aria-label') || '').includes('Entradas, saídas e saldo de caixa por mês'));
     if (!table) return null;
     return Array.from(table.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.children).map((c) => c.innerText.replace(/\\u00a0/g, ' ').trim()));
   })()`)
 }
 
 async function applyQuery(cdp) {
-  await clickButton(cdp, 'Aplicar consulta', 'form[aria-label="Consulta de inteligência"]')
+  const controls = '[aria-label="Consulta de inteligência"]'
+  if (await cdp.eval('Boolean(document.querySelector(\'[aria-label="Consulta de inteligência"] button[aria-expanded="false"]\'))')) {
+    await clickButton(cdp, 'Filtros', controls, { exact: false })
+  }
+  await clickButton(cdp, 'Aplicar busca e filtros', '[aria-label="Consulta de inteligência"]')
   await waitForCondition(
     cdp,
-    `Boolean(document.body) && !document.querySelector('form[aria-label="Consulta de inteligência"] button[type="submit"]')?.disabled && !/Consultando/.test(document.body.innerText ?? '')`,
+    `Boolean(document.body) && !document.querySelector('[aria-label="Consulta de inteligência"] button[type="submit"]')?.disabled && !/Consultando/.test(document.body.innerText ?? '')`,
     'consulta aplicada',
   )
 }
@@ -431,7 +435,7 @@ async function applyQuery(cdp) {
 async function waitSeries(cdp) {
   await waitForCondition(
     cdp,
-    `Boolean(document.body) && Boolean(document.querySelector('table tr[data-month-key]')) && !/Consultando|Carregando a inteligência/.test(document.body.innerText ?? '')`,
+    `Boolean(document.body) && Boolean(document.querySelector('table [data-month-key]')) && !/Consultando|Carregando a inteligência/.test(document.body.innerText ?? '')`,
     'série mensal carregada',
     20_000,
   )
@@ -453,7 +457,13 @@ async function dashboardJson(cdp) {
   return json
 }
 
+async function openDashboardAnalyses(cdp) {
+  await waitForCondition(cdp, "Boolean(document.querySelector('#hm-dash-analyses > summary'))", 'análises do Início disponíveis')
+  await cdp.eval("document.querySelector('#hm-dash-analyses:not([open]) > summary')?.click()")
+}
+
 async function verifyTransition(cdp, key) {
+  await openDashboardAnalyses(cdp)
   await clickButton(cdp, 'Recorte e filtros', 'main')
   await cdp.eval(`(() => {
     const source = document.querySelector('form[aria-label="Recorte e filtros do Painel"] select')
@@ -485,6 +495,7 @@ async function verifyTransition(cdp, key) {
 
 async function verifyPosition(cdp, expectedCents) {
   const selector = 'section[aria-labelledby="hm-dash-position"]'
+  await openDashboardAnalyses(cdp)
   await waitForText(cdp, 'Posição empresarial')
   for (const width of [320, 1280]) {
     await setViewport(cdp, width, width === 320 ? 680 : 900, width === 320)
@@ -502,7 +513,7 @@ async function verifyPosition(cdp, expectedCents) {
     // Com abertura confirmada, o restante a receber e a pagar aparece em linhas próprias.
     const opening = ['Abertura ainda a receber', 'Abertura ainda a pagar'].filter((label) => text.includes(label)).length
     const expectedOpening = expectedCents === null ? 0 : 2
-    if (components !== 6 + expectedOpening || opening !== expectedOpening || !text.includes('após o MVP')) {
+    if (components !== 6 + expectedOpening || opening !== expectedOpening || !text.includes('O histórico da posição da empresa ainda não está disponível.')) {
       throw new Error(`Posição incompleta na tela de ${width}px`)
     }
     if (expectedCents === null) {
@@ -519,6 +530,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
   await waitForText(cdp, 'Abrir inteligência')
   const layout = await assertLayout(cdp, 'Painel (320px)', { mobileNav: true })
   await assertNoClipping(cdp, 'main', 'Painel (320px)')
+  await openDashboardAnalyses(cdp)
   const seriesReads = cdp.rpcCalls.filter((call) => call.rpc === 'query_bi01_operational_dataset').length
   await clickButton(cdp, 'Comparar meses', 'main')
   await waitForText(cdp, 'Diferença de lucro')
@@ -528,7 +540,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
     throw new Error('A comparação do Painel deve reutilizar os pontos já carregados.')
   }
   await clickButton(cdp, 'Recorte e filtros', 'main')
-  await setFieldByLabel(cdp, 'Competência de', competenceKey)
+  await setFieldByLabel(cdp, 'Vendas de', competenceKey)
   await setFieldByLabel(cdp, 'até', competenceKey)
   await setFieldByLabel(cdp, 'Caixa de', cashStart)
   await setFieldByLabel(cdp, 'Caixa até', cashEnd)
@@ -564,7 +576,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
   await waitForText(cdp, 'Inteligência · rankings')
   await clickButton(cdp, 'Ver cálculo de GPU', 'main')
   await waitForText(cdp, 'Detalhe do cálculo')
-  const rankingCategory = await cdp.eval(`document.querySelector('form[aria-label="Consulta de rankings"] input[id$="-cat"]')?.value`)
+  const rankingCategory = await cdp.eval(`document.querySelector('[aria-label="Consulta de rankings"] input[id$="-cat"]')?.value`)
   const rankingCall = cdp.rpcCalls.slice(rankingsRequestStart).find(
     (call) => call.rpc === 'query_bi02_fact_page',
   )
@@ -574,9 +586,10 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
     throw new Error(`Ranking não recebeu o recorte do Painel: ${JSON.stringify(rankingCall)}`)
   }
   const returnRequestStart = cdp.rpcCalls.length
-  await clickButton(cdp, 'Voltar ao Painel', 'main')
+  await clickButton(cdp, 'Voltar ao início', 'main')
   await waitForText(cdp, 'Abrir inteligência')
   await waitForCondition(cdp, 'document.querySelector(\'button[aria-label="Remover filtro de categoria"]\') !== null', 'filtro restaurado no Painel')
+  await openDashboardAnalyses(cdp)
   // CA-46: a volta preserva competência, valor, recorte da consulta e origem (foco).
   await waitForCondition(cdp, `(document.body.innerText ?? '').replace(/\\u00a0/g, ' ').includes(${JSON.stringify(brl(50_000))})`,
     'lucro do recorte exibido no Painel após a volta')
@@ -591,12 +604,12 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
     const el = label ? (label.htmlFor ? document.getElementById(label.htmlFor) : label.querySelector('input, select, textarea')) : null;
     return el ? el.value : null;
   })()`)
-  if (await readWrappedField('Competência de') === null) {
+  if (await readWrappedField('Vendas de') === null) {
     await clickButton(cdp, 'Recorte e filtros', 'main')
-    await waitForCondition(cdp, `Array.from(document.querySelectorAll('label')).some((l) => (l.innerText || '').trim() === 'Competência de')`,
+    await waitForCondition(cdp, `Array.from(document.querySelectorAll('label')).some((l) => (l.innerText || '').trim() === 'Vendas de')`,
       'campos do recorte visíveis no Painel após a volta')
   }
-  const returnedFrom = await readWrappedField('Competência de')
+  const returnedFrom = await readWrappedField('Vendas de')
   const returnedTo = await readWrappedField('até')
   if (returnedFrom !== competenceKey || returnedTo !== competenceKey) {
     throw new Error(`A volta ao Painel perdeu a competência aplicada: de=${returnedFrom} até=${returnedTo}, esperado ${competenceKey}.`)
@@ -624,7 +637,7 @@ function lastCall(cdp, rpc) {
 
 async function verifyRankings(cdp, { companyId, today, start, end, category, netUnits, viewport }) {
   const nav = 'nav[aria-label="Seções da Inteligência"]'
-  const form = 'form[aria-label="Consulta de rankings"]'
+  const form = '[aria-label="Consulta de rankings"]'
   const firstRequest = cdp.rpcCalls.length
   await clickButton(cdp, 'Rankings', nav)
   await waitForText(cdp, 'Cobertura e contabilidade do recorte')
@@ -635,14 +648,15 @@ async function verifyRankings(cdp, { companyId, today, start, end, category, net
     throw new Error(`Janela inicial de rankings divergente do dia de negócio: ${JSON.stringify(initial)}`)
   }
 
+  await clickButton(cdp, 'Filtros', form)
   await setFieldByLabel(cdp, 'Data inicial', start)
   await setFieldByLabel(cdp, 'Data final', end)
   const filteredRequest = cdp.rpcCalls.length
-  await clickButton(cdp, 'Aplicar consulta', form)
+  await clickButton(cdp, 'Aplicar busca e filtros', form)
   const dateLabel = (day) => day.split('-').reverse().join('/')
   await waitForText(cdp, `${dateLabel(start)} a ${dateLabel(end)}`)
-  const rankingCell = `table[data-ranking="volume"] tr[data-group-key="category:${category}"] td[data-label="Mais vendidos"]`
-  const displayedUnits = await cdp.eval(`document.querySelector(${JSON.stringify(rankingCell)})?.textContent.trim()`)
+  const rankingGroup = `[data-ranking="volume"] [data-group-key="category:${category}"]`
+  const displayedUnits = await cdp.eval(`document.querySelector(${JSON.stringify(rankingGroup)})?.closest('tr')?.querySelector('td[data-label="Mais vendidos"]')?.textContent.trim()`)
   if (displayedUnits !== `${netUnits} un.`) {
     throw new Error(`Ranking de ${category}: esperado "${netUnits} un.", exibido "${displayedUnits}".`)
   }
@@ -1105,7 +1119,7 @@ async function main() {
 
     // 5a. Competência x caixa: o lucro da venda de m3 fica em m3; o recebimento (1.500) só aparece em m2.
     const rowM3 = await ledgerRow(cdp, monthKey(m3))
-    if (!rowM3.cells['Lucro por competência'].includes(brl(50_000))) throw new Error(`Lucro de m3 deveria ser ${brl(50_000)}: ${JSON.stringify(rowM3)}`)
+    if (!rowM3.cells['Lucro por mês de referência'].includes(brl(50_000))) throw new Error(`Lucro de m3 deveria ser ${brl(50_000)}: ${JSON.stringify(rowM3)}`)
     if (!/Fechamento pendente/.test(rowM3.text)) throw new Error(`Mês sem fechamento deveria ficar pendente: ${rowM3.text}`)
     if (!/Sem movimento/.test(rowM3.cells['Caixa efetivo (saldo)'])) throw new Error(`m3 não pode ter caixa (recebimento só em m2): ${JSON.stringify(rowM3)}`)
     const rowM2 = await ledgerRow(cdp, monthKey(m2))
@@ -1130,12 +1144,12 @@ async function main() {
     for (const ym of [m5, m4]) {
       const row = await ledgerRow(cdp, monthKey(ym))
       if (!/Sem dados/.test(row.text)) throw new Error(`${monthKey(ym)} deveria estar "Sem dados": ${row.text}`)
-      if (row.cells['Lucro por competência'].includes('R$ 0,00')) throw new Error(`${monthKey(ym)} fabricou R$ 0,00: ${JSON.stringify(row)}`)
+      if (row.cells['Lucro por mês de referência'].includes('R$ 0,00')) throw new Error(`${monthKey(ym)} fabricou R$ 0,00: ${JSON.stringify(row)}`)
     }
 
     // 5c. Custo desconhecido (m1) versus zero confirmado (m0).
     const rowM1 = await ledgerRow(cdp, monthKey(m1))
-    if (!/Custo pendente/.test(rowM1.text) || rowM1.cells['Lucro por competência'].includes('R$ 0,00')) throw new Error(`m1 deveria sinalizar custo pendente sem fabricar zero: ${rowM1.text}`)
+    if (!/Custo pendente/.test(rowM1.text) || rowM1.cells['Lucro por mês de referência'].includes('R$ 0,00')) throw new Error(`m1 deveria sinalizar custo pendente sem fabricar zero: ${rowM1.text}`)
     await clickButton(cdp, `Ver evidências de ${monthLong(m1)}`, 'main', { exact: true })
     await waitForText(cdp, `Evidências de ${monthLong(m1)}`)
     await waitForText(cdp, 'Custo desconhecido / pendente')
@@ -1150,26 +1164,27 @@ async function main() {
     if (!zeroUnit || !zeroUnit.includes(brl(20_000))) throw new Error(`Custo zero confirmado deveria apurar lucro de ${brl(20_000)}: ${zeroUnit}`)
 
     // === 6. Filtro de competência ===
+    await clickButton(cdp, 'Filtros', '[aria-label="Consulta de inteligência"]')
     await setFieldByLabel(cdp, 'Mês inicial', monthKey(m3))
     await setFieldByLabel(cdp, 'Mês final', monthKey(m2))
     await applyQuery(cdp)
-    await waitForCondition(cdp, `document.querySelectorAll('table tr[data-month-key]').length === 2`, 'janela de dois meses')
+    await waitForCondition(cdp, `document.querySelectorAll('table [data-month-key]').length === 2`, 'janela de dois meses')
     const filtered = lastCall(cdp, 'query_bi01_operational_dataset')
     if (filtered.p_start_month !== monthKey(m3) || filtered.p_end_month !== monthKey(m2)) throw new Error(`Filtro de competência não chegou ao servidor: ${JSON.stringify(filtered)}`)
     const keysFiltered = await ledgerKeys(cdp)
     if (JSON.stringify(keysFiltered) !== JSON.stringify([m3, m2].map(monthKey))) throw new Error(`Meses filtrados inesperados: ${keysFiltered}`)
-    await clickButton(cdp, 'Últimos 6 meses', 'form[aria-label="Consulta de inteligência"]')
-    await waitForCondition(cdp, `document.querySelectorAll('table tr[data-month-key]').length === 6`, 'janela de seis meses restaurada')
+    await clickButton(cdp, 'Últimos 6 meses', '[aria-label="Consulta de inteligência"]')
+    await waitForCondition(cdp, `document.querySelectorAll('table [data-month-key]').length === 6`, 'janela de seis meses restaurada')
 
     // === 7. Kit misto: caixa sem atribuição ao filtrar uma das aquisições ===
     await clickButton(cdp, 'Filtrar a tela por Lote X do Kit Misto E2E', 'main', { exact: false })
     await waitForText(cdp, 'Só o que é verificável para a aquisição filtrada')
     await waitForText(cdp, 'movimento(s) de venda mista ou sem vínculo verificável')
-    const gapsText = await cdp.eval(`(document.querySelector('ul[aria-label="Lacunas de atribuição"]')?.innerText ?? '').replace(/\\u00a0/g, ' ')`)
+    const gapsText = await cdp.eval(`(document.querySelector('ul[aria-label="Valores sem origem identificada"]')?.innerText ?? '').replace(/\\u00a0/g, ' ')`)
     if (!/Movimentos de caixa sem atribuição/.test(gapsText)) throw new Error(`Lacuna do kit misto não exibida: ${gapsText}`)
     const xFilter = lastCall(cdp, 'query_bi01_operational_dataset')
     if (!xFilter.p_acquisition_id) throw new Error('O filtro de aquisição não chegou ao servidor.')
-    await clickButton(cdp, 'Limpar filtros', 'form[aria-label="Consulta de inteligência"]')
+    await clickButton(cdp, 'Limpar filtros', '[aria-label="Consulta de inteligência"]')
     await waitForCondition(cdp, `Boolean(document.body) && !(document.body.innerText ?? '').includes('Só o que é verificável para a aquisição filtrada')`, 'filtro de aquisição removido')
 
     // === 8. Fonte legada separada da operacional ===
@@ -1178,20 +1193,20 @@ async function main() {
     await waitForText(cdp, 'Caixa: não se aplica ao legado')
     await waitSeries(cdp)
     const legM3 = await ledgerRow(cdp, monthKey(m3))
-    if (!legM3.cells['Lucro por competência'].includes(brl(80_000))) throw new Error(`Legado de m3 deveria apurar ${brl(80_000)} (e não o operacional ${brl(50_000)}): ${JSON.stringify(legM3)}`)
+    if (!legM3.cells['Lucro por mês de referência'].includes(brl(80_000))) throw new Error(`Legado de m3 deveria apurar ${brl(80_000)} (e não o operacional ${brl(50_000)}): ${JSON.stringify(legM3)}`)
     if (!/Só o mês/.test(legM3.text)) throw new Error(`Legado só com mês deveria sinalizar "Só o mês": ${legM3.text}`)
     const legM5 = await ledgerRow(cdp, monthKey(m5))
-    if (!legM5.cells['Lucro por competência'].includes(brl(10_000))) throw new Error(`Legado de m5 deveria apurar ${brl(10_000)}: ${JSON.stringify(legM5)}`)
+    if (!legM5.cells['Lucro por mês de referência'].includes(brl(10_000))) throw new Error(`Legado de m5 deveria apurar ${brl(10_000)}: ${JSON.stringify(legM5)}`)
     // O MIG-02 bloqueia a confirmação de venda legada sem custo; só o zero confirmado explícito chega ao legado.
     const legM4 = await ledgerRow(cdp, monthKey(m4))
-    if (!legM4.cells['Lucro por competência'].includes(brl(15_000))) throw new Error(`Legado com custo zero confirmado deveria apurar ${brl(15_000)}: ${JSON.stringify(legM4)}`)
+    if (!legM4.cells['Lucro por mês de referência'].includes(brl(15_000))) throw new Error(`Legado com custo zero confirmado deveria apurar ${brl(15_000)}: ${JSON.stringify(legM4)}`)
     const legCalls = lastCall(cdp, 'query_bi01_legacy_dataset')
     if (!legCalls || legCalls.p_company_id !== A.id) throw new Error('A fonte legada não consultou a RPC legada da empresa A.')
     // A Inteligência direciona a consulta consolidada ao Painel.
     await selectSource(cdp, 'reconciled')
     await applyQuery(cdp)
     await waitForText(cdp, 'Consolidado conciliado no Painel')
-    if (await cdp.eval(`Boolean(document.querySelector('table tr[data-month-key]'))`)) throw new Error('A visão conciliada não pode mostrar série somada.')
+    if (await cdp.eval(`Boolean(document.querySelector('table [data-month-key]'))`)) throw new Error('A visão conciliada não pode mostrar série somada.')
     await selectSource(cdp, 'operational')
     await applyQuery(cdp)
     await waitSeries(cdp)
@@ -1226,7 +1241,7 @@ async function main() {
 
     // === 10. Teclado ===
     await cdp.eval(`document.activeElement?.blur?.()`)
-    await cdp.eval(`document.querySelector('table tr[data-month-key="${monthKey(m2)}"] button')?.focus()`)
+    await cdp.eval(`document.querySelector('table [data-month-key="${monthKey(m2)}"]')?.closest('tr')?.querySelector('button.hm-table-open')?.focus()`)
     await pressKey(cdp, 'Enter', 'Enter', 13, '\r')
     await waitForText(cdp, `Evidências de ${monthLong(m2)}`)
     await waitForCondition(cdp, `document.activeElement?.tagName === 'H2' || document.activeElement?.tagName === 'H3'`, 'foco no título das evidências')
@@ -1256,7 +1271,7 @@ async function main() {
     const desktop1280 = await assertLayout(cdp, 'Inteligência (1280px)', { mobileNav: false })
     await assertNoClipping(cdp, 'main', 'Inteligência (1280px)')
 
-    // === 12. 320 px: acesso pelo Início, seis destinos na barra e alvos de toque ===
+    // === 12. 320 px: acesso pelo Início, cinco botões na barra e alvos de toque ===
     await setViewport(cdp, 320, 680, true)
     await clickButton(cdp, 'Início', 'nav[aria-label="Navegação inferior"]')
     const dashboardBI04 = await verifyDashboard(cdp, {
@@ -1336,7 +1351,7 @@ async function main() {
     await waitForText(cdp, 'Caixa: não se aplica ao legado')
     await waitSeries(cdp)
     const bLegacy = await ledgerRow(cdp, monthKey(b2))
-    if (!bLegacy || !bLegacy.cells['Lucro por competência'].includes(brl(37_700))) throw new Error(`Legado da Empresa B deveria apurar ${brl(37_700)}: ${JSON.stringify(bLegacy)}`)
+    if (!bLegacy || !bLegacy.cells['Lucro por mês de referência'].includes(brl(37_700))) throw new Error(`Legado da Empresa B deveria apurar ${brl(37_700)}: ${JSON.stringify(bLegacy)}`)
     for (const call of cdp.rpcCalls.slice(callsBeforeB)) {
       if (call.body.p_company_id !== B.id) throw new Error('Consulta legada fora da Empresa B.')
     }

@@ -1,5 +1,5 @@
 import type { OpeningMonthlyHistoryProof } from '../../migration'
-import { Stat } from './migrationUi'
+import { StatStrip } from '../ui/StatStrip'
 import { shortHash } from './migrationLabels'
 import { describeMonthlyHistoryWindow, formatCompetenceMonth } from './openingMonthlyHistoryText'
 
@@ -26,11 +26,11 @@ export function MonthlyHistoryReview({
       <h5 className="text-xs font-bold text-[var(--hm-text)]">{TITLE}</h5>
       {proof.status === 'available' ? (
         <>
-          <dl className="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4">
-            <Stat label="Competência inicial" value={formatCompetenceMonth(proof.windowFromMonth)} />
-            <Stat label="Meses na base" value={proof.monthCount} />
-            <Stat label="Resumo da base (início)" value={shortHash(proof.sourceMonthsDigest)} />
-          </dl>
+          <StatStrip items={[
+            { label: 'Primeiro mês de referência', value: formatCompetenceMonth(proof.windowFromMonth) },
+            { label: 'Meses na base', value: proof.monthCount },
+            { label: 'Resumo da base (início)', value: shortHash(proof.sourceMonthsDigest) },
+          ]} />
           <p className="text-[11px] leading-snug text-[var(--hm-text-muted)]">
             O servidor encontrou {describeMonthlyHistoryWindow(proof)} do histórico até o corte. Se você confirmar, esta base
             fica candidata a ser guardada como prova da abertura. Nenhum valor financeiro é mostrado aqui.{staleNote}

@@ -54,7 +54,7 @@ function spokenLabel(row: MonthRow, cashMode: ChartCashMode, isRecord: boolean, 
     row.tags.map((tag) => tag.label).join(', '),
     isRecord ? (isTie ? 'Recorde de lucro, em empate' : 'Recorde de lucro') : '',
     `Faturamento: ${describeMoney(row.revenue).spoken}`,
-    `Lucro por competência: ${describeMoney(row.profit).spoken}`,
+    `Lucro por mês de referência: ${describeMoney(row.profit).spoken}`,
   ]
   if (cashMode === 'available') {
     parts.push(row.cash && row.cash.entryCount > 0 ? `Caixa efetivo, saldo do mês: ${signedMoney(row.cash.netCashFlowCents)}` : 'Caixa efetivo: sem movimento registrado')
@@ -223,7 +223,7 @@ export function ChartLegend({ cashMode }: ChartLegendProps) {
         <div className="hm-surface-subtle flex min-w-0 flex-col gap-1 rounded-xl p-3">
           <dt className="flex items-center gap-2 text-sm font-bold text-[var(--hm-text)]">
             <span className="hm-bi-swatch hm-bi-swatch-profit" aria-hidden="true" />
-            Lucro por competência
+            Lucro por mês de referência
           </dt>
           <dd className="text-xs text-[var(--hm-text-secondary)]">
             Resultado gerencial do mês da venda, antes de despesas gerais. Barra estreita: verde no ganho, vermelha no prejuízo.
@@ -238,7 +238,7 @@ export function ChartLegend({ cashMode }: ChartLegendProps) {
             {cashMode === 'available'
               ? 'Saldo de entradas menos saídas de dinheiro na data em que ocorreram. Losango. Não redistribui o lucro.'
               : cashMode === 'omitted'
-                ? 'Omitido nesta consulta. Só a competência está no gráfico.'
+                ? 'Omitido nesta consulta. Só o mês de referência está no gráfico.'
                 : 'Não se aplica ao histórico legado: ele não cria movimentos de caixa.'}
           </dd>
         </div>

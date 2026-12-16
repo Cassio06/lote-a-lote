@@ -1,3 +1,4 @@
+import { describeImportNote } from './migrationModel'
 import type { ReactNode } from 'react'
 import type { OpeningFieldValidationError } from '../../migration'
 import { AlertTriangleIcon } from '../Icons'
@@ -36,7 +37,7 @@ export function OpeningMessages({
           <AlertTriangleIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 break-words">
             {stale ? 'Conferência anterior: ' : error.severity === 'warning' ? 'Aviso: ' : 'Erro: '}
-            {error.message}
+            {describeImportNote(error.message)}
             {error.pendingDecisionId ? ` (decisão aberta: ${DECISION_LABELS[error.pendingDecisionId]})` : ''}
           </span>
         </li>
@@ -64,7 +65,7 @@ export function RadioOption({
   readonly disabled?: boolean
 }) {
   return (
-    <div className="flex min-h-11 min-w-0 items-center gap-2.5">
+    <div className="relative flex min-h-11 min-w-0 items-center gap-2.5">
       <input
         id={id}
         type="radio"
@@ -75,7 +76,7 @@ export function RadioOption({
         onChange={() => onChange(value)}
         className="h-5 w-5 shrink-0 cursor-pointer accent-[var(--hm-action)]"
       />
-      <label htmlFor={id} className="cursor-pointer text-xs leading-snug font-semibold text-[var(--hm-text)]">
+      <label htmlFor={id} className="cursor-pointer text-xs leading-snug font-semibold text-[var(--hm-text)] after:absolute after:inset-0">
         {children}
       </label>
     </div>

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Bi04DashboardInputs } from '../../analytics'
 import { rawEvidence, type RawMonthSpec } from '../../analytics/bi04MonthlyHistoryTestFixtures'
@@ -35,6 +35,7 @@ async function renderCard(over: Partial<Bi04DashboardInputs>, query = QUERY) {
     />,
   )
   await screen.findByRole('heading', { name: 'Para hoje' })
+  fireEvent.click(screen.getByText('Ver análises do negócio'))
   return screen.getByRole('heading', { name: 'Consolidado conciliado' }).closest('section') as HTMLElement
 }
 
@@ -54,7 +55,7 @@ describe('Painel · Consolidado conciliado · integridade da base mensal', () =>
     expect(plain(section)).toContain('Esta verificação não concilia nenhum mês e não altera os totais do consolidado.')
     expect(plain(section)).not.toMatch(/R\$|lucro|receita/i)
     // Os meses seguem bloqueados no consolidado, ao lado do diagnóstico: base íntegra não é mês conciliado.
-    const months = within(card).getByRole('list', { name: 'Situação de cada competência no consolidado' })
+    const months = within(card).getByRole('list', { name: 'Situação de cada mês no consolidado' })
     expect(plain(within(months).getByText('fev/2026').closest('li')!)).toContain('Bloqueado por sobreposição ou cobertura')
     expect(plain(within(months).getByText('mar/2026').closest('li')!)).toContain('Bloqueado por sobreposição ou cobertura')
     expect(within(card).queryByText('Conciliado com prova')).not.toBeInTheDocument()

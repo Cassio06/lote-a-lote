@@ -316,7 +316,7 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav) {
   }
   if (checkMobileNav) {
     if (
-      metrics.navCount !== 6 ||
+      metrics.navCount !== 5 ||
       !metrics.singleRow ||
       metrics.minW < 44 ||
       metrics.minH < 44 ||
@@ -329,9 +329,10 @@ async function assertViewportLayout(cdp, contextLabel, checkMobileNav) {
 }
 
 async function assertFinanceVisualBaseInTheme(cdp, expectedTheme, companyToday, earlierDate) {
+  await clickButtonByText(cdp, 'Filtros')
   await setInputValueBySelector(cdp, '#finance-date-from', companyToday)
   await setInputValueBySelector(cdp, '#finance-date-to', earlierDate)
-  await clickButtonByText(cdp, 'Aplicar recorte')
+  await clickButtonByText(cdp, 'Aplicar busca e filtros')
   await waitForText(cdp, 'A data inicial não pode ser posterior à data final.')
 
   const result = await cdp.eval(`(() => {
@@ -398,7 +399,7 @@ async function assertFinanceVisualBaseInTheme(cdp, expectedTheme, companyToday, 
   // Limpa filtro inválido para deixar o Financeiro pronto
   await setInputValueBySelector(cdp, '#finance-date-from', '')
   await setInputValueBySelector(cdp, '#finance-date-to', '')
-  await clickButtonByText(cdp, 'Aplicar recorte')
+  await clickButtonByText(cdp, 'Aplicar busca e filtros')
   await waitForText(cdp, 'Movimentos de caixa')
   return result
 }
@@ -585,14 +586,14 @@ async function main() {
     await waitForText(cdp, 'Trocar unidade')
     await clickButtonByText(cdp, 'Trocar unidade')
     await waitForText(cdp, 'Nova troca')
-    await waitForText(cdp, `Valor atribuído a ${unitCa51.sku} (R$)`)
+    await waitForText(cdp, `Valor combinado a ${unitCa51.sku} (R$)`)
 
-    await setInputByLabel(cdp, `Valor atribuído a ${unitCa51.sku} (R$)`, '1.100,00')
+    await setInputByLabel(cdp, `Valor combinado a ${unitCa51.sku} (R$)`, '1.100,00')
     await setInputByLabel(cdp, 'SKU da unidade recebida 1', 'GPU-CA51-REC')
     await setInputByLabel(cdp, 'Nome da unidade recebida 1', 'RTX 4070 Recebida CA51')
     await setInputByLabel(cdp, 'Categoria da unidade recebida 1', 'GPU')
     await setInputByLabel(cdp, 'Condição da unidade recebida 1', 'used')
-    await setInputByLabel(cdp, 'Valor atribuído da unidade recebida 1 (R$)', '800,00')
+    await setInputByLabel(cdp, 'Valor combinado da unidade recebida 1 (R$)', '800,00')
     await clickRadioByLabel(cdp, 'Disponível para venda/troca')
     await setInputValueBySelector(cdp, '#exchange-date', exchangeDate)
     await clickRadioByLabel(cdp, 'Volta recebida na data efetiva')
@@ -621,9 +622,10 @@ async function main() {
       mobile: true,
     })
     await clickButtonByText(cdp, 'Início', 'nav[aria-label="Navegação inferior"]')
-    await waitForText(cdp, 'Abrir trocas')
+    await waitForText(cdp, 'Mais')
     const mobile390Nav = await assertViewportLayout(cdp, 'Início (390px)', true)
-    await clickButtonByText(cdp, 'Abrir trocas')
+    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Trocas', 'dialog', true)
     await waitForText(cdp, 'Parceiro CA-51 E2E')
     await assertViewportLayout(cdp, 'Lista de trocas (390px)', true)
 
@@ -631,14 +633,14 @@ async function main() {
     await waitForText(cdp, 'RX 6750 XT Lote CA09')
     await setCheckboxByLabel(cdp, unitCa09A.sku, true)
     await setCheckboxByLabel(cdp, unitCa09B.sku, true)
-    await setInputByLabel(cdp, `Valor atribuído a ${unitCa09A.sku} (R$)`, '1.500,00')
-    await setInputByLabel(cdp, `Valor atribuído a ${unitCa09B.sku} (R$)`, '850,00')
+    await setInputByLabel(cdp, `Valor combinado a ${unitCa09A.sku} (R$)`, '1.500,00')
+    await setInputByLabel(cdp, `Valor combinado a ${unitCa09B.sku} (R$)`, '850,00')
 
     await setInputByLabel(cdp, 'SKU da unidade recebida 1', 'GPU-CA09-1')
     await setInputByLabel(cdp, 'Nome da unidade recebida 1', 'RTX 4070 Ti CA09')
     await setInputByLabel(cdp, 'Categoria da unidade recebida 1', 'GPU')
     await setInputByLabel(cdp, 'Condição da unidade recebida 1', 'used')
-    await setInputByLabel(cdp, 'Valor atribuído da unidade recebida 1 (R$)', '1.600,00')
+    await setInputByLabel(cdp, 'Valor combinado da unidade recebida 1 (R$)', '1.600,00')
     await clickRadioByLabel(cdp, 'Disponível para venda/troca (Unidade recebida 1)')
 
     await clickButtonByText(cdp, 'Adicionar unidade recebida')
@@ -646,7 +648,7 @@ async function main() {
     await setInputByLabel(cdp, 'Nome da unidade recebida 2', 'Memória DDR5 16GB CA09')
     await setInputByLabel(cdp, 'Categoria da unidade recebida 2', 'RAM')
     await setInputByLabel(cdp, 'Condição da unidade recebida 2', 'used')
-    await setInputByLabel(cdp, 'Valor atribuído da unidade recebida 2 (R$)', '200,00')
+    await setInputByLabel(cdp, 'Valor combinado da unidade recebida 2 (R$)', '200,00')
     await clickRadioByLabel(cdp, 'Disponível para venda/troca (Unidade recebida 2)')
 
     await setInputValueBySelector(cdp, '#exchange-date', exchangeDate)
@@ -700,6 +702,8 @@ async function main() {
     await clickButtonByText(cdp, 'Nova venda')
     await waitForText(cdp, 'RTX 4070 Recebida CA51')
     await setCheckboxByLabel(cdp, 'GPU-CA51-REC', true)
+    await clickButtonByText(cdp, 'Mais opções')
+    await setCheckboxByLabel(cdp, 'Já recebi um valor do cliente', false)
     await setInputByLabel(cdp, 'Valor de venda de GPU-CA51-REC', '1.050,00')
     await setInputValueBySelector(cdp, '#sale-customer', 'Comprador Revenda Prazo E2E')
     // Sem recebimento imediato -> revenda 100% a prazo (saldo a receber R$ 1.050,00)
@@ -707,6 +711,7 @@ async function main() {
     await waitForText(cdp, 'Confirmar venda')
     await clickButtonByText(cdp, 'Confirmar venda')
     await waitForText(cdp, 'Venda para Comprador Revenda Prazo E2E')
+    await cdp.eval('document.querySelector("#titulo-unidades-vendidas").closest("details").open = true')
     await waitForText(cdp, '700,00')
     await waitForText(cdp, '350,00')
     await waitForText(cdp, 'Ver troca de origem')
@@ -715,14 +720,14 @@ async function main() {
     await clickButtonByText(cdp, 'Trocas', 'nav[aria-label="Navegação principal"]')
     await waitForText(cdp, 'Parceiro CA-51 E2E')
     await waitForText(cdp, 'Parceiro CA-09 E2E')
-    await clickButtonByText(cdp, 'GPU-CA51-REC')
+    await clickButtonByText(cdp, 'GPU-CA51-REC', 'table[aria-label="Trocas"]')
     await waitForText(cdp, 'Cadeia e caixa em datas reais')
     // Semântica física explícita + saldo a receber em aberto (sem presumir caixa nem congelar D-22)
     await waitForText(cdp, 'Sem peças em estoque · R$ 1.050,00 a receber nas revendas')
     await waitForText(cdp, 'A receber nas revendas')
-    await waitForText(cdp, 'D-22')
+    await waitForText(cdp, 'Ainda em definição')
 
-    await clickButtonByText(cdp, 'Abrir venda')
+    await clickButtonByText(cdp, 'Abrir venda de', 'table[aria-label="Revendas das unidades recebidas"]')
     await waitForText(cdp, 'Venda para Comprador Revenda Prazo E2E')
     await waitForText(cdp, 'Voltar à troca')
     await clickButtonByText(cdp, 'Voltar à troca')
@@ -737,6 +742,7 @@ async function main() {
     await waitForText(cdp, 'Comprador Revenda Prazo E2E')
     await clickButtonByText(cdp, 'Comprador Revenda Prazo E2E')
     await waitForText(cdp, 'Venda para Comprador Revenda Prazo E2E')
+    await cdp.eval('document.querySelector("#titulo-unidades-vendidas").closest("details").open = true')
     await clickButtonByText(cdp, 'Ver troca de origem')
     await waitForText(cdp, 'Parceiro CA-51 E2E')
     await waitForText(cdp, 'Voltar à venda')
@@ -773,12 +779,12 @@ async function main() {
     await clickButtonByText(cdp, 'Nova troca')
     await waitForText(cdp, 'Fonte Recarga Troca E2E')
     await setCheckboxByLabel(cdp, unitCa10.sku, true)
-    await setInputByLabel(cdp, `Valor atribuído a ${unitCa10.sku} (R$)`, '400,00')
+    await setInputByLabel(cdp, `Valor combinado a ${unitCa10.sku} (R$)`, '400,00')
     await setInputByLabel(cdp, 'SKU da unidade recebida 1', 'PSU-CA10-REC')
     await setInputByLabel(cdp, 'Nome da unidade recebida 1', 'Fonte 650W Recebida F5')
     await setInputByLabel(cdp, 'Categoria da unidade recebida 1', 'Fonte')
     await setInputByLabel(cdp, 'Condição da unidade recebida 1', 'used')
-    await setInputByLabel(cdp, 'Valor atribuído da unidade recebida 1 (R$)', '300,00')
+    await setInputByLabel(cdp, 'Valor combinado da unidade recebida 1 (R$)', '300,00')
     await clickRadioByLabel(cdp, 'Disponível para venda/troca')
     await setInputValueBySelector(cdp, '#exchange-date', exchangeDate)
     await clickRadioByLabel(cdp, 'Volta recebida na data efetiva')

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -38,6 +38,8 @@ function renderPanel(
   const view = render(<Bi03AcquisitionPerformancePanel {...all} />)
   const rerender = (next: Partial<Bi03AcquisitionPerformancePanelProps>) =>
     view.rerender(<Bi03AcquisitionPerformancePanel {...all} {...next} />)
+  const filters = screen.queryByRole('button', { name: /^Filtros(?: \(\d+\))?$/ })
+  if (filters) fireEvent.click(filters)
   return { ...view, rerender, onSessionExpired, user: userEvent.setup() }
 }
 
@@ -98,8 +100,8 @@ describe('BI-03 · desempenho das aquisições', () => {
       renderPanel()
       await loaded()
       expect(rankedIds()).toEqual([LOTS.trade, LOTS.quick, LOTS.mixedA, LOTS.mixedB])
-      const first = document.querySelector(`[data-ranked="${LOTS.trade}"]`) as HTMLElement
-      expect(within(first).getByRole('rowheader')).toHaveTextContent('1º')
+      const first = document.querySelector(`[data-ranked="${LOTS.trade}"]`)?.closest('tr') as HTMLElement
+      expect(first).toHaveTextContent('1º')
       expect(text(first)).toContain('Kit com troca')
       expect(text(first)).toContain('R$ 975,00')
       expect(cellValue(first, 'ROI conhecido')).toContain('102,63%')
@@ -127,7 +129,7 @@ describe('BI-03 · desempenho das aquisições', () => {
 
       await user.keyboard('{End}')
       expect(screen.getByRole('tab', { name: 'Encerramento' })).toHaveFocus()
-      const tied = document.querySelector(`[data-ranked="${LOTS.mixedA}"]`) as HTMLElement
+      const tied = document.querySelector(`[data-ranked="${LOTS.mixedA}"]`)?.closest('tr') as HTMLElement
       expect(text(tied)).toContain('2º')
       expect(text(tied)).toContain('Empate com Peça mista B')
       await user.keyboard('{Home}')
@@ -195,7 +197,7 @@ describe('BI-03 · desempenho das aquisições', () => {
       expect(text(within(detail).getByRole('list', { name: 'Pendências financeiras' }))).toContain('Valor de venda a receber· R$ 1.400,00')
     })
 
-    it('preserva custo zero, custo desconhecido e sinal devolvível, sem transformar lacuna em zero', async () => {
+    it('preserva custo zero, custo desconhecido e sinal devolvível, sem tratar dados faltantes como zero', async () => {
       const { user } = renderPanel()
       await loaded()
       await user.click(screen.getByRole('tab', { name: /Em andamento/ }))
@@ -280,7 +282,7 @@ describe('BI-03 · desempenho das aquisições', () => {
     const { user } = renderPanel()
     await loaded()
     await user.click(screen.getByRole('tab', { name: 'Em andamento (4)' }))
-    const card = document.querySelector(`[data-in-progress="${LOTS.installment}"]`) as HTMLElement
+    const card = document.querySelector(`[data-in-progress="${LOTS.installment}"]`)?.closest('tr') as HTMLElement
     const realized = within(card).getByRole('region', { name: 'Realizado' })
     const projection = within(card).getByRole('region', { name: 'Projeção · não é lucro realizado' })
     expect(projection).toHaveAttribute('data-variant', 'projected')
@@ -295,7 +297,7 @@ describe('BI-03 · desempenho das aquisições', () => {
     const card = screen.getByRole('region', { name: 'Excluídos e sem atribuição' })
     expect(text(card)).toContain('entradas R$ 900,00 e saídas R$ 0,00')
     expect(text(card)).toContain(BI03_GAP_REASON_LABELS.shared_cash_without_proven_attribution)
-    expect(text(card)).toContain('D-22')
+    expect(text(card)).toContain('volta')
   })
 
   it('com leitura incompleta, avisa, marca valores conhecidos e não ranqueia ninguém', async () => {
@@ -315,10 +317,10 @@ describe('BI-03 · desempenho das aquisições', () => {
     const { user } = renderPanel({}, service)
     await loaded()
     await user.type(screen.getByLabelText('Adquiridas a partir de'), '2026-06-01')
-    await user.click(screen.getByRole('button', { name: 'Aplicar recorte' }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
     expect(await screen.findByText(/Nenhuma aquisição no recorte consultado/)).toBeInTheDocument()
     expect(service.calls.at(-1)?.query).toEqual({ acquiredFrom: '2026-06-01' })
-    await user.click(screen.getByRole('button', { name: 'Limpar' }))
+    await user.click(screen.getByRole('button', { name: 'Limpar filtros' }))
     await waitFor(() => expect(rankedIds()).toHaveLength(4))
   })
 
@@ -327,13 +329,13 @@ describe('BI-03 · desempenho das aquisições', () => {
     const { user } = renderPanel({}, service)
     await loaded()
     await user.selectOptions(screen.getByLabelText('Tipo de aquisição'), 'pc')
-    await user.click(screen.getByRole('button', { name: 'Aplicar recorte' }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
     await waitFor(() => expect(rankedIds()).toEqual([LOTS.quick]))
     const calls = service.calls.length
 
     await user.type(screen.getByLabelText('Adquiridas a partir de'), '2026-03-01')
     await user.type(screen.getByLabelText('Adquiridas até'), '2026-02-01')
-    await user.click(screen.getByRole('button', { name: 'Aplicar recorte' }))
+    await user.click(screen.getByRole('button', { name: 'Aplicar busca e filtros' }))
     expect(screen.getByRole('alert')).toHaveTextContent('não pode ser posterior')
     expect(screen.getByLabelText('Adquiridas a partir de')).toHaveFocus()
     expect(service.calls).toHaveLength(calls)
@@ -489,7 +491,7 @@ describe('BI-03 · desempenho das aquisições', () => {
     }
     const { user } = renderPanel({}, createFixtureBi03Service({}, () => Promise.resolve(ok(altered))))
     await loaded()
-    expect(text(screen.getByRole('list', { name: 'Lacunas de leitura' }))).toContain(
+    expect(text(screen.getByRole('list', { name: 'Dados indisponíveis' }))).toContain(
       'Recebimento de venda sem lançamento de caixa: 2 registros (amostra: recibo-1)',
     )
     await user.click(screen.getByRole('tab', { name: /Em andamento/ }))
