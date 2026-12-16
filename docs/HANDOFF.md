@@ -4,17 +4,17 @@
 
 ## Versão em uso
 
-- A `main` está em `21f441b` (#32, tradução do README). A última mudança no aplicativo foi o cartão **Lucro por mês**, integrado no #31. Ele usa a leitura conciliada e mostra o resultado operacional quando a conciliação está indisponível.
+- Base da aplicação na `main` em `3c5d53f` (#34). O cartão **Lucro por mês**, integrado no #31, usa a leitura conciliada e mostra o resultado operacional quando a conciliação está indisponível.
 - As seis fases do redesenho D-26 foram integradas (#8, #10–#12, #14 e #15). O acabamento #17–#20 e as melhorias #21–#30 incluem navegação móvel, venda rápida, ações de estoque e carregamento de telas sob demanda.
 - O endereço de produção é [lote-a-lote.pages.dev](https://lote-a-lote.pages.dev), com Cloudflare Pages e Supabase em São Paulo. Use essa origem para conferir a configuração de Auth. O PR #16 registra a aplicação da migration VEN-HIST em produção.
 - Cada entrega segue em branch própria. A integração à `main` depende de CI, revisão e autorização de Cássio (D-20).
 
-## Validação e PRs abertos
+## Entregas e validação
 
 - O GitHub Actions voltou a executar os testes da aplicação em 15/12. A regressão reproduzida no Linux fazia a barra de filtros ultrapassar a janela de 320 px em Alertas. [CI que detectou o problema](https://github.com/Cassio06/lote-a-lote/actions/runs/49560060103)
 - **#33 · Filtros móveis.** Correção em `9329200`, com CI Linux verde incluindo os 20 testes de navegador. [PR #33](https://github.com/Cassio06/lote-a-lote/pull/33) · [CI](https://github.com/Cassio06/lote-a-lote/actions/runs/49901166196)
-- **#34 · Lotes ativos.** O cartão passa a distinguir principal pago, saldo a pagar e recuperação líquida de caixa. O BI-03 fornece os valores e a cobertura. [PR #34](https://github.com/Cassio06/lote-a-lote/pull/34)
-- **#35 · Lucro mensal no CI.** O ensaio cobre corte e venda no mesmo mês e em meses consecutivos. A branch usa o #33 como base. [PR #35](https://github.com/Cassio06/lote-a-lote/pull/35)
+- **#34 · Lotes ativos.** O cartão distingue principal pago, saldo a pagar e recuperação líquida de caixa. O BI-03 fornece os valores e a cobertura. Código curto do lote e contagem de peças vendidas seguem como propostas. [PR #34](https://github.com/Cassio06/lote-a-lote/pull/34) · [CI](https://github.com/Cassio06/lote-a-lote/actions/runs/49909126912)
+- **#35 · Lucro mensal no CI.** O ensaio cobre corte e venda no mesmo mês e em meses consecutivos. [PR #35](https://github.com/Cassio06/lote-a-lote/pull/35) · [CI](https://github.com/Cassio06/lote-a-lote/actions/runs/49908143841)
 
 ## Operação
 
