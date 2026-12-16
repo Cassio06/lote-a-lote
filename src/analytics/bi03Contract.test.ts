@@ -809,6 +809,19 @@ describe('BI-03 · obrigação parcelada e devolução que reduz a cobertura', (
     expect(lot.financial.pending[0]).toMatchObject({ kind: 'principal_obligation_open', amountCents: 100_000n })
   })
 
+  it('obrigação de principal cancelada e sem baixa: saldo zero disponível, sem pagamento e sem lacuna', () => {
+    const parts = simpleLot('X', { contracted: 0, cost: 100_000, revenue: 120_000, saleDate: '2026-02-01', paid: false })
+    const lot = lotOf(
+      buildBi03AcquisitionPerformance(dataset({ ...parts, obligations: [principal('X', 100_000, [], { status: 'cancelled' })] })),
+      'X',
+    )
+    // Zero aqui não quer dizer "toda paga": a obrigação cancelada sai da base e nenhuma baixa existe.
+    // (Com contratado em dinheiro maior que o registrado, o domínio já marca principal_payment_unproven.)
+    expect(lot.recovery.principalPaidCents).toBe(0n)
+    expect(lot.recovery.principalRemainingCents).toEqual({ status: 'available', value: 0n })
+    expect(lot.recovery.principalIncompleteReason).toBeNull()
+  })
+
   it('contratado sem obrigação registrada não prova quitação e não encerra o lote', () => {
     const parts = simpleLot('W', { contracted: 100_000, cost: 100_000, revenue: 120_000, saleDate: '2026-02-01' })
     const report = buildBi03AcquisitionPerformance(dataset({ ...parts, obligations: [] }))

@@ -148,8 +148,45 @@ describe('Início · Lotes ativos', () => {
     const tr = row('Completo')
     expect(tr).toHaveTextContent('Pago já voltou')
     expect(tr).toHaveTextContent('Nada a pagar')
+    expect(cell(tr, 'Falta pagar')).toHaveTextContent('Sem saldo de principal em aberto')
+    expect(tr).not.toHaveTextContent(/toda paga/)
     expect(tr).toHaveTextContent(/120,0\s*%/)
     expect(tr).not.toHaveTextContent(/quitad|Sem obrigação/i)
+  })
+
+  it('obrigação cancelada e sem baixa: saldo zero não afirma que foi toda paga', () => {
+    // Mesma leitura que o BI-03 real devolve para obrigação só cancelada, sem baixa e sem lacuna
+    // (ver bi03Contract.test.ts): pago 0, saldo disponível 0 e nenhuma lacuna de principal.
+    renderLots([lot({
+      title: 'Cancelada',
+      principalPaidCents: 0n,
+      principalRemainingCents: { status: 'available', value: 0n },
+      netRecoveryCents: 0n,
+      recoveryOverPrincipalPaidPercent: { status: 'unavailable', value: null, reason: 'no_principal_paid' },
+      paidPrincipalRecovery: { ...lot({ title: 'x' }).paidPrincipalRecovery, currentlyCovered: false },
+    })])
+    const tr = row('Cancelada')
+    expect(cell(tr, 'Falta pagar')).toHaveTextContent('Nada a pagar')
+    expect(cell(tr, 'Falta pagar')).toHaveTextContent('Sem saldo de principal em aberto')
+    expect(tr).not.toHaveTextContent(/toda paga|quitad/i)
+    expect(tr).toHaveTextContent('Sem pagamento registrado')
+  })
+
+  it('sem pagamento com lacuna no principal não afirma que não há registro', () => {
+    renderLots([lot({
+      title: 'Entrada sem baixa',
+      principalPaidCents: 0n,
+      principalIncompleteReason: 'principal_payment_unproven',
+      principalRemainingCents: { status: 'partial', knownValue: 100_000n, reason: 'principal_payment_unproven' },
+      recoveryOverPrincipalPaidPercent: { status: 'unavailable', value: null, reason: 'principal_payment_unproven' },
+      paidPrincipalRecovery: { ...lot({ title: 'x' }).paidPrincipalRecovery, currentlyCovered: null },
+      netRecoveryCents: 45_000n,
+    })])
+    const tr = row('Entrada sem baixa')
+    expect(within(tr).getAllByText('Sem pagamento comprovado')).toHaveLength(2)
+    expect(tr).not.toHaveTextContent('Sem pagamento registrado')
+    expect(tr).not.toHaveTextContent(/%/)
+    expect(cell(tr, 'Recuperação líquida (caixa)')).toHaveTextContent(/R\$\s*450,00/)
   })
 
   it('saldo zero apenas conhecido não é apresentado como dívida zerada', () => {

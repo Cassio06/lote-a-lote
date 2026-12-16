@@ -21,7 +21,7 @@
 
 - As fases não editam `App.tsx`, `index.css` nem `layout/`. Cada uma roda a suíte e os E2E afetados com Supabase descartável próprio.
 - **LUCRO-MENSAL:** cartão "Lucro por mês" no Início, do primeiro mês com registro ao atual, somando planilha e app pela leitura `query_bi04_reconciled_months`. O topo "Lucro do mês" usa o mesmo valor sem filtro. Sem abertura ou com falha, mantém o gráfico operacional com "Tentar novamente". Prova: `scripts/verify-lucro-mensal-app-supabase-e2e.mjs`.
-- Pendente: RPC `query_dashboard_active_lots` (código do lote, vendidas/total e valor recuperado) para os lotes do Início.
+- Pendente: RPC `query_dashboard_active_lots` (código do lote e vendidas/total) para os lotes do Início.
 - **LOTES-RECUPERACAO:** o cartão "Lotes ativos" não diz mais "Quitado". Mostra pago, falta pagar, recuperação líquida (caixa) e "Pago já voltou" ou "Pago ainda não voltou" (parcial quando há lacuna), e "Sem pagamento registrado" sem percentual. Só apresentação; `netRecoveryCents` e `principalIncompleteReason` vêm do BI-03 para o destaque.
 
 ## Depende de Cássio

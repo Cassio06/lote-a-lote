@@ -264,7 +264,7 @@ export function HomeActiveLots({ section, onNavigate }: { section: Bi04Bi03Panel
             { label: 'Pago', numeric: true, cell: ({ view }) => <LotFigure display={view.paid} /> },
             { label: 'Falta pagar', numeric: true, cell: ({ view }) => <LotFigure display={view.remaining} /> },
             { label: 'Recuperação líquida (caixa)', numeric: true, cell: ({ view }) => <LotFigure display={view.netRecovery} /> },
-            { label: 'Recuperado sobre o pago', numeric: true, cell: ({ view }) => view.percent ? <LotFigure display={view.percent} /> : 'Sem pagamento registrado' },
+            { label: 'Recuperado sobre o pago', numeric: true, cell: ({ view }) => <LotFigure display={view.percent} /> },
             { label: 'Situação', cell: ({ view }) => (
               <span className={`inline-block rounded-full px-2.5 py-1 text-xs ${view.status.tone === 'covered' ? 'hm-badge-action' : view.status.tone === 'not-covered' ? 'hm-badge-attention' : 'hm-surface-subtle'}`}>
                 {view.status.text}

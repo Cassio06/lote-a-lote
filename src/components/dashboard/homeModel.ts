@@ -75,8 +75,8 @@ export interface ActiveLotView {
   readonly paid: MetricDisplay
   readonly remaining: MetricDisplay
   readonly netRecovery: MetricDisplay
-  /** `null` quando não há pagamento registrado: não existe base para o percentual. */
-  readonly percent: MetricDisplay | null
+  /** Sem pagamento, não existe base para o percentual: já vem resolvido com o texto de ausência. */
+  readonly percent: MetricDisplay
   readonly status: { readonly text: string; readonly tone: 'covered' | 'not-covered' | 'neutral' }
 }
 
@@ -86,7 +86,7 @@ function describeRemaining(metric: Bi04InProgressLotHighlight['principalRemainin
     return { tone: 'unavailable', text: 'Sem obrigação registrada', note: '', spoken: 'Sem obrigação registrada' }
   }
   if (metric.status === 'available' && metric.value === 0n) {
-    return { tone: 'value', text: 'Nada a pagar', note: 'Obrigação registrada, toda paga', spoken: 'Nada a pagar. Obrigação registrada, toda paga' }
+    return { tone: 'value', text: 'Nada a pagar', note: 'Sem saldo de principal em aberto', spoken: 'Nada a pagar. Sem saldo de principal em aberto' }
   }
   if (metric.status === 'partial' && metric.knownValue === 0n) {
     const shown = describeAmount({ status: 'unavailable', value: null, reason: metric.reason })
@@ -102,11 +102,13 @@ function describeRemaining(metric: Bi04InProgressLotHighlight['principalRemainin
  */
 export function activeLotView(lot: Bi04InProgressLotHighlight): ActiveLotView {
   const noPayment = lot.principalPaidCents <= 0n
+  // Com lacuna no principal, zero pago não prova que não houve pagamento: só "registrado" quando a leitura é completa.
+  const absence = lot.principalIncompleteReason === null ? 'Sem pagamento registrado' : 'Sem pagamento comprovado'
   const incomplete = lot.cashIncompleteReason !== null || lot.principalIncompleteReason !== null
   const covered = lot.paidPrincipalRecovery.currentlyCovered
   const qualify = (text: string) => (incomplete ? `${text} (parcial)` : text)
   const status: ActiveLotView['status'] = noPayment
-    ? { text: 'Sem pagamento registrado', tone: 'neutral' }
+    ? { text: absence, tone: 'neutral' }
     : covered === null
       ? { text: 'Sem prova de cobertura', tone: 'neutral' }
       : covered
@@ -116,7 +118,9 @@ export function activeLotView(lot: Bi04InProgressLotHighlight): ActiveLotView {
     paid: describeKnownAmount(lot.principalPaidCents, lot.principalIncompleteReason),
     remaining: describeRemaining(lot.principalRemainingCents),
     netRecovery: describeKnownAmount(lot.netRecoveryCents, lot.cashIncompleteReason),
-    percent: noPayment ? null : describeRatio(lot.recoveryOverPrincipalPaidPercent),
+    percent: noPayment
+      ? { tone: 'unavailable', text: absence, note: '', spoken: absence }
+      : describeRatio(lot.recoveryOverPrincipalPaidPercent),
     status,
   }
 }
