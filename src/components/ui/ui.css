@@ -35,8 +35,8 @@
 .hm-table-actions > * { position: relative; z-index: 2; }
 .hm-table-empty { padding: 1rem; color: var(--hm-text-secondary); }
 
-.hm-filters { display: grid; gap: .5rem; }
-.hm-filter-line { display: flex; gap: .5rem; }
+.hm-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+.hm-filter-line { display: flex; gap: .5rem; min-width: 0; }
 .hm-filter-line input, .hm-ui-button {
   min-height: 44px;
   padding: .45rem .75rem;
@@ -45,7 +45,8 @@
   background: var(--hm-surface-subtle);
   font-size: .875rem;
 }
-.hm-filter-line input { flex: 1; min-width: 0; }
+.hm-filter-line input { flex: 1 1 0; width: 0; min-width: 0; }
+.hm-filter-line .hm-ui-button { flex: none; }
 .hm-ui-button { cursor: pointer; }
 .hm-ui-button:hover { border-color: var(--hm-action); }
 .hm-filter-panel:not([hidden]) { display: grid; justify-items: start; gap: .75rem; }
