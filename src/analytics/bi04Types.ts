@@ -446,7 +446,11 @@ export interface Bi04InProgressLotHighlight {
     'firstCoveredDate' | 'recoveryDays' | 'currentlyCovered' | 'coverageLostAfterFirst'
   >
   readonly principalPaidCents: AggregateMoneyCents
+  /** Lacuna que torna o principal pago apenas conhecido; independe da lacuna do caixa. */
+  readonly principalIncompleteReason: Bi03PerformanceReport['lots'][number]['recovery']['principalIncompleteReason']
   readonly principalRemainingCents: Bi03Metric<AggregateMoneyCents>
+  /** Entradas menos devoluções e despesas atribuíveis, em datas de caixa. */
+  readonly netRecoveryCents: AggregateMoneyCents
   readonly recoveryOverPrincipalPaidPercent: Bi03Metric<number>
   /** Cobertura sobre o capital contratado comparável (referência separada · D-22). */
   readonly contractedComparableCents: Bi03Metric<AggregateMoneyCents>

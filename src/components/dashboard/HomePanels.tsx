@@ -9,7 +9,7 @@ import {
   type Bi04ResultSection,
 } from '../../analytics'
 import { formatBrlCents } from '../../domain/acquisitions'
-import { formatPercent, monthLabelLong } from '../analytics/analyticsModel'
+import { monthLabelLong, type MetricDisplay } from '../analytics/analyticsModel'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import {
   filterList,
@@ -23,7 +23,8 @@ import {
 } from './dashboardModel'
 import { type Navigate } from './dashboardUi'
 import { profitChartScale } from './profitChartScale'
-import { AGE_RANGES, displayValue, isPartialMonth, profitComparison } from './homeModel'
+import { Figure as MetricFigure } from '../analytics/acquisition-performance/performanceUi'
+import { activeLotView, AGE_RANGES, displayValue, isPartialMonth, profitComparison } from './homeModel'
 import type { HomeStock } from './useHomeStock'
 
 export const HOME_CARD = 'hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-6'
@@ -233,27 +234,22 @@ export function HomeStockAge({ stock, onOpenItem }: { stock: HomeStock; onOpenIt
   )
 }
 
-function lotStatus(covered: boolean | null) {
-  return displayValue(covered, (value) => value ? 'Quitado' : 'Pagando de volta')
+/** Valor do lote com a lacuna escrita, mas em largura limitada: a nota quebra linha em vez de alargar a tabela. */
+function LotFigure({ display }: { display: MetricDisplay }) {
+  return <div className="ml-auto max-w-[13rem] whitespace-normal"><MetricFigure display={display} /></div>
 }
 
 export function HomeActiveLots({ section, onNavigate }: { section: Bi04Bi03PanelSection; onNavigate: Navigate }) {
   const id = useId()
   if (section.status === 'unavailable') return null
   const rows = [...section.inProgressHighlights].sort((a, b) => b.competenceDate.localeCompare(a.competenceDate)).slice(0, 4)
-  const lots = rows.map((lot) => {
-    const recovery = lot.recoveryOverPrincipalPaidPercent
-    const coverage = recovery.status === 'available' ? formatPercent(recovery.value) : recovery.status === 'partial' ? `${formatPercent(recovery.knownValue)} (parcial)` : 'Sem dado'
-    const covered = lot.paidPrincipalRecovery.currentlyCovered
-    const status = <span className={`inline-block rounded-full px-2.5 py-1 text-xs ${covered === true ? 'hm-badge-action' : covered === false ? 'hm-badge-attention' : 'hm-surface-subtle'}`}>{lotStatus(covered)}</span>
-    return { lot, coverage, status }
-  })
+  const lots = rows.map((lot) => ({ lot, view: activeLotView(lot) }))
   return (
     <section className={HOME_CARD} aria-labelledby={id}>
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1">
           <h2 id={id} className={HOME_TITLE}>Lotes ativos</h2>
-          <InfoHint label="Sobre a recuperação dos lotes">Recuperação sobre o principal pago.</InfoHint>
+          <InfoHint label="Sobre a recuperação dos lotes">Mostra se o que já foi pago pelo lote voltou em caixa e quanto ainda falta pagar. Não indica que a dívida acabou.</InfoHint>
         </div>
         <button type="button" className="min-h-11 cursor-pointer text-sm font-semibold text-[var(--hm-action)]" onClick={() => onNavigate(section.drillDown)}>
           Ver todos os lotes <span aria-hidden="true">→</span>
@@ -265,9 +261,15 @@ export function HomeActiveLots({ section, onNavigate }: { section: Bi04Bi03Panel
           openRow={({ lot }) => ({ label: `Abrir lote ${lot.title}`, onClick: () => onNavigate(lot.drillDown) })}
           columns={[
             { label: 'Lote', cell: ({ lot }) => <span className="font-medium break-words">{lot.title}</span> },
-            { label: 'Pago', numeric: true, cell: ({ lot }) => lot.cashIncompleteReason ? 'Sem dado' : formatBrlCents(lot.principalPaidCents) },
-            { label: 'De volta (%)', numeric: true, cell: ({ coverage }) => coverage },
-            { label: 'Situação', cell: ({ status }) => status },
+            { label: 'Pago', numeric: true, cell: ({ view }) => <LotFigure display={view.paid} /> },
+            { label: 'Falta pagar', numeric: true, cell: ({ view }) => <LotFigure display={view.remaining} /> },
+            { label: 'Recuperação líquida (caixa)', numeric: true, cell: ({ view }) => <LotFigure display={view.netRecovery} /> },
+            { label: 'Recuperado sobre o pago', numeric: true, cell: ({ view }) => view.percent ? <LotFigure display={view.percent} /> : 'Sem pagamento registrado' },
+            { label: 'Situação', cell: ({ view }) => (
+              <span className={`inline-block rounded-full px-2.5 py-1 text-xs ${view.status.tone === 'covered' ? 'hm-badge-action' : view.status.tone === 'not-covered' ? 'hm-badge-attention' : 'hm-surface-subtle'}`}>
+                {view.status.text}
+              </span>
+            ) },
           ]} />
       )}
     </section>
