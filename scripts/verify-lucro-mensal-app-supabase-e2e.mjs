@@ -1,11 +1,12 @@
 /**
  * Verificação E2E real (App + Supabase efêmero + Chromium headless via CDP) do cartão "Lucro por mês" do Início,
- * com dados 100% sintéticos: dez meses de planilha em doze meses seguidos (dois buracos e um prejuízo), abertura
- * confirmada pelo fluxo real da Importação e uma venda do app depois do corte.
+ * com dados 100% sintéticos: dez meses de planilha antes do corte (dois buracos e um prejuízo), uma
+ * linha legada no mês do corte, abertura confirmada pela Importação e uma venda do app depois do corte.
  *
  * Prova: antes da abertura o cartão avisa e mantém o gráfico atual; depois dela mostra do primeiro mês ao atual com
  * os centavos exatos do banco, mês vazio como "sem registro", prejuízo com sinal, mês de transição somando planilha e
- * app, total do período, lista de 12 com "Ver todos", topo igual à barra do mês, uma leitura por carga, falha de
+ * app quando as duas fontes caem no mesmo mês, total do período, lista de 12 com "Ver todos", topo igual
+ * à barra do mês, uma leitura por carga, falha de
  * leitura sem derrubar o Início, nova tentativa, e 1440/390 px sem estouro, com capturas em LUCRO_E2E_SHOTS_DIR.
  *
  * Este script NUNCA inicia nem para contêineres Docker/Supabase: consome SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY (ou
@@ -540,10 +541,15 @@ async function main() {
   try {
     await pgClient.connect()
     const todayIso = (await pgClient.query(`select to_char((now() at time zone 'America/Sao_Paulo')::date, 'YYYY-MM-DD') as d`)).rows[0].d
-    const referenceDateIso = isoDaysAgo(todayIso, 10)
+    const currentKey = todayIso.slice(0, 7)
+    const dayOfMonth = Number(todayIso.slice(8, 10))
+    // A venda do app é de hoje, sempre posterior ao corte. No dia 1, o corte pertence ao mês anterior.
+    const referenceDateIso = dayOfMonth === 1
+      ? `${isoDaysAgo(`${currentKey}-01`, 1).slice(0, 7)}-15`
+      : `${currentKey}-${pad2(Math.min(dayOfMonth - 1, 15))}`
+    const cutoffKey = referenceDateIso.slice(0, 7)
     const [refYear, refMonth] = referenceDateIso.split('-').map(Number)
     const cutoffIndex = refYear * 12 + (refMonth - 1)
-    const currentKey = todayIso.slice(0, 7)
     const fixture = await createSyntheticStockFixture(workDir, isoDaysAgo(referenceDateIso, 15))
 
     // Dez meses de planilha em doze meses seguidos, com dois buracos e um prejuízo.
@@ -559,6 +565,8 @@ async function main() {
         : { index, revenue: 150_000 + step * 12_500, cost: 90_000 + step * 4_000 })
     }
     check(history.length === 10, `Esperava 10 meses de histórico, tenho ${history.length}`)
+    const legacyAtCutoff = { index: cutoffIndex, revenue: 80_000, cost: 50_000 }
+    history.push(legacyAtCutoff)
 
     const suffix = `${Date.now()}-${Math.floor(Math.random() * 10_000)}`
     const password = `SenhaLucroE2E!${suffix}`
@@ -666,10 +674,16 @@ async function main() {
     const profitOf = (entry) => entry.revenue - entry.cost
     const expectedKeys = []
     for (let index = cutoffIndex - 12; monthKey(index) <= currentKey; index += 1) expectedKeys.push(monthKey(index))
-    const saleProfit = 69_000
+    const saleRevenue = 349_000
+    const saleCost = 280_000
+    const saleProfit = saleRevenue - saleCost
+    const sameMonth = cutoffKey === currentKey
+    const currentRevenue = saleRevenue + (sameMonth ? legacyAtCutoff.revenue : 0)
+    const currentCost = saleCost + (sameMonth ? legacyAtCutoff.cost : 0)
+    const currentProfit = currentRevenue - currentCost
     const expectedTotal = history.reduce((sum, entry) => sum + profitOf(entry), 0) + saleProfit
-    const expectedRevenue = history.reduce((sum, entry) => sum + entry.revenue, 0) + 349_000
-    const expectedCost = history.reduce((sum, entry) => sum + entry.cost, 0) + 280_000
+    const expectedRevenue = history.reduce((sum, entry) => sum + entry.revenue, 0) + saleRevenue
+    const expectedCost = history.reduce((sum, entry) => sum + entry.cost, 0) + saleCost
 
     await shot(cdp, 'lucro-mensal-1440-inicio.png')
     await shot(cdp, 'lucro-mensal-1440-cartao.png', { selector: true })
@@ -687,8 +701,10 @@ async function main() {
       const key = monthKey(entry.index)
       const row = byMonth.get(monthLabelLong(key))
       check(row, `Sem linha de ${key}`)
-      check(row.sold === brl(entry.revenue) && row.cost === brl(entry.cost) && row.profit === brl(profitOf(entry)),
-        `Valores de ${key}: ${JSON.stringify(row)} esperado ${brl(entry.revenue)} / ${brl(entry.cost)} / ${brl(profitOf(entry))}`)
+      const revenue = entry.revenue + (key === currentKey ? saleRevenue : 0)
+      const cost = entry.cost + (key === currentKey ? saleCost : 0)
+      check(row.sold === brl(revenue) && row.cost === brl(cost) && row.profit === brl(revenue - cost),
+        `Valores de ${key}: ${JSON.stringify(row)} esperado ${brl(revenue)} / ${brl(cost)} / ${brl(revenue - cost)}`)
     }
     check(byMonth.get(monthLabelLong(monthKey(negative))).profit.startsWith('-R$'), 'Prejuízo sem sinal')
     for (const gap of gaps) {
@@ -696,13 +712,16 @@ async function main() {
       check(row.notes.includes('Sem registro') && row.sold === '—' && row.profit === '—', `Mês vazio virou outra coisa: ${JSON.stringify(row)}`)
     }
     const current = byMonth.get(monthLabelLong(currentKey))
-    check(current.notes.includes('Em andamento') && current.notes.includes('Soma a planilha e o app') && current.profit === brl(saleProfit) && current.sold === brl(349_000) && current.cost === brl(280_000),
+    check(byMonth.get(monthLabelLong(cutoffKey)).notes.includes('Soma a planilha e o app'), 'Mês do corte sem indicação de transição')
+    check(current.notes.includes('Em andamento') && current.notes.includes('Soma a planilha e o app') === sameMonth &&
+      current.profit === brl(currentProfit) && current.sold === brl(currentRevenue) && current.cost === brl(currentCost),
       `Mês atual: ${JSON.stringify(current)}`)
     const totalText = all.total ?? ''
-    check(totalText.includes(`Total em ${history.length + 1} meses`) && totalText.includes(brl(expectedTotal)) && totalText.includes(brl(expectedRevenue)) && totalText.includes(brl(expectedCost)) && totalText.includes('2 meses sem registro'),
+    const recordedMonths = history.length + (sameMonth ? 0 : 1)
+    check(totalText.includes(`Total em ${recordedMonths} meses`) && totalText.includes(brl(expectedTotal)) && totalText.includes(brl(expectedRevenue)) && totalText.includes(brl(expectedCost)) && totalText.includes('2 meses sem registro'),
       `Total: ${totalText} esperado ${brl(expectedTotal)}`)
     const indicator = await readIndicator(cdp)
-    check(indicator?.includes(brl(saleProfit)), `Lucro do mês no topo: ${indicator} esperado ${brl(saleProfit)}`)
+    check(indicator?.includes(brl(currentProfit)), `Lucro do mês no topo: ${indicator} esperado ${brl(currentProfit)}`)
     check(await cdp.eval(`!Array.from(document.querySelectorAll('h2')).some((h) => h.textContent.trim() === 'Lucro realizado por mês')`), 'O gráfico antigo continua na tela')
     const noticeShown = () => cdp.eval(`(document.body.innerText || '').includes('é o mês de transição')`)
     check(!(await noticeShown()), 'O aviso da transição devia sumir quando o topo usa o valor somado')
@@ -770,12 +789,16 @@ async function main() {
       };
       return { rows: rows.map(measure), listHeight: Math.round(box(table).height) };
     })()`)
-    const recordedRow = compact.rows.find((row) => row.kind === 'recorded' && row.month !== monthLabelLong(currentKey))
-    const currentRow = compact.rows.find((row) => row.month === monthLabelLong(currentKey))
+    const currentLabel = monthLabelLong(currentKey)
+    const cutoffLabel = monthLabelLong(cutoffKey)
+    const recordedRow = compact.rows.find((row) => row.kind === 'recorded' && row.month !== currentLabel && row.month !== cutoffLabel)
+    const currentRow = compact.rows.find((row) => row.month === currentLabel)
+    const cutoffRow = compact.rows.find((row) => row.month === cutoffLabel)
     const emptyRow = compact.rows.find((row) => row.kind === 'empty')
     check(recordedRow && emptyRow, 'Sem linha de mês com valor e linha de mês vazio no celular')
     check(recordedRow.height <= 72, `Linha de mês alta demais: ${JSON.stringify(recordedRow)}`)
-    check(currentRow.height <= 96, `Linha do mês atual (com notas) alta demais: ${JSON.stringify(currentRow)}`)
+    check(currentRow && currentRow.height <= 96, `Linha do mês atual (com notas) alta demais: ${JSON.stringify(currentRow)}`)
+    check(cutoffRow && cutoffRow.height <= 96, `Linha do mês do corte (com notas) alta demais: ${JSON.stringify(cutoffRow)}`)
     check(Math.abs(recordedRow.nameTop - recordedRow.profitTop) <= 8 && recordedRow.profitRight > 300 && recordedRow.profitRight <= recordedRow.rowRight,
       `Mês e lucro devem ficar na mesma linha, lucro à direita: ${JSON.stringify(recordedRow)}`)
     check(recordedRow.profitWeight >= 700, `Lucro devia estar em negrito: ${recordedRow.profitWeight}`)

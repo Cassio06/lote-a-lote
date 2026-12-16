@@ -440,6 +440,13 @@ jobs:
           SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
           SUPABASE_ANON_KEY="$ANON_KEY" \
           SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
+          node scripts/verify-lucro-mensal-app-supabase-e2e.mjs
+
+          SUPABASE_URL="$API_URL" \
+          DATABASE_URL="$DB_URL" \
+          SUPABASE_PUBLISHABLE_KEY="$PUBLIC_KEY" \
+          SUPABASE_ANON_KEY="$ANON_KEY" \
+          SUPABASE_SERVICE_ROLE_KEY="$ADMIN_KEY" \
           node scripts/verify-bi01-closing-app-supabase-e2e.mjs
 
           SUPABASE_URL="$API_URL" \
