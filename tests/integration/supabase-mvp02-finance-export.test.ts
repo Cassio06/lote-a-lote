@@ -78,6 +78,7 @@ const CASH_FIELDS = [
   'amount_cents',
   'description',
   'payment_method',
+  'expense_category',
 ] as const
 
 const OBLIGATION_FIELDS = [
@@ -90,6 +91,7 @@ const OBLIGATION_FIELDS = [
   'remaining_amount_cents',
   'due_date',
   'counterparty_name',
+  'expense_category',
 ] as const
 
 const MAX_SAFE_CENTS = 9007199254740991
