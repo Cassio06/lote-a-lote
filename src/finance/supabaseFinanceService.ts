@@ -1366,10 +1366,11 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
     async createObligation(
       input: CreateObligationInput,
     ): Promise<FinanceResult<CreateObligationResult>> {
+      const categorized = input.obligationOrigin === 'general_expense' && !!input.expenseCategory
       try {
         const { data, error } = await client
-          .rpc(input.obligationOrigin === 'general_expense' ? 'create_categorized_expense' : 'create_financial_obligation', {
-            ...(input.obligationOrigin === 'general_expense' ? { p_expense_category: input.expenseCategory ?? null } : {}),
+          .rpc(categorized ? 'create_categorized_expense' : 'create_financial_obligation', {
+            ...(categorized ? { p_expense_category: input.expenseCategory } : {}),
             p_company_id: input.companyId,
             p_idempotency_key: input.idempotencyKey,
             p_obligation_origin: input.obligationOrigin,
