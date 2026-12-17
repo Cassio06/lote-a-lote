@@ -3,11 +3,11 @@
  * com dados 100% sintéticos: dez meses de planilha antes do corte (dois buracos e um prejuízo), uma
  * linha legada no mês do corte, abertura confirmada pela Importação e uma venda do app depois do corte.
  *
- * Prova: antes da abertura o cartão avisa e mantém o gráfico atual; depois dela mostra do primeiro mês ao atual com
+ * Prova: antes da abertura o cartão avisa que só os lotes entram; depois dela mostra do primeiro mês ao atual com
  * os centavos exatos do banco, mês vazio como "sem registro", prejuízo com sinal, mês de transição somando planilha e
  * app quando as duas fontes caem no mesmo mês, total do período, lista de 12 com "Ver todos", topo igual
  * à barra do mês, uma leitura por carga, falha de
- * leitura sem derrubar o Início, nova tentativa, e 1440/390 px sem estouro, com capturas em LUCRO_E2E_SHOTS_DIR.
+ * leitura sem derrubar o Início, nova tentativa, e 1440/390/320 px sem estouro, com capturas em LUCRO_E2E_SHOTS_DIR.
  *
  * Este script NUNCA inicia nem para contêineres Docker/Supabase: consome SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY (ou
  * SUPABASE_ANON_KEY), SUPABASE_SERVICE_ROLE_KEY e DATABASE_URL do ambiente.
@@ -460,11 +460,11 @@ async function readCard(cdp) {
       const cells = Array.from(tr.querySelectorAll('td'), (td) => clean(td.innerText));
       const [first, ...rest] = cells;
       const [month, ...notes] = first.split('\\n').map(clean).filter(Boolean);
-      return { month, notes, sold: rest[0], cost: rest[1], profit: rest[2] };
+      return { month, notes, profit: rest[0], cellCount: cells.length };
     });
     const chart = card.querySelector('[role="group"][aria-label^="Gráfico do lucro por mês"]');
     const total = card.querySelector('section[aria-label="Total do período"]');
-    const toggle = Array.from(card.querySelectorAll('button')).find((b) => /^Ver /.test(b.innerText.trim()));
+    const toggle = Array.from(card.querySelectorAll('button')).find((b) => /^Ver (todos|só) /.test(b.innerText.trim()));
     return {
       text: clean(card.innerText),
       rows,
@@ -617,11 +617,11 @@ async function main() {
     })
     await setViewport(cdp, 1440, 900, false)
 
-    // 1. Antes da abertura confirmada: o gráfico atual fica, com aviso curto e "Tentar novamente".
+    // 1. Antes da abertura confirmada: só lotes, com aviso curto e "Tentar novamente".
     await login(cdp, email, password, companyName)
     await waitForText(cdp, 'Para hoje')
     await waitForCondition(cdp, `Array.from(document.querySelectorAll('h2')).some((h) => h.textContent.trim() === 'Lucro por mês')`, 'cartão Lucro por mês')
-    await waitForText(cdp, 'confirme a abertura em Importação')
+    await waitForText(cdp, 'Só os lotes do app entram')
     const noOpening = await readCard(cdp)
     check(noOpening.retry && noOpening.rows.length === 0, `Sem abertura, o cartão devia avisar: ${JSON.stringify(noOpening)}`)
     check(reconciledCalls.length <= 1, `Leituras do consolidado antes da abertura: ${reconciledCalls.length}`)
@@ -682,8 +682,6 @@ async function main() {
     const currentCost = saleCost + (sameMonth ? legacyAtCutoff.cost : 0)
     const currentProfit = currentRevenue - currentCost
     const expectedTotal = history.reduce((sum, entry) => sum + profitOf(entry), 0) + saleProfit
-    const expectedRevenue = history.reduce((sum, entry) => sum + entry.revenue, 0) + saleRevenue
-    const expectedCost = history.reduce((sum, entry) => sum + entry.cost, 0) + saleCost
 
     await shot(cdp, 'lucro-mensal-1440-inicio.png')
     await shot(cdp, 'lucro-mensal-1440-cartao.png', { selector: true })
@@ -703,26 +701,26 @@ async function main() {
       check(row, `Sem linha de ${key}`)
       const revenue = entry.revenue + (key === currentKey ? saleRevenue : 0)
       const cost = entry.cost + (key === currentKey ? saleCost : 0)
-      check(row.sold === brl(revenue) && row.cost === brl(cost) && row.profit === brl(revenue - cost),
-        `Valores de ${key}: ${JSON.stringify(row)} esperado ${brl(revenue)} / ${brl(cost)} / ${brl(revenue - cost)}`)
+      check(row.cellCount === 2 && row.profit === brl(revenue - cost),
+        `Valores de ${key}: ${JSON.stringify(row)} esperado ${brl(revenue - cost)}`)
     }
     check(byMonth.get(monthLabelLong(monthKey(negative))).profit.startsWith('-R$'), 'Prejuízo sem sinal')
     for (const gap of gaps) {
       const row = byMonth.get(monthLabelLong(monthKey(gap)))
-      check(row.notes.includes('Sem registro') && row.sold === '—' && row.profit === '—', `Mês vazio virou outra coisa: ${JSON.stringify(row)}`)
+      check(row.notes.includes('Sem registro') && row.profit === '—', `Mês vazio virou outra coisa: ${JSON.stringify(row)}`)
     }
     const current = byMonth.get(monthLabelLong(currentKey))
     check(byMonth.get(monthLabelLong(cutoffKey)).notes.includes('Soma a planilha e o app'), 'Mês do corte sem indicação de transição')
     check(current.notes.includes('Em andamento') && current.notes.includes('Soma a planilha e o app') === sameMonth &&
-      current.profit === brl(currentProfit) && current.sold === brl(currentRevenue) && current.cost === brl(currentCost),
+      current.profit === brl(currentProfit),
       `Mês atual: ${JSON.stringify(current)}`)
     const totalText = all.total ?? ''
     const recordedMonths = history.length + (sameMonth ? 0 : 1)
-    check(totalText.includes(`Total em ${recordedMonths} meses`) && totalText.includes(brl(expectedTotal)) && totalText.includes(brl(expectedRevenue)) && totalText.includes(brl(expectedCost)) && totalText.includes('2 meses sem registro'),
+    check(totalText.includes(`Total em ${recordedMonths} meses`) && totalText.includes(brl(expectedTotal)) && !/Vendido|Custo/.test(totalText) && totalText.includes('2 meses sem registro'),
       `Total: ${totalText} esperado ${brl(expectedTotal)}`)
     const indicator = await readIndicator(cdp)
     check(indicator?.includes(brl(currentProfit)), `Lucro do mês no topo: ${indicator} esperado ${brl(currentProfit)}`)
-    check(await cdp.eval(`!Array.from(document.querySelectorAll('h2')).some((h) => h.textContent.trim() === 'Lucro realizado por mês')`), 'O gráfico antigo continua na tela')
+    check(await cdp.eval(`!Array.from(document.querySelectorAll('h2')).some((h) => h.textContent.trim() === 'Resultado das peças vendidas por mês')`), 'O gráfico antigo continua na tela')
     const noticeShown = () => cdp.eval(`(document.body.innerText || '').includes('é o mês de transição')`)
     check(!(await noticeShown()), 'O aviso da transição devia sumir quando o topo usa o valor somado')
     const appOnly = await cdp.eval(`Array.from(document.querySelectorAll('#hm-dash-analyses p')).filter((p) => p.textContent.trim() === 'Só vendas lançadas no app, sem as planilhas.').length`)
@@ -737,8 +735,9 @@ async function main() {
     await clickButton(cdp, 'Atualizar', 'main', true)
     await waitForText(cdp, 'Não foi possível ler o lucro de todos os meses')
     const failed = await readCard(cdp)
+    check((await readIndicator(cdp))?.includes('Indisponível'), 'O topo não pode usar o resultado por peça na falha')
     check(failed.retry, 'Sem "Tentar novamente" depois da falha')
-    check(await noticeShown(), 'Com a leitura falha, o topo lê só o app e o aviso da transição devia voltar')
+    check(await noticeShown(), 'Com a leitura falha, o aviso da transição devia voltar')
     check(await cdp.eval(`!Array.from(document.querySelectorAll('#hm-dash-analyses p')).some((p) => p.textContent.includes('Só vendas lançadas no app'))`), 'O texto "só app" não vale sem o cartão novo')
     check(await cdp.eval(`Array.from(document.querySelectorAll('h2')).some((h) => h.textContent.trim() === 'Para hoje')`), 'A falha derrubou o resto do Início')
     check(reconciledCalls.length === callsBeforeRefresh + 1, 'Atualizar devia fazer uma única leitura')
@@ -775,15 +774,11 @@ async function main() {
       const measure = (tr) => {
         const name = tr.querySelector('.hm-profit-name');
         const lucro = tr.querySelector('td.hm-profit-lucro');
-        const sold = tr.querySelector('td.hm-profit-sold');
-        const cost = tr.querySelector('td.hm-profit-cost');
         return {
           month: name.textContent.trim(), height: Math.round(box(tr).height), kind: tr.dataset.kind,
           nameTop: Math.round(box(name).top), nameLeft: Math.round(box(name).left),
           profitTop: lucro.offsetParent ? Math.round(box(lucro).top) : null, profitRight: lucro.offsetParent ? Math.round(box(lucro).right) : null,
           profitWeight: Number(getComputedStyle(lucro).fontWeight),
-          soldTop: sold.offsetParent ? Math.round(box(sold).top) : null, costTop: cost.offsetParent ? Math.round(box(cost).top) : null,
-          soldLabel: getComputedStyle(sold, '::before').content, costLabel: getComputedStyle(cost, '::before').content,
           rowRight: Math.round(box(tr).right),
         };
       };
@@ -802,10 +797,7 @@ async function main() {
     check(Math.abs(recordedRow.nameTop - recordedRow.profitTop) <= 8 && recordedRow.profitRight > 300 && recordedRow.profitRight <= recordedRow.rowRight,
       `Mês e lucro devem ficar na mesma linha, lucro à direita: ${JSON.stringify(recordedRow)}`)
     check(recordedRow.profitWeight >= 700, `Lucro devia estar em negrito: ${recordedRow.profitWeight}`)
-    check(recordedRow.soldTop !== null && recordedRow.soldTop === recordedRow.costTop && recordedRow.soldTop > recordedRow.nameTop,
-      `Vendido e custo devem dividir a segunda linha: ${JSON.stringify(recordedRow)}`)
-    check(recordedRow.soldLabel.includes('Vendido') && recordedRow.costLabel.includes('Custo'), `Rótulos da segunda linha: ${recordedRow.soldLabel} ${recordedRow.costLabel}`)
-    check(emptyRow.height <= 44 && emptyRow.soldTop === null && emptyRow.profitTop === null, `Mês sem registro devia ocupar uma linha: ${JSON.stringify(emptyRow)}`)
+    check(emptyRow.height <= 44 && emptyRow.profitTop === null, `Mês sem registro devia ocupar uma linha: ${JSON.stringify(emptyRow)}`)
     check(compact.listHeight <= 12 * 78, `Lista de 12 meses alta demais no celular: ${compact.listHeight}px`)
     const phone = await assertLayout(cdp, 'Início 390', true)
     check(phone.scrollWidth <= 390, `A página estourou em 390 px: ${phone.scrollWidth}`)
@@ -821,8 +813,9 @@ async function main() {
     })()`)
     check(overflowing.length === 0, `Elementos para fora do cartão em 390 px: ${overflowing.join(' | ')}`)
     await shot(cdp, 'lucro-mensal-390-cartao-todos.png', { selector: true })
-    await setViewport(cdp, 1440, 900, false)
-
+    await setViewport(cdp, 320, 740, true)
+    const narrow = await assertLayout(cdp, 'Início 320', true)
+    check(narrow.scrollWidth <= 320, `A página estourou em 320 px: ${narrow.scrollWidth}`)
     check(cdp.errors.length === 0, `Erros no navegador: ${cdp.errors.join(' | ')}`)
     console.log(JSON.stringify({
       ok: true, months: expectedKeys.length, history: history.length, total: brl(expectedTotal), currentMonth: current,

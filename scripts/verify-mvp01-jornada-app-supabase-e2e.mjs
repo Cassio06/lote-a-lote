@@ -354,7 +354,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
   await openDashboardAnalyses(cdp)
   const seriesReads = cdp.rpcCalls.filter((call) => call.rpc === 'query_bi01_operational_dataset').length
   await clickButton(cdp, 'Comparar meses', 'main')
-  await waitForText(cdp, 'Diferença de lucro')
+  await waitForText(cdp, 'Diferença de resultado')
   await assertLayout(cdp, 'Comparação do Painel (320px)', { mobileNav: true })
   await assertNoClipping(cdp, 'main', 'Comparação do Painel (320px)')
   if (cdp.rpcCalls.filter((call) => call.rpc === 'query_bi01_operational_dataset').length !== seriesReads) {

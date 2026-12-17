@@ -2,6 +2,12 @@
 
 ## Em planejamento
 
+### BI-05 · Lucro depois da recuperação do lote · 17/12/2026
+
+- O Início mostra o que excedeu a compra e o frete de entrada, conforme o dinheiro volta. O prejuízo confirmado entra no mês do encerramento. Com dados incompletos, o cartão avisa e não desconta a perda.
+- O histórico mantém o lucro da planilha. No corte, soma-se o lucro dos lotes do app. As análises mantêm o resultado das peças vendidas.
+- Lotes ativos e detalhes mostram a recuperação sobre a meta e o lucro do lote. Cálculo de leitura sobre os dados já consultados, sem alteração no banco.
+
 ### Reservas e sinais · 11/12/2026
 
 - NEG-01 recebeu aceite técnico em `31a8b3d`. Reservas retiram unidades do estoque disponível, sinais e devoluções aparecem no caixa, e a liberação exige tratar sinal pendente. A validação do App com Supabase confirmou a recuperação após perda da resposta.

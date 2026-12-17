@@ -1,13 +1,13 @@
 import { expect, it } from 'vitest'
-import type { MoneyCents, SignedMoneyCents } from '../domain/contracts'
+import { parseMoneyCents } from '../domain/contracts'
 import type { Bi03AcquisitionRecord, Bi03Dataset, Bi03ItemRecord, Bi03ObligationRecord } from './bi03Types'
 import type { OperationalCashEntryRecord, OperationalSaleUnitRecord } from './types'
 import { classifyBi03CashEntries } from './bi03Domain'
 import { buildLotProfit } from './lotProfit'
 
 const ACQUISITION_DATE = '2026-01-05'
-const c = (v: number) => v as MoneyCents
-const signed = (v: number) => v as SignedMoneyCents
+const c = (v: number) => parseMoneyCents(v)
+const signed = (v: number) => parseMoneyCents(v, { allowNegative: true })
 
 function acquisition(id: string, over: Partial<Bi03AcquisitionRecord> = {}): Bi03AcquisitionRecord {
   return {
