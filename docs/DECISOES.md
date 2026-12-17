@@ -35,6 +35,10 @@ Registro inicial de 11/12/2026, vinculado à seção 16 do [documento mestre](..
 - **D-26 · visual:** o app inteiro adota o esboço "B, refinado e acabado", que substitui a direção visual da D-21. O tema é só escuro, sem seletor. Do esboço A ficam os lotes em cartões no celular e uma frase curta de resumo no Início. A meta de ROI e a busca Ctrl+K ficam fora. A entrega é feita em fases por área (VIS-01 a VIS-06), uma branch e um PR por fase.
 - **D-27 · histórico legado:** março a dezembro de 2026, das planilhas, continuam como histórico legado. As vendas legadas aparecem na aba "Histórico (planilhas)" de Vendas e entram nos rankings por produto. Caixa e estoque operacionais não mudam, e nenhuma data é inventada. Dezembro fica como legado, com conciliação explícita na abertura, cujo corte é 12/12/2026.
 
+## Confirmações de Cássio · 17/12/2026
+
+- **D-28 · lucro só depois do lote pago:** no Início, "Lucro do mês" e "Lucro por mês" só contam um lote depois que o dinheiro recebido cobrir o valor dele, com o frete de entrada. Vale para os lotes já cadastrados. Venda a prazo conta no recebimento. O resultado por peça da D-06 continua em Análises, nos fechamentos, no recorde e nos rankings, com o nome "Resultado das peças vendidas". Cássio faz a divisão entre ele e a empresa por conta própria; o app não divide nem registra retiradas. Falta decidir se o prejuízo de um lote encerrado desconta o lucro do mês; por ora ele só aparece. [Desenho](superpowers/specs/2026-12-17-lucro-apos-lote-pago-design.md) · [Contrato](tarefas/BI-05-LUCRO-APOS-LOTE-PAGO.md)
+
 ## Liberação de FND-01 · 11/12/2026
 
 Cássio autorizou o início após validar a direção visual. Para FND-01, o Codex registra React, TypeScript, Vite e Tailwind como base de trabalho. Supabase Auth e PostgreSQL permanecem como direção de backend, sujeitos às tarefas de autenticação e modelagem. O primeiro incremento entrega somente ambiente local, ferramentas e interface responsiva mínima.
