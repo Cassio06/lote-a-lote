@@ -55,9 +55,9 @@ Cássio retira 50% do lucro e deixa 50% na empresa, mas só depois que o lote se
 
 Se no mês 4 houver devolução de R$ 1.000, o acumulado cai para R$ 2.900, o lucro livre volta a zero e o mês 4 fica em −R$ 900.
 
-**Lote já cadastrado de R$ 930, com uma peça vendida e recebida por R$ 340** (caso relatado por Cássio em 17/12/2026, supondo que não haja frete, taxas nem outras vendas do lote)
+**Lote já cadastrado de R$ 970, com 6 peças e frete zero. Uma peça de custo R$ 101,82 foi vendida e recebida por R$ 340** (caso relatado por Cássio em 17/12/2026, supondo que não haja taxas nem outras vendas do lote)
 
-Lucro livre: R$ 0. Recuperado: R$ 340 (37%). Faltam R$ 590 para o lucro livre começar. O resultado daquela peça continua sendo R$ 340 menos o custo atribuído a ela, em segundo plano, e não entra na divisão.
+Lucro livre: R$ 0. Recuperado: R$ 340 (35%). Faltam R$ 630 para o lucro livre começar. O resultado daquela peça continua sendo R$ 238,18, em segundo plano, e não entra na divisão.
 
 **Divisão**
 
