@@ -46,6 +46,7 @@ export function PendingFinanceCommandPanel({
   }
 
   const busy = activity !== 'idle'
+  const isBox = marker.commandType === 'manage_cash_boxes'
   const isExpense = marker.commandType === 'manage_expense'
   const isTransfer = marker.commandType === 'record_owner_transfer'
   const isOpening = marker.commandType === 'record_opening_settlement'
@@ -74,11 +75,11 @@ export function PendingFinanceCommandPanel({
             {sendingFirstTime
               ? isSettlement
                 ? 'Enviando pagamento'
-                : isExpense ? 'Enviando despesa' : isTransfer ? 'Enviando movimento do titular' : isOpening ? 'Enviando movimento de abertura' : 'Enviando obrigação'
+                : isBox ? 'Atualizando caixinhas' : isExpense ? 'Enviando despesa' : isTransfer ? 'Enviando movimento do titular' : isOpening ? 'Enviando movimento de abertura' : 'Enviando obrigação'
               : 'Confirmação pendente'}
           </h2>
           <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-            {isExpense ? 'Alteração de despesa' : isTransfer ? 'Movimento do titular' : isOpening ? 'Movimento de abertura' : isSettlement ? 'Pagamento de obrigação' : 'Abertura de obrigação'} · tentativa de{' '}
+            {isBox ? 'Alteração nas caixinhas' : isExpense ? 'Alteração de despesa' : isTransfer ? 'Movimento do titular' : isOpening ? 'Movimento de abertura' : isSettlement ? 'Pagamento de obrigação' : 'Abertura de obrigação'} · tentativa de{' '}
             {formatTimestampPtBr(marker.startedAt)}
             {isOtherObligation ? ' · pertence a outra obrigação' : ''}
           </p>

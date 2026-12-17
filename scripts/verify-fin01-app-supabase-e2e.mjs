@@ -256,6 +256,83 @@ async function verifyRecurringExpenses(cdp) {
   }
 }
 
+async function verifyCashBoxes(cdp, authClient, pgClient, { companyId, companyToday, runId }) {
+  const { data: acquisition, error: acquisitionError } = await authClient.rpc('create_acquisition_with_items', {
+    p_company_id: companyId, p_idempotency_key: 'fin04-acquisition-' + runId,
+    p_acquisition_type: 'single_item', p_title: 'Aquisição sintética FIN-04',
+    p_competence_date: companyToday, p_contracted_amount_cents: 60000, p_allocation_mode: 'manual',
+    p_items: [{ category: 'GPU', title: 'GPU sintética FIN-04', condition: 'used', allocated_cost_cents: 60000 }],
+  })
+  if (acquisitionError) throw new Error('Aquisição sintética FIN-04: ' + acquisitionError.message)
+  const itemId = acquisition[0].response_payload.items[0].id
+  const { error: inspectionError } = await authClient.rpc('record_inventory_item_technical_event', {
+    p_company_id: companyId, p_idempotency_key: 'fin04-inspection-' + runId,
+    p_item_id: itemId, p_expected_version: 1, p_record_kind: 'inspection',
+    p_business_date: companyToday, p_summary: 'Inspeção sintética FIN-04', p_target_status: 'available',
+  })
+  if (inspectionError) throw new Error('Inspeção sintética FIN-04: ' + inspectionError.message)
+  const { rows: [item] } = await pgClient.query(
+    'select version from public.inventory_items where company_id = $1 and id = $2', [companyId, itemId],
+  )
+  const { error } = await authClient.rpc('confirm_sale', {
+    p_company_id: companyId, p_idempotency_key: 'fin04-sale-' + runId, p_origin_kind: 'direct', p_delivery_date: companyToday,
+    p_items: [{ item_id: itemId, expected_version: item.version, gross_amount_cents: 349_000 }],
+    p_discount_amount_cents: 0, p_fee_amount_cents: 0, p_seller_freight_amount_cents: 0,
+    p_customer_name: 'Cliente sintético FIN-04',
+    p_initial_receipt: { gross_amount_cents: 349_000, effective_date: companyToday,
+      withheld_fee_cents: 0, withheld_freight_cents: 0, payment_method: 'pix' },
+  })
+  if (error) throw new Error('Venda sintética FIN-04: ' + error.message)
+
+  const panel = '#cash-boxes'
+  const month = companyToday.slice(0, 7)
+  const cashSnapshot = async () => (await pgClient.query(
+    'select id, entry_direction, amount_cents from public.cash_entries where company_id = $1 order by id', [companyId],
+  )).rows
+  const before = await cashSnapshot()
+  await waitForText(cdp, 'Começar com 4% em janeiro de 2027')
+  await clickButtonByText(cdp, 'Começar com 4% em janeiro de 2027', panel)
+  const initial = await cdp.eval("Object.fromEntries(new FormData(document.querySelector('#cash-boxes form')))")
+  if (initial.rate !== '4' || initial.month !== '2027-01') throw new Error('Atalho de percentual FIN-04 divergente')
+  await clickButtonByText(cdp, 'Salvar percentual', panel)
+  await waitForText(cdp, month < '2027-01' ? 'Em janeiro de 2027: 4%.' : 'Percentual do mês: 4%')
+  await clickButtonByText(cdp, 'Alterar percentual', panel)
+  await setInputValueBySelector(cdp, '#box-rate', '5')
+  await setInputValueBySelector(cdp, '#box-month', month)
+  await clickButtonByText(cdp, 'Salvar percentual', panel)
+  await waitForSelector(cdp, panel + ' button:enabled')
+  await waitForText(cdp, 'Percentual do mês: 5%')
+
+  for (const width of [320, 768, 1280]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: width < 768 })
+    await clickButtonByText(cdp, 'Guardar o que falta', panel)
+    const defaults = await cdp.eval("Object.fromEntries(new FormData(document.querySelector('#cash-boxes form')))")
+    if (defaults.amount !== '174,50' || defaults.source !== 'free' || defaults.target !== 'tax_reserve') {
+      throw new Error('Transferência sugerida FIN-04 divergente: ' + JSON.stringify(defaults))
+    }
+    await assertNoHorizontalOverflow(cdp, 'FIN-04 transferência ' + width, width === 320)
+    await clickButtonByText(cdp, 'Confirmar movimento', panel)
+    await waitForSelector(cdp, panel + ' li button:enabled')
+    const active = panel + ' li:has(button)'
+    await clickButtonByText(cdp, 'Desfazer', active)
+    const reason = 'Estorno sintético FIN-04 ' + width
+    await setInputValueBySelector(cdp, '#box-reason', reason)
+    await assertNoHorizontalOverflow(cdp, 'FIN-04 estorno ' + width, width === 320)
+    await clickButtonByText(cdp, 'Confirmar estorno', active)
+    await waitForText(cdp, reason)
+    await assertNoHorizontalOverflow(cdp, 'FIN-04 histórico ' + width, width === 320)
+  }
+
+  const { data, error: readError } = await authClient.rpc('query_cash_boxes', {
+    p_company_id: companyId, p_month: month + '-01',
+  })
+  if (readError || data.period.received !== '349000' || data.period.saved !== '0' ||
+      data.balances.tax_reserve !== '0' || data.missing !== '17450' || data.events.length !== 6) {
+    throw new Error('Totais FIN-04 divergentes: ' + (readError?.message ?? JSON.stringify(data)))
+  }
+  if (JSON.stringify(await cashSnapshot()) !== JSON.stringify(before)) throw new Error('FIN-04 alterou o extrato')
+}
+
 async function main() {
   const supabaseUrl = requireEnv('SUPABASE_URL')
   const publishableKey = requireEnv('SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY')
@@ -691,6 +768,7 @@ async function main() {
     }
 
     await verifyRecurringExpenses(cdp)
+    await verifyCashBoxes(cdp, authClient, pgClient, { companyId, companyToday, runId })
 
     // Verificação complementar em desktop 1280x800
     await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -712,6 +790,7 @@ async function main() {
           p1_1_storage_blocked_db_counts: blockedCounts,
           p1_1_recovered_same_key_verified: true,
           p1_2_oldest_101st_settled_and_clamped_to_page_4_of_4: true,
+          fin04_viewports: [320, 768, 1280],
           nav320: navMetrics320,
           finance320: finPage1Metrics,
           desktop1280: desktopMetrics,
