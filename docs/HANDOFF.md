@@ -11,7 +11,8 @@
 
 ## Entregas e validação
 
-- **FIN-04 · Caixinhas e reserva de imposto (D-32).** Integrado e publicado em 17/12 (#41, `14fec06`), implementado pelo Codex (gpt-6.2-sol high) e revisado pelo Claude. Migration `20261217100000` aplicada em produção, sem alterar lançamentos. CI verde. Em andamento: **FIS-01** limite do MEI (D-33), branch `feat/fis01-limite-mei`. [Contrato FIN-04](tarefas/FIN-04-CAIXINHAS-E-RESERVA.md) · [Contrato FIS-01](tarefas/FIS-01-LIMITE-MEI.md)
+- **FIS-01 · Faturamento e limite do regime (D-33).** Implementado pelo Codex (gpt-6.2-sol high) em `feat/fis01-limite-mei`. A migration aditiva `20261217110000` mantém o histórico fiscal. O Financeiro mostra faturamento por competência da venda, limite proporcional e projeções, e o Início avisa a partir de 70%. Validação sintética com 2.124 testes unitários, 207 integrações e jornada Chromium em 320, 768 e 1280 px. Revisão, publicação e CI pendentes com Claude. [Contrato FIS-01](tarefas/FIS-01-LIMITE-MEI.md)
+- **FIN-04 · Caixinhas e reserva de imposto (D-32).** Integrado e publicado em 17/12 (#41, `14fec06`), implementado pelo Codex (gpt-6.2-sol high) e revisado pelo Claude. Migration `20261217100000` aplicada em produção, sem alterar lançamentos. CI verde. [Contrato FIN-04](tarefas/FIN-04-CAIXINHAS-E-RESERVA.md)
 - **FIN-03 · Categorias, DAS e despesas fixas (D-31).** Integrado e publicado em 17/12 (#40, `c329c42`), implementado pelo Codex, revisado e corrigido pelo Claude (criação sem categoria preservada; teste de exportação com a coluna nova). Migration `20261217090000` aplicada em produção numa transação, sem alterar lançamentos. CI verde. [Contrato FIN-03](tarefas/FIN-03-CATEGORIAS-DAS-RECORRENTES.md)
 
 - **FIN-02 · Retiradas e aportes (D-29).** Integrado e publicado em 17/12 (#39, `c0306cb`), migration `20261213090000` aplicada em produção. [Contrato](tarefas/FIN-02-RETIRADAS-E-APORTES.md)

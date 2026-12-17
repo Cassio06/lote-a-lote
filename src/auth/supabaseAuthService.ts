@@ -1,3 +1,4 @@
+import { isExpiredSessionError } from './supabaseSessionError'
 import type { SupabaseClient, User } from '@supabase/supabase-js'
 import type { SupabasePublicConfig } from '../app/config'
 import { createAppSupabaseClient } from '../lib/supabaseClient'
@@ -30,18 +31,6 @@ function toSessionUser(user: User | null | undefined): AuthSessionUser | null {
     id: user.id,
     email: user.email ?? '',
   }
-}
-
-function isExpiredSessionError(code: string | undefined, message: string | undefined): boolean {
-  const normalizedCode = code?.toLowerCase() ?? ''
-  const normalizedMsg = message?.toLowerCase() ?? ''
-  return (
-    normalizedCode === 'pgrst301' ||
-    normalizedCode === 'pgrst302' ||
-    normalizedCode === 'pgrst303' ||
-    normalizedMsg.includes('jwt expired') ||
-    normalizedMsg.includes('invalid jwt')
-  )
 }
 
 export function createSupabaseAuthService(

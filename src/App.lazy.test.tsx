@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => {
     },
     inventory: { checkPriceChange: vi.fn(async () => network()) },
     stockAlerts: { evaluateOnAppOpen: vi.fn(async () => network()) },
+    fiscalRevenueRpc: vi.fn(async () => ({ data: null, error: null })),
     factories: {
       acquisitions: vi.fn(),
       inventory: vi.fn(),
@@ -53,7 +54,9 @@ vi.mock('./app/config', async (importOriginal) => ({
     configurationIssue: null,
   }),
 }))
-vi.mock('./lib/supabaseClient', () => ({ createAppSupabaseClient: () => ({ cliente: 'de-teste' }) }))
+vi.mock('./lib/supabaseClient', () => ({
+  createAppSupabaseClient: () => ({ cliente: 'de-teste', rpc: mocks.fiscalRevenueRpc }),
+}))
 
 vi.mock('./acquisitions/supabaseAcquisitionsService', () => ({
   createSupabaseAcquisitionsService: (...args: unknown[]) => { mocks.factories.acquisitions(...args); return mocks.acquisitions },
@@ -177,6 +180,9 @@ describe('App · serviços e controladores carregados por seção', () => {
     expect(mocks.factories.dashboard).toHaveBeenCalledTimes(1)
     expect(mocks.factories.inventory).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(mocks.factories.stockAlerts).toHaveBeenCalledTimes(1))
+    expect(mocks.fiscalRevenueRpc).toHaveBeenCalledWith('query_fiscal_revenue', {
+      p_company_id: 'comp-1', p_year: null, p_alert_only: true,
+    })
     for (const closed of ['acquisitions', 'finance', 'sales', 'exchanges', 'migrationConfirmation',
       'migrationOpening', 'analytics'] as const) {
       expect(mocks.factories[closed], closed).not.toHaveBeenCalled()

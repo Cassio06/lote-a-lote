@@ -1,3 +1,4 @@
+import type { FiscalInput } from '../../finance/fiscalRevenue'
 import type { BoxInput } from '../../finance/cashBoxes'
 import type { ExpenseInput } from '../../finance/expenses'
 /**
@@ -88,6 +89,7 @@ export interface PendingFinanceController {
   readonly dismissResolution: () => void
   readonly submit: (attempt: SettlementAttempt) => Promise<void>
   readonly submitExpense: (input: ExpenseInput) => Promise<void>
+  readonly submitFiscalSettings: (input: FiscalInput) => Promise<void>
   readonly submitBox: (input: BoxInput) => Promise<void>
   readonly submitTransfer: (input: OwnerTransferInput) => Promise<void>
   readonly submitOpening: (input: OpeningSettlementInput) => Promise<void>
@@ -206,6 +208,7 @@ function createController(
     })
     if (wasRecorded) handlers.onSaved?.({
       record_financial_settlement: 'Pagamento registrado.',
+      manage_fiscal_settings: 'Configuração fiscal salva.',
       manage_cash_boxes: 'Caixinhas atualizadas.',
       manage_expense: 'Despesa atualizada.',
       record_owner_transfer: 'Movimento do titular registrado.',
@@ -249,9 +252,10 @@ function createController(
     )
   }
 
-  function resolveMovement(commandType: 'record_opening_settlement' | 'record_owner_transfer' | 'manage_expense' | 'manage_cash_boxes', key: string) {
+  function resolveMovement(commandType: 'record_opening_settlement' | 'record_owner_transfer' | 'manage_expense' | 'manage_cash_boxes' | 'manage_fiscal_settings', key: string) {
     resolve(commandType, key, {
-      tone: 'success', obligationId: null, message: commandType === 'manage_cash_boxes' ? 'Caixinhas atualizadas.'
+      tone: 'success', obligationId: null, message: commandType === 'manage_fiscal_settings' ? 'Configuração fiscal salva.'
+        : commandType === 'manage_cash_boxes' ? 'Caixinhas atualizadas.'
         : commandType === 'manage_expense' ? 'Despesa atualizada.' : commandType === 'record_owner_transfer'
         ? 'Movimento do titular confirmado.' : 'Movimento de abertura confirmado.',
     }, true)
@@ -357,7 +361,7 @@ function createController(
   }
 
   async function submitMovement(
-    commandType: 'record_opening_settlement' | 'record_owner_transfer' | 'manage_expense' | 'manage_cash_boxes',
+    commandType: 'record_opening_settlement' | 'record_owner_transfer' | 'manage_expense' | 'manage_cash_boxes' | 'manage_fiscal_settings',
     key: string,
     send: () => Promise<FinanceResult<string>>,
   ) {
@@ -439,6 +443,11 @@ function createController(
     async submitExpense(input) {
       if (service.manageExpense) {
         await submitMovement('manage_expense', input.idempotencyKey, () => service.manageExpense!(input))
+      }
+    },
+    async submitFiscalSettings(input) {
+      if (service.manageFiscalSettings) {
+        await submitMovement('manage_fiscal_settings', input.idempotencyKey, () => service.manageFiscalSettings!(input))
       }
     },
     async submitBox(input) {
@@ -529,7 +538,7 @@ function createController(
         return
       }
       if (res.data.status === 'completed') {
-        if (res.data.commandType === 'manage_cash_boxes' || res.data.commandType === 'manage_expense' || res.data.commandType === 'record_opening_settlement' || res.data.commandType === 'record_owner_transfer') {
+        if (res.data.commandType === 'manage_fiscal_settings' || res.data.commandType === 'manage_cash_boxes' || res.data.commandType === 'manage_expense' || res.data.commandType === 'record_opening_settlement' || res.data.commandType === 'record_owner_transfer') {
           resolveMovement(res.data.commandType, key)
         } else if (res.data.commandType === 'record_financial_settlement') {
           resolveSettlement(key, res.data.result, true)
@@ -555,7 +564,7 @@ function createController(
       keepPending(
         res.data.status === 'in_progress'
           ? IN_PROGRESS_DETAIL
-          : commandType === 'manage_cash_boxes' || commandType === 'manage_expense' || commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer'
+          : commandType === 'manage_fiscal_settings' || commandType === 'manage_cash_boxes' || commandType === 'manage_expense' || commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer'
             ? 'O movimento pode estar em trânsito. Verifique novamente ou cancele a tentativa.'
             : commandType === 'record_financial_settlement'
               ? NOT_FOUND_SETTLEMENT_DETAIL
@@ -588,7 +597,7 @@ function createController(
         return
       }
       if (res.data.outcome === 'completed') {
-        if (res.data.commandType === 'manage_cash_boxes' || res.data.commandType === 'manage_expense' || res.data.commandType === 'record_opening_settlement' || res.data.commandType === 'record_owner_transfer') {
+        if (res.data.commandType === 'manage_fiscal_settings' || res.data.commandType === 'manage_cash_boxes' || res.data.commandType === 'manage_expense' || res.data.commandType === 'record_opening_settlement' || res.data.commandType === 'record_owner_transfer') {
           resolveMovement(res.data.commandType, key)
         } else if (res.data.commandType === 'record_financial_settlement') {
           resolveSettlement(key, res.data.result, true)
