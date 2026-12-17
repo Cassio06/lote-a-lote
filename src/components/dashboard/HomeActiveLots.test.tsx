@@ -12,6 +12,11 @@ const LINK = base.drillDown
 
 function lot(over: Partial<Bi04InProgressLotHighlight> & { title: string }): Bi04InProgressLotHighlight {
   return {
+    lotProfit: {
+      kind: 'acquisition', id: over.title, title: over.title, goalCents: 100000n, recoveredCents: over.netRecoveryCents ?? 90000n,
+      remainingCents: 10000n, profitCents: 0n, paidSince: null, closedLossCents: null, closedOn: null, closedLossDeducted: false,
+      gaps: over.cashIncompleteReason ? [over.cashIncompleteReason] : [],
+    },
     acquisitionId: `acq-${over.title}`,
     competenceDate: '2026-12-01',
     paidPrincipalRecovery: {
@@ -44,55 +49,24 @@ const row = (title: string) => screen.getByText(title, { selector: 'span.font-me
 const cell = (tr: HTMLElement, label: string) => tr.querySelector<HTMLElement>(`td[data-label="${label}"]`)!
 
 describe('Início · Lotes ativos', () => {
-  it('principal pago 700 recuperado e 300 a pagar: não diz quitado nem dívida zerada e mostra o saldo', () => {
-    renderLots([lot({ title: 'Parcelado' })])
+  it('mostra a meta de R$ 970, recuperação de R$ 340 e lucro zero sem confundir com saldo a pagar', () => {
+    const lotProfit = { ...lot({ title: 'Teste' }).lotProfit!, goalCents: 97000n, recoveredCents: 34000n, remainingCents: 63000n }
+    renderLots([lot({ title: 'Parcelado', lotProfit })])
     const tr = row('Parcelado')
-    expect(tr).toHaveTextContent('Pago já voltou')
+    expect(tr).toHaveTextContent(/Faltam R\$\s*630,00 para começar a dar lucro/)
     expect(cell(tr, 'Falta pagar')).toHaveTextContent(/R\$\s*300,00/)
-    expect(cell(tr, 'Recuperação líquida (caixa)')).toHaveTextContent(/R\$\s*900,00/)
+    expect(cell(tr, 'Recuperado')).toHaveTextContent(/R\$\s*340,00.*35%/)
+    expect(cell(tr, 'Lucro do lote')).toHaveTextContent(/R\$\s*0,00/)
     expect(cell(tr, 'Pago')).toHaveTextContent(/R\$\s*700,00/)
-    expect(tr).not.toHaveTextContent(/quitad|Nada a pagar|sem obrigação/i)
-    expect(screen.queryByText(/Quitado/)).toBeNull()
-    expect(tr).not.toHaveTextContent(/R\$\s*0,00/)
-      })
-
-  it('principal ainda não recuperado, com saldo a pagar, diz que o pago ainda não voltou', () => {
-    renderLots([lot({
-      title: 'Aberto',
-      paidPrincipalRecovery: { ...lot({ title: 'x' }).paidPrincipalRecovery, currentlyCovered: false },
-      netRecoveryCents: 20_000n,
-      recoveryOverPrincipalPaidPercent: { status: 'available', value: 28.57 },
-    })])
-    const tr = row('Aberto')
-    expect(tr).toHaveTextContent('Pago ainda não voltou')
-    expect(cell(tr, 'Falta pagar')).toHaveTextContent(/R\$\s*300,00/)
-    expect(cell(tr, 'Recuperação líquida (caixa)')).toHaveTextContent(/R\$\s*200,00/)
+    expect(within(tr).getByRole('progressbar', { name: /Recuperado/ })).toHaveAttribute('aria-valuenow', '35')
   })
 
-  it('cobertura sem prova não afirma que voltou nem que não voltou', () => {
-    renderLots([lot({ title: 'Sem prova', paidPrincipalRecovery: { ...lot({ title: 'x' }).paidPrincipalRecovery, currentlyCovered: null } })])
-    expect(row('Sem prova')).toHaveTextContent('Sem prova de cobertura')
-    expect(row('Sem prova')).not.toHaveTextContent(/Pago já voltou|Pago ainda não voltou/)
-  })
-
-  it('cobertura verdadeira com despesa não comprovada é qualificada como parcial, sem esconder o pago provado', () => {
-    renderLots([lot({
-      title: 'Despesa',
-      cashIncompleteReason: 'expense_payment_unproven',
-      principalIncompleteReason: null,
-      recoveryOverPrincipalPaidPercent: { status: 'partial', knownValue: 128.57, reason: 'expense_payment_unproven' },
-    })])
+  it('qualifica apenas os valores afetados pela lacuna', () => {
+    renderLots([lot({ title: 'Despesa', cashIncompleteReason: 'expense_payment_unproven' })])
     const tr = row('Despesa')
-    expect(tr).toHaveTextContent('Pago já voltou (parcial)')
-    // Principal provado: o Pago continua um valor completo, sem selo de parcial.
-    const paid = within(tr).getByText(/R\$\s*700,00/).closest('[data-tone]')!
-    expect(paid).toHaveAttribute('data-tone', 'value')
-    expect(paid).not.toHaveTextContent('parcial')
-    expect(tr).not.toHaveTextContent('Sem dado')
-    // A recuperação líquida e o percentual carregam a lacuna do caixa.
-    const net = within(tr).getByText(/R\$\s*900,00/).closest('[data-tone]')!
-    expect(net).toHaveAttribute('data-tone', 'partial')
-    expect(tr).toHaveTextContent(/128,57\s*%.*parcial/)
+    expect(cell(tr, 'Pago')).not.toHaveTextContent(/parcial/i)
+    expect(cell(tr, 'Recuperado')).toHaveTextContent(/parcial/i)
+    expect(cell(tr, 'Lucro do lote')).toHaveTextContent(/parcial/i)
   })
 
   it('lacuna do principal torna o pago e o saldo parciais', () => {
@@ -102,14 +76,13 @@ describe('Início · Lotes ativos', () => {
       principalRemainingCents: { status: 'partial', knownValue: 30_000n, reason: 'principal_payment_unproven' },
     })])
     const tr = row('Principal')
-    expect(tr).toHaveTextContent('Pago já voltou')
     const paid = within(tr).getByText(/R\$\s*700,00/).closest('[data-tone]')!
     expect(paid).toHaveAttribute('data-tone', 'partial')
     const remaining = within(tr).getByText(/R\$\s*300,00/).closest('[data-tone]')!
     expect(remaining).toHaveAttribute('data-tone', 'partial')
   })
 
-  it('desembolso ausente: sem pagamento registrado não calcula percentual e mostra a recuperação líquida', () => {
+  it('desembolso ausente: sem pagamento registrado calcula percentual sobre a meta e mostra a recuperação líquida', () => {
     renderLots([lot({
       title: 'Sem pagamento',
       principalPaidCents: 0n,
@@ -119,11 +92,11 @@ describe('Início · Lotes ativos', () => {
       netRecoveryCents: 45_000n,
     })])
     const tr = row('Sem pagamento')
-    expect(within(tr).getAllByText('Sem pagamento registrado')).toHaveLength(2)
-    expect(cell(tr, 'Recuperação líquida (caixa)')).toHaveTextContent(/R\$\s*450,00/)
+    expect(within(tr).getAllByText('Sem pagamento registrado')).toHaveLength(1)
+    expect(cell(tr, 'Recuperado')).toHaveTextContent(/R\$\s*450,00/)
     expect(cell(tr, 'Falta pagar')).toHaveTextContent('Sem obrigação registrada')
     expect(cell(tr, 'Falta pagar')).not.toHaveTextContent(/R\$\s*0,00/)
-    expect(tr).not.toHaveTextContent(/%/)
+    expect(tr).toHaveTextContent(/45%/)
     expect(tr).not.toHaveTextContent(/Pago já voltou|Pago ainda não voltou|Nada a pagar/)
   })
 
@@ -140,17 +113,18 @@ describe('Início · Lotes ativos', () => {
   it('principal totalmente pago e recuperado: saldo zero registrado, sem a palavra quitado', () => {
     renderLots([lot({
       title: 'Completo',
+      lotProfit: { ...lot({ title: 'Completo' }).lotProfit!, remainingCents: 0n, recoveredCents: 120000n, profitCents: 20000n },
       principalPaidCents: 100_000n,
       principalRemainingCents: { status: 'available', value: 0n },
       netRecoveryCents: 120_000n,
       recoveryOverPrincipalPaidPercent: { status: 'available', value: 120 },
     })])
     const tr = row('Completo')
-    expect(tr).toHaveTextContent('Pago já voltou')
     expect(tr).toHaveTextContent('Nada a pagar')
     expect(cell(tr, 'Falta pagar')).toHaveTextContent('Sem saldo de principal em aberto')
     expect(tr).not.toHaveTextContent(/toda paga/)
-    expect(tr).toHaveTextContent(/120,0\s*%/)
+    expect(tr).toHaveTextContent('Lote pago')
+    expect(tr).toHaveTextContent(/120%/)
     expect(tr).not.toHaveTextContent(/quitad|Sem obrigação/i)
   })
 
@@ -183,10 +157,10 @@ describe('Início · Lotes ativos', () => {
       netRecoveryCents: 45_000n,
     })])
     const tr = row('Entrada sem baixa')
-    expect(within(tr).getAllByText('Sem pagamento comprovado')).toHaveLength(2)
+    expect(within(tr).getAllByText('Sem pagamento comprovado')).toHaveLength(1)
     expect(tr).not.toHaveTextContent('Sem pagamento registrado')
-    expect(tr).not.toHaveTextContent(/%/)
-    expect(cell(tr, 'Recuperação líquida (caixa)')).toHaveTextContent(/R\$\s*450,00/)
+    expect(tr).toHaveTextContent(/45%/)
+    expect(cell(tr, 'Recuperado')).toHaveTextContent(/R\$\s*450,00/)
   })
 
   it('saldo zero apenas conhecido não é apresentado como dívida zerada', () => {
@@ -198,7 +172,7 @@ describe('Início · Lotes ativos', () => {
     })])
     const tr = row('Zero parcial')
     expect(tr).toHaveTextContent('Sem saldo conhecido')
-    expect(tr).not.toHaveTextContent(/Nada a pagar|R\$\s*0,00/)
+    expect(cell(tr, 'Falta pagar')).not.toHaveTextContent(/Nada a pagar|R\$\s*0,00/)
   })
 
   it('nenhum lote ativo mostra o vazio e mantém o acesso a todos os lotes', async () => {

@@ -361,7 +361,7 @@ export function createFixtureInputs(query: Bi04DashboardQuery, over: Partial<Bi0
     query,
     bi01,
     bi02: rankingSource(query),
-    bi03: loaded(createFixtureReport()),
+    bi03: loaded(createFixtureReport({ businessDate: FIXTURE_BUSINESS_DATE })),
     finance: loaded(financeOverview()),
     salesTotals: loaded(salesTotals()),
     reservationTotals: loaded(reservationTotals()),
@@ -476,4 +476,29 @@ export function monthlySalesValues(
   const parsed = parseOpeningMonthlySalesValues(raw)
   if (!parsed) throw new Error('Resposta sintética da apuração mensal de vendas inválida.')
   return { ...request, evidence: loaded(parsed) }
+}
+
+/** Série sintética do Início, independente do resultado das peças da planilha. */
+export function fixtureLotReport(empty = false) {
+  const report = createFixtureReport({ businessDate: FIXTURE_BUSINESS_DATE })
+  const loss = {
+    kind: 'acquisition' as const, id: 'x', title: 'Lote X', goalCents: 2000n, recoveredCents: 1000n,
+    remainingCents: 1000n, profitCents: -1000n, paidSince: null, closedOn: '2026-06-01',
+    closedLossCents: 1000n, closedLossDeducted: true, gaps: [],
+  }
+  const lotProfit: typeof report.lotProfit = {
+    companyId: FIXTURE_COMPANY_ID, businessDate: FIXTURE_BUSINESS_DATE, excludedCount: empty ? 0 : 1,
+    entries: empty ? [] : [
+      { ...loss, id: 'pc', title: 'Lote PC', goalCents: 97000n, recoveredCents: 34000n, remainingCents: 63000n,
+        profitCents: 0n, closedOn: null, closedLossCents: null, closedLossDeducted: false },
+      loss, { ...loss, id: 'y', title: 'Lote Y', gaps: ['expense_payment_unproven'], profitCents: 0n, closedLossDeducted: false },
+      { ...loss, id: 'z', title: 'Lote Z', goalCents: null, remainingCents: null, profitCents: null,
+        closedOn: null, closedLossCents: null, closedLossDeducted: false, gaps: ['contracted_amount_missing'] },
+    ],
+    months: empty ? [] : [
+      { competenceKey: '2026-06', profitCents: 30000n, partial: false },
+      { competenceKey: '2026-07', profitCents: 0n, partial: false },
+    ],
+  }
+  return loaded({ ...report, lotProfit })
 }

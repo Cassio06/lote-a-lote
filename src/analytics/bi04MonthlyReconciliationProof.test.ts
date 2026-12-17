@@ -679,7 +679,7 @@ describe('bi04MonthlyReconciliationProof', () => {
 
     it('compute_bi01_period_evidence já cobre os campos e a ordenação exigidos pela prova', () => {
       const start = bi01Migration.indexOf('function internal.compute_bi01_period_evidence')
-      const body = bi01Migration.slice(start, bi01Migration.indexOf('\n$$;', start))
+      const body = bi01Migration.slice(start, bi01Migration.indexOf('\n$$;', start)).replaceAll('\r\n', '\n')
       // Hash determinístico sobre JSONB ordenado por id, dos dois lados.
       expect(body).toContain("'activity_fingerprint', v_activity_fingerprint")
       expect(body).toContain('order by sl.id asc')
@@ -699,7 +699,7 @@ describe('bi04MonthlyReconciliationProof', () => {
 
     it('a BI-01 não hasheia as entradas do pareamento que a MIG-03 usa, então o combinado é necessário', () => {
       const start = bi01Migration.indexOf('function internal.compute_bi01_period_evidence')
-      const body = bi01Migration.slice(start, bi01Migration.indexOf('\n$$;', start))
+      const body = bi01Migration.slice(start, bi01Migration.indexOf('\n$$;', start)).replaceAll('\r\n', '\n')
       for (const absent of ['normalized_product_name', "'title'", 'charged_amount_cents', "'version'"]) {
         // `charged_amount_cents` aparece só por linha (`sl.`), nunca em `sales`.
         if (absent === 'charged_amount_cents') expect(body).not.toContain('s.charged_amount_cents')
@@ -717,7 +717,7 @@ describe('bi04MonthlyReconciliationProof', () => {
 
     it('registra o risco de estouro: a BI-01 soma em bigint, então a leitura pode falhar e o mês não vale como zero', () => {
       const start = bi01Migration.indexOf('function internal.compute_bi01_period_evidence')
-      const body = bi01Migration.slice(start, bi01Migration.indexOf('\n$$;', start))
+      const body = bi01Migration.slice(start, bi01Migration.indexOf('\n$$;', start)).replaceAll('\r\n', '\n')
       expect(body).toContain('coalesce(sum(sl.net_revenue_amount_cents), 0)::bigint')
       expect(body).toContain('v_sales_net_revenue_cents bigint')
     })

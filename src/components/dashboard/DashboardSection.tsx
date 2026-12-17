@@ -15,6 +15,7 @@ import {
   type Bi04FilterKey,
   type Bi04QuickAction,
   type CompetenceMonthKey,
+  buildHomeProfit,
   withMonthlyProfit,
 } from '../../analytics'
 import { resolveCompanyBusinessDate } from '../../app/businessDate'
@@ -29,12 +30,13 @@ import { InfoHint } from '../ui/InfoHint'
 import { MonthlyProfitCard } from './MonthlyProfitCard'
 import { useMonthlyProfit } from './useMonthlyProfit'
 import { HOME_CARD, HOME_TITLE, HomeActiveLots, HomeIndicators, HomeProfitChart, HomeStockAge } from './HomePanels'
-import { homeSummary } from './homeModel'
+import { homeProfitPoints, homeSummary } from './homeModel'
 import type { HomeStock, StockAttention } from './useHomeStock'
 import { AcquisitionPanel, RankingPanel } from './AnalysisPanels'
 import { BusinessPositionPanel, PendingDecisions, ReconciledPanel, StraddlingNotice } from './BusinessPanels'
 import { DashboardFilters } from './DashboardFilters'
 import {
+  filterList,
   activeFilterChips,
   aggregateFigure,
   attentionSummary,
@@ -316,7 +318,10 @@ function Workspace({
     activeFilterChips(report).length === 0
     ? withMonthlyProfit(report.result, monthlyProfit.report)
     : null
-  const headerResult = consolidatedResult ?? report?.result ?? null
+  const lots = report?.rankings.bi03.lotProfit ?? null
+  const months = monthlyProfit.status === 'error' || monthlyProfit.status === 'loading' ? null
+    : buildHomeProfit(monthlyProfit.status === 'ready' ? monthlyProfit.report : null, lots)
+  const headerResult = report ? homeProfitPoints(consolidatedResult ?? report.result, months, report.temporalAxes.competencePeriod.focusMonth) : null
   // O topo já mostra o valor somado: o aviso da transição fica só onde o topo lê só o app.
   const topIsConsolidated = consolidatedResult !== null && consolidatedResult !== report?.result
   // Em "Ver análises", o resultado por mês segue só com as vendas do app.
@@ -384,13 +389,14 @@ function Workspace({
           {report.reconciled.straddlingCompetence && report.source !== 'reconciled' && !topIsConsolidated ? (
             <StraddlingNotice straddling={report.reconciled.straddlingCompetence} />
           ) : null}
-          <HomeIndicators result={consolidatedResult ?? report.result} finance={report.finance} showResult={report.source !== 'reconciled'}
+          <HomeIndicators result={headerResult!} ignoredFilters={filterList(activeFilterChips(report).map(chip => chip.key))} finance={report.finance} showResult={report.source !== 'reconciled'}
             consolidated={topIsConsolidated} />
           <TodayPanel report={report} onNavigate={onNavigate} stock={stock}
             companyId={companyId} reservationsService={reservationsService}
             onOpenReservations={onOpenReservations} onSessionExpired={onSessionExpired}
             reloadToken={reloadToken} />
-          <MonthlyProfitCard state={monthlyProfit} onRetry={retryMonthlyProfit} />
+          <MonthlyProfitCard state={monthlyProfit} entries={months} lots={lots}
+            onOpenLots={() => onNavigate(report.rankings.bi03.drillDown)} onRetry={lots ? retryMonthlyProfit : refresh} />
         </div>
       ) : null}
       {otherActions.length > 0 ? <QuickActions actions={otherActions} onNavigate={onNavigate} /> : null}

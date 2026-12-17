@@ -192,7 +192,7 @@ export function PeriodClosingHistory({
 
                       <dl className="grid grid-cols-1 gap-2 text-xs min-[420px]:grid-cols-3">
                         <div className="min-w-0">
-                          <dt className="text-[var(--hm-text-secondary)]">Lucro por mês de referência</dt>
+                          <dt className="text-[var(--hm-text-secondary)]">Resultado das peças vendidas</dt>
                           <dd className="font-semibold text-[var(--hm-text)] tabular-nums">
                             {entry.realizedProfitCents !== null
                               ? formatBrlCents(entry.realizedProfitCents)

@@ -1722,3 +1722,12 @@ describe('BI-03 · classificação do caixa e validações', () => {
     expect(first.lots.map((lot) => lot.acquisitionId)).toEqual(['L1', 'L2'])
   })
 })
+
+it('mantém no lucro inclusive o lote encerrado fora do recorte', () => {
+  const options = { cost: 100000, revenue: 120000, saleDate: '2026-02-14' }
+  const input = dataset(merge(simpleLot('A', options), simpleLot('B', options)))
+  const filtered = buildBi03AcquisitionPerformance(input, { acquisitionIds: ['A'] })
+  expect(filtered.lotProfit).toEqual(buildBi03AcquisitionPerformance(input).lotProfit)
+  expect(filtered.lotProfit.entries).toHaveLength(2)
+  expect(filtered.lotProfit.months[0]?.profitCents).toBe(40000n)
+})

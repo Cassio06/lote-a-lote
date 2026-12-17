@@ -1,3 +1,4 @@
+import type { LotProfitReport } from './lotProfit'
 import type {
   AcquisitionType,
   AggregateMoneyCents,
@@ -660,6 +661,7 @@ export interface Bi03PendingPolicy {
 }
 
 export interface Bi03PerformanceReport {
+  readonly lotProfit: LotProfitReport
   readonly contractVersion: typeof BI03_CONTRACT_VERSION
   readonly companyId: string
   /** Data de referência de todos os números (dia de negócio no fuso da empresa). */

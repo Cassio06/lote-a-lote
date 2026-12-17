@@ -100,7 +100,7 @@ describe('BI-01 · conferência, fechamento mensal e resultado após despesas ge
       expect(within(marPanel).getByText(/Fonte:/)).toHaveTextContent('Operações do aplicativo')
       expect(within(marPanel).getByText(/Validade do fechamento:/)).toHaveTextContent('Válido')
 
-      const profitCard = within(marPanel).getByText('Lucro por mês de referência').closest('div')!
+      const profitCard = within(marPanel).getByText('Resultado das peças vendidas').closest('div')!
       expect(profitCard).toHaveTextContent(money(240000))
       expect(profitCard).toHaveTextContent(/Antes de despesas gerais/i)
 

@@ -6,7 +6,7 @@ import { formatBrlCents as formatCents } from '../../domain/acquisitions'
 import { DashboardSection, type DashboardSectionProps } from './DashboardSection'
 import { createDefaultDashboardQuery } from './dashboardModel'
 import {
-  createFixtureDashboardService, FIXTURE_BUSINESS_DATE, FIXTURE_COMPANY_ID, FIXTURE_OTHER_COMPANY_ID, FIXTURE_USER_ID,
+  createFixtureDashboardReport, createFixtureDashboardService, fixtureLotReport, failedSource, FIXTURE_BUSINESS_DATE, FIXTURE_COMPANY_ID, FIXTURE_OTHER_COMPANY_ID, FIXTURE_USER_ID,
   fixtureMonthlyProfit, monthPart, openingState,
 } from './dashboardFixtures'
 
@@ -28,7 +28,7 @@ function tenMonths() {
   return months
 }
 
-function renderHome(service = createFixtureDashboardService({}, undefined, async () => ok(fixtureMonthlyProfit(tenMonths()))),
+function renderHome(service = createFixtureDashboardService({ bi03: fixtureLotReport() }, undefined, async () => ok(fixtureMonthlyProfit(tenMonths()))),
   props: Partial<DashboardSectionProps> = {}) {
   const utils = render(<DashboardSection
     userId={FIXTURE_USER_ID} companyId={FIXTURE_COMPANY_ID} service={service}
@@ -69,9 +69,7 @@ describe('Início · lucro por mês', () => {
     const rows = bodyRows(card)
     expect(rows).toHaveLength(12)
     expect(rows[0]).toHaveTextContent('julho de 2026')
-    expect(rows[0]).toHaveTextContent(formatBrlCents(20_000n))
-    expect(rows[0]).toHaveTextContent(formatBrlCents(5_000n))
-    expect(rows[0]).toHaveTextContent(formatBrlCents(15_000n))
+    expect(rows[0]).toHaveTextContent(formatBrlCents(0n))
     expect(within(card).queryByRole('row', { name: /junho de 2025/ })).toBeNull()
     await user.click(within(card).getByRole('button', { name: 'Ver todos os 14 meses' }))
     expect(bodyRows(card)).toHaveLength(14)
@@ -87,11 +85,12 @@ describe('Início · lucro por mês', () => {
     await user.click(within(card).getByRole('button', { name: /Ver todos/ }))
     expect(rowOf(card, 'janeiro de 2026')).toHaveTextContent(formatBrlCents(-15_000n))
     const total = within(card).getByRole('region', { name: 'Total do período' })
-    // Planilha: 40, 50, 60, 70, 80, 90, 100, -15, 120 e 130 mil; abril 50; junho 30; julho 15 (em milhares de centavos).
-    const profit = 820_000n
+    // Planilha: 40, 50, 60, 70, 80, 90, 100, -15, 120 e 130 mil; abril 20; junho 30; julho 0 (em milhares de centavos).
+    const profit = 775_000n
     expect(total).toHaveTextContent(`Lucro${formatBrlCents(profit)}`.replace(/\s+/g, ' '))
     expect(total).toHaveTextContent('Total em 13 meses')
     expect(total).toHaveTextContent('1 mês sem registro')
+    expect(total).not.toHaveTextContent('O valor pode estar repetido.')
   })
 
   it('marca andamento, transição, mês sem registro, parcial e conflito', async () => {
@@ -99,7 +98,7 @@ describe('Início · lucro por mês', () => {
     months['2025-06'] = { history: { ...monthPart(10_000n, 4_000n), count: 3, missing: 2, revenue: 30_000n, profit: 6_000n }, closed: true }
     months['2025-07'] = { history: monthPart(70_000n, 10_000n), conflicts: ['Venda x com divergência.'] }
     const user = userEvent.setup()
-    renderHome(createFixtureDashboardService({}, undefined, async () => ok(fixtureMonthlyProfit(months))))
+    renderHome(createFixtureDashboardService({ bi03: fixtureLotReport() }, undefined, async () => ok(fixtureMonthlyProfit(months))))
     const card = await findCard()
     await user.click(within(card).getByRole('button', { name: /Ver todos/ }))
     expect(rowOf(card, 'julho de 2026')).toHaveTextContent('Em andamento')
@@ -107,7 +106,7 @@ describe('Início · lucro por mês', () => {
     const may = rowOf(card, 'maio de 2026')
     expect(may).toHaveTextContent('Sem registro')
     expect(may).not.toHaveTextContent(/R\$\s*0,00/)
-    expect(rowOf(card, 'junho de 2025')).toHaveTextContent('Parcial: falta o custo de 2 vendas')
+    expect(rowOf(card, 'junho de 2025')).toHaveTextContent('2 vendas sem custo na planilha')
     const conflict = rowOf(card, 'julho de 2025')
     expect(conflict).toHaveTextContent('Conflito entre a planilha e o app')
     expect(conflict).not.toHaveTextContent(formatBrlCents(60_000n))
@@ -119,17 +118,17 @@ describe('Início · lucro por mês', () => {
     const card = await findCard()
     const region = await screen.findByRole('region', { name: 'Indicadores do resultado' })
     const profit = within(region).getByText('Lucro do mês').parentElement!
-    expect(profit).toHaveTextContent(formatBrlCents(15_000n))
-    expect(rowOf(card, 'julho de 2026')).toHaveTextContent(formatBrlCents(15_000n))
+    expect(profit).toHaveTextContent(formatBrlCents(0n))
+    expect(rowOf(card, 'julho de 2026')).toHaveTextContent(formatBrlCents(0n))
     expect(within(region).getByText('Receita líquida').parentElement).toHaveTextContent(formatBrlCents(20_000n))
-    expect(within(region).getByText('Margem').parentElement).toHaveTextContent('75')
-    expect(within(region).getByText('Retorno sobre o custo').parentElement).toHaveTextContent('300')
+    expect(within(region).queryByText('Margem')).toBeNull()
+    expect(within(region).queryByText('Retorno sobre o custo')).toBeNull()
     expect(within(region).getByText('Receita líquida').parentElement).not.toHaveTextContent('unidade')
-    // Junho fechado deu R$ 300,00; julho, R$ 150,00.
-    expect(profit).toHaveTextContent(/[−-]50,0?0?% sobre junho/)
+    // Junho fechado deu R$ 300,00; julho, R$ 0,00.
+    expect(profit).toHaveTextContent(/[−-]100(?:,0{1,2})?% sobre junho/)
   })
 
-  it('com filtro aplicado, o topo volta a ler o recorte e o cartão segue igual', async () => {
+  it('com filtro aplicado, o lucro ignora o filtro e o cartão segue igual', async () => {
     const user = userEvent.setup()
     const { service } = renderHome()
     const card = await findCard()
@@ -138,7 +137,8 @@ describe('Início · lucro por mês', () => {
     await user.click(screen.getByRole('button', { name: 'Aplicar recorte' }))
     await waitFor(() => expect(service.calls).toHaveLength(2))
     const region = await screen.findByRole('region', { name: 'Indicadores do resultado' })
-    await waitFor(() => expect(within(region).getByText('Lucro do mês').parentElement).not.toHaveTextContent(formatBrlCents(15_000n)))
+    await waitFor(() => expect(within(region).getByText('Lucro do mês').parentElement).toHaveTextContent('Não usa os filtros de categoria'))
+    expect(within(region).getByText('Lucro do mês').parentElement).toHaveTextContent(formatBrlCents(0n))
     expect(within(await findCard()).getAllByRole('row').length).toBeGreaterThan(1)
     expect(card).toBeInTheDocument()
     // Mudar o recorte não repete a leitura do lucro por mês.
@@ -155,13 +155,14 @@ describe('Início · lucro por mês', () => {
     expect(await findCard()).toBeVisible()
   })
 
-  it('sem abertura confirmada, mantém o gráfico atual com aviso e "Tentar novamente"', async () => {
+  it('sem abertura confirmada, usa apenas lotes com aviso e "Tentar novamente"', async () => {
     const user = userEvent.setup()
     const answers: Bi04MonthlyProfitRead[] = [{ status: 'no_opening' }, fixtureMonthlyProfit(tenMonths())]
     const { service } = renderHome(createFixtureDashboardService({}, undefined, async (call) => ok(answers[call - 1]!)))
     const card = await findCard()
-    expect(card).toHaveTextContent('confirme a abertura em Importação')
-    expect(screen.getByRole('heading', { name: 'Lucro realizado por mês' })).toBeInTheDocument()
+    expect(card).toHaveTextContent('Só os lotes')
+    expect(bodyRows(card).length).toBeGreaterThan(0)
+    expect(screen.getByRole('heading', { name: 'Resultado das peças vendidas por mês' })).toBeInTheDocument()
     await user.click(within(card).getByRole('button', { name: 'Tentar novamente' }))
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Lucro por mês' })).queryByText('Tentar novamente')).toBeNull())
     expect(service.monthlyCalls).toHaveLength(2)
@@ -176,7 +177,7 @@ describe('Início · lucro por mês', () => {
     expect(card).toHaveTextContent('Não foi possível ler o lucro de todos os meses')
     expect(screen.getByRole('heading', { name: 'Para hoje' })).toBeVisible()
     expect(screen.getByRole('region', { name: 'Indicadores do resultado' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Lucro realizado por mês' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Resultado das peças vendidas por mês' })).toBeInTheDocument()
     await user.click(within(card).getByRole('button', { name: 'Tentar novamente' }))
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Lucro por mês' })).getAllByRole('row').length).toBeGreaterThan(5))
     expect(service.monthlyCalls).toHaveLength(2)
@@ -196,7 +197,7 @@ describe('Início · lucro por mês', () => {
   })
 
   it('sem nenhuma venda, diz isso em vez de mostrar zero', async () => {
-    renderHome(createFixtureDashboardService({}, undefined, async () => ok(fixtureMonthlyProfit({}))))
+    renderHome(createFixtureDashboardService({ bi03: fixtureLotReport(true) }, undefined, async () => ok(fixtureMonthlyProfit({}))))
     const card = await findCard()
     expect(card).toHaveTextContent('Nenhuma venda registrada ainda')
     expect(card).not.toHaveTextContent(/R\$\s*0,00/)
@@ -224,7 +225,7 @@ describe('Início · lucro por mês', () => {
     renderHome(createFixtureDashboardService())
     await screen.findByRole('region', { name: 'Indicadores do resultado' })
     expect(screen.queryByRole('region', { name: 'Lucro por mês' })).toBeNull()
-    expect(screen.getByRole('heading', { name: 'Lucro realizado por mês' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Resultado das peças vendidas por mês' })).toBeInTheDocument()
   })
 })
 
@@ -235,23 +236,22 @@ describe('Início · lista compacta e avisos do lucro por mês', () => {
     // Uma só lista para todos: o desenho do celular é CSS, sem segunda cópia para o leitor de tela.
     expect(within(card).getAllByRole('table')).toHaveLength(1)
     const table = within(card).getByRole('table', { name: 'Lucro por mês, do mais recente ao mais antigo' })
-    expect(within(table).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['Mês', 'Vendido', 'Custo', 'Lucro'])
+    expect(within(table).getAllByRole('columnheader').map((header) => header.textContent)).toEqual(['Mês', 'Lucro'])
     const rows = within(table).getAllByRole('row').slice(1)
     expect(rows[0]).toHaveAttribute('data-kind', 'recorded')
-    expect(within(rows[0]!).getAllByRole('cell').map((cell) => cell.getAttribute('data-label'))).toEqual(['Mês', 'Vendido', 'Custo', 'Lucro'])
+    expect(within(rows[0]!).getAllByRole('cell').map((cell) => cell.getAttribute('data-label'))).toEqual(['Mês', 'Lucro'])
     const may = rowOf(card, 'maio de 2026')
     expect(may).toHaveAttribute('data-kind', 'empty')
     expect(may).toHaveTextContent('Sem registro')
     // Cada valor aparece uma vez no texto da lista (nada duplicado para o leitor de tela).
-    expect(within(table).getAllByText(formatBrlCents(15_000n))).toHaveLength(1)
-    // O total vem em três blocos.
-    expect(within(card).getByRole('region', { name: 'Total do período' }).querySelector('dl')).toHaveClass('grid-cols-3')
+    expect(within(table).getAllByText(formatBrlCents(0n))).toHaveLength(1)
+    expect(within(card).getByRole('region', { name: 'Total do período' })).not.toHaveTextContent(/Vendido|Custo/)
   })
 
   it('mês em conflito é marcado como bloqueado na lista', async () => {
     const months = tenMonths()
     months['2025-07'] = { history: monthPart(70_000n, 10_000n), conflicts: ['Venda x com divergência.'] }
-    renderHome(createFixtureDashboardService({}, undefined, async () => ok(fixtureMonthlyProfit(months))))
+    renderHome(createFixtureDashboardService({ bi03: fixtureLotReport() }, undefined, async () => ok(fixtureMonthlyProfit(months))))
     const card = await findCard()
     await userEvent.setup().click(within(card).getByRole('button', { name: /Ver todos/ }))
     expect(rowOf(card, 'julho de 2025')).toHaveAttribute('data-kind', 'blocked')
@@ -322,4 +322,52 @@ describe('Início · lista compacta e avisos do lucro por mês', () => {
     await findCard()
     expect(screen.queryByText(APP_ONLY)).toBeNull()
   })
+})
+
+it('sem BI-03 não recorre ao resultado da peça', async () => {
+  renderHome(createFixtureDashboardService({ bi03: failedSource() }, undefined, async () => ok(fixtureMonthlyProfit(tenMonths()))))
+  expect(await findCard()).toHaveTextContent('Indisponível')
+  const profit = screen.getByText('Lucro do mês').parentElement!
+  expect(profit).toHaveTextContent('Indisponível')
+  expect(profit).not.toHaveTextContent(formatBrlCents(15000n))
+})
+
+it('avisa exclusões e distingue prejuízo descontado de não confirmado', async () => {
+  renderHome()
+  const card = await findCard()
+  expect(card).toHaveTextContent('1 lote ou peça fora da conta por falta de valor')
+  expect(within(card).getByRole('button', { name: 'Ver aquisições' })).toBeVisible()
+  expect(card).toHaveTextContent(/Lote X encerrou com prejuízo de R\$\s*10,00, descontado do lucro de junho de 2026/)
+  expect(card).toHaveTextContent(/Lote Y pode ter encerrado com prejuízo.*Faltam dados para confirmar, e o valor não foi descontado/)
+})
+
+it('avisa no total sobre vínculos mesmo com o lucro dos lotes só em mês posterior', async () => {
+  const months = fixtureMonthlyProfit({
+    '2026-03': { history: monthPart(15000n, 10000n), linked: 1 },
+    '2026-04': { history: monthPart(15000n, 10000n), linked: 1 },
+  })
+  renderHome(createFixtureDashboardService({ bi03: fixtureLotReport() }, undefined, async () => ok(months)))
+  const card = await findCard()
+  expect(rowOf(card, 'abril de 2026')).not.toHaveTextContent('parcial')
+  expect(within(card).getByRole('region', { name: 'Total do período' }))
+    .toHaveTextContent('2 vendas estão na planilha e no app. O valor pode estar repetido.')
+})
+
+it.each(['ausente', 'anterior'] as const)('recebimento sem venda no mês aparece na barra e no topo com foco de vendas %s', async (focus) => {
+  const report = createFixtureDashboardReport(query, { bi03: fixtureLotReport() })
+  const bi03 = report.rankings.bi03
+  const lotProfit = { ...bi03.lotProfit!, months: bi03.lotProfit!.months.map(month =>
+    month.competenceKey === '2026-07' ? { ...month, profitCents: 12345n } : month) }
+  const series = report.result.series.filter(point => point.competenceKey < '2026-07')
+  const focusMonth = focus === 'ausente' ? null : series.at(-1)!
+  const data = { ...report, result: { ...report.result, focusMonth, series },
+    rankings: { ...report.rankings, bi03: { ...bi03, lotProfit } } }
+  const monthly = fixtureMonthlyProfit({ '2026-06': { operation: monthPart(80000n, 50000n) } })
+  renderHome(createFixtureDashboardService({}, async () => ({ ok: true, data }), async () => ok(monthly)))
+  const card = await findCard()
+  expect(within(card).getByRole('img', { name: /julho de 2026/ })).toHaveAccessibleName(/123,45/)
+  expect(screen.getByText('Lucro do mês').parentElement).toHaveTextContent(formatBrlCents(12345n))
+  const indicators = screen.getByRole('region', { name: 'Indicadores do resultado' })
+  expect(indicators).toHaveTextContent('Lucro de julho de 2026')
+  expect(indicators).not.toHaveTextContent(formatBrlCents(80000n))
 })

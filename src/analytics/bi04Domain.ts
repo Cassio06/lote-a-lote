@@ -1094,6 +1094,7 @@ function buildBi03Section(params: {
       selectedMetric: metric,
       ranking: null,
       lotTitlesById: {},
+      lotProfit: null,
       inProgressHighlights: [],
       drillDown,
     }
@@ -1113,6 +1114,7 @@ function buildBi03Section(params: {
       selectedMetric: metric,
       ranking: null,
       lotTitlesById: {},
+      lotProfit: null,
       inProgressHighlights: [],
       drillDown,
     }
@@ -1129,11 +1131,13 @@ function buildBi03Section(params: {
     lotTitlesById[lot.acquisitionId] = lot.title
   }
 
+  const profitById = new Map(report.lotProfit.entries.filter(entry => entry.kind === 'acquisition').map(entry => [entry.id, entry]))
   const inProgressHighlights: Bi04InProgressLotHighlight[] = []
   for (const acquisitionId of report.inProgressAcquisitionIds) {
     const lot = lotsById.get(acquisitionId)
     if (!lot) continue
     inProgressHighlights.push({
+      lotProfit: profitById.get(acquisitionId) ?? null,
       acquisitionId: lot.acquisitionId,
       title: lot.title,
       competenceDate: lot.competenceDate,
@@ -1175,6 +1179,7 @@ function buildBi03Section(params: {
     selectedMetric: metric,
     ranking,
     lotTitlesById,
+    lotProfit: report.lotProfit,
     inProgressHighlights,
     drillDown,
   }
