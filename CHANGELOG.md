@@ -2,6 +2,12 @@
 
 ## Em planejamento
 
+### FIN-03 · Categorias, DAS e despesas fixas · 17/12/2026
+
+- O Financeiro permite classificar despesas antigas, filtrar por categoria e conferir os totais de cada competência. Os CSVs de caixa e contas a pagar incluem a categoria.
+- Despesas fixas geram contas em aberto ao entrar no Financeiro. Meses fechados ficam de fora. É possível editar, encerrar ou pular uma ocorrência sem pagamento.
+- O atalho do DAS do MEI sugere janeiro de 2027 e vencimento no dia 20 do mês seguinte. O valor é informado pelo usuário.
+
 ### FIN-02 · Retiradas e aportes · 17/12/2026
 O Financeiro agora registra retiradas e aportes do titular, com totais mensais e estorno pelo motivo informado. Esses movimentos afetam apenas o caixa.
 

@@ -43,6 +43,7 @@ function sanitizeMarker(raw: unknown): PendingFinanceCommandMarker | null {
   const candidate = raw as Partial<PendingFinanceCommandMarker>
   if (
     (candidate.commandType === 'create_financial_obligation' ||
+      candidate.commandType === 'manage_expense' ||
       candidate.commandType === 'record_owner_transfer' ||
       candidate.commandType === 'record_opening_settlement' ||
       candidate.commandType === 'record_financial_settlement') &&

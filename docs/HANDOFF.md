@@ -4,14 +4,16 @@
 
 ## Versão em uso
 
-- Base da aplicação na `main` em `54f4e01` (#38). O cartão **Lucro por mês**, integrado no #31, usa a leitura conciliada e mostra o resultado operacional quando a conciliação está indisponível.
+- Base da aplicação na `main` em `c0306cb` (#39). O cartão **Lucro por mês**, integrado no #31, usa a leitura conciliada e mostra o resultado operacional quando a conciliação está indisponível.
 - As seis fases do redesenho D-26 foram integradas (#8, #10–#12, #14 e #15). O acabamento #17–#20 e as melhorias #21–#30 incluem navegação móvel, venda rápida, ações de estoque e carregamento de telas sob demanda.
-- O endereço de produção é [lote-a-lote.pages.dev](https://lote-a-lote.pages.dev), com Cloudflare Pages e Supabase em São Paulo. Use essa origem para conferir a configuração de Auth. O PR #16 registra a aplicação da migration VEN-HIST em produção.
+- O endereço de produção é [lote-a-lote.pages.dev](https://lote-a-lote.pages.dev), com Cloudflare Pages e Supabase na região us-west-2 (Oregon; o plano previa São Paulo, mudança fica para decisão futura). Use essa origem para conferir a configuração de Auth. O PR #16 registra a aplicação da migration VEN-HIST em produção.
 - Cada entrega segue em branch própria. A integração à `main` depende de CI, revisão e autorização de Cássio (D-20).
 
 ## Entregas e validação
 
-- **FIN-02 · Retiradas e aportes (D-29).** Em revisão na branch `feat/fin02-retiradas-aportes`, código em `025eb8a`, implementado pelo Codex e revisado pelo Claude. Muda só o caixa, com estorno e histórico. Traz a migration `20261213090000`, que **precisa ir para produção antes da integração**, depois da primeira cópia de backup. Validação local: lint, tipos, build, 2111 testes e 12 integrações em PostgreSQL portátil. O E2E com Supabase roda no CI do PR. [Contrato](tarefas/FIN-02-RETIRADAS-E-APORTES.md)
+- **FIN-03 · Categorias, DAS e despesas fixas (D-31).** Implementado pelo Codex em `cd6b2c0` na branch `feat/fin03-categorias-das`, sem push. Migration aditiva `20261217090000` ainda não aplicada em produção. Lint, tipos, build, 2.114 testes e 4 integrações no PostgreSQL 17 passaram. Jornada FIN-03 em 320, 768 e 1280 px no Brave com ponte local para as RPCs. Revisão do Claude e E2E completo com Supabase no CI pendentes. [Contrato](tarefas/FIN-03-CATEGORIAS-DAS-RECORRENTES.md)
+
+- **FIN-02 · Retiradas e aportes (D-29).** Integrado e publicado em 17/12 (#39, `c0306cb`), migration `20261213090000` aplicada em produção numa transação depois da primeira cópia de backup, sem alterar lançamentos. CI verde. [Contrato](tarefas/FIN-02-RETIRADAS-E-APORTES.md)
 - **BI-05 · Lucro após o lote pago (D-28).** Integrado e publicado em 17/12 (`54f4e01`, código em `b849093`), implementado pelo Codex e revisado pelo Claude. No Início, o lote só entra em "Lucro do mês" e "Lucro por mês" depois que o dinheiro recebido cobre o valor dele. Prejuízo confirmado de lote encerrado é descontado no mês do encerramento. Fechamentos, histórico e rankings seguem por peça, com o nome "Resultado das peças vendidas". CI verde, com os roteiros E2E do Supabase, que acharam e fizeram corrigir um estouro de largura no celular. Limitação: venda vinculada à planilha até o corte pode repetir valor em dezembro, e a tela avisa. [PR #38](https://github.com/Cassio06/lote-a-lote/pull/38) · [CI](https://github.com/Cassio06/lote-a-lote/actions/runs/50150840625) · [Contrato](tarefas/BI-05-LUCRO-APOS-LOTE-PAGO.md)
 - O GitHub Actions voltou a executar os testes da aplicação em 15/12. A regressão reproduzida no Linux fazia a barra de filtros ultrapassar a janela de 320 px em Alertas. [CI que detectou o problema](https://github.com/Cassio06/lote-a-lote/actions/runs/49560060103)
 - **#33 · Filtros móveis.** Correção em `9329200`, com CI Linux verde incluindo os 20 testes de navegador. [PR #33](https://github.com/Cassio06/lote-a-lote/pull/33) · [CI](https://github.com/Cassio06/lote-a-lote/actions/runs/49901166196)
@@ -20,6 +22,6 @@
 
 ## Operação
 
-- O backup agendado de 16/12 terminou com a etapa de cópia pulada por falta de configuração. Cássio autorizou ativar no R2 em 17/12. Faltam os acessos dele e a primeira cópia verificada. A comprovação operacional exige uma cópia recuperável e um ensaio separado, conforme D-13. [Execução de 16/12](https://github.com/Cassio06/lote-a-lote/actions/runs/49858171318) · [Roteiro de recuperação](IMPLANTACAO.md)
+- Backup diário ativo no R2 desde 17/12: primeira cópia criptografada enviada e verificada por download ([execução](https://github.com/Cassio06/lote-a-lote/actions/runs/50164019239)). Chave privada só no PC de Cássio. Falta o ensaio de restauração separado previsto na D-13. [Roteiro](IMPLANTACAO.md)
 - A abertura e a aquisição remanescente foram reportadas como confirmadas por Cássio em 13/12. A situação da reserva e da troca de senha ainda precisa de conferência no ambiente autorizado. O aceite físico segue pendente no celular, PC e notebook.
 - A posição líquida completa vale para o dia atual. Fotografias patrimoniais (MIG-04), fotos (EST-04) e exportação integral reimportável estão previstas após o MVP. O CSV de contas a receber cobre as vendas operacionais.

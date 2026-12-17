@@ -1,3 +1,5 @@
+import { categoryName, type Category } from '../../finance/expenses'
+import { CategoryField, ExpensePanels } from './ExpensePanels'
 import { FilterBar } from '../ui/FilterBar'
 import { InfoHint } from '../ui/InfoHint'
 import { StatStrip } from '../ui/StatStrip'
@@ -90,6 +92,8 @@ const EXPORT_BUTTON_LABELS: Record<FinanceExportKind, string> = {
 }
 
 interface OverviewLoad {
+  readonly generationWarning: string | null
+  readonly generatedThroughCurrent: boolean
   readonly queryKey: string
   readonly requestKey: string
   readonly data: FinancialOverview | null
@@ -211,6 +215,7 @@ export function FinanceOverviewView({
   const [filterError, setFilterError] = useState<string | null>(null)
   const [transferOpen, setTransferOpen] = useState(false)
   const [composer, setComposer] = useState<ComposerMode | null>(null)
+  const [category, setCategory] = useState<Category | ''>('')
   const [obDescription, setObDescription] = useState('')
   const [obAmountInput, setObAmountInput] = useState('')
   const [obCounterparty, setObCounterparty] = useState('')
@@ -248,9 +253,24 @@ export function FinanceOverviewView({
   const queryKey = [query.dateFrom, query.dateTo, query.origin, query.obligationStatus].join('|')
   const requestKey = `${queryKey}#${reloadToken}#${revision}`
 
+  const generation = useRef<{ key: string; result: ReturnType<NonNullable<FinanceService['materializeExpenses']>> } | null>(null)
   useEffect(() => {
     let active = true
     async function run() {
+      let generationWarning = null
+      let generatedThroughCurrent = false
+      if (service.materializeExpenses) {
+        const key = [companyId, reloadToken, revision].join('/')
+        if (generation.current?.key !== key) {
+          generation.current = { key, result: service.materializeExpenses(companyId) }
+        }
+        const result = await generation.current.result
+        if (!active) return
+        if (!result.ok && result.code === 'session_expired') return controller.expireSession()
+        generatedThroughCurrent = result.ok
+        if (!result.ok) generationWarning = result.message
+        else if (result.data.length) generationWarning = 'Despesas fixas não geradas em meses fechados: ' + result.data.join(', ')
+      }
       const res = await service.queryOverview(companyId, query)
       if (!active) return
       if (!res.ok && res.code === 'session_expired') {
@@ -258,6 +278,8 @@ export function FinanceOverviewView({
         return
       }
       setLoad((previous) => ({
+        generationWarning,
+        generatedThroughCurrent,
         queryKey,
         requestKey,
         data: res.ok ? res.data : previous?.queryKey === queryKey ? previous.data : null,
@@ -268,7 +290,7 @@ export function FinanceOverviewView({
     return () => {
       active = false
     }
-  }, [companyId, controller, query, queryKey, requestKey, service])
+  }, [companyId, controller, query, queryKey, requestKey, service, reloadToken, revision])
 
   // Dados de outro recorte nunca aparecem sob o rótulo do recorte atual.
   const current = load?.queryKey === queryKey ? load : null
@@ -464,6 +486,7 @@ export function FinanceOverviewView({
     if (!data || locked) return
     controller.dismissResolution()
     setComposer({ kind: 'general_expense' })
+    setCategory('')
     setObDescription('')
     setObAmountInput('')
     setObCounterparty('')
@@ -506,6 +529,7 @@ export function FinanceOverviewView({
 
     let amountCents = composer.kind === 'direct_item_cost' ? composer.cost.amountCents : null
     if (composer.kind === 'general_expense') {
+      if (!category) return setObError('Escolha a categoria.')
       const parsed = parseBrlInputToCents(obAmountInput)
       if (!parsed.ok || parsed.value === null || parsed.value <= 0) {
         setObError('Informe um valor positivo em reais (ex.: 120,00).')
@@ -534,6 +558,7 @@ export function FinanceOverviewView({
         composer.kind === 'direct_item_cost' ? 'fin01-dcost' : 'fin01-gexp',
       ),
       obligationOrigin: composer.kind,
+      ...(composer.kind === 'general_expense' && category ? { expenseCategory: category } : {}),
       description: trimmedDesc,
       competenceDate:
         composer.kind === 'direct_item_cost' ? composer.cost.businessDate : data.businessDate,
@@ -776,6 +801,7 @@ export function FinanceOverviewView({
 
                 {composer.kind === 'general_expense' ? (
                   <div className="flex min-w-0 flex-col gap-1.5">
+                    <CategoryField value={category} onChange={value => { setCategory(value); setObError(null) }} />
                     <label htmlFor="fin-ob-amount" className={FIELD_LABEL}>
                       Valor (R$)
                     </label>
@@ -936,6 +962,7 @@ export function FinanceOverviewView({
                   </dd>
                   <dd className="text-xs break-words text-[var(--hm-text-secondary)]">
                     {obReview.payload.description}
+                    {obReview.payload.expenseCategory && ' · ' + categoryName(obReview.payload.expenseCategory)}
                   </dd>
                 </div>
                 <div className="min-w-0">
@@ -1101,6 +1128,7 @@ export function FinanceOverviewView({
                           <h3 className="mt-1.5 text-sm font-semibold break-words text-[var(--hm-text)]">
                             {obligation.description}
                           </h3>
+                          {obligation.obligationOrigin === 'general_expense' && <p className="text-xs">{categoryName(obligation.expenseCategory)}</p>}
                           {obligation.counterpartyName ? (
                             <p className="text-xs break-words text-[var(--hm-text-secondary)]">
                               {obligation.counterpartyName}
@@ -1199,6 +1227,7 @@ export function FinanceOverviewView({
                             </span>
                           </p>
                           <p className="text-sm break-words text-[var(--hm-text)]">{entry.description}</p>
+                          {entry.entryOrigin === 'general_expense' && <p className="text-xs">{categoryName(entry.expenseCategory)}</p>}
                         </>
                       ) },
                       { label: "Valor", numeric: true, cell: (entry) => <span className={`text-sm font-semibold tabular-nums sm:text-right ${entry.entryDirection === 'outflow' ? 'text-[var(--hm-text)]' : 'text-[var(--hm-gain)]'}`}><span aria-hidden="true">{entry.entryDirection === 'outflow' ? '−' : '+'}{formatBrlCents(entry.amountCents)}</span></span> },
@@ -1271,6 +1300,12 @@ export function FinanceOverviewView({
             </Panel>
           </div>
 
+          {current?.generationWarning && <p role="alert">{current.generationWarning}</p>}
+          {service.queryExpenses && service.manageExpense && !error && (
+            <ExpensePanels companyId={companyId} current={data.businessDate.slice(0, 7)} controller={controller}
+              generatedThroughCurrent={!!current?.generatedThroughCurrent}
+              query={service.queryExpenses} revision={current?.requestKey ?? requestKey} locked={refreshing || locked || transferOpen || !!composer || !!obReview} />
+          )}
           {service.queryOwnerTransfers && service.recordOwnerTransfer && (
             <OwnerTransfersPanel companyId={companyId} today={data.businessDate} controller={controller}
               query={service.queryOwnerTransfers} revision={reloadToken + ':' + revision} locked={locked || transferOpen} />

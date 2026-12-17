@@ -1,3 +1,4 @@
+import { categoryName } from './expenses'
 import { escapeCsvField, sanitizeCsvCell } from '../app/csv'
 import {
   CASH_ENTRY_ORIGIN_LABELS,
@@ -19,6 +20,7 @@ export const CASH_CSV_HEADERS = [
   'Meio de pagamento',
   'Valor (R$)',
   'Descrição',
+  'Categoria',
 ] as const
 
 /** Contas a pagar previstas (obrigações): o que o card "Obrigações" exibe, com os mesmos rótulos da tela. */
@@ -31,6 +33,7 @@ export const OBLIGATIONS_CSV_HEADERS = [
   'Em aberto (R$)',
   'Vencimento',
   'Contraparte',
+  'Categoria',
 ] as const
 
 export const RECEIVABLES_CSV_HEADERS = [
@@ -56,6 +59,7 @@ function cashCells(row: CashExportRow): readonly Cell[] {
     // Valor sempre positivo; a coluna Direção diz se entrou ou saiu (mesmo padrão da tela).
     [formatCentsAsCsvReais(row.amountCents), 'numeric_or_code'],
     [row.description, 'free_text'],
+    [row.entryOrigin === 'general_expense' ? categoryName(row.expenseCategory) : null, 'free_text'],
   ]
 }
 
@@ -73,6 +77,7 @@ function obligationCells(row: ObligationExportRow): readonly Cell[] {
     [formatCentsAsCsvReais(row.remainingAmountCents), 'numeric_or_code'],
     [row.dueDate, 'numeric_or_code'],
     [row.counterpartyName, 'free_text'],
+    [row.obligationOrigin === 'general_expense' ? categoryName(row.expenseCategory) : null, 'free_text'],
   ]
 }
 
