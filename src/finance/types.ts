@@ -1,3 +1,4 @@
+import type { Category, ExpenseInput, ExpenseStatement } from './expenses'
 import type { ActorSource, AggregateMoneyCents, CurrencyCode, MoneyCents } from '../domain/contracts'
 import type {
   CashEntryDirection,
@@ -91,7 +92,7 @@ export type OpeningSettlementInput = {
   | { readonly kind: 'reverse'; readonly reversalOf: string; readonly reason: string }
 )
 
-export type FinanceCommandType = 'record_opening_settlement' | 'record_owner_transfer' | 'create_financial_obligation' | 'record_financial_settlement'
+export type FinanceCommandType = 'record_opening_settlement' | 'record_owner_transfer' | 'manage_expense' | 'create_financial_obligation' | 'record_financial_settlement'
 
 export type FinanceErrorCode =
   | 'session_expired'
@@ -119,6 +120,7 @@ export type FinanceResult<T> =
     }
 
 export interface FinancialObligationSummary {
+  readonly expenseCategory?: Category | null
   readonly id: string
   readonly companyId: string
   readonly direction: 'payable'
@@ -169,6 +171,7 @@ export interface FinancialObligationDetail {
 }
 
 export interface CashEntrySummary {
+  readonly expenseCategory?: Category | null
   readonly id: string
   readonly companyId: string
   readonly entryDirection: CashEntryDirection
@@ -310,6 +313,7 @@ export interface FinancialOverview {
 }
 
 export interface CreateObligationInput {
+  readonly expenseCategory?: Category | null
   readonly companyId: string
   readonly idempotencyKey: string
   readonly obligationOrigin: FinancialObligationOrigin
@@ -381,6 +385,7 @@ export interface RecordSettlementResult {
 export type ReconciledFinanceCommand =
   | { readonly status: 'completed'; readonly commandType: 'record_opening_settlement' }
   | { readonly status: 'completed'; readonly commandType: 'record_owner_transfer' }
+  | { readonly status: 'completed'; readonly commandType: 'manage_expense' }
   | { readonly status: 'in_progress' }
   | { readonly status: 'not_found' }
   | { readonly status: 'abandoned' }
@@ -398,6 +403,7 @@ export type ReconciledFinanceCommand =
 export type AbandonedFinanceCommand =
   | { readonly outcome: 'completed'; readonly commandType: 'record_opening_settlement' }
   | { readonly outcome: 'completed'; readonly commandType: 'record_owner_transfer' }
+  | { readonly outcome: 'completed'; readonly commandType: 'manage_expense' }
   | { readonly outcome: 'abandoned' }
   | {
       readonly outcome: 'completed'
@@ -530,6 +536,7 @@ export type FinanceExportKind = 'cash' | 'obligations' | 'receivables'
 
 /** Linha do caixa efetivo: só o que o card "Movimentos de caixa" da tela exibe. */
 export interface CashExportRow {
+  readonly expenseCategory?: Category | null
   readonly id: string
   readonly effectiveDate: string
   readonly entryDirection: CashEntryDirection
@@ -541,6 +548,7 @@ export interface CashExportRow {
 
 /** Linha de obrigação prevista: só o que o card "Obrigações" da tela exibe. */
 export interface ObligationExportRow {
+  readonly expenseCategory?: Category | null
   readonly id: string
   readonly obligationOrigin: FinancialObligationOrigin | 'opening_payable'
   readonly forgiveness?: readonly { date: string; amount: MoneyCents; reversed: boolean; reason: string }[]
@@ -583,6 +591,9 @@ export type FinanceExport =
     })
 
 export interface FinanceService {
+  queryExpenses?(companyId: string, month: string): Promise<FinanceResult<ExpenseStatement>>
+  manageExpense?(input: ExpenseInput): Promise<FinanceResult<string>>
+  materializeExpenses?(companyId: string): Promise<FinanceResult<string[]>>
   queryOwnerTransfers?(companyId: string, startDate: string, endDate: string): Promise<FinanceResult<OwnerTransferStatement>>
   recordOwnerTransfer?(input: OwnerTransferInput): Promise<FinanceResult<string>>
   queryOpeningSettlements?(companyId: string, positionDate?: string): Promise<FinanceResult<OpeningStatement>>

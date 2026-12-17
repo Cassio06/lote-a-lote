@@ -1,3 +1,4 @@
+import type { ExpenseInput } from '../../finance/expenses'
 /**
  * Estado da confirmação financeira pendente por (usuário, empresa).
  *
@@ -85,6 +86,7 @@ export interface PendingFinanceController {
   readonly expireSession: () => void
   readonly dismissResolution: () => void
   readonly submit: (attempt: SettlementAttempt) => Promise<void>
+  readonly submitExpense: (input: ExpenseInput) => Promise<void>
   readonly submitTransfer: (input: OwnerTransferInput) => Promise<void>
   readonly submitOpening: (input: OpeningSettlementInput) => Promise<void>
   readonly submitObligation: (attempt: ObligationAttempt) => Promise<void>
@@ -202,6 +204,7 @@ function createController(
     })
     if (wasRecorded) handlers.onSaved?.({
       record_financial_settlement: 'Pagamento registrado.',
+      manage_expense: 'Despesa atualizada.',
       record_owner_transfer: 'Movimento do titular registrado.',
       record_opening_settlement: 'Movimentação de abertura registrada.',
       create_financial_obligation: 'Obrigação financeira salva.',
@@ -243,9 +246,9 @@ function createController(
     )
   }
 
-  function resolveMovement(commandType: 'record_opening_settlement' | 'record_owner_transfer', key: string) {
+  function resolveMovement(commandType: 'record_opening_settlement' | 'record_owner_transfer' | 'manage_expense', key: string) {
     resolve(commandType, key, {
-      tone: 'success', obligationId: null, message: commandType === 'record_owner_transfer'
+      tone: 'success', obligationId: null, message: commandType === 'manage_expense' ? 'Despesa atualizada.' : commandType === 'record_owner_transfer'
         ? 'Movimento do titular confirmado.' : 'Movimento de abertura confirmado.',
     }, true)
   }
@@ -350,7 +353,7 @@ function createController(
   }
 
   async function submitMovement(
-    commandType: 'record_opening_settlement' | 'record_owner_transfer',
+    commandType: 'record_opening_settlement' | 'record_owner_transfer' | 'manage_expense',
     key: string,
     send: () => Promise<FinanceResult<string>>,
   ) {
@@ -427,6 +430,11 @@ function createController(
     async submitOpening(input) {
       if (service.recordOpeningSettlement) {
         await submitMovement('record_opening_settlement', input.idempotencyKey, () => service.recordOpeningSettlement!(input))
+      }
+    },
+    async submitExpense(input) {
+      if (service.manageExpense) {
+        await submitMovement('manage_expense', input.idempotencyKey, () => service.manageExpense!(input))
       }
     },
     async submitTransfer(input) {
@@ -512,7 +520,7 @@ function createController(
         return
       }
       if (res.data.status === 'completed') {
-        if (res.data.commandType === 'record_opening_settlement' || res.data.commandType === 'record_owner_transfer') {
+        if (res.data.commandType === 'manage_expense' || res.data.commandType === 'record_opening_settlement' || res.data.commandType === 'record_owner_transfer') {
           resolveMovement(res.data.commandType, key)
         } else if (res.data.commandType === 'record_financial_settlement') {
           resolveSettlement(key, res.data.result, true)
@@ -538,7 +546,7 @@ function createController(
       keepPending(
         res.data.status === 'in_progress'
           ? IN_PROGRESS_DETAIL
-          : commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer'
+          : commandType === 'manage_expense' || commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer'
             ? 'O movimento pode estar em trânsito. Verifique novamente ou cancele a tentativa.'
             : commandType === 'record_financial_settlement'
               ? NOT_FOUND_SETTLEMENT_DETAIL
@@ -571,7 +579,7 @@ function createController(
         return
       }
       if (res.data.outcome === 'completed') {
-        if (res.data.commandType === 'record_opening_settlement' || res.data.commandType === 'record_owner_transfer') {
+        if (res.data.commandType === 'manage_expense' || res.data.commandType === 'record_opening_settlement' || res.data.commandType === 'record_owner_transfer') {
           resolveMovement(res.data.commandType, key)
         } else if (res.data.commandType === 'record_financial_settlement') {
           resolveSettlement(key, res.data.result, true)

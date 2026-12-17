@@ -82,9 +82,9 @@ describe('buildFinanceCsv · caixa efetivo', () => {
     expect(file.filename).toBe('caixa-efetivo-2026-12-12.csv')
     expect(file.mimeType).toBe('text/csv;charset=utf-8')
     expect(file.kind).toBe('cash')
-    expect(lines[0]).toBe('Data efetiva;Direção;Origem;Meio de pagamento;Valor (R$);Descrição')
+    expect(lines[0]).toBe('Data efetiva;Direção;Origem;Meio de pagamento;Valor (R$);Descrição;Categoria')
     expect(lines[0]).toBe(CASH_CSV_HEADERS.join(';'))
-    expect(lines[1]).toBe('2026-12-10;Saída;Despesa geral da empresa;Pix;1234,56;Aluguel da loja')
+    expect(lines[1]).toBe('2026-12-10;Saída;Despesa geral da empresa;Pix;1234,56;Aluguel da loja;Sem categoria')
     expect(file.content).not.toContain('cash-1')
     expect(file.rowCount).toBe(1)
   })
@@ -185,7 +185,7 @@ describe('buildFinanceCsv · caixa efetivo', () => {
 
   it('prefixa apóstrofo na descrição que começa por fórmula', () => {
     const { lines } = buildCash([cashRow({ description: '=HYPERLINK("x")' })])
-    expect(lines[1]!.split(';').slice(5).join(';')).toBe(`"'=HYPERLINK(""x"")"`)
+    expect(lines[1]!.split(';')[5]).toBe(`"'=HYPERLINK(""x"")"`)
   })
 })
 
@@ -195,11 +195,11 @@ describe('buildFinanceCsv · contas a pagar (obrigações)', () => {
     expect(file.filename).toBe('contas-a-pagar-2026-12-12.csv')
     expect(file.kind).toBe('obligations')
     expect(lines[0]).toBe(
-      'Origem;Situação;Vencida;Descrição;Valor original (R$);Em aberto (R$);Vencimento;Contraparte',
+      'Origem;Situação;Vencida;Descrição;Valor original (R$);Em aberto (R$);Vencimento;Contraparte;Categoria',
     )
     expect(lines[0]).toBe(OBLIGATIONS_CSV_HEADERS.join(';'))
     expect(lines[1]).toBe(
-      'Fornecedor de compra;Parcialmente paga;Sim;Compra lote A;1000,00;600,00;2026-12-05;Fornecedor Sintético',
+      'Fornecedor de compra;Parcialmente paga;Sim;Compra lote A;1000,00;600,00;2026-12-05;Fornecedor Sintético;',
     )
     expect(file.content).not.toContain('ob-1')
   })

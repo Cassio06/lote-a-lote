@@ -1,3 +1,4 @@
+import { categories, type Category, type ExpenseStatement } from './expenses'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   parseAggregateMoneyCents,
@@ -63,6 +64,7 @@ interface SupabaseErrorLike {
 }
 
 interface RawObligationRow {
+  readonly expense_category?: Category | null
   readonly id: string
   readonly company_id: string
   readonly direction: 'payable'
@@ -106,6 +108,7 @@ interface RawSettlementRow {
 }
 
 interface RawCashEntryRow {
+  readonly expense_category?: Category | null
   readonly id: string
   readonly company_id: string
   readonly entry_direction: CashEntryDirection
@@ -261,6 +264,7 @@ interface RpcAbandonRow {
 }
 
 interface RawExportCashRow {
+  readonly expense_category?: Category | null
   readonly id: string
   readonly effective_date: string
   readonly entry_direction: CashEntryDirection
@@ -271,6 +275,7 @@ interface RawExportCashRow {
 }
 
 interface RawExportObligationRow {
+  readonly expense_category?: Category | null
   readonly id: string
   readonly obligation_origin: FinancialObligationOrigin | 'opening_payable'
   readonly forgiveness?: readonly { date: string; amount: number | string; reversed: boolean; reason: string }[] | null
@@ -342,6 +347,7 @@ function normalizeExportPayload(
         effectiveDate: row.effective_date,
         entryDirection: row.entry_direction,
         entryOrigin: row.entry_origin,
+        expenseCategory: row.expense_category,
         amountCents: parseMoneyCents(row.amount_cents),
         description: row.description,
         paymentMethod: row.payment_method,
@@ -354,6 +360,7 @@ function normalizeExportPayload(
     items: (payload.items as readonly RawExportObligationRow[]).map((row) => ({
       id: row.id,
       obligationOrigin: row.obligation_origin,
+      expenseCategory: row.expense_category,
       status: row.status,
       isOverdue: row.is_overdue,
       forgiveness: row.forgiveness?.map(event => ({ ...event, amount: parseMoneyCents(event.amount) })),
@@ -372,6 +379,7 @@ function normalizeObligationRow(row: RawObligationRow): FinancialObligationSumma
     companyId: row.company_id,
     direction: row.direction,
     obligationOrigin: row.obligation_origin,
+    expenseCategory: row.expense_category,
     originAcquisitionId: row.origin_acquisition_id,
     originItemId: row.origin_item_id,
     originCostEntryId: row.origin_cost_entry_id,
@@ -419,6 +427,7 @@ function normalizeCashEntryRow(row: RawCashEntryRow): CashEntrySummary {
     companyId: row.company_id,
     entryDirection: row.entry_direction,
     entryOrigin: row.entry_origin,
+    expenseCategory: row.expense_category,
     settlementId: row.settlement_id,
     obligationId: row.obligation_id,
     originAcquisitionId: row.origin_acquisition_id,
@@ -732,6 +741,55 @@ function mapSupabaseFinanceError(
 
 export function createSupabaseFinanceService(client: SupabaseClient): FinanceService {
   return {
+    async materializeExpenses(companyId) {
+      const message = 'Não foi possível gerar as despesas fixas. Atualize para tentar de novo.'
+      try {
+        const { data, error } = await client.rpc('materialize_recurring_expenses', { p_company_id: companyId })
+        if (error) return mapSupabaseFinanceError(error, message)
+        if (data?.companyId !== companyId || !Array.isArray(data.skipped)) return { ok: false, code: 'unknown', message }
+        return { ok: true, data: data.skipped }
+      } catch {
+        return { ok: false, code: 'network', message }
+      }
+    },
+
+    async queryExpenses(companyId, month) {
+      const message = 'Não foi possível consultar as despesas.'
+      try {
+        const { data, error } = await client.rpc('query_expenses', { p_company_id: companyId, p_month: month + '-01' })
+        if (error) return mapSupabaseFinanceError(error, message)
+        const result = data as ExpenseStatement
+        if (result.companyId !== companyId || result.month !== month + '-01' ||
+          !Array.isArray(result.expenses) || !Array.isArray(result.templates) ||
+          ![...result.expenses, ...result.templates].every(row => row.id && row.version > 0 &&
+            (row.category === null || Object.hasOwn(categories, row.category)) && parseMoneyCents(row.amountCents) > 0)
+        ) return { ok: false, code: 'unknown', message }
+        return { ok: true, data: result }
+      } catch {
+        return { ok: false, code: 'network', message }
+      }
+    },
+
+    async manageExpense({ companyId, idempotencyKey, change }) {
+      const { data, error } = await client.rpc('manage_expense', {
+        p_company_id: companyId, p_idempotency_key: idempotencyKey, p_action: change.action,
+        ...('id' in change && { p_id: change.id, p_version: change.version }),
+        ...('category' in change && { p_category: change.category }),
+        ...('reason' in change && { p_reason: change.reason }),
+        ...('description' in change && { p_description: change.description, p_amount_cents: change.amountCents,
+          p_due_day: change.dueDay, p_due_month_offset: change.offset, p_note: change.note }),
+        ...('startMonth' in change && { p_start_month: change.startMonth + '-01' }),
+        ...('endMonth' in change && change.endMonth && { p_end_month: change.endMonth + '-01' }),
+      })
+      if (error && ['22023', '23514', '23502'].includes(error.code)) {
+        return { ok: false, code: 'validation', message: 'Confira os dados e atualize a lista se a despesa já mudou.' }
+      }
+      const message = 'Não foi possível confirmar a alteração da despesa.'
+      if (error) return mapSupabaseFinanceError(error, message)
+      if (!data?.id || data.companyId !== companyId) return { ok: false, code: 'unknown', message }
+      return { ok: true, data: data.id }
+    },
+
     async queryOwnerTransfers(companyId, startDate, endDate) {
       const failure = 'Não foi possível consultar retiradas e aportes.'
       try {
@@ -1310,7 +1368,8 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
     ): Promise<FinanceResult<CreateObligationResult>> {
       try {
         const { data, error } = await client
-          .rpc('create_financial_obligation', {
+          .rpc(input.obligationOrigin === 'general_expense' ? 'create_categorized_expense' : 'create_financial_obligation', {
+            ...(input.obligationOrigin === 'general_expense' ? { p_expense_category: input.expenseCategory ?? null } : {}),
             p_company_id: input.companyId,
             p_idempotency_key: input.idempotencyKey,
             p_obligation_origin: input.obligationOrigin,
@@ -1442,7 +1501,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
           }
         }
 
-        if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer') {
+        if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer' || commandType === 'manage_expense') {
           return { ok: true, data: { status: 'completed', commandType } }
         }
         if (commandType === 'create_financial_obligation') {
@@ -1502,7 +1561,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         }
 
         if (row.outcome === 'completed' && row.execution_id && row.response_payload) {
-          if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer') {
+          if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer' || commandType === 'manage_expense') {
             return { ok: true, data: { outcome: 'completed', commandType } }
           }
           if (commandType === 'create_financial_obligation') {

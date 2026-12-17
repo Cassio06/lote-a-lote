@@ -222,6 +222,40 @@ async function assertNoHorizontalOverflow(cdp, contextLabel, checkMobileNav = fa
   return metrics
 }
 
+async function verifyRecurringExpenses(cdp) {
+  for (const width of [320, 768, 1280]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: width < 768 })
+    await waitForSelector(cdp, '#recurring button:enabled')
+    await clickButtonByText(cdp, 'Adicionar DAS do MEI', '#recurring')
+    await waitForSelector(cdp, '#recurring form')
+    const defaults = await cdp.eval("Object.fromEntries(new FormData(document.querySelector('#recurring form')))")
+    if (defaults.category !== 'das_mei' || defaults.day !== '20' || defaults.offset !== '1' ||
+        defaults.description !== 'DAS do MEI' || defaults.start !== '2027-01' || defaults.amount) {
+      throw new Error('Padrões incorretos no DAS')
+    }
+    await assertNoHorizontalOverflow(cdp, 'DAS ' + width)
+    await clickButtonByText(cdp, 'Cancelar', '#recurring form')
+    await clickButtonByText(cdp, 'Nova despesa fixa', '#recurring')
+    await waitForSelector(cdp, '#recurring form')
+    const description = 'Internet sintética ' + width
+    for (const [name, value] of Object.entries({ description, category: 'software_internet', amount: '35,90', day: '8' })) {
+      await setInputValueBySelector(cdp, '#recurring [name=' + name + ']', value)
+    }
+    await clickButtonByText(cdp, 'Salvar', '#recurring form')
+    await waitForSelector(cdp, '#expenses li button:enabled')
+    await waitForText(cdp, description)
+    await assertNoHorizontalOverflow(cdp, 'Despesas geradas ' + width)
+    await clickButtonByText(cdp, 'Pular este mês', '#expenses')
+    await waitForSelector(cdp, '#expenses [name=reason]')
+    await setInputValueBySelector(cdp, '#expenses [name=reason]', 'Isenção sintética')
+    await assertNoHorizontalOverflow(cdp, 'Pular mês ' + width)
+    await clickButtonByText(cdp, 'Confirmar cancelamento', '#expenses')
+    await waitForSelector(cdp, '#recurring button:enabled')
+    const skipped = await cdp.eval("Array.from(document.querySelectorAll('#expenses li')).filter(el => el.innerText.includes('Cancelada')).length")
+    if (skipped !== [320, 768, 1280].indexOf(width) + 1) throw new Error('Cancelamento não confirmado em ' + width)
+  }
+}
+
 async function main() {
   const supabaseUrl = requireEnv('SUPABASE_URL')
   const publishableKey = requireEnv('SUPABASE_PUBLISHABLE_KEY', 'SUPABASE_ANON_KEY')
@@ -655,6 +689,8 @@ async function main() {
       await assertNoHorizontalOverflow(cdp, 'FIN-02 histórico e estorno a ' + width + 'px')
       await checkTransferTargets()
     }
+
+    await verifyRecurringExpenses(cdp)
 
     // Verificação complementar em desktop 1280x800
     await cdp.send('Emulation.setDeviceMetricsOverride', {

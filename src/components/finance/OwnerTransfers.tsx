@@ -1,3 +1,4 @@
+import { shiftMonth } from '../../finance/expenses'
 import { useEffect, useState, type FormEvent } from 'react'
 import { formatBrlCents, formatIsoDatePtBr, generateIdempotencyKey, parseBrlInputToCents } from '../../domain/acquisitions'
 import { CASH_ENTRY_ORIGIN_LABELS, PAYMENT_METHOD_LABELS, PAYMENT_METHOD_OPTIONS, type PaymentMethod } from '../../domain/finance'
@@ -68,10 +69,6 @@ export function OwnerTransferForm({ companyId, today, controller, locked, cancel
       <button type="button" className={SECONDARY_BUTTON} disabled={locked} onClick={cancel}>Cancelar</button>
     </div>
   </form>
-}
-
-function shiftMonth(month: string, offset: number, day = 1) {
-  return new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 + offset, day)).toISOString().slice(0, 10)
 }
 
 type PanelProps = Props & {

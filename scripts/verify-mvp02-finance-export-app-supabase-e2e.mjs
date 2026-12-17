@@ -310,9 +310,9 @@ async function waitForDownload(dir, timeoutMs = 20_000) {
 }
 
 
-const CASH_HEADERS = ['Data efetiva', 'Direção', 'Origem', 'Meio de pagamento', 'Valor (R$)', 'Descrição']
+const CASH_HEADERS = ['Data efetiva', 'Direção', 'Origem', 'Meio de pagamento', 'Valor (R$)', 'Descrição', 'Categoria']
 const OB_HEADERS = [
-  'Origem', 'Situação', 'Vencida', 'Descrição', 'Valor original (R$)', 'Em aberto (R$)', 'Vencimento', 'Contraparte',
+  'Origem', 'Situação', 'Vencida', 'Descrição', 'Valor original (R$)', 'Em aberto (R$)', 'Vencimento', 'Contraparte', 'Categoria',
 ]
 const ORIGIN_LABELS = { sale_receipt: 'Recebimento líquido de venda', general_expense: 'Despesa geral da empresa', acquisition_supplier: 'Fornecedor de compra' }
 const METHOD_LABELS = { pix: 'Pix', cash: 'Dinheiro', boleto: 'Boleto', bank_transfer: 'Transferência bancária' }
@@ -606,7 +606,7 @@ async function main() {
     assert(JSON.stringify(cashRows[0]) === JSON.stringify(CASH_HEADERS), `Cabeçalhos do caixa inesperados: ${JSON.stringify(cashRows[0])}`)
     const cashBodyRows = cashRows.slice(1)
     assert(cashBodyRows.length === expectedCash.length, `Esperava ${expectedCash.length} linhas de caixa (recorte aplicado, não as 200 da tela): ${cashBodyRows.length}`)
-    assert(cashBodyRows.every((r) => r.length === 6), 'Todas as linhas de caixa devem ter 6 colunas.')
+    assert(cashBodyRows.every((r) => r.length === 7), 'Todas as linhas de caixa devem ter 7 colunas.')
     let cashSum = 0n
     expectedCash.forEach((e, i) => {
       const r = cashBodyRows[i]
@@ -660,7 +660,7 @@ async function main() {
     assert(JSON.stringify(obRows[0]) === JSON.stringify(OB_HEADERS), `Cabeçalhos das obrigações inesperados: ${JSON.stringify(obRows[0])}`)
     const obBodyRows = obRows.slice(1)
     assert(obBodyRows.length === expectedOb.length, `Esperava ${expectedOb.length} obrigações (todas, o período não vale para elas): ${obBodyRows.length}`)
-    assert(obBodyRows.every((r) => r.length === 8), 'Todas as linhas de obrigação devem ter 8 colunas.')
+    assert(obBodyRows.every((r) => r.length === 9), 'Todas as linhas de obrigação devem ter 9 colunas.')
     let remainingSum = 0n
     expectedOb.forEach((e, i) => {
       const r = obBodyRows[i]

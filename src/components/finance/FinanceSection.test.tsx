@@ -918,6 +918,9 @@ describe('FIN-01 · resultado incerto após recarga', () => {
     await user.type(screen.getByLabelText('Valor (R$)'), '75,00')
     await user.click(screen.getByLabelText(/Confirmar pagamento integral imediato no caixa/i))
     await user.click(screen.getByRole('button', { name: 'Revisar despesa geral' }))
+    expect(screen.getByText('Escolha a categoria.')).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Categoria'), 'shipping_packaging')
+    await user.click(screen.getByRole('button', { name: 'Revisar despesa geral' }))
 
     expect(screen.getByRole('heading', { name: 'Revisão antes de confirmar' })).toBeInTheDocument()
     expect(screen.getByText(/Data efetiva:\s*11\/12\/2026/)).toBeInTheDocument()
@@ -927,6 +930,7 @@ describe('FIN-01 · resultado incerto após recarga', () => {
     expect(service.createObligation).toHaveBeenCalledTimes(1)
     expect(service.createObligation.mock.calls[0]![0]).toMatchObject({
       obligationOrigin: 'general_expense',
+      expenseCategory: 'shipping_packaging',
       description: 'Embalagens antiestáticas',
       originalAmountCents: 7500,
       initialPaymentCents: 7500,
@@ -1202,5 +1206,69 @@ describe('BI-04 · entrada por initialQuery no FinanceSection', () => {
     expect(screen.getByLabelText('Caixa de')).toHaveValue('2026-12-01')
     expect(screen.getByRole('region', { name: /Confirmação pendente/ })).toBeInTheDocument()
     expect(loadPendingFinanceCommandMarker('user-1', 'comp-1')?.idempotencyKey).toBe('fin01-pay-bi04')
+  })
+})
+
+describe('FIN-03 · despesas por competência', () => {
+  function setup() {
+    const service = {
+      ...createService(),
+      materializeExpenses: vi.fn<NonNullable<FinanceService['materializeExpenses']>>(async () => ({ ok: true, data: ['2026-09'] })),
+      manageExpense: vi.fn<NonNullable<FinanceService['manageExpense']>>(async () => ({ ok: true, data: 'ok' })),
+      queryExpenses: vi.fn<NonNullable<FinanceService['queryExpenses']>>(async (companyId, month) => ({
+        ok: true, data: { companyId, month, templates: [], expenses: [
+          { id: '1', version: 2, description: 'Hospedagem', category: 'software_internet', amountCents: cents(900), recurring: true, status: 'open' },
+          { id: '2', version: 1, description: 'Antiga', category: null, amountCents: cents(500), recurring: false, status: 'paid' },
+          { id: '3', version: 3, description: 'Cancelada', category: 'software_internet', amountCents: cents(100), recurring: true, status: 'cancelled' },
+          { id: '4', version: 1, description: 'Site', category: 'software_internet', amountCents: cents(250), recurring: false, status: 'paid' },
+        ] },
+      })),
+    }
+    renderSection(service)
+    return service
+  }
+
+  it('soma sem canceladas, filtra e classifica a despesa antiga', async () => {
+    const user = userEvent.setup()
+    const service = setup()
+    const panel = within(await screen.findByRole('region', { name: 'Despesas do mês por categoria' }))
+    expect(screen.getByText(/meses fechados: 2026-09/)).toBeInTheDocument()
+    expect(panel.getByText(money('R$ 11,50'))).toBeInTheDocument()
+    await user.selectOptions(panel.getByLabelText('Filtrar despesas por categoria'), 'none')
+    expect(panel.queryByText('Hospedagem')).not.toBeInTheDocument()
+    await user.click(panel.getByText('Classificar'))
+    await user.selectOptions(panel.getByLabelText('Categoria'), 'marketing')
+    await user.click(panel.getByText('Salvar'))
+    expect(service.manageExpense).toHaveBeenCalledWith(expect.objectContaining({
+      change: { action: 'classify', id: '2', version: 1, category: 'marketing' },
+    }))
+  })
+
+  it('atalho do DAS não presume valor e vence dia 20 do mês seguinte', async () => {
+    const user = userEvent.setup()
+    const service = setup()
+    await user.click(await screen.findByText('Adicionar DAS do MEI'))
+    const panel = within(screen.getByRole('region', { name: 'Despesas fixas' }))
+    expect(panel.getByLabelText('Valor (R$)')).toHaveValue('')
+    await user.type(panel.getByLabelText('Valor (R$)'), '85,25')
+    await user.click(panel.getByText('Salvar'))
+    expect(service.manageExpense).toHaveBeenCalledWith(expect.objectContaining({
+      change: expect.objectContaining({ action: 'create', category: 'das_mei', dueDay: 20, offset: 1,
+        startMonth: '2027-01', amountCents: 8525, description: 'DAS do MEI' }),
+    }))
+  })
+
+  it('exige motivo para pular uma ocorrência aberta', async () => {
+    const user = userEvent.setup()
+    const service = setup()
+    await user.click(await screen.findByText('Pular este mês'))
+    await user.type(screen.getByLabelText('Motivo'), '  ')
+    await user.click(screen.getByText('Confirmar cancelamento'))
+    expect(service.manageExpense).not.toHaveBeenCalled()
+    await user.type(screen.getByLabelText('Motivo'), 'Isento')
+    await user.click(screen.getByText('Confirmar cancelamento'))
+    expect(service.manageExpense).toHaveBeenCalledWith(expect.objectContaining({
+      change: { action: 'skip', id: '1', version: 2, reason: 'Isento' },
+    }))
   })
 })
