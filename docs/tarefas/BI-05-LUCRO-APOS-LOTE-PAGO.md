@@ -36,11 +36,16 @@ export interface LotProfitEntry {
   readonly goalCents: bigint | null
   readonly recoveredCents: bigint
   readonly remainingCents: bigint | null
+  /** Nunca negativo com o lote aberto; negativo no prejuízo confirmado de lote encerrado. */
   readonly profitCents: bigint | null
   /** Primeiro dia em que o recuperado cobriu a meta; `null` se hoje não cobre. */
   readonly paidSince: string | null
+  /** Maior data entre saídas e movimentos de recuperação; `null` com o lote aberto. */
+  readonly closedOn: string | null
   /** Meta − recuperado, só com o lote encerrado e abaixo da meta. */
   readonly closedLossCents: bigint | null
+  /** `false` quando há lacuna: o prejuízo aparece, mas não desconta do mês. */
+  readonly closedLossDeducted: boolean
   readonly gaps: readonly LotProfitGap[]
 }
 
@@ -68,9 +73,11 @@ export function buildLotProfit(dataset: Bi03Dataset, asOfDate: string): LotProfi
 - **Meta da aquisição:** contratado comparável do BI-03 mais obrigações `acquisition_freight` não canceladas, pelo valor original, mais `commitments` do tipo `freight_payment_unproven` da aquisição.
 - **Venda mista:** divida cada lançamento da venda pelo `chargedAmountCents` das unidades. Na devolução (`sale_refund`), use os `revenueAdjustmentCents` das linhas de ajuste da venda; sem linhas, use o preço cobrado. Sobra de centavo vai para a maior parte fracionária e, no empate, para o menor `saleLineId`. Peso total zero gera `cash_attribution_incomplete`.
 - **Reserva mista:** depois de convertida, use os pesos das unidades da venda quando todas as peças da reserva aparecerem em vendas. Senão, `cash_attribution_incomplete` nos lotes candidatos.
-- **Peça da abertura:** unidade com `originAcquisitionId` nulo. Meta = `allocatedCostCents` da primeira venda da peça. Reparo pago (`direct_item_cost`) reduz o recuperado e não entra na meta. Só aparece quando houver venda. Custo nulo gera `opening_cost_unknown`. Peça da abertura entregue ou recebida em troca gera `opening_exchange_unresolved`, com meta nula.
+- **Peça da abertura:** unidade com `originAcquisitionId` nulo. Meta = `allocatedCostCents` da primeira venda da peça. Reparo pago (`direct_item_cost`) reduz o recuperado e não entra na meta. Só aparece quando houver venda ou descarte. Custo nulo gera `opening_cost_unknown`. Peça da abertura entregue ou recebida em troca gera `opening_exchange_unresolved`, com meta nula.
 - **Parcial:** mês é parcial quando algum lote com meta conhecida tiver lacuna e movimento até o fim daquele mês. Lote com meta nula conta em `excludedCount` e torna parcial os meses a partir do primeiro movimento dele.
-- **Encerrado:** todas as unidades do lote com saída e nenhum recebível aberto da venda de suas peças.
+- **Encerrado:** todas as unidades do lote com saída datada e nenhum recebível aberto da venda de suas peças. `closedOn` é a maior data entre as saídas e os movimentos de recuperação. Saída sem data mantém o lote aberto.
+- **Resultado do lote em uma data:** a partir de `closedOn`, sem lacunas, é `recuperado − meta`, com sinal. Antes, ou com lacuna, é `max(0, recuperado − meta)`. O mês é a diferença entre o fim dele e o fim do anterior.
+- **Peça da abertura descartada sem venda:** meta = `carriedCostCents`, recuperado zero e reparo ignorado, porque já está nesse custo. O prejuízo entra no mês do descarte.
 
 **Testes (valores em centavos):**
 
@@ -86,7 +93,11 @@ export function buildLotProfit(dataset: Bi03Dataset, asOfDate: string): LotProfi
 - [ ] Devolução de só uma peça da venda mista sai do lote certo.
 - [ ] Sinal devolvível não conta; convertido conta na liberação.
 - [ ] Peça da abertura com custo, sem custo e em troca.
-- [ ] Lote encerrado abaixo da meta: `closedLossCents` positivo e mês `0n`. Com recebível aberto: `null`.
+- [ ] Lote de R$ 1.000 que recebe R$ 500 e R$ 300, com a última saída no mês 2: meses `0n, -20000n`, `closedLossCents 20000n`, `closedLossDeducted true`. Com mais R$ 50 no mês 3: `0n, 0n, -15000n`.
+- [ ] Mesmo lote com recebível aberto: aberto, `closedLossCents null`, meses `0n, 0n`.
+- [ ] Mesmo lote com lacuna: `closedLossCents` preenchido, `closedLossDeducted false`, mês `0n` e parcial.
+- [ ] Peça devolvida que volta ao estoque reabre o lote e desfaz o prejuízo.
+- [ ] Peça da abertura de custo R$ 80, com R$ 20 de reparo já no custo carregado, descartada: mês negativo só pelo custo carregado.
 - [ ] Contratado nulo: fora da conta, `excludedCount 1`, mês parcial.
 - [ ] Mês sem movimento entre dois meses aparece com `0n`.
 - [ ] Lançamento com data futura não entra.
@@ -136,13 +147,13 @@ export function buildHomeProfit(
 - **Cartão "Lucro do mês":** valor de `buildHomeProfit` no mês em foco. Nota: `Só conta lotes já pagos`. Não obedece aos filtros de categoria e origem; com filtro ativo, use a nota padrão de "Não usa os filtros de". Margem e retorno sobre o custo saem dessa faixa. Receita e caixa ficam.
 - **Frase do topo (`homeSummary`):** compara os valores novos, com as mesmas proteções de mês parcial.
 - **"Lucro por mês":** gráfico, tabela e total com colunas Mês e Lucro; Vendido e Custo saem. Texto: `Um lote só entra no lucro depois que o valor dele voltar. Meses da planilha mantêm o lucro registrado nela.` A mensagem de erro não pode indicar outro gráfico como se fosse o mesmo lucro.
-- **Aviso no cartão,** quando houver: `N lotes ou peças fora da conta por falta de valor`, com link para as aquisições, e `Lote X encerrou com prejuízo de R$ Y. Esse valor não foi descontado do lucro.`
+- **Aviso no cartão,** quando houver: `N lotes ou peças fora da conta por falta de valor`, com link para as aquisições, e `Lote X encerrou com prejuízo de R$ Y, descontado do lucro de <mês>.` Com `closedLossDeducted` falso: `Lote X pode ter encerrado com prejuízo de R$ Y. Faltam dados para confirmar, e o valor não foi descontado.`
 - **Lotes ativos:** recuperado com percentual sobre a meta, `Faltam R$ X para começar a dar lucro` ou `Lote pago`, e "Lucro do lote". Mantenha pago e saldo a pagar.
 - **Detalhe do lote:** bloco "Lucro do lote" antes de "Capital e caixa", com meta, recuperado, falta, lucro, data em que se pagou, prejuízo no encerramento e lacunas em texto simples.
 - **Nome antigo:** nas telas listadas, "Lucro por mês de referência", "Lucro realizado" e "Lucro do período", quando forem o resultado por peça, passam a "Resultado das peças vendidas". Rankings por produto ficam como estão. O valor não muda.
 - Vazio, carregando, erro, parcial e sessão expirada continuam tratados. Sem rolagem lateral a 320 px. Nome acessível em gráfico e barra.
 
-**Testes:** caso do lote de R$ 970 no Início e no lote; lote pago; mês negativo; parcial; excluídos; prejuízo no encerramento; BI-03 indisponível mostra "Indisponível" e não o valor por peça; filtro ativo. Commit.
+**Testes:** caso do lote de R$ 970 no Início e no lote; lote pago; mês negativo; parcial; excluídos; prejuízo descontado e prejuízo não confirmado; BI-03 indisponível mostra "Indisponível" e não o valor por peça; filtro ativo. Commit.
 
 ## Tarefa 4 · Fechamento
 
@@ -157,6 +168,7 @@ export function buildHomeProfit(
 3. Dezembro de 2026, mês do corte, somando planilha e app sem repetir venda.
 4. Lote fora do recorte ou já encerrado sumindo do total do mês.
 5. Tela voltando ao valor por peça quando o BI-03 falha.
+6. Prejuízo descontado em lote que ainda tem peça, valor a receber ou dado incompleto.
 
 ## Resposta do executor
 

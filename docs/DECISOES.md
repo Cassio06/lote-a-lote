@@ -37,7 +37,7 @@ Registro inicial de 11/12/2026, vinculado à seção 16 do [documento mestre](..
 
 ## Confirmações de Cássio · 17/12/2026
 
-- **D-28 · lucro só depois do lote pago:** no Início, "Lucro do mês" e "Lucro por mês" só contam um lote depois que o dinheiro recebido cobrir o valor dele, com o frete de entrada. Vale para os lotes já cadastrados. Venda a prazo conta no recebimento. O resultado por peça da D-06 continua em Análises, nos fechamentos, no recorde e nos rankings, com o nome "Resultado das peças vendidas". Cássio faz a divisão entre ele e a empresa por conta própria; o app não divide nem registra retiradas. Falta decidir se o prejuízo de um lote encerrado desconta o lucro do mês; por ora ele só aparece. [Desenho](superpowers/specs/2026-12-17-lucro-apos-lote-pago-design.md) · [Contrato](tarefas/BI-05-LUCRO-APOS-LOTE-PAGO.md)
+- **D-28 · lucro só depois do lote pago:** no Início, "Lucro do mês" e "Lucro por mês" só contam um lote depois que o dinheiro recebido cobrir o valor dele, com o frete de entrada. Vale para os lotes já cadastrados. Venda a prazo conta no recebimento. O resultado por peça da D-06 continua em Análises, nos fechamentos, no recorde e nos rankings, com o nome "Resultado das peças vendidas". Cássio faz a divisão entre ele e a empresa por conta própria; o app não divide nem registra retiradas. O prejuízo de um lote encerrado é descontado do lucro do mês em que ele encerrou. [Desenho](superpowers/specs/2026-12-17-lucro-apos-lote-pago-design.md) · [Contrato](tarefas/BI-05-LUCRO-APOS-LOTE-PAGO.md)
 
 ## Liberação de FND-01 · 11/12/2026
 
