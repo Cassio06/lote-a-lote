@@ -400,7 +400,7 @@ export function PeriodClosingFlow({
             </Stat>
 
             <Stat
-              label="Lucro por mês de referência"
+              label="Resultado das peças vendidas"
               note={
                 review.evidence.realizedProfitCents !== null
                   ? 'Antes de despesas gerais (base do recorde fechado).'
@@ -470,7 +470,7 @@ export function PeriodClosingFlow({
 
             <Stat
               label="Elegibilidade ao recorde"
-              note="O recorde sempre compara apenas lucro por mês de referência antes de despesas gerais."
+              note="O recorde sempre compara apenas resultado das peças vendidas antes de despesas gerais."
             >
               {review.wouldBeRecordEligibleAfterClose ? 'Elegível após fechar' : 'Fora do recorde'}
             </Stat>
@@ -569,7 +569,7 @@ export function PeriodClosingFlow({
                     </span>
                     <span className="mt-0.5 block text-xs text-[var(--hm-text-secondary)]">
                       Opcional. Habilita o cartão separado “Resultado após despesas gerais” sem
-                      alterar o lucro por mês de referência nem o recorde fechado.
+                      alterar o resultado das peças vendidas nem o recorde fechado.
                     </span>
                   </span>
                 </label>

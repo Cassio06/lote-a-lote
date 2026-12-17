@@ -863,7 +863,7 @@ async function main() {
 
     // === 5. Revisão vigente + confirmação passada + despesas gerais separadas (m3) ===
     await selectEvidenceMonth(cdp, m3)
-    const profitBeforeClose = await readEvidenceStat(cdp, 'Lucro por mês de referência')
+    const profitBeforeClose = await readEvidenceStat(cdp, 'Resultado das peças vendidas')
     const expensesBeforeClose = await readEvidenceStat(cdp, 'Despesas gerais registradas')
     const afterExpensesBeforeClose = await readEvidenceStat(cdp, 'Resultado após despesas gerais')
     if (!profitBeforeClose?.includes(brl(50_000))) {
@@ -904,7 +904,7 @@ async function main() {
       'cartão separado Resultado após despesas gerais atualizado em m3',
     )
 
-    const profitAfterM3 = await readEvidenceStat(cdp, 'Lucro por mês de referência')
+    const profitAfterM3 = await readEvidenceStat(cdp, 'Resultado das peças vendidas')
     const expensesAfterM3 = await readEvidenceStat(cdp, 'Despesas gerais registradas')
     const resultAfterM3 = await readEvidenceStat(cdp, 'Resultado após despesas gerais')
     if (

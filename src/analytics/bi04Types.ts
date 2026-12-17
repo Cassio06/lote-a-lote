@@ -1,3 +1,4 @@
+import type { LotProfitEntry, LotProfitReport } from './lotProfit'
 import type { OpeningEffects } from './openingEffects'
 import type { LiveMonths, MonthPart } from './bi04ReconciledMonths'
 import type { Bi04MonthlyProfitRead } from './bi04MonthlyProfit'
@@ -437,6 +438,7 @@ export interface Bi04Bi02PanelSection {
 }
 
 export interface Bi04InProgressLotHighlight {
+  readonly lotProfit: LotProfitEntry | null
   readonly acquisitionId: string
   readonly title: string
   readonly competenceDate: string
@@ -461,6 +463,7 @@ export interface Bi04InProgressLotHighlight {
 }
 
 export interface Bi04Bi03PanelSection {
+  readonly lotProfit: LotProfitReport | null
   readonly status: 'available' | 'partial' | 'unavailable'
   readonly unavailableReason: Bi04SourceUnavailableReason | Bi03GapReason | null
   readonly temporalAxis: 'lot_full_history'

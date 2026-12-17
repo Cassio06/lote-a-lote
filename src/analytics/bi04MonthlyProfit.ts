@@ -1,3 +1,4 @@
+import type { LotProfitReport } from './lotProfit'
 /**
  * Lucro de cada mês no Início, do primeiro mês com registro até o mês atual. Soma o histórico
  * importado e a operação do app pela mesma regra do consolidado (`evaluateLiveMonth`), sem contar
@@ -178,4 +179,60 @@ export function withMonthlyProfit(result: Bi04ResultSection, report: Bi04Monthly
   if (!focus || !report.entries.some(({ competenceKey }) => competenceKey === focus)) return result
   const series = report.entries.map(toCompetenceView)
   return { ...result, focusMonth: series.find(({ competenceKey }) => competenceKey === focus) ?? null, series }
+}
+
+export interface HomeProfitMonth {
+  readonly competenceKey: CompetenceMonthKey
+  /** `history`: só planilha. `mixed`: mês do corte. `lots`: só a regra nova. */
+  readonly source: 'history' | 'mixed' | 'lots'
+  readonly kind: Bi04MonthlyProfitKind
+  readonly inProgress: boolean
+  readonly profit: MetricValue<bigint>
+  readonly notes: readonly string[]
+}
+/** A leitura informa os vínculos sem discriminar a parte do caixa já coberta pela planilha. */
+export function linkedSalesWarning(count: number): string {
+  const subject = count === 1 ? '1 venda está' : `${count} vendas estão`
+  return `${subject} na planilha e no app. O valor pode estar repetido.`
+}
+
+export function buildHomeProfit(
+  monthly: Bi04MonthlyProfitReport | null,
+  lots: LotProfitReport | null,
+): readonly HomeProfitMonth[] | null {
+  if (!lots || (monthly && monthly.companyId !== lots.companyId)) return null
+  const consolidated = new Map(monthly?.entries.map(entry => [entry.competenceKey, entry]))
+  const byMonth = new Map(lots.months.map(entry => [entry.competenceKey, entry]))
+  const keys = new Set([...consolidated.keys(), ...byMonth.keys()])
+  return [...keys].sort().map((competenceKey): HomeProfitMonth => {
+    const entry = consolidated.get(competenceKey)
+    const zone = entry?.evaluation.zone
+    const source = zone === 'before_cutoff' ? 'history' : zone === 'straddling_cutoff' ? 'mixed' : 'lots'
+    const base = { competenceKey, source, inProgress: competenceKey === lots.businessDate.slice(0, 7) } as const
+    if (entry?.kind === 'blocked') {
+      return { ...base, kind: 'blocked', profit: { status: 'unavailable', value: null, reason: 'reconciled_pending_mig03' },
+        notes: entry.conflicts }
+    }
+    const lot = source === 'history' ? undefined : byMonth.get(competenceKey)
+    if (!lot && entry?.kind !== 'recorded') {
+      return { ...base, kind: 'empty', profit: { status: 'unavailable', value: null, reason: 'no_data' }, notes: [] }
+    }
+    const history = source === 'lots' ? null : entry?.evaluation.history
+    const missing = history?.missing ?? 0
+    const knownCount = (history?.count ?? 0) - missing + (lot ? 1 : 0)
+    const value = (history?.profit ?? 0n) + (lot?.profitCents ?? 0n)
+    const linked = source === 'mixed' && (lot?.profitCents ?? 0n) !== 0n
+      ? entry?.evaluation.deduplicatedLinkedCount ?? 0 : 0
+    const notes: string[] = []
+    if (linked) notes.push(linkedSalesWarning(linked))
+    if (missing) notes.push(`${missing} ${missing === 1 ? 'venda' : 'vendas'} sem custo na planilha.`)
+    if (lot?.partial) notes.push('Dados incompletos dos lotes. Só entram os valores conhecidos.')
+    const profit: MetricValue<bigint> = missing && !knownCount
+      ? { status: 'unavailable', value: null, reason: 'cost_unknown' }
+      : missing || lot?.partial || linked
+        ? { status: 'partial', knownValue: value, knownRecordCount: knownCount, unavailableRecordCount: missing + (lot?.partial ? 1 : 0) + linked,
+          reason: missing ? 'incomplete_cost_coverage' : 'missing_period_coverage_evidence' }
+        : { status: 'available', value }
+    return { ...base, kind: 'recorded', profit, notes }
+  })
 }

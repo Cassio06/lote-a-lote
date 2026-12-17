@@ -1,6 +1,6 @@
 /*
  * Lista do "Lucro por mês". No desktop é a tabela de sempre. No celular cada mês vira uma linha
- * compacta: mês à esquerda, lucro à direita em negrito e, embaixo, "Vendido · Custo" e as notas.
+ * compacta: mês à esquerda, lucro à direita em negrito e, embaixo, as notas.
  * É a mesma tabela, só com outro desenho: nada é repetido para o leitor de tela.
  */
 .hm-profit-month, .hm-profit-name, .hm-profit-notes, .hm-profit-note { display: block; }
@@ -24,7 +24,7 @@
     border-radius: 12px;
     background: var(--hm-surface);
   }
-  /* Quebra de linha entre "mês e lucro" e "vendido, custo e notas". */
+  /* Quebra de linha entre "mês e lucro" e notas. */
   .hm-profit .hm-table tbody tr::after { content: ''; order: 3; flex-basis: 100%; height: 0; }
   .hm-profit .hm-table tbody td {
     display: block;
@@ -33,30 +33,19 @@
     border: 0;
     font-size: .75rem;
     color: var(--hm-text-muted);
-    white-space: nowrap;
   }
   .hm-profit .hm-table tbody td.hm-profit-month { display: contents; }
   .hm-profit-name { order: 1; flex: 1 1 0; min-width: 0; font-size: .875rem; color: var(--hm-text); overflow-wrap: anywhere; }
-  .hm-profit .hm-table tbody td.hm-profit-lucro { order: 2; flex: none; font-size: .9375rem; font-weight: 700; color: var(--hm-text); }
+  .hm-profit .hm-table tbody td.hm-profit-lucro { order: 2; flex: 0 1 auto; max-width: 65%; white-space: normal; overflow-wrap: anywhere; font-size: .9375rem; font-weight: 700; color: var(--hm-text); }
   .hm-profit .hm-table tbody td.hm-profit-lucro .hm-profit-negative { color: var(--hm-risk); }
-  .hm-profit .hm-table tbody td.hm-profit-sold { order: 4; }
-  .hm-profit .hm-table tbody td.hm-profit-cost { order: 5; }
-  /* O desenho padrão das tabelas põe o rótulo numa linha própria; aqui ele vai inline, antes do valor. */
-  .hm-profit .hm-table tbody td[data-label]:not(:first-child)::before { display: inline; font-size: inherit; color: inherit; }
-  .hm-profit .hm-table tbody td.hm-profit-sold::before { content: attr(data-label) ' '; }
-  .hm-profit .hm-table tbody td.hm-profit-cost::before { content: '· ' attr(data-label) ' '; }
   .hm-profit .hm-table tbody td.hm-profit-lucro::before { content: none; }
   .hm-profit-notes { order: 6; flex: 1 1 auto; min-width: 0; }
   .hm-profit-note { display: inline; }
   .hm-profit-note + .hm-profit-note::before { content: ' · '; }
   /* Mês sem registro: uma linha só, com o aviso à direita. */
   .hm-profit tr[data-kind='empty']::after,
-  .hm-profit tr[data-kind='empty'] td.hm-profit-sold,
-  .hm-profit tr[data-kind='empty'] td.hm-profit-cost,
   .hm-profit tr[data-kind='empty'] td.hm-profit-lucro { display: none; }
   .hm-profit tr[data-kind='empty'] .hm-profit-notes { order: 2; flex: none; text-align: right; }
   /* Conflito: sem valores, e o aviso ocupa a segunda linha. */
-  .hm-profit tr[data-kind='blocked'] td.hm-profit-sold,
-  .hm-profit tr[data-kind='blocked'] td.hm-profit-cost { display: none; }
   .hm-profit tr[data-kind='blocked'] .hm-profit-notes { flex-basis: 100%; }
 }

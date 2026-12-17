@@ -1,3 +1,4 @@
+import { buildLotProfit } from './lotProfit'
 import { parseMoneyCents, type AggregateMoneyCents } from '../domain/contracts'
 import type { ItemOperationalStatus } from '../domain/contracts'
 import { compareCodepoint, computeBi02DaysBetween, parseBi02IsoDay } from './bi02Domain'
@@ -134,7 +135,7 @@ export function assessBi03Consideration(acquisition: Bi03AcquisitionRecord): Bi0
   }
 }
 
-function resolveContractedComparable(
+export function resolveContractedComparable(
   acquisition: Bi03AcquisitionRecord,
   assessment: Bi03ConsiderationAssessment,
 ): Bi03Metric<AggregateMoneyCents> {
@@ -1063,7 +1064,7 @@ export function buildBi03AcquisitionPerformance(
       const amount = partOf(entry)
       const signed = entry.role === 'recovery_inflow' ? amount : -amount
       recoveryEntryDates.push(closureDateOf(entry))
-      const unproven = isHeldSignal(entry) && entry.releaseDate === null
+      const unproven = recoveryDate(entry) === null
       if (unproven && hasHeldBalance(entry)) {
         unreleasedCashIds.push(entry.cashEntryId)
         unreleasedNet += signed
@@ -1481,6 +1482,7 @@ export function buildBi03AcquisitionPerformance(
     inProgressAcquisitionIds: lots.filter((lot) => lot.lifecycle !== 'financially_closed').map((lot) => lot.acquisitionId),
     rankings,
     cashEntries: classification.entries,
+    lotProfit: buildLotProfit(dataset, asOfDate, classification.entries),
     dataQuality: {
       duplicateCashEntryRows: classification.duplicateRows,
       conflictingCashEntryIds: classification.conflictingCashEntryIds,
@@ -1525,6 +1527,10 @@ function releasedOn(entry: Bi03ClassifiedCashEntry): string {
   return entry.releaseDate !== null && entry.releaseDate > entry.effectiveDate
     ? entry.releaseDate
     : entry.effectiveDate
+}
+
+export function recoveryDate(entry: Bi03ClassifiedCashEntry): string | null {
+  return isHeldSignal(entry) && entry.releaseDate === null ? null : releasedOn(entry)
 }
 
 function partOfIfPresent(entry: Bi03ClassifiedCashEntry, lotId: string): bigint {

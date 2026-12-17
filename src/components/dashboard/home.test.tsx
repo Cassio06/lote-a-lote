@@ -7,7 +7,7 @@ import { listPage, summary } from '../reservations/reservationTestFixtures'
 import type { ReservationsService } from '../../reservations/types'
 import { DashboardSection, type DashboardSectionProps } from './DashboardSection'
 import { createDefaultDashboardQuery } from './dashboardModel'
-import { createFixtureDashboardReport, createFixtureDashboardService, FIXTURE_BUSINESS_DATE, FIXTURE_COMPANY_ID, FIXTURE_USER_ID } from './dashboardFixtures'
+import { createFixtureDashboardReport, createFixtureDashboardService, fixtureLotReport, FIXTURE_BUSINESS_DATE, FIXTURE_COMPANY_ID, FIXTURE_USER_ID } from './dashboardFixtures'
 import { displayValue, homeSummary, stockAgeRange } from './homeModel'
 
 const query = createDefaultDashboardQuery(FIXTURE_BUSINESS_DATE)
@@ -134,8 +134,9 @@ describe('Início · estados da leitura', () => {
   })
 
   it('sem mês com resultado, o lucro aparece como indisponível com o motivo, sem texto solto e sem zero', async () => {
+    const empty = createFixtureDashboardReport(query, { bi03: fixtureLotReport(true) })
     renderHome(createFixtureDashboardService({}, async () => ({
-      ok: true, data: { ...report, result: { ...report.result, focusMonth: null, series: [] } },
+      ok: true, data: { ...empty, result: { ...empty.result, focusMonth: null, series: [] } },
     })))
     const region = await screen.findByRole('region', { name: 'Indicadores do resultado' })
     expect(screen.queryByText('Nenhum resultado para o recorte.')).toBeNull()
@@ -145,7 +146,7 @@ describe('Início · estados da leitura', () => {
     expect(profit).not.toHaveTextContent(/R\$\s*0,00/)
     const analyses = screen.getByText('Ver análises do negócio').closest('details')
     expect(analyses).not.toHaveAttribute('open')
-    expect(screen.getByText('Sem dados de lucro no período.')).not.toBeVisible()
+    expect(screen.getByText('Sem dados de resultado no período.')).not.toBeVisible()
   })
 
   it('distingue margem indisponível de lucro zero confirmado', async () => {
@@ -159,7 +160,7 @@ describe('Início · estados da leitura', () => {
     })))
     const region = await screen.findByRole('region', { name: 'Indicadores do resultado' })
     expect(within(region).getByText('Lucro do mês').parentElement).toHaveTextContent(/R\$\s*0,00/)
-    expect(within(region).getByText(/Indicadores indisponíveis no período.*Margem/)).toBeVisible()
+    expect(within(region).queryByText(/Indicadores indisponíveis no período.*Margem/)).toBeNull()
     expect(within(region).queryByRole('term', { name: 'Margem' })).toBeNull()
   })
 
@@ -172,12 +173,12 @@ describe('Início · estados da leitura', () => {
 })
 
 describe('AUD-D · caixa e lucro do mês no topo do Início', () => {
-  it('mostra lucro (pela data da venda) e caixa (pela data do pagamento) em indicadores separados', async () => {
+  it('mostra lucro (por lote) e caixa (pela data do pagamento) em indicadores separados', async () => {
     renderHome()
     const region = await screen.findByRole('region', { name: 'Indicadores do resultado' })
     const profit = within(region).getByText('Lucro do mês').parentElement!
     const cash = within(region).getByText('Caixa do mês').parentElement!
-    expect(profit).toHaveTextContent('Pela data da venda')
+    expect(profit).toHaveTextContent('Só conta lotes já pagos')
     expect(cash).toHaveTextContent('Pela data do pagamento ou recebimento')
     expect(cash).toHaveTextContent(/Entrou .* saiu .* de 01\/07\/2026 a 12\/07\/2026/)
     expect(profit).not.toBe(cash)

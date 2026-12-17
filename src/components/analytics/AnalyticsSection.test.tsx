@@ -128,7 +128,7 @@ describe('BI-01 · tela de Inteligência', () => {
       await loaded()
       const legend = screen.getByLabelText('Legenda do gráfico')
       expect(within(legend).getByText('Faturamento', { selector: 'dt' })).toBeInTheDocument()
-      expect(within(legend).getByText('Lucro por mês de referência', { selector: 'dt' })).toBeInTheDocument()
+      expect(within(legend).getByText('Resultado das peças vendidas', { selector: 'dt' })).toBeInTheDocument()
       expect(within(legend).getByText('Caixa efetivo', { selector: 'dt' })).toBeInTheDocument()
       expect(within(legend).getByText(/Não é lucro nem dinheiro recebido/)).toBeInTheDocument()
       expect(within(legend).getByText(/Não redistribui o lucro/)).toBeInTheDocument()
@@ -202,7 +202,7 @@ describe('BI-01 · tela de Inteligência', () => {
       // Despesa geral aparece só como referência, com a política pendente explícita.
       const expenses = within(panel).getByText('Despesas gerais registradas').closest('div')!
       expect(expenses).toHaveTextContent(money(60000))
-      expect(expenses).toHaveTextContent(/não são deduzidas do lucro/i)
+      expect(expenses).toHaveTextContent(/não são deduzidas do resultado das peças vendidas/i)
 
       const units = within(panel).getByRole('list', { name: 'Unidades vendidas no mês' })
       expect(within(units).getAllByRole('listitem')).toHaveLength(4)
@@ -523,7 +523,7 @@ describe('BI-01 · tela de Inteligência', () => {
       const label = chartButton('maio de 2026').getAttribute('aria-label')!
       expect(label).toContain('Prejuízo')
       expect(label).toContain(`Faturamento: ${formatBrlCents(85000n)}`)
-      expect(label).toContain(`Lucro por mês de referência: ${formatBrlCents(-47000n)} (resultado negativo)`)
+      expect(label).toContain(`Resultado das peças vendidas: ${formatBrlCents(-47000n)} (resultado negativo)`)
       expect(label).toContain('Caixa efetivo, saldo do mês')
       expect(chartButton('dezembro de 2025').getAttribute('aria-label')).toContain('Indisponível. Sem dados no período')
       expect(chartButton('março de 2026').getAttribute('aria-label')).toContain('Recorde de lucro, em empate')

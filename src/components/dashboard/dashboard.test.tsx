@@ -103,7 +103,7 @@ describe('Painel · situação, ações e atalhos', () => {
     await ready()
     const report = createFixtureDashboardReport(DEFAULT_QUERY)
 
-    expect(card('Resultado por mês de venda').textContent).toContain('Lucro segue o mês da venda, não a data do dinheiro.')
+    expect(card('Resultado por mês de venda').textContent).toContain('O resultado segue o mês da venda, não a data do dinheiro.')
     const cash = card('Caixa e compromissos')
     expect(plain(cash)).toContain('Fluxo por data efetiva de 01/07/2026 a 12/07/2026')
     expect(plain(cash)).toContain(brl(210_000n))
@@ -326,7 +326,7 @@ describe('Painel · controles, exportação e leituras', () => {
     const { user, service } = renderPanel({ onViewChange })
     await ready()
     await user.click(screen.getByText('Ver análises do negócio'))
-    const list = screen.getByRole('list', { name: 'Lucro realizado por mês' })
+    const list = screen.getByRole('list', { name: 'Resultado das peças vendidas por mês' })
     const may = within(list).getByRole('button', { name: /mai\/2026/ })
     may.focus()
     await user.keyboard('{Enter}')
@@ -349,7 +349,7 @@ describe('Painel · controles, exportação e leituras', () => {
     await ready()
 
     await user.click(screen.getByText('Ver análises do negócio'))
-    const list = screen.getByRole('list', { name: 'Lucro realizado por mês' })
+    const list = screen.getByRole('list', { name: 'Resultado das peças vendidas por mês' })
     await user.click(within(list).getByRole('button', { name: /mai\/2026/ }))
     expect(screen.getByRole('button', { name: 'Exportar CSV' })).toHaveAttribute('aria-disabled', 'true')
     await user.click(within(list).getByRole('button', { name: /jun\/2026/ }))

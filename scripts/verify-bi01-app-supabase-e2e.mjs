@@ -533,7 +533,7 @@ async function verifyDashboard(cdp, { companyId, competenceKey, cashStart, cashE
   await openDashboardAnalyses(cdp)
   const seriesReads = cdp.rpcCalls.filter((call) => call.rpc === 'query_bi01_operational_dataset').length
   await clickButton(cdp, 'Comparar meses', 'main')
-  await waitForText(cdp, 'Diferença de lucro')
+  await waitForText(cdp, 'Diferença de resultado')
   await assertLayout(cdp, 'Comparação do Painel (320px)', { mobileNav: true })
   await assertNoClipping(cdp, 'main', 'Comparação do Painel (320px)')
   if (cdp.rpcCalls.filter((call) => call.rpc === 'query_bi01_operational_dataset').length !== seriesReads) {
@@ -1119,7 +1119,7 @@ async function main() {
 
     // 5a. Competência x caixa: o lucro da venda de m3 fica em m3; o recebimento (1.500) só aparece em m2.
     const rowM3 = await ledgerRow(cdp, monthKey(m3))
-    if (!rowM3.cells['Lucro por mês de referência'].includes(brl(50_000))) throw new Error(`Lucro de m3 deveria ser ${brl(50_000)}: ${JSON.stringify(rowM3)}`)
+    if (!rowM3.cells['Resultado das peças vendidas'].includes(brl(50_000))) throw new Error(`Lucro de m3 deveria ser ${brl(50_000)}: ${JSON.stringify(rowM3)}`)
     if (!/Fechamento pendente/.test(rowM3.text)) throw new Error(`Mês sem fechamento deveria ficar pendente: ${rowM3.text}`)
     if (!/Sem movimento/.test(rowM3.cells['Caixa efetivo (saldo)'])) throw new Error(`m3 não pode ter caixa (recebimento só em m2): ${JSON.stringify(rowM3)}`)
     const rowM2 = await ledgerRow(cdp, monthKey(m2))
@@ -1144,23 +1144,23 @@ async function main() {
     for (const ym of [m5, m4]) {
       const row = await ledgerRow(cdp, monthKey(ym))
       if (!/Sem dados/.test(row.text)) throw new Error(`${monthKey(ym)} deveria estar "Sem dados": ${row.text}`)
-      if (row.cells['Lucro por mês de referência'].includes('R$ 0,00')) throw new Error(`${monthKey(ym)} fabricou R$ 0,00: ${JSON.stringify(row)}`)
+      if (row.cells['Resultado das peças vendidas'].includes('R$ 0,00')) throw new Error(`${monthKey(ym)} fabricou R$ 0,00: ${JSON.stringify(row)}`)
     }
 
     // 5c. Custo desconhecido (m1) versus zero confirmado (m0).
     const rowM1 = await ledgerRow(cdp, monthKey(m1))
-    if (!/Custo pendente/.test(rowM1.text) || rowM1.cells['Lucro por mês de referência'].includes('R$ 0,00')) throw new Error(`m1 deveria sinalizar custo pendente sem fabricar zero: ${rowM1.text}`)
+    if (!/Custo pendente/.test(rowM1.text) || rowM1.cells['Resultado das peças vendidas'].includes('R$ 0,00')) throw new Error(`m1 deveria sinalizar custo pendente sem fabricar zero: ${rowM1.text}`)
     await clickButton(cdp, `Ver evidências de ${monthLong(m1)}`, 'main', { exact: true })
     await waitForText(cdp, `Evidências de ${monthLong(m1)}`)
     await waitForText(cdp, 'Custo desconhecido / pendente')
     const m1Text = await bodyText(cdp)
     if (!/Unidades sem custo apurado\s*1/.test(m1Text.replace(/\n/g, ' '))) throw new Error('m1 deveria contar 1 unidade sem custo apurado.')
     const unknownUnit = await cdp.eval(`(() => { const li = Array.from(document.querySelectorAll('li')).find((n) => n.innerText.includes('Fonte sem custo apurado E2E') || n.innerText.includes('Custo desconhecido / pendente')); return li ? li.innerText.replace(/\\u00a0/g, ' ') : null })()`)
-    if (!unknownUnit || unknownUnit.includes('Lucro: R$ 0,00')) throw new Error(`Custo desconhecido virou zero: ${unknownUnit}`)
+    if (!unknownUnit || unknownUnit.includes('Resultado das peças vendidas: R$ 0,00')) throw new Error(`Custo desconhecido virou zero: ${unknownUnit}`)
     await clickButton(cdp, `Ver evidências de ${monthLong(m0)}`, 'main', { exact: true })
     await waitForText(cdp, `Evidências de ${monthLong(m0)}`)
     await waitForText(cdp, 'Custo zero confirmado')
-    const zeroUnit = await cdp.eval(`(() => { const li = Array.from(document.querySelectorAll('li')).find((n) => n.innerText.includes('Custo zero confirmado') && n.innerText.includes('Lucro')); return li ? li.innerText.replace(/\\u00a0/g, ' ') : null })()`)
+    const zeroUnit = await cdp.eval(`(() => { const li = Array.from(document.querySelectorAll('li')).find((n) => n.innerText.includes('Custo zero confirmado') && n.innerText.includes('Resultado das peças vendidas')); return li ? li.innerText.replace(/\\u00a0/g, ' ') : null })()`)
     if (!zeroUnit || !zeroUnit.includes(brl(20_000))) throw new Error(`Custo zero confirmado deveria apurar lucro de ${brl(20_000)}: ${zeroUnit}`)
 
     // === 6. Filtro de competência ===
@@ -1193,13 +1193,13 @@ async function main() {
     await waitForText(cdp, 'Caixa: não se aplica ao legado')
     await waitSeries(cdp)
     const legM3 = await ledgerRow(cdp, monthKey(m3))
-    if (!legM3.cells['Lucro por mês de referência'].includes(brl(80_000))) throw new Error(`Legado de m3 deveria apurar ${brl(80_000)} (e não o operacional ${brl(50_000)}): ${JSON.stringify(legM3)}`)
+    if (!legM3.cells['Resultado das peças vendidas'].includes(brl(80_000))) throw new Error(`Legado de m3 deveria apurar ${brl(80_000)} (e não o operacional ${brl(50_000)}): ${JSON.stringify(legM3)}`)
     if (!/Só o mês/.test(legM3.text)) throw new Error(`Legado só com mês deveria sinalizar "Só o mês": ${legM3.text}`)
     const legM5 = await ledgerRow(cdp, monthKey(m5))
-    if (!legM5.cells['Lucro por mês de referência'].includes(brl(10_000))) throw new Error(`Legado de m5 deveria apurar ${brl(10_000)}: ${JSON.stringify(legM5)}`)
+    if (!legM5.cells['Resultado das peças vendidas'].includes(brl(10_000))) throw new Error(`Legado de m5 deveria apurar ${brl(10_000)}: ${JSON.stringify(legM5)}`)
     // O MIG-02 bloqueia a confirmação de venda legada sem custo; só o zero confirmado explícito chega ao legado.
     const legM4 = await ledgerRow(cdp, monthKey(m4))
-    if (!legM4.cells['Lucro por mês de referência'].includes(brl(15_000))) throw new Error(`Legado com custo zero confirmado deveria apurar ${brl(15_000)}: ${JSON.stringify(legM4)}`)
+    if (!legM4.cells['Resultado das peças vendidas'].includes(brl(15_000))) throw new Error(`Legado com custo zero confirmado deveria apurar ${brl(15_000)}: ${JSON.stringify(legM4)}`)
     const legCalls = lastCall(cdp, 'query_bi01_legacy_dataset')
     if (!legCalls || legCalls.p_company_id !== A.id) throw new Error('A fonte legada não consultou a RPC legada da empresa A.')
     // A Inteligência direciona a consulta consolidada ao Painel.
@@ -1351,7 +1351,7 @@ async function main() {
     await waitForText(cdp, 'Caixa: não se aplica ao legado')
     await waitSeries(cdp)
     const bLegacy = await ledgerRow(cdp, monthKey(b2))
-    if (!bLegacy || !bLegacy.cells['Lucro por mês de referência'].includes(brl(37_700))) throw new Error(`Legado da Empresa B deveria apurar ${brl(37_700)}: ${JSON.stringify(bLegacy)}`)
+    if (!bLegacy || !bLegacy.cells['Resultado das peças vendidas'].includes(brl(37_700))) throw new Error(`Legado da Empresa B deveria apurar ${brl(37_700)}: ${JSON.stringify(bLegacy)}`)
     for (const call of cdp.rpcCalls.slice(callsBeforeB)) {
       if (call.body.p_company_id !== B.id) throw new Error('Consulta legada fora da Empresa B.')
     }
