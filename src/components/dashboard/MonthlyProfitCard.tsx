@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { HomeProfitMonth, LotProfitReport, CompetenceMonthKey } from '../../analytics'
+import { linkedSalesWarning, type HomeProfitMonth, type LotProfitReport, type CompetenceMonthKey } from '../../analytics'
 import { formatBrlCents } from '../../domain/acquisitions'
 import { monthLabel, monthLabelLong } from '../analytics/analyticsModel'
 import { SECONDARY_BUTTON } from '../finance/financeStyles'
@@ -102,7 +102,7 @@ function Bars({ entries }: { readonly entries: readonly HomeProfitMonth[] }) {
   )
 }
 
-function Totals({ entries }: { readonly entries: readonly HomeProfitMonth[] }) {
+function Totals({ entries, linked }: { readonly entries: readonly HomeProfitMonth[]; readonly linked: number }) {
   const recorded = entries.filter(entry => entry.kind === 'recorded')
   const partial = recorded.filter(entry => entry.profit.status !== 'available').length
   const values = recorded.flatMap(entry => known(entry.profit) ?? [])
@@ -110,6 +110,7 @@ function Totals({ entries }: { readonly entries: readonly HomeProfitMonth[] }) {
   const blocked = entries.filter(entry => entry.kind === 'blocked').length
   const empty = entries.length - recorded.length - blocked
   const notes = [
+    linked ? linkedSalesWarning(linked) : null,
     partial > 0 ? `Parcial · dados incompletos em ${counted(partial, 'mês', 'meses')}` : null,
     blocked > 0 ? `${counted(blocked, 'mês', 'meses')} com conflito fora do total` : null,
     empty > 0 ? `${counted(empty, 'mês', 'meses')} sem registro` : null,
@@ -229,6 +230,10 @@ export function MonthlyProfitCard({ state, entries, lots, onOpenLots, onRetry }:
       </section>
     )
   }
+  // O caixa de uma venda vinculada pode voltar em outro mês.
+  const linked = state.status === 'ready'
+    ? state.report.entries.reduce((sum, entry) => sum + entry.evaluation.deduplicatedLinkedCount, 0)
+    : 0
   const recent = [...entries].reverse()
   const rows = all ? recent : recent.slice(0, VISIBLE_ROWS)
   return (
@@ -249,7 +254,7 @@ export function MonthlyProfitCard({ state, entries, lots, onOpenLots, onRetry }:
           </button>
         </div>
       ) : null}
-      <Totals entries={entries} />
+      <Totals entries={entries} linked={linked} />
     </section>
   )
 }

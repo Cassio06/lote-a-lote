@@ -192,3 +192,32 @@ it('exclui contratado ausente e sinaliza parcial', () => {
   expect(r.excludedCount).toBe(1)
   expect(r.months[0]).toMatchObject({ partial: true, profitCents: 0n })
 })
+
+const charges: Bi03Dataset['commitments'] = [{
+  kind: 'sale_charge_open', commitmentId: 'charge', acquisitionId: null, saleId: 's', amountCents: c(50),
+}]
+
+it('taxa em aberto deixa o lucro parcial, sem descontar a despesa antes do pagamento', () => {
+  const result = calc(data([cash(110000)], { commitments: charges }))
+  expect(result.entries[0]).toMatchObject({ profitCents: 10000n, gaps: ['expense_payment_unproven'] })
+  expect(result.months[0]).toMatchObject({ profitCents: 10000n, partial: true })
+})
+
+it('encargo em venda mista impede descontar prejuízo dos dois lotes e não afeta outro lote', () => {
+  const result = calc({ ...mixed, commitments: charges, acquisitions: [...mixed.acquisitions, acquisition('c')] })
+  expect(result.entries.slice(0, 2)).toEqual([5001n, 5000n].map(recoveredCents => expect.objectContaining({
+    recoveredCents, profitCents: 0n, closedLossCents: 100000n - recoveredCents, closedLossDeducted: false,
+    gaps: ['expense_payment_unproven'],
+  })))
+  expect(result.entries[2]?.gaps).toEqual([])
+  expect(result.months[1]).toMatchObject({ profitCents: 0n, partial: true })
+})
+
+it('frete de venda em aberto da peça de abertura também impede confirmar o prejuízo', () => {
+  const result = calc(data([cash(900)], {
+    acquisitions: [], items: [item('a','a',{ originAcquisitionId: null })], commitments: charges,
+  }, [{ ...sale(), originAcquisitionId: null }]))
+  expect(result.entries[0]).toMatchObject({ kind: 'opening_item', closedLossCents: 100n,
+    closedLossDeducted: false, gaps: ['expense_payment_unproven'] })
+  expect(result.months[1]).toMatchObject({ profitCents: 0n, partial: true })
+})

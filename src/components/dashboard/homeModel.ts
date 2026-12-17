@@ -1,5 +1,5 @@
 import { formatBrlCents } from '../../domain/acquisitions'
-import type { HomeProfitMonth, Bi04ResultSection, Bi04CompetenceMonthView, Bi04InProgressLotHighlight } from '../../analytics'
+import type { CompetenceMonthKey, HomeProfitMonth, Bi04ResultSection, Bi04CompetenceMonthView, Bi04InProgressLotHighlight } from '../../analytics'
 import { shiftMonth } from './dashboardModel'
 import { formatPercent, type MetricDisplay } from '../analytics/analyticsModel'
 import {
@@ -35,7 +35,11 @@ export function isPartialMonth(point: Bi04CompetenceMonthView): boolean {
 }
 
 /** Reusa as proteções de fechamento da comparação, sem recorrer ao lucro por peça. */
-export function homeProfitPoints(result: Bi04ResultSection, months: readonly HomeProfitMonth[] | null) {
+export function homeProfitPoints(
+  result: Bi04ResultSection,
+  months: readonly HomeProfitMonth[] | null,
+  focusKey: CompetenceMonthKey,
+) {
   const byMonth = new Map(months?.map(m => [m.competenceKey, m]))
   function adapt(point: Bi04CompetenceMonthView): Bi04CompetenceMonthView {
     const month = byMonth.get(point.competenceKey)
@@ -46,7 +50,17 @@ export function homeProfitPoints(result: Bi04ResultSection, months: readonly Hom
         ? { status: 'partial', knownValue: profit.value, knownRecordCount: 1, unavailableRecordCount: 0, reason: 'partial_period_coverage' }
         : profit }
   }
-  return { ...result, focusMonth: result.focusMonth && adapt(result.focusMonth), series: result.series.map(adapt) }
+  // Sem venda no mês solicitado, o BI-01 pode apontar para a última venda da série.
+  // Nesse caso, o lucro vem da mesma barra, sem trazer a receita ou o fechamento de outro mês.
+  const point = result.focusMonth?.competenceKey === focusKey
+    ? result.focusMonth : result.series.find(item => item.competenceKey === focusKey)
+  const month = byMonth.get(focusKey)
+  return {
+    ...result,
+    focusMonth: point ? adapt(point) : null,
+    standaloneProfit: !point && month?.kind === 'recorded' ? month : null,
+    series: result.series.map(adapt),
+  }
 }
 
 export function profitComparison(

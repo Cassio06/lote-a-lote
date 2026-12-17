@@ -6,7 +6,7 @@ import { formatBrlCents as formatCents } from '../../domain/acquisitions'
 import { DashboardSection, type DashboardSectionProps } from './DashboardSection'
 import { createDefaultDashboardQuery } from './dashboardModel'
 import {
-  createFixtureDashboardService, fixtureLotReport, failedSource, FIXTURE_BUSINESS_DATE, FIXTURE_COMPANY_ID, FIXTURE_OTHER_COMPANY_ID, FIXTURE_USER_ID,
+  createFixtureDashboardReport, createFixtureDashboardService, fixtureLotReport, failedSource, FIXTURE_BUSINESS_DATE, FIXTURE_COMPANY_ID, FIXTURE_OTHER_COMPANY_ID, FIXTURE_USER_ID,
   fixtureMonthlyProfit, monthPart, openingState,
 } from './dashboardFixtures'
 
@@ -90,6 +90,7 @@ describe('Início · lucro por mês', () => {
     expect(total).toHaveTextContent(`Lucro${formatBrlCents(profit)}`.replace(/\s+/g, ' '))
     expect(total).toHaveTextContent('Total em 13 meses')
     expect(total).toHaveTextContent('1 mês sem registro')
+    expect(total).not.toHaveTextContent('O valor pode estar repetido.')
   })
 
   it('marca andamento, transição, mês sem registro, parcial e conflito', async () => {
@@ -338,4 +339,35 @@ it('avisa exclusões e distingue prejuízo descontado de não confirmado', async
   expect(within(card).getByRole('button', { name: 'Ver aquisições' })).toBeVisible()
   expect(card).toHaveTextContent(/Lote X encerrou com prejuízo de R\$\s*10,00, descontado do lucro de junho de 2026/)
   expect(card).toHaveTextContent(/Lote Y pode ter encerrado com prejuízo.*Faltam dados para confirmar, e o valor não foi descontado/)
+})
+
+it('avisa no total sobre vínculos mesmo com o lucro dos lotes só em mês posterior', async () => {
+  const months = fixtureMonthlyProfit({
+    '2026-03': { history: monthPart(15000n, 10000n), linked: 1 },
+    '2026-04': { history: monthPart(15000n, 10000n), linked: 1 },
+  })
+  renderHome(createFixtureDashboardService({ bi03: fixtureLotReport() }, undefined, async () => ok(months)))
+  const card = await findCard()
+  expect(rowOf(card, 'abril de 2026')).not.toHaveTextContent('parcial')
+  expect(within(card).getByRole('region', { name: 'Total do período' }))
+    .toHaveTextContent('2 vendas estão na planilha e no app. O valor pode estar repetido.')
+})
+
+it.each(['ausente', 'anterior'] as const)('recebimento sem venda no mês aparece na barra e no topo com foco de vendas %s', async (focus) => {
+  const report = createFixtureDashboardReport(query, { bi03: fixtureLotReport() })
+  const bi03 = report.rankings.bi03
+  const lotProfit = { ...bi03.lotProfit!, months: bi03.lotProfit!.months.map(month =>
+    month.competenceKey === '2026-07' ? { ...month, profitCents: 12345n } : month) }
+  const series = report.result.series.filter(point => point.competenceKey < '2026-07')
+  const focusMonth = focus === 'ausente' ? null : series.at(-1)!
+  const data = { ...report, result: { ...report.result, focusMonth, series },
+    rankings: { ...report.rankings, bi03: { ...bi03, lotProfit } } }
+  const monthly = fixtureMonthlyProfit({ '2026-06': { operation: monthPart(80000n, 50000n) } })
+  renderHome(createFixtureDashboardService({}, async () => ({ ok: true, data }), async () => ok(monthly)))
+  const card = await findCard()
+  expect(within(card).getByRole('img', { name: /julho de 2026/ })).toHaveAccessibleName(/123,45/)
+  expect(screen.getByText('Lucro do mês').parentElement).toHaveTextContent(formatBrlCents(12345n))
+  const indicators = screen.getByRole('region', { name: 'Indicadores do resultado' })
+  expect(indicators).toHaveTextContent('Lucro de julho de 2026')
+  expect(indicators).not.toHaveTextContent(formatBrlCents(80000n))
 })

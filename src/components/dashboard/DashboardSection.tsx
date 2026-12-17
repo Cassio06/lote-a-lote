@@ -321,7 +321,7 @@ function Workspace({
   const lots = report?.rankings.bi03.lotProfit ?? null
   const months = monthlyProfit.status === 'error' || monthlyProfit.status === 'loading' ? null
     : buildHomeProfit(monthlyProfit.status === 'ready' ? monthlyProfit.report : null, lots)
-  const headerResult = report ? homeProfitPoints(consolidatedResult ?? report.result, months) : null
+  const headerResult = report ? homeProfitPoints(consolidatedResult ?? report.result, months, report.temporalAxes.competencePeriod.focusMonth) : null
   // O topo já mostra o valor somado: o aviso da transição fica só onde o topo lê só o app.
   const topIsConsolidated = consolidatedResult !== null && consolidatedResult !== report?.result
   // Em "Ver análises", o resultado por mês segue só com as vendas do app.

@@ -142,6 +142,7 @@ function postCash(dataset: Bi03Dataset, date: string, cash: readonly Bi03Classif
   const sales = new Map<string, Unit[]>()
   const byItem = new Map<string, Unit>()
   const outstanding = new Set(dataset.receivables?.filter(r => r.openAmountCents > 0).map(r => r.saleId))
+  const openCharges = new Set(dataset.commitments?.filter(c => c.kind === 'sale_charge_open').map(c => c.saleId))
   for (const unit of units) {
     const group = sales.get(unit.saleId) ?? []
     group.push(unit)
@@ -149,6 +150,7 @@ function postCash(dataset: Bi03Dataset, date: string, cash: readonly Bi03Classif
     if (!byItem.has(unit.itemId)) byItem.set(unit.itemId, unit)
     const account = owner(unit)
     if (account && outstanding.has(unit.saleId)) account.receivable = true
+    if (openCharges.has(unit.saleId)) account?.gaps.add('expense_payment_unproven')
   }
   const refunds = new Map<string, Map<string, bigint>>()
   for (const adj of dataset.operational.adjustments ?? []) {

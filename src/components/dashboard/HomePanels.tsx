@@ -23,7 +23,7 @@ import {
 import { type Navigate } from './dashboardUi'
 import { profitChartScale } from './profitChartScale'
 import { Figure as MetricFigure } from '../analytics/acquisition-performance/performanceUi'
-import { activeLotView, AGE_RANGES, displayValue, isPartialMonth, profitComparison } from './homeModel'
+import { activeLotView, AGE_RANGES, displayValue, type homeProfitPoints, isPartialMonth, profitComparison } from './homeModel'
 import type { HomeStock } from './useHomeStock'
 
 export const HOME_CARD = 'hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-6'
@@ -51,7 +51,7 @@ function figureNote(figure: Figure | null, ...extra: readonly (string | null | u
  * ficam em indicadores separados. Valor sem dado aparece como indisponível, com o motivo, nunca como zero.
  */
 export function HomeIndicators({ result, finance, ignoredFilters, showResult = true, consolidated = false }: {
-  result: Bi04ResultSection
+  result: ReturnType<typeof homeProfitPoints>
   finance: Bi04FinanceSection
   ignoredFilters: string
   showResult?: boolean
@@ -64,7 +64,8 @@ export function HomeIndicators({ result, finance, ignoredFilters, showResult = t
     ? `Mesmo lucro de ${comparison.previous}`
     : `${comparison.delta > 0n ? '+' : '−'}${comparison.percent} sobre ${comparison.previous}`)
   const zero = point?.coverageStatus === 'zero_activity_confirmed'
-  const profit = point ? metricFigure(point.realizedProfit, zero) : null
+  const profit = point ? metricFigure(point.realizedProfit, zero)
+    : result.standaloneProfit ? metricFigure(result.standaloneProfit.profit) : null
   const flow = finance.cashWindowFlow
   const cash = flow.status === 'available' ? optionalMoneyFigure(flow.netCashFlowCents, flow.reason) : unavailableFigure(flow.reason)
   const flowMoney = (value: bigint | null) => (value === null ? 'sem dado' : formatBrlCents(value))
@@ -100,6 +101,8 @@ export function HomeIndicators({ result, finance, ignoredFilters, showResult = t
         <p className={SMALL}>
           Lucro de {monthLabelLong(point.competenceKey)} · {PERIOD_CLOSING_STATUS_LABELS[point.closingStatus]}
         </p>
+      ) : showResult && result.standaloneProfit ? (
+        <p className={SMALL}>Lucro de {monthLabelLong(result.standaloneProfit.competenceKey)}</p>
       ) : null}
       <StatStrip items={[
         ...items,

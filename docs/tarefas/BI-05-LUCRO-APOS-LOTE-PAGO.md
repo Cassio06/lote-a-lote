@@ -173,3 +173,9 @@ export function buildHomeProfit(
 ## Resposta do executor
 
 Até 10 linhas: arquivos, testes com resultado, limitações, dúvidas de regra e SHA.
+
+## Ajustes da revisão
+
+- No corte, havendo vendas vinculadas e lucro dos lotes diferente de zero, o mês fica parcial e avisa sobre possível repetição. O total avisa sempre que houver vínculos, mesmo se o dinheiro voltar em outro mês. A leitura não discrimina o valor dos pares.
+- Taxa ou frete de venda em aberto (`sale_charge_open`) marca `expense_payment_unproven` em todos os lotes e peças da abertura envolvidos. O lucro fica parcial e não se desconta prejuízo de encerramento sem confirmação.
+- O topo usa o mês em foco do painel mesmo quando só há recebimento. Mostra o mesmo valor da barra sem importar receita nem fechamento de outro mês.

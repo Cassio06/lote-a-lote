@@ -7,7 +7,7 @@ import { listPage, summary } from '../reservations/reservationTestFixtures'
 import type { ReservationsService } from '../../reservations/types'
 import { DashboardSection, type DashboardSectionProps } from './DashboardSection'
 import { createDefaultDashboardQuery } from './dashboardModel'
-import { createFixtureDashboardReport, createFixtureDashboardService, FIXTURE_BUSINESS_DATE, FIXTURE_COMPANY_ID, FIXTURE_USER_ID } from './dashboardFixtures'
+import { createFixtureDashboardReport, createFixtureDashboardService, fixtureLotReport, FIXTURE_BUSINESS_DATE, FIXTURE_COMPANY_ID, FIXTURE_USER_ID } from './dashboardFixtures'
 import { displayValue, homeSummary, stockAgeRange } from './homeModel'
 
 const query = createDefaultDashboardQuery(FIXTURE_BUSINESS_DATE)
@@ -134,8 +134,9 @@ describe('Início · estados da leitura', () => {
   })
 
   it('sem mês com resultado, o lucro aparece como indisponível com o motivo, sem texto solto e sem zero', async () => {
+    const empty = createFixtureDashboardReport(query, { bi03: fixtureLotReport(true) })
     renderHome(createFixtureDashboardService({}, async () => ({
-      ok: true, data: { ...report, result: { ...report.result, focusMonth: null, series: [] } },
+      ok: true, data: { ...empty, result: { ...empty.result, focusMonth: null, series: [] } },
     })))
     const region = await screen.findByRole('region', { name: 'Indicadores do resultado' })
     expect(screen.queryByText('Nenhum resultado para o recorte.')).toBeNull()

@@ -190,6 +190,12 @@ export interface HomeProfitMonth {
   readonly profit: MetricValue<bigint>
   readonly notes: readonly string[]
 }
+/** A leitura informa os vínculos sem discriminar a parte do caixa já coberta pela planilha. */
+export function linkedSalesWarning(count: number): string {
+  const subject = count === 1 ? '1 venda está' : `${count} vendas estão`
+  return `${subject} na planilha e no app. O valor pode estar repetido.`
+}
+
 export function buildHomeProfit(
   monthly: Bi04MonthlyProfitReport | null,
   lots: LotProfitReport | null,
@@ -215,13 +221,16 @@ export function buildHomeProfit(
     const missing = history?.missing ?? 0
     const knownCount = (history?.count ?? 0) - missing + (lot ? 1 : 0)
     const value = (history?.profit ?? 0n) + (lot?.profitCents ?? 0n)
+    const linked = source === 'mixed' && (lot?.profitCents ?? 0n) !== 0n
+      ? entry?.evaluation.deduplicatedLinkedCount ?? 0 : 0
     const notes: string[] = []
+    if (linked) notes.push(linkedSalesWarning(linked))
     if (missing) notes.push(`${missing} ${missing === 1 ? 'venda' : 'vendas'} sem custo na planilha.`)
     if (lot?.partial) notes.push('Dados incompletos dos lotes. Só entram os valores conhecidos.')
     const profit: MetricValue<bigint> = missing && !knownCount
       ? { status: 'unavailable', value: null, reason: 'cost_unknown' }
-      : missing || lot?.partial
-        ? { status: 'partial', knownValue: value, knownRecordCount: knownCount, unavailableRecordCount: missing + (lot?.partial ? 1 : 0),
+      : missing || lot?.partial || linked
+        ? { status: 'partial', knownValue: value, knownRecordCount: knownCount, unavailableRecordCount: missing + (lot?.partial ? 1 : 0) + linked,
           reason: missing ? 'incomplete_cost_coverage' : 'missing_period_coverage_evidence' }
         : { status: 'available', value }
     return { ...base, kind: 'recorded', profit, notes }
