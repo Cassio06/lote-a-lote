@@ -150,6 +150,34 @@ it('recusa valores e datas inválidos, outra empresa, acesso anônimo e escrita 
   } finally { await db.query('rollback') }
 })
 
+it('isola os dados por RLS, cancela chave incerta e estorna aporte no mesmo dia', async () => {
+  await db.query('begin')
+  try {
+    const key = randomUUID()
+    expect(await rpc('abandon_idempotent_command', {
+      p_command_type: 'record_owner_transfer', p_idempotency_key: key,
+    })).toMatchObject([{ outcome: 'abandoned' }])
+    expect((await write({ ...withdrawal, p_idempotency_key: key })).error?.code).toBe('P0410')
+    const contribution = await write({ ...withdrawal, p_kind: 'contribution' })
+    expect(contribution.error).toBeNull()
+    const reversal = await write({ p_reversal_of: contribution.data!.eventId, p_reason: 'Correção' })
+    expect(reversal.error).toBeNull()
+    expect((await db.query(`select entry_direction, effective_date::text, payment_method from public.cash_entries
+      where owner_transfer_id=$1`, [reversal.data!.eventId])).rows)
+      .toEqual([{ entry_direction: 'outflow', effective_date: '2026-11-21', payment_method: 'pix' }])
+    const outsider = await createOwner(db, 'Sem acesso')
+    await db.query('set local role authenticated')
+    await db.query("select set_config('request.jwt.claim.sub',$1,true)", [outsider.user])
+    expect((await db.query('select id from public.owner_transfers where company_id=$1', [company])).rows).toEqual([])
+    await db.query('reset role')
+    await db.query("update public.company_memberships set status='revoked' where company_id=$1", [company])
+    expect((await write(withdrawal)).error?.code).toBe('42501')
+    expect((await callRpc(db, owner, 'query_owner_transfers', {
+      p_company_id: company, p_start_date: REFERENCE, p_end_date: REFERENCE,
+    })).error?.code).toBe('42501')
+  } finally { await db.query('rollback') }
+})
+
 it('permite retirada acima do caixa e serializa estornos de chaves distintas', async () => {
   await db.query('begin')
   const first = await write({ ...withdrawal, p_amount_cents: 300000 })
