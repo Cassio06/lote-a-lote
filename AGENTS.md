@@ -1,13 +1,13 @@
 # Trabalho no Lote a Lote
 
-Cássio define produto, prioridades e aceita entregas. O Codex é CTO, arquiteto e auditor técnico. Mantém uma frente por vez, define contratos e critérios de aceite e revisa de forma independente. Os leads implementam o código na rotina.
+Cássio define produto, prioridades e aceita entregas. Claude coordena: mantém uma frente por vez, escreve contratos e critérios de aceite em `docs/tarefas/`, revisa os diffs, publica as branches e acompanha o CI. O Codex implementa a maior parte das tarefas e revisa de forma independente o que o Claude escrever. Antigravity fica fora na fase atual. O detalhamento de papéis, modelos e esforço está no `CLAUDE.md`, que prevalece em caso de divergência.
 
-- Antigravity lidera backend, dados, segurança, lógica financeira e integração. Mantém GitHub, testes de domínio e integração, checkpoints e documentação operacional.
-- Claude Code lidera React, design system, acessibilidade, testes de interface e acabamento visual. Consome os contratos registrados e encaminha mudanças de dados ou regras ao Codex e ao Antigravity.
+- Codex, despachado pelo Orca, trabalha em worktree próprio a partir de um contrato fechado. Faz commit na própria branch e não faz push. Se o contrato depender de uma decisão de produto em aberto, para e relata.
+- Claude revisa cada entrega antes da publicação. Mudanças de dados, dinheiro, RLS ou concorrência recebem revisão crítica.
 
-Quando o limite de uso bloquear o Antigravity, Cássio autoriza o Codex a assumir temporariamente a implementação, os testes e a integração da tarefa atribuída a ele. Retome do checkpoint existente, confirme que a outra sessão deixou de editar o checkout e registre a autoria real. Reserve o aceite do código escrito pelo Codex para revisão independente.
+Quando o limite de uso bloquear o Codex, Claude assume também a execução, com o subagente `executor`. Retome do checkpoint existente, confirme que a outra sessão deixou de editar o checkout e registre a autoria real. Código escrito pelo Claude recebe revisão independente do Codex quando ele voltar.
 
-Comece pelo [handoff](docs/HANDOFF.md) e pela tarefa atribuída. Na fase atual, Claude coordena, executa e revisa conforme o `CLAUDE.md`, até Cássio avisar que o Codex voltou. Para trabalho paralelo, confirme base, contrato, arquivos de cada lead e ordem de integração. Antigravity integra em branch de trabalho. Codex revisa o SHA integrado. Cássio decide a integração à versão estável.
+Comece pelo [handoff](docs/HANDOFF.md) e pela tarefa atribuída. Para trabalho paralelo, confirme base, contrato, arquivos de cada agente e ordem de integração. Cássio decide a integração à versão estável.
 
 Use as descrições em `.agents/skills/` para selecionar somente as skills aplicáveis. Consulte apenas as referências necessárias para a tarefa. O [guia de skills](.agents/README.md) descreve a instalação e os gatilhos.
 

@@ -1,6 +1,6 @@
 # Handoff
 
-**Atualizado em 16/12/2026.** Cássio decide prioridades e aprova a integração. Codex assumiu a execução técnica e o acompanhamento dos PRs.
+**Atualizado em 17/12/2026.** Cássio decide prioridades e aprova a integração. Claude coordena, escreve contratos, revisa, publica e acompanha o CI. Codex implementa em worktree próprio (ver `CLAUDE.md`).
 
 ## Versão em uso
 
