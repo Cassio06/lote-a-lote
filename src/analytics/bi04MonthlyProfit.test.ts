@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { FIXTURE_COMPANY_ID, openingState } from '../components/dashboard/dashboardFixtures'
-import { buildMonthlyProfit, monthlyProfitMonths, monthlyProfitWindow, withMonthlyProfit } from './bi04MonthlyProfit'
+import { buildHomeProfit, buildMonthlyProfit, monthlyProfitMonths, monthlyProfitWindow, withMonthlyProfit } from './bi04MonthlyProfit'
 import type { LiveMonth, LiveMonths, MonthPart } from './bi04ReconciledMonths'
 import type { Bi04CompetenceMonthView, Bi04ResultSection } from './bi04Types'
 import type { CompetenceMonthKey } from './types'
@@ -201,5 +201,40 @@ describe('Lucro por mês · topo do Início', () => {
     const report = build({ '2026-07': { operation: part(20_000n, 5_000n) } })
     const original = result('2026-03')
     expect(withMonthlyProfit(original, report)).toBe(original)
+  })
+})
+
+describe('Lucro do Início por lote', () => {
+  const lots = { companyId: FIXTURE_COMPANY_ID, businessDate: TODAY, entries: [], excludedCount: 0,
+    months: KEYS.slice(-4).map((competenceKey, i) => ({ competenceKey, profitCents: 20n, partial: i === 3 })) }
+  it('mantém planilha, soma só o histórico ao lote no corte e ignora resultado por peça depois', () => {
+    const monthly = build({
+      '2026-03': { history: part(40n, 10n) },
+      '2026-04': { history: part(50n, 10n), operation: part(100n, 10n), linked: 1 },
+      '2026-05': { operation: part(30n, null) },
+    })
+    expect(buildHomeProfit(monthly, lots)).toMatchObject([
+      { source: 'history', profit: { value: 30n } },
+      { source: 'mixed', profit: { value: 60n } },
+      { source: 'lots', profit: { value: 20n } },
+      { kind: 'recorded', profit: { value: 20n } },
+      { inProgress: true, profit: { status: 'partial', knownValue: 20n } },
+    ])
+    expect(buildHomeProfit(monthly, null)).toBeNull()
+    expect(buildHomeProfit(null, lots)?.[0]).toMatchObject({ source: 'lots', profit: { value: 20n } })
+  })
+  it('preserva bloqueio e diferencia custo desconhecido de parcial', () => {
+    const monthly = build({
+      '2026-02': { history: part(40n, null) },
+      '2026-03': { history: part(40n, 10n, { count: 2, missing: 1 }) },
+      '2026-04': { history: part(50n, null) },
+      '2026-05': { conflicts: ['Conflito'] },
+    })
+    expect(buildHomeProfit(monthly, lots)?.slice(0, 4)).toMatchObject([
+      { profit: { status: 'unavailable', reason: 'cost_unknown' } },
+      { profit: { status: 'partial', knownValue: 30n } },
+      { profit: { status: 'partial', knownValue: 20n } },
+      { kind: 'blocked', profit: { status: 'unavailable' } },
+    ])
   })
 })

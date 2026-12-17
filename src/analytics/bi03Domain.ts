@@ -1,3 +1,4 @@
+import { buildLotProfit } from './lotProfit'
 import { parseMoneyCents, type AggregateMoneyCents } from '../domain/contracts'
 import type { ItemOperationalStatus } from '../domain/contracts'
 import { compareCodepoint, computeBi02DaysBetween, parseBi02IsoDay } from './bi02Domain'
@@ -1481,6 +1482,7 @@ export function buildBi03AcquisitionPerformance(
     inProgressAcquisitionIds: lots.filter((lot) => lot.lifecycle !== 'financially_closed').map((lot) => lot.acquisitionId),
     rankings,
     cashEntries: classification.entries,
+    lotProfit: buildLotProfit(dataset, asOfDate, classification.entries),
     dataQuality: {
       duplicateCashEntryRows: classification.duplicateRows,
       conflictingCashEntryIds: classification.conflictingCashEntryIds,
