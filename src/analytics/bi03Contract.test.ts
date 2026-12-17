@@ -1013,6 +1013,20 @@ describe('BI-03 · kit misto e atribuição de caixa', () => {
     expect(report.cashEntries[0]).toMatchObject({ status: 'attributed', attribution: 'exclusive' })
   })
 
+  it('exclui os quatro movimentos do titular sem lacunas ou mudança no lucro e recuperação', () => {
+    const lot = simpleLot('E', { contracted: 100_000, cost: 100_000, revenue: 150_000, saleDate: '2026-02-10' })
+    const baseline = buildBi03AcquisitionPerformance(dataset(lot))
+    const report = buildBi03AcquisitionPerformance(dataset(merge(lot, { cash: [
+      cash({ id: 't1', date: '2026-02-15', origin: 'owner_withdrawal', amount: 80000 }),
+      cash({ id: 't2', date: '2026-02-15', origin: 'owner_contribution', direction: 'inflow', amount: 50000 }),
+      cash({ id: 't3', date: '2026-02-15', origin: 'owner_withdrawal_reversal', direction: 'inflow', amount: 80000 }),
+      cash({ id: 't4', date: '2026-02-15', origin: 'owner_contribution_reversal', amount: 50000 }),
+    ] })))
+    expect(report.lots).toEqual(baseline.lots)
+    expect(report.cashEntries.filter(row => row.status === 'excluded' &&
+      row.reason === 'owner_transfer_not_attributable')).toHaveLength(4)
+  })
+
   it('despesas efetivas atribuíveis reduzem a recuperação; despesa geral e frete ficam fora', () => {
     const freight = principal('E', 8_000, [{ date: '2026-01-06', amount: 8_000 }], {
       id: 'freight-e',

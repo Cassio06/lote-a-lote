@@ -112,6 +112,19 @@ describe('buildFinanceCsv · caixa efetivo', () => {
     expect(cells[4]).toBe('0,00')
   })
 
+  it('identifica movimentos do titular e a direção de cada estorno', () => {
+    const { lines } = buildCash([
+      cashRow({ entryOrigin: 'owner_withdrawal' }),
+      cashRow({ entryOrigin: 'owner_contribution', entryDirection: 'inflow' }),
+      cashRow({ entryOrigin: 'owner_withdrawal_reversal', entryDirection: 'inflow' }),
+      cashRow({ entryOrigin: 'owner_contribution_reversal' }),
+    ])
+    expect(lines[1]).toContain(';Saída;Retirada do titular;')
+    expect(lines[2]).toContain(';Entrada;Aporte do titular;')
+    expect(lines[3]).toContain(';Entrada;Estorno de retirada;')
+    expect(lines[4]).toContain(';Saída;Estorno de aporte;')
+  })
+
   it('distingue baixas e estornos da abertura e preserva vencimentos imprecisos', () => {
     const { lines } = buildCash([
       cashRow({ entryOrigin: 'opening_receipt', entryDirection: 'inflow' }),

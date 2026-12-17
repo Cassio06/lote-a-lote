@@ -26,7 +26,7 @@ function IdList({ label, ids }: { readonly label: string; readonly ids: readonly
 export function DataQualityPanel({ report }: { readonly report: Bi03PerformanceReport }) {
   const { dataQuality } = report
   const outside = report.cashEntries.filter(
-    (entry) => entry.status === 'unattributed' || (entry.status === 'excluded' && entry.reason !== 'general_expense_not_attributable' && entry.reason !== 'opening_balance_not_attributable'),
+    (entry) => entry.status === 'unattributed' || (entry.status === 'excluded' && entry.reason !== 'general_expense_not_attributable' && entry.reason !== 'opening_balance_not_attributable' && entry.reason !== 'owner_transfer_not_attributable'),
   )
   const generalExpenses = report.cashEntries.filter((entry) => entry.reason === 'general_expense_not_attributable').length
   const unattributed = dataQuality.unattributedCash
