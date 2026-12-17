@@ -2,6 +2,11 @@
 
 ## Em planejamento
 
+### FIN-04 · Caixinhas e reserva de imposto · 17/12/2026
+
+- O Financeiro mostra o Caixa livre e quatro caixinhas. Movimentos e estornos reorganizam os saldos sem alterar o extrato de caixa.
+- A reserva de imposto mostra o recomendado pelo faturamento, os recebimentos, o valor guardado, o uso e quanto falta no ano. O percentual tem vigência por mês e pode começar com 4% em janeiro de 2027.
+
 ### FIN-03 · Categorias, DAS e despesas fixas · 17/12/2026
 
 - O Financeiro permite classificar despesas antigas, filtrar por categoria e conferir os totais de cada competência. Os CSVs de caixa e contas a pagar incluem a categoria.

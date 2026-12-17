@@ -36,6 +36,7 @@ import type {
 } from '../../finance/types'
 import { downloadFile } from '../../app/downloadFile'
 import { buildFinanceCsv } from '../../finance/financeCsv'
+import { CashBoxes } from './CashBoxes'
 import { OwnerTransferForm, OwnerTransfersPanel } from './OwnerTransfers'
 import { OpeningBalancesPanel } from './OpeningBalancesPanel'
 import { PlusIcon, RefreshIcon } from '../Icons'
@@ -1305,6 +1306,11 @@ export function FinanceOverviewView({
             <ExpensePanels companyId={companyId} current={data.businessDate.slice(0, 7)} controller={controller}
               generatedThroughCurrent={!!current?.generatedThroughCurrent}
               query={service.queryExpenses} revision={current?.requestKey ?? requestKey} locked={refreshing || locked || transferOpen || !!composer || !!obReview} />
+          )}
+          {service.queryCashBoxes && service.manageCashBoxes && (
+            <CashBoxes companyId={companyId} today={data.businessDate} controller={controller}
+              query={service.queryCashBoxes} revision={reloadToken + ':' + revision}
+              locked={refreshing || locked || transferOpen || !!composer || !!obReview} />
           )}
           {service.queryOwnerTransfers && service.recordOwnerTransfer && (
             <OwnerTransfersPanel companyId={companyId} today={data.businessDate} controller={controller}

@@ -1,3 +1,4 @@
+import { boxes, type BoxStatement } from './cashBoxes'
 import { categories, type Category, type ExpenseStatement } from './expenses'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
@@ -790,6 +791,53 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
       return { ok: true, data: data.id }
     },
 
+    async queryCashBoxes(companyId, month) {
+      const failure = 'Não foi possível consultar as caixinhas.'
+      try {
+        const { data, error } = await client.rpc('query_cash_boxes', { p_company_id: companyId, p_month: month + '-01' })
+        if (error) return mapSupabaseFinanceError(error, failure)
+        const result = data as BoxStatement
+        if (result.companyId !== companyId || result.month !== month ||
+          ![result.basisPoints, result.januaryRate].every(rate => rate === null ||
+            (Number.isInteger(rate) && rate >= 0 && rate <= 10000)) ||
+          !Array.isArray(result.events) || !result.events.every(row => row.id && boxes.includes(row.source) &&
+            boxes.includes(row.target) && row.source !== row.target && row.effectiveDate.startsWith(month + '-') &&
+            (row.kind === 'transfer' || row.kind === 'use') && parseMoneyCents(row.amountCents) > 0)) {
+          return { ok: false, code: 'unknown', message: failure }
+        }
+        for (const box of boxes) parseAggregateMoneyCents(result.balances[box], { allowNegative: box === 'free' })
+        for (const totals of [result.period, result.year]) {
+          if (totals.recommended !== null) parseAggregateMoneyCents(totals.recommended, { allowNegative: true })
+          parseAggregateMoneyCents(totals.saved, { allowNegative: true })
+          parseAggregateMoneyCents(totals.used)
+          parseAggregateMoneyCents(totals.received)
+        }
+        parseAggregateMoneyCents(result.missing)
+        return { ok: true, data: result }
+      } catch {
+        return { ok: false, code: 'network', message: failure }
+      }
+    },
+
+    async manageCashBoxes({ companyId, idempotencyKey, change }) {
+      const fields = change.kind === 'rate'
+        ? { p_start_month: change.startMonth + '-01', p_basis_points: change.basisPoints }
+        : change.kind === 'reverse'
+          ? { p_reversal_of: change.reversalOf, p_reason: change.reason }
+          : { p_source: change.source, p_target: change.target, p_amount_cents: change.amountCents,
+              p_reason: change.reason, p_effective_date: change.effectiveDate }
+      const { data, error } = await client.rpc('manage_cash_boxes', {
+        p_company_id: companyId, p_idempotency_key: idempotencyKey, p_action: change.kind, ...fields,
+      })
+      if (error?.code === '22023') return { ok: false, code: 'validation',
+        message: error.message === 'insufficient_box_balance' ? 'Saldo insuficiente na caixinha.'
+          : 'Confira os dados das caixinhas e os estornos já registrados.' }
+      const failure = 'Não foi possível confirmar a alteração nas caixinhas.'
+      if (error) return mapSupabaseFinanceError(error, failure)
+      if (!data?.eventId || data.companyId !== companyId) return { ok: false, code: 'unknown', message: failure }
+      return { ok: true, data: data.eventId }
+    },
+
     async queryOwnerTransfers(companyId, startDate, endDate) {
       const failure = 'Não foi possível consultar retiradas e aportes.'
       try {
@@ -1502,7 +1550,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
           }
         }
 
-        if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer' || commandType === 'manage_expense') {
+        if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer' || commandType === 'manage_cash_boxes' || commandType === 'manage_expense') {
           return { ok: true, data: { status: 'completed', commandType } }
         }
         if (commandType === 'create_financial_obligation') {
@@ -1562,7 +1610,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         }
 
         if (row.outcome === 'completed' && row.execution_id && row.response_payload) {
-          if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer' || commandType === 'manage_expense') {
+          if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer' || commandType === 'manage_cash_boxes' || commandType === 'manage_expense') {
             return { ok: true, data: { outcome: 'completed', commandType } }
           }
           if (commandType === 'create_financial_obligation') {
