@@ -34,6 +34,7 @@ import type {
 } from '../../finance/types'
 import { downloadFile } from '../../app/downloadFile'
 import { buildFinanceCsv } from '../../finance/financeCsv'
+import { OwnerTransferForm, OwnerTransfersPanel } from './OwnerTransfers'
 import { OpeningBalancesPanel } from './OpeningBalancesPanel'
 import { PlusIcon, RefreshIcon } from '../Icons'
 import { PageHeader } from '../layout/PageHeader'
@@ -208,6 +209,7 @@ export function FinanceOverviewView({
   const [load, setLoad] = useState<OverviewLoad | null>(null)
   const [draft, setDraft] = useState<FinanceQuery>(query)
   const [filterError, setFilterError] = useState<string | null>(null)
+  const [transferOpen, setTransferOpen] = useState(false)
   const [composer, setComposer] = useState<ComposerMode | null>(null)
   const [obDescription, setObDescription] = useState('')
   const [obAmountInput, setObAmountInput] = useState('')
@@ -235,6 +237,7 @@ export function FinanceOverviewView({
   // Uma gravação confirmada fecha e limpa o rascunho; recusas e cancelamentos o preservam.
   if (seenConfirmed !== snapshot.confirmed) {
     setSeenConfirmed(snapshot.confirmed)
+    setTransferOpen(false)
     setComposer(null)
     setObReview(null)
     setObError(null)
@@ -693,13 +696,17 @@ export function FinanceOverviewView({
               <button
                 type="button"
                 onClick={openGeneralExpenseComposer}
-                disabled={locked}
+                disabled={locked || transferOpen}
                 className={composer || obReview ? SECONDARY_BUTTON : PRIMARY_BUTTON}
               >
                 <PlusIcon className="h-4 w-4 shrink-0" />
                 <span>Registrar despesa geral</span>
               </button>
             ) : null}
+            {data && service.recordOwnerTransfer && service.queryOwnerTransfers && (
+              <button type="button" className={SECONDARY_BUTTON} disabled={locked || transferOpen || !!composer || !!obReview}
+                onClick={() => { controller.dismissResolution(); setTransferOpen(true) }}>Retirada ou aporte</button>
+            )}
             <button type="button" onClick={reload} disabled={refreshing} className={SECONDARY_BUTTON}>
               <RefreshIcon className="h-4 w-4 shrink-0" />
               <span>{refreshing && data ? 'Atualizando...' : 'Atualizar'}</span>
@@ -707,6 +714,11 @@ export function FinanceOverviewView({
           </>
         }
       />
+
+      {transferOpen && data && (
+        <OwnerTransferForm companyId={companyId} today={data.businessDate} controller={controller}
+          locked={locked} cancel={() => setTransferOpen(false)} />
+      )}
 
       {composer && data ? (
         <section
@@ -1259,9 +1271,14 @@ export function FinanceOverviewView({
             </Panel>
           </div>
 
+          {service.queryOwnerTransfers && service.recordOwnerTransfer && (
+            <OwnerTransfersPanel companyId={companyId} today={data.businessDate} controller={controller}
+              query={service.queryOwnerTransfers} revision={reloadToken + ':' + revision} locked={locked || transferOpen} />
+          )}
+
           {service.queryOpeningSettlements && service.recordOpeningSettlement && (
               <OpeningBalancesPanel key={reloadToken + ':' + revision} companyId={companyId}
-                controller={controller} query={service.queryOpeningSettlements} locked={locked} />
+                controller={controller} query={service.queryOpeningSettlements} locked={locked || transferOpen} />
           )}
 
           {exportEntries ? (
@@ -1348,7 +1365,7 @@ export function FinanceOverviewView({
                   rowActions={(cost) => (
                     <button
                       type="button"
-                      disabled={locked}
+                      disabled={locked || transferOpen}
                       onClick={() => openDirectCostComposer(cost)}
                       aria-label={`Vincular ou pagar custo direto: ${cost.itemSku}`}
                       className={SECONDARY_BUTTON}

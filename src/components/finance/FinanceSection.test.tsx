@@ -276,6 +276,75 @@ beforeEach(() => {
   window.sessionStorage.clear()
 })
 
+describe('FIN-02 · movimentos do titular', () => {
+  function transfers() {
+    return {
+      ...createService(),
+      queryOwnerTransfers: vi.fn<NonNullable<FinanceService['queryOwnerTransfers']>>(async (companyId, startDate, endDate) => ({
+        ok: true, data: { companyId, startDate, endDate, months: { '2026-12': { withdrawnCents: '80000', contributedCents: '0' } },
+          events: startDate === '2026-12-01' ? [{ id: 'retirada', kind: 'withdrawal', amountCents: cents(80000),
+            effectiveDate: '2026-12-10', reversalOf: null, reason: null, note: 'Registro sintético', paymentMethod: 'cash' }] : [] },
+      })),
+      recordOwnerTransfer: vi.fn<NonNullable<FinanceService['recordOwnerTransfer']>>(async () => NETWORK),
+    }
+  }
+
+  it('valida centavos, usa a data da empresa e recupera o aporte sem reenviar nem persistir conteúdo', async () => {
+    const user = userEvent.setup()
+    const service = transfers()
+    service.checkCommandResult.mockResolvedValue({
+      ok: true, data: { status: 'completed', commandType: 'record_owner_transfer' },
+    })
+    renderSection(service)
+    await user.click(await screen.findByRole('button', { name: 'Retirada ou aporte' }))
+    const form = within(screen.getByRole('form', { name: 'Retirada ou aporte' }))
+    const input = form.getByLabelText('Valor (R$)')
+    await user.type(input, '0')
+    await user.click(form.getByText('Confirmar movimento'))
+    expect(form.getByRole('alert')).toHaveTextContent('maior que zero')
+    expect(service.recordOwnerTransfer).not.toHaveBeenCalled()
+    await user.clear(input)
+    await user.type(input, '500,01')
+    await user.selectOptions(form.getByLabelText('Tipo'), 'contribution')
+    await user.selectOptions(form.getByLabelText('Forma de pagamento (opcional)'), 'pix')
+    await user.type(form.getByLabelText('Observação (opcional)'), 'Teste privado')
+    await user.click(form.getByText('Confirmar movimento'))
+    const key = storedKey()
+    expect(key).toBeTruthy()
+    expect(service.recordOwnerTransfer).toHaveBeenCalledWith({ companyId: 'comp-1', idempotencyKey: key,
+      kind: 'contribution', amountCents: 50001, effectiveDate: '2026-12-11', paymentMethod: 'pix', note: 'Teste privado' })
+    expect(JSON.stringify(window.sessionStorage)).not.toMatch(/Teste privado|50001/)
+    await user.click(within(pendingPanel()).getByText('Verificar no servidor'))
+    expect(service.checkCommandResult).toHaveBeenCalledWith('comp-1', 'record_owner_transfer', key)
+    expect(await screen.findByText('Movimento do titular confirmado.')).toBeInTheDocument()
+    expect(service.recordOwnerTransfer).toHaveBeenCalledTimes(1)
+    expect(storedKey()).toBeUndefined()
+  })
+
+  it('permite reconsultar, troca de mês e exige motivo antes de confirmar estorno', async () => {
+    const service = transfers()
+    service.queryOwnerTransfers.mockResolvedValueOnce(NETWORK)
+    service.recordOwnerTransfer.mockResolvedValue({ ok: false, code: 'validation', message: 'Estorno recusado.' })
+    const user = userEvent.setup()
+    renderSection(service)
+    await user.click(await screen.findByText('Tentar novamente'))
+    const panel = within(screen.getByRole('region', { name: 'Retiradas e aportes' }))
+    expect(await panel.findByText('Registro sintético')).toBeInTheDocument()
+    await user.click(panel.getByLabelText('Mês anterior'))
+    expect(await panel.findByText('Nenhuma retirada ou aporte neste mês.')).toBeInTheDocument()
+    expect(service.queryOwnerTransfers).toHaveBeenCalledWith('comp-1', '2026-11-01', '2026-11-30')
+    await user.click(panel.getByLabelText('Próximo mês'))
+    await user.click(await panel.findByText('Desfazer'))
+    expect(panel.getByText('Confirmar estorno')).toBeDisabled()
+    await user.type(panel.getByLabelText('Motivo do estorno'), 'Duplicado')
+    await user.click(panel.getByText('Confirmar estorno'))
+    expect(service.recordOwnerTransfer).toHaveBeenCalledWith({ companyId: 'comp-1', idempotencyKey: expect.any(String),
+      reversalOf: 'retirada', reason: 'Duplicado' })
+    expect(await screen.findByText('Estorno recusado.')).toBeInTheDocument()
+    expect(storedKey()).toBeUndefined()
+  })
+})
+
 describe('FIN-01 · visão geral do Financeiro', () => {
   it.each([false, true])('recupera a baixa só por consulta sem persistir valores ou motivo (perdão = %s)', async (forgiveness) => {
     const user = userEvent.setup()

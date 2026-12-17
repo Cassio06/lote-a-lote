@@ -28,6 +28,7 @@ import {
   type FinanceResult,
   type FinanceService,
   type OpeningSettlementInput,
+  type OwnerTransferInput,
   type RecordSettlementInput,
   type RecordSettlementResult,
 } from '../../finance/types'
@@ -84,6 +85,7 @@ export interface PendingFinanceController {
   readonly expireSession: () => void
   readonly dismissResolution: () => void
   readonly submit: (attempt: SettlementAttempt) => Promise<void>
+  readonly submitTransfer: (input: OwnerTransferInput) => Promise<void>
   readonly submitOpening: (input: OpeningSettlementInput) => Promise<void>
   readonly submitObligation: (attempt: ObligationAttempt) => Promise<void>
   readonly resend: () => Promise<void>
@@ -200,6 +202,7 @@ function createController(
     })
     if (wasRecorded) handlers.onSaved?.({
       record_financial_settlement: 'Pagamento registrado.',
+      record_owner_transfer: 'Movimento do titular registrado.',
       record_opening_settlement: 'Movimentação de abertura registrada.',
       create_financial_obligation: 'Obrigação financeira salva.',
     }[commandType])
@@ -240,9 +243,10 @@ function createController(
     )
   }
 
-  function resolveOpening(key: string) {
-    resolve('record_opening_settlement', key, {
-      tone: 'success', obligationId: null, message: 'Movimento de abertura confirmado.',
+  function resolveMovement(commandType: 'record_opening_settlement' | 'record_owner_transfer', key: string) {
+    resolve(commandType, key, {
+      tone: 'success', obligationId: null, message: commandType === 'record_owner_transfer'
+        ? 'Movimento do titular confirmado.' : 'Movimento de abertura confirmado.',
     }, true)
   }
 
@@ -345,6 +349,32 @@ function createController(
     keepPending(isUncertainFinanceOutcome(res.code) ? LOST_RESPONSE_DETAIL : res.message)
   }
 
+  async function submitMovement(
+    commandType: 'record_opening_settlement' | 'record_owner_transfer',
+    key: string,
+    send: () => Promise<FinanceResult<string>>,
+  ) {
+    sync()
+    if (snapshot.marker || snapshot.activity !== 'idle') return
+    const marker = { commandType, idempotencyKey: key, startedAt: new Date().toISOString() } as const
+    if (!savePendingFinanceCommandMarker(userId, companyId, marker)) {
+      reportBlockedBeforeSend(STORAGE_UNAVAILABLE_MESSAGE, null)
+      return
+    }
+    persisted = true
+    update({ marker, activity: 'submitting', detail: null, resolution: null })
+    handlers.onPendingMarkerChanged?.()
+    const res = await guard(send())
+    if (!isCurrent(commandType, key)) return
+    if (res.ok) return resolveMovement(commandType, key)
+    if (res.code === 'session_expired') return expireSession()
+    if (isDefinitiveRejection(res.code, false)) {
+      resolve(commandType, key, { tone: 'error', obligationId: null, message: res.message }, false)
+    } else {
+      keepPending(LOST_RESPONSE_DETAIL)
+    }
+  }
+
   return {
     subscribe(listener) {
       listeners.add(listener)
@@ -395,26 +425,13 @@ function createController(
     },
 
     async submitOpening(input) {
-      sync()
-      if (!service.recordOpeningSettlement || snapshot.marker || snapshot.activity !== 'idle') return
-      const key = input.idempotencyKey
-      const commandType = 'record_opening_settlement'
-      const marker = { commandType, idempotencyKey: key, startedAt: new Date().toISOString() } as const
-      if (!savePendingFinanceCommandMarker(userId, companyId, marker)) {
-        reportBlockedBeforeSend(STORAGE_UNAVAILABLE_MESSAGE, null)
-        return
+      if (service.recordOpeningSettlement) {
+        await submitMovement('record_opening_settlement', input.idempotencyKey, () => service.recordOpeningSettlement!(input))
       }
-      persisted = true
-      update({ marker, activity: 'submitting', detail: null, resolution: null })
-      handlers.onPendingMarkerChanged?.()
-      const res = await guard(service.recordOpeningSettlement(input))
-      if (!isCurrent(commandType, key)) return
-      if (res.ok) return resolveOpening(key)
-      if (res.code === 'session_expired') return expireSession()
-      if (isDefinitiveRejection(res.code, false)) {
-        resolve(commandType, key, { tone: 'error', obligationId: null, message: res.message }, false)
-      } else {
-        keepPending(LOST_RESPONSE_DETAIL)
+    },
+    async submitTransfer(input) {
+      if (service.recordOwnerTransfer) {
+        await submitMovement('record_owner_transfer', input.idempotencyKey, () => service.recordOwnerTransfer!(input))
       }
     },
     async submitObligation(attempt) {
@@ -495,8 +512,8 @@ function createController(
         return
       }
       if (res.data.status === 'completed') {
-        if (res.data.commandType === 'record_opening_settlement') {
-          resolveOpening(key)
+        if (res.data.commandType === 'record_opening_settlement' || res.data.commandType === 'record_owner_transfer') {
+          resolveMovement(res.data.commandType, key)
         } else if (res.data.commandType === 'record_financial_settlement') {
           resolveSettlement(key, res.data.result, true)
         } else {
@@ -521,7 +538,7 @@ function createController(
       keepPending(
         res.data.status === 'in_progress'
           ? IN_PROGRESS_DETAIL
-          : commandType === 'record_opening_settlement'
+          : commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer'
             ? 'O movimento pode estar em trânsito. Verifique novamente ou cancele a tentativa.'
             : commandType === 'record_financial_settlement'
               ? NOT_FOUND_SETTLEMENT_DETAIL
@@ -554,8 +571,8 @@ function createController(
         return
       }
       if (res.data.outcome === 'completed') {
-        if (res.data.commandType === 'record_opening_settlement') {
-          resolveOpening(key)
+        if (res.data.commandType === 'record_opening_settlement' || res.data.commandType === 'record_owner_transfer') {
+          resolveMovement(res.data.commandType, key)
         } else if (res.data.commandType === 'record_financial_settlement') {
           resolveSettlement(key, res.data.result, true)
         } else {
