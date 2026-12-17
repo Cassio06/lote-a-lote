@@ -14,7 +14,7 @@ Cássio retira 50% do lucro e deixa 50% na empresa, mas só depois que o lote se
 
 ## O que não muda
 
-- Lucro por peça no mês da venda (D-06), divisão do custo por pesos (D-04), meses fechados, recorde e rankings (D-19, D-24).
+- O cálculo do resultado por peça no mês da venda (D-06), que sai do Início mas continua em Análises, a divisão do custo por pesos (D-04), meses fechados, recorde e rankings (D-19, D-24).
 - As medidas de recuperação do BI-03 (D-22). O Lucro livre é uma medida nova ao lado delas.
 
 ## O que não pode acontecer
@@ -74,15 +74,15 @@ Em cada lote:
 ```
 Lote PC Gamer              R$ 3.000
 Recuperado  ██████░░░░     R$ 1.900 (63%)
-Faltam R$ 1.100 para o lucro livre começar
-Lucro das peças vendidas   R$ 400
-Lucro livre                R$ 0
+Faltam R$ 1.100 para começar a dar lucro
+Lucro do lote              R$ 0
+Resultado das peças        R$ 400
 ```
 
 No Início:
 
 ```
-Lucro livre do mês         R$ 900
+Lucro do mês               R$ 900
 Despesas gerais           −R$ 100
 Para dividir               R$ 800
   Sua parte (50%)          R$ 400   retirado R$ 150 · disponível R$ 250
@@ -90,7 +90,9 @@ Para dividir               R$ 800
                            [Registrar retirada]
 ```
 
-**Lucro livre é o número em destaque no Início.** O cartão atual "Lucro do mês" passa a se chamar "Resultado das peças vendidas" e fica em segundo plano, com a explicação de que não é dinheiro disponível. O cálculo dele não muda.
+**O cartão "Lucro do mês" e o gráfico "Lucro por mês" do Início passam a usar a regra nova** (pedido de Cássio em 17/12/2026). A venda de uma peça só aparece no lucro do mês depois que o lote dela estiver pago. "Lucro livre" é o nome da regra neste documento; na tela, o nome é "Lucro do mês" e, no lote, "Lucro do lote".
+
+O cálculo antigo, preço menos custo da peça, passa a se chamar "Resultado das peças vendidas". Ele sai do Início e fica no detalhe do lote e em Análises. Margem, retorno sobre o custo e a frase de comparação com o mês anterior, que dependem dele, deixam o Início ou passam a usar o número novo. Meses que vieram da planilha não têm lote e mantêm o lucro registrado nela, com essa indicação no gráfico.
 
 Os dois blocos seguem a direção visual D-21 e funcionam a partir de 320 px.
 
@@ -109,8 +111,8 @@ Os dois blocos seguem a direção visual D-21 e funcionam a partir de 320 px.
 
 | Caminho | Vantagem | Custo |
 |---|---|---|
-| **A. Medida nova ao lado do lucro (escolhido por Cássio)** | Responde quanto retirar e mantém a avaliação de cada peça | Dois números para explicar |
-| B. Trocar o lucro oficial | Um número só | Reescreve meses fechados, recorde e rankings e esconde peça vendida no prejuízo |
+| **A. Regra nova no Lucro do mês, com o resultado por peça em Análises (pedido de Cássio)** | Responde quanto retirar e mantém a avaliação de cada peça | O resultado por peça precisa de nome próprio em Análises |
+| B. Trocar também fechamentos, recorde e rankings | Um número só em todo o app | Reescreve meses fechados, recorde e rankings e esconde peça vendida no prejuízo |
 | C. Dividir o lucro por peça na hora da venda | Retirada mais cedo | Pode tirar dinheiro de um lote que termina no prejuízo |
 
 ## Entregas
