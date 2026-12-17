@@ -1,10 +1,10 @@
-import type { Bi04CompetenceMonthView, Bi04InProgressLotHighlight } from '../../analytics'
+import { formatBrlCents } from '../../domain/acquisitions'
+import type { HomeProfitMonth, Bi04ResultSection, Bi04CompetenceMonthView, Bi04InProgressLotHighlight } from '../../analytics'
 import { shiftMonth } from './dashboardModel'
 import { formatPercent, type MetricDisplay } from '../analytics/analyticsModel'
 import {
   describeAmount,
   describeKnownAmount,
-  describeRatio,
 } from '../analytics/acquisition-performance/performanceModel'
 
 export const AGE_RANGES = [
@@ -32,6 +32,21 @@ function monthName(point: Bi04CompetenceMonthView) {
 export function isPartialMonth(point: Bi04CompetenceMonthView): boolean {
   return point.closingStatus !== 'closed' ||
     (point.coverageStatus !== 'complete' && point.coverageStatus !== 'zero_activity_confirmed')
+}
+
+/** Reusa as proteções de fechamento da comparação, sem recorrer ao lucro por peça. */
+export function homeProfitPoints(result: Bi04ResultSection, months: readonly HomeProfitMonth[] | null) {
+  const byMonth = new Map(months?.map(m => [m.competenceKey, m]))
+  function adapt(point: Bi04CompetenceMonthView): Bi04CompetenceMonthView {
+    const month = byMonth.get(point.competenceKey)
+    const profit = month?.profit
+    const elapsedOnly = point.closingStatus === 'open_partial' && point.coverageStatus === 'partial_period'
+    return { ...point, realizedProfit: !profit ? { status: 'unavailable', value: null, reason: 'no_data' }
+      : elapsedOnly && profit.status === 'available'
+        ? { status: 'partial', knownValue: profit.value, knownRecordCount: 1, unavailableRecordCount: 0, reason: 'partial_period_coverage' }
+        : profit }
+  }
+  return { ...result, focusMonth: result.focusMonth && adapt(result.focusMonth), series: result.series.map(adapt) }
 }
 
 export function profitComparison(
@@ -66,18 +81,20 @@ export function homeSummary(
   const month = monthName(point)
   const title = month[0]!.toLocaleUpperCase('pt-BR') + month.slice(1)
   const qualifier = isPartialMonth(point) ? ' (parcial)' : ''
-  if (comparison.delta === 0n) return `${title}${qualifier} tem o mesmo lucro realizado de ${comparison.previous}.`
+  if (comparison.delta === 0n) return `${title}${qualifier} tem o mesmo lucro de ${comparison.previous}.`
   const direction = comparison.delta > 0n ? 'acima' : 'abaixo'
-  return `${title}${qualifier} está ${comparison.percent} ${direction} de ${comparison.previous} em lucro realizado.`
+  return `${title}${qualifier} está ${comparison.percent} ${direction} de ${comparison.previous} em lucro.`
 }
 
 export interface ActiveLotView {
   readonly paid: MetricDisplay
   readonly remaining: MetricDisplay
-  readonly netRecovery: MetricDisplay
-  /** Sem pagamento, não existe base para o percentual: já vem resolvido com o texto de ausência. */
-  readonly percent: MetricDisplay
-  readonly status: { readonly text: string; readonly tone: 'covered' | 'not-covered' | 'neutral' }
+  readonly recovered: string
+  readonly percent: bigint | null
+  readonly progress: number
+  readonly profit: string
+  readonly status: string
+  readonly partial: boolean
 }
 
 /** Saldo de principal a pagar: sem obrigação registrada nunca vira R$ 0,00 como dívida zerada. */
@@ -95,32 +112,24 @@ function describeRemaining(metric: Bi04InProgressLotHighlight['principalRemainin
   return describeAmount(metric)
 }
 
-/**
- * Leitura de um lote ativo para o Início. Só traduz o que o BI-03 já entrega: o valor pago é
- * qualificado pela lacuna do principal e a recuperação líquida pela lacuna do caixa. O rótulo de
- * cobertura fala do principal pago, nunca de quitação, e fica parcial quando algum dos dois é incompleto.
- */
 export function activeLotView(lot: Bi04InProgressLotHighlight): ActiveLotView {
-  const noPayment = lot.principalPaidCents <= 0n
-  // Com lacuna no principal, zero pago não prova que não houve pagamento: só "registrado" quando a leitura é completa.
-  const absence = lot.principalIncompleteReason === null ? 'Sem pagamento registrado' : 'Sem pagamento comprovado'
-  const incomplete = lot.cashIncompleteReason !== null || lot.principalIncompleteReason !== null
-  const covered = lot.paidPrincipalRecovery.currentlyCovered
-  const qualify = (text: string) => (incomplete ? `${text} (parcial)` : text)
-  const status: ActiveLotView['status'] = noPayment
-    ? { text: absence, tone: 'neutral' }
-    : covered === null
-      ? { text: 'Sem prova de cobertura', tone: 'neutral' }
-      : covered
-        ? { text: qualify('Pago já voltou'), tone: 'covered' }
-        : { text: qualify('Pago ainda não voltou'), tone: 'not-covered' }
+  const entry = lot.lotProfit
+  const goal = entry?.goalCents
+  const recovered = entry?.recoveredCents
+  const remaining = entry?.remainingCents
+  const paid = describeKnownAmount(lot.principalPaidCents, lot.principalIncompleteReason)
+  const absence = lot.principalIncompleteReason ? 'Sem pagamento comprovado' : 'Sem pagamento registrado'
+  const percent = goal && goal > 0n && recovered !== undefined
+    ? (recovered * 100n + (recovered < 0n ? -goal : goal) / 2n) / goal : null
   return {
-    paid: describeKnownAmount(lot.principalPaidCents, lot.principalIncompleteReason),
+    paid: lot.principalPaidCents === 0n ? { ...paid, text: absence, spoken: absence } : paid,
     remaining: describeRemaining(lot.principalRemainingCents),
-    netRecovery: describeKnownAmount(lot.netRecoveryCents, lot.cashIncompleteReason),
-    percent: noPayment
-      ? { tone: 'unavailable', text: absence, note: '', spoken: absence }
-      : describeRatio(lot.recoveryOverPrincipalPaidPercent),
-    status,
+    recovered: recovered === undefined ? 'Indisponível' : formatBrlCents(recovered),
+    percent,
+    progress: percent === null || percent < 0n ? 0 : percent > 100n ? 100 : Number(percent),
+    profit: entry?.profitCents == null ? 'Indisponível' : formatBrlCents(entry.profitCents),
+    status: remaining == null ? 'Meta indisponível' : remaining === 0n ? 'Lote pago'
+      : `Faltam ${formatBrlCents(remaining)} para começar a dar lucro`,
+    partial: !!entry?.gaps.length,
   }
 }

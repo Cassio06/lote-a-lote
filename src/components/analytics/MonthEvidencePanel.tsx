@@ -240,7 +240,7 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
           <Stat label="Custo reconhecido">
             <MetricText display={describeMoney(row.cost)} showNote />
           </Stat>
-          <Stat label="Lucro por mês de referência" note="Antes de despesas gerais (base do recorde)">
+          <Stat label="Resultado das peças vendidas" note="Antes de despesas gerais (base do recorde)">
             <MetricText display={profit} showNote />
           </Stat>
           <Stat label="Margem">
@@ -262,7 +262,7 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
                       ? row.resultAfterGeneralExpenses.reason
                       : 'legacy_expense_deduction_disabled_pending_mig03_d11_d18'
                   ]
-                : 'Não são deduzidas do lucro por mês de referência. Entram apenas no cartão separado de resultado após despesas gerais quando o fechamento atesta a cobertura.'
+                : 'Não são deduzidas do resultado das peças vendidas. Entram apenas no cartão separado de resultado após despesas gerais quando o fechamento atesta a cobertura.'
             }
           >
             {formatBrlCents(row.generalExpensesReferenceCents)}
@@ -278,7 +278,7 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
           {row.source === 'operational' ? (
             <Stat
               label="Resultado após despesas gerais"
-              note="Indicador separado do lucro por mês de referência (política v1)."
+              note="Indicador separado do resultado das peças vendidas (política v1)."
             >
               <MetricText
                 display={describeResultAfterGeneralExpenses(row.resultAfterGeneralExpenses)}
@@ -324,7 +324,7 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
           )}
           {hasCostIssue ? (
             <p className={SMALL_TEXT}>
-              Custo ainda não apurado em parte dos registros: o lucro do mês soma só o que é
+              Custo ainda não apurado em parte dos registros: o resultado das peças vendidas soma só o que é
               conhecido.
             </p>
           ) : null}
@@ -443,7 +443,7 @@ function OperationalOrigin({
                 {unit.originAcquisitionTitle ?? 'sem aquisição de origem'}
               </p>
               <p className="text-sm tabular-nums">
-                <span className="text-[var(--hm-text-secondary)]">Lucro: </span>
+                <span className="text-[var(--hm-text-secondary)]">Resultado das peças vendidas: </span>
                 <MetricText display={describeMoney(unit.profit)} />
                 <span className="ml-2 text-xs text-[var(--hm-text-secondary)]">
                   {UNIT_COST_BASIS_STATE_LABELS[unit.costBasisState]}

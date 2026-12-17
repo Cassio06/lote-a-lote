@@ -216,7 +216,7 @@ export function buildHomeProfit(
     const knownCount = (history?.count ?? 0) - missing + (lot ? 1 : 0)
     const value = (history?.profit ?? 0n) + (lot?.profitCents ?? 0n)
     const notes: string[] = []
-    if (missing) notes.push(`${missing} venda(s) sem custo na planilha.`)
+    if (missing) notes.push(`${missing} ${missing === 1 ? 'venda' : 'vendas'} sem custo na planilha.`)
     if (lot?.partial) notes.push('Dados incompletos dos lotes. Só entram os valores conhecidos.')
     const profit: MetricValue<bigint> = missing && !knownCount
       ? { status: 'unavailable', value: null, reason: 'cost_unknown' }

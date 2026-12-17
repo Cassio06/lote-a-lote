@@ -62,7 +62,7 @@ export function ResultHero({
     <Card
       id="hm-dash-result"
       title="Resultado por mês de venda"
-      description={`Fonte: ${sourceLabel(result.source)}. Lucro segue o mês da venda, não a data do dinheiro.`}
+      description={`Fonte: ${sourceLabel(result.source)}. O resultado segue o mês da venda, não a data do dinheiro.`}
     >
       <ScopeNote scope={result.filterScope} />
       {point ? (
@@ -84,7 +84,7 @@ export function ResultHero({
           </div>
 
           <div>
-            <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">Lucro realizado em {monthLabelLong(point.competenceKey)}</p>
+            <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">Resultado das peças vendidas em {monthLabelLong(point.competenceKey)}</p>
             <FigureValue figure={metricFigure(point.realizedProfit, isConfirmedZero(point))} size="hero" note={point.realizedProfit.status === 'unavailable'} />
             <p className={`mt-1 ${MUTED}`}>{PERIOD_COVERAGE_STATUS_LABELS[point.coverageStatus]}</p>
           </div>
@@ -153,7 +153,7 @@ function profitDeltaFigure(left: Bi04CompetenceMonthView, right: Bi04CompetenceM
     return {
       state: 'unavailable',
       text: 'Indisponível',
-      note: 'Escolha dois meses diferentes para calcular a diferença de lucro.',
+      note: 'Escolha dois meses diferentes para calcular a diferença de resultado.',
       negative: false,
     }
   }
@@ -164,7 +164,7 @@ function profitDeltaFigure(left: Bi04CompetenceMonthView, right: Bi04CompetenceM
     return {
       state: 'unavailable',
       text: 'Indisponível',
-      note: `Diferença exige dois meses fechados com lucro completo (${blockers.join('; ')}).`,
+      note: `Diferença exige dois meses fechados com resultado completo (${blockers.join('; ')}).`,
       negative: false,
     }
   }
@@ -173,7 +173,7 @@ function profitDeltaFigure(left: Bi04CompetenceMonthView, right: Bi04CompetenceM
   if (delta === 0n) {
     return moneyFigure(0n, {
       confirmedZero: true,
-      note: `Zero confirmado · mesmo lucro realizado (${pairText}).`,
+      note: `Zero confirmado · mesmo resultado (${pairText}).`,
     })
   }
   if (delta > 0n) {
@@ -223,7 +223,7 @@ function ComparisonColumn({
       </div>
       <p className={MUTED}>{PERIOD_COVERAGE_STATUS_LABELS[point.coverageStatus]}</p>
       <dl className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
-        <Fact label="Lucro realizado" figure={metricFigure(point.realizedProfit, zero)} />
+        <Fact label="Resultado das peças vendidas" figure={metricFigure(point.realizedProfit, zero)} />
         <Fact
           label="Receita líquida"
           figure={metricFigure(point.netRevenue, zero)}
@@ -315,7 +315,7 @@ function MonthComparison({
           </div>
           <dl className="grid min-w-0 grid-cols-1">
             <Fact
-              label={`Diferença de lucro (${monthLabel(right.competenceKey)} − ${monthLabel(left.competenceKey)})`}
+              label={`Diferença de resultado (${monthLabel(right.competenceKey)} − ${monthLabel(left.competenceKey)})`}
               figure={profitDeltaFigure(left, right)}
             />
           </dl>
@@ -343,15 +343,15 @@ export function SeriesPanel({
   return (
     <Card
       id="hm-dash-series"
-      title="Lucro e cobertura por mês"
+      title="Resultado das peças vendidas e cobertura por mês"
       description={`${describeWindow(series[0]!.competenceKey, series[series.length - 1]!.competenceKey)} · ${plural(periodSummary.closedCompleteMonthCount, 'mês completo', 'meses completos')}, ${periodSummary.partialOrUnverifiedMonthCount} parcial(is) ou não verificado(s), ${periodSummary.noDataMonthCount} sem registro`}
     >
       <dl className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-3">
-        <Fact label="Lucro do período" figure={metricFigure(periodSummary.realizedProfit)} />
+        <Fact label="Resultado das peças vendidas" figure={metricFigure(periodSummary.realizedProfit)} />
         <Fact label="Receita líquida do período" figure={metricFigure(periodSummary.netRevenue)} />
         <Fact label="Margem do período" figure={percentFigure(periodSummary.marginPercent)} />
       </dl>
-      <ul aria-label="Lucro realizado por mês" className="flex min-w-0 flex-col gap-1.5">
+      <ul aria-label="Resultado das peças vendidas por mês" className="flex min-w-0 flex-col gap-1.5">
         {series.map((point) => {
           const figure = metricFigure(point.realizedProfit, isConfirmedZero(point))
           const revenue = metricFigure(point.netRevenue, isConfirmedZero(point))
@@ -369,7 +369,7 @@ export function SeriesPanel({
                 <span className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                   <span className="text-sm font-bold text-[var(--hm-text)]">{monthLabel(point.competenceKey)}</span>
                   <span className="min-w-0 text-right">
-                    <span className="sr-only">Lucro: </span>
+                    <span className="sr-only">Resultado das peças vendidas: </span>
                     <span
                       className={`text-sm font-bold break-words tabular-nums ${figure.state === 'unavailable' ? 'text-[var(--hm-text-secondary)] italic' : figure.negative ? 'hm-bi-loss-text' : 'text-[var(--hm-text)]'}`}
                     >

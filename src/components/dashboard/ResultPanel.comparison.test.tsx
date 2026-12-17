@@ -53,7 +53,7 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
       />,
     )
 
-    await screen.findByRole('heading', { name: 'Lucro e cobertura por mês' })
+    await screen.findByRole('heading', { name: 'Resultado das peças vendidas e cobertura por mês' })
     expect(service.calls).toHaveLength(1)
 
     const toggle = screen.getByRole('button', { name: 'Comparar meses' })
@@ -93,14 +93,14 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
     expect(plain(colB)).toContain('Cobertura completa')
     expect(plain(colB)).toContain(brl(-47_000n))
 
-    const deltaCard = within(region).getByText('Diferença de lucro (mai/2026 − mar/2026)').closest('div')!
+    const deltaCard = within(region).getByText('Diferença de resultado (mai/2026 − mar/2026)').closest('div')!
     expect(deltaCard.querySelector('[data-state]')).toHaveAttribute('data-state', 'value')
     expect(plain(deltaCard)).toContain(brl(-287_000n))
 
     // Ordem invertida: diferença positiva explícita.
     await user.selectOptions(leftSelect, '2026-05')
     await user.selectOptions(rightSelect, '2026-03')
-    const positiveDelta = within(region).getByText('Diferença de lucro (mar/2026 − mai/2026)').closest('div')!
+    const positiveDelta = within(region).getByText('Diferença de resultado (mar/2026 − mai/2026)').closest('div')!
     expect(plain(positiveDelta)).toContain(`+${brl(287_000n)}`)
   })
 
@@ -117,19 +117,19 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
 
     const colFeb = within(region).getByRole('article', { name: /Mês de referência: fevereiro de 2026/i })
     expect(plain(colFeb)).toContain('Sem vendas confirmadas no período (zero verificado)')
-    const febProfit = within(colFeb).getByText('Lucro realizado').closest('div')!
+    const febProfit = within(colFeb).getByText('Resultado das peças vendidas').closest('div')!
     expect(febProfit.querySelector('[data-state]')).toHaveAttribute('data-state', 'confirmed_zero')
     expect(plain(febProfit)).toContain(brl(0n))
     expect(plain(febProfit)).toContain('Zero confirmado')
 
-    const deltaFromZero = within(region).getByText('Diferença de lucro (mar/2026 − fev/2026)').closest('div')!
+    const deltaFromZero = within(region).getByText('Diferença de resultado (mar/2026 − fev/2026)').closest('div')!
     expect(deltaFromZero.querySelector('[data-state]')).toHaveAttribute('data-state', 'value')
     expect(plain(deltaFromZero)).toContain(`+${brl(240_000n)}`)
 
     // Março e abril empatam em R$ 2.400,00: diferença zero confirmada.
     await user.selectOptions(leftSelect, '2026-03')
     await user.selectOptions(rightSelect, '2026-04')
-    const tiedDelta = within(region).getByText('Diferença de lucro (abr/2026 − mar/2026)').closest('div')!
+    const tiedDelta = within(region).getByText('Diferença de resultado (abr/2026 − mar/2026)').closest('div')!
     expect(tiedDelta.querySelector('[data-state]')).toHaveAttribute('data-state', 'confirmed_zero')
     expect(plain(tiedDelta)).toContain(brl(0n))
     expect(plain(tiedDelta)).toContain('Zero confirmado')
@@ -148,11 +148,11 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
     const colJul = within(region).getByRole('article', { name: /Mês comparado: julho de 2026/i })
     expect(plain(colJul)).toContain('Mês em andamento / parcial')
     expect(plain(colJul)).toContain('Cobertura parcial (período em andamento e custo incompleto)')
-    expect(within(colJul).getByText('Lucro realizado').closest('div')!.querySelector('[data-state]')).toHaveAttribute(
+    expect(within(colJul).getByText('Resultado das peças vendidas').closest('div')!.querySelector('[data-state]')).toHaveAttribute(
       'data-state',
       'partial',
     )
-    const partialDelta = within(region).getByText('Diferença de lucro (jul/2026 − mar/2026)').closest('div')!
+    const partialDelta = within(region).getByText('Diferença de resultado (jul/2026 − mar/2026)').closest('div')!
     expect(partialDelta.querySelector('[data-state]')).toHaveAttribute('data-state', 'unavailable')
     expect(plain(partialDelta)).toContain('Indisponível')
     expect(plain(partialDelta)).toContain('jul/2026')
@@ -160,14 +160,14 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
 
     // 2) Mês sem fechamento informado (jun/2026)
     await user.selectOptions(rightSelect, '2026-06')
-    const unconfirmedDelta = within(region).getByText('Diferença de lucro (jun/2026 − mar/2026)').closest('div')!
+    const unconfirmedDelta = within(region).getByText('Diferença de resultado (jun/2026 − mar/2026)').closest('div')!
     expect(unconfirmedDelta.querySelector('[data-state]')).toHaveAttribute('data-state', 'unavailable')
     expect(plain(unconfirmedDelta)).toContain('jun/2026')
     expect(plain(unconfirmedDelta)).toContain('Fechamento não informado')
 
     // 3) Mês fechado mas sem verificação de cobertura (jan/2026)
     await user.selectOptions(rightSelect, '2026-01')
-    const unverifiedDelta = within(region).getByText('Diferença de lucro (jan/2026 − mar/2026)').closest('div')!
+    const unverifiedDelta = within(region).getByText('Diferença de resultado (jan/2026 − mar/2026)').closest('div')!
     expect(unverifiedDelta.querySelector('[data-state]')).toHaveAttribute('data-state', 'unavailable')
     expect(plain(unverifiedDelta)).toContain('jan/2026')
     expect(plain(unverifiedDelta)).toContain('Cobertura não verificada')
@@ -176,19 +176,19 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
     await user.selectOptions(rightSelect, '2025-12')
     const colDec = within(region).getByRole('article', { name: /Mês comparado: dezembro de 2025/i })
     expect(plain(colDec)).toContain('Sem cobertura / sem registros no período')
-    expect(within(colDec).getByText('Lucro realizado').closest('div')!.querySelector('[data-state]')).toHaveAttribute(
+    expect(within(colDec).getByText('Resultado das peças vendidas').closest('div')!.querySelector('[data-state]')).toHaveAttribute(
       'data-state',
       'unavailable',
     )
     expect(plain(colDec)).not.toContain(brl(0n))
-    const noDataDelta = within(region).getByText('Diferença de lucro (dez/2025 − mar/2026)').closest('div')!
+    const noDataDelta = within(region).getByText('Diferença de resultado (dez/2025 − mar/2026)').closest('div')!
     expect(noDataDelta.querySelector('[data-state]')).toHaveAttribute('data-state', 'unavailable')
     expect(plain(noDataDelta)).toContain('dez/2025')
     expect(plain(noDataDelta)).toContain('Sem cobertura / sem registros no período')
 
     // 5) Mesma competência selecionada nos dois seletores
     await user.selectOptions(rightSelect, '2026-03')
-    const sameDelta = within(region).getByText('Diferença de lucro (mar/2026 − mar/2026)').closest('div')!
+    const sameDelta = within(region).getByText('Diferença de resultado (mar/2026 − mar/2026)').closest('div')!
     expect(sameDelta.querySelector('[data-state]')).toHaveAttribute('data-state', 'unavailable')
     expect(plain(sameDelta)).toContain('Escolha dois meses diferentes')
   })
@@ -212,7 +212,7 @@ describe('BI-04 · comparação de competências no Painel (ResultPanel)', () =>
 
     await user.click(screen.getByRole('button', { name: 'Comparar meses' }))
     const { region } = getComparisonControls()
-    const deltaCard = within(region).getByText('Diferença de lucro (abr/2026 − mar/2026)').closest('div')!
+    const deltaCard = within(region).getByText('Diferença de resultado (abr/2026 − mar/2026)').closest('div')!
     expect(deltaCard.querySelector('[data-state]')).toHaveAttribute('data-state', 'value')
     expect(plain(deltaCard)).toContain(`+${brl(2n)}`)
   })

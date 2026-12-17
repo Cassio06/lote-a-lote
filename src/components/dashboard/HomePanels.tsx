@@ -16,7 +16,6 @@ import {
   formatDay,
   metricFigure,
   optionalMoneyFigure,
-  percentFigure,
   plural,
   unavailableFigure,
   type Figure,
@@ -48,12 +47,13 @@ function figureNote(figure: Figure | null, ...extra: readonly (string | null | u
 }
 
 /**
- * Topo do Início: lucro (pela data da venda) e caixa (pela data do pagamento) nunca se misturam e
+ * Topo do Início: lucro por lote e caixa (pela data do pagamento) nunca se misturam e
  * ficam em indicadores separados. Valor sem dado aparece como indisponível, com o motivo, nunca como zero.
  */
-export function HomeIndicators({ result, finance, showResult = true, consolidated = false }: {
+export function HomeIndicators({ result, finance, ignoredFilters, showResult = true, consolidated = false }: {
   result: Bi04ResultSection
   finance: Bi04FinanceSection
+  ignoredFilters: string
   showResult?: boolean
   /** Valores somados da planilha e do app: a contagem de unidades não é apurada. */
   consolidated?: boolean
@@ -80,7 +80,7 @@ export function HomeIndicators({ result, finance, showResult = true, consolidate
       label: 'Lucro do mês',
       value: profit?.text ?? 'Indisponível',
       note: profit
-        ? figureNote(profit, 'Pela data da venda', variation)
+        ? figureNote(profit, 'Só conta lotes já pagos', variation, ignoredFilters && `Não usa os filtros de ${ignoredFilters}`)
         : 'Nenhum mês com vendas conferidas neste recorte',
     })
   }
@@ -91,8 +91,6 @@ export function HomeIndicators({ result, finance, showResult = true, consolidate
   })
   const others: readonly { label: string; figure: Figure | null; note?: string | null }[] = showResult && point ? [
     { label: 'Receita líquida', figure: metricFigure(point.netRevenue, zero), note: consolidated ? null : plural(point.soldUnitCount, 'unidade vendida', 'unidades vendidas') },
-    { label: 'Margem', figure: percentFigure(point.marginPercent) },
-    { label: 'Retorno sobre o custo', figure: percentFigure(point.roiPercent) },
   ] : []
   const visible = others.filter(({ figure }) => figure && figure.state !== 'unavailable')
   const unavailable = others.filter(({ figure }) => figure?.state === 'unavailable')
@@ -131,18 +129,18 @@ export function HomeProfitChart({ result, businessDate }: { result: Bi04ResultSe
     partial: isPartialMonth(month),
   }))
   const { position, ticks, zero } = profitChartScale(points.map(({ value }) => value))
-  if (points.every(({ value }) => value === null)) return <p className={SMALL}>Sem dados de lucro no período.</p>
+  if (points.every(({ value }) => value === null)) return <p className={SMALL}>Sem dados de resultado no período.</p>
   return (
     <section className={HOME_CARD} aria-labelledby={id}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={id} className={HOME_TITLE}>Lucro realizado por mês</h2>
+        <h2 id={id} className={HOME_TITLE}>Resultado das peças vendidas por mês</h2>
         <span className={SMALL}>Em R$ {points.some(({ partial, value }) => partial && value !== null) ? '· * Parcial' : ''}</span>
       </div>
       <div className="mt-5 flex min-w-0 gap-2 pb-6 sm:mt-8" aria-hidden="true">
         <div className="relative h-44 w-11 shrink-0 sm:h-60 sm:w-14">
           {ticks.map((tick) => (
             <span key={String(tick)} style={{ bottom: `${position(tick)}%` }} className={`absolute right-0 translate-y-1/2 whitespace-nowrap tabular-nums ${SMALL}`}>
-              {AXIS_NUMBER.format(Number(tick) / 100)}
+              {AXIS_NUMBER.format(`${tick}e-2` as `${number}`)}
             </span>
           ))}
         </div>
@@ -162,7 +160,7 @@ export function HomeProfitChart({ result, businessDate }: { result: Bi04ResultSe
                       style={{ bottom: `${Math.max(at, zero)}%` }}
                       className={`absolute inset-x-0 mb-1 hidden text-center tabular-nums sm:block ${SMALL}`}
                     >
-                      {AXIS_NUMBER.format(Number(value) / 100)}
+                      {AXIS_NUMBER.format(`${value}e-2` as `${number}`)}
                     </span>
                     <div
                       style={{ height: `${Math.abs(at - zero)}%`, bottom: `${Math.min(at, zero)}%` }}
@@ -177,7 +175,7 @@ export function HomeProfitChart({ result, businessDate }: { result: Bi04ResultSe
         </div>
       </div>
       {points.length > 0 ? (
-        <ul aria-label="Valores de lucro realizado por mês" className="sr-only">
+        <ul aria-label="Valores de resultado das peças vendidas por mês" className="sr-only">
           {points.map(({ month, partial, value }) => (
             <li key={month.competenceKey}>
               {monthLabelLong(month.competenceKey)}{partial && value !== null ? ' (parcial)' : ''} · {displayValue(value, formatBrlCents)}
@@ -249,7 +247,7 @@ export function HomeActiveLots({ section, onNavigate }: { section: Bi04Bi03Panel
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1">
           <h2 id={id} className={HOME_TITLE}>Lotes ativos</h2>
-          <InfoHint label="Sobre a recuperação dos lotes">Mostra se o que já foi pago pelo lote voltou em caixa e quanto ainda falta pagar. Não indica que a dívida acabou.</InfoHint>
+          <InfoHint label="Sobre a recuperação dos lotes">A meta inclui a compra inteira e o frete de entrada. Lote pago significa que esse valor voltou, mesmo com parcelas a pagar.</InfoHint>
         </div>
         <button type="button" className="min-h-11 cursor-pointer text-sm font-semibold text-[var(--hm-action)]" onClick={() => onNavigate(section.drillDown)}>
           Ver todos os lotes <span aria-hidden="true">→</span>
@@ -263,11 +261,23 @@ export function HomeActiveLots({ section, onNavigate }: { section: Bi04Bi03Panel
             { label: 'Lote', cell: ({ lot }) => <span className="font-medium break-words">{lot.title}</span> },
             { label: 'Pago', numeric: true, cell: ({ view }) => <LotFigure display={view.paid} /> },
             { label: 'Falta pagar', numeric: true, cell: ({ view }) => <LotFigure display={view.remaining} /> },
-            { label: 'Recuperação líquida (caixa)', numeric: true, cell: ({ view }) => <LotFigure display={view.netRecovery} /> },
-            { label: 'Recuperado sobre o pago', numeric: true, cell: ({ view }) => <LotFigure display={view.percent} /> },
+            { label: 'Recuperado', numeric: true, cell: ({ lot, view }) => (
+              <div className="ml-auto max-w-52 whitespace-normal break-words tabular-nums">
+                {view.recovered}{view.percent !== null ? ` (${view.percent}%)` : ''}{view.partial && ' (parcial)'}
+                {view.percent !== null && (
+                  <progress aria-label={`Recuperado do lote ${lot.title}`} max={100}
+                    aria-valuenow={view.progress}
+                    value={view.progress}
+                    className="block h-2 w-full accent-[var(--hm-action)]" />
+                )}
+              </div>
+            ) },
+            { label: 'Lucro do lote', numeric: true, cell: ({ view }) => (
+              <span className="whitespace-normal break-words tabular-nums">{view.profit}{view.partial && ' (parcial)'}</span>
+            ) },
             { label: 'Situação', cell: ({ view }) => (
-              <span className={`inline-block rounded-full px-2.5 py-1 text-xs ${view.status.tone === 'covered' ? 'hm-badge-action' : view.status.tone === 'not-covered' ? 'hm-badge-attention' : 'hm-surface-subtle'}`}>
-                {view.status.text}
+              <span className="inline-block max-w-48 whitespace-normal text-xs">
+                {view.status}{view.partial && ' (parcial)'}
               </span>
             ) },
           ]} />

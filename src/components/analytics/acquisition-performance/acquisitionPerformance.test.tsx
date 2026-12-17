@@ -143,6 +143,9 @@ describe('BI-03 · desempenho das aquisições', () => {
       await loaded()
       await user.click(screen.getByRole('tab', { name: /Em andamento/ }))
       const detail = await openFicha(user, 'Lote parcelado')
+      const profit = within(detail).getByRole('region', { name: 'Lucro do lote' })
+      expect(profit).toHaveTextContent('Meta')
+      expect(profit).toHaveTextContent('Recuperado')
 
       await waitFor(() => expect(screen.getByRole('heading', { name: 'Ficha · Lote parcelado' })).toHaveFocus())
       expect(statValue(detail, 'Valor contratado')).toContain('R$ 1.000,00')
@@ -286,7 +289,7 @@ describe('BI-03 · desempenho das aquisições', () => {
     const realized = within(card).getByRole('region', { name: 'Realizado' })
     const projection = within(card).getByRole('region', { name: 'Projeção · não é lucro realizado' })
     expect(projection).toHaveAttribute('data-variant', 'projected')
-    expect(statValue(realized, 'Lucro realizado')).toContain('R$ 200,00')
+    expect(statValue(realized, 'Resultado das peças vendidas')).toContain('R$ 200,00')
     expect(statValue(projection, 'Resultado projetado')).toContain('R$ 150,00')
     expect(text(realized)).not.toContain('R$ 150,00')
   })
@@ -514,4 +517,21 @@ describe('BI-03 · desempenho das aquisições', () => {
     await loaded()
     expect(text(excluded(LOTS.term))).toContain('Motivo não reconhecido pela tela (motivo_novo)')
   })
+})
+
+it('mostra a recuperação de R$ 340 sobre R$ 970 antes do capital e caixa', async () => {
+  const report = createFixtureReport()
+  const entries = report.lotProfit.entries.map(entry => entry.id !== LOTS.installment ? entry : {
+    ...entry, goalCents: 97000n, recoveredCents: 34000n, remainingCents: 63000n, profitCents: 0n, paidSince: null,
+  })
+  const service = createFixtureBi03Service({}, async () => ok({ ...report, lotProfit: { ...report.lotProfit, entries } }))
+  const { user } = renderPanel({}, service)
+  await loaded()
+  const detail = await openFicha(user, 'Lote parcelado')
+  const profit = within(detail).getByRole('region', { name: 'Lucro do lote' })
+  expect(statValue(profit, 'Meta')).toContain('R$ 970,00')
+  expect(statValue(profit, 'Recuperado')).toContain('R$ 340,00')
+  expect(statValue(profit, 'Falta recuperar')).toContain('R$ 630,00')
+  expect(statValue(profit, 'Lucro do lote')).toContain('R$ 0,00')
+  expect(text(detail).indexOf('Lucro do lote')).toBeLessThan(text(detail).indexOf('Capital e caixa'))
 })
