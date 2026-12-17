@@ -271,7 +271,7 @@ export function HomeActiveLots({ section, onNavigate }: { section: Bi04Bi03Panel
                   <progress aria-label={`Recuperado do lote ${lot.title}`} max={100}
                     aria-valuenow={view.progress}
                     value={view.progress}
-                    className="block h-2 w-full accent-[var(--hm-action)]" />
+                    className="mt-1 block h-2 w-full appearance-none overflow-hidden rounded-full bg-[var(--hm-track)] [&::-moz-progress-bar]:bg-[var(--hm-gain)] [&::-webkit-progress-bar]:bg-[var(--hm-track)] [&::-webkit-progress-value]:bg-[var(--hm-gain)]" />
                 )}
               </div>
             ) },
