@@ -19,6 +19,35 @@ import type {
 } from '../domain/sales'
 import type { PreSaleCostOrigin } from '../domain/technicalEvents'
 
+export type OwnerTransferKind = 'withdrawal' | 'contribution'
+
+export interface OwnerTransfer {
+  readonly id: string
+  readonly kind: OwnerTransferKind
+  readonly amountCents: MoneyCents
+  readonly effectiveDate: string
+  readonly paymentMethod: PaymentMethod | null
+  readonly note: string | null
+  readonly reversalOf: string | null
+  readonly reason: string | null
+}
+
+export type OwnerTransferInput = {
+  readonly companyId: string
+  readonly idempotencyKey: string
+} & (
+  | Pick<OwnerTransfer, 'kind' | 'amountCents' | 'effectiveDate' | 'paymentMethod' | 'note'>
+  | { readonly reversalOf: string; readonly reason: string }
+)
+
+export interface OwnerTransferStatement {
+  readonly companyId: string
+  readonly startDate: string
+  readonly endDate: string
+  readonly events: readonly OwnerTransfer[]
+  readonly months: Readonly<Record<string, { withdrawnCents: string; contributedCents: string }>>
+}
+
 export interface OpeningEvent {
   readonly writeOff: boolean
   readonly id: string
@@ -62,7 +91,7 @@ export type OpeningSettlementInput = {
   | { readonly kind: 'reverse'; readonly reversalOf: string; readonly reason: string }
 )
 
-export type FinanceCommandType = 'record_opening_settlement' | 'create_financial_obligation' | 'record_financial_settlement'
+export type FinanceCommandType = 'record_opening_settlement' | 'record_owner_transfer' | 'create_financial_obligation' | 'record_financial_settlement'
 
 export type FinanceErrorCode =
   | 'session_expired'
@@ -227,6 +256,10 @@ export interface CashFilteredTotals extends CashSummaryTotals {
     readonly opening_payment?: AggregateMoneyCents
     readonly opening_receipt_reversal?: AggregateMoneyCents
     readonly opening_payment_reversal?: AggregateMoneyCents
+    readonly owner_contribution?: AggregateMoneyCents
+    readonly owner_withdrawal?: AggregateMoneyCents
+    readonly owner_contribution_reversal?: AggregateMoneyCents
+    readonly owner_withdrawal_reversal?: AggregateMoneyCents
     readonly exchange_boot_receipt?: AggregateMoneyCents
   }
 }
@@ -347,6 +380,7 @@ export interface RecordSettlementResult {
 
 export type ReconciledFinanceCommand =
   | { readonly status: 'completed'; readonly commandType: 'record_opening_settlement' }
+  | { readonly status: 'completed'; readonly commandType: 'record_owner_transfer' }
   | { readonly status: 'in_progress' }
   | { readonly status: 'not_found' }
   | { readonly status: 'abandoned' }
@@ -363,6 +397,7 @@ export type ReconciledFinanceCommand =
 
 export type AbandonedFinanceCommand =
   | { readonly outcome: 'completed'; readonly commandType: 'record_opening_settlement' }
+  | { readonly outcome: 'completed'; readonly commandType: 'record_owner_transfer' }
   | { readonly outcome: 'abandoned' }
   | {
       readonly outcome: 'completed'
@@ -548,6 +583,8 @@ export type FinanceExport =
     })
 
 export interface FinanceService {
+  queryOwnerTransfers?(companyId: string, startDate: string, endDate: string): Promise<FinanceResult<OwnerTransferStatement>>
+  recordOwnerTransfer?(input: OwnerTransferInput): Promise<FinanceResult<string>>
   queryOpeningSettlements?(companyId: string, positionDate?: string): Promise<FinanceResult<OpeningStatement>>
   recordOpeningSettlement?(input: OpeningSettlementInput): Promise<FinanceResult<string>>
   queryOverview(

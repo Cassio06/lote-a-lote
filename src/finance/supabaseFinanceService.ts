@@ -46,6 +46,7 @@ import type {
   ManagerialMonthlyResultSlice,
   ManagerialResultQuery,
   ManagerialSaleAdjustmentEntry,
+  OwnerTransferStatement,
   OpeningStatement,
   ReconciledFinanceCommand,
   RecordSettlementInput,
@@ -199,6 +200,10 @@ interface RawOverviewPayload {
       readonly opening_payment?: number | string
       readonly opening_receipt_reversal?: number | string
       readonly opening_payment_reversal?: number | string
+      readonly owner_contribution?: number | string
+      readonly owner_withdrawal?: number | string
+      readonly owner_contribution_reversal?: number | string
+      readonly owner_withdrawal_reversal?: number | string
       readonly exchange_boot_receipt?: number | string
     }
   }
@@ -727,6 +732,48 @@ function mapSupabaseFinanceError(
 
 export function createSupabaseFinanceService(client: SupabaseClient): FinanceService {
   return {
+    async queryOwnerTransfers(companyId, startDate, endDate) {
+      const failure = 'Não foi possível consultar retiradas e aportes.'
+      try {
+        const { data, error } = await client.rpc('query_owner_transfers', {
+          p_company_id: companyId, p_start_date: startDate, p_end_date: endDate,
+        })
+        if (error) return mapSupabaseFinanceError(error, failure)
+        const statement = data as OwnerTransferStatement
+        if (statement.companyId !== companyId || statement.startDate !== startDate || statement.endDate !== endDate ||
+          !Array.isArray(statement.events) || !statement.events.every(row =>
+            row.id && (row.kind === 'withdrawal' || row.kind === 'contribution') &&
+            row.effectiveDate >= startDate && row.effectiveDate <= endDate && parseMoneyCents(row.amountCents) > 0
+          )) return { ok: false, code: 'unknown', message: failure }
+        for (const total of Object.values(statement.months)) {
+          parseAggregateMoneyCents(total.withdrawnCents)
+          parseAggregateMoneyCents(total.contributedCents)
+        }
+        return { ok: true, data: statement }
+      } catch {
+        return { ok: false, code: 'network', message: failure }
+      }
+    },
+
+    async recordOwnerTransfer(input) {
+      const { data, error } = await client.rpc('record_owner_transfer', {
+        p_company_id: input.companyId, p_idempotency_key: input.idempotencyKey,
+        ...('reversalOf' in input
+          ? { p_reversal_of: input.reversalOf, p_reason: input.reason }
+          : { p_kind: input.kind, p_amount_cents: input.amountCents, p_effective_date: input.effectiveDate,
+              p_payment_method: input.paymentMethod, p_note: input.note }),
+      })
+      if (error?.code === '22023') {
+        return { ok: false, code: 'validation', message: error.message === 'invalid_transfer_date'
+          ? 'Use uma data até hoje e posterior ao corte de abertura.'
+          : 'Movimento recusado. Confira os dados e os estornos já registrados.' }
+      }
+      const failure = 'Não foi possível confirmar o movimento do titular.'
+      if (error) return mapSupabaseFinanceError(error, failure)
+      if (!data?.eventId || data.companyId !== input.companyId) return { ok: false, code: 'unknown', message: failure }
+      return { ok: true, data: data.eventId }
+    },
+
     async queryOpeningSettlements(companyId, positionDate) {
       const failure = 'Não foi possível consultar os saldos de abertura.'
       try {
@@ -912,6 +959,10 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
                 opening_payment: parseAggregateMoneyCents(payload.cash_filtered.by_origin.opening_payment ?? 0),
                 opening_receipt_reversal: parseAggregateMoneyCents(payload.cash_filtered.by_origin.opening_receipt_reversal ?? 0),
                 opening_payment_reversal: parseAggregateMoneyCents(payload.cash_filtered.by_origin.opening_payment_reversal ?? 0),
+                owner_contribution: parseAggregateMoneyCents(payload.cash_filtered.by_origin.owner_contribution ?? 0),
+                owner_withdrawal: parseAggregateMoneyCents(payload.cash_filtered.by_origin.owner_withdrawal ?? 0),
+                owner_contribution_reversal: parseAggregateMoneyCents(payload.cash_filtered.by_origin.owner_contribution_reversal ?? 0),
+                owner_withdrawal_reversal: parseAggregateMoneyCents(payload.cash_filtered.by_origin.owner_withdrawal_reversal ?? 0),
                 exchange_boot_receipt: parseAggregateMoneyCents(
                   payload.cash_filtered.by_origin.exchange_boot_receipt ?? 0,
                 ),
@@ -1391,7 +1442,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
           }
         }
 
-        if (commandType === 'record_opening_settlement') {
+        if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer') {
           return { ok: true, data: { status: 'completed', commandType } }
         }
         if (commandType === 'create_financial_obligation') {
@@ -1451,7 +1502,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         }
 
         if (row.outcome === 'completed' && row.execution_id && row.response_payload) {
-          if (commandType === 'record_opening_settlement') {
+          if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer') {
             return { ok: true, data: { outcome: 'completed', commandType } }
           }
           if (commandType === 'create_financial_obligation') {

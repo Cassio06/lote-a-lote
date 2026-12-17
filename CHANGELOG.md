@@ -2,6 +2,9 @@
 
 ## Em planejamento
 
+### FIN-02 · Retiradas e aportes · 17/12/2026
+O Financeiro agora registra retiradas e aportes do titular, com totais mensais e estorno pelo motivo informado. Esses movimentos afetam apenas o caixa.
+
 ### BI-05 · Lucro depois da recuperação do lote · 17/12/2026
 
 - O Início mostra o que excedeu a compra e o frete de entrada, conforme o dinheiro volta. O prejuízo confirmado entra no mês do encerramento. Com dados incompletos, o cartão avisa e não desconta a perda.

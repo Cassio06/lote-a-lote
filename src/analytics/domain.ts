@@ -102,6 +102,10 @@ const CANONICAL_CASH_DIRECTION_BY_ORIGIN: Record<CashEntryOrigin, 'inflow' | 'ou
   opening_payment: 'outflow',
   opening_receipt_reversal: 'outflow',
   opening_payment_reversal: 'inflow',
+  owner_contribution: 'inflow',
+  owner_withdrawal: 'outflow',
+  owner_contribution_reversal: 'outflow',
+  owner_withdrawal_reversal: 'inflow',
 }
 
 // =============================================================================

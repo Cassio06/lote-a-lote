@@ -613,6 +613,49 @@ async function main() {
       throw new Error(`P1.2: estado da obrigação no Postgres diverge: ${JSON.stringify(oldestOb)}`)
     }
 
+    // FIN-02. O extrato e os totais devem acompanhar o estorno sem apagar o original.
+    async function checkTransferTargets() {
+      const small = await cdp.eval(`Array.from(document.querySelectorAll(
+        '#owner-transfers button, #owner-transfers input, form[aria-labelledby="owner-form-title"] :is(button,input,select,textarea)'
+      )).filter(el => {
+        const rect = el.getBoundingClientRect()
+        return rect.width < 44 || rect.height < 44
+      }).map(el => el.id || el.textContent)`)
+      if (small.length) throw new Error('FIN-02: alvos menores que 44px: ' + small.join(', '))
+    }
+    for (const [kind, amount, note] of [
+      ['withdrawal', '999999999999,99', 'W'.repeat(500)],
+      ['contribution', '500,00', 'Aporte sintético'],
+    ]) {
+      await clickButtonByText(cdp, 'Retirada ou aporte')
+      await waitForSelector(cdp, '#owner-amount')
+      await setInputValueBySelector(cdp, '#owner-kind', kind)
+      await setInputValueBySelector(cdp, '#owner-amount', amount)
+      await setInputValueBySelector(cdp, '#owner-method', 'pix')
+      await setInputValueBySelector(cdp, '#owner-note', note)
+      await assertNoHorizontalOverflow(cdp, 'FIN-02 formulário a 320px', true)
+      await checkTransferTargets()
+      await clickButtonByText(cdp, 'Confirmar movimento')
+      await waitForText(cdp, note)
+      await assertNoHorizontalOverflow(cdp, 'FIN-02 histórico a 320px', true)
+    }
+    await clickButtonByText(cdp, 'Desfazer', '#owner-transfers li:last-child')
+    await waitForSelector(cdp, '#owner-reason')
+    await setInputValueBySelector(cdp, '#owner-reason', 'Correção sintética')
+    await assertNoHorizontalOverflow(cdp, 'FIN-02 confirmação a 320px', true)
+    await checkTransferTargets()
+    await clickButtonByText(cdp, 'Confirmar estorno', '#owner-transfers')
+    await waitForText(cdp, 'Motivo: Correção sintética')
+    const totals = await cdp.eval(`Array.from(document.querySelectorAll('#owner-transfers dd'), el => el.textContent)`)
+    if (totals.length !== 2 || totals[0].replace(/\s/g, '') !== 'R$0,00' || totals[1].replace(/\s/g, '') !== 'R$500,00') {
+      throw new Error(`FIN-02: totais divergentes após estorno: ${JSON.stringify(totals)}`)
+    }
+    for (const width of [320, 390, 1024, 1280]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: width < 768 })
+      await assertNoHorizontalOverflow(cdp, 'FIN-02 histórico e estorno a ' + width + 'px')
+      await checkTransferTargets()
+    }
+
     // Verificação complementar em desktop 1280x800
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 1280,

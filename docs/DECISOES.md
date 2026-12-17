@@ -38,6 +38,9 @@ Registro inicial de 11/12/2026, vinculado à seção 16 do [documento mestre](..
 ## Confirmações de Cássio · 17/12/2026
 
 - **D-28 · lucro só depois do lote pago:** no Início, "Lucro do mês" e "Lucro por mês" só contam um lote depois que o dinheiro recebido cobrir o valor dele, com o frete de entrada. Vale para os lotes já cadastrados. Venda a prazo conta no recebimento. O resultado por peça da D-06 continua em Análises, nos fechamentos, no recorde e nos rankings, com o nome "Resultado das peças vendidas". Cássio faz a divisão entre ele e a empresa por conta própria; o app não divide nem registra retiradas. O prejuízo de um lote encerrado é descontado do lucro do mês em que ele encerrou. [Desenho](superpowers/specs/2026-12-17-lucro-apos-lote-pago-design.md) · [Contrato](tarefas/BI-05-LUCRO-APOS-LOTE-PAGO.md)
+- **D-29 · retiradas e aportes do titular:** retirada é dinheiro que sai da empresa para Cássio, e aporte é dinheiro dele que entra. Os dois mudam o caixa e não contam como venda, despesa nem lucro. Um erro se desfaz com estorno, e o histórico fica guardado. O app só registra, sem mover dinheiro. [Contrato](tarefas/FIN-02-RETIRADAS-E-APORTES.md)
+- **D-30 · ordem da evolução empresarial:** backup, retiradas e aportes, categorias de despesa com DAS e recorrentes, caixinhas e reserva tributária configurável, faturamento do ano e limite por regime, simulador, menu menor e depois fornecedores, documentos, patrimônio mensal, DRE, fechamento ampliado, pacote do contador, Início, compra enxuta e custo de garantias. O Início mantém o lucro da D-28, e a DRE mostrará o lucro de cada venda.
+- **D-13 · ativação do backup:** Cássio autorizou ativar agora a cópia diária no Cloudflare R2, sem esperar o servidor próprio.
 
 ## Liberação de FND-01 · 11/12/2026
 

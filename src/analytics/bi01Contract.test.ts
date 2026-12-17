@@ -45,6 +45,21 @@ function signedCents(value: number): SignedMoneyCents {
 const SYNTHETIC_COMPANY_ID = '11111111-1111-4111-8111-111111111111'
 const SYNTHETIC_SHA256 = 'a'.repeat(64)
 
+it('FIN-02 · mês só com movimentos do titular altera o caixa sem atividade operacional ou lacunas', () => {
+  const report = buildOperationalMonthlyAnalytics({
+    companyId: SYNTHETIC_COMPANY_ID, businessDate: '2026-06-20', timezone: 'America/Sao_Paulo', saleUnits: [],
+    cashEntries: [
+      { cashEntryId: '1', effectiveDate: '2026-05-02', direction: 'outflow', origin: 'owner_withdrawal', amountCents: cents(80000) },
+      { cashEntryId: '2', effectiveDate: '2026-05-02', direction: 'inflow', origin: 'owner_contribution', amountCents: cents(50000) },
+      { cashEntryId: '3', effectiveDate: '2026-05-02', direction: 'inflow', origin: 'owner_withdrawal_reversal', amountCents: cents(80000) },
+      { cashEntryId: '4', effectiveDate: '2026-05-02', direction: 'outflow', origin: 'owner_contribution_reversal', amountCents: cents(50000) },
+    ],
+  }, { source: 'operational', startMonth: '2026-05', endMonth: '2026-05' })
+  expect(report.competenceSeries[0]?.coverageStatus).toBe('no_data')
+  expect(report.cashSeries).toMatchObject({ status: 'available', totalEntryCount: 4, totalNetCashFlowCents: 0n,
+    unattributedCash: { entryCount: 0 } })
+})
+
 function makeUnit(
   overrides: Partial<OperationalSaleUnitRecord> & {
     readonly saleId: string

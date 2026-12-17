@@ -16,6 +16,20 @@ function createMockSupabaseClient(
   } as unknown as SupabaseClient
 }
 
+it('FIN-02 · rejeita histórico de outra empresa e envia só alvo e motivo no estorno', async () => {
+  const client = createMockSupabaseClient(async fn => ({
+    error: null, data: fn === 'record_owner_transfer' ? { eventId: 'reversal', companyId: 'comp-1' }
+      : { companyId: 'comp-2', startDate: '2026-11-01', endDate: '2026-11-30', months: {}, events: [] },
+  }))
+  const service = createSupabaseFinanceService(client)
+  expect(await service.queryOwnerTransfers!('comp-1', '2026-11-01', '2026-11-30')).toMatchObject({ ok: false })
+  expect(await service.recordOwnerTransfer!({ companyId: 'comp-1', idempotencyKey: 'key',
+    reversalOf: 'original', reason: 'Correção' })).toEqual({ ok: true, data: 'reversal' })
+  expect(client.rpc).toHaveBeenCalledWith('record_owner_transfer', {
+    p_company_id: 'comp-1', p_idempotency_key: 'key', p_reversal_of: 'original', p_reason: 'Correção',
+  })
+})
+
 describe('FIN-01 · Serviço Supabase financeiro (precisão BigInt, cobertura e matriz de erros)', () => {
   it('converte totais agregados acima de Number.MAX_SAFE_INTEGER e cobertura da aquisição sem perda de centavos', async () => {
     const client = createMockSupabaseClient(async () => ({

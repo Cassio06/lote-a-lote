@@ -56,6 +56,7 @@ export type Bi03GapReason =
   | 'cash_entry_without_origin_link'
   | 'exchange_origin_not_proven'
   | 'conflicting_duplicate_cash_entry'
+  | 'owner_transfer_not_attributable'
   | 'opening_balance_not_attributable'
   | 'general_expense_not_attributable'
   | 'unexpected_cash_direction'
@@ -90,6 +91,7 @@ export const BI03_GAP_REASON_LABELS: Record<Bi03GapReason, string> = {
   cash_entry_without_origin_link: 'Lançamento de caixa sem vínculo com aquisição',
   exchange_origin_not_proven: 'Volta de troca sem aquisição de origem comprovada',
   conflicting_duplicate_cash_entry: 'Lançamento duplicado com conteúdo divergente (ignorado)',
+  owner_transfer_not_attributable: 'Movimento do titular sem atribuição a lote',
   opening_balance_not_attributable: 'Saldo de abertura sem atribuição a lote',
   general_expense_not_attributable: 'Despesa geral da empresa não é atribuível a um lote',
   unexpected_cash_direction: 'Direção do lançamento incompatível com a origem (ignorado)',

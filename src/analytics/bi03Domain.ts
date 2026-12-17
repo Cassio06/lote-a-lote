@@ -236,6 +236,10 @@ const EXPECTED_DIRECTION: Record<string, 'inflow' | 'outflow'> = {
   opening_payment: 'outflow',
   opening_receipt_reversal: 'outflow',
   opening_payment_reversal: 'inflow',
+  owner_contribution: 'inflow',
+  owner_withdrawal: 'outflow',
+  owner_contribution_reversal: 'outflow',
+  owner_withdrawal_reversal: 'inflow',
 }
 
 function cashFingerprint(entry: OperationalCashEntryRecord): string {
@@ -366,6 +370,12 @@ export function classifyBi03CashEntries(dataset: Bi03Dataset, asOfDate: string):
         : { lots: new Set([lot]), unknownOrigin: false, found: true }
 
     switch (entry.origin) {
+      case 'owner_withdrawal':
+      case 'owner_contribution':
+      case 'owner_withdrawal_reversal':
+      case 'owner_contribution_reversal':
+        excluded('owner_transfer_not_attributable')
+        continue
       case 'opening_receipt':
       case 'opening_payment':
       case 'opening_receipt_reversal':
