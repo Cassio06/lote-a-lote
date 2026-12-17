@@ -32,15 +32,16 @@ Cássio retira 50% do lucro e deixa 50% na empresa, mas só depois que o lote se
 3. **Lucro livre** = recuperado − meta, nunca abaixo de zero.
 4. **Lucro livre do mês** = lucro livre no fim do mês − lucro livre no fim do mês anterior. Uma devolução pode deixá-lo negativo.
 5. Peça recebida em troca continua no lote de origem.
+6. **Vale para os lotes já cadastrados.** O cálculo usa todas as compras, vendas e recebimentos que já estão no app, desde o primeiro. Não é preciso recadastrar nada.
 
 ### Divisão
 
-6. **Para dividir** = lucro livre do mês − despesas gerais do mês − saldo negativo trazido do mês anterior. Se der negativo, ninguém recebe e a diferença passa para o mês seguinte.
-7. Sua parte começa em 50% e é configurável. A mudança vale do mês escolhido em diante. Centavo ímpar fica com a empresa.
-8. **Disponível** = soma das suas partes − retiradas. Se um lançamento posterior deixar o valor negativo, ele aparece como "a compensar" e sai das próximas partes.
-9. O mês atual entra na conta, marcado como parcial.
-10. A retirada tem data, valor, forma e observação. Sai do caixa, não é despesa e não reduz lucro. Para corrigir, registra-se um estorno; nada é apagado.
-11. O app avisa, sem bloquear, quando a retirada passa do disponível, quando o caixa não cobre ou quando não sobra o suficiente para as contas dos próximos 30 dias.
+7. **Para dividir** = lucro livre do mês − despesas gerais do mês − saldo negativo trazido do mês anterior. Se der negativo, ninguém recebe e a diferença passa para o mês seguinte.
+8. Sua parte começa em 50% e é configurável. A mudança vale do mês escolhido em diante. Centavo ímpar fica com a empresa.
+9. **Disponível** = soma das suas partes − retiradas. Se um lançamento posterior deixar o valor negativo, ele aparece como "a compensar" e sai das próximas partes.
+10. O mês atual entra na conta, marcado como parcial.
+11. A retirada tem data, valor, forma e observação. Sai do caixa, não é despesa e não reduz lucro. Para corrigir, registra-se um estorno; nada é apagado.
+12. O app avisa, sem bloquear, quando a retirada passa do disponível, quando o caixa não cobre ou quando não sobra o suficiente para as contas dos próximos 30 dias.
 
 ## Exemplos que viram teste
 
@@ -53,6 +54,10 @@ Cássio retira 50% do lucro e deixa 50% na empresa, mas só depois que o lote se
 | 3 | R$ 700 | R$ 3.900 | R$ 900 | R$ 700 |
 
 Se no mês 4 houver devolução de R$ 1.000, o acumulado cai para R$ 2.900, o lucro livre volta a zero e o mês 4 fica em −R$ 900.
+
+**Lote já cadastrado de R$ 930, com uma peça vendida e recebida por R$ 940** (caso relatado por Cássio em 17/12/2026, supondo que não haja frete nem taxas)
+
+Lucro livre: R$ 10. O que entrar das demais peças do lote, já sem taxas e despesas, é todo lucro livre. O resultado daquela peça continua sendo R$ 940 menos o custo atribuído a ela, em segundo plano.
 
 **Divisão**
 
@@ -85,6 +90,8 @@ Para dividir               R$ 800
                            [Registrar retirada]
 ```
 
+**Lucro livre é o número em destaque no Início.** O cartão atual "Lucro do mês" passa a se chamar "Resultado das peças vendidas" e fica em segundo plano, com a explicação de que não é dinheiro disponível. O cálculo dele não muda.
+
 Os dois blocos seguem a direção visual D-21 e funcionam a partir de 320 px.
 
 ## Escolhas do Claude, para Cássio conferir
@@ -93,7 +100,7 @@ Os dois blocos seguem a direção visual D-21 e funcionam a partir de 320 px.
 - **Venda com peças de lotes diferentes:** o dinheiro recebido é dividido pelo preço de cada peça na venda, fechando os centavos. Hoje o BI-03 deixa esse caixa sem lote. A divisão vale só para o Lucro livre.
 - **Estoque antigo, da abertura, sem lote:** cada peça funciona como um lote próprio e a meta é o custo dela. Peça com custo desconhecido não gera lucro livre até o custo ser informado.
 - **Valores da abertura:** contas antigas recebidas ou perdidas não entram no lucro livre nem na divisão.
-- **Início da divisão:** Cássio escolhe o mês inicial. Retiradas e lucro livre anteriores ficam de fora, porque já foram acertados por fora do app.
+- **Início da divisão:** Cássio escolhe o mês inicial. O mês pode ser dezembro de 2026. Retiradas e lucro livre de meses anteriores ficam fora da divisão, porque já foram acertados por fora do app. As vendas anteriores continuam contando para pagar cada lote.
 - **Despesas gerais** entram pelo mês a que pertencem, mesmo ainda não pagas.
 - **Lote sem valor contratado** ou com dado incompleto aparece como "não dá para calcular" ou "parcial", com o motivo, e nunca como zero.
 - **Meses passados são recalculados** quando um lançamento antigo muda. O fechamento mensal não congela o lucro livre.
