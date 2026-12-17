@@ -33,7 +33,6 @@
     border: 0;
     font-size: .75rem;
     color: var(--hm-text-muted);
-    white-space: nowrap;
   }
   .hm-profit .hm-table tbody td.hm-profit-month { display: contents; }
   .hm-profit-name { order: 1; flex: 1 1 0; min-width: 0; font-size: .875rem; color: var(--hm-text); overflow-wrap: anywhere; }
