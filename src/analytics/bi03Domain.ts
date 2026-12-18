@@ -225,6 +225,7 @@ const EXPECTED_DIRECTION: Record<string, 'inflow' | 'outflow'> = {
   acquisition_freight: 'outflow',
   direct_item_cost: 'outflow',
   general_expense: 'outflow',
+  general_expense_reversal: 'inflow',
   reservation_receipt: 'inflow',
   reservation_refund: 'outflow',
   sale_receipt: 'inflow',
@@ -354,7 +355,7 @@ export function classifyBi03CashEntries(dataset: Bi03Dataset, asOfDate: string):
       excluded('unexpected_cash_direction')
       continue
     }
-    if (entry.origin === 'general_expense') {
+    if (entry.origin === 'general_expense' || entry.origin === 'general_expense_reversal') {
       excluded('general_expense_not_attributable')
       continue
     }
