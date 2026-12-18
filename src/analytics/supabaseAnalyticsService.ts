@@ -316,6 +316,7 @@ interface RawPeriodClosingEvidenceSnapshot {
 interface RawPeriodClosingReviewPayload {
   checklist?: readonly ClosingChecklistItem[]
   checklist_fingerprint?: string
+  checklist_blocked?: boolean
   readonly contract_version: typeof BI01_CLOSING_CONTRACT_VERSION
   readonly company_id: string
   readonly source: ConcreteAnalyticsDataSource
@@ -708,7 +709,11 @@ export function normalizePeriodClosingReviewPayload(raw: unknown): PeriodClosing
       : null,
     closingHistoryCount: Number(payload.closing_history_count ?? 0),
     ...(payload.checklist && payload.checklist_fingerprint
-      ? { checklist: { items: payload.checklist, fingerprint: payload.checklist_fingerprint } }
+      ? { checklist: {
+          items: payload.checklist,
+          fingerprint: payload.checklist_fingerprint,
+          blocked: Boolean(payload.checklist_blocked),
+        } }
       : {}),
   }
 }
@@ -1288,8 +1293,7 @@ export function createSupabaseAnalyticsService(
       }
 
       try {
-        const rpc = input.checklistFingerprint ? 'confirm_bi01_period_closing_with_checklist' : 'confirm_bi01_period_closing'
-        const { data, error } = await client.rpc(rpc, {
+        const { data, error } = await client.rpc('confirm_bi01_period_closing_with_checklist', {
           p_company_id: normalizedCompanyId,
           p_idempotency_key: normalizedKey,
           p_source: input.source,
@@ -1299,10 +1303,8 @@ export function createSupabaseAnalyticsService(
           p_zero_activity_verified: Boolean(input.zeroActivityVerified),
           p_general_expenses_coverage_attested: Boolean(input.generalExpensesCoverageAttested),
           p_note: trimmedNote,
-          ...(input.checklistFingerprint ? {
-            p_checklist_fingerprint: input.checklistFingerprint,
-            p_checklist_acknowledged: Boolean(input.checklistAcknowledged),
-          } : {}),
+          p_checklist_fingerprint: input.checklistFingerprint ?? null,
+          p_checklist_acknowledged: Boolean(input.checklistAcknowledged),
         })
         if (error) {
           return mapSupabaseAnalyticsError(error)

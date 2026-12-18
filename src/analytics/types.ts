@@ -1141,6 +1141,8 @@ export interface PeriodClosingReview {
   readonly checklist?: {
     readonly items: readonly ClosingChecklistItem[]
     readonly fingerprint: string
+    /** Há item que impede o fechamento. `canClose` não considera a lista. */
+    readonly blocked: boolean
   }
 }
 

@@ -10,6 +10,20 @@ $$;
 
 revoke all on function internal.sale_invoice_was_reported(uuid,uuid,boolean) from public, anon, authenticated, service_role;
 
+-- get_sale_detail é security invoker e não alcança o schema internal. Este atalho confere o vínculo.
+create function public.query_sale_invoice_reported(p_company_id uuid, p_sale_id uuid)
+returns boolean language sql stable security definer set search_path = pg_catalog as $$
+  select internal.sale_invoice_was_reported(s.company_id, s.id, s.invoice_issued)
+  from public.sales s
+  where s.company_id = p_company_id and s.id = p_sale_id and exists (
+    select 1 from public.company_memberships m
+    where m.company_id = s.company_id and m.user_id = auth.uid() and m.status = 'active'
+  )
+$$;
+
+revoke all on function public.query_sale_invoice_reported(uuid,uuid) from public, anon, authenticated, service_role;
+grant execute on function public.query_sale_invoice_reported(uuid,uuid) to authenticated;
+
 do $$
 declare
   ddl text := pg_get_functiondef('public.get_sale_detail(uuid,uuid)'::regprocedure);
@@ -19,7 +33,7 @@ begin
     raise exception 'FEC-01: revisar detalhe da nota fiscal OBR-01';
   end if;
   execute replace(ddl, anchor, anchor || $patch$
-    'invoice_reported', internal.sale_invoice_was_reported(p_company_id, v_sale.id, v_sale.invoice_issued),
+    'invoice_reported', public.query_sale_invoice_reported(p_company_id, v_sale.id),
 $patch$);
 end $$;
 
@@ -181,12 +195,11 @@ begin
   ddl := replace(ddl, '  v_current_key text;', '  v_current_key text; v_checklist jsonb;');
   ddl := replace(ddl, anchor, $patch$
   v_checklist := internal.month_closing_items(p_company_id, p_competence_year, p_competence_month);
-  v_can_close := pg_catalog.jsonb_array_length(v_blocking_reasons) = 0
-    and not v_checklist @> '[{"status":"block"}]'::jsonb;
-$patch$);
+$patch$ || anchor);
   execute replace(ddl, '''can_close'', v_can_close,', $patch$
     'can_close', v_can_close,
     'checklist', v_checklist,
+    'checklist_blocked', v_checklist @> '[{"status":"block"}]'::jsonb,
     'checklist_fingerprint', internal.compute_command_request_hash(jsonb_build_object('items', v_checklist)),
 $patch$);
 end $$;
@@ -197,7 +210,8 @@ language sql stable security definer
 set search_path = pg_catalog
 as $$
   select jsonb_build_object('items', review->'checklist', 'fingerprint', review->'checklist_fingerprint',
-    'canClose', review->'can_close', 'blockingReasons', review->'blocking_reasons')
+    'canClose', (review->>'can_close')::boolean and not (review->>'checklist_blocked')::boolean,
+    'blockingReasons', review->'blocking_reasons')
   from public.review_bi01_period_closing(p_company_id, 'operational', p_year, p_month) review
 $$;
 
@@ -227,28 +241,30 @@ begin
 $signature$ || substr(ddl, strpos(ddl, 'RETURNS jsonb'));
   ddl := replace(ddl, '  v_note text;', '  v_note text; v_checklist jsonb;');
   ddl := replace(ddl, payload_anchor, $patch$
-  if p_checklist_fingerprint is not null or coalesce(p_checklist_acknowledged, false) then
+  if p_checklist_fingerprint is not null then
     v_request_payload := v_request_payload || jsonb_build_object(
       'checklist_fingerprint', p_checklist_fingerprint, 'checklist_acknowledged', coalesce(p_checklist_acknowledged, false));
   end if;
 
 $patch$ || payload_anchor);
   ddl := replace(ddl, gate, $patch$
-  v_checklist := internal.month_closing_items(p_company_id, p_competence_year, p_competence_month);
-  if v_checklist @> '[{"status":"block"}]'::jsonb then
-    raise exception 'month_closing_checklist_blocked' using errcode = 'P0409';
-  end if;
-  if p_checklist_fingerprint is not null and p_checklist_fingerprint is distinct from
-    internal.compute_command_request_hash(jsonb_build_object('items', v_checklist)) then
-    raise exception 'closing_evidence_stale: month checklist changed' using errcode = 'P0409';
-  end if;
-  if v_checklist @> '[{"status":"attention"}]'::jsonb then
-    if p_checklist_fingerprint is null or not coalesce(p_checklist_acknowledged, false)
-      or coalesce(v_note, '') !~ '[^[:space:]]' then
-      raise exception 'month_closing_justification_required' using errcode = '22023';
+  -- A lista só vale para quem a conferiu. Sem fingerprint, o fechamento é o do BI-01.
+  if p_checklist_fingerprint is not null then
+    v_checklist := internal.month_closing_items(p_company_id, p_competence_year, p_competence_month);
+    if v_checklist @> '[{"status":"block"}]'::jsonb then
+      raise exception 'month_closing_checklist_blocked' using errcode = 'P0409';
     end if;
-    if char_length(v_note) > 300 then
-      raise exception 'month_closing_justification_too_long' using errcode = '22023';
+    if p_checklist_fingerprint is distinct from
+      internal.compute_command_request_hash(jsonb_build_object('items', v_checklist)) then
+      raise exception 'closing_evidence_stale: month checklist changed' using errcode = 'P0409';
+    end if;
+    if v_checklist @> '[{"status":"attention"}]'::jsonb then
+      if not coalesce(p_checklist_acknowledged, false) or coalesce(v_note, '') !~ '[^[:space:]]' then
+        raise exception 'month_closing_justification_required' using errcode = '22023';
+      end if;
+      if char_length(v_note) > 300 then
+        raise exception 'month_closing_justification_too_long' using errcode = '22023';
+      end if;
     end if;
   end if;
 $patch$ || gate);
@@ -262,7 +278,7 @@ grant execute on function public.confirm_bi01_period_closing_with_checklist(
   uuid,text,text,integer,integer,text,boolean,boolean,text,text,boolean
 ) to authenticated;
 
--- Chamadas antigas continuam reconciliáveis e passam pela mesma regra para novos fechamentos.
+-- Chamadas antigas continuam reconciliáveis e fecham como antes do FEC-01.
 create or replace function public.confirm_bi01_period_closing(
   p_company_id uuid, p_idempotency_key text, p_source text, p_competence_year integer,
   p_competence_month integer, p_expected_evidence_fingerprint text, p_zero_activity_verified boolean default false,

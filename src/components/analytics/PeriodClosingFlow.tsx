@@ -205,8 +205,12 @@ export function PeriodClosingFlow({
   const hasPendingMarker = pendingSnapshot.marker !== null
   const pendingBusy = pendingSnapshot.activity !== 'idle'
 
+  // Sem a lista conferida não há fechamento por esta tela.
+  const checklist = review?.checklist
+  const canConfirm = Boolean(review?.canClose && checklist && !checklist.blocked)
+
   function handleConfirm() {
-    if (loading || !review || !review.canClose || hasPendingMarker || pendingBusy) {
+    if (loading || !review || !checklist || !canConfirm || hasPendingMarker || pendingBusy) {
       return
     }
     if (review.requiresZeroActivityAttestation && !zeroActivityVerified) {
@@ -241,10 +245,8 @@ export function PeriodClosingFlow({
           ? generalExpensesCoverageAttested
           : false,
         note: trimmedNote.length > 0 ? trimmedNote : null,
-        ...(review.checklist ? {
-          checklistFingerprint: review.checklist.fingerprint,
-          checklistAcknowledged,
-        } : {}),
+        checklistFingerprint: checklist.fingerprint,
+        checklistAcknowledged,
       },
       competenceKey: review.competenceKey,
       competenceLabel: monthLabelLong(review.competenceKey),
@@ -255,7 +257,7 @@ export function PeriodClosingFlow({
   const confirmDisabled =
     loading ||
     !review ||
-    !review.canClose ||
+    !canConfirm ||
     hasPendingMarker ||
     pendingBusy ||
     (needsJustification && (!checklistAcknowledged || !note.trim())) ||
@@ -316,12 +318,12 @@ export function PeriodClosingFlow({
         </p>
       ) : null}
 
-      {loadError ? (
+      {loadError || (review && !review.checklist) ? (
         <div role="alert" className="hm-surface flex flex-col items-start gap-3 rounded-xl p-4">
           <p className="text-sm font-semibold text-[var(--hm-text)]">
-            Não foi possível ler a evidência atual para fechamento
+            Não foi possível conferir o mês agora
           </p>
-          <p className="text-sm break-words text-[var(--hm-text-secondary)]">{loadError}</p>
+          {loadError && <p className="text-sm break-words text-[var(--hm-text-secondary)]">{loadError}</p>}
           <p className={SMALL_TEXT}>
             Sem leitura válida da evidência vigente, a confirmação permanece bloqueada.
           </p>
@@ -547,7 +549,7 @@ export function PeriodClosingFlow({
             </div>
           )}
 
-          {review.canClose ? (
+          {canConfirm ? (
             <div className="hm-surface flex min-w-0 flex-col gap-3 rounded-xl p-4">
               <p className="text-sm font-bold text-[var(--hm-text)]">
                 Etapa 2 · Atestações e confirmação
@@ -670,7 +672,7 @@ export function PeriodClosingFlow({
                 </button>
               </div>
             </div>
-          ) : (
+          ) : review.checklist ? (
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               <button
                 type="button"
@@ -689,7 +691,7 @@ export function PeriodClosingFlow({
                 <span>Atualizar evidência</span>
               </button>
             </div>
-          )}
+          ) : null}
         </div>
       ) : null}
     </section>

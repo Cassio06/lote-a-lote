@@ -13,7 +13,9 @@ type Check = {
   canClose: boolean
   blockingReasons: string[]
 }
-type Review = { evidence: { evidence_fingerprint: string }; checklist_fingerprint: string; can_close: boolean }
+type Review = {
+  evidence: { evidence_fingerprint: string }; checklist_fingerprint: string; can_close: boolean; checklist_blocked: boolean
+}
 
 beforeAll(() => db.connect())
 afterAll(() => db.end())
@@ -148,9 +150,16 @@ it('calcula todos os itens com dados sintéticos e isola a empresa', async () =>
     p_company_id: outsider.company, ...month,
   })).data?.items.every(item => item.status === 'ok')).toBe(true)
 
+  // get_sale_detail é security invoker: precisa rodar como authenticated, do jeito que o app chama.
+  const reported = async () => JSON.stringify(await rpc('get_sale_detail', { p_sale_id: sale.sale_id }))
+  expect(await reported()).toContain('"invoice_reported":false')
   await rpc('correct_sale_invoice', {
     p_idempotency_key: randomUUID(), p_sale_id: sale.sale_id, p_invoice_issued: false,
   })
+  expect(await reported()).toContain('"invoice_reported":true')
+  expect((await callRpc(db, outsider.user, 'query_sale_invoice_reported', {
+    p_company_id: owner.company, p_sale_id: sale.sale_id,
+  })).data).toBeNull()
   await document('purchase_invoice', 'acquisition', unknown.acquisition_id)
   const receipt = await document('payment_receipt', 'obligation', paid.obligation_id)
   await rpc('manage_fiscal_settings', { p_idempotency_key: randomUUID(),
@@ -162,25 +171,33 @@ it('calcula todos os itens com dados sintéticos e isola a empresa', async () =>
   expect(status((await checklist()).items).expense_receipt).toEqual(['attention', 1])
 })
 
-it('bloqueia compra tratável, inclusive pela assinatura antiga, e permite fechar após distribuir o custo', async () => {
+it('bloqueia compra tratável pela assinatura nova e permite fechar após distribuir o custo', async () => {
   const acquisition = await buy('pending')
   const first = await review()
-  expect(first.can_close).toBe(false)
+  expect(first).toMatchObject({ can_close: true, checklist_blocked: true })
+  expect((await checklist()).canClose).toBe(false)
   const submit = closeFields(first)
-  for (const result of [
-    await attempt('confirm_bi01_period_closing_with_checklist', submit),
-    await attempt('confirm_bi01_period_closing', legacyCloseFields(first)),
-  ]) {
-    expect(result.error).toMatchObject({ code: 'P0409', message: 'month_closing_checklist_blocked' })
-  }
+  expect((await attempt('confirm_bi01_period_closing_with_checklist', submit)).error)
+    .toMatchObject({ code: 'P0409', message: 'month_closing_checklist_blocked' })
   expect((await db.query('select from public.monthly_period_closings where company_id = $1', [owner.company])).rowCount).toBe(0)
   await command('complete_acquisition_cost_allocation', {
     p_acquisition_id: acquisition.acquisition_id, p_allocation_mode: 'manual',
     p_allocations: [{ item_id: acquisition.items[0]!.id, allocated_cost_cents: 100 }],
   })
-  expect((await review()).can_close).toBe(true)
+  expect(await review()).toMatchObject({ can_close: true, checklist_blocked: false })
+  expect((await checklist()).canClose).toBe(true)
   expect((await attempt('confirm_bi01_period_closing_with_checklist', submit)).error?.message).toContain('closing_evidence_stale')
   await rpc('confirm_bi01_period_closing_with_checklist', closeFields(await review()))
+})
+
+it('mantém a assinatura antiga como antes: a lista não a bloqueia nem exige justificativa', async () => {
+  await buy('pending')
+  const current = await review()
+  expect(current.checklist_blocked).toBe(true)
+  const closing = await rpc<{ closing_id: string; note: string | null }>(
+    'confirm_bi01_period_closing', { ...legacyCloseFields(current), p_note: null })
+  expect(closing.note).toBeNull()
+  expect((await db.query('select from public.monthly_period_closings where company_id = $1', [owner.company])).rowCount).toBe(1)
 })
 
 it('exige aceite e justificativa, grava uma única vez e reconcilia pelo comando existente', async () => {

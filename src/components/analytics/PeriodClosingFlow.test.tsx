@@ -93,8 +93,9 @@ describe('FEC-01 · lista de conferência do fechamento', () => {
     service.setNextReviewHandler(async (companyId, query) => {
       const result = await original(companyId, query)
       if (!result.ok) return result
-      return { ok: true, data: { ...result.data, canClose: !blocked, checklist: {
+      return { ok: true, data: { ...result.data, checklist: {
         fingerprint,
+        blocked,
         items: [
           { key: 'purchase_allocation', status: blocked ? 'block' : 'ok', target: 'purchases', count: Number(blocked), detail: null },
           { key: 'sale_invoice', status: 'attention', target: 'sales', count: 2, detail: null },
@@ -121,6 +122,32 @@ describe('FEC-01 · lista de conferência do fechamento', () => {
     expect(onOpenChecklistTarget).toHaveBeenCalledWith('purchases', '2026-06')
     expect(screen.getByRole('button', { name: 'Confirmar fechamento' })).toBeDisabled()
     expect(service.confirmCalls).toHaveLength(0)
+  })
+
+  it.each([
+    ['a leitura falha', false],
+    ['a resposta vem sem a lista', true],
+  ])('não deixa fechar quando %s', async (_case, answers) => {
+    const service = createFixturePeriodClosingService()
+    const original = service.reviewPeriodClosing.bind(service)
+    service.setNextReviewHandler(async (companyId, query) => {
+      const result = await original(companyId, query)
+      if (!answers || !result.ok) return { ok: false, code: 'network', message: 'Servidor indisponível.' }
+      const data = { ...result.data }
+      Reflect.deleteProperty(data, 'checklist')
+      return { ok: true, data }
+    })
+    const { user } = renderClosingSection({}, service)
+    await waitLoaded()
+    const panel = await openMonthEvidence(user, 'jun/2026', 'junho de 2026')
+    await user.click(within(panel).getByRole('button', { name: 'Conferir e fechar mês' }))
+
+    expect(await screen.findByText('Não foi possível conferir o mês agora')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Confirmar fechamento' })).not.toBeInTheDocument()
+    expect(service.confirmCalls).toHaveLength(0)
+
+    await user.click(screen.getByRole('button', { name: 'Ler evidência atualizada' }))
+    expect(await screen.findByRole('button', { name: 'Confirmar fechamento' })).toBeInTheDocument()
   })
 
   it('exige aceite explícito e justificativa não vazia e os envia com a revisão', async () => {

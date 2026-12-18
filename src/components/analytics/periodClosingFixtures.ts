@@ -699,6 +699,7 @@ export function createFixturePeriodClosingService(options?: {
           evidence,
           latestClosing,
           closingHistoryCount: historyCount,
+          checklist: { items: [], fingerprint: 'c'.repeat(64), blocked: false },
         },
       }
     },
