@@ -10,7 +10,6 @@ import type { HomeStockFeed } from './homeIndicatorsModel'
 const totals = { recommended: '1000', received: '25000', saved: '400', used: '0' }
 const boxes = (over: Partial<BoxStatement> = {}): BoxStatement => ({
   companyId: 'empresa', month: '2026-12',
-  hasConfirmedOpeningCash: true,
   balances: { free: '120000', tax_reserve: '40000', warranty_reserve: '0', emergency_reserve: '0', available_profit: '0' },
   basisPoints: 400, januaryRate: 400, period: totals, year: totals, missing: '60000', events: [], ...over,
 })
@@ -31,7 +30,7 @@ function show(props: Partial<Parameters<typeof HomeIndicators>[0]> = {}) {
   const queryCashBoxes = vi.fn<NonNullable<FinanceService['queryCashBoxes']>>(async () => ({ ok: true, data: boxes() }))
   const queryFiscalRevenue = vi.fn<NonNullable<FinanceService['queryFiscalRevenue']>>(async () => ({ ok: true, data: fiscal() }))
   render(<HomeIndicators companyId="empresa" timezone="America/Sao_Paulo" queryCashBoxes={queryCashBoxes}
-    queryFiscalRevenue={queryFiscalRevenue} stockFeed={feed()} onOpen={onOpen}
+    queryFiscalRevenue={queryFiscalRevenue} stockFeed={feed()} openingCashConfirmed onOpen={onOpen}
     onSessionExpired={onSessionExpired} {...props} />)
   return { onOpen, onSessionExpired, queryCashBoxes, queryFiscalRevenue }
 }
@@ -56,7 +55,7 @@ it('omite "Livre" quando não há dinheiro em caixinhas', async () => {
 })
 
 it('exibe a ressalva em vez do total dos movimentos quando falta saldo inicial conferido', async () => {
-  show({ queryCashBoxes: async () => ({ ok: true, data: { ...boxes(), hasConfirmedOpeningCash: false } }) })
+  show({ openingCashConfirmed: false })
   const caixa = await link(/^Caixa:/)
   expect(caixa).toHaveTextContent('Sem saldo inicial conferido, esse total não é o saldo do banco.')
   expect(caixa).not.toHaveTextContent(/R\$/)

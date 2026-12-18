@@ -15,22 +15,8 @@ const client = (response: { data?: unknown; error?: { code?: string; message?: s
 it('lê as caixinhas do mês pedido', async () => {
   const supabase = client({ data: statement })
   expect(await createCashBoxesReader(supabase)('empresa', '2026-12')).toEqual({ ok: true, data: statement })
+  expect(supabase.rpc).toHaveBeenCalledOnce()
   expect(supabase.rpc).toHaveBeenCalledWith('query_cash_boxes', { p_company_id: 'empresa', p_month: '2026-12-01' })
-})
-
-it.each([
-  [null, false],
-  [{ companyId: 'empresa', openingCashBalanceCents: '0' }, true],
-  [{ companyId: 'outra', openingCashBalanceCents: '1000' }, false],
-])('verifica o saldo de abertura para o Início (%j)', async (opening, expected) => {
-  const rpc = vi.fn(async (name: string) => ({
-    data: name === 'query_cash_boxes' ? statement : { companyId: 'empresa', opening },
-    error: null,
-  }))
-  const supabase = { rpc } as unknown as SupabaseClient
-  expect(await createCashBoxesReader(supabase, { checkOpeningCash: true })('empresa', '2026-12'))
-    .toMatchObject({ ok: true, data: { hasConfirmedOpeningCash: expected } })
-  expect(rpc.mock.calls.map(([name]) => name)).toEqual(['query_opening_cash_position', 'query_cash_boxes'])
 })
 
 it('distingue sessão expirada, falta de permissão e resposta de outra empresa', async () => {

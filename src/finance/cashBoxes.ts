@@ -27,7 +27,6 @@ export type BoxStatement = {
   companyId: string
   month: string
   balances: Record<Box, string>
-  hasConfirmedOpeningCash?: boolean
   basisPoints: number | null
   januaryRate: number | null
   period: TaxTotals

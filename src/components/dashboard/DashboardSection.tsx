@@ -88,6 +88,7 @@ export interface DashboardSectionProps {
   readonly onRefreshStock?: () => void
   /** Devolve ao shell o estoque do recorte padrão, que alimenta o cartão Estoque do Início. */
   readonly onStockReport?: (feed: HomeStockFeed) => void
+  readonly onOpeningCashReport?: (confirmed: boolean) => void
   readonly reservationsService?: Pick<ReservationsService, 'listReservations'> | null
   readonly onOpenReservations?: (filter: TodayReservationFilter) => void
   /** Entrega do arquivo exportado; o padrão é o download do navegador. */
@@ -170,6 +171,7 @@ function Workspace({
   onOpenStockItem,
   onRefreshStock,
   onStockReport,
+  onOpeningCashReport,
   reservationsService,
   onOpenReservations,
   onDownload = downloadFile,
@@ -269,6 +271,10 @@ function Workspace({
       onStockReport({ companyId, status: 'ready', stock: stockSection, retry: retryStockReport })
     } else onStockReport({ companyId, status: 'loading' })
   }, [companyId, error, onStockReport, retryStockReport, stockSection])
+  const openingCashConfirmed = !error && Boolean(report?.finance.cashPosition.openingCashBalance)
+  useEffect(() => {
+    onOpeningCashReport?.(openingCashConfirmed)
+  }, [onOpeningCashReport, openingCashConfirmed])
   const { state: monthlyProfit, retry: retryMonthlyProfit } = useMonthlyProfit({
     service, companyId, reloadToken, onSessionExpired: reportSessionExpired,
   })

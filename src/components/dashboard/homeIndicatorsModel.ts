@@ -36,8 +36,8 @@ function view(label: string, value: string, note: string, tone: IndicatorTone, d
   return { label, value, note, tone, spoken: spoken + '. Abrir ' + destination }
 }
 
-export function cashIndicator(data: BoxStatement): IndicatorView {
-  if (data.hasConfirmedOpeningCash !== true) {
+export function cashIndicator(data: BoxStatement, openingCashConfirmed: boolean): IndicatorView {
+  if (!openingCashConfirmed) {
     return view('Caixa', 'Saldo a conferir', UNCONFIRMED_OPENING_CASH_NOTE, 'attention', 'Financeiro')
   }
   const total = (Object.values(data.balances) as string[]).reduce((sum, cents) => sum + BigInt(cents), 0n)

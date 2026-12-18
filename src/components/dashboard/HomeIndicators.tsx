@@ -88,12 +88,13 @@ function Indicator<T>({ label, read, build, href, onOpen }: {
 
 /** Faixa de até quatro indicadores no topo do Início (INI-01): leituras que já existem, sem banco novo. */
 export function HomeIndicators({
-  companyId, timezone, queryCashBoxes, queryFiscalRevenue, stockFeed, onOpen, onSessionExpired,
+  companyId, timezone, queryCashBoxes, queryFiscalRevenue, stockFeed, openingCashConfirmed = false, onOpen, onSessionExpired,
 }: {
   companyId: string
   timezone?: string | null
   queryCashBoxes?: FinanceService['queryCashBoxes']
   queryFiscalRevenue?: FinanceService['queryFiscalRevenue']
+  openingCashConfirmed?: boolean
   /** Estoque lido pelo Painel; ausente quando o Painel não está disponível. */
   stockFeed?: HomeStockFeed
   onOpen: (target: HomeIndicatorTarget) => void
@@ -121,7 +122,8 @@ export function HomeIndicators({
   if (!queryCashBoxes && !queryFiscalRevenue && !stockFeed) return null
   const open = (target: HomeIndicatorTarget) => () => onOpen(target)
   return <section aria-label="Indicadores da empresa" className="mb-4 grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4 lg:gap-3">
-    {queryCashBoxes && <Indicator label="Caixa" read={boxes} build={cashIndicator} href="#financeiro" onOpen={open('cash')} />}
+    {queryCashBoxes && <Indicator label="Caixa" read={boxes} build={data => cashIndicator(data, openingCashConfirmed)}
+      href="#financeiro" onOpen={open('cash')} />}
     {stockFeed && <Indicator label="Estoque" read={stock} build={stockIndicator} href="#estoque" onOpen={open('stock')} />}
     {queryCashBoxes && <Indicator label="Reserva de imposto" read={boxes} build={taxReserveIndicator}
       href="#financeiro" onOpen={open('taxReserve')} />}

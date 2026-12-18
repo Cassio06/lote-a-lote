@@ -5,29 +5,11 @@ import { boxes, type BoxStatement } from './cashBoxes'
 import type { FinanceService } from './types'
 
 /** Leitura das caixinhas; usada pelo Financeiro e pelos indicadores do Início. */
-export function createCashBoxesReader(
-  client: SupabaseClient,
-  { checkOpeningCash = false } = {},
-): NonNullable<FinanceService['queryCashBoxes']> {
+export function createCashBoxesReader(client: SupabaseClient): NonNullable<FinanceService['queryCashBoxes']> {
   return async (companyId, month) => {
     const failure = 'Não foi possível consultar as caixinhas.'
     try {
-      let hasConfirmedOpeningCash = false
-      // As duas leituras saem juntas, como uma só ida ao servidor do ponto de vista da tela.
-      const [position, boxesRead] = await Promise.all([
-        checkOpeningCash ? client.rpc('query_opening_cash_position', { p_company_id: companyId }) : Promise.resolve(null),
-        client.rpc('query_cash_boxes', { p_company_id: companyId, p_month: month + '-01' }),
-      ])
-      if (position) {
-        if (position.error && isExpiredSessionError(position.error.code, position.error.message)) {
-          return { ok: false, code: 'session_expired', message: 'Sua sessão expirou. Entre novamente para continuar.' }
-        }
-        const opening = position.data?.opening
-        hasConfirmedOpeningCash = !position.error && position.data?.companyId === companyId &&
-          opening?.companyId === companyId && typeof opening.openingCashBalanceCents === 'string' &&
-          /^\d+$/.test(opening.openingCashBalanceCents)
-      }
-      const { data, error } = boxesRead
+      const { data, error } = await client.rpc('query_cash_boxes', { p_company_id: companyId, p_month: month + '-01' })
       if (error) {
         if (isExpiredSessionError(error.code, error.message)) {
           return { ok: false, code: 'session_expired', message: 'Sua sessão expirou. Entre novamente para continuar.' }
@@ -51,7 +33,7 @@ export function createCashBoxesReader(
         parseAggregateMoneyCents(totals.received)
       }
       parseAggregateMoneyCents(result.missing)
-      return { ok: true, data: checkOpeningCash ? { ...result, hasConfirmedOpeningCash } : result }
+      return { ok: true, data: result }
     } catch {
       return { ok: false, code: 'network', message: failure }
     }
