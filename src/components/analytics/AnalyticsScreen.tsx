@@ -19,6 +19,8 @@ import { hasPeriodClosingWriteSupport } from './pendingPeriodClosingController'
 import { Bi02RankingsPanel } from './rankings'
 import { GrowthSimulatorPanel } from './simulator/GrowthSimulatorPanel'
 import type { RecentMonthsSummary } from './simulator/recentMonths'
+import type { WarrantyCostReportReader } from '../../sales/warrantyCosts'
+import { WarrantyCostReportPanel } from './WarrantyCostReportPanel'
 
 const FALLBACK_SESSION_USER_SCOPE = '__session__'
 
@@ -37,6 +39,7 @@ export interface AnalyticsScreenProps extends Omit<AnalyticsSectionProps, 'busin
   readonly timezone: string
   readonly rankingsService?: Bi02AnalyticsService | null
   readonly performanceService?: Bi03AnalyticsService | null
+  readonly queryWarrantyCostReport?: WarrantyCostReportReader
   readonly initialRankingsQuery?: Bi02RankingQuery
   readonly initialRankingMetric?: Bi02RankingMetric
   readonly initialPerformanceView?: Bi03PerformanceViewState
@@ -49,6 +52,7 @@ export function AnalyticsScreen({
   timezone,
   rankingsService,
   performanceService,
+  queryWarrantyCostReport,
   initialRankingsQuery,
   initialRankingMetric,
   initialPerformanceView,
@@ -70,16 +74,18 @@ export function AnalyticsScreen({
       : initialRankingsQuery !== undefined && rankingsService != null
         ? 'rankings'
         : 'monthly'
-  const [view, setView] = useState<'monthly' | 'rankings' | 'performance' | 'simulator'>(initialView)
+  const [view, setView] = useState<'monthly' | 'rankings' | 'performance' | 'simulator' | 'warranties'>(initialView)
   const [rankingsVisited, setRankingsVisited] = useState(initialView === 'rankings')
   const [performanceVisited, setPerformanceVisited] = useState(initialView === 'performance')
   const [simulatorVisited, setSimulatorVisited] = useState(false)
+  const [warrantiesVisited, setWarrantiesVisited] = useState(false)
   const [recentSummary, setRecentSummary] = useState<RecentMonthsSummary | null>(null)
 
   const rankingsOpen = view === 'rankings' && rankingsService != null
   const performanceOpen = view === 'performance' && performanceUserId !== undefined
   const simulatorOpen = view === 'simulator'
-  const monthlyOpen = !rankingsOpen && !performanceOpen && !simulatorOpen
+  const warrantiesOpen = view === 'warranties' && queryWarrantyCostReport !== undefined
+  const monthlyOpen = !rankingsOpen && !performanceOpen && !simulatorOpen && !warrantiesOpen
   const navButton =
     'min-h-11 rounded-lg px-3 py-2 text-sm font-semibold text-[var(--hm-text-secondary)] aria-pressed:bg-[var(--hm-action-soft)] aria-pressed:text-[var(--hm-action-soft-text)]'
 
@@ -126,6 +132,8 @@ export function AnalyticsScreen({
         >
           Simulador
         </button>
+        {queryWarrantyCostReport && <button type="button" className={navButton} aria-pressed={warrantiesOpen}
+          onClick={() => { setWarrantiesVisited(true); setView('warranties') }}>Garantias</button>}
       </nav>
       <div hidden={!monthlyOpen}>
         <AnalyticsSection {...props} businessDate={businessDate} onRecentMonthsChange={setRecentSummary} />
@@ -162,6 +170,10 @@ export function AnalyticsScreen({
           <GrowthSimulatorPanel recentSummary={recentSummary} />
         </div>
       ) : null}
+      {warrantiesVisited && queryWarrantyCostReport && <div hidden={!warrantiesOpen}>
+        <WarrantyCostReportPanel companyId={props.companyId} today={businessDate}
+          query={queryWarrantyCostReport} onSessionExpired={props.onSessionExpired} />
+      </div>}
     </div>
   )
 }

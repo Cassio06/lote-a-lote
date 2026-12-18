@@ -3,8 +3,10 @@ import { DataTable } from '../ui/DataTable'
 import { PageHeader } from '../layout/PageHeader'
 import { AcquisitionProvenanceFields, type SupplierChoice } from './AcquisitionProvenance'
 import type { SupplierUI } from './useSupplierOperations'
+import { QuickAcquisitionForm } from './QuickAcquisitionForm'
+import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import './acquisitionTables.css'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   clearAllPendingCommandMarkers,
   clearPendingCommandMarker,
@@ -80,6 +82,7 @@ interface LockedUncertainSubmission {
 }
 
 interface AcquisitionCreateWizardProps {
+  readonly quick?: boolean
   readonly supplierUI?: SupplierUI
   readonly userId: string
   readonly companyId: string
@@ -118,6 +121,7 @@ function createEmptyUnit(overrides: Partial<Omit<DraftUnit, 'localId'>> = {}): D
 }
 
 export function AcquisitionCreateWizard({
+  quick = false,
   userId,
   companyId,
   service,
@@ -159,6 +163,7 @@ export function AcquisitionCreateWizard({
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [reconciliationNotice, setReconciliationNotice] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const submitInFlight = useRef(false)
   const [checkingServer, setCheckingServer] = useState(false)
   const [abandoningServer, setAbandoningServer] = useState(false)
   const [lockedSubmission, setLockedSubmission] = useState<LockedUncertainSubmission | null>(null)
@@ -654,6 +659,7 @@ export function AcquisitionCreateWizard({
   }
 
   async function submitPayload(payload: CreateAcquisitionInput) {
+    if (submitInFlight.current) return
     setSubmitError(null)
     setReconciliationNotice(null)
 
@@ -671,10 +677,13 @@ export function AcquisitionCreateWizard({
     }
 
     onPendingMarkerChanged?.()
+    submitInFlight.current = true
     setSubmitting(true)
 
-    const result = await service.createAcquisition(payload)
-    setSubmitting(false)
+    const result = await service.createAcquisition(payload).finally(() => {
+      submitInFlight.current = false
+      setSubmitting(false)
+    })
 
     if (!result.ok) {
       if (result.code === 'session_expired') {
@@ -869,6 +878,36 @@ export function AcquisitionCreateWizard({
     { id: 2, title: 'Unidades e alocação' },
     { id: 3, title: 'Revisão e confirmação' },
   ]
+
+  if (quick) return (
+    <div className="grid min-w-0 gap-4">
+      <PageHeader title="Compra rápida" actions={
+        <button type="button" className={SECONDARY_BUTTON} onClick={onCancel}
+          disabled={submitting || checkingServer || abandoningServer}>Voltar às compras</button>
+      } />
+      <QuickAcquisitionForm companyId={companyId} supplierUI={supplierUI} locked={isEditingLocked}
+        saving={submitting} serverError={submitError} onSave={payload => void submitPayload(payload)}
+        recovery={lockedSubmission ? <div className="flex flex-wrap gap-2">
+          {service.checkIdempotentCommandResult && <button type="button" className={SECONDARY_BUTTON}
+            disabled={submitting || checkingServer || abandoningServer} onClick={() => void handleVerifyOnServer()}>
+            {checkingServer ? 'Verificando…' : 'Verificar se já foi gravada'}
+          </button>}
+          <button type="button" className={SECONDARY_BUTTON}
+            disabled={submitting || checkingServer || abandoningServer} onClick={() => void handleConfirmSubmit()}>
+            Reenviar mesma confirmação
+          </button>
+          {service.abandonIdempotentCommand && <button type="button" className={SECONDARY_BUTTON}
+            disabled={submitting || checkingServer || abandoningServer} onClick={() => setConfirmation(true)}>
+            Cancelar tentativa anterior
+          </button>}
+        </div> : reconciliationNotice && <p role="status">{reconciliationNotice}</p>} />
+      <ConfirmDialog open={confirmation} title="Cancelar esta tentativa?"
+        description="Se ainda estiver pendente, a tentativa será cancelada de forma definitiva. Uma gravação já concluída será preservada."
+        confirmLabel="Confirmar cancelamento" cancelLabel="Voltar" tone="danger"
+        onConfirm={() => { setConfirmation(false); void handleAbandonOnServer() }}
+        onCancel={() => setConfirmation(false)} />
+    </div>
+  )
 
   return (
     <div className="mx-auto flex w-full min-w-0 flex-col gap-6">

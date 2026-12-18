@@ -106,6 +106,7 @@ import type {
 } from './types'
 
 import { warrantyReceipt, type WarrantyOperations, type WarrantyPage } from './warranties'
+import type { WarrantyCost, WarrantyCostLookup, WarrantyCostOperations } from './warrantyCosts'
 
 interface SupabaseErrorLike {
   readonly code?: string
@@ -1271,10 +1272,65 @@ function parseRecordSaleChargeRecoveryResult(
 export function createSupabaseSalesService(
   client: SupabaseClient,
   inventoryServiceOverride?: InventoryService,
-): SalesService & SalesAdjustmentOperations & WarrantyOperations {
+): SalesService & SalesAdjustmentOperations & WarrantyOperations & WarrantyCostOperations {
   const inventoryService = inventoryServiceOverride ?? createSupabaseInventoryService(client)
 
   return {
+    async queryWarrantyCosts(companyId, saleId) {
+      const fallback = 'Não foi possível consultar os custos do atendimento.'
+      try {
+        const { data, error } = await client.rpc('query_warranty_costs', {
+          p_company_id: companyId, p_sale_id: saleId,
+        }).returns<WarrantyCost[]>()
+        if (error) return mapSupabaseSaleError(error, fallback)
+        if (!Array.isArray(data)) return { ok: false, code: 'unknown', message: fallback }
+        return { ok: true, data }
+      } catch {
+        return { ok: false, code: 'network', message: fallback }
+      }
+    },
+
+    async manageWarrantyCost(target, key, event) {
+      const fallback = 'Não foi possível confirmar o registro do custo.'
+      try {
+        const { data, error } = await client.rpc('manage_warranty_cost', {
+          p_company_id: target.companyId, p_sale_id: target.saleId, p_case_id: target.caseId,
+          p_idempotency_key: key, p_event: event,
+        })
+        if (error?.message === 'warranty_cost_not_open') return {
+          ok: false, code: 'version_conflict',
+          message: 'O custo mudou. Atualize a ficha para conferir o saldo e a situação.',
+        }
+        if (error?.message === 'invalid_warranty_cost') return {
+          ok: false, code: 'validation',
+          message: 'Confira a data, o valor, a descrição e os dados de pagamento.',
+        }
+        if (error) return mapSupabaseSaleError(error, fallback)
+        if (data?.companyId !== target.companyId || typeof data.id !== 'string') {
+          return { ok: false, code: 'unknown', message: fallback }
+        }
+        return { ok: true, data: null }
+      } catch {
+        return { ok: false, code: 'network', message: fallback }
+      }
+    },
+
+    async checkWarrantyCost(companyId, key, abandon = false) {
+      const fallback = 'Não foi possível verificar o registro do custo.'
+      try {
+        const { data, error } = await client.rpc(abandon ? 'abandon_idempotent_command' : 'get_idempotent_command_result', {
+          p_company_id: companyId, p_command_type: 'manage_warranty_cost', p_idempotency_key: key,
+        }).returns<(RpcReconcileRow & Partial<RpcAbandonRow>)[]>()
+        if (error) return mapSupabaseSaleError(error, fallback)
+        const row = Array.isArray(data) ? data[0] : undefined
+        const status = abandon ? row?.outcome : row?.command_status
+        if (!status) return { ok: false, code: 'unknown', message: fallback }
+        return { ok: true, data: (status === 'completed' ? 'committed' : status) satisfies WarrantyCostLookup }
+      } catch {
+        return { ok: false, code: 'network', message: fallback }
+      }
+    },
+
     async queryWarranties(companyId, { saleId, filter, offset }) {
       const fallback = 'Não foi possível consultar as garantias.'
       try {

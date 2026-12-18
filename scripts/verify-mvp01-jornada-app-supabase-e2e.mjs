@@ -656,8 +656,8 @@ async function main() {
     // === 1. Compra em M1 (wizard "Nova aquisição", pagamento à vista em M1) ===
     await clickButton(cdp, 'Mais', NAV, { exact: false })
     await clickButton(cdp, 'Aquisições', '#mobile-more[open]')
-    await waitForText(cdp, 'Nova aquisição')
-    await clickButton(cdp, 'Nova aquisição', 'main')
+    await waitForText(cdp, 'Nova compra')
+    await clickButton(cdp, 'Nova compra', 'main')
     await waitForText(cdp, 'Nova aquisição — Dados da compra')
     await setInputValueBySelector(cdp, '#acq-title', `Compra Jornada MVP01 ${runId}`)
     await setInputValueBySelector(cdp, '#acq-date', purchaseDate)

@@ -397,7 +397,18 @@ export type DisposalAbandonment =
   | { readonly outcome: 'abandoned' }
   | { readonly outcome: 'completed'; readonly result: RecordDisposalResult }
 
+export interface ChangeInventoryStatusInput {
+  readonly companyId: string
+  readonly idempotencyKey: string
+  readonly itemId: string
+  readonly expectedVersion: number
+  readonly targetStatus: ItemOperationalStatus
+  readonly businessDate: string
+  readonly reason: string | null
+}
+
 export interface InventoryService {
+  changeInventoryStatus?(input: ChangeInventoryStatusInput): Promise<InventoryResult<null>>
   queryInventory(
     companyId: string,
     query: InventoryQuery,

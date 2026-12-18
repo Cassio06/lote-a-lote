@@ -284,7 +284,7 @@ describe('App · BI-01 Inteligência', () => {
 
       // Desktop: a navegação lateral marca o destino atual.
       const sidebar = screen.getByRole('navigation', { name: 'Navegação principal' })
-      expect(within(sidebar).getAllByRole('button')).toHaveLength(10)
+      expect(within(sidebar).getAllByRole('button')).toHaveLength(7)
       expect(within(sidebar).getByRole('button', { name: 'Inteligência' })).toHaveAttribute('aria-current', 'page')
       // Sem rankings nem desempenho, a navegação interna só oferece a visão mensal e o simulador.
       const sections = within(screen.getByRole('navigation', { name: 'Seções da Inteligência' }))

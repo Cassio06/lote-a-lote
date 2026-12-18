@@ -595,7 +595,7 @@ async function main() {
     await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
     await clickButtonByText(cdp, 'Aquisições', '#mobile-more[open]')
     await waitForText(cdp, 'Base EST-03 E2E 101')
-    await clickButtonByText(cdp, 'Nova aquisição', 'main')
+    await clickButtonByText(cdp, 'Nova compra', 'main')
     await waitForText(cdp, 'Nova aquisição — Dados da compra')
 
     const cashPurchaseTitle = `Compra À Vista E2E P1.1 ${runId}`
@@ -700,8 +700,7 @@ async function main() {
     }
 
     // 6. P1.2 — 101 custos diretos elegíveis no Financeiro em 320px, paginação até o 101º mais antigo, liquidação e atualização da lista
-    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
-    await clickButtonByText(cdp, 'Financeiro', '#mobile-more[open]')
+    await clickButtonByText(cdp, 'Financeiro', 'nav[aria-label="Navegação inferior"]')
     await waitForText(cdp, 'Custos de peças sem obrigação vinculada (101)')
     await waitForText(cdp, 'Mostrando 1–25 de 101 custos diretos elegíveis · página 1 de 5.')
     const finPage1Metrics = await assertNoHorizontalOverflow(cdp, 'Financeiro pág 1 (320px)', true)

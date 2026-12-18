@@ -6,6 +6,23 @@
 
 - O Início ganhou, no topo, uma faixa com Caixa (e quanto está livre fora das caixinhas), Estoque a custo, Reserva de imposto (com o que falta guardar no ano) e Limite do MEI, com cor pela faixa de aviso. Cada cartão abre a tela que explica o número.
 - Sem percentual da reserva ou sem limite cadastrado, o cartão pede a configuração. Se uma leitura falhar, só aquele cartão avisa e oferece "Tentar de novo". Não há consulta nem tabela nova: o Estoque usa a leitura do Painel.
+### CMP-01 · Compra rápida e situações da unidade
+
+- Compra rápida cadastra uma unidade em uma tela com pagamento à vista ou vencimento, fornecedor opcional e detalhes recolhidos.
+- Unidades em teste mantêm o custo em estoque e ficam indisponíveis para venda. A retirada para uso próprio retira o custo do estoque e admite estorno com motivo no histórico.
+- Retiradas e aportes mostra o custo das unidades retiradas em cada mês, separado dos movimentos em dinheiro.
+
+### GAR-02 · Custo real das garantias
+
+- A ficha da venda registra os custos de cada atendimento como despesas de garantia pagas ou a pagar. Despesas abertas e sem baixa podem ser canceladas com motivo.
+- A aba Garantias da Inteligência mostra custos por tipo, categoria e produto, devoluções, atendimentos e a parcela do faturamento consumida pelas garantias no período.
+
+### MENU-01 · Menu enxuto
+
+- O menu passa de 10 para 7 itens: Início, Estoque, Aquisições, Vendas, Financeiro, Inteligência e Importação. Nenhuma tela foi removida.
+- Vendas ganha as abas Vendas, Reservas e Trocas. Estoque ganha as abas Estoque e Alertas, com a contagem de avisos na fila. As abas funcionam com setas, Home e End e rolam na horizontal em telas estreitas.
+- Todo botão ou aviso que levava a Reservas, Trocas ou Alertas abre o item pai com a aba certa selecionada.
+- No celular, a barra de baixo mostra Início, Estoque, Vendas e Financeiro; Aquisições, Inteligência e Importação ficam em "Mais".
 
 ### FOR-01 · Fornecedores e procedência das compras
 

@@ -12,6 +12,8 @@ import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance
 import { Notice, Panel } from '../reservations/reservationUi'
 import type { PendingSaleController } from './pendingSaleController'
 import { Disclosure, ReadError } from './saleUi'
+import { WarrantyCaseCosts } from './WarrantyCaseCosts'
+import type { WarrantyCost } from '../../sales/warrantyCosts'
 
 type Source = {
   companyId: string
@@ -263,16 +265,30 @@ function WarrantyEditor({ detail, page, editor, locked, onCancel, onSave }: {
   )
 }
 
-function WarrantyContent({ page, detail, locked, controller, companyId, onFlowOpenChange }: DetailProps & { page: WarrantyPage }) {
+function WarrantyContent({ page, detail, locked, controller, companyId, service, onFlowOpenChange }: DetailProps & { page: WarrantyPage }) {
   const [editor, setEditor] = useState<Editor | null>(null)
+  const [costs, setCosts] = useState<SaleResult<WarrantyCost[]> | null>(null)
+  const [costRevision, setCostRevision] = useState(0)
+  const sale = page.items[0]!
+  const history = page.history ?? []
+  const cases = page.cases ?? []
+  const hasCases = cases.length > 0
+  useEffect(() => {
+    if (!hasCases || !service.queryWarrantyCosts) return
+    let active = true
+    service.queryWarrantyCosts(companyId, sale.saleId).then(result => {
+      if (!active) return
+      if (!result.ok && result.code === 'session_expired') controller.expireSession()
+      else setCosts(result)
+    })
+    return () => { active = false }
+  }, [companyId, controller, costRevision, hasCases, sale.saleId, service])
+  const refreshCosts = () => setCostRevision(revision => revision + 1)
   useEffect(() => {
     onFlowOpenChange(editor !== null)
     return () => onFlowOpenChange(false)
   }, [editor, onFlowOpenChange])
   const trigger = useRef<string>('')
-  const sale = page.items[0]!
-  const history = page.history ?? []
-  const cases = page.cases ?? []
   const returned = page.returnedIds ?? []
   const name = (lineId: string) => {
     const line = detail.lines.find(l => l.id === lineId)
@@ -313,8 +329,10 @@ function WarrantyContent({ page, detail, locked, controller, companyId, onFlowOp
         </div>
       )}
       {(sale.coverage === 'covered' || cases.length > 0) && (
-        <p className={muted}>Atendimentos não alteram caixa, estoque, custo ou lucro. Se houver impacto, registre a devolução ou a despesa.</p>
+        <p className={muted}>O custo da garantia entra nas despesas do mês e mantém o lucro por peça e por lote.</p>
       )}
+      {hasCases && service.queryWarrantyCosts && (!costs ? <p role="status">Consultando custos…</p> : !costs.ok &&
+        <ReadError title="Custos indisponíveis" message={costs.message} onRetry={refreshCosts} />)}
       {editor && <WarrantyEditor detail={detail} page={page} editor={editor} locked={locked}
         onCancel={() => { setEditor(null); requestAnimationFrame(() => document.getElementById(trigger.current)?.focus()) }} onSave={save} />}
       {cases.map(c => (
@@ -325,6 +343,11 @@ function WarrantyContent({ page, detail, locked, controller, companyId, onFlowOp
           {c.closedOn ? <p className="whitespace-pre-wrap">Desfecho em {date(c.closedOn)} · {c.outcome}</p> :
             <button id={'encerrar-' + c.id} className={SECONDARY_BUTTON + ' self-start'} disabled={busy}
               onClick={e => edit(c, e.currentTarget)}>Encerrar atendimento</button>}
+          {costs?.ok && service.manageWarrantyCost && service.checkWarrantyCost &&
+            <WarrantyCaseCosts target={{ companyId, saleId: sale.saleId, caseId: c.id }} today={page.today}
+              costs={costs.data.filter(cost => cost.caseId === c.id)} locked={busy} onRefresh={refreshCosts}
+              service={{ manageWarrantyCost: service.manageWarrantyCost, checkWarrantyCost: service.checkWarrantyCost }}
+              onSessionExpired={controller.expireSession} />}
         </article>
       ))}
     </div>

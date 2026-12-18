@@ -56,16 +56,19 @@ const ALL_STATUSES: readonly ItemOperationalStatus[] = [
   'available',
   'reserved',
   'in_maintenance',
+  'in_testing',
   'sold',
   'returned_for_inspection',
   'traded',
   'discarded',
+  'own_use',
 ]
 const ALERT_STATUSES: readonly StockAlertStatus[] = ['unread', 'read', 'snoozed', 'resolved']
 const RESOLUTION_REASONS: readonly StockAlertResolutionReason[] = [
   'sold',
   'traded_out',
   'discarded',
+  'own_use',
   'manual',
   'superseded_by_higher_band',
   'superseded_by_new_cycle',
@@ -327,10 +330,12 @@ function emptyStatusCounts(): Record<ItemOperationalStatus, number> {
     available: 0,
     reserved: 0,
     in_maintenance: 0,
+    in_testing: 0,
     sold: 0,
     returned_for_inspection: 0,
     traded: 0,
     discarded: 0,
+    own_use: 0,
   }
 }
 

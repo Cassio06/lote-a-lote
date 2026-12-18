@@ -882,7 +882,9 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
     const grid = bottomNav.firstElementChild
     expect(grid).toHaveClass('grid-cols-5')
     expect(within(bottomNav).getAllByRole('button')).toHaveLength(5)
-    expect(within(bottomNav).getByRole('button', { name: 'Reservas' })).toBeInTheDocument()
+    // Reservas virou aba de Vendas: o marcador pendente abre Vendas com a aba Reservas selecionada.
+    expect(within(bottomNav).getByRole('button', { name: 'Vendas' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('tab', { name: 'Reservas' })).toHaveAttribute('aria-selected', 'true')
     expect(within(bottomNav).getByRole('button', { name: 'Mais' })).toBeInTheDocument()
 
     const signOutButtons = screen.getAllByRole('button', { name: 'Sair' })
@@ -1024,7 +1026,7 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
       />,
     )
 
-    await user.click(await screen.findByRole('button', { name: 'Financeiro' }))
+    await user.click(within(await screen.findByRole('navigation', { name: 'Navegação principal' })).getByRole('button', { name: 'Financeiro' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Financeiro' })).toBeInTheDocument()
 
     await user.click(await screen.findByRole('button', { name: /Ver compra de origem: Lote Navegação/i }))
@@ -1620,14 +1622,14 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
       />,
     )
 
-    // A barra inferior tem cinco botões. A lateral oferece os dez destinos.
+    // A barra inferior tem cinco botões. A lateral oferece os sete destinos.
     const bottomNav = await screen.findByRole('navigation', { name: 'Navegação inferior' })
     expect(within(bottomNav).getAllByRole('button')).toHaveLength(5)
     expect(within(bottomNav).getByRole('button', { name: 'Vendas' })).toBeInTheDocument()
     expect(within(bottomNav).queryByRole('button', { name: 'Importação' })).not.toBeInTheDocument()
     const mainNav = screen.getByRole('navigation', { name: 'Navegação principal' })
-    expect(within(mainNav).getAllByRole('button')).toHaveLength(10)
-    expect(within(mainNav).getByRole('button', { name: 'Trocas' })).toBeInTheDocument()
+    expect(within(mainNav).getAllByRole('button')).toHaveLength(7)
+    expect(within(mainNav).queryByRole('button', { name: 'Trocas' })).not.toBeInTheDocument()
     expect(within(mainNav).getByRole('button', { name: 'Importação' })).toBeInTheDocument()
 
     // 1. Estoque -> detalhe da unidade disponível -> Vender unidade -> consulta pontual por ID
@@ -1987,7 +1989,8 @@ describe('App — autenticação privada, proteção por empresa e tema', () => 
 
     // Caminho 1: Troca aberta internamente pela lista -> Abrir venda -> Voltar à troca -> retorna à troca específica (exch-list-2)
     const mainNav = await screen.findByRole('navigation', { name: 'Navegação principal' })
-    await user.click(within(mainNav).getByRole('button', { name: 'Trocas' }))
+    await user.click(within(mainNav).getByRole('button', { name: 'Vendas' }))
+    await user.click(await screen.findByRole('tab', { name: 'Trocas' }))
     const openBetaExchangeBtn = await screen.findByRole('button', {
       name: /Abrir troca: 07\/12\/2026/i,
     })

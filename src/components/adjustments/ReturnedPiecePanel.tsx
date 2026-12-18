@@ -8,7 +8,7 @@ import type { LoadView, OperationView, ReturnedPieceView } from './adjustmentTyp
 import { Badge, CostValue, LoadGate, OperationNotice, StepActions } from './adjustmentUi'
 import { useFocusWhen } from './useFocusWhen'
 
-const EVALUATION_STATUSES: readonly ItemOperationalStatus[] = ['returned_for_inspection', 'pending_inspection', 'in_maintenance']
+const EVALUATION_STATUSES: readonly ItemOperationalStatus[] = ['returned_for_inspection', 'pending_inspection', 'in_maintenance', 'in_testing']
 
 export interface ReturnedPiecePanelProps {
   readonly piece: LoadView<ReturnedPieceView>

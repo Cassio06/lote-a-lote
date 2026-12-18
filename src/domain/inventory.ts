@@ -23,14 +23,16 @@ export const PHYSICAL_STATUSES: readonly ItemOperationalStatus[] = [
   'available',
   'reserved',
   'in_maintenance',
+  'in_testing',
   'returned_for_inspection',
 ] as const
 
-/** Situações de saída definitiva: ficam fora do estoque físico e do disponível. */
+/** Situações de saída: ficam fora do estoque físico e do disponível. */
 export const EXITED_STATUSES: readonly ItemOperationalStatus[] = [
   'sold',
   'traded',
   'discarded',
+  'own_use',
 ] as const
 
 export const MAX_AGE_DAYS = 36500
@@ -57,11 +59,22 @@ export const INVENTORY_STATUS_FILTER_OPTIONS: readonly {
   { value: 'pending_inspection', label: OPERATIONAL_STATUS_LABELS.pending_inspection },
   { value: 'reserved', label: OPERATIONAL_STATUS_LABELS.reserved },
   { value: 'in_maintenance', label: OPERATIONAL_STATUS_LABELS.in_maintenance },
+  { value: 'in_testing', label: OPERATIONAL_STATUS_LABELS.in_testing },
   { value: 'returned_for_inspection', label: OPERATIONAL_STATUS_LABELS.returned_for_inspection },
   { value: 'sold', label: OPERATIONAL_STATUS_LABELS.sold },
   { value: 'traded', label: OPERATIONAL_STATUS_LABELS.traded },
   { value: 'discarded', label: OPERATIONAL_STATUS_LABELS.discarded },
+  { value: 'own_use', label: OPERATIONAL_STATUS_LABELS.own_use },
 ] as const
+
+const TESTING_SOURCES: readonly ItemOperationalStatus[] = ['available', 'pending_inspection', 'in_maintenance']
+
+export function inventoryStatusTargets(status: ItemOperationalStatus): readonly ItemOperationalStatus[] {
+  if (status === 'own_use') return ['available']
+  if (status === 'in_testing') return [...TESTING_SOURCES, 'own_use']
+  if (TESTING_SOURCES.includes(status)) return ['in_testing', 'own_use']
+  return []
+}
 
 export const INVENTORY_SORT_OPTIONS: readonly {
   readonly value: InventorySort

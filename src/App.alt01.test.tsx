@@ -166,7 +166,8 @@ const fixture = (service: StockAlertsService | null) => service as FixtureStockA
 
 async function openAlerts(user: ReturnType<typeof userEvent.setup>) {
   const sidebar = await screen.findByRole('navigation', { name: 'Navegação principal' })
-  await user.click(within(sidebar).getByRole('button', { name: /^Alertas/ }))
+  await user.click(within(sidebar).getByRole('button', { name: /^Estoque/ }))
+  await user.click(await screen.findByRole('tab', { name: /^Alertas/ }))
   await screen.findByRole('table', { name: /^Avisos:/ })
 }
 
@@ -193,8 +194,8 @@ describe('App · ALT-01 Alertas de estoque', () => {
 
     hold.release()
     const sidebar = screen.getByRole('navigation', { name: 'Navegação principal' })
-    const nav = await within(sidebar).findByRole('button', { name: 'Alertas, 5 avisos na fila' })
-    expect(within(nav).getByTestId('alertas-contador-nav')).toHaveTextContent('5')
+    const nav = await within(sidebar).findByRole('button', { name: 'Estoque, 5 avisos na fila' })
+    expect(within(nav).getByText('5')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Abrir alertas, 5 avisos na fila' })).toBeInTheDocument()
 
     expect(service.callsOf('evaluateOnAppOpen')).toHaveLength(1)
@@ -202,11 +203,12 @@ describe('App · ALT-01 Alertas de estoque', () => {
 
     const bottom = screen.getByRole('navigation', { name: 'Navegação inferior' })
     expect(within(bottom).getAllByRole('button')).toHaveLength(5)
-    for (const name of ['Início', 'Estoque', 'Vendas', 'Reservas']) {
+    for (const name of ['Início', 'Vendas', 'Financeiro', 'Mais']) {
       expect(within(bottom).getByRole('button', { name })).toBeVisible()
     }
-    const more = within(bottom).getByRole('button', { name: 'Mais, 5 avisos na fila' })
-    expect(within(more).getByText('5')).toBeVisible()
+    const stockButton = within(bottom).getByRole('button', { name: 'Estoque, 5 avisos na fila' })
+    expect(within(stockButton).getByText('5')).toBeVisible()
+    const more = within(bottom).getByRole('button', { name: 'Mais' })
     const sheet = document.querySelector<HTMLDialogElement>('#mobile-more')!
     // JSDOM only implements the open attribute. Chromium supplies the modal and cancel event.
     sheet.showModal = () => { sheet.open = true }
@@ -225,23 +227,36 @@ describe('App · ALT-01 Alertas de estoque', () => {
     await user.click(more)
     await user.click(sheet)
     expect(sheet).not.toHaveAttribute('open')
-    await user.click(more)
-    const alerts = within(sheet).getByRole('button', { name: 'Alertas, 5 avisos na fila' })
-    expect(within(alerts).getByText('5')).toBeVisible()
-    await user.click(alerts)
-    expect(sheet).not.toHaveAttribute('open')
-    expect(more).toHaveAttribute('aria-current', 'page')
+    expect(within(sheet).queryByRole('button', { name: /Alertas/ })).not.toBeInTheDocument()
+    await user.click(stockButton)
+    expect(stockButton).toHaveAttribute('aria-current', 'page')
+    const alertsTab = await screen.findByRole('tab', { name: 'Alertas, 5 avisos na fila' })
+    expect(within(alertsTab).getByText('5')).toBeVisible()
+    await user.click(alertsTab)
+    expect(await screen.findByRole('table', { name: /^Avisos:/ })).toBeInTheDocument()
+    expect(stockButton).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('o aviso do Início abre o Estoque com a aba Alertas já selecionada (id antigo "alertas")', async () => {
+    const { user } = renderApp()
+    await user.click(await screen.findByRole('button', { name: 'Abrir alertas, 5 avisos na fila' }))
+    expect(await screen.findByRole('table', { name: /^Avisos:/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /^Alertas/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Estoque' })).toHaveAttribute('aria-selected', 'false')
+    const sidebar = screen.getByRole('navigation', { name: 'Navegação principal' })
+    expect(within(sidebar).getByRole('button', { name: /^Estoque/ })).toHaveAttribute('aria-current', 'page')
+    expect(within(sidebar).queryByRole('button', { name: /^Alertas/ })).not.toBeInTheDocument()
   })
 
   it('não repete a verificação ao abrir a tela de Alertas e atualiza o contador quando a fila muda', async () => {
     const { alerts, user } = renderApp()
-    await screen.findByRole('button', { name: 'Alertas, 5 avisos na fila' })
+    await screen.findAllByRole('button', { name: 'Estoque, 5 avisos na fila' })
     await openAlerts(user)
     expect(fixture(alerts).callsOf('evaluateOnAppOpen')).toHaveLength(1)
 
     await user.click(within(screen.getByRole('row', { name: /GPU-0001/ })).getByRole('button', { name: /^Resolver/ }))
     await user.click(screen.getByRole('button', { name: 'Confirmar resolução' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Alertas, 4 avisos na fila' })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Alertas, 4 avisos na fila' })).toBeInTheDocument())
     expect(screen.getByTestId('alertas-contador-nav')).toHaveTextContent('4')
   })
 
@@ -305,7 +320,8 @@ describe('App · ALT-01 Alertas de estoque', () => {
     await waitFor(() => expect(vi.mocked(inventory.queryInventory).mock.calls.at(-1)?.[1]).toMatchObject({ category: 'SSD', search: 'Kingston' }))
 
     const sidebar = screen.getByRole('navigation', { name: 'Navegação principal' })
-    await user.click(within(sidebar).getByRole('button', { name: /^Alertas/ }))
+    await user.click(within(sidebar).getByRole('button', { name: /^Estoque/ }))
+    await user.click(await screen.findByRole('tab', { name: /^Alertas/ }))
     await screen.findByRole('tab', { name: /^Capital parado/ })
     await user.click(within(sidebar).getByRole('button', { name: /^Estoque/ }))
     await waitFor(() => {
@@ -339,11 +355,11 @@ describe('App · ALT-01 Alertas de estoque', () => {
   it('limpa o contador ao sair e não deixa a resposta atrasada de outra sessão alterá-lo', async () => {
     const service = createFixtureStockAlertsService()
     const { auth, user } = renderApp({ alerts: service })
-    await screen.findByRole('button', { name: 'Alertas, 5 avisos na fila' })
+    await screen.findAllByRole('button', { name: 'Estoque, 5 avisos na fila' })
 
     await user.click(screen.getAllByRole('button', { name: 'Sair' })[0]!)
     await screen.findByText('Entrar no Lote a Lote')
-    expect(screen.queryByTestId('alertas-contador-nav')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /avisos na fila/ })).not.toBeInTheDocument()
 
     // Novo acesso: a verificação recomeça do zero e uma resposta lenta não mostra o contador antigo.
     const hold = service.holdNext('evaluateOnAppOpen')
@@ -351,10 +367,10 @@ describe('App · ALT-01 Alertas de estoque', () => {
       auth.emitAuthChange('SIGNED_IN', OWNER)
     })
     await screen.findByRole('heading', { level: 1, name: 'Loja Alertas ALT-01' })
-    expect(screen.queryByTestId('alertas-contador-nav')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /avisos na fila/ })).not.toBeInTheDocument()
     expect(service.callsOf('evaluateOnAppOpen')).toHaveLength(2)
     hold.release()
-    await screen.findByRole('button', { name: 'Alertas, 5 avisos na fila' })
+    await screen.findAllByRole('button', { name: 'Estoque, 5 avisos na fila' })
   })
 
   it('descarta a resposta que chega depois de sair: nenhum contador aparece no novo acesso até a nova verificação', async () => {
@@ -375,10 +391,10 @@ describe('App · ALT-01 Alertas de estoque', () => {
     })
     await screen.findByRole('heading', { level: 1, name: 'Loja Alertas ALT-01' })
     // A resposta antiga, liberada depois da saída, não alimenta o contador do novo acesso.
-    expect(screen.queryByTestId('alertas-contador-nav')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /avisos na fila/ })).not.toBeInTheDocument()
     expect(service.callsOf('evaluateOnAppOpen')).toHaveLength(2)
     second.release()
-    await screen.findByRole('button', { name: 'Alertas, 5 avisos na fila' })
+    await screen.findAllByRole('button', { name: 'Estoque, 5 avisos na fila' })
   })
 
   it('mostra erro da verificação na tela de Alertas sem inventar contador e permite tentar de novo', async () => {
@@ -386,7 +402,8 @@ describe('App · ALT-01 Alertas de estoque', () => {
     service.failNext('evaluateOnAppOpen', 'network', 'Sem conexão com os alertas.')
     const { user } = renderApp({ alerts: service })
     const sidebar = await screen.findByRole('navigation', { name: 'Navegação principal' })
-    await user.click(within(sidebar).getByRole('button', { name: 'Alertas' }))
+    await user.click(within(sidebar).getByRole('button', { name: /^Estoque/ }))
+    await user.click(await screen.findByRole('tab', { name: /^Alertas/ }))
     expect(await screen.findByText(/Sem conexão com os alertas/)).toBeInTheDocument()
     expect(screen.queryByTestId('alertas-contador-nav')).not.toBeInTheDocument()
   })
@@ -394,7 +411,8 @@ describe('App · ALT-01 Alertas de estoque', () => {
   it('sem serviço de alertas, a tela informa a indisponibilidade e o Início segue funcionando', async () => {
     const { user } = renderApp({ alerts: null })
     const sidebar = await screen.findByRole('navigation', { name: 'Navegação principal' })
-    await user.click(within(sidebar).getByRole('button', { name: 'Alertas' }))
+    await user.click(within(sidebar).getByRole('button', { name: /^Estoque/ }))
+    await user.click(await screen.findByRole('tab', { name: /^Alertas/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent('não estão disponíveis')
   })
 })
