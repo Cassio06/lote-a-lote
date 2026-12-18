@@ -9,6 +9,17 @@
 - Todo botão ou aviso que levava a Reservas, Trocas ou Alertas abre o item pai com a aba certa selecionada.
 - No celular, a barra de baixo mostra Início, Estoque, Vendas e Financeiro; Aquisições, Inteligência e Importação ficam em "Mais".
 
+### FOR-01 · Fornecedores e procedência das compras
+
+- Compras ganhou uma aba de fornecedores, com busca, ficha, arquivamento e vínculo manual com compras antigas.
+- O cadastro e o detalhe da compra permitem associar um fornecedor e registrar a procedência. Essas alterações preservam contas a pagar, caixa, custos e fechamentos.
+- O CPF ou CNPJ é opcional e validado. A ficha mostra o documento completo e as listas mostram o documento mascarado.
+
+### SIM-01 · Simulador de crescimento
+
+- A tela de Análises ganhou a seção "Simulador". Compara até 3 cenários, em MEI ou Microempresa (Simples), com faturamento, crescimento mensal, margem, despesas, impostos, honorários, reserva e retirada. Mostra o resultado do mês 1 e de 12 meses, o quanto sobra para reinvestir e avisa quando o MEI passa do limite anual informado na simulação.
+- É estimativa gerencial: o cálculo é local, em centavos inteiros, sem banco de dados. Os cenários ficam salvos neste navegador, com o botão "Restaurar exemplo". Se a visão mensal já tiver meses completos, "Usar meus últimos 3 meses" preenche faturamento e margem do primeiro cenário.
+
 ### OBR-01 · Central de obrigações do MEI
 
 - O Financeiro reúne DAS a pagar ou cadastrar, confirmações do relatório mensal e da DASN-SIMEI e lembretes recorrentes. O Início destaca até três pendências.

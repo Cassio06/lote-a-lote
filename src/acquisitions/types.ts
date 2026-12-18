@@ -3,6 +3,7 @@ import type {
   DerivedAllocationStatus,
 } from '../domain/acquisitions'
 import type { FreightMode, PaymentMethod } from '../domain/finance'
+import type { SuppliersService } from './suppliers'
 import type {
   AcquisitionRecord,
   AcquisitionType,
@@ -99,6 +100,8 @@ export interface CreateAcquisitionInput {
   readonly freightMode?: FreightMode
   readonly paymentSetup?: AcquisitionPaymentSetup | null
   readonly allocationMode: AcquisitionAllocationMode
+  readonly supplierId?: string | null
+  readonly provenanceNote?: string | null
   readonly notes?: string | null
   readonly items: readonly CreateAcquisitionItemInput[]
 }
@@ -209,6 +212,7 @@ export type AbandonCommandResult =
     }
 
 export interface AcquisitionsService {
+  readonly suppliers?: SuppliersService
   listAcquisitions(companyId: string): Promise<ServiceResult<readonly AcquisitionSummary[]>>
   listAcquisitionsPage?(
     companyId: string,

@@ -286,7 +286,9 @@ describe('App · BI-01 Inteligência', () => {
       const sidebar = screen.getByRole('navigation', { name: 'Navegação principal' })
       expect(within(sidebar).getAllByRole('button')).toHaveLength(7)
       expect(within(sidebar).getByRole('button', { name: 'Inteligência' })).toHaveAttribute('aria-current', 'page')
-      expect(screen.queryByRole('navigation', { name: 'Seções da Inteligência' })).not.toBeInTheDocument()
+      // Sem rankings nem desempenho, a navegação interna só oferece a visão mensal e o simulador.
+      const sections = within(screen.getByRole('navigation', { name: 'Seções da Inteligência' }))
+      expect(sections.getAllByRole('button').map((button) => button.textContent)).toEqual(['Visão mensal', 'Simulador'])
     })
 
     it('abre rankings somente após selecionar a área e preserva a seleção ao voltar da visão mensal', async () => {
