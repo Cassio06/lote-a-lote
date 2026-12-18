@@ -2,6 +2,11 @@
 
 ## Em planejamento
 
+### INI-01 · Indicadores do Início
+
+- O Início ganhou, no topo, uma faixa com Caixa (e quanto está livre fora das caixinhas), Estoque a custo, Reserva de imposto (com o que falta guardar no ano) e Limite do MEI, com cor pela faixa de aviso. Cada cartão abre a tela que explica o número.
+- Sem percentual da reserva ou sem limite cadastrado, o cartão pede a configuração. Se uma leitura falhar, só aquele cartão avisa e oferece "Tentar de novo". Não há consulta nem tabela nova: o Estoque usa a leitura do Painel.
+
 ### FOR-01 · Fornecedores e procedência das compras
 
 - Compras ganhou uma aba de fornecedores, com busca, ficha, arquivamento e vínculo manual com compras antigas.
