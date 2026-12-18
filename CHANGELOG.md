@@ -2,6 +2,10 @@
 
 ## Em planejamento
 
+### DRE-01 · Resultado do mês
+
+- Nova aba "Resultado do mês" em Inteligência: receita, custo das peças vendidas, taxas, fretes, impostos, contador, garantias e outras despesas, por mês e por ano, com comparação, margens e evolução de 12 meses.
+
 ### LOT-01 · Recuperação do lote em Aquisições
 
 - A lista de Aquisições mostra quanto cada lote já recuperou, com barra e situação (Lote pago, quanto falta ou prejuízo no encerramento), e o detalhe da compra ganha o bloco "Lucro do lote".
