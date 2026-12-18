@@ -45,6 +45,7 @@ import {
 } from './analyticsModel'
 import { Card, EmptyNote, Notice } from './analyticsUi'
 import { SMALL_TEXT } from './analyticsStyles'
+import { summarizeRecentMonths, type RecentMonthsSummary } from './simulator/recentMonths'
 import {
   IDLE_PENDING_PERIOD_CLOSING_SNAPSHOT,
   clearPendingPeriodClosingMarkersOutsideScope,
@@ -76,6 +77,8 @@ export interface AnalyticsSectionProps {
   readonly onOpenSale?: (saleId: string) => void
   readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
+  /** Média dos últimos meses completos da consulta carregada (sem filtros), para o simulador. */
+  readonly onRecentMonthsChange?: (summary: RecentMonthsSummary | null) => void
 }
 
 export interface AnalyticsViewState {
@@ -145,6 +148,7 @@ function AnalyticsWorkspace({
   onOpenSale,
   onOpenInventoryItem,
   onOpenAcquisition,
+  onRecentMonthsChange,
 }: AnalyticsSectionProps & {
   readonly service: AnalyticsService
   readonly effectiveUserId: string
@@ -281,6 +285,17 @@ function AnalyticsWorkspace({
     if (report.source === 'legacy') return buildLegacyRows(report)
     return []
   }, [report])
+
+  const recentSummary = useMemo(() => {
+    if (!report) return null
+    const { acquisitionId, category, condition, salesChannel } = report.query
+    const filtered = Boolean(acquisitionId) || Boolean(category) || (condition ?? 'all') !== 'all' || (salesChannel ?? 'all') !== 'all'
+    return filtered ? null : summarizeRecentMonths(rows, businessMonth)
+  }, [businessMonth, report, rows])
+
+  useEffect(() => {
+    onRecentMonthsChange?.(recentSummary)
+  }, [onRecentMonthsChange, recentSummary])
 
   const defaultKey = useMemo(() => {
     const withData = [...rows].reverse().find((row) => row.coverageStatus !== 'no_data')
