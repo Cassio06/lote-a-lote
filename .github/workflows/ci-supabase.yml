@@ -107,7 +107,7 @@ jobs:
           npx supabase --version
           START_LOG="$(mktemp)"
           trap 'rm -f "$START_LOG"' EXIT
-          if ! npx supabase start --exclude realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor >"$START_LOG" 2>&1; then
+          if ! npx supabase start --exclude realtime,postgres-meta,studio,edge-runtime,logflare,vector,supavisor >"$START_LOG" 2>&1; then
             echo "Falha ao iniciar o Supabase efêmero (saída filtrada sem credenciais):"
             grep -viE "(key|secret|password|token|postgres://)" "$START_LOG" || true
             exit 1

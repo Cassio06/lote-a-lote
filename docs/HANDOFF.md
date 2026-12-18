@@ -1,6 +1,6 @@
 # Handoff
 
-**Atualizado em 17/12/2026.** Cássio decide prioridades e aprova a integração. Claude coordena, escreve contratos, revisa, publica e acompanha o CI. Codex implementa em worktree próprio (ver `CLAUDE.md`).
+**Atualizado em 18/12/2026.** Cássio decide prioridades e aprova a integração. Claude coordena, escreve contratos, revisa, publica e acompanha o CI. Codex implementa em worktree próprio (ver `CLAUDE.md`).
 
 ## Versão em uso
 
@@ -11,6 +11,7 @@
 
 ## Entregas e validação
 
+- **DOC-01 · Documentos e comprovantes.** Codex (gpt-6.2-sol, high) na branch `Cassio06/doc01-documentos`. O bucket privado e a migration `20261218090000` atendem compras, vendas, contas e unidades. O Financeiro permite buscar e anexar documentos gerais. Postgres local e Chromium com dados sintéticos em 320, 768 e 1280 px. O teste HTTP do Storage ficou para o CI. O backup atual do banco cobre os metadados dos anexos. [Contrato](tarefas/DOC-01-DOCUMENTOS.md)
 - **LOT-01 · Recuperação do lote em Aquisições (D-28).** Claude Sonnet (alto), revisado pelo Claude Opus, só frontend. A lista mostra em cada lote `Recuperado R$ X de R$ Y (Z%)`, barra e situação; o detalhe ganha o bloco "Lucro do lote", extraído de Análises para `src/components/lot-profit/`. Uma só leitura do BI-03 por tela, sem atrasar a lista. Limitação: só compras do tipo lote; a leitura não se refaz sozinha após nova venda. Integrado em 17/12 (#50). [Contrato](tarefas/LOT-01-RECUPERACAO-NAS-AQUISICOES.md)
 - **INI-01 · Indicadores do Início (D-40).** Claude Sonnet (alto), revisado pelo Claude Opus, só frontend. Faixa com Caixa (livre fora das caixinhas), Estoque a custo, Reserva de impostos e situação do MEI. Limitações: o Estoque usa o feed físico do Painel sem filtro; Caixa e Reserva compartilham uma leitura. Integrado em 17/12 (#49, `c4768df`). [Contrato](tarefas/INI-01-INDICADORES-DO-INICIO.md)
 - **CMP-01 · Compra rápida e situações (D-39).** Codex (sol high), revisado pelo Claude. Migration `20261217150000` com patches de contagem conferida em leitores de estoque, alertas, BI-03/BI-04, trocas e retiradas. Integrado em 17/12 (#48, `9142c7e`), migration aplicada antes do merge. [Contrato](tarefas/CMP-01-COMPRA-RAPIDA-E-SITUACOES.md)
@@ -23,7 +24,6 @@
 - **FIS-01 · Limite do MEI (D-33).** Integrado e publicado em 17/12 (#42, `29bd5e6`), Codex (sol high), revisado pelo Claude. Incidente: o merge foi feito antes da migration e o registro inicial gravou SQL vazio; a migration `20261217110000` foi aplicada minutos depois e o registro corrigido, sem perda de dados. Regra: aplicar e conferir a migration antes de cada merge. [Contrato FIS-01](tarefas/FIS-01-LIMITE-MEI.md) · [Contrato OBR-01](tarefas/OBR-01-CENTRAL-DE-OBRIGACOES.md)
 - **FIN-04 · Caixinhas e reserva de imposto (D-32).** Integrado e publicado em 17/12 (#41, `14fec06`), implementado pelo Codex (gpt-6.2-sol high) e revisado pelo Claude. Migration `20261217100000` aplicada em produção, sem alterar lançamentos. CI verde. [Contrato FIN-04](tarefas/FIN-04-CAIXINHAS-E-RESERVA.md)
 - **FIN-03 · Categorias, DAS e despesas fixas (D-31).** Integrado e publicado em 17/12 (#40, `c329c42`), implementado pelo Codex, revisado e corrigido pelo Claude (criação sem categoria preservada; teste de exportação com a coluna nova). Migration `20261217090000` aplicada em produção numa transação, sem alterar lançamentos. CI verde. [Contrato FIN-03](tarefas/FIN-03-CATEGORIAS-DAS-RECORRENTES.md)
-
 - **FIN-02 · Retiradas e aportes (D-29).** Integrado e publicado em 17/12 (#39, `c0306cb`), migration `20261213090000` aplicada em produção. [Contrato](tarefas/FIN-02-RETIRADAS-E-APORTES.md)
 - **BI-05 · Lucro após o lote pago (D-28).** Integrado e publicado em 17/12 (`54f4e01`, código em `b849093`), implementado pelo Codex e revisado pelo Claude. No Início, o lote só entra em "Lucro do mês" e "Lucro por mês" depois que o dinheiro recebido cobre o valor dele. Prejuízo confirmado de lote encerrado é descontado no mês do encerramento. Fechamentos, histórico e rankings seguem por peça, com o nome "Resultado das peças vendidas". CI verde, com os roteiros E2E do Supabase, que acharam e fizeram corrigir um estouro de largura no celular. Limitação: venda vinculada à planilha até o corte pode repetir valor em dezembro, e a tela avisa. [PR #38](https://github.com/Cassio06/lote-a-lote/pull/38) · [CI](https://github.com/Cassio06/lote-a-lote/actions/runs/50150840625) · [Contrato](tarefas/BI-05-LUCRO-APOS-LOTE-PAGO.md)
 - O GitHub Actions voltou a executar os testes da aplicação em 15/12. A regressão reproduzida no Linux fazia a barra de filtros ultrapassar a janela de 320 px em Alertas. [CI que detectou o problema](https://github.com/Cassio06/lote-a-lote/actions/runs/49560060103)
@@ -37,4 +37,4 @@
 
 ## Próximos passos
 
-- Nada em andamento. Fila: DRE, patrimônio mensal, documentos, fechamento ampliado e pacote do contador; estorno de baixa de despesa geral; ensaio de restauração do backup; revisão independente do Codex para INI-01 e LOT-01.
+- Claude revisa DOC-01 e acompanha o CI. Fila: DRE, patrimônio mensal, fechamento ampliado e pacote do contador; estorno de baixa de despesa geral; ensaio de restauração do backup; revisão independente do Codex para INI-01 e LOT-01.

@@ -118,6 +118,8 @@ import {
 } from './exchanges/pendingExchangeCommandStorage'
 import type { ExchangesService } from './exchanges/types'
 import { createAppSupabaseClient } from './lib/supabaseClient'
+import { DocumentsContext } from './documents/documentsContext'
+import { createDocumentsService } from './documents/documentsService'
 import { clearAllPendingMigrationCommandMarkers, loadPendingMigrationCommandMarker } from './migration/pendingMigrationCommandStorage'
 import { clearAllPendingOpeningCommandMarkers, loadPendingOpeningCommandMarker } from './migration/pendingOpeningCommandStorage'
 import type { MigrationConfirmationService } from './migration/confirmationTypes'
@@ -416,6 +418,10 @@ function AppContent({
     salesServiceOverride,
     stockAlertsServiceOverride,
   ])
+
+  const documentsService = useMemo(() => sharedSupabaseClient && config.supabase
+    ? createDocumentsService(sharedSupabaseClient, config.supabase)
+    : null, [sharedSupabaseClient, config.supabase])
 
   const authService = useMemo(() => {
     if (authServiceOverride !== undefined) {
@@ -2388,6 +2394,7 @@ function AppContent({
               onRetry={() => currentResources.forEach((resource) => resource.retry?.())}
             >
               <Suspense fallback={<SectionLoading />}>
+                <DocumentsContext.Provider value={documentsService}>
                 <SectionResources resources={currentResources}>
             {activeSection === 'inicio' && (
               <HomeIndicators companyId={company.companyId} timezone={company.timezone}
@@ -2793,6 +2800,7 @@ function AppContent({
               />
             ) : null}
                 </SectionResources>
+                </DocumentsContext.Provider>
               </Suspense>
             </AppErrorBoundary>
             </div>
