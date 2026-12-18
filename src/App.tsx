@@ -69,6 +69,8 @@ import { lazySection, loadSectionModule } from './app/lazySection'
 import { SectionResources, SectionLoading } from './app/SectionResources'
 import { useSectionService } from './app/useSectionService'
 import { FiscalHomeNotice } from './components/dashboard/FiscalHomeNotice'
+import { HomeIndicators, type HomeIndicatorTarget } from './components/dashboard/HomeIndicators'
+import type { HomeStockFeed } from './components/dashboard/homeIndicatorsModel'
 import { MeiHomeNotice } from './components/dashboard/MeiHomeNotice'
 import { useIdleLogout } from './auth/useIdleLogout'
 import type { DashboardViewState } from './components/dashboard/DashboardSection'
@@ -95,6 +97,7 @@ import type {
   TechnicalEventReconciliation,
 } from './inventory/types'
 import { clearAllPendingFinanceCommandMarkers } from './finance/pendingFinanceCommandStorage'
+import { createCashBoxesReader } from './finance/supabaseCashBoxes'
 import { createFiscalRevenueReader } from './finance/supabaseFiscalRevenue'
 import { createMeiObligationsReader } from './finance/supabaseMeiObligations'
 import { createWarrantyCostReportReader } from './sales/supabaseWarrantyCostReport'
@@ -435,6 +438,7 @@ function AppContent({
   const signingOutRef = useRef(false)
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio')
   const [focusFiscalLimit, setFocusFiscalLimit] = useState(false)
+  const [stockFeed, setStockFeed] = useState<HomeStockFeed>()
   const [focusMeiObligations, setFocusMeiObligations] = useState(false)
   const mainRef = useRef<HTMLElement>(null)
   const focusAfterDashboardLink = useRef(false)
@@ -574,6 +578,10 @@ function AppContent({
   const queryFiscalRevenue = useMemo(() => {
     if (financeServiceOverride !== undefined) return financeServiceOverride?.queryFiscalRevenue
     return sharedSupabaseClient ? createFiscalRevenueReader(sharedSupabaseClient) : undefined
+  }, [sharedSupabaseClient, financeServiceOverride])
+  const queryCashBoxes = useMemo(() => {
+    if (financeServiceOverride !== undefined) return financeServiceOverride?.queryCashBoxes
+    return sharedSupabaseClient ? createCashBoxesReader(sharedSupabaseClient) : undefined
   }, [sharedSupabaseClient, financeServiceOverride])
   const queryMeiObligations = useMemo(() => {
     if (financeServiceOverride !== undefined) return financeServiceOverride?.queryMeiObligations
@@ -2381,6 +2389,14 @@ function AppContent({
             >
               <Suspense fallback={<SectionLoading />}>
                 <SectionResources resources={currentResources}>
+            {activeSection === 'inicio' && (
+              <HomeIndicators companyId={company.companyId} timezone={company.timezone}
+                queryCashBoxes={queryCashBoxes} queryFiscalRevenue={queryFiscalRevenue} stockFeed={dashboardService ? stockFeed : undefined}
+                onSessionExpired={handleSessionExpired} onOpen={(target: HomeIndicatorTarget) => {
+                  handleSelectNavSection(target === 'stock' ? 'estoque' : 'financeiro')
+                  if (target === 'meiLimit') setFocusFiscalLimit(true)
+                }} />
+            )}
             {activeSection === 'inicio' && queryFiscalRevenue && (
               <FiscalHomeNotice companyId={company.companyId} query={queryFiscalRevenue}
                 onSessionExpired={handleSessionExpired} onOpen={() => {
@@ -2407,6 +2423,7 @@ function AppContent({
                 onOpenReservations={handleOpenReservationsFromDashboard}
                 onOpenStockItem={openHomeStockItem}
                 onRefreshStock={refreshStock}
+                onStockReport={setStockFeed}
                 categoryOptions={ITEM_CATEGORY_SUGGESTIONS}
                 onSessionExpired={handleSessionExpired}
                 onNavigate={handleDashboardLink}
