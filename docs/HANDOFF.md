@@ -37,4 +37,4 @@
 
 ## Próximos passos
 
-- Em andamento: DOC-01 documentos (Codex) e FIN-05 desfazer pagamento (Antigravity). Fila: patrimônio mensal, documentos, fechamento ampliado e pacote do contador; estorno de baixa de despesa geral; ensaio de restauração do backup; revisão independente do Codex para INI-01 e LOT-01.
+- Em andamento: DOC-01 documentos (Codex) e FIN-05 desfazer pagamento (Antigravity). **PAT-01 patrimônio mensal** (Claude Sonnet, sobre a branch do DRE-01) aguarda revisão: migration `20261218120000` só de leitura (`query_monthly_equity`) e aba "Patrimônio"; o resultado é o da DRE-01 ([contrato](tarefas/PAT-01-PATRIMONIO-MENSAL.md)). Fila: documentos, fechamento ampliado e pacote do contador; estorno de baixa de despesa geral; ensaio de restauração do backup; revisão independente do Codex para INI-01 e LOT-01.
