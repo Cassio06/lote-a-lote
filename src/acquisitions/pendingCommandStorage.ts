@@ -1,4 +1,5 @@
 import type { IdempotentCommandType } from './types'
+import type { SupplierCommand } from './suppliers'
 
 /**
  * Armazena apenas metadados opacos (tipo de comando, chave de idempotência e ID opcional)
@@ -134,5 +135,38 @@ export function clearAllPendingCommandMarkers(): void {
     }
   } catch {
     // ignore
+  }
+}
+
+export interface PendingSupplierCommand {
+  readonly command: SupplierCommand
+  readonly key: string
+}
+
+export function loadPendingSupplierCommand(userId: string, companyId: string): PendingSupplierCommand | null {
+  try {
+    const raw = getSessionStorage()?.getItem(`${getStorageKey(userId, companyId)}:suppliers`)
+    if (!raw) return null
+    const marker = JSON.parse(raw) as Partial<PendingSupplierCommand> | null
+    if (typeof marker?.key === 'string' && marker.key &&
+        (marker.command === 'manage_suppliers' || marker.command === 'update_acquisition_provenance')) {
+      return { key: marker.key, command: marker.command }
+    }
+  } catch {
+    // Ignore malformed or inaccessible storage.
+  }
+  return null
+}
+
+export function persistPendingSupplierCommand(userId: string, companyId: string, marker: PendingSupplierCommand | null): boolean {
+  try {
+    const storage = getSessionStorage()
+    if (!storage) return false
+    const key = `${getStorageKey(userId, companyId)}:suppliers`
+    if (!marker) storage.removeItem(key)
+    else storage.setItem(key, JSON.stringify(marker))
+    return true
+  } catch {
+    return false
   }
 }

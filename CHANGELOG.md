@@ -2,6 +2,12 @@
 
 ## Em planejamento
 
+### FOR-01 · Fornecedores e procedência das compras
+
+- Compras ganhou uma aba de fornecedores, com busca, ficha, arquivamento e vínculo manual com compras antigas.
+- O cadastro e o detalhe da compra permitem associar um fornecedor e registrar a procedência. Essas alterações preservam contas a pagar, caixa, custos e fechamentos.
+- O CPF ou CNPJ é opcional e validado. A ficha mostra o documento completo e as listas mostram o documento mascarado.
+
 ### OBR-01 · Central de obrigações do MEI
 
 - O Financeiro reúne DAS a pagar ou cadastrar, confirmações do relatório mensal e da DASN-SIMEI e lembretes recorrentes. O Início destaca até três pendências.
