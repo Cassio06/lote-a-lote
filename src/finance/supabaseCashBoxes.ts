@@ -13,9 +13,12 @@ export function createCashBoxesReader(
     const failure = 'Não foi possível consultar as caixinhas.'
     try {
       let hasConfirmedOpeningCash = false
-      if (checkOpeningCash) {
-        // A abertura é registrada uma vez. Conferi-la primeiro evita rotular uma leitura anterior à confirmação.
-        const position = await client.rpc('query_opening_cash_position', { p_company_id: companyId })
+      // As duas leituras saem juntas, como uma só ida ao servidor do ponto de vista da tela.
+      const [position, boxesRead] = await Promise.all([
+        checkOpeningCash ? client.rpc('query_opening_cash_position', { p_company_id: companyId }) : Promise.resolve(null),
+        client.rpc('query_cash_boxes', { p_company_id: companyId, p_month: month + '-01' }),
+      ])
+      if (position) {
         if (position.error && isExpiredSessionError(position.error.code, position.error.message)) {
           return { ok: false, code: 'session_expired', message: 'Sua sessão expirou. Entre novamente para continuar.' }
         }
@@ -24,7 +27,7 @@ export function createCashBoxesReader(
           opening?.companyId === companyId && typeof opening.openingCashBalanceCents === 'string' &&
           /^\d+$/.test(opening.openingCashBalanceCents)
       }
-      const { data, error } = await client.rpc('query_cash_boxes', { p_company_id: companyId, p_month: month + '-01' })
+      const { data, error } = boxesRead
       if (error) {
         if (isExpiredSessionError(error.code, error.message)) {
           return { ok: false, code: 'session_expired', message: 'Sua sessão expirou. Entre novamente para continuar.' }
