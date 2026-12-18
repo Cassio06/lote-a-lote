@@ -619,8 +619,8 @@ async function main() {
     await waitForText(cdp, 'Ver reservas')
 
     // Financeiro -> vê entrada de R$ 500,00 -> clica "Ver reserva" -> volta ao Financeiro
-    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
-    await clickButtonByText(cdp, 'Financeiro', '#mobile-more[open]')
+    // MENU-01: Financeiro fica na barra inferior do celular.
+    await clickButtonByText(cdp, 'Financeiro', 'nav[aria-label="Navegação inferior"]')
     await waitForText(cdp, 'Financeiro')
     await waitForText(cdp, 'Entrada de R$ 500,00')
     await clickButtonByText(cdp, 'Ver reserva')
