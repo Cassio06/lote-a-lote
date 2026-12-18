@@ -58,6 +58,7 @@ import { AppErrorBoundary } from './app/AppErrorBoundary'
 import { lazySection, loadSectionModule } from './app/lazySection'
 import { SectionResources, SectionLoading } from './app/SectionResources'
 import { useSectionService } from './app/useSectionService'
+import { FiscalHomeNotice } from './components/dashboard/FiscalHomeNotice'
 import { useIdleLogout } from './auth/useIdleLogout'
 import type { DashboardViewState } from './components/dashboard/DashboardSection'
 import type { HomeStock } from './components/dashboard/useHomeStock'
@@ -83,6 +84,7 @@ import type {
   TechnicalEventReconciliation,
 } from './inventory/types'
 import { clearAllPendingFinanceCommandMarkers } from './finance/pendingFinanceCommandStorage'
+import { createFiscalRevenueReader } from './finance/supabaseFiscalRevenue'
 import type { FinanceService } from './finance/types'
 import {
   clearAllPendingReservationCommandMarkers,
@@ -419,6 +421,7 @@ function AppContent({
   const [signingOut, setSigningOut] = useState(false)
   const signingOutRef = useRef(false)
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio')
+  const [focusFiscalLimit, setFocusFiscalLimit] = useState(false)
   const mainRef = useRef<HTMLElement>(null)
   const focusAfterDashboardLink = useRef(false)
   const [dashboardView, setDashboardView] = useState<DashboardViewState | null>(null)
@@ -554,6 +557,10 @@ function AppContent({
   const financeResource = useSectionService(sharedSupabaseClient, financeServiceOverride,
     Boolean(authenticatedScope && (activeSection === 'financeiro' || activeSection === 'aquisicoes')), loadFinance)
   const financeService = financeResource.value
+  const queryFiscalRevenue = useMemo(() => {
+    if (financeServiceOverride !== undefined) return financeServiceOverride?.queryFiscalRevenue
+    return sharedSupabaseClient ? createFiscalRevenueReader(sharedSupabaseClient) : undefined
+  }, [sharedSupabaseClient, financeServiceOverride])
   const reservationsResource = useSectionService(sharedSupabaseClient, reservationsServiceOverride,
     Boolean(authenticatedScope && inventoryService && (activeSection === 'reservas' || pending?.reservations || activeSection === 'inicio')), loadReservations, inventoryService)
   const reservationsService = reservationsResource.value
@@ -1226,6 +1233,7 @@ function AppContent({
   const refreshStock = useCallback(() => setStockRevision((revision) => revision + 1), [])
 
   const handleSelectNavSection = useCallback((sectionId: NavSectionId) => {
+    setFocusFiscalLimit(false)
     setDashboardDestination(null)
     setOpenPerformanceOnMount(false)
     if (sectionId === 'inicio') refreshStock()
@@ -2326,6 +2334,13 @@ function AppContent({
             >
               <Suspense fallback={<SectionLoading />}>
                 <SectionResources resources={currentResources}>
+            {activeSection === 'inicio' && queryFiscalRevenue && (
+              <FiscalHomeNotice companyId={company.companyId} query={queryFiscalRevenue}
+                onSessionExpired={handleSessionExpired} onOpen={() => {
+                  handleSelectNavSection('financeiro')
+                  setFocusFiscalLimit(true)
+                }} />
+            )}
             {activeSection === 'inicio' && dashboardService ? (
               <DashboardSection
                 userId={user.id}
@@ -2650,6 +2665,7 @@ function AppContent({
                 companyId={company.companyId}
                 service={financeService}
                 initialObligationId={selectedObligationId}
+                focusFiscalLimit={focusFiscalLimit}
                 initialQuery={destination?.finance}
                 onOpenAcquisition={handleOpenOriginAcquisitionFromFinance}
                 onOpenInventoryItem={handleOpenOriginInventoryItemFromFinance}

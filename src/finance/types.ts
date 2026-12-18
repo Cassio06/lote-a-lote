@@ -1,3 +1,4 @@
+import type { FiscalInput, FiscalRevenue } from './fiscalRevenue'
 import type { BoxInput, BoxStatement } from './cashBoxes'
 import type { Category, ExpenseInput, ExpenseStatement } from './expenses'
 import type { ActorSource, AggregateMoneyCents, CurrencyCode, MoneyCents } from '../domain/contracts'
@@ -93,7 +94,7 @@ export type OpeningSettlementInput = {
   | { readonly kind: 'reverse'; readonly reversalOf: string; readonly reason: string }
 )
 
-export type FinanceCommandType = 'record_opening_settlement' | 'record_owner_transfer' | 'manage_expense' | 'manage_cash_boxes' | 'create_financial_obligation' | 'record_financial_settlement'
+export type FinanceCommandType = 'record_opening_settlement' | 'record_owner_transfer' | 'manage_expense' | 'manage_cash_boxes' | 'manage_fiscal_settings' | 'create_financial_obligation' | 'record_financial_settlement'
 
 export type FinanceErrorCode =
   | 'session_expired'
@@ -388,6 +389,7 @@ export type ReconciledFinanceCommand =
   | { readonly status: 'completed'; readonly commandType: 'record_owner_transfer' }
   | { readonly status: 'completed'; readonly commandType: 'manage_expense' }
   | { readonly status: 'completed'; readonly commandType: 'manage_cash_boxes' }
+  | { readonly status: 'completed'; readonly commandType: 'manage_fiscal_settings' }
   | { readonly status: 'in_progress' }
   | { readonly status: 'not_found' }
   | { readonly status: 'abandoned' }
@@ -407,6 +409,7 @@ export type AbandonedFinanceCommand =
   | { readonly outcome: 'completed'; readonly commandType: 'record_owner_transfer' }
   | { readonly outcome: 'completed'; readonly commandType: 'manage_expense' }
   | { readonly outcome: 'completed'; readonly commandType: 'manage_cash_boxes' }
+  | { readonly outcome: 'completed'; readonly commandType: 'manage_fiscal_settings' }
   | { readonly outcome: 'abandoned' }
   | {
       readonly outcome: 'completed'
@@ -597,6 +600,8 @@ export interface FinanceService {
   queryExpenses?(companyId: string, month: string): Promise<FinanceResult<ExpenseStatement>>
   manageExpense?(input: ExpenseInput): Promise<FinanceResult<string>>
   materializeExpenses?(companyId: string): Promise<FinanceResult<string[]>>
+  queryFiscalRevenue?(companyId: string, year: number | null, alertOnly?: boolean): Promise<FinanceResult<FiscalRevenue | null>>
+  manageFiscalSettings?(input: FiscalInput): Promise<FinanceResult<string>>
   queryCashBoxes?(companyId: string, month: string): Promise<FinanceResult<BoxStatement>>
   manageCashBoxes?(input: BoxInput): Promise<FinanceResult<string>>
   queryOwnerTransfers?(companyId: string, startDate: string, endDate: string): Promise<FinanceResult<OwnerTransferStatement>>

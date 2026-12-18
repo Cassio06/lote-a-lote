@@ -1,3 +1,5 @@
+import { createFiscalRevenueReader } from './supabaseFiscalRevenue'
+import { isExpiredSessionError } from '../auth/supabaseSessionError'
 import { boxes, type BoxStatement } from './cashBoxes'
 import { categories, type Category, type ExpenseStatement } from './expenses'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -577,13 +579,7 @@ function mapSupabaseFinanceError(
   const code = (error.code ?? '').toUpperCase()
   const message = (error.message ?? '').toLowerCase()
 
-  if (
-    code === 'PGRST301' ||
-    code === 'PGRST302' ||
-    code === 'PGRST303' ||
-    message.includes('jwt expired') ||
-    message.includes('invalid jwt')
-  ) {
+  if (isExpiredSessionError(code, message)) {
     return {
       ok: false,
       code: 'session_expired',
@@ -789,6 +785,23 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
       if (error) return mapSupabaseFinanceError(error, message)
       if (!data?.id || data.companyId !== companyId) return { ok: false, code: 'unknown', message }
       return { ok: true, data: data.id }
+    },
+
+    queryFiscalRevenue: createFiscalRevenueReader(client),
+
+    async manageFiscalSettings({ companyId, idempotencyKey, change }) {
+      const fields = change.kind === 'regime' ? { p_starts_on: change.startsOn } : {
+        p_year: change.year, p_annual_limit_cents: change.annualLimitCents,
+        p_tolerance_basis_points: change.toleranceBasisPoints,
+      }
+      const { data, error } = await client.rpc('manage_fiscal_settings', {
+        p_company_id: companyId, p_idempotency_key: idempotencyKey, p_regime: change.regime, ...fields,
+      })
+      if (error?.code === '22023') return { ok: false, code: 'validation', message: 'Confira os dados da configuração fiscal.' }
+      const message = 'Não foi possível confirmar a configuração fiscal.'
+      if (error) return mapSupabaseFinanceError(error, message)
+      if (!data?.eventId || data.companyId !== companyId) return { ok: false, code: 'unknown', message }
+      return { ok: true, data: data.eventId }
     },
 
     async queryCashBoxes(companyId, month) {
@@ -1550,7 +1563,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
           }
         }
 
-        if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer' || commandType === 'manage_cash_boxes' || commandType === 'manage_expense') {
+        if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer' || commandType === 'manage_fiscal_settings' || commandType === 'manage_cash_boxes' || commandType === 'manage_expense') {
           return { ok: true, data: { status: 'completed', commandType } }
         }
         if (commandType === 'create_financial_obligation') {
@@ -1610,7 +1623,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         }
 
         if (row.outcome === 'completed' && row.execution_id && row.response_payload) {
-          if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer' || commandType === 'manage_cash_boxes' || commandType === 'manage_expense') {
+          if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer' || commandType === 'manage_fiscal_settings' || commandType === 'manage_cash_boxes' || commandType === 'manage_expense') {
             return { ok: true, data: { outcome: 'completed', commandType } }
           }
           if (commandType === 'create_financial_obligation') {

@@ -16,8 +16,9 @@ Comece toda sessão por [docs/HANDOFF.md](docs/HANDOFF.md). Ignore `docs/ESTADO_
 
 ## Modelos no Codex (via Orca)
 
-- **`gpt-6.3-astra`, high:** SQL, RPCs, RLS, dinheiro, concorrência e revisão de entregas críticas.
-- **`gpt-6.2-sol`, medium:** telas, testes unitários e ajustes com contrato fechado. Use high em scripts de operação.
+- **`gpt-6.2-sol`, high:** SQL, RPCs, RLS, dinheiro, concorrência, scripts de operação e revisão de entregas críticas.
+- **`gpt-6.2-sol`, medium:** telas, testes unitários e ajustes com contrato fechado.
+- Não use `gpt-6.3-astra` (decisão de Cássio em 17/12/2026).
 - **`gpt-6.1-terra`, low:** buscas. Não use Max nem Ultra.
 - O trabalhador faz commit na própria branch e não faz push. O Claude revisa, publica e acompanha o CI.
 

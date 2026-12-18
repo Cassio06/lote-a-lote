@@ -2,6 +2,11 @@
 
 ## Em planejamento
 
+### FIS-01 · Faturamento do ano e limite do regime
+
+- O Financeiro mostra o faturamento operacional líquido por mês, o limite anual e o restante. O enquadramento e os limites por ano têm histórico, com limite proporcional quando o regime começa durante o ano.
+- O painel projeta os meses em que o faturamento pode alcançar o limite e o teto de tolerância. O Início exibe um aviso a partir de 70% do limite usado.
+
 ### FIN-04 · Caixinhas e reserva de imposto · 17/12/2026
 
 - O Financeiro mostra o Caixa livre e quatro caixinhas. Movimentos e estornos reorganizam os saldos sem alterar o extrato de caixa.

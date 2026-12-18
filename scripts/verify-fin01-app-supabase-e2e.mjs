@@ -113,10 +113,10 @@ async function waitForUrl(url, timeoutMs = 20000) {
   throw new Error(`Timeout aguardando ${url}`)
 }
 
-async function waitForText(cdp, text, timeoutMs = 15000) {
+async function waitForText(cdp, text, timeoutMs = 15000, selector = 'body') {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
-    const found = await cdp.eval(`Boolean(document.body) && document.body.innerText.includes(${JSON.stringify(text)})`)
+    const found = await cdp.eval(`document.querySelector(${JSON.stringify(selector)})?.innerText.includes(${JSON.stringify(text)})`)
     if (found) return
     await new Promise((r) => setTimeout(r, 150))
   }
@@ -331,6 +331,62 @@ async function verifyCashBoxes(cdp, authClient, pgClient, { companyId, companyTo
     throw new Error('Totais FIN-04 divergentes: ' + (readError?.message ?? JSON.stringify(data)))
   }
   if (JSON.stringify(await cashSnapshot()) !== JSON.stringify(before)) throw new Error('FIN-04 alterou o extrato')
+}
+
+async function verifyFiscalRevenue(cdp, companyToday) {
+  const panel = '#fiscal-revenue'
+  const year = Number(companyToday.slice(0, 4))
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 800, deviceScaleFactor: 1, mobile: true })
+  await waitForSelector(cdp, panel + ' button:enabled')
+  await clickButtonByText(cdp, 'MEI desde 01/01/2027', panel)
+  const shortcutDate = await cdp.eval("document.querySelector('#fiscal-revenue [name=startsOn]').value")
+  if (shortcutDate !== '2027-01-01') throw new Error('Data do atalho FIS-01 divergente')
+  if (year <= 2027) {
+    await clickButtonByText(cdp, 'Salvar configuração', panel)
+    await waitForText(cdp, 'MEI desde 01/01/2027', 15000, panel + ' p')
+    await clickButtonByText(cdp, 'Usar R$ 110.000', panel)
+    const shortcutLimit = await cdp.eval("document.querySelector('#fiscal-revenue [name=limit]').value")
+    if (shortcutLimit !== '110000,00') throw new Error('Valor do atalho FIS-01 divergente')
+    if (year < 2027) {
+      await clickButtonByText(cdp, 'Salvar configuração', panel)
+      await waitForText(cdp, (110000).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }))
+      for (let y = 2027; y > year; y--) {
+        await clickButtonByText(cdp, 'Ano anterior', panel)
+        await waitForSelector(cdp, panel + ' button:enabled')
+      }
+      await clickButtonByText(cdp, 'Cadastrar enquadramento', panel)
+    } else {
+      await clickButtonByText(cdp, 'Cancelar', panel)
+    }
+  }
+  if (year !== 2027) {
+    await setInputValueBySelector(cdp, panel + ' [name=startsOn]', year + '-01-01')
+    await clickButtonByText(cdp, 'Salvar configuração', panel)
+    await waitForText(cdp, 'MEI desde 01/01/' + year, 15000, panel + ' p')
+  }
+
+  for (const [width, amount] of [[320, 4800], [768, 4600], [1280, 4300]]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: width < 768 })
+    await clickButtonByText(cdp, width === 320 ? 'Cadastrar limite' : 'Editar limite', panel)
+    await setInputValueBySelector(cdp, panel + ' [name=limit]', String(amount))
+    await assertNoHorizontalOverflow(cdp, 'FIS-01 formulário ' + width, width === 320)
+    await clickButtonByText(cdp, 'Salvar configuração', panel)
+    const percent = (Math.floor(349000 * 10000 / (amount * 100)) / 100).toLocaleString('pt-BR')
+    await waitForText(cdp, percent + '% do limite usado')
+    await cdp.eval("document.querySelector('#fiscal-revenue summary').click()")
+    await waitForSelector(cdp, panel + ' details[open] dd')
+    await assertNoHorizontalOverflow(cdp, 'FIS-01 mês a mês ' + width, width === 320)
+    await clickButtonByText(cdp, 'Início')
+    const notice = 'a[href="#fiscal-revenue"]'
+    await waitForSelector(cdp, notice)
+    await waitForText(cdp, 'Limite do MEI: ' + percent + '% usado.')
+    await assertNoHorizontalOverflow(cdp, 'FIS-01 aviso do Início ' + width, width === 320)
+    await cdp.eval(`document.querySelector(${JSON.stringify(notice)}).click()`)
+    await waitForSelector(cdp, panel + ' button:enabled')
+    if (await cdp.eval('document.activeElement.id') !== 'fiscal-title') {
+      throw new Error('O aviso do Início não levou o foco ao limite do regime em ' + width)
+    }
+  }
 }
 
 async function main() {
@@ -769,6 +825,7 @@ async function main() {
 
     await verifyRecurringExpenses(cdp)
     await verifyCashBoxes(cdp, authClient, pgClient, { companyId, companyToday, runId })
+    await verifyFiscalRevenue(cdp, companyToday)
 
     // Verificação complementar em desktop 1280x800
     await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -791,6 +848,7 @@ async function main() {
           p1_1_recovered_same_key_verified: true,
           p1_2_oldest_101st_settled_and_clamped_to_page_4_of_4: true,
           fin04_viewports: [320, 768, 1280],
+          fis01_viewports: [320, 768, 1280],
           nav320: navMetrics320,
           finance320: finPage1Metrics,
           desktop1280: desktopMetrics,

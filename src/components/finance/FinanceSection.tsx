@@ -4,6 +4,7 @@ import { DEFAULT_FINANCE_QUERY, type FinanceQuery } from '../../domain/finance'
 import type { FinanceService } from '../../finance/types'
 import { AlertTriangleIcon, CheckCircleIcon } from '../Icons'
 import { FinanceOverviewView } from './FinanceOverviewView'
+import { FiscalRevenuePanel } from './FiscalRevenuePanel'
 import { ManagerialResultPanel } from './ManagerialResultPanel'
 import { SECONDARY_BUTTON } from './financeStyles'
 import { ObligationDetailView } from './ObligationDetailView'
@@ -15,6 +16,7 @@ export interface FinanceSectionProps {
   readonly companyId: string
   readonly service: FinanceService | null
   readonly initialObligationId?: string | null
+  readonly focusFiscalLimit?: boolean
   /** Recorte inicial opcional (intervalo de caixa, origem e situação da obrigação). */
   readonly initialQuery?: FinanceQuery
   readonly onOpenAcquisition?: (acquisitionId: string) => void
@@ -54,6 +56,7 @@ function FinanceWorkspace({
   companyId,
   service,
   initialObligationId = null,
+  focusFiscalLimit = false,
   initialQuery,
   onOpenAcquisition,
   onOpenInventoryItem,
@@ -143,6 +146,12 @@ function FinanceWorkspace({
           </button>
         </div>
       ) : null}
+
+      {selectedId === null && service.queryFiscalRevenue && service.manageFiscalSettings && (
+        <FiscalRevenuePanel companyId={companyId} query={service.queryFiscalRevenue} controller={controller}
+          locked={snapshot.marker !== null || snapshot.activity !== 'idle'} revision={snapshot.revision}
+          focusOnMount={focusFiscalLimit} />
+      )}
 
       {selectedId ? (
         <ObligationDetailView
