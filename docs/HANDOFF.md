@@ -4,7 +4,7 @@
 
 ## Versão em uso
 
-- Base da aplicação na `main` após o FEC-01 (#57). Em 18/12 entraram #51 DRE-01, #52 DOC-01, #53 FIX-01, #54 FIN-05, #55 PAT-01 e #56 EXP-01; migrations até `20261218140000` aplicadas em produção antes de cada merge, sem alterar dados.
+- Base da aplicação na `main` após o #59 (FIX-03). Em 18/12 entraram #51 a #59; migrations até `20261218150000` aplicadas em produção antes de cada merge, sem alterar dados.
 - As seis fases do redesenho D-26 foram integradas (#8, #10–#12, #14 e #15). O acabamento #17–#20 e as melhorias #21–#30 incluem navegação móvel, venda rápida, ações de estoque e carregamento de telas sob demanda.
 - O endereço de produção é [lote-a-lote.pages.dev](https://lote-a-lote.pages.dev), com Cloudflare Pages e Supabase na região us-west-2 (Oregon; o plano previa São Paulo, mudança fica para decisão futura). Use essa origem para conferir a configuração de Auth. O PR #16 registra a aplicação da migration VEN-HIST em produção.
 - Cada entrega segue em branch própria. A integração à `main` depende de CI, revisão e autorização de Cássio (D-20).
@@ -28,5 +28,5 @@
 
 ## Próximos passos
 
-- **FIX-02** entregue na branch `Cassio06/fix02-banco` para revisão. A migration `20261218150000` corrige o fechamento, a conciliação de documentos, a base do MEI e da reserva, a data de caixa de garantias e os campos do pacote do contador. [Contrato](tarefas/FIX-02-CORRECOES-BANCO-REVISAO-FINAL.md)
+- **Revisão final (18/12).** Três revisões independentes (Codex: banco e segurança; Sonnet: telas; Antigravity: consistência entre relatórios) sem bloqueios. Correções publicadas: **FIX-02** (#58, migration `20261218150000`: faturamento MEI e reserva = cobrado − devoluções, data de caixa da garantia, comprovante de baixa estornada no fechamento, conciliação de documentos, campos do pacote do contador) e **FIX-03** (#59, 14 ajustes de tela). Lançamentos antigos de garantia pagos na hora mantêm a data do registro.
 - Pendentes de Cássio: instalar o Docker Desktop para o ensaio de restauração com o backup real; gerar a chave S3 do Storage para incluir os arquivos dos documentos no backup diário. Ideias depois: fotografia histórica do estoque, leitura mais rápida da DRE e do patrimônio (BI-01 mês a mês), área só leitura para o contador.
