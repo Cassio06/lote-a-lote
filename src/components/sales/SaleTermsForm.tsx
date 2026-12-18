@@ -1,4 +1,5 @@
 import { FieldIssueMessage } from '../reservations/reservationUi'
+import { SaleInvoiceField } from './SaleInvoiceField'
 import type { FormEvent } from 'react'
 import { formatBrlCents, formatCentsForInput } from '../../domain/acquisitions'
 import { parseMoneyCents, type MoneyCents } from '../../domain/contracts'
@@ -185,6 +186,7 @@ export function SaleTermsForm({
             value={draft.deliveryDate ?? businessDate ?? ''}
             onChange={(deliveryDate) => onChange({ deliveryDate })}
           />
+          <SaleInvoiceField issued={draft.invoiceIssued} onChange={invoiceIssued => onChange({ invoiceIssued })} />
           <TextField
             {...field('sale-discount')}
             label="Desconto (R$)"

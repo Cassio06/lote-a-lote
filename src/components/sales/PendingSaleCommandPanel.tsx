@@ -13,6 +13,11 @@ const COMMAND_COPY: Record<
   SaleCommandType,
   { readonly title: string; readonly sending: string; readonly resend: string }
 > = {
+  correct_sale_invoice: {
+    title: 'Correção da nota fiscal',
+    sending: 'Enviando correção da nota fiscal',
+    resend: 'Reenviar a mesma correção',
+  },
   record_sale_warranty: {
     title: 'Garantia da venda',
     sending: 'Enviando registro de garantia',
@@ -37,6 +42,8 @@ const COMMAND_COPY: Record<
 
 function AttemptPreview({ attempt }: { readonly attempt: SaleAttempt }) {
   switch (attempt.commandType) {
+    case 'correct_sale_invoice':
+      return <p>Nota fiscal emitida: {attempt.payload.invoiceIssued ? 'Sim' : 'Não'}.</p>
     case 'record_sale_warranty': {
       const event = attempt.payload.event
       return <p className="break-words">{event.action === 'open' ? event.problem :
@@ -54,6 +61,7 @@ function AttemptPreview({ attempt }: { readonly attempt: SaleAttempt }) {
           />
           <Fact label="Valor cobrado" value={formatBrlCents(chargedAmountCents)} />
           <Fact label="Entrega" value={formatIsoDatePtBr(payload.deliveryDate)} />
+          <Fact label="Nota fiscal emitida" value={payload.invoiceIssued ? 'Sim' : 'Não'} />
           <Fact
             label="Recebimento inicial"
             value={receipt ? formatBrlCents(receipt.grossAmountCents) : 'Nenhum'}

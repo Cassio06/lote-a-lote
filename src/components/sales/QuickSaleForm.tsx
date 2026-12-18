@@ -4,6 +4,7 @@ import { SECONDARY_BUTTON } from '../finance/financeStyles'
 import { TrashIcon } from '../Icons'
 import { PaymentMethodField, TextField } from '../reservations/reservationUi'
 import { SALE_FORM_ID } from './SaleTermsForm'
+import { SaleInvoiceField } from './SaleInvoiceField'
 import type { SaleDraft, SaleUnit } from './saleDraft'
 
 export const QUICK_PRICE_ID = 'sale-quick-price'
@@ -64,6 +65,7 @@ export function QuickSaleForm({
           value={draft.customerName ?? ''}
           onChange={(customerName) => onChange({ customerName })}
         />
+        <SaleInvoiceField issued={draft.invoiceIssued} onChange={invoiceIssued => onChange({ invoiceIssued })} />
       </div>
       {businessDate ? (
         <p className="text-sm text-[var(--hm-text-secondary)]">

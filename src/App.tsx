@@ -59,6 +59,7 @@ import { lazySection, loadSectionModule } from './app/lazySection'
 import { SectionResources, SectionLoading } from './app/SectionResources'
 import { useSectionService } from './app/useSectionService'
 import { FiscalHomeNotice } from './components/dashboard/FiscalHomeNotice'
+import { MeiHomeNotice } from './components/dashboard/MeiHomeNotice'
 import { useIdleLogout } from './auth/useIdleLogout'
 import type { DashboardViewState } from './components/dashboard/DashboardSection'
 import type { HomeStock } from './components/dashboard/useHomeStock'
@@ -85,6 +86,7 @@ import type {
 } from './inventory/types'
 import { clearAllPendingFinanceCommandMarkers } from './finance/pendingFinanceCommandStorage'
 import { createFiscalRevenueReader } from './finance/supabaseFiscalRevenue'
+import { createMeiObligationsReader } from './finance/supabaseMeiObligations'
 import type { FinanceService } from './finance/types'
 import {
   clearAllPendingReservationCommandMarkers,
@@ -422,6 +424,7 @@ function AppContent({
   const signingOutRef = useRef(false)
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio')
   const [focusFiscalLimit, setFocusFiscalLimit] = useState(false)
+  const [focusMeiObligations, setFocusMeiObligations] = useState(false)
   const mainRef = useRef<HTMLElement>(null)
   const focusAfterDashboardLink = useRef(false)
   const [dashboardView, setDashboardView] = useState<DashboardViewState | null>(null)
@@ -560,6 +563,10 @@ function AppContent({
   const queryFiscalRevenue = useMemo(() => {
     if (financeServiceOverride !== undefined) return financeServiceOverride?.queryFiscalRevenue
     return sharedSupabaseClient ? createFiscalRevenueReader(sharedSupabaseClient) : undefined
+  }, [sharedSupabaseClient, financeServiceOverride])
+  const queryMeiObligations = useMemo(() => {
+    if (financeServiceOverride !== undefined) return financeServiceOverride?.queryMeiObligations
+    return sharedSupabaseClient ? createMeiObligationsReader(sharedSupabaseClient) : undefined
   }, [sharedSupabaseClient, financeServiceOverride])
   const reservationsResource = useSectionService(sharedSupabaseClient, reservationsServiceOverride,
     Boolean(authenticatedScope && inventoryService && (activeSection === 'reservas' || pending?.reservations || activeSection === 'inicio')), loadReservations, inventoryService)
@@ -1234,6 +1241,7 @@ function AppContent({
 
   const handleSelectNavSection = useCallback((sectionId: NavSectionId) => {
     setFocusFiscalLimit(false)
+    setFocusMeiObligations(false)
     setDashboardDestination(null)
     setOpenPerformanceOnMount(false)
     if (sectionId === 'inicio') refreshStock()
@@ -2341,6 +2349,13 @@ function AppContent({
                   setFocusFiscalLimit(true)
                 }} />
             )}
+            {activeSection === 'inicio' && queryMeiObligations && (
+              <MeiHomeNotice companyId={company.companyId} query={queryMeiObligations}
+                onSessionExpired={handleSessionExpired} onOpen={() => {
+                  handleSelectNavSection('financeiro')
+                  setFocusMeiObligations(true)
+                }} />
+            )}
             {activeSection === 'inicio' && dashboardService ? (
               <DashboardSection
                 userId={user.id}
@@ -2666,6 +2681,7 @@ function AppContent({
                 service={financeService}
                 initialObligationId={selectedObligationId}
                 focusFiscalLimit={focusFiscalLimit}
+                focusMeiObligations={focusMeiObligations}
                 initialQuery={destination?.finance}
                 onOpenAcquisition={handleOpenOriginAcquisitionFromFinance}
                 onOpenInventoryItem={handleOpenOriginInventoryItemFromFinance}
