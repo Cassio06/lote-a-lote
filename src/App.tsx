@@ -24,7 +24,17 @@ import type { StockAlertsService } from './alerts'
 import { loadPendingPeriodClosingCommandMarker } from './analytics/pendingPeriodClosingCommandStorage'
 import { getAppConfig } from './app/config'
 import { readDashboardDestination } from './app/dashboardNavigation'
-import { MOBILE_NAV_ITEMS, MOBILE_MORE_ITEMS, NAV_GROUPS, NAV_ITEMS, type NavSectionId } from './app/navigation'
+import {
+  MOBILE_NAV_ITEMS,
+  MOBILE_MORE_ITEMS,
+  NAV_GROUPS,
+  NAV_ITEMS,
+  NAV_TABS,
+  navMenuIdOf,
+  type NavSectionId,
+} from './app/navigation'
+import { SectionTabs } from './components/layout/SectionTabs'
+import { SECTION_TABPANEL_ID, sectionTabId } from './components/layout/sectionTabIds'
 import { createSupabaseAuthService } from './auth/supabaseAuthService'
 import type { AuthService } from './auth/types'
 import { useAuth } from './auth/useAuth'
@@ -87,6 +97,7 @@ import type {
 import { clearAllPendingFinanceCommandMarkers } from './finance/pendingFinanceCommandStorage'
 import { createFiscalRevenueReader } from './finance/supabaseFiscalRevenue'
 import { createMeiObligationsReader } from './finance/supabaseMeiObligations'
+import { createWarrantyCostReportReader } from './sales/supabaseWarrantyCostReport'
 import type { FinanceService } from './finance/types'
 import {
   clearAllPendingReservationCommandMarkers,
@@ -586,6 +597,10 @@ function AppContent({
   const analyticsResource = useSectionService(sharedSupabaseClient, analyticsServiceOverride,
     Boolean(authenticatedScope && (activeSection === 'inteligencia' || pending?.periodClosing)), loadAnalytics)
   const analyticsService = analyticsResource.value
+  const queryWarrantyCostReport = useMemo(
+    () => sharedSupabaseClient ? createWarrantyCostReportReader(sharedSupabaseClient) : undefined,
+    [sharedSupabaseClient],
+  )
   const rankingsResource = useSectionService(sharedSupabaseClient, rankingsServiceOverride,
     Boolean(authenticatedScope && (activeSection === 'inteligencia')), loadBi02Analytics)
   const rankingsService = rankingsResource.value
@@ -611,6 +626,8 @@ function AppContent({
     inteligencia: [analyticsResource, rankingsResource, performanceResource],
     alertas: [stockAlertsResource],
   }[activeSection]
+  const activeMenuId = navMenuIdOf(activeSection)
+  const activeTabs = NAV_TABS[activeMenuId]
 
   const hadAuthenticatedSession = useRef(false)
   useEffect(() => {
@@ -2228,8 +2245,8 @@ function AppContent({
                 <p className="px-3 pb-1 font-mono text-xs tracking-widest text-[var(--hm-text-muted)] uppercase">{group.label}</p>
                 {group.sections.map((id) => {
                   const item = NAV_ITEMS.find((entry) => entry.id === id)!
-                  const isCurrent = activeSection === item.id
-                  const queueLabel = item.id === 'alertas' ? alertsQueueLabel(alertsQueueCount) : null
+                  const isCurrent = activeMenuId === item.id
+                  const queueLabel = item.id === 'estoque' ? alertsQueueLabel(alertsQueueCount) : null
                   const stalledLabel = item.id === 'estoque' && stalledCount ? `${stalledCount} parados` : null
                   return (
                     <button
@@ -2247,14 +2264,18 @@ function AppContent({
                     >
                       {renderNavIcon(item.id)}
                       <span className="truncate">{item.label}</span>
-                      {stalledLabel ? <span className="ml-auto shrink-0 text-xs text-[var(--hm-attention)]">{stalledLabel}</span> : null}
-                      {queueLabel ? (
-                        <span
-                          data-testid="alertas-contador-nav"
-                          aria-hidden="true"
-                          className="ml-auto inline-flex min-w-6 items-center justify-center rounded-full bg-[var(--hm-action)] px-2 py-0.5 text-xs font-bold text-[var(--hm-action-text)]"
-                        >
-                          {alertsQueueCount}
+                      {stalledLabel || queueLabel ? (
+                        <span className="ml-auto flex shrink-0 items-center gap-2">
+                          {stalledLabel ? <span className="text-xs text-[var(--hm-attention)]">{stalledLabel}</span> : null}
+                          {queueLabel ? (
+                            <span
+                              data-testid="alertas-contador-nav"
+                              aria-hidden="true"
+                              className="inline-flex min-w-6 items-center justify-center rounded-full bg-[var(--hm-action)] px-2 py-0.5 text-xs font-bold text-[var(--hm-action-text)]"
+                            >
+                              {alertsQueueCount}
+                            </span>
+                          ) : null}
                         </span>
                       ) : null}
                     </button>
@@ -2336,6 +2357,24 @@ function AppContent({
                 ) : null}
               </div>
             ) : null}
+            {activeTabs ? (
+              <SectionTabs
+                label={activeMenuId === 'vendas' ? 'Telas de vendas' : 'Telas de estoque'}
+                tabs={activeTabs}
+                selected={activeSection}
+                onSelect={handleSelectNavSection}
+                badges={
+                  alertsQueueLabel(alertsQueueCount)
+                    ? { alertas: { count: alertsQueueCount ?? 0, label: alertsQueueLabel(alertsQueueCount)! } }
+                    : undefined
+                }
+              />
+            ) : null}
+            <div
+              {...(activeTabs
+                ? { role: 'tabpanel', id: SECTION_TABPANEL_ID, 'aria-labelledby': sectionTabId(activeSection) }
+                : {})}
+            >
             <AppErrorBoundary
               key={`${authenticatedScope}:${activeSection}`}
               onRetry={() => currentResources.forEach((resource) => resource.retry?.())}
@@ -2697,6 +2736,7 @@ function AppContent({
                 companyId={company.companyId}
                 timezone={company.timezone}
                 service={analyticsService}
+                queryWarrantyCostReport={queryWarrantyCostReport}
                 rankingsService={rankingsService}
                 initialRankingsQuery={destination?.rankings?.query}
                 initialRankingMetric={destination?.rankings?.metric}
@@ -2736,6 +2776,7 @@ function AppContent({
                 </SectionResources>
               </Suspense>
             </AppErrorBoundary>
+            </div>
           </main>
         </div>
       </div>
@@ -2756,7 +2797,8 @@ function MobileNavigation({ activeSection, alertsQueueCount, onSelect }: {
   const closeRef = useRef<HTMLButtonElement>(null)
   const lastRef = useRef<HTMLButtonElement>(null)
   const queueLabel = alertsQueueLabel(alertsQueueCount)
-  const moreIsCurrent = MOBILE_MORE_ITEMS.some((item) => item.id === activeSection)
+  const activeMenuId = navMenuIdOf(activeSection)
+  const moreIsCurrent = MOBILE_MORE_ITEMS.some((item) => item.id === activeMenuId)
 
   useLayoutEffect(() => {
     if (!open) return
@@ -2790,16 +2832,21 @@ function MobileNavigation({ activeSection, alertsQueueCount, onSelect }: {
       >
         <div className="mx-auto grid max-w-lg grid-cols-5 gap-0.5 px-1 pt-1.5 sm:gap-1 sm:px-2">
           {MOBILE_NAV_ITEMS.map((item) => {
-            const isCurrent = activeSection === item.id
+            const isCurrent = activeMenuId === item.id
+            const itemQueueLabel = item.id === 'estoque' ? queueLabel : null
             return (
               <button
                 key={item.id}
                 type="button"
                 aria-current={isCurrent ? 'page' : undefined}
+                aria-label={itemQueueLabel ? `${item.label}, ${itemQueueLabel}` : undefined}
                 onClick={() => onSelect(item.id)}
                 className={barButton + ' ' + itemClass(isCurrent)}
               >
-                {renderNavIcon(item.id)}
+                <span className="relative">
+                  {renderNavIcon(item.id)}
+                  {itemQueueLabel ? badge : null}
+                </span>
                 <span className="max-w-full truncate">{item.label}</span>
               </button>
             )
@@ -2811,18 +2858,14 @@ function MobileNavigation({ activeSection, alertsQueueCount, onSelect }: {
             aria-expanded={open}
             aria-controls="mobile-more"
             aria-current={moreIsCurrent ? 'page' : undefined}
-            aria-label={queueLabel ? `Mais, ${queueLabel}` : undefined}
             onClick={() => setOpen(true)}
             className={barButton + ' ' + itemClass(moreIsCurrent)}
           >
-            <span className="relative">
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5">
-                <circle cx="5" cy="12" r="1.75" />
-                <circle cx="12" cy="12" r="1.75" />
-                <circle cx="19" cy="12" r="1.75" />
-              </svg>
-              {badge}
-            </span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5">
+              <circle cx="5" cy="12" r="1.75" />
+              <circle cx="12" cy="12" r="1.75" />
+              <circle cx="19" cy="12" r="1.75" />
+            </svg>
             <span>Mais</span>
           </button>
         </div>
@@ -2862,17 +2905,15 @@ function MobileNavigation({ activeSection, alertsQueueCount, onSelect }: {
               key={item.id}
               ref={index === MOBILE_MORE_ITEMS.length - 1 ? lastRef : undefined}
               type="button"
-              aria-current={activeSection === item.id ? 'page' : undefined}
-              aria-label={item.id === 'alertas' && queueLabel ? `Alertas, ${queueLabel}` : undefined}
+              aria-current={activeMenuId === item.id ? 'page' : undefined}
               onClick={() => {
                 setOpen(false)
                 onSelect(item.id)
               }}
-              className={'flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-left text-sm font-semibold ' + itemClass(activeSection === item.id)}
+              className={'flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-left text-sm font-semibold ' + itemClass(activeMenuId === item.id)}
             >
               {renderNavIcon(item.id)}
               <span>{item.label}</span>
-              {item.id === 'alertas' && badge}
             </button>
           ))}
         </div>

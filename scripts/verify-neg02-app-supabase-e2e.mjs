@@ -562,7 +562,8 @@ async function main() {
     await assertViewportLayout(cdp, 'Detalhe venda kit parcial (390px)', true)
 
     // === 4. Conversão de reserva vigente via atalho em Reservas -> "Converter em venda" (CA-06) ===
-    await clickButtonByText(cdp, 'Reservas', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Vendas', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Reservas', '[role="tablist"]')
     await waitForText(cdp, 'Cliente Reserva CA06 E2E')
     await clickButtonByText(cdp, 'Abrir reserva: Cliente Reserva CA06 E2E', 'table[aria-label="Reservas"]')
     await waitForText(cdp, 'Converter em venda')

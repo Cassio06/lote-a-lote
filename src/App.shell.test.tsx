@@ -99,10 +99,24 @@ describe('Casca do aplicativo', () => {
 
     const main = within(screen.getByRole('navigation', { name: 'Navegação principal' }))
     const more = within(document.getElementById('mobile-more')!)
-    for (const label of ['Aquisições', 'Trocas', 'Financeiro', 'Inteligência', 'Alertas', 'Importação']) {
-      expect(main.getByRole('button', { name: label })).toBeVisible()
+    for (const label of ['Início', 'Estoque', 'Aquisições', 'Vendas', 'Financeiro', 'Inteligência', 'Importação']) {
+      expect(main.getByRole('button', { name: new RegExp(`^${label}`) })).toBeVisible()
+    }
+    expect(main.getAllByRole('button')).toHaveLength(7)
+    // Reservas, Trocas e Alertas viraram abas: não são mais itens do menu.
+    for (const label of ['Reservas', 'Trocas', 'Alertas']) {
+      expect(main.queryByRole('button', { name: label })).toBeNull()
+    }
+    // Barra de baixo: Início, Estoque, Vendas e Financeiro; o resto fica em "Mais".
+    for (const label of ['Aquisições', 'Inteligência', 'Importação']) {
       expect(more.getByRole('button', { name: new RegExp(`^${label}`), hidden: true })).toBeInTheDocument()
     }
+    expect(more.getAllByRole('button', { hidden: true }).map((button) => button.textContent)).toEqual([
+      'Fechar',
+      'Aquisições',
+      'Inteligência',
+      'Importação',
+    ])
   })
 
   it('mostra uma saída para erros fora da seção', () => {

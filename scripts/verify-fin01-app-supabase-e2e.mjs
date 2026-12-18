@@ -700,8 +700,7 @@ async function main() {
     }
 
     // 6. P1.2 — 101 custos diretos elegíveis no Financeiro em 320px, paginação até o 101º mais antigo, liquidação e atualização da lista
-    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
-    await clickButtonByText(cdp, 'Financeiro', '#mobile-more[open]')
+    await clickButtonByText(cdp, 'Financeiro', 'nav[aria-label="Navegação inferior"]')
     await waitForText(cdp, 'Custos de peças sem obrigação vinculada (101)')
     await waitForText(cdp, 'Mostrando 1–25 de 101 custos diretos elegíveis · página 1 de 5.')
     const finPage1Metrics = await assertNoHorizontalOverflow(cdp, 'Financeiro pág 1 (320px)', true)

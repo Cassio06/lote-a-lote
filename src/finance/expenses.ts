@@ -11,6 +11,7 @@ export const categories = {
   marketing: 'Divulgação',
   accounting_bank: 'Contador e banco',
   other: 'Outras despesas',
+  warranty: 'Garantias e devoluções',
 }
 export type Category = keyof typeof categories
 export function categoryName(code?: Category | null) {
@@ -32,6 +33,7 @@ export type Expense = Target & {
   amountCents: MoneyCents
   category: Category | null
   recurring: boolean
+  warrantyCost?: boolean
   status: FinancialObligationStatus
 }
 export type ExpenseStatement = { companyId: string; month: string; templates: Template[]; expenses: Expense[] }

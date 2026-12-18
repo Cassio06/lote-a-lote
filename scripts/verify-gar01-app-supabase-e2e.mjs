@@ -121,6 +121,37 @@ async function journey(browser, url, companyId, width, today, expiry) {
   }
   await panel.getByText(problem).waitFor()
   assert.equal(writes, 1)
+  if ([320, 768, 1280].includes(width)) {
+    const costs = panel.getByRole('region', { name: 'Custos do atendimento' })
+    await costs.getByRole('button', { name: 'Adicionar custo' }).click()
+    await costs.getByLabel('Descrição do custo').fill('Peça GAR-02 ' + width)
+    await costs.getByLabel('Valor do custo (R$)').fill('25,00')
+    await layout('custo-pago')
+    if (width === 320) {
+      await page.route('**/rpc/manage_warranty_cost', async route => {
+        assert.equal((await route.fetch()).status(), 200)
+        await route.abort('failed')
+      }, { times: 1 })
+    }
+    await click('Registrar custo')
+    if (width === 320) await click('Verificar custo no servidor')
+    await costs.getByText('Peça GAR-02 ' + width, { exact: true }).waitFor()
+    await costs.getByRole('button', { name: 'Adicionar custo' }).click()
+    await costs.getByLabel('Tipo de custo').selectOption('shipping')
+    await costs.getByLabel('Descrição do custo').fill('Frete GAR-02 ' + width)
+    await costs.getByLabel('Valor do custo (R$)').fill('10,00')
+    await costs.getByLabel('Pagamento', { exact: true }).selectOption('later')
+    await costs.getByLabel('Vencimento').fill(today)
+    await layout('custo-a-pagar')
+    await click('Registrar custo')
+    await costs.getByText('Frete GAR-02 ' + width, { exact: true }).waitFor()
+    await click('Cancelar custo')
+    await costs.getByLabel('Motivo do cancelamento').fill('Lançamento duplicado')
+    await click('Confirmar cancelamento')
+    await costs.getByText('Motivo do cancelamento · Lançamento duplicado').waitFor()
+    assert.equal(await costs.getByRole('button', { name: 'Cancelar custo' }).count(), 0)
+    await layout('custos')
+  }
   await click('Voltar às ' + (width === 320 ? 'vendas' : 'garantias'))
   if (width === 320) await click('Garantias')
   await page.getByLabel('Filtrar garantias').selectOption('open')
@@ -145,6 +176,26 @@ async function journey(browser, url, companyId, width, today, expiry) {
     join public.warranty_case_closures x on x.case_id = a.id and x.company_id = a.company_id
     where a.company_id = $1 and a.problem = $2 and x.outcome = $3`, [companyId, problem, outcome])
   assert.equal(proof.rows[0].n, 1)
+  if ([320, 768, 1280].includes(width)) {
+    const intelligence = page.locator('nav:visible').getByRole('button', { name: 'Inteligência', exact: true })
+    if (await intelligence.isVisible()) await intelligence.click()
+    else {
+      await page.getByRole('navigation', { name: 'Navegação inferior' }).getByRole('button', { name: 'Mais', exact: true }).click()
+      await page.locator('#mobile-more[open]').getByRole('button', { name: 'Inteligência', exact: true }).click()
+    }
+    await page.getByRole('navigation', { name: 'Seções da Inteligência' }).getByRole('button', { name: 'Garantias', exact: true }).click()
+    const report = page.getByRole('region', { name: 'Custo das garantias' })
+    await report.getByText('Placa ' + width, { exact: true }).waitFor()
+    await report.getByText('Custo sobre o faturamento').waitFor()
+    await layout('relatorio-garantias', report)
+    await report.getByLabel('Período').selectOption('custom')
+    await report.getByLabel('Data inicial').fill(today)
+    await report.getByLabel('Data final').fill(today)
+    await click('Consultar período')
+    await report.getByText('Placa ' + width, { exact: true }).waitFor()
+    await layout('relatorio-intervalo', report)
+    console.log('GAR-02 OK', width)
+  }
   assert.deepEqual(errors, [])
   await page.close()
   console.log('GAR-01 OK', width)
@@ -164,7 +215,7 @@ try {
   server = await createServer({ server: { host: '127.0.0.1', port: 57431, strictPort: true }, logLevel: 'error' })
   await server.listen()
   browser = await chromium.launch({ executablePath })
-  for (const width of [1280, 320, 390, 1024]) {
+  for (const width of [1280, 320, 390, 768, 1024]) {
     await journey(browser, server.resolvedUrls.local[0], company.id, width, day.today, day.expiry)
   }
 } finally {

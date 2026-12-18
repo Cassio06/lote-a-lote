@@ -1,4 +1,5 @@
 import type { WarrantyOperations, WarrantyReceipt } from './warranties'
+import type { WarrantyCostOperations } from './warrantyCosts'
 import type {
   ActorSource,
   AggregateMoneyCents,
@@ -1123,7 +1124,7 @@ export interface LegacySalesPage {
   }[]
 }
 
-export interface SalesService extends Partial<WarrantyOperations> {
+export interface SalesService extends Partial<WarrantyOperations>, Partial<WarrantyCostOperations> {
   correctSaleInvoice?(input: CorrectSaleInvoiceInput): Promise<SaleResult<CorrectSaleInvoiceResult>>
   listLegacySales?(companyId: string, query: LegacySalesQuery): Promise<SaleResult<LegacySalesPage>>
   listSales(
