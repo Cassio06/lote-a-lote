@@ -7,6 +7,12 @@
 - A tela de Análises ganhou a seção "Simulador". Compara até 3 cenários, em MEI ou Microempresa (Simples), com faturamento, crescimento mensal, margem, despesas, impostos, honorários, reserva e retirada. Mostra o resultado do mês 1 e de 12 meses, o quanto sobra para reinvestir e avisa quando o MEI passa do limite anual informado na simulação.
 - É estimativa gerencial: o cálculo é local, em centavos inteiros, sem banco de dados. Os cenários ficam salvos neste navegador, com o botão "Restaurar exemplo". Se a visão mensal já tiver meses completos, "Usar meus últimos 3 meses" preenche faturamento e margem do primeiro cenário.
 
+### OBR-01 · Central de obrigações do MEI
+
+- O Financeiro reúne DAS a pagar ou cadastrar, confirmações do relatório mensal e da DASN-SIMEI e lembretes recorrentes. O Início destaca até três pendências.
+- Vendas normais e rápidas registram se houve emissão de nota fiscal. É possível corrigir esse registro no detalhe da venda.
+- O relatório mensal separa receitas com e sem documento fiscal e oferece impressão, PDF pelo navegador e CSV. A preparação anual mostra a receita para copiar e permite registrar se houve empregado.
+
 ### FIS-01 · Faturamento do ano e limite do regime
 
 - O Financeiro mostra o faturamento operacional líquido por mês, o limite anual e o restante. O enquadramento e os limites por ano têm histórico, com limite proporcional quando o regime começa durante o ano.

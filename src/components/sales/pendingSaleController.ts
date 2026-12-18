@@ -25,6 +25,7 @@ import {
 import {
   isUncertainSaleOutcome,
   type ConfirmSaleInput,
+  type CorrectSaleInvoiceInput,
   type ReconciledSaleCommand,
   type RecordSaleChargeSettlementInput,
   type RecordSaleReceiptInput,
@@ -36,6 +37,7 @@ import {
 
 /** Conteúdo revisado pela pessoa. Existe apenas em memória. */
 export type SaleAttempt =
+  | { readonly commandType: 'correct_sale_invoice'; readonly payload: CorrectSaleInvoiceInput }
   | { readonly commandType: 'record_sale_warranty'; readonly payload: WarrantyInput }
   | {
       readonly commandType: 'confirm_sale'
@@ -121,6 +123,8 @@ const STALE_CODES: readonly SaleErrorCode[] = [
 
 function describeOutcome(outcome: CommandOutcome, recovered: boolean): string {
   switch (outcome.commandType) {
+    case 'correct_sale_invoice':
+      return recovered ? 'Correção da nota fiscal recuperada.' : 'Nota fiscal da venda atualizada.'
     case 'record_sale_warranty': {
       const message = { set: 'Garantia salva', open: 'Atendimento registrado', close: 'Atendimento encerrado' }
       return message[outcome.result.action] + (recovered ? '. Registro recuperado sem duplicação.' : '.')
@@ -309,6 +313,11 @@ function createController(
 
   async function call(attempt: SaleAttempt): Promise<SaleResult<CommandOutcome>> {
     switch (attempt.commandType) {
+      case 'correct_sale_invoice': {
+        if (!service.correctSaleInvoice) return { ok: false, code: 'validation', message: 'Correção de nota fiscal indisponível.' }
+        const res = await service.correctSaleInvoice(attempt.payload)
+        return res.ok ? { ok: true, data: { commandType: attempt.commandType, result: res.data } } : res
+      }
       case 'record_sale_warranty': {
         if (!service.recordWarranty) return { ok: false, code: 'validation', message: 'Garantias indisponíveis.' }
         const res = await service.recordWarranty(attempt.payload)

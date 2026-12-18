@@ -1,4 +1,5 @@
 import type { FiscalInput, FiscalRevenue } from './fiscalRevenue'
+import type { MeiInput, MeiObligations } from './meiObligations'
 import type { BoxInput, BoxStatement } from './cashBoxes'
 import type { Category, ExpenseInput, ExpenseStatement } from './expenses'
 import type { ActorSource, AggregateMoneyCents, CurrencyCode, MoneyCents } from '../domain/contracts'
@@ -94,7 +95,13 @@ export type OpeningSettlementInput = {
   | { readonly kind: 'reverse'; readonly reversalOf: string; readonly reason: string }
 )
 
-export type FinanceCommandType = 'record_opening_settlement' | 'record_owner_transfer' | 'manage_expense' | 'manage_cash_boxes' | 'manage_fiscal_settings' | 'create_financial_obligation' | 'record_financial_settlement'
+export function isFinanceMovement(commandType: FinanceCommandType): commandType is FinanceMovement {
+  return commandType !== 'create_financial_obligation' && commandType !== 'record_financial_settlement'
+}
+
+export type FinanceMovement = 'record_opening_settlement' | 'record_owner_transfer' | 'manage_expense' |
+  'manage_cash_boxes' | 'manage_fiscal_settings' | 'manage_mei_obligations'
+export type FinanceCommandType = FinanceMovement | 'create_financial_obligation' | 'record_financial_settlement'
 
 export type FinanceErrorCode =
   | 'session_expired'
@@ -390,6 +397,7 @@ export type ReconciledFinanceCommand =
   | { readonly status: 'completed'; readonly commandType: 'manage_expense' }
   | { readonly status: 'completed'; readonly commandType: 'manage_cash_boxes' }
   | { readonly status: 'completed'; readonly commandType: 'manage_fiscal_settings' }
+  | { readonly status: 'completed'; readonly commandType: 'manage_mei_obligations' }
   | { readonly status: 'in_progress' }
   | { readonly status: 'not_found' }
   | { readonly status: 'abandoned' }
@@ -410,6 +418,7 @@ export type AbandonedFinanceCommand =
   | { readonly outcome: 'completed'; readonly commandType: 'manage_expense' }
   | { readonly outcome: 'completed'; readonly commandType: 'manage_cash_boxes' }
   | { readonly outcome: 'completed'; readonly commandType: 'manage_fiscal_settings' }
+  | { readonly outcome: 'completed'; readonly commandType: 'manage_mei_obligations' }
   | { readonly outcome: 'abandoned' }
   | {
       readonly outcome: 'completed'
@@ -602,6 +611,8 @@ export interface FinanceService {
   materializeExpenses?(companyId: string): Promise<FinanceResult<string[]>>
   queryFiscalRevenue?(companyId: string, year: number | null, alertOnly?: boolean): Promise<FinanceResult<FiscalRevenue | null>>
   manageFiscalSettings?(input: FiscalInput): Promise<FinanceResult<string>>
+  queryMeiObligations?(companyId: string, period?: { month?: string; year?: number; home?: boolean }): Promise<FinanceResult<MeiObligations>>
+  manageMeiObligations?(input: MeiInput): Promise<FinanceResult<string>>
   queryCashBoxes?(companyId: string, month: string): Promise<FinanceResult<BoxStatement>>
   manageCashBoxes?(input: BoxInput): Promise<FinanceResult<string>>
   queryOwnerTransfers?(companyId: string, startDate: string, endDate: string): Promise<FinanceResult<OwnerTransferStatement>>

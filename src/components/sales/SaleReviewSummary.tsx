@@ -47,7 +47,7 @@ export function SaleReviewSummary({
           Resultado no mês da entrega {formatCompetence(competence.competenceYear, competence.competenceMonth)}
         </h4>
         <p className={NOTE}>
-          Reconhecido pela entrega em {formatIsoDatePtBr(sale.deliveryDate)}. Prévia calculada neste
+          Nota fiscal emitida: {sale.invoiceIssued ? 'Sim' : 'Não'}. Reconhecido pela entrega em {formatIsoDatePtBr(sale.deliveryDate)}. Prévia calculada neste
           aparelho; o servidor confirma os valores.
         </p>
         <dl className={FACTS_GRID}>

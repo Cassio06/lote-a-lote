@@ -17,6 +17,7 @@ export interface FinanceSectionProps {
   readonly service: FinanceService | null
   readonly initialObligationId?: string | null
   readonly focusFiscalLimit?: boolean
+  readonly focusMeiObligations?: boolean
   /** Recorte inicial opcional (intervalo de caixa, origem e situação da obrigação). */
   readonly initialQuery?: FinanceQuery
   readonly onOpenAcquisition?: (acquisitionId: string) => void
@@ -57,6 +58,7 @@ function FinanceWorkspace({
   service,
   initialObligationId = null,
   focusFiscalLimit = false,
+  focusMeiObligations = false,
   initialQuery,
   onOpenAcquisition,
   onOpenInventoryItem,
@@ -172,6 +174,7 @@ function FinanceWorkspace({
           controller={controller}
           snapshot={snapshot}
           revision={snapshot.revision}
+          focusMeiObligations={focusMeiObligations}
           query={query}
           onQueryChange={setQuery}
           restoreFocusId={returnFocusId}

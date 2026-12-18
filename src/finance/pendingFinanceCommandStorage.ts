@@ -45,6 +45,7 @@ function sanitizeMarker(raw: unknown): PendingFinanceCommandMarker | null {
     (candidate.commandType === 'create_financial_obligation' ||
       candidate.commandType === 'manage_cash_boxes' ||
       candidate.commandType === 'manage_fiscal_settings' ||
+      candidate.commandType === 'manage_mei_obligations' ||
       candidate.commandType === 'manage_expense' ||
       candidate.commandType === 'record_owner_transfer' ||
       candidate.commandType === 'record_opening_settlement' ||

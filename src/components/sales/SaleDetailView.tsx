@@ -8,6 +8,7 @@ import {
   ITEM_CONDITION_LABELS,
   formatBrlCents,
   formatIsoDatePtBr,
+  generateIdempotencyKey,
 } from '../../domain/acquisitions'
 import { RECONCILIATION_STATUS_LABELS } from '../../domain/finance'
 import {
@@ -227,6 +228,13 @@ export function SaleDetailView({
               />
               <ChargeBadge status={sale.chargeSettlementStatus} />
             </div>
+            {service.correctSaleInvoice && sale.invoiceIssued !== undefined && <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span>Nota fiscal emitida: <strong>{sale.invoiceIssued ? 'Sim' : 'Não'}</strong></span>
+              <button type="button" className={SECONDARY_BUTTON} disabled={locked || outdated || mode !== null || adjustmentOpen || warrantyOpen}
+                onClick={() => controller.submit({ commandType: 'correct_sale_invoice', payload: {
+                  companyId, saleId, invoiceIssued: !sale.invoiceIssued, idempotencyKey: generateIdempotencyKey('correct_sale_invoice'),
+                } })}>{sale.invoiceIssued ? 'Corrigir para sem nota fiscal' : 'Marcar nota fiscal como emitida'}</button>
+            </div>}
             <StatStrip items={[
               { label: 'Peças', value: sale.itemCount },
               { label: 'Valor cobrado', value: formatBrlCents(sale.chargedAmountCents, 'Sem dado') },

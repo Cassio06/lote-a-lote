@@ -50,6 +50,7 @@ import type { InventoryListItem } from '../inventory/types'
 
 export type SaleCommandType =
   | 'record_sale_warranty'
+  | 'correct_sale_invoice'
   | 'confirm_sale'
   | 'record_sale_receipt'
   | 'record_sale_charge_settlement'
@@ -400,6 +401,7 @@ export interface SaleChargeRecoveryItem {
 }
 
 export interface SaleSummary {
+  readonly invoiceIssued?: boolean
   readonly id: string
   readonly companyId: string
   readonly status: SaleStatus
@@ -682,6 +684,7 @@ interface ConfirmSaleBaseInput {
   readonly installments?: readonly CreateSaleInstallmentInput[]
   readonly initialReceipt?: ConfirmSaleInitialReceiptInput | null
   readonly initialChargeSettlements?: readonly ConfirmSaleInitialChargeSettlementInput[]
+  readonly invoiceIssued?: boolean
 }
 
 export interface ConfirmDirectSaleInput extends ConfirmSaleBaseInput {
@@ -965,10 +968,24 @@ export interface RecordSaleChargeRecoveryResult {
   readonly recordedAt: string
 }
 
+export interface CorrectSaleInvoiceInput {
+  readonly companyId: string
+  readonly idempotencyKey: string
+  readonly saleId: string
+  readonly invoiceIssued: boolean
+}
+
+export interface CorrectSaleInvoiceResult {
+  readonly saleId: string
+  readonly invoiceIssued: boolean
+  readonly replayed: boolean
+}
+
 export type ReconciledSaleCommand =
   | { readonly status: 'in_progress' }
   | { readonly status: 'not_found' }
   | { readonly status: 'abandoned' }
+  | { readonly status: 'completed'; readonly commandType: 'correct_sale_invoice'; readonly result: CorrectSaleInvoiceResult }
   | {
       readonly status: 'completed'
       readonly commandType: 'record_sale_warranty'
@@ -992,6 +1009,7 @@ export type ReconciledSaleCommand =
 
 export type AbandonedSaleCommand =
   | { readonly outcome: 'abandoned' }
+  | { readonly outcome: 'completed'; readonly commandType: 'correct_sale_invoice'; readonly result: CorrectSaleInvoiceResult }
   | {
       readonly outcome: 'completed'
       readonly commandType: 'record_sale_warranty'
@@ -1106,6 +1124,7 @@ export interface LegacySalesPage {
 }
 
 export interface SalesService extends Partial<WarrantyOperations> {
+  correctSaleInvoice?(input: CorrectSaleInvoiceInput): Promise<SaleResult<CorrectSaleInvoiceResult>>
   listLegacySales?(companyId: string, query: LegacySalesQuery): Promise<SaleResult<LegacySalesPage>>
   listSales(
     companyId: string,

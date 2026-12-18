@@ -357,6 +357,7 @@ describe('NEG-02 · venda direta', () => {
     await screen.findByText('2 unidades selecionadas')
     expect(screen.getByRole('checkbox', { name: /SKU-0001/ })).toBeChecked()
     const price = screen.getByLabelText('Preço final (R$)')
+    expect(screen.getByLabelText('Nota fiscal emitida?')).toHaveValue('no')
     expect(price).toHaveValue('1.900,00')
     expect(screen.queryByLabelText('Canal de venda')).toBeNull()
     await user.clear(price)
@@ -365,6 +366,7 @@ describe('NEG-02 · venda direta', () => {
     await user.type(screen.getByLabelText('Cliente (opcional)'), 'Cliente teste')
     if (expanded) {
       await user.click(screen.getByRole('button', { name: 'Mais opções' }))
+      expect(screen.getByLabelText('Nota fiscal emitida?')).toHaveValue('no')
       expect(screen.getByLabelText('Valor pago pelo cliente (R$)')).toHaveValue('1.000,01')
       expect(screen.getByLabelText('Meio de pagamento (opcional)')).toHaveValue('cash')
       expect(screen.getByLabelText('Cliente')).toHaveValue('Cliente teste')
