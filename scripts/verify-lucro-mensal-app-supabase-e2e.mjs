@@ -617,13 +617,13 @@ async function main() {
     })
     await setViewport(cdp, 1440, 900, false)
 
-    // 1. Antes da abertura confirmada: só lotes, com aviso curto e "Tentar novamente".
+    // 1. Antes da abertura confirmada: só lotes, com aviso curto e sem "Tentar novamente" (não houve erro, FIX-03).
     await login(cdp, email, password, companyName)
     await waitForText(cdp, 'Para hoje')
     await waitForCondition(cdp, `Array.from(document.querySelectorAll('h2')).some((h) => h.textContent.trim() === 'Lucro por mês')`, 'cartão Lucro por mês')
     await waitForText(cdp, 'Só os lotes do app entram')
     const noOpening = await readCard(cdp)
-    check(noOpening.retry && noOpening.rows.length === 0, `Sem abertura, o cartão devia avisar: ${JSON.stringify(noOpening)}`)
+    check(!noOpening.retry && noOpening.rows.length === 0 && noOpening.text.includes('Só os lotes do app entram'), `Sem abertura, o cartão devia avisar: ${JSON.stringify(noOpening)}`)
     check(reconciledCalls.length <= 1, `Leituras do consolidado antes da abertura: ${reconciledCalls.length}`)
 
     // 2. Confirma a abertura pelo fluxo real da Importação.
