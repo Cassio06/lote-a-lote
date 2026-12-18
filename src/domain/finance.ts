@@ -14,6 +14,7 @@ export type FinancialObligationOrigin =
 
 export type CashEntryOrigin =
   | FinancialObligationOrigin
+  | 'general_expense_reversal'
   | ReservationCashOrigin
   | SaleCashOrigin
   | ExchangeCashOrigin
@@ -65,6 +66,7 @@ export const OBLIGATION_ORIGIN_LABELS: Record<FinancialObligationOrigin, string>
 
 export const CASH_ENTRY_ORIGIN_LABELS: Record<CashEntryOrigin, string> = {
   ...OBLIGATION_ORIGIN_LABELS,
+  general_expense_reversal: 'Estorno de despesa geral',
   ...RESERVATION_CASH_ORIGIN_LABELS,
   ...SALE_CASH_ORIGIN_LABELS,
   ...EXCHANGE_CASH_ORIGIN_LABELS,

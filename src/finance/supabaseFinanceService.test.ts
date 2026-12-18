@@ -533,4 +533,95 @@ describe('FIN-01 · Serviço Supabase financeiro (precisão BigInt, cobertura e 
     const r2 = await forbidden.exportEntries?.('comp-1', 'cash')
     expect(r2).toMatchObject({ ok: false, code: 'forbidden' })
   })
+
+  it('FIN-05 · reverseSettlement envia RPC, normaliza resposta, concilia comando e mapeia recusas', async () => {
+    const calls: Array<{ fn: string; params?: Record<string, unknown> }> = []
+    const payload = {
+      reversal_settlement_id: 'set-rev-1',
+      reversed_settlement_id: 'set-1',
+      cash_entry_id: 'cash-in-1',
+      obligation_id: 'ob-1',
+      company_id: 'comp-1',
+      obligation_origin: 'general_expense',
+      amount_cents: 7500,
+      reversal_date: '2026-12-18',
+      reason: 'Baixa feita por engano',
+      payment_method: 'pix',
+      original_amount_cents: 7500,
+      previous_paid_amount_cents: 7500,
+      paid_amount_cents: 0,
+      remaining_amount_cents: 7500,
+      status: 'open',
+      previous_version: 2,
+      version: 3,
+      recorded_at: '2026-12-18T12:00:00Z',
+    }
+    const client = createMockSupabaseClient(async (fn, params) => {
+      calls.push({ fn, params })
+      if (fn === 'reverse_financial_settlement') {
+        return { error: null, data: [{ replayed: false, execution_id: 'exec-1', response_payload: payload }] }
+      }
+      if (fn === 'get_idempotent_command_result') {
+        return { error: null, data: [{ command_status: 'completed', execution_id: 'exec-1', response_payload: payload }] }
+      }
+      return { error: null, data: [{ outcome: 'completed', execution_id: 'exec-1', response_payload: payload }] }
+    })
+    const service = createSupabaseFinanceService(client)
+
+    const res = await service.reverseSettlement!({
+      companyId: 'comp-1',
+      idempotencyKey: 'fin05-rev-1',
+      settlementId: 'set-1',
+      obligationId: 'ob-1',
+      reason: 'Baixa feita por engano',
+      expectedVersion: 2,
+    })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.data).toMatchObject({
+      replayed: false,
+      reversalSettlementId: 'set-rev-1',
+      reversedSettlementId: 'set-1',
+      amountCents: 7500,
+      remainingAmountCents: 7500,
+      status: 'open',
+      version: 3,
+    })
+    expect(calls[0]).toEqual({
+      fn: 'reverse_financial_settlement',
+      params: {
+        p_company_id: 'comp-1',
+        p_idempotency_key: 'fin05-rev-1',
+        p_settlement_id: 'set-1',
+        p_reason: 'Baixa feita por engano',
+        p_reversal_date: null,
+        p_expected_version: 2,
+      },
+    })
+
+    const checked = await service.checkCommandResult('comp-1', 'reverse_financial_settlement', 'fin05-rev-1')
+    expect(checked).toMatchObject({ ok: true, data: { status: 'completed', commandType: 'reverse_financial_settlement' } })
+    const abandoned = await service.abandonCommand('comp-1', 'reverse_financial_settlement', 'fin05-rev-1')
+    expect(abandoned).toMatchObject({ ok: true, data: { outcome: 'completed', commandType: 'reverse_financial_settlement' } })
+
+    const rejected = createSupabaseFinanceService(
+      createMockSupabaseClient(async () => ({
+        data: null,
+        error: { code: '22023', message: 'Este pagamento já foi desfeito anteriormente' },
+      })),
+    )
+    expect(
+      await rejected.reverseSettlement!({
+        companyId: 'comp-1',
+        idempotencyKey: 'fin05-rev-2',
+        settlementId: 'set-1',
+        obligationId: 'ob-1',
+        reason: 'Duplo estorno',
+      }),
+    ).toMatchObject({
+      ok: false,
+      code: 'validation',
+      message: 'Este pagamento já foi desfeito anteriormente.',
+    })
+  })
 })
