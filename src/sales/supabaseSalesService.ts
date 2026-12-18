@@ -400,6 +400,7 @@ function parseSaleSummary(raw: Record<string, unknown>): SaleSummary {
   const rawSkus = Array.isArray(raw.item_skus) ? raw.item_skus : []
   return {
     id: String(raw.id),
+    ...(typeof raw.invoice_issued === 'boolean' ? { invoiceIssued: raw.invoice_issued } : {}),
     companyId: String(raw.company_id),
     status: raw.status as SaleStatus,
     originKind: raw.origin_kind as SaleOriginKind,
@@ -1719,6 +1720,23 @@ export function createSupabaseSalesService(
       }
     },
 
+    async correctSaleInvoice(input) {
+      const message = 'Não foi possível confirmar a correção da nota fiscal.'
+      try {
+        const { data, error } = await client.rpc('correct_sale_invoice', {
+          p_company_id: input.companyId, p_idempotency_key: input.idempotencyKey,
+          p_sale_id: input.saleId, p_invoice_issued: input.invoiceIssued,
+        })
+        if (error) return mapSupabaseSaleError(error, message)
+        if (data?.companyId !== input.companyId || data.saleId !== input.saleId || data.invoiceIssued !== input.invoiceIssued) {
+          return { ok: false, code: 'unknown', message }
+        }
+        return { ok: true, data: { saleId: input.saleId, invoiceIssued: input.invoiceIssued, replayed: false } }
+      } catch {
+        return { ok: false, code: 'network', message }
+      }
+    },
+
     async confirmSale(input: ConfirmSaleInput): Promise<SaleResult<ConfirmSaleResult>> {
       try {
         const rpcItems = input.items.map((item) => ({
@@ -1764,7 +1782,8 @@ export function createSupabaseSalesService(
             : null
 
         const { data, error } = await client
-          .rpc('confirm_sale', {
+          .rpc(input.invoiceIssued ? 'confirm_sale_with_invoice' : 'confirm_sale', {
+            ...(input.invoiceIssued ? { p_invoice_issued: true } : {}),
             p_company_id: input.companyId,
             p_idempotency_key: input.idempotencyKey,
             p_origin_kind: input.originKind,
@@ -2144,6 +2163,13 @@ export function createSupabaseSalesService(
           }
         }
 
+        if (commandType === 'correct_sale_invoice') {
+          const { saleId, invoiceIssued } = row.response_payload
+          if (typeof saleId !== 'string' || typeof invoiceIssued !== 'boolean' || row.response_payload.companyId !== companyId) {
+            return { ok: false, code: 'unknown', message: 'Recibo incompleto da correção de nota fiscal.' }
+          }
+          return { ok: true, data: { status: 'completed', commandType, result: { saleId, invoiceIssued, replayed: true } } }
+        }
         if (commandType === 'record_sale_warranty') {
           return {
             ok: true,
@@ -2328,6 +2354,13 @@ export function createSupabaseSalesService(
           }
         }
 
+        if (commandType === 'correct_sale_invoice') {
+          const { saleId, invoiceIssued } = row.response_payload
+          if (typeof saleId !== 'string' || typeof invoiceIssued !== 'boolean' || row.response_payload.companyId !== companyId) {
+            return { ok: false, code: 'unknown', message: 'Recibo incompleto da correção de nota fiscal.' }
+          }
+          return { ok: true, data: { outcome: 'completed', commandType, result: { saleId, invoiceIssued, replayed: true } } }
+        }
         if (commandType === 'record_sale_warranty') {
           return {
             ok: true,

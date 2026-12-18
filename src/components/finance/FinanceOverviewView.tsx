@@ -1,5 +1,6 @@
-import { categoryName, type Category } from '../../finance/expenses'
+import { categoryName, shiftMonth, type Category } from '../../finance/expenses'
 import { CategoryField, ExpensePanels } from './ExpensePanels'
+import { MeiObligationsPanel } from './MeiObligationsPanel'
 import { FilterBar } from '../ui/FilterBar'
 import { InfoHint } from '../ui/InfoHint'
 import { StatStrip } from '../ui/StatStrip'
@@ -54,6 +55,7 @@ interface FinanceOverviewViewProps {
   readonly controller: PendingFinanceController
   readonly snapshot: PendingFinanceSnapshot
   readonly revision: number
+  readonly focusMeiObligations?: boolean
   readonly query: FinanceQuery
   readonly onQueryChange: (query: FinanceQuery) => void
   readonly restoreFocusId: string | null
@@ -66,7 +68,7 @@ interface FinanceOverviewViewProps {
 }
 
 type ComposerMode =
-  | { readonly kind: 'general_expense' }
+  | { readonly kind: 'general_expense'; readonly dasMonth?: string }
   | { readonly kind: 'direct_item_cost'; readonly cost: UnlinkedDirectCostItem }
 
 const UNLINKED_COSTS_PAGE_SIZE = 25
@@ -200,6 +202,7 @@ export function FinanceOverviewView({
   controller,
   snapshot,
   revision,
+  focusMeiObligations = false,
   query,
   onQueryChange,
   restoreFocusId,
@@ -483,15 +486,15 @@ export function FinanceOverviewView({
 
   const reload = () => setReloadToken((previous) => previous + 1)
 
-  function openGeneralExpenseComposer() {
+  function openGeneralExpenseComposer(dasMonth?: string) {
     if (!data || locked) return
     controller.dismissResolution()
-    setComposer({ kind: 'general_expense' })
-    setCategory('')
-    setObDescription('')
+    setComposer({ kind: 'general_expense', dasMonth })
+    setCategory(dasMonth ? 'das_mei' : '')
+    setObDescription(dasMonth ? 'DAS do MEI' : '')
     setObAmountInput('')
     setObCounterparty('')
-    setObDueDate('')
+    setObDueDate(dasMonth ? shiftMonth(dasMonth, 1, 20) : '')
     setObPayNow(false)
     setObPayDate(data.businessDate)
     setObPayMethod('pix')
@@ -562,7 +565,8 @@ export function FinanceOverviewView({
       ...(composer.kind === 'general_expense' && category ? { expenseCategory: category } : {}),
       description: trimmedDesc,
       competenceDate:
-        composer.kind === 'direct_item_cost' ? composer.cost.businessDate : data.businessDate,
+        composer.kind === 'direct_item_cost' ? composer.cost.businessDate :
+          composer.dasMonth ? composer.dasMonth + '-01' : data.businessDate,
       originalAmountCents: amountCents!,
       dueDate: obPayNow ? null : obDueDate.trim() || null,
       originCostEntryId: composer.kind === 'direct_item_cost' ? composer.cost.costEntryId : null,
@@ -721,7 +725,7 @@ export function FinanceOverviewView({
             {data ? (
               <button
                 type="button"
-                onClick={openGeneralExpenseComposer}
+                onClick={() => openGeneralExpenseComposer()}
                 disabled={locked || transferOpen}
                 className={composer || obReview ? SECONDARY_BUTTON : PRIMARY_BUTTON}
               >
@@ -740,6 +744,13 @@ export function FinanceOverviewView({
           </>
         }
       />
+
+      {data && service.queryMeiObligations && service.manageMeiObligations && (
+        <MeiObligationsPanel companyId={companyId} query={service.queryMeiObligations} controller={controller}
+          revision={current?.requestKey ?? requestKey} focusOnMount={focusMeiObligations}
+          locked={refreshing || locked || !!composer || transferOpen}
+          openObligation={onOpenObligation} addDas={openGeneralExpenseComposer} />
+      )}
 
       {transferOpen && data && (
         <OwnerTransferForm companyId={companyId} today={data.businessDate} controller={controller}
@@ -762,6 +773,7 @@ export function FinanceOverviewView({
                 >
                   {composer.kind === 'direct_item_cost'
                     ? `Vincular / pagar custo direto · ${composer.cost.itemSku}`
+                    : composer.dasMonth ? 'Adicionar DAS do MEI · ' + formatIsoDatePtBr(composer.dasMonth + '-01').slice(3)
                     : 'Registrar despesa geral da empresa'}
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">

@@ -90,6 +90,7 @@ export interface SettlementDraft {
 
 export interface SaleDraft {
   readonly deliveryDate: string | null
+  readonly invoiceIssued: boolean
   /** Valor bruto digitado por `itemId`. */
   readonly gross: Readonly<Record<string, string>>
   readonly kitTotal: string
@@ -123,6 +124,7 @@ const EMPTY_SETTLEMENT: SettlementDraft = { enabled: false, amount: '', date: nu
 
 export const EMPTY_SALE_DRAFT: SaleDraft = {
   deliveryDate: null,
+  invoiceIssued: false,
   gross: {},
   kitTotal: '',
   discount: '',
@@ -233,6 +235,7 @@ export function previewSale(
 /** Conteúdo revisado, sem identificação de empresa, chave e origem. */
 export interface ReviewedSale {
   readonly deliveryDate: string
+  readonly invoiceIssued?: boolean
   readonly items: readonly {
     readonly itemId: string
     readonly expectedVersion: number
@@ -473,6 +476,7 @@ export function validateSaleDraft(
     receivableAfterCents: parseMoneyCents(receivable - receivedNow),
     sale: {
       deliveryDate,
+      ...(draft.invoiceIssued ? { invoiceIssued: true } : {}),
       items: units.map((unit, index) => ({
         itemId: unit.itemId,
         expectedVersion: unit.version,

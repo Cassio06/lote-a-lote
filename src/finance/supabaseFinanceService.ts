@@ -1,4 +1,6 @@
 import { createFiscalRevenueReader } from './supabaseFiscalRevenue'
+import { createMeiObligationsReader } from './supabaseMeiObligations'
+import { isFinanceMovement } from './types'
 import { isExpiredSessionError } from '../auth/supabaseSessionError'
 import { boxes, type BoxStatement } from './cashBoxes'
 import { categories, type Category, type ExpenseStatement } from './expenses'
@@ -788,6 +790,18 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
     },
 
     queryFiscalRevenue: createFiscalRevenueReader(client),
+    queryMeiObligations: createMeiObligationsReader(client),
+
+    async manageMeiObligations({ companyId, idempotencyKey, change }) {
+      const { data, error } = await client.rpc('manage_mei_obligations', {
+        p_company_id: companyId, p_idempotency_key: idempotencyKey, p_change: change,
+      })
+      const message = 'Não foi possível salvar a alteração nas obrigações do MEI.'
+      if (error?.code === '22023') return { ok: false, code: 'validation', message: 'Confira os dados informados e o regime vigente.' }
+      if (error) return mapSupabaseFinanceError(error, message)
+      if (!data?.eventId || data.companyId !== companyId) return { ok: false, code: 'unknown', message }
+      return { ok: true, data: data.eventId }
+    },
 
     async manageFiscalSettings({ companyId, idempotencyKey, change }) {
       const fields = change.kind === 'regime' ? { p_starts_on: change.startsOn } : {
@@ -1563,7 +1577,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
           }
         }
 
-        if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer' || commandType === 'manage_fiscal_settings' || commandType === 'manage_cash_boxes' || commandType === 'manage_expense') {
+        if (isFinanceMovement(commandType)) {
           return { ok: true, data: { status: 'completed', commandType } }
         }
         if (commandType === 'create_financial_obligation') {
@@ -1623,7 +1637,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         }
 
         if (row.outcome === 'completed' && row.execution_id && row.response_payload) {
-          if (commandType === 'record_opening_settlement' || commandType === 'record_owner_transfer' || commandType === 'manage_fiscal_settings' || commandType === 'manage_cash_boxes' || commandType === 'manage_expense') {
+          if (isFinanceMovement(commandType)) {
             return { ok: true, data: { outcome: 'completed', commandType } }
           }
           if (commandType === 'create_financial_obligation') {

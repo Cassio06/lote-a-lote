@@ -193,6 +193,7 @@ function SalesWorkspace({
         record_sale_receipt: 'Recebimento salvo.',
         record_sale_charge_settlement: 'Pagamento de taxa salvo.',
         record_sale_warranty: 'Garantia atualizada.',
+        correct_sale_invoice: 'Nota fiscal atualizada.',
       }[resolution.commandType]
       show(message, 'success')
     }

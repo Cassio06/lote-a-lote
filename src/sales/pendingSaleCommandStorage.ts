@@ -41,6 +41,7 @@ function isValidCommandType(value: unknown): value is SaleCommandType {
   return (
     value === 'record_sale_warranty' ||
     value === 'confirm_sale' ||
+    value === 'correct_sale_invoice' ||
     value === 'record_sale_receipt' ||
     value === 'record_sale_charge_settlement'
   )
