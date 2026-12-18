@@ -2,6 +2,13 @@
 
 ## Em planejamento
 
+### MENU-01 · Menu enxuto
+
+- O menu passa de 10 para 7 itens: Início, Estoque, Aquisições, Vendas, Financeiro, Inteligência e Importação. Nenhuma tela foi removida.
+- Vendas ganha as abas Vendas, Reservas e Trocas. Estoque ganha as abas Estoque e Alertas, com a contagem de avisos na fila. As abas funcionam com setas, Home e End e rolam na horizontal em telas estreitas.
+- Todo botão ou aviso que levava a Reservas, Trocas ou Alertas abre o item pai com a aba certa selecionada.
+- No celular, a barra de baixo mostra Início, Estoque, Vendas e Financeiro; Aquisições, Inteligência e Importação ficam em "Mais".
+
 ### FOR-01 · Fornecedores e procedência das compras
 
 - Compras ganhou uma aba de fornecedores, com busca, ficha, arquivamento e vínculo manual com compras antigas.

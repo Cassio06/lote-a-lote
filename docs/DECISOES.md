@@ -47,6 +47,7 @@ Registro inicial de 11/12/2026, vinculado à seção 16 do [documento mestre](..
 - **D-34 · central de obrigações:** detalha a D-31. O app aponta DAS, Relatório Mensal de Receitas Brutas e DASN-SIMEI a partir do início do MEI, guarda lembretes de tarefas que não consegue conferir e prepara os valores do relatório, separando vendas com e sem nota fiscal. Obrigação externa só é concluída quando Cássio confirma (o DAS, quando a despesa é paga). Nada é enviado ao governo. [Contrato](tarefas/OBR-01-CENTRAL-DE-OBRIGACOES.md)
 - **D-35 · fornecedores:** a compra pode ser ligada a um fornecedor cadastrado, com CPF ou CNPJ opcional e validado, sem cadastro duplicado, e ganha um campo de procedência. Ligar ou trocar o fornecedor não muda valores. CPF e CNPJ aparecem mascarados nas listas e ficam fora de exportações. [Contrato](tarefas/FOR-01-FORNECEDORES.md)
 - **D-36 · simulador de crescimento:** Análises ganha um simulador local com até três cenários (MEI ou Simples), em centavos, salvo só no navegador. Os valores de exemplo e o limite do MEI usados nele são editáveis e não são regra fiscal. [Contrato](tarefas/SIM-01-SIMULADOR.md)
+- **D-38 · menu enxuto:** o menu passa de 10 para 7 itens (Início, Estoque, Aquisições, Vendas, Financeiro, Inteligência, Importação). Reservas e Trocas viram abas de Vendas, e Alertas vira aba de Estoque. Nenhuma tela foi removida, e os atalhos antigos abrem a aba certa. [Contrato](tarefas/MENU-01-MENU-ENXUTO.md)
 
 ## Liberação de FND-01 · 11/12/2026
 
