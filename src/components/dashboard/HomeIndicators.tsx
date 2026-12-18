@@ -24,7 +24,8 @@ const VALUE_TONE: Record<IndicatorTone, string> = {
 const CARD = 'flex min-h-[4.5rem] min-w-0 flex-col gap-0.5 rounded-xl border p-2 text-left sm:p-3 [overflow-wrap:anywhere]'
 
 type Result<T> = { readonly ok: true; readonly data: T } | { readonly ok: false; readonly code: string }
-type Read<T> = { readonly status: 'loading' } | { readonly status: 'error'; readonly retry: () => void } |
+type Read<T> = { readonly status: 'loading' } |
+  { readonly status: 'error'; readonly retry: () => void; readonly message?: string; readonly note?: string } |
   { readonly status: 'ready'; readonly data: T }
 
 /** Uma leitura por cartão: carrega, falha e tenta de novo sem depender das outras. */
@@ -70,7 +71,8 @@ function Pending({ label, read }: { label: string; read: Read<unknown> }) {
   return <div role="group" aria-label={label} aria-busy={read.status === 'loading'} className={CARD + ' ' + TONE.neutral}>
     <span className="text-xs font-semibold text-[var(--hm-text-secondary)]">{label}</span>
     {read.status === 'error' ? <>
-      <span role="alert" className="text-xs leading-snug text-[var(--hm-risk)]">{FAILURE}</span>
+      <span role="alert" className="text-xs leading-snug text-[var(--hm-risk)]">{read.message ?? FAILURE}</span>
+      {read.note && <span className="text-xs leading-snug text-[var(--hm-text-secondary)]">{read.note}</span>}
       <button type="button" onClick={read.retry}
         className="-mt-1 inline-flex min-h-11 w-fit items-center rounded-lg text-xs font-semibold underline">Tentar de novo</button>
     </> : <span role="status" className="text-xs text-[var(--hm-text-muted)]">Carregando…</span>}
@@ -106,9 +108,16 @@ export function HomeIndicators({
       const result = await queryFiscalRevenue!(companyId, null, false)
       return result.ok ? { ok: true, data: result.data ?? { none: true } } : result
     }, onSessionExpired)
-  const stock: Read<StockIndicatorData> = !stockFeed || stockFeed.companyId !== companyId || stockFeed.status === 'loading'
-    ? { status: 'loading' } : stockFeed.status === 'error' ? { status: 'error', retry: stockFeed.retry }
-      : { status: 'ready', data: stockFeed.stock }
+  let stock: Read<StockIndicatorData> = { status: 'loading' }
+  if (stockFeed?.companyId === companyId) {
+    if (stockFeed.status === 'error') stock = stockFeed
+    if (stockFeed.status === 'ready') {
+      if (stockFeed.stock.costCapital === null) {
+        const { value, note } = stockIndicator(stockFeed.stock)
+        stock = { status: 'error', retry: stockFeed.retry, message: value, note }
+      } else stock = { status: 'ready', data: stockFeed.stock }
+    }
+  }
   if (!queryCashBoxes && !queryFiscalRevenue && !stockFeed) return null
   const open = (target: HomeIndicatorTarget) => () => onOpen(target)
   return <section aria-label="Indicadores da empresa" className="mb-4 grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4 lg:gap-3">

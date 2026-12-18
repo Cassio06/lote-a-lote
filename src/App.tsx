@@ -582,7 +582,7 @@ function AppContent({
   }, [sharedSupabaseClient, financeServiceOverride])
   const queryCashBoxes = useMemo(() => {
     if (financeServiceOverride !== undefined) return financeServiceOverride?.queryCashBoxes
-    return sharedSupabaseClient ? createCashBoxesReader(sharedSupabaseClient) : undefined
+    return sharedSupabaseClient ? createCashBoxesReader(sharedSupabaseClient, { checkOpeningCash: true }) : undefined
   }, [sharedSupabaseClient, financeServiceOverride])
   const queryMeiObligations = useMemo(() => {
     if (financeServiceOverride !== undefined) return financeServiceOverride?.queryMeiObligations

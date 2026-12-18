@@ -48,6 +48,7 @@ const ENTRIES = [
 const RECORDS = [
   record('acq-paid', 'Lote Pago'), record('acq-missing', 'Lote Falta'), record('acq-loss', 'Lote Prejuizo'),
   record('acq-nogoal', 'Lote Sem Meta'), record('acq-kit', 'Kit Avulso', 'kit'),
+  record('acq-pc', 'PC Sintético', 'pc'),
 ]
 
 function acquisitions(detail?: AcquisitionDetail) {
@@ -79,7 +80,7 @@ function show(service: AcquisitionsService, recoveryService?: Bi03AnalyticsServi
 const cellOf = (title: string) => screen.getByText(title).closest('td') as HTMLElement
 
 describe('LOT-01 · recuperação do lote em Aquisições', () => {
-  it('mostra, em cada lote, quanto voltou, a barra e a situação, e deixa as outras compras de fora', async () => {
+  it('mostra quanto voltou, a barra e a situação, e avisa quando não há apuração', async () => {
     show(acquisitions(), bi03(ready()).service)
 
     await waitFor(() => expect(within(cellOf('Lote Pago')).getByText(/Lote pago/)).toBeInTheDocument())
@@ -98,7 +99,7 @@ describe('LOT-01 · recuperação do lote em Aquisições', () => {
     expect(cellOf('Lote Sem Meta')).toHaveTextContent('Falta o valor contratado da compra.')
     expect(within(cellOf('Lote Sem Meta')).queryByRole('progressbar')).toBeNull()
 
-    expect(cellOf('Kit Avulso')).not.toHaveTextContent(/Recuperado|Calculando|indisponível/)
+    expect(cellOf('Kit Avulso')).toHaveTextContent('Recuperação ainda não apurada.')
   })
 
   it('mostra a lista primeiro e "Calculando…" enquanto a leitura não termina', async () => {
@@ -108,7 +109,7 @@ describe('LOT-01 · recuperação do lote em Aquisições', () => {
 
     expect(await screen.findByText('Lote Pago')).toBeInTheDocument()
     expect(within(cellOf('Lote Pago')).getByText('Calculando…')).toBeInTheDocument()
-    expect(within(cellOf('Kit Avulso')).queryByText('Calculando…')).toBeNull()
+    expect(within(cellOf('Kit Avulso')).getByText('Calculando…')).toBeInTheDocument()
 
     finish((await ready()()))
     expect(await within(cellOf('Lote Pago')).findByText(/Lote pago/)).toBeInTheDocument()
@@ -193,14 +194,25 @@ describe('LOT-01 · recuperação do lote em Aquisições', () => {
     await waitFor(() => expect(block).toHaveTextContent('Recuperação indisponível agora'))
   })
 
-  it('não mostra o bloco no detalhe de compra que não é lote', async () => {
+  it.each([RECORDS[4], RECORDS[5]])('mostra a recuperação de compra $acquisition_type na lista e no detalhe', async acquisition => {
+    const user = userEvent.setup()
+    const detail = { acquisition, items: [], events: [], allocatedSumCents: null, allocationStatus: 'pending' } as unknown as AcquisitionDetail
+    show(acquisitions(detail), bi03(ready([entry(acquisition.id)])).service)
+
+    expect(await within(await waitForCell(acquisition.title)).findByText('Compra paga')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: `Ver detalhe de ${acquisition.title}` }))
+    const block = (await screen.findByRole('heading', { name: 'Lucro do lote' })).closest('section') as HTMLElement
+    expect(within(block).getByText('Recuperado').nextElementSibling).toHaveTextContent(/R\$\s?1\.500,00/)
+  })
+
+  it('avisa no detalhe da compra quando a leitura não traz a entrada da aquisição', async () => {
     const user = userEvent.setup()
     const detail = { acquisition: RECORDS[4], items: [], events: [], allocatedSumCents: null, allocationStatus: 'pending' } as unknown as AcquisitionDetail
     show(acquisitions(detail), bi03(ready()).service)
 
     await user.click(await screen.findByRole('button', { name: 'Ver detalhe de Kit Avulso' }))
     await screen.findByRole('region', { name: 'Resumo da aquisição' })
-    expect(screen.queryByRole('heading', { name: 'Lucro do lote' })).toBeNull()
+    expect(await screen.findByText('Recuperação ainda não apurada.')).toBeInTheDocument()
   })
 })
 

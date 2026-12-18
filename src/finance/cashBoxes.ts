@@ -1,5 +1,7 @@
 import type { MoneyCents } from '../domain/contracts'
 
+export const UNCONFIRMED_OPENING_CASH_NOTE = 'Sem saldo inicial conferido, esse total não é o saldo do banco.'
+
 export const boxLabels = {
   free: 'Caixa livre',
   tax_reserve: 'Reserva de imposto',
@@ -25,6 +27,7 @@ export type BoxStatement = {
   companyId: string
   month: string
   balances: Record<Box, string>
+  hasConfirmedOpeningCash?: boolean
   basisPoints: number | null
   januaryRate: number | null
   period: TaxTotals

@@ -258,19 +258,17 @@ function Workspace({
     onSessionExpiredRef.current()
   }, [])
   const stockSection = report?.stockAndAlerts
+  const retryStockReport = useCallback(() => setReloadToken(previous => previous + 1), [])
   useEffect(() => {
     if (!onStockReport) return
-    if (stockSection) {
-      // Com filtro aplicado o estoque deixa de ser o da empresa inteira: o cartão mantém o último valor.
-      if (stockSection.filterScope.appliedFilters.length > 0) return
-      if (stockSection.status !== 'unavailable') {
-        onStockReport({ companyId, status: 'ready', stock: stockSection })
-        return
-      }
-    }
-    if (error) onStockReport({ companyId, status: 'error', retry: () => setReloadToken((previous) => previous + 1) })
-    else onStockReport({ companyId, status: 'loading' })
-  }, [companyId, error, onStockReport, stockSection])
+    // Com filtro aplicado o estoque deixa de ser o da empresa inteira: o cartão mantém o último valor.
+    if (stockSection?.filterScope.appliedFilters.length) return
+    if (error || stockSection?.status === 'unavailable') {
+      onStockReport({ companyId, status: 'error', retry: retryStockReport })
+    } else if (stockSection) {
+      onStockReport({ companyId, status: 'ready', stock: stockSection, retry: retryStockReport })
+    } else onStockReport({ companyId, status: 'loading' })
+  }, [companyId, error, onStockReport, retryStockReport, stockSection])
   const { state: monthlyProfit, retry: retryMonthlyProfit } = useMonthlyProfit({
     service, companyId, reloadToken, onSessionExpired: reportSessionExpired,
   })

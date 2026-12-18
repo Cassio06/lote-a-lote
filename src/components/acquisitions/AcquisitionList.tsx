@@ -8,7 +8,7 @@ import type { LotRecoveryState } from '../lot-profit/useLotRecovery'
 interface AcquisitionListProps {
   readonly items: readonly AcquisitionSummary[]
   readonly onOpen: (id: string) => void
-  /** Recuperação dos lotes (D-28); `null` ou ausente esconde a linha. */
+  /** Recuperação das compras; `null` ou ausente esconde a linha. */
   readonly recovery?: LotRecoveryState | null
 }
 
@@ -29,8 +29,9 @@ export function AcquisitionList({ items, onOpen, recovery = null }: AcquisitionL
             <span className="block text-xs text-[var(--hm-text-secondary)]">
               {ACQUISITION_TYPE_LABELS[acquisition.acquisition_type]}
             </span>
-            {recovery && acquisition.acquisition_type === 'lot' && (
-              <LotRecoveryLine title={acquisition.title} acquisitionId={acquisition.id} recovery={recovery} />
+            {recovery && (
+              <LotRecoveryLine title={acquisition.title} acquisitionId={acquisition.id} recovery={recovery}
+                isLot={acquisition.acquisition_type === 'lot'} />
             )}
           </>
         ) },

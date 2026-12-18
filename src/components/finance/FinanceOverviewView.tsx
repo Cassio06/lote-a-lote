@@ -37,6 +37,7 @@ import type {
 } from '../../finance/types'
 import { downloadFile } from '../../app/downloadFile'
 import { buildFinanceCsv } from '../../finance/financeCsv'
+import { UNCONFIRMED_OPENING_CASH_NOTE } from '../../finance/cashBoxes'
 import { CashBoxes } from './CashBoxes'
 import { OwnerTransferForm, OwnerTransfersPanel } from './OwnerTransfers'
 import { OpeningBalancesPanel } from './OpeningBalancesPanel'
@@ -1072,7 +1073,7 @@ export function FinanceOverviewView({
               hint: <InfoHint label="Sobre o caixa registrado">
                 {data.hasOpeningBalance
                   ? 'Entradas efetivas menos saídas efetivas registradas para toda a empresa.'
-                  : 'Entradas efetivas menos saídas efetivas de toda a empresa. Sem saldo inicial conferido, esse total não é o saldo do banco.'}
+                  : 'Entradas efetivas menos saídas efetivas de toda a empresa. ' + UNCONFIRMED_OPENING_CASH_NOTE}
               </InfoHint> },
             { label: 'Saídas com os filtros atuais', value: formatBrlCents(data.cashFiltered.totalOutflowsCents),
               note: `${plural(data.cashFiltered.entryCount, 'movimento', 'movimentos')} · entradas ${formatBrlCents(data.cashFiltered.totalInflowsCents)}`,

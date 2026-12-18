@@ -10,6 +10,7 @@ import type { HomeStockFeed } from './homeIndicatorsModel'
 const totals = { recommended: '1000', received: '25000', saved: '400', used: '0' }
 const boxes = (over: Partial<BoxStatement> = {}): BoxStatement => ({
   companyId: 'empresa', month: '2026-12',
+  hasConfirmedOpeningCash: true,
   balances: { free: '120000', tax_reserve: '40000', warranty_reserve: '0', emergency_reserve: '0', available_profit: '0' },
   basisPoints: 400, januaryRate: 400, period: totals, year: totals, missing: '60000', events: [], ...over,
 })
@@ -21,8 +22,8 @@ const fiscal = (over: Partial<FiscalRevenue> = {}): FiscalRevenue => ({
 })
 const costCapital = (over: object = {}) => ({ itemCount: 12, knownItemCount: 12, unknownItemCount: 0, declaredZeroItemCount: 0,
   coverageStatus: 'complete', coverageBasisPoints: 10000, completeTotalCents: 345000n, knownSubtotalCents: 345000n, ...over })
-const feed = (over: object = {}): HomeStockFeed => ({ companyId: 'empresa', status: 'ready',
-  stock: { physicalUnitCount: 12, costCapital: costCapital(), ...over } }) as HomeStockFeed
+const feed = (over: object = {}, retry = vi.fn()): HomeStockFeed => ({ companyId: 'empresa', status: 'ready',
+  stock: { physicalUnitCount: 12, costCapital: costCapital(), ...over }, retry }) as HomeStockFeed
 
 function show(props: Partial<Parameters<typeof HomeIndicators>[0]> = {}) {
   const onOpen = vi.fn()
@@ -52,6 +53,23 @@ it('omite "Livre" quando não há dinheiro em caixinhas', async () => {
     warranty_reserve: '0', emergency_reserve: '0', available_profit: '0' } }) }) })
   const caixa = await link(/^Caixa:/)
   expect(caixa).not.toHaveAccessibleName(/Livre/)
+})
+
+it('exibe a ressalva em vez do total dos movimentos quando falta saldo inicial conferido', async () => {
+  show({ queryCashBoxes: async () => ({ ok: true, data: { ...boxes(), hasConfirmedOpeningCash: false } }) })
+  const caixa = await link(/^Caixa:/)
+  expect(caixa).toHaveTextContent('Sem saldo inicial conferido, esse total não é o saldo do banco.')
+  expect(caixa).not.toHaveTextContent(/R\$/)
+  expect(await link(/^Reserva de imposto:/)).toHaveTextContent(/R\$/)
+})
+
+it('mostra a falha do custo e permite tentar de novo mesmo com a contagem disponível', async () => {
+  const retry = vi.fn()
+  show({ stockFeed: feed({ costCapital: null }, retry) })
+  expect(screen.getByText('Custo indisponível agora')).toBeInTheDocument()
+  expect(screen.getByText('12 peças')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+  expect(retry).toHaveBeenCalledOnce()
 })
 
 it('pede a configuração quando faltam percentual da reserva e limite do MEI', async () => {

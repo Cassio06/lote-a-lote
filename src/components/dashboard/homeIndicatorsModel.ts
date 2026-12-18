@@ -1,13 +1,13 @@
 import { formatBrlCents } from '../../domain/acquisitions'
 import type { MonetaryCoverageAggregate } from '../../alerts/types'
-import type { BoxStatement } from '../../finance/cashBoxes'
+import { UNCONFIRMED_OPENING_CASH_NOTE, type BoxStatement } from '../../finance/cashBoxes'
 import { fiscalPercentage, type FiscalRevenue } from '../../finance/fiscalRevenue'
 
 /** O que o Painel já leu do estoque, repassado ao cartão do Início para não repetir a consulta. */
 export type HomeStockFeed = { readonly companyId: string } & (
   | { readonly status: 'loading' }
   | { readonly status: 'error'; readonly retry: () => void }
-  | { readonly status: 'ready'; readonly stock: StockIndicatorData }
+  | { readonly status: 'ready'; readonly stock: StockIndicatorData; readonly retry: () => void }
 )
 
 export type StockIndicatorData = {
@@ -37,6 +37,9 @@ function view(label: string, value: string, note: string, tone: IndicatorTone, d
 }
 
 export function cashIndicator(data: BoxStatement): IndicatorView {
+  if (data.hasConfirmedOpeningCash !== true) {
+    return view('Caixa', 'Saldo a conferir', UNCONFIRMED_OPENING_CASH_NOTE, 'attention', 'Financeiro')
+  }
   const total = (Object.values(data.balances) as string[]).reduce((sum, cents) => sum + BigInt(cents), 0n)
   const free = BigInt(data.balances.free)
   // "Livre" só aparece quando parte do caixa está guardada em caixinhas.
@@ -73,8 +76,8 @@ export function stockIndicator(stock: StockIndicatorData): IndicatorView {
   const units = stock.physicalUnitCount
   const count = units === null ? '' : units === 1 ? '1 peça' : units + ' peças'
   const cost = stock.costCapital
+  if (!cost) return view('Estoque', 'Custo indisponível agora', count, 'risk', 'Estoque')
   if (units === 0) return view('Estoque', money(0n), 'Nenhuma peça', 'neutral', 'Estoque')
-  if (!cost) return view('Estoque', 'Custo pendente', count, 'neutral', 'Estoque')
   if (cost.coverageStatus === 'complete' || cost.coverageStatus === 'empty') {
     return view('Estoque', money(cost.completeTotalCents ?? 0n), count, 'neutral', 'Estoque')
   }
