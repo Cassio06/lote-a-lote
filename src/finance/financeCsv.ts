@@ -270,7 +270,7 @@ function accountantCsvRows(data: FinanceExport, options: AccountantFinanceCsvOpt
         'contas-a-pagar',
         OBLIGATIONS_CSV_HEADERS,
         data.items.map((row) => [
-          [formatCsvPeriodFromDate(row.dueDate, options.periodLabel), 'free_text'] as const,
+          [formatCsvPeriodFromDate(row.competenceDate ?? null, options.periodLabel), 'free_text'] as const,
           [row.id, 'numeric_or_code'] as const,
           ...obligationCells(row, formatCsvDatePtBr),
         ]),

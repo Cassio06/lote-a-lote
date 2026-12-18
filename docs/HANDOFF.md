@@ -28,4 +28,5 @@
 
 ## Próximos passos
 
-- Nada em andamento. Pendentes de Cássio: instalar o Docker Desktop para o ensaio de restauração com o backup real; gerar a chave S3 do Storage para incluir os arquivos dos documentos no backup diário. Ideias depois: fotografia histórica do estoque, leitura mais rápida da DRE e do patrimônio (BI-01 mês a mês), área só leitura para o contador.
+- **FIX-02** entregue na branch `Cassio06/fix02-banco` para revisão. A migration `20261218150000` corrige o fechamento, a conciliação de documentos, a base do MEI e da reserva, a data de caixa de garantias e os campos do pacote do contador. [Contrato](tarefas/FIX-02-CORRECOES-BANCO-REVISAO-FINAL.md)
+- Pendentes de Cássio: instalar o Docker Desktop para o ensaio de restauração com o backup real; gerar a chave S3 do Storage para incluir os arquivos dos documentos no backup diário. Ideias depois: fotografia histórica do estoque, leitura mais rápida da DRE e do patrimônio (BI-01 mês a mês), área só leitura para o contador.

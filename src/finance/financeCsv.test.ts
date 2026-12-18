@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseMoneyCents } from '../domain/contracts'
 import {
+  buildAccountantFinanceCsv,
   buildFinanceCsv,
   CASH_CSV_HEADERS,
   OBLIGATIONS_CSV_HEADERS,
@@ -212,7 +213,7 @@ describe('buildFinanceCsv · caixa efetivo', () => {
 
 describe('buildFinanceCsv · contas a pagar (obrigações)', () => {
   it('gera cabeçalhos da tela, saldo em aberto e rótulos de origem e situação', () => {
-    const { file, lines } = buildOb([obRow()])
+    const { file, lines } = buildOb([obRow({ competenceDate: '2026-11-30' })])
     expect(file.filename).toBe('contas-a-pagar-2026-12-12.csv')
     expect(file.kind).toBe('obligations')
     expect(lines[0]).toBe(
@@ -223,6 +224,19 @@ describe('buildFinanceCsv · contas a pagar (obrigações)', () => {
       'Fornecedor de compra;Parcialmente paga;Sim;Compra lote A;1000,00;600,00;2026-12-05;Fornecedor Sintético;',
     )
     expect(file.content).not.toContain('ob-1')
+  })
+
+  it('usa competência no pacote do contador, mesmo sem vencimento', () => {
+    const data = obExport([
+      obRow({ competenceDate: '2026-11-30' }),
+      obRow({ id: 'ob-2', competenceDate: '2026-10-01', dueDate: null }),
+    ])
+    const result = buildAccountantFinanceCsv(data, 'obligations', { periodLabel: '2026' })
+    if (!result.ok) throw new Error('esperava sucesso')
+    const [, first, second] = result.file.content.split('\r\n')
+    expect(first).toMatch(/^11\/2026;ob-1;/)
+    expect(first).toContain(';05/12/2026;')
+    expect(second).toMatch(/^10\/2026;ob-2;/)
   })
 
   it('zero contra ausente: quitada tem em aberto 0,00; sem vencimento e sem contraparte ficam vazios', () => {

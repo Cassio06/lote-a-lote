@@ -627,7 +627,7 @@ export interface CashExportRow {
   readonly paymentMethod: PaymentMethod | null
 }
 
-/** Linha de obrigação prevista: só o que o card "Obrigações" da tela exibe. */
+/** Linha de obrigação prevista, incluindo competência para o pacote do contador. */
 export interface ObligationExportRow {
   readonly expenseCategory?: Category | null
   readonly id: string
@@ -638,6 +638,7 @@ export interface ObligationExportRow {
   readonly description: string
   readonly originalAmountCents: MoneyCents
   readonly remainingAmountCents: MoneyCents
+  readonly competenceDate?: string
   readonly dueDate: string | null
   readonly counterpartyName: string | null
 }

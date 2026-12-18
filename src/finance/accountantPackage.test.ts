@@ -124,7 +124,8 @@ function makeObligationsExport(): FinanceExport {
         description: 'Internet bancada',
         originalAmountCents: cents(12990),
         remainingAmountCents: cents(12990),
-        dueDate: '2026-12-22',
+        competenceDate: '2026-12-10',
+        dueDate: '2027-01-22',
         counterpartyName: 'Provedor Sintético',
       },
     ],
@@ -230,6 +231,7 @@ function makeAcquisition(competenceDate: string, id: string): AcquisitionSummary
       recorded_at: `${competenceDate}T10:00:00Z`,
       updated_at: `${competenceDate}T10:00:00Z`,
       supplier_id: 'sup-1',
+      supplier_name: 'Fornecedor Alpha',
       provenance_note: 'Compra sintética',
     },
     itemCount: 2,
@@ -411,12 +413,6 @@ function createSyntheticDeps(
         ok: true as const,
         data: [makeAcquisition('2026-12-02', 'acq-1'), makeAcquisition('2025-05-01', 'acq-old')],
       })),
-      suppliers: {
-        list: vi.fn(async () => ({
-          ok: true as const,
-          data: [{ id: 'sup-1', name: 'Fornecedor Alpha' }] as never,
-        })),
-      } as never,
     }),
     loadInventoryService: async () => ({
       exportInventory: vi.fn(async () => ({
@@ -550,9 +546,18 @@ describe('EXP-01 · montagem do ZIP para mês e ano', () => {
     const recCsv = strFromU8(unzipped['movimentos/contas-a-receber.csv']!)
     expect(recCsv).toContain('12/2026;sale-001;05/12/2026;Cliente Teste;Placa Sintética X1;1500,00;1000,00;500,00;20/12/2026;Parcialmente recebida')
 
+    const salesCsv = strFromU8(unzipped['movimentos/vendas.csv']!)
+    const [salesHeader, saleRow] = salesCsv.split('\r\n')
+    expect(saleRow!.split(';')[salesHeader!.split(';').indexOf('Nota fiscal emitida')]).toBe('Sim')
+
+    const payableCsv = strFromU8(unzipped['movimentos/contas-a-pagar.csv']!)
+    expect(payableCsv).toContain('12/2026;ob-001;')
+    expect(payableCsv).toContain(';22/01/2027;')
+
     // Compras filtra fora compras de outro ano e resolve fornecedor
     const acqCsv = strFromU8(unzipped['movimentos/compras.csv']!)
     expect(acqCsv).toContain('12/2026;acq-1;02/12/2026;Lote;Lote Sintético acq-1;Aberta;Fornecedor Alpha')
+    expect(acqCsv).toContain(';Compra sintética')
     expect(acqCsv).not.toContain('acq-old')
 
     // Estoque traz data dd/mm/aaaa e identificador da unidade
