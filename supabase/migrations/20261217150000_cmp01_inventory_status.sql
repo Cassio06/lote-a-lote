@@ -1,5 +1,3 @@
-begin;
-
 alter table public.inventory_items
   drop constraint inventory_items_operational_status_check,
   add constraint inventory_items_operational_status_check check (operational_status in (
@@ -276,5 +274,3 @@ begin
   end loop;
 end;
 $cmp01$;
-
-commit;
