@@ -563,12 +563,13 @@ async function waitCounter(cdp, expected, label) {
 
 async function counterLabel(cdp) {
   return cdp.eval(
-    `(() => { const b = Array.from(document.querySelectorAll(${JSON.stringify(SIDEBAR)} + ' button')).find((x) => /^Alertas/.test(x.getAttribute('aria-label') || x.innerText)); return b ? (b.getAttribute('aria-label') || b.innerText.trim()) : null })()`,
+    `(() => { const b = Array.from(document.querySelectorAll(${JSON.stringify(SIDEBAR)} + ' button')).find((x) => /^Estoque/.test(x.getAttribute('aria-label') || x.innerText)); return b ? (b.getAttribute('aria-label') || b.innerText.trim()) : null })()`,
   )
 }
 
 async function openAlertsFromSidebar(cdp) {
-  await clickByLabel(cdp, SIDEBAR, '^Alertas')
+  await clickByLabel(cdp, SIDEBAR, '^Estoque')
+  await clickByLabel(cdp, '[role="tablist"]', '^Alertas', { role: 'tab' })
   await waitForCondition(cdp, `Boolean(document.querySelector('[role="tab"]')) && /Avisos/.test(document.body.innerText)`, 'tela de Alertas aberta')
 }
 
@@ -800,7 +801,7 @@ async function main() {
     )
     const bandOf = (title) => rows.find((row) => row.item_title === title)?.band
     assert(bandOf(u1.title) === 'critical' && bandOf(u2.title) === 'stalled' && bandOf(u3.title) === 'attention' && bandOf(u4.title) === 'attention' && bandOf(u6.title) === 'stalled', `Faixas inesperadas: ${JSON.stringify(rows.map((r) => [r.item_title, r.band]))}`)
-    assert((await counterLabel(cdp)) === 'Alertas, 5 avisos na fila', `Nome acessível do contador: ${await counterLabel(cdp)}`)
+    assert((await counterLabel(cdp)) === 'Estoque, 5 avisos na fila', `Nome acessível do contador: ${await counterLabel(cdp)}`)
 
     // Fila: ordem do mais grave para o menos grave, contagem igual ao contador.
     let titles = await waitQueueTitles(cdp, `(t) => t.length === 5`, 'fila inicial com cinco avisos')
