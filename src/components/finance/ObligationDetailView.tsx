@@ -17,7 +17,11 @@ import {
   RECONCILIATION_STATUS_LABELS,
   type PaymentMethod,
 } from '../../domain/finance'
-import type { FinanceService, FinancialObligationDetail } from '../../finance/types'
+import type {
+  FinanceService,
+  FinancialObligationDetail,
+  FinancialSettlementItem,
+} from '../../finance/types'
 import { ArrowLeftIcon, RefreshIcon } from '../Icons'
 import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON, dueTone } from './financeStyles'
 import type {
@@ -25,6 +29,13 @@ import type {
   PendingFinanceSnapshot,
   SettlementAttempt,
 } from './pendingFinanceController'
+
+const MIN_REVERSAL_REASON_LENGTH = 5
+
+function formatDayMonthPtBr(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate)
+  return match ? `${match[3]}/${match[2]}` : isoDate
+}
 
 interface ObligationDetailViewProps {
   readonly companyId: string
@@ -65,6 +76,9 @@ export function ObligationDetailView({
   const [notesInput, setNotesInput] = useState('')
   const [fieldError, setFieldError] = useState<FieldError | null>(null)
   const [review, setReview] = useState<SettlementAttempt | null>(null)
+  const [reversalTarget, setReversalTarget] = useState<FinancialSettlementItem | null>(null)
+  const [reversalReason, setReversalReason] = useState('')
+  const [reversalError, setReversalError] = useState<string | null>(null)
   const [seenConfirmed, setSeenConfirmed] = useState(snapshot.confirmed)
 
   // Uma gravação confirmada encerra o rascunho; recusas e cancelamentos o preservam.
@@ -74,10 +88,15 @@ export function ObligationDetailView({
     setDateInput(null)
     setNotesInput('')
     setReview(null)
+    setReversalTarget(null)
+    setReversalReason('')
+    setReversalError(null)
   }
 
   const headingRef = useRef<HTMLHeadingElement>(null)
   const reviewHeadingRef = useRef<HTMLHeadingElement>(null)
+  const reversalHeadingRef = useRef<HTMLHeadingElement>(null)
+  const reversalReasonRef = useRef<HTMLTextAreaElement>(null)
   const amountRef = useRef<HTMLInputElement>(null)
   const dateRef = useRef<HTMLInputElement>(null)
   const restoreAmountFocus = useRef(false)
@@ -131,6 +150,55 @@ export function ObligationDetailView({
       amountRef.current?.focus()
     }
   }, [review])
+
+  useEffect(() => {
+    if (reversalTarget) {
+      reversalHeadingRef.current?.focus()
+    }
+  }, [reversalTarget])
+
+  function handleOpenReversal(settlement: FinancialSettlementItem) {
+    if (locked || outdated) return
+    controller.dismissResolution()
+    setReversalTarget(settlement)
+    setReversalReason('')
+    setReversalError(null)
+  }
+
+  function handleCancelReversal() {
+    setReversalTarget(null)
+    setReversalReason('')
+    setReversalError(null)
+  }
+
+  function handleConfirmReversal(event: FormEvent) {
+    event.preventDefault()
+    if (!detail || !obligation || !reversalTarget || locked || outdated) return
+    const trimmed = reversalReason.trim()
+    if (trimmed.length < MIN_REVERSAL_REASON_LENGTH) {
+      setReversalError('Informe um motivo com pelo menos 5 caracteres.')
+      reversalReasonRef.current?.focus()
+      return
+    }
+    setReversalError(null)
+    const target = reversalTarget
+    setReversalTarget(null)
+    setReversalReason('')
+    void controller.submitReversal({
+      payload: {
+        companyId,
+        idempotencyKey: generateIdempotencyKey('fin05-rev'),
+        settlementId: target.id,
+        obligationId: obligation.id,
+        reason: trimmed,
+        expectedVersion: obligation.version,
+      },
+      amountCents: target.amountCents,
+      settlementDate: target.settlementDate,
+      balanceBeforeCents: obligation.remainingAmountCents,
+      balanceAfterCents: parseMoneyCents(obligation.remainingAmountCents + target.amountCents),
+    })
+  }
 
   function rejectField(error: FieldError) {
     setFieldError(error)
@@ -576,7 +644,7 @@ export function ObligationDetailView({
                 Pagamentos registrados ({detail.settlements.length})
               </h2>
               <p className="mt-1 text-xs text-[var(--hm-text-secondary)] sm:text-sm">
-                Cada pagamento tem uma única saída de caixa.
+                Cada pagamento ou estorno tem um único lançamento no caixa.
               </p>
             </div>
 
@@ -584,37 +652,180 @@ export function ObligationDetailView({
               <p className="hm-surface-subtle rounded-xl p-4 text-sm text-[var(--hm-text-secondary)]">
                 Nenhum pagamento registrado para esta obrigação.
               </p>
-            ) : (
-              <DataTable
-                label="Pagamentos registrados"
-                rows={detail.settlements}
-                rowKey={(settlement) => settlement.id}
-                columns={[
-                  { label: "Data efetiva", cell: (settlement) => (
-                    <>
-                      <span className="sm:sr-only">Data efetiva </span>
-                      {formatIsoDatePtBr(settlement.settlementDate)}
-                    </>
-                  ) },
-                  { label: "Meio e situação", cell: (settlement) => (
-                    <>
-                      <p className="text-xs break-words text-[var(--hm-text-secondary)]">
-                        {settlement.paymentMethod
-                          ? PAYMENT_METHOD_LABELS[settlement.paymentMethod]
-                          : 'Meio não informado'}{' '}
-                        · {RECONCILIATION_STATUS_LABELS[settlement.reconciliationStatus]}
-                        {settlement.notes ? ` · ${settlement.notes}` : ''}
+            ) : (() => {
+              const reversalByOriginalId = new Map<string, FinancialSettlementItem>()
+              for (const item of detail.settlements) {
+                if (item.reversalOf) {
+                  reversalByOriginalId.set(item.reversalOf, item)
+                }
+              }
+              const canReverseObligation =
+                obligation.obligationOrigin === 'general_expense' && Boolean(service.reverseSettlement)
+              const hasReversibleRow =
+                canReverseObligation &&
+                detail.settlements.some(
+                  (item) => !item.reversalOf && !reversalByOriginalId.has(item.id),
+                )
+              return (
+                <>
+                  {reversalTarget ? (
+                    <form
+                      noValidate
+                      onSubmit={handleConfirmReversal}
+                      aria-labelledby="titulo-desfazer-pagamento"
+                      className="hm-surface-subtle flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--hm-attention-border)] p-4"
+                    >
+                      <h3
+                        id="titulo-desfazer-pagamento"
+                        ref={reversalHeadingRef}
+                        tabIndex={-1}
+                        className="text-sm font-bold text-[var(--hm-text)]"
+                      >
+                        Confirmar estorno do pagamento
+                      </h3>
+                      <p className="text-xs leading-relaxed break-words text-[var(--hm-text-secondary)] sm:text-sm">
+                        O valor de{' '}
+                        <strong className="text-[var(--hm-text)]">
+                          {formatBrlCents(reversalTarget.amountCents)}
+                        </strong>{' '}
+                        (pago em {formatIsoDatePtBr(reversalTarget.settlementDate)}) volta para o
+                        caixa em {formatIsoDatePtBr(detail.businessDate)} e a despesa volta a ficar
+                        a pagar com saldo de{' '}
+                        <strong className="text-[var(--hm-text)]">
+                          {formatBrlCents(
+                            parseMoneyCents(
+                              obligation.remainingAmountCents + reversalTarget.amountCents,
+                            ),
+                          )}
+                        </strong>
+                        . O histórico fica preservado.
                       </p>
-                      <p className="mt-0.5 font-mono text-[11px] break-all text-[var(--hm-text-muted)]">
-                        Saída de caixa: {settlement.cashEntryId}
-                      </p>
-                    </>
-                  ) },
-                  { label: "Valor", numeric: true, cell: (settlement) => formatBrlCents(settlement.amountCents) },
-                  { label: "Gravado em", cell: (settlement) => formatTimestampPtBr(settlement.recordedAt) },
-                ]}
-              />
-            )}
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <label htmlFor="reversal-reason" className={FIELD_LABEL}>
+                          Motivo (mínimo 5 caracteres)
+                        </label>
+                        <textarea
+                          id="reversal-reason"
+                          ref={reversalReasonRef}
+                          rows={2}
+                          minLength={MIN_REVERSAL_REASON_LENGTH}
+                          maxLength={500}
+                          value={reversalReason}
+                          onChange={(event) => {
+                            setReversalReason(event.target.value)
+                            setReversalError(null)
+                          }}
+                          placeholder="Ex.: marcado como pago por engano"
+                          aria-invalid={reversalError !== null}
+                          aria-describedby={reversalError ? 'reversal-error' : undefined}
+                          className={FIELD}
+                        />
+                      </div>
+                      {reversalError ? (
+                        <p
+                          id="reversal-error"
+                          role="alert"
+                          className="hm-badge-attention rounded-xl p-3 text-sm"
+                        >
+                          {reversalError}
+                        </p>
+                      ) : null}
+                      <div className="flex flex-col-reverse gap-2 border-t border-[var(--hm-border)] pt-3 sm:flex-row sm:justify-end">
+                        <button
+                          type="button"
+                          onClick={handleCancelReversal}
+                          disabled={locked}
+                          className={SECONDARY_BUTTON}
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={locked || outdated}
+                          className={PRIMARY_BUTTON}
+                        >
+                          Confirmar estorno
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
+
+                  <DataTable
+                    label="Pagamentos registrados"
+                    rows={detail.settlements}
+                    rowKey={(settlement) => settlement.id}
+                    columns={[
+                      { label: "Data efetiva", cell: (settlement) => (
+                        <>
+                          <span className="sm:sr-only">Data efetiva </span>
+                          {formatIsoDatePtBr(settlement.settlementDate)}
+                        </>
+                      ) },
+                      { label: "Meio e situação", cell: (settlement) => {
+                        const isReversal = Boolean(settlement.reversalOf)
+                        const reversal = reversalByOriginalId.get(settlement.id) ?? null
+                        return (
+                          <>
+                            <p className="text-xs break-words text-[var(--hm-text-secondary)]">
+                              {isReversal ? (
+                                <>
+                                  <strong className="text-[var(--hm-text)]">Estorno de pagamento</strong>
+                                  {settlement.reason ? ` · Motivo: ${settlement.reason}` : ''}
+                                </>
+                              ) : (
+                                <>
+                                  {settlement.paymentMethod
+                                    ? PAYMENT_METHOD_LABELS[settlement.paymentMethod]
+                                    : 'Meio não informado'}{' '}
+                                  · {RECONCILIATION_STATUS_LABELS[settlement.reconciliationStatus]}
+                                  {settlement.notes ? ` · ${settlement.notes}` : ''}
+                                </>
+                              )}
+                            </p>
+                            {reversal ? (
+                              <p className="mt-1 text-xs font-semibold break-words text-[var(--hm-attention)]">
+                                Pagamento desfeito em {formatDayMonthPtBr(reversal.settlementDate)}:{' '}
+                                {reversal.reason ?? ''}
+                              </p>
+                            ) : null}
+                            <p className="mt-0.5 font-mono text-[11px] text-[var(--hm-text-muted)]">
+                              {isReversal ? 'Entrada no caixa' : 'Saída de caixa'}:{' '}
+                              <span className="break-all">{settlement.cashEntryId}</span>
+                            </p>
+                          </>
+                        )
+                      } },
+                      { label: "Valor", numeric: true, cell: (settlement) => (
+                        <span className={settlement.reversalOf ? 'font-semibold text-[var(--hm-gain)]' : undefined}>
+                          {settlement.reversalOf ? '+' : ''}
+                          {formatBrlCents(settlement.amountCents)}
+                        </span>
+                      ) },
+                      { label: "Gravado em", cell: (settlement) => formatTimestampPtBr(settlement.recordedAt) },
+                    ]}
+                    rowActions={
+                      hasReversibleRow
+                        ? (settlement) => {
+                            const isReversal = Boolean(settlement.reversalOf)
+                            const alreadyReversed = reversalByOriginalId.has(settlement.id)
+                            if (isReversal || alreadyReversed) return null
+                            return (
+                              <button
+                                type="button"
+                                disabled={locked || outdated || reversalTarget?.id === settlement.id}
+                                onClick={() => handleOpenReversal(settlement)}
+                                className={SECONDARY_BUTTON}
+                              >
+                                Desfazer pagamento
+                              </button>
+                            )
+                          }
+                        : undefined
+                    }
+                  />
+                </>
+              )
+            })()}
           </section>
         </>
       ) : null}
