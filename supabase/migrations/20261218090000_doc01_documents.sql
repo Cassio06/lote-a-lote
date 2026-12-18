@@ -1,9 +1,4 @@
 -- Private attachment objects are immutable. Archiving only adds an event.
-insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('documents', 'documents', false, 10485760, array[
-  'application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/xml', 'text/xml', 'text/plain'
-]);
-
 create function public.document_path_is_valid(p_path text, p_mime text)
 returns boolean language sql immutable strict set search_path = pg_catalog
 as $$
@@ -21,16 +16,32 @@ $$;
 revoke all on function public.document_path_is_valid from public, anon, authenticated;
 grant execute on function public.document_path_is_valid to authenticated;
 
+-- O bucket e as policies só existem onde há o schema do Storage (projeto hospedado e stack local
+-- completa). Bancos de teste montados só com as migrations pulam esta parte.
+do $doc01_storage$
+begin
+  if to_regclass('storage.buckets') is null or to_regclass('storage.objects') is null then
+    raise notice 'DOC-01: schema storage ausente; bucket e policies não foram criados';
+    return;
+  end if;
+  execute $sql$
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('documents', 'documents', false, 10485760, array[
+  'application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'application/xml', 'text/xml', 'text/plain'
+])
+  $sql$;
+  execute $sql$
 create policy documents_storage_read on storage.objects for select to authenticated using (
   bucket_id = 'documents' and public.document_path_is_valid(name, '')
   and exists (
     select 1 from public.company_memberships m where m.company_id::text = split_part(objects.name, '/', 1)
       and m.user_id = (select auth.uid()) and m.role = 'owner' and m.status = 'active'
   )
-);
-
--- Storage first probes the insert with no object metadata. The bucket validates
--- MIME and size during upload, and the final row must also match its extension.
+)
+  $sql$;
+  -- Storage first probes the insert with no object metadata. The bucket validates
+  -- MIME and size during upload, and the final row must also match its extension.
+  execute $sql$
 create policy documents_storage_insert on storage.objects for insert to authenticated with check (
   bucket_id = 'documents'
   and public.document_path_is_valid(name, coalesce(metadata->>'mimetype', ''))
@@ -40,7 +51,10 @@ create policy documents_storage_insert on storage.objects for insert to authenti
     select 1 from public.company_memberships m where m.company_id::text = split_part(objects.name, '/', 1)
       and m.user_id = (select auth.uid()) and m.role = 'owner' and m.status = 'active'
   )
-);
+)
+  $sql$;
+end
+$doc01_storage$;
 
 create unique index cash_entries_company_document_fk on public.cash_entries (company_id, id);
 create unique index warranty_cases_company_document_fk on public.warranty_cases (company_id, id);
