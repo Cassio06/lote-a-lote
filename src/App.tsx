@@ -101,6 +101,7 @@ import { createCashBoxesReader } from './finance/supabaseCashBoxes'
 import { createFiscalRevenueReader } from './finance/supabaseFiscalRevenue'
 import { createMeiObligationsReader } from './finance/supabaseMeiObligations'
 import { createWarrantyCostReportReader } from './sales/supabaseWarrantyCostReport'
+import { createIncomeStatementReader } from './finance/supabaseIncomeStatement'
 import type { FinanceService } from './finance/types'
 import {
   clearAllPendingReservationCommandMarkers,
@@ -118,6 +119,8 @@ import {
 } from './exchanges/pendingExchangeCommandStorage'
 import type { ExchangesService } from './exchanges/types'
 import { createAppSupabaseClient } from './lib/supabaseClient'
+import { DocumentsContext } from './documents/documentsContext'
+import { createDocumentsService } from './documents/documentsService'
 import { clearAllPendingMigrationCommandMarkers, loadPendingMigrationCommandMarker } from './migration/pendingMigrationCommandStorage'
 import { clearAllPendingOpeningCommandMarkers, loadPendingOpeningCommandMarker } from './migration/pendingOpeningCommandStorage'
 import type { MigrationConfirmationService } from './migration/confirmationTypes'
@@ -417,6 +420,10 @@ function AppContent({
     stockAlertsServiceOverride,
   ])
 
+  const documentsService = useMemo(() => sharedSupabaseClient && config.supabase
+    ? createDocumentsService(sharedSupabaseClient, config.supabase)
+    : null, [sharedSupabaseClient, config.supabase])
+
   const authService = useMemo(() => {
     if (authServiceOverride !== undefined) {
       return authServiceOverride
@@ -605,6 +612,10 @@ function AppContent({
   const analyticsResource = useSectionService(sharedSupabaseClient, analyticsServiceOverride,
     Boolean(authenticatedScope && (activeSection === 'inteligencia' || pending?.periodClosing)), loadAnalytics)
   const analyticsService = analyticsResource.value
+  const queryIncomeStatement = useMemo(
+    () => sharedSupabaseClient ? createIncomeStatementReader(sharedSupabaseClient) : undefined,
+    [sharedSupabaseClient],
+  )
   const queryWarrantyCostReport = useMemo(
     () => sharedSupabaseClient ? createWarrantyCostReportReader(sharedSupabaseClient) : undefined,
     [sharedSupabaseClient],
@@ -2388,6 +2399,7 @@ function AppContent({
               onRetry={() => currentResources.forEach((resource) => resource.retry?.())}
             >
               <Suspense fallback={<SectionLoading />}>
+                <DocumentsContext.Provider value={documentsService}>
                 <SectionResources resources={currentResources}>
             {activeSection === 'inicio' && (
               <HomeIndicators companyId={company.companyId} timezone={company.timezone}
@@ -2756,6 +2768,7 @@ function AppContent({
                 timezone={company.timezone}
                 service={analyticsService}
                 queryWarrantyCostReport={queryWarrantyCostReport}
+                queryIncomeStatement={queryIncomeStatement}
                 rankingsService={rankingsService}
                 initialRankingsQuery={destination?.rankings?.query}
                 initialRankingMetric={destination?.rankings?.metric}
@@ -2793,6 +2806,7 @@ function AppContent({
               />
             ) : null}
                 </SectionResources>
+                </DocumentsContext.Provider>
               </Suspense>
             </AppErrorBoundary>
             </div>

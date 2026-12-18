@@ -1,3 +1,4 @@
+import { DocumentsSearch } from '../documents/Documents'
 import { useToast } from '../ui/Toast'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_FINANCE_QUERY, type FinanceQuery } from '../../domain/finance'
@@ -149,6 +150,7 @@ function FinanceWorkspace({
         </div>
       ) : null}
 
+      {selectedId === null && <DocumentsSearch companyId={companyId} />}
       {selectedId === null && service.queryFiscalRevenue && service.manageFiscalSettings && (
         <FiscalRevenuePanel companyId={companyId} query={service.queryFiscalRevenue} controller={controller}
           locked={snapshot.marker !== null || snapshot.activity !== 'idle'} revision={snapshot.revision}

@@ -256,3 +256,24 @@ describe('SIM-01 · simulador em AnalyticsScreen', () => {
     }
   })
 })
+
+describe('DRE-01 · aba Resultado do mês', () => {
+  it('só consulta o resultado quando a aba é aberta, sem criar item de menu', async () => {
+    const user = userEvent.setup()
+    const queryIncomeStatement = vi.fn().mockResolvedValue({ ok: false, code: 'unknown', message: 'Falha sintética' })
+    render(
+      <AnalyticsScreen
+        userId={USER_ID}
+        companyId={FIXTURE_COMPANY_ID}
+        timezone="America/Sao_Paulo"
+        service={createFixtureAnalyticsService()}
+        queryIncomeStatement={queryIncomeStatement}
+        onSessionExpired={vi.fn()}
+      />,
+    )
+    expect(queryIncomeStatement).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Resultado do mês' }))
+    expect(await screen.findByText('Falha sintética')).toBeVisible()
+    expect(queryIncomeStatement).toHaveBeenCalledWith(FIXTURE_COMPANY_ID, expect.any(String), expect.any(String))
+  })
+})
