@@ -249,7 +249,8 @@ export function SaleDetailView({
                 hint: <InfoHint label="Sobre o valor recebido">Valor bruto pago pelo cliente, incluindo o sinal aproveitado da reserva. Consulte Devolução e estorno para ver eventuais reembolsos.</InfoHint> },
               { label: 'A receber', value: formatBrlCents(sale.receivableRemainingCents, 'Sem dado'),
                 note: sale.nextDueDate && sale.receivableRemainingCents > 0
-                  ? 'Próxima previsão em ' + formatIsoDatePtBr(sale.nextDueDate) : undefined },
+                  ? (sale.nextDueDate < detail.businessDate ? 'Previsão vencida em ' : 'Próxima previsão em ') +
+                    formatIsoDatePtBr(sale.nextDueDate) : undefined },
               { label: 'Lucro', value: formatProfit(sale.profitCents),
                 note: describeProfitGap(sale.costCompleteness, sale.unknownCostItemCount, sale.itemCount) ?? undefined },
               ...(openCharge ? [{
@@ -354,7 +355,6 @@ export function SaleDetailView({
                       { label: 'Creditado', numeric: true, cell: (payment) => formatBrlCents(payment.netAppliedCents, 'Sem dado') },
                       { label: 'Original', numeric: true, cell: (payment) => formatBrlCents(payment.originalAmountCents, 'Sem dado') },
                       { label: 'Devolvido', numeric: true, cell: (payment) => formatBrlCents(payment.refundedAmountCents, 'Sem dado') },
-                      { label: 'Entrada de caixa', cell: (payment) => <span className={CASH_ID}>Entrada de caixa: {payment.cashEntryId}</span> },
                     ]}
                   />
                   {onOpenReservation ? (
@@ -413,7 +413,7 @@ export function SaleDetailView({
                     { label: 'Taxa descontada do pagamento', numeric: true, cell: (receipt) => formatBrlCents(receipt.withheldFeeCents, 'Sem dado') },
                     { label: 'Frete descontado do pagamento', numeric: true, cell: (receipt) => formatBrlCents(receipt.withheldFreightCents, 'Sem dado') },
                     { label: 'Entrada de caixa', cell: (receipt) => (
-                      <span className={CASH_ID}>{receipt.cashEntryId ?? 'Sem entrada no caixa: todo o valor foi descontado'}</span>
+                      <span className={CASH_ID}>{receipt.cashEntryId ? 'Registrada no caixa' : 'Sem entrada no caixa: todo o valor foi descontado'}</span>
                     ) },
                   ]}
                 />
@@ -465,7 +465,6 @@ export function SaleDetailView({
                         <RecordValue note={settlement.notes ?? undefined}>{describeMethod(settlement.paymentMethod)}</RecordValue>
                       ) },
                       { label: 'Valor', numeric: true, cell: (settlement) => formatBrlCents(settlement.amountCents, 'Sem dado') },
-                      { label: 'Saída de caixa', cell: (settlement) => <span className={CASH_ID}>{settlement.cashEntryId}</span> },
                     ]}
                   />
                 ) : null}
@@ -547,7 +546,7 @@ export function SaleDetailView({
                     { label: 'Recebido nesta venda', value: formatBrlCents(sale.directReceiptsGrossCents, 'Sem dado') },
                     { label: 'Quitado', value: formatBrlCents(sale.totalReceivableSettledCents, 'Sem dado') },
                     { label: 'Saldo a receber', value: formatBrlCents(sale.receivableRemainingCents, 'Sem dado'), note: sale.nextDueDate && sale.receivableRemainingCents > 0
-                      ? `Próxima previsão: ${formatIsoDatePtBr(sale.nextDueDate)}`
+                      ? `${sale.nextDueDate < detail.businessDate ? 'Previsão vencida em' : 'Próxima previsão:'} ${formatIsoDatePtBr(sale.nextDueDate)}`
                       : undefined },
                   ]} />
                 </div>

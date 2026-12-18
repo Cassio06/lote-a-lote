@@ -280,7 +280,7 @@ export function createSupabaseBi03AnalyticsService(
         const dataset = buildBi03DatasetFromPayload(normalizedCompanyId, data)
         return { ok: true, data: buildBi03AcquisitionPerformance(dataset, query) }
       } catch (error) {
-        return mapSupabaseAnalyticsError({ message: error instanceof Error ? error.message : String(error) })
+        return mapSupabaseAnalyticsError({ message: error instanceof Error ? error.message : String(error), local: true })
       }
     },
   }

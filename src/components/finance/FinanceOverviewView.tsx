@@ -1095,7 +1095,7 @@ export function FinanceOverviewView({
           </p>
           <p className="text-sm text-[var(--hm-text-secondary)]">{error}</p>
           <button type="button" onClick={reload} className={SECONDARY_BUTTON}>
-            Tentar novamente
+            Tentar de novo
           </button>
         </section>
       ) : null}
@@ -1439,7 +1439,7 @@ export function FinanceOverviewView({
                     onClick={() => setUnlinkedReloadToken((prev) => prev + 1)}
                     className={SECONDARY_BUTTON}
                   >
-                    Tentar novamente
+                    Tentar de novo
                   </button>
                 </div>
               ) : null}

@@ -442,7 +442,7 @@ export function createSupabaseBi04DashboardService(
       }
       return { ok: true, data: { id: row.id, timezone: row.timezone } }
     } catch (error) {
-      return mapSupabaseAnalyticsError({ message: error instanceof Error ? error.message : String(error) })
+      return mapSupabaseAnalyticsError({ message: error instanceof Error ? error.message : String(error), local: true })
     }
   }
 
@@ -604,7 +604,7 @@ export function createSupabaseBi04DashboardService(
           ? { ok: false, code: 'unknown', message: 'Não foi possível conferir o histórico e o app na mesma leitura.' }
           : { ok: true, data: read }
       } catch (error) {
-        return mapSupabaseAnalyticsError({ message: error instanceof Error ? error.message : String(error) })
+        return mapSupabaseAnalyticsError({ message: error instanceof Error ? error.message : String(error), local: true })
       }
     },
     async queryDashboard(

@@ -90,8 +90,8 @@ export function MeiObligationsPanel({ companyId, revision, locked, focusOnMount,
     <p className={muted}>O app organiza e lembra. O envio oficial é no Portal do Empreendedor.</p>
     {data === undefined && <p role="status">Consultando obrigações…</p>}
     {data === null && <div className={row}><p role="alert">Não foi possível consultar as obrigações.</p>
-      <button className={SECONDARY_BUTTON} onClick={() => setRetry(retry + 1)}>Tentar novamente</button></div>}
-    {data && !data.startsOn && <p>Cadastre o regime MEI em <a href="#fiscal-revenue" className="font-semibold underline">Limite do regime</a>.</p>}
+      <button className={SECONDARY_BUTTON} onClick={() => setRetry(retry + 1)}>Tentar de novo</button></div>}
+    {data && !data.startsOn && <p>Cadastre o regime MEI em <a href="#fiscal-revenue" className="inline-flex min-h-11 min-w-11 items-center font-semibold underline">Limite do regime</a>.</p>}
     {startsOn && businessDate && <>
       <h3 className="font-bold">Pendências</h3>
       {data && !pending.length && <p>Nenhuma pendência no momento.</p>}
@@ -144,10 +144,10 @@ export function MeiObligationsPanel({ companyId, revision, locked, focusOnMount,
         <section className="hm-surface-subtle grid min-w-0 content-start gap-3 rounded-xl p-3" aria-labelledby="mei-month-title">
           <h4 id="mei-month-title" className="font-bold">Relatório Mensal de Receitas Brutas</h4>
           <div className={row} aria-label="Mês do relatório">
-            <button className={SECONDARY_BUTTON} aria-label="Mês anterior do relatório" disabled={month <= startsOn.slice(0, 7)}
+            <button className={SECONDARY_BUTTON + ' min-w-11'} aria-label="Mês anterior do relatório" disabled={month <= startsOn.slice(0, 7)}
               onClick={() => setSelected({ ...selected, month: shiftMonth(month, -1).slice(0, 7) })}>‹</button>
             <strong aria-live="polite">{periodLabel(month)}</strong>
-            <button className={SECONDARY_BUTTON} aria-label="Próximo mês do relatório" disabled={month >= businessDate.slice(0, 7)}
+            <button className={SECONDARY_BUTTON + ' min-w-11'} aria-label="Próximo mês do relatório" disabled={month >= businessDate.slice(0, 7)}
               onClick={() => setSelected({ ...selected, month: shiftMonth(month, 1).slice(0, 7) })}>›</button>
           </div>
           {data?.monthReport ? <MonthlyReport report={data.monthReport} /> : data && <p>Sem período de MEI nesse mês.</p>}
@@ -157,10 +157,10 @@ export function MeiObligationsPanel({ companyId, revision, locked, focusOnMount,
         <section className="hm-surface-subtle grid min-w-0 content-start gap-3 rounded-xl p-3" aria-labelledby="mei-dasn-title">
           <h4 id="mei-dasn-title" className="font-bold">Preparação da DASN-SIMEI</h4>
           <div className={row} aria-label="Ano da declaração">
-            <button className={SECONDARY_BUTTON} aria-label="Ano anterior da declaração" disabled={year <= Number(startsOn.slice(0, 4))}
+            <button className={SECONDARY_BUTTON + ' min-w-11'} aria-label="Ano anterior da declaração" disabled={year <= Number(startsOn.slice(0, 4))}
               onClick={() => setSelected({ ...selected, year: year - 1 })}>‹</button>
             <strong aria-live="polite">{year}</strong>
-            <button className={SECONDARY_BUTTON} aria-label="Próximo ano da declaração" disabled={year >= Number(businessDate.slice(0, 4))}
+            <button className={SECONDARY_BUTTON + ' min-w-11'} aria-label="Próximo ano da declaração" disabled={year >= Number(businessDate.slice(0, 4))}
               onClick={() => setSelected({ ...selected, year: year + 1 })}>›</button>
           </div>
           {data?.annualReport ? <>

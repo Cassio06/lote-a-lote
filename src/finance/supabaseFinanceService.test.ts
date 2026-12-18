@@ -625,3 +625,17 @@ describe('FIN-01 · Serviço Supabase financeiro (precisão BigInt, cobertura e 
     })
   })
 })
+
+it('FIX-03 · leitura sem rede não fala em operação gravada; gravação continua avisando', async () => {
+  const client = createMockSupabaseClient(async () => ({ data: null, error: { message: 'Failed to fetch' } }))
+  const service = createSupabaseFinanceService(client)
+  const read = { ok: false, code: 'network', message: 'Não foi possível carregar agora.' }
+  expect(await service.queryOverview('comp-1')).toEqual(read)
+  expect(await service.queryExpenses!('comp-1', '2026-12')).toEqual(read)
+  expect(await service.queryManagerialResult!('comp-1')).toEqual(read)
+  const write = await service.recordSettlement({
+    companyId: 'comp-1', idempotencyKey: 'key', obligationId: 'ob', amountCents: parseMoneyCents(1),
+    settlementDate: '2026-12-11', expectedVersion: 1,
+  })
+  expect(write).toMatchObject({ ok: false, message: expect.stringContaining('pode já ter sido gravada') })
+})

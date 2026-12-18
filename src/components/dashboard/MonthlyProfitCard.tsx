@@ -214,11 +214,9 @@ export function MonthlyProfitCard({ state, entries, lots, onOpenLots, onRetry }:
     )
   }
   const warnings = <Warnings lots={lots} onOpenLots={onOpenLots} />
+  // Não é erro: sem tentativa nova aqui (o "Atualizar" da tela já relê).
   const openingNote = state.status === 'no_opening' && (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className={SMALL}>Só os lotes do app entram enquanto a abertura não for confirmada.</p>
-      <button type="button" className={SECONDARY_BUTTON} onClick={onRetry}>Tentar novamente</button>
-    </div>
+    <p className={SMALL}>Só os lotes do app entram enquanto a abertura não for confirmada.</p>
   )
   if (entries.length === 0) {
     return (

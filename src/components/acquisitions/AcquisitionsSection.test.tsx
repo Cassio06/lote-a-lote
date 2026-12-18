@@ -146,6 +146,7 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     render(<AcquisitionsSection userId="user-1" companyId="comp-1" service={service} onSessionExpired={vi.fn()}
       recoveryService={{ queryPerformance }} />)
     await user.click(screen.getByRole('button', { name: 'Compra rápida' }))
+    expect(screen.getByRole('heading', { level: 1, name: 'Compra rápida' })).toHaveFocus()
     await user.type(screen.getByLabelText('Título'), 'Placa sintética')
     await user.type(screen.getByLabelText('Categoria'), 'GPU')
     await user.type(screen.getByLabelText('Custo (R$)'), '120,01')

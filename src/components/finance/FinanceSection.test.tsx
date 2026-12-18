@@ -330,7 +330,7 @@ describe('FIN-02 · movimentos do titular', () => {
     service.recordOwnerTransfer.mockResolvedValue({ ok: false, code: 'validation', message: 'Estorno recusado.' })
     const user = userEvent.setup()
     renderSection(service)
-    await user.click(await screen.findByText('Tentar novamente'))
+    await user.click(await screen.findByText('Tentar de novo'))
     const panel = within(screen.getByRole('region', { name: 'Retiradas e aportes' }))
     expect(await panel.findByText('Registro sintético')).toBeInTheDocument()
     expect(panel.getByText(/Retirado em produto: R\$\s*123,45 \(custo\)/)).toBeInTheDocument()
@@ -471,7 +471,7 @@ describe('FIN-01 · visão geral do Financeiro', () => {
     renderSection(service)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível carregar')
-    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
+    await user.click(screen.getByRole('button', { name: 'Tentar de novo' }))
 
     expect(await screen.findByText(/Mostrando 2 de 230 obrigações/)).toBeInTheDocument()
     expect(screen.getByText(/Mostrando 1 de 410 movimentos/)).toBeInTheDocument()
@@ -1255,9 +1255,12 @@ describe('FIN-03 · despesas por competência', () => {
     const service = setup()
     await user.click(await screen.findByText('Adicionar DAS do MEI'))
     const panel = within(screen.getByRole('region', { name: 'Despesas fixas' }))
+    expect(panel.getByRole('heading', { name: 'Novo DAS do MEI' })).toHaveFocus()
     expect(panel.getByLabelText('Valor (R$)')).toHaveValue('')
     await user.type(panel.getByLabelText('Valor (R$)'), '85,25')
     await user.click(panel.getByText('Salvar'))
+    // O aviso do resultado recebe o foco.
+    await waitFor(() => expect(screen.getByText('Despesa fixa salva.', { selector: 'span.min-w-0' }).parentElement).toHaveFocus())
     expect(service.manageExpense).toHaveBeenCalledWith(expect.objectContaining({
       change: expect.objectContaining({ action: 'create', category: 'das_mei', dueDay: 20, offset: 1,
         startMonth: '2027-01', amountCents: 8525, description: 'DAS do MEI' }),

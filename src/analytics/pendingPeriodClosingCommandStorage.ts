@@ -1,3 +1,4 @@
+import { clearClosingDrafts } from './closingDraftStorage'
 import {
   BI01_CLOSING_COMMAND_TYPE,
   type CompetenceMonthKey,
@@ -317,4 +318,6 @@ export function clearPendingPeriodClosingCommandMarkersExcept(
 export function clearAllPendingPeriodClosingCommandMarkers(): void {
   const prefix = `${PENDING_PERIOD_CLOSING_STORAGE_KEY_PREFIX}:`
   removeKeys((key) => key.startsWith(prefix))
+  // Mesmo momento de fim de sessão ou troca de empresa: o texto digitado não passa adiante.
+  clearClosingDrafts()
 }

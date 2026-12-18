@@ -1,4 +1,5 @@
 import { openingLines, parseOpeningEffects } from '../../analytics/openingEffects'
+import { readClosingDraft, removeClosingDraft, saveClosingDraft } from '../../analytics/closingDraftStorage'
 /**
  * Fluxo de conferência e fechamento mensal em duas etapas (BI-01 / CA-37 · D-19):
  *
@@ -88,7 +89,8 @@ export function PeriodClosingFlow({
 
   const [reviewNonce, setReviewNonce] = useState(0)
   const [load, setLoad] = useState<ReviewLoadResult | null>(null)
-  const [note, setNote] = useState('')
+  const draftKey = `${companyId}:${row.source}:${row.key}`
+  const [note, setNote] = useState(() => readClosingDraft(draftKey).note)
   const [attestationDraft, setAttestationDraft] = useState<AttestationDraft>({
     requestKey: '',
     zeroActivityVerified: false,
@@ -115,7 +117,8 @@ export function PeriodClosingFlow({
 
   useEffect(() => {
     headingRef.current?.focus()
-  }, [])
+    saveClosingDraft(draftKey, { open: true })
+  }, [draftKey])
 
   useEffect(() => {
     let active = true
@@ -165,8 +168,9 @@ export function PeriodClosingFlow({
     ) {
       closedForResolutionRef.current = successResolutionId
       onClose()
+      removeClosingDraft(draftKey)
     }
-  }, [onClose, successResolutionId])
+  }, [draftKey, onClose, successResolutionId])
 
   const loading = load === null || load.requestKey !== requestKey
   const review = loading ? null : load.review
@@ -628,6 +632,7 @@ export function PeriodClosingFlow({
                   disabled={pendingBusy || hasPendingMarker}
                   onChange={(event) => {
                     setNote(event.target.value)
+                    saveClosingDraft(draftKey, { note: event.target.value })
                     patchAttestation({ validationError: null })
                   }}
                   placeholder={needsJustification ? 'Conte por que decidiu fechar assim' : undefined}

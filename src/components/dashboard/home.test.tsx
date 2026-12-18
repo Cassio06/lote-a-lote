@@ -217,3 +217,41 @@ describe('AUD-D · caixa e lucro do mês no topo do Início', () => {
     expect(within(region).queryByText('Caixa do mês')).toBeNull()
   })
 })
+
+describe('Início · contas a pagar no "Para hoje"', () => {
+  const payables = (items: { dueDate: string; category: 'das_mei' | null }[]) => vi.fn(async () => ({
+    ok: true as const, data: { companyId: FIXTURE_COMPANY_ID, businessDate: '2026-12-18', items },
+  }))
+
+  it('avisa o DAS e as contas vencidas ou a vencer em 7 dias, sem "Tudo em dia" para elas', async () => {
+    const user = userEvent.setup()
+    const onOpenPayables = vi.fn()
+    renderHome(undefined, {
+      onOpenPayables,
+      queryPayables: payables([
+        { dueDate: '2026-12-20', category: 'das_mei' },
+        { dueDate: '2026-12-10', category: null },
+        { dueDate: '2026-12-25', category: null },
+        { dueDate: '2026-12-26', category: null },
+      ]),
+    })
+    await user.click(await screen.findByRole('button', { name: /DAS do MEI vence em até 7 dias/ }))
+    expect(onOpenPayables).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: /1 conta vencida a pagar/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /1 conta a pagar vence em até 7 dias/ })).toBeVisible()
+    expect(screen.queryByText(/Tudo em dia.*contas a pagar/)).toBeNull()
+  })
+
+  it('só diz que as contas estão em dia quando a leitura confirma', async () => {
+    renderHome(undefined, { queryPayables: payables([{ dueDate: '2027-01-30', category: 'das_mei' }]) })
+    expect(await screen.findByText(/Tudo em dia · .*contas a pagar/)).toBeVisible()
+  })
+
+  it('informa quando não conseguiu conferir', async () => {
+    renderHome(undefined, {
+      queryPayables: vi.fn(async () => ({ ok: false as const, code: 'network' as const, message: 'x' })),
+    })
+    expect(await screen.findByText('Não foi possível conferir as contas a pagar que vencem em até 7 dias.')).toBeVisible()
+    expect(screen.queryByText(/Tudo em dia.*contas a pagar/)).toBeNull()
+  })
+})

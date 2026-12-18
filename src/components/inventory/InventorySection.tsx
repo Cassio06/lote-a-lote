@@ -203,6 +203,7 @@ export function InventorySection({
   }
   const query =
     stockOnlyQuery !== null && inventoryQueriesEqual(queryProp, DEFAULT_INVENTORY_QUERY) ? stockOnlyQuery : queryProp
+  const headingRef = useRef<HTMLHeadingElement>(null)
   const onQueryChangeRef = useRef(onQueryChange)
   useEffect(() => {
     onQueryChangeRef.current = onQueryChange
@@ -834,6 +835,8 @@ export function InventorySection({
     onMarkersChanged: syncPendingMarker,
     onSessionExpired,
     onReload: triggerReload,
+    // Sem rolar: quem liberou no meio da lista continua onde estava.
+    onReleased: () => headingRef.current?.focus({ preventScroll: true }),
   })
 
   if (selectedItemId !== null) {
@@ -960,6 +963,7 @@ export function InventorySection({
     <div className="mx-auto flex w-full min-w-0 flex-col gap-6">
       <PageHeader
         title="Estoque"
+        headingRef={headingRef}
         hint={<InfoHint label="Sobre o estoque">
           Consulte unidades físicas, disponibilidade e preços anunciados.
           {pageData && <>

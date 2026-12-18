@@ -95,7 +95,7 @@ describe('Resultado gerencial separado do caixa (NEG-04)', () => {
     fake.queryManagerialResult.mockResolvedValueOnce({ ok: false, code: 'network', message: 'Sem conexão.' })
     renderPanel(fake)
     expect(await screen.findByRole('alert')).toHaveTextContent('Sem conexão.')
-    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
+    await user.click(screen.getByRole('button', { name: 'Tentar de novo' }))
     expect(await screen.findByText('Receita líquida das vendas')).toBeInTheDocument()
   })
 

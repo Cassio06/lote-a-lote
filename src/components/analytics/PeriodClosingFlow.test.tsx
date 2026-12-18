@@ -90,7 +90,8 @@ describe('FEC-01 · lista de conferência do fechamento', () => {
   async function openChecklist(blocked: boolean) {
     const service = createFixturePeriodClosingService()
     const original = service.reviewPeriodClosing.bind(service)
-    service.setNextReviewHandler(async (companyId, query) => {
+    // O dublê usa o tratador uma vez só; `arm` prepara a releitura de quem sai e volta.
+    const arm = () => service.setNextReviewHandler(async (companyId, query) => {
       const result = await original(companyId, query)
       if (!result.ok) return result
       return { ok: true, data: { ...result.data, checklist: {
@@ -103,13 +104,14 @@ describe('FEC-01 · lista de conferência do fechamento', () => {
         ],
       } } }
     })
+    arm()
     const onOpenChecklistTarget = vi.fn()
     const { user } = renderClosingSection({ onOpenChecklistTarget }, service)
     await waitLoaded()
     const panel = await openMonthEvidence(user, 'jun/2026', 'junho de 2026')
     await user.click(within(panel).getByRole('button', { name: 'Conferir e fechar mês' }))
     await screen.findByRole('region', { name: 'Vale conferir' })
-    return { user, service, onOpenChecklistTarget }
+    return { user, service, onOpenChecklistTarget, arm }
   }
 
   it('agrupa a lista, abre o destino do mês e impede confirmar com bloqueio', async () => {
@@ -148,6 +150,29 @@ describe('FEC-01 · lista de conferência do fechamento', () => {
 
     await user.click(screen.getByRole('button', { name: 'Ler evidência atualizada' }))
     expect(await screen.findByRole('button', { name: 'Confirmar fechamento' })).toBeInTheDocument()
+  })
+
+  it('mantém a conferência e a justificativa ao seguir um atalho e voltar', async () => {
+    const first = await openChecklist(false)
+    await first.user.type(screen.getByRole('textbox', { name: /Justificativa do fechamento/ }), 'Vendas sem nota conferidas.')
+    await first.user.click(screen.getByRole('button', { name: 'Abrir Vendas' }))
+    cleanup()
+
+    first.arm()
+    const { user } = renderClosingSection({ initialSelectedMonth: '2026-06' }, first.service)
+    expect(await screen.findByRole('textbox', { name: /Justificativa do fechamento/ })).toHaveValue('Vendas sem nota conferidas.')
+    expect(screen.getByRole('checkbox', { name: 'Conferi e quero fechar assim' })).not.toBeChecked()
+
+    // Fechar a conferência de propósito não a reabre, mas o texto continua guardado.
+    await user.click(screen.getByRole('button', { name: 'Fechar conferência' }))
+    cleanup()
+    first.arm()
+    const again = renderClosingSection({ initialSelectedMonth: '2026-06' }, first.service)
+    await again.user.click(await screen.findByRole('button', { name: 'Conferir e fechar mês' }))
+    expect(await screen.findByRole('textbox', { name: /Justificativa do fechamento/ })).toHaveValue('Vendas sem nota conferidas.')
+
+    clearAllPendingPeriodClosingSessionState()
+    expect(Object.keys(sessionStorage).some((key) => key.includes('closing-draft'))).toBe(false)
   })
 
   it('exige aceite explícito e justificativa não vazia e os envia com a revisão', async () => {

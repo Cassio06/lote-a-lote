@@ -151,6 +151,8 @@ function createController(
     confirmed: 0,
   }
 
+  let createdExpenseKey: string | null = null
+
   function update(patch: Partial<PendingFinanceSnapshot>) {
     snapshot = { ...snapshot, ...patch }
     for (const listener of listeners) {
@@ -234,7 +236,7 @@ function createController(
       manage_fiscal_settings: 'Configuração fiscal salva.',
       manage_mei_obligations: 'Central de obrigações atualizada.',
       manage_cash_boxes: 'Caixinhas atualizadas.',
-      manage_expense: 'Despesa atualizada.',
+      manage_expense: expenseMessage(key),
       record_owner_transfer: 'Movimento do titular registrado.',
       record_opening_settlement: 'Movimentação de abertura registrada.',
       create_financial_obligation: 'Obrigação financeira salva.',
@@ -294,12 +296,17 @@ function createController(
     )
   }
 
+  /** Só a memória sabe se a chave criou uma despesa fixa; após recarregar vale o texto genérico. */
+  function expenseMessage(key: string) {
+    return key === createdExpenseKey ? 'Despesa fixa salva.' : 'Despesa atualizada.'
+  }
+
   function resolveMovement(commandType: FinanceMovement, key: string) {
     resolve(commandType, key, {
       tone: 'success', obligationId: null, message: commandType === 'manage_fiscal_settings' ? 'Configuração fiscal salva.'
         : commandType === 'manage_mei_obligations' ? 'Central de obrigações atualizada.'
         : commandType === 'manage_cash_boxes' ? 'Caixinhas atualizadas.'
-        : commandType === 'manage_expense' ? 'Despesa atualizada.' : commandType === 'record_owner_transfer'
+        : commandType === 'manage_expense' ? expenseMessage(key) : commandType === 'record_owner_transfer'
         ? 'Movimento do titular confirmado.' : 'Movimento de abertura confirmado.',
     }, true)
   }
@@ -553,6 +560,7 @@ function createController(
     },
     async submitExpense(input) {
       if (service.manageExpense) {
+        if (input.change.action === 'create') createdExpenseKey = input.idempotencyKey
         await submitMovement('manage_expense', input.idempotencyKey, () => service.manageExpense!(input))
       }
     },

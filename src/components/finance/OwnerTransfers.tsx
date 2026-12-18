@@ -111,7 +111,7 @@ function Statement({ query, companyId, month, controller, locked, retry }: Panel
 
   if (result === undefined) return <p role="status">Consultando movimentos…</p>
   if (typeof result === 'string') return <div role="alert">{result}{' '}
-    <button type="button" onClick={retry} className={SECONDARY_BUTTON}>Tentar novamente</button>
+    <button type="button" onClick={retry} className={SECONDARY_BUTTON}>Tentar de novo</button>
   </div>
   const totals = result.months[month]
   const reversed = new Set(result.events.map(row => row.reversalOf))

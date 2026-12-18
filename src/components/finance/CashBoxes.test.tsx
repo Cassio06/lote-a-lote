@@ -65,6 +65,7 @@ it('avisa sobre caixa livre negativo e limita o uso à saída de uma caixinha pa
   const { user, controller } = show({ ...statement, balances: { ...statement.balances, free: '-1' } })
   expect(await screen.findByRole('alert')).toHaveTextContent('As caixinhas somam mais que o dinheiro em caixa.')
   await user.click(screen.getByRole('button', { name: 'Mover dinheiro' }))
+  expect(screen.getByRole('heading', { name: 'Mover dinheiro' })).toHaveFocus()
   const form = within(screen.getByRole('form', { name: 'Mover dinheiro' }))
   await user.selectOptions(form.getByLabelText('Tipo de movimento'), 'use')
   expect(form.getByLabelText('Origem')).toHaveValue('tax_reserve')

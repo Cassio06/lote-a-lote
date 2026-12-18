@@ -157,7 +157,7 @@ export const METRIC_UNAVAILABLE_REASON_LABELS: Record<MetricUnavailableReason, s
   non_positive_cost_denominator: 'Custo líquido reconhecido não positivo (ROI indisponível)',
   non_positive_revenue_denominator: 'Receita líquida não positiva (margem indisponível)',
   month_not_closed: 'Mês ainda não possui fechamento explícito confirmado',
-  no_comparable_closed_months: 'Não há meses fechados com cobertura completa para recorde',
+  no_comparable_closed_months: 'Não há meses fechados com cobertura completa para recorde.',
   reconciled_pending_mig03: 'Confira a abertura e os conflitos da competência no Painel',
   daily_granularity_unavailable:
     'Comparação parcial exige datas exatas; registros apenas mensais ficam fora da comparação diária',

@@ -155,7 +155,7 @@ describe('Início · lucro por mês', () => {
     expect(await findCard()).toBeVisible()
   })
 
-  it('sem abertura confirmada, usa apenas lotes com aviso e "Tentar novamente"', async () => {
+  it('sem abertura confirmada, usa apenas lotes com aviso, sem "Tentar novamente"', async () => {
     const user = userEvent.setup()
     const answers: Bi04MonthlyProfitRead[] = [{ status: 'no_opening' }, fixtureMonthlyProfit(tenMonths())]
     const { service } = renderHome(createFixtureDashboardService({}, undefined, async (call) => ok(answers[call - 1]!)))
@@ -163,10 +163,11 @@ describe('Início · lucro por mês', () => {
     expect(card).toHaveTextContent('Só os lotes')
     expect(bodyRows(card).length).toBeGreaterThan(0)
     expect(screen.getByRole('heading', { name: 'Resultado das peças vendidas por mês' })).toBeInTheDocument()
-    await user.click(within(card).getByRole('button', { name: 'Tentar novamente' }))
-    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Lucro por mês' })).queryByText('Tentar novamente')).toBeNull())
-    expect(service.monthlyCalls).toHaveLength(2)
+    expect(within(card).queryByRole('button', { name: 'Tentar novamente' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Lucro realizado por mês' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Atualizar' }))
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Lucro por mês' })).queryByText(/Só os lotes/)).toBeNull())
+    expect(service.monthlyCalls).toHaveLength(2)
   })
 
   it('falha de leitura não derruba o resto do Início e a nova tentativa recupera', async () => {

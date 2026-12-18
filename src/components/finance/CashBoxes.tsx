@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatBrlCents, formatIsoDatePtBr, generateIdempotencyKey, parseBrlInputToCents } from '../../domain/acquisitions'
 import { boxes, boxLabels, type Box, type BoxChange, type BoxStatement } from '../../finance/cashBoxes'
 import { shiftMonth } from '../../finance/expenses'
@@ -21,6 +21,8 @@ const row = 'flex min-w-0 flex-wrap items-center gap-2'
 const heading = 'text-base font-bold text-[var(--hm-text)]'
 const muted = 'text-[var(--hm-text-secondary)]'
 const money = (value: string | null) => value === null ? '—' : formatBrlCents(BigInt(value))
+// Dinheiro nunca quebra no meio; em tela estreita quem desce é o rótulo.
+const figure = 'whitespace-nowrap tabular-nums'
 const percent = (points: number) => (points / 100).toLocaleString('pt-BR')
 const options = boxes.map(box => <option key={box} value={box}>{boxLabels[box]}</option>)
 type Editor = 'move' | 'save' | 'rate' | 'start' | { reverse: string }
@@ -60,7 +62,7 @@ function Statement({ companyId, month, today, query, controller, locked, retry }
   }, [companyId, month, query, controller])
   if (!data) return <p role="status">Consultando caixinhas…</p>
   if (typeof data === 'string') return <p role="alert">{data}{' '}
-    <button className={SECONDARY_BUTTON} onClick={retry}>Tentar novamente</button>
+    <button className={SECONDARY_BUTTON} onClick={retry}>Tentar de novo</button>
   </p>
 
   const reversed = new Set(data.events.map(event => event.reversalOf))
@@ -78,7 +80,7 @@ function Statement({ companyId, month, today, query, controller, locked, retry }
     <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
       {boxes.map(box => <div key={box} className="min-w-0">
         <dt className={muted}>{boxLabels[box]}</dt>
-        <dd className={heading}>{money(data.balances[box])}</dd>
+        <dd className={heading + ' ' + figure}>{money(data.balances[box])}</dd>
       </div>)}
     </dl>
     {BigInt(data.balances.free) < 0n && <p role="alert" className="text-[var(--hm-attention)]">
@@ -99,17 +101,20 @@ function Statement({ companyId, month, today, query, controller, locked, retry }
         onClick={() => setEditor('start')}>Começar com 4% em janeiro de 2027</button>}
       {(editor === 'rate' || editor === 'start') && form}
       <p className={muted}>A recomendação usa o faturamento. Em venda parcelada, guarde conforme o dinheiro entrar.</p>
-      <table className="w-full table-fixed text-right tabular-nums">
-        <thead><tr><th className="text-left">Valores</th><th>Mês</th><th>Ano até o mês</th></tr></thead>
-        <tbody>{([['recommended', 'Recomendado'], ['received', 'Recebido'], ['saved', 'Guardado'], ['used', 'Usado']] as const)
-          .map(([key, name]) => <tr key={key} className="border-t border-[var(--hm-border)]">
-            <th scope="row" className="py-2 text-left font-medium">{name}</th>
-            <td>{money(data.period[key])}</td><td>{money(data.year[key])}</td>
+      <table className="block w-full text-right tabular-nums sm:table sm:table-fixed">
+        <thead className="block sm:table-header-group"><tr className="grid grid-cols-2 gap-x-3 sm:table-row">
+          <th className="sr-only text-left sm:not-sr-only">Valores</th><th>Mês</th><th>Ano até o mês</th>
+        </tr></thead>
+        <tbody className="block sm:table-row-group">{([['recommended', 'Recomendado'], ['received', 'Recebido'], ['saved', 'Guardado'], ['used', 'Usado']] as const)
+          .map(([key, name]) => <tr key={key} className="grid grid-cols-2 gap-x-3 border-t border-[var(--hm-border)] py-1 sm:table-row sm:py-0">
+            <th scope="row" className="col-span-2 py-1 text-left font-medium sm:py-2">{name}</th>
+            <td className={figure + ' max-sm:text-xs'}>{money(data.period[key])}</td>
+            <td className={figure + ' max-sm:text-xs'}>{money(data.year[key])}</td>
           </tr>)}</tbody>
       </table>
       <div className={row + ' justify-between'}>
-        <p>Saldo atual <strong>{money(data.balances.tax_reserve)}</strong></p>
-        <p>Falta guardar no ano <strong>{data.year.recommended === null ? '—' : money(data.missing)}</strong></p>
+        <p>Saldo atual <strong className={figure}>{money(data.balances.tax_reserve)}</strong></p>
+        <p>Falta guardar no ano <strong className={figure}>{data.year.recommended === null ? '—' : money(data.missing)}</strong></p>
       </div>
       {BigInt(data.missing) > 0n && <button className={PRIMARY_BUTTON + ' justify-self-start'} disabled={busy}
         onClick={() => setEditor('save')}>Guardar o que falta</button>}
@@ -129,7 +134,7 @@ function Statement({ companyId, month, today, query, controller, locked, retry }
           <p className={muted}>{formatIsoDatePtBr(event.effectiveDate)}</p>
           {event.reason && <p>Motivo: {event.reason}</p>}
         </div>
-        <strong>{formatBrlCents(event.amountCents)}</strong>
+        <strong className={figure}>{formatBrlCents(event.amountCents)}</strong>
         {!event.reversalOf && !reversed.has(event.id) &&
           <button className={SECONDARY_BUTTON} disabled={busy} onClick={() => setEditor({ reverse: event.id })}>Desfazer</button>}
         {typeof editor === 'object' && editor.reverse === event.id && form}
@@ -144,6 +149,9 @@ function BoxForm({ editor, data, today, locked, submit, cancel }: {
 }) {
   const [error, setError] = useState('')
   const [use, setUse] = useState(false)
+  const formTitle = useRef<HTMLHeadingElement>(null)
+  // O botão que abriu o formulário fica desabilitado: o foco vem para o título.
+  useEffect(() => { formTitle.current?.focus() }, [])
   const rate = editor === 'rate' || editor === 'start'
   const reverse = typeof editor === 'object'
   const title = rate ? 'Percentual da reserva' : reverse ? 'Estornar movimento' : 'Mover dinheiro'
@@ -175,7 +183,7 @@ function BoxForm({ editor, data, today, locked, submit, cancel }: {
   }
   const amount = data.missing.padStart(3, '0')
   return <form onSubmit={save} aria-label={title} className="grid min-w-0 basis-full gap-3">
-    <h4 className={heading}>{title}</h4>
+    <h4 ref={formTitle} tabIndex={-1} className={heading}>{title}</h4>
     <fieldset disabled={locked} className="grid min-w-0 gap-3 sm:grid-cols-2">
       {rate ? <>
         <label className={label}>Percentual (%)

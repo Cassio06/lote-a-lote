@@ -76,6 +76,8 @@ export interface SupabaseErrorLike {
   readonly code?: string
   readonly message?: string
   readonly details?: string
+  /** Erro lançado pelo próprio app ao ler a resposta: a mensagem já está em português. */
+  readonly local?: boolean
 }
 
 export interface RawOperationalSaleUnitRow {
@@ -587,7 +589,10 @@ export function mapSupabaseAnalyticsError(error: SupabaseErrorLike): {
   return {
     ok: false,
     code: 'unknown',
-    message: rawMessage || 'Erro inesperado ao comunicar com o backend da BI-01.',
+    // Texto de validação escrito no app segue; o do servidor é técnico e não vai para a tela.
+    message: error.local && rawMessage
+      ? rawMessage
+      : 'O servidor não conseguiu responder agora. Tente de novo em instantes.',
   }
 }
 
@@ -1179,7 +1184,7 @@ export function createSupabaseAnalyticsService(
           }
         }
         const message = err instanceof Error ? err.message : String(err)
-        return mapSupabaseAnalyticsError({ message })
+        return mapSupabaseAnalyticsError({ message, local: true })
       }
     },
 
@@ -1228,7 +1233,7 @@ export function createSupabaseAnalyticsService(
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        return mapSupabaseAnalyticsError({ message })
+        return mapSupabaseAnalyticsError({ message, local: true })
       }
     },
 
@@ -1315,7 +1320,7 @@ export function createSupabaseAnalyticsService(
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        return mapSupabaseAnalyticsError({ message })
+        return mapSupabaseAnalyticsError({ message, local: true })
       }
     },
 
@@ -1365,7 +1370,7 @@ export function createSupabaseAnalyticsService(
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        return mapSupabaseAnalyticsError({ message })
+        return mapSupabaseAnalyticsError({ message, local: true })
       }
     },
 
@@ -1415,7 +1420,7 @@ export function createSupabaseAnalyticsService(
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        return mapSupabaseAnalyticsError({ message })
+        return mapSupabaseAnalyticsError({ message, local: true })
       }
     },
 
@@ -1469,7 +1474,7 @@ export function createSupabaseAnalyticsService(
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        return mapSupabaseAnalyticsError({ message })
+        return mapSupabaseAnalyticsError({ message, local: true })
       }
     },
   }
