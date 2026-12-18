@@ -2,6 +2,11 @@
 
 ## Em planejamento
 
+### GAR-02 · Custo real das garantias
+
+- A ficha da venda registra os custos de cada atendimento como despesas de garantia pagas ou a pagar. Despesas abertas e sem baixa podem ser canceladas com motivo.
+- A aba Garantias da Inteligência mostra custos por tipo, categoria e produto, devoluções, atendimentos e a parcela do faturamento consumida pelas garantias no período.
+
 ### MENU-01 · Menu enxuto
 
 - O menu passa de 10 para 7 itens: Início, Estoque, Aquisições, Vendas, Financeiro, Inteligência e Importação. Nenhuma tela foi removida.

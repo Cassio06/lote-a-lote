@@ -100,9 +100,9 @@ function Expenses({ companyId, current, controller, locked, query, month, naviga
               <p className={muted}>{categoryName(expense.category)} · {OBLIGATION_STATUS_LABELS[expense.status]}</p>
             </div>
             <strong>{formatBrlCents(expense.amountCents)}</strong>
-            <button className={SECONDARY_BUTTON} disabled={disabled} onClick={() => setEditor({ expense, action: 'classify' })}>
+            {!expense.warrantyCost && <button className={SECONDARY_BUTTON} disabled={disabled} onClick={() => setEditor({ expense, action: 'classify' })}>
               {expense.category ? 'Trocar categoria' : 'Classificar'}
-            </button>
+            </button>}
             {expense.recurring && expense.status === 'open' &&
               <button className={SECONDARY_BUTTON} disabled={disabled} onClick={() => setEditor({ expense, action: 'skip' })}>Pular este mês</button>}
           </div>

@@ -97,6 +97,7 @@ import type {
 import { clearAllPendingFinanceCommandMarkers } from './finance/pendingFinanceCommandStorage'
 import { createFiscalRevenueReader } from './finance/supabaseFiscalRevenue'
 import { createMeiObligationsReader } from './finance/supabaseMeiObligations'
+import { createWarrantyCostReportReader } from './sales/supabaseWarrantyCostReport'
 import type { FinanceService } from './finance/types'
 import {
   clearAllPendingReservationCommandMarkers,
@@ -596,6 +597,10 @@ function AppContent({
   const analyticsResource = useSectionService(sharedSupabaseClient, analyticsServiceOverride,
     Boolean(authenticatedScope && (activeSection === 'inteligencia' || pending?.periodClosing)), loadAnalytics)
   const analyticsService = analyticsResource.value
+  const queryWarrantyCostReport = useMemo(
+    () => sharedSupabaseClient ? createWarrantyCostReportReader(sharedSupabaseClient) : undefined,
+    [sharedSupabaseClient],
+  )
   const rankingsResource = useSectionService(sharedSupabaseClient, rankingsServiceOverride,
     Boolean(authenticatedScope && (activeSection === 'inteligencia')), loadBi02Analytics)
   const rankingsService = rankingsResource.value
@@ -2731,6 +2736,7 @@ function AppContent({
                 companyId={company.companyId}
                 timezone={company.timezone}
                 service={analyticsService}
+                queryWarrantyCostReport={queryWarrantyCostReport}
                 rankingsService={rankingsService}
                 initialRankingsQuery={destination?.rankings?.query}
                 initialRankingMetric={destination?.rankings?.metric}
