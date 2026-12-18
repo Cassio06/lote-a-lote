@@ -71,6 +71,7 @@ import {
 } from '../Icons'
 import { AllocationStatusBadge } from './AllocationStatusBadge'
 import { LotProfitBlock } from '../lot-profit/LotProfitBlock'
+import { DocumentsBlock } from '../documents/Documents'
 import { LOT_RECOVERY_LOADING, LOT_RECOVERY_UNAVAILABLE } from '../lot-profit/lotProfitModel'
 import type { LotRecoveryState } from '../lot-profit/useLotRecovery'
 
@@ -2026,6 +2027,8 @@ export function AcquisitionDetailView({
               </ol>
             )}
           </section>
+          <DocumentsBlock companyId={companyId} link={{ type: 'acquisition', id: acquisitionId }}
+            initialMonth={detail.acquisition.competence_date} />
         </>
       ) : null}
     </div>

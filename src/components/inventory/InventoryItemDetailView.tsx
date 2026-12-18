@@ -1,3 +1,4 @@
+import { DocumentsBlock } from '../documents/Documents'
 import { useToast } from '../ui/Toast'
 import { CancelAttemptButton } from '../ui/ConfirmDialog'
 import { InfoHint } from '../ui/InfoHint'
@@ -2035,6 +2036,7 @@ export function InventoryItemDetailView({
               </>
             )
           })()}
+          <DocumentsBlock companyId={companyId} link={{ type: 'inventory_item', id: itemId }} />
         </>
       ) : null}
     </div>
