@@ -123,7 +123,8 @@ function accountsFor(dataset: Bi03Dataset, date: string, units: readonly Unit[])
   for (const id of new Set([...first.keys(), ...items.keys()])) {
     const item = items.get(id)
     const unit = first.get(id)
-    if (!unit && (item?.originAcquisitionId !== null || item.operationalStatus !== 'discarded' || !item.exitDate || item.exitDate > date)) continue
+    if (!unit && (item?.originAcquisitionId !== null ||
+      !['discarded', 'own_use'].includes(item.operationalStatus) || !item.exitDate || item.exitDate > date)) continue
     const exchange = exchanged.has(id) || unit?.originExchangeId || item?.originExchangeId || item?.operationalStatus === 'traded'
     const cost = unit ? unit.allocatedCostCents : item?.carriedCostCents
     const entry = account('opening_item', id, unit?.title ?? item!.title, exchange || cost == null ? null : BigInt(cost))
@@ -219,7 +220,7 @@ function postCash(dataset: Bi03Dataset, date: string, cash: readonly Bi03Classif
 function settle(account: Account, date: string, changes: Map<string, bigint>): LotProfitEntry {
   const { kind, id, title, goalCents, items, daily, gaps } = account
   const closed = !account.receivable && items.length > 0 && items.every(i =>
-    ['sold', 'traded', 'discarded'].includes(i.operationalStatus) && i.exitDate && i.exitDate <= date)
+    ['sold', 'traded', 'discarded', 'own_use'].includes(i.operationalStatus) && i.exitDate && i.exitDate <= date)
   const closedOn = closed ? [...items.map(i => i.exitDate!), ...daily.keys()].sort().at(-1)! : null
   // Mesmo sem caixa, o encerramento realiza o prejuízo (por exemplo, no descarte).
   if (closedOn) add(daily, closedOn, 0n)

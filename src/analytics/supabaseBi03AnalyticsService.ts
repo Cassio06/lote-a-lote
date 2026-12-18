@@ -109,7 +109,7 @@ const COLLECTIONS = [
   'read_gaps',
 ] as const
 
-const EXITED: ReadonlySet<ItemOperationalStatus> = new Set<ItemOperationalStatus>(['sold', 'traded', 'discarded'])
+const EXITED: ReadonlySet<ItemOperationalStatus> = new Set<ItemOperationalStatus>(['sold', 'traded', 'discarded', 'own_use'])
 
 class Bi03PayloadError extends Error {}
 

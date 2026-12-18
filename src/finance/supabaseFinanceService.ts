@@ -878,6 +878,14 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
             row.id && (row.kind === 'withdrawal' || row.kind === 'contribution') &&
             row.effectiveDate >= startDate && row.effectiveDate <= endDate && parseMoneyCents(row.amountCents) > 0
           )) return { ok: false, code: 'unknown', message: failure }
+        if (statement.productWithdrawals !== undefined && (!Array.isArray(statement.productWithdrawals) ||
+          !statement.productWithdrawals.every(row =>
+            row.id && row.itemId && row.sku && row.title && row.reason &&
+            row.effectiveDate >= startDate && row.effectiveDate <= endDate &&
+            (row.costCents === null ||
+              (typeof row.costCents === 'string' && parseMoneyCents(row.costCents) >= 0)) &&
+            (row.reversedDate === null || (row.reversedDate >= row.effectiveDate && row.reversalReason))
+          ))) return { ok: false, code: 'unknown', message: failure }
         for (const total of Object.values(statement.months)) {
           parseAggregateMoneyCents(total.withdrawnCents)
           parseAggregateMoneyCents(total.contributedCents)

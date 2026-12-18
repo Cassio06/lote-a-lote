@@ -360,7 +360,7 @@ export function resolveAlertEligibility(
   if (status === 'reserved') {
     return policy.alertOnReserved ? 'eligible' : 'suspended_reserved'
   }
-  if (status === 'in_maintenance') {
+  if (status === 'in_maintenance' || status === 'in_testing') {
     return policy.alertOnInMaintenance ? 'eligible' : 'suspended_in_maintenance'
   }
   return 'eligible'
@@ -369,7 +369,7 @@ export function resolveAlertEligibility(
 /** Mapeia o status de saída definitiva (EST-02 / NEG-04) para o motivo de resolução do alerta. */
 export function mapExitStatusToResolutionReason(
   status: ItemOperationalStatus,
-): Extract<StockAlertResolutionReason, 'sold' | 'traded_out' | 'discarded'> | null {
+): Extract<StockAlertResolutionReason, 'sold' | 'traded_out' | 'discarded' | 'own_use'> | null {
   if (status === 'sold') {
     return 'sold'
   }
@@ -379,6 +379,7 @@ export function mapExitStatusToResolutionReason(
   if (status === 'discarded') {
     return 'discarded'
   }
+  if (status === 'own_use') return 'own_use'
   return null
 }
 
@@ -583,10 +584,12 @@ function createEmptyStatusCounts(): Record<ItemOperationalStatus, number> {
     available: 0,
     reserved: 0,
     in_maintenance: 0,
+    in_testing: 0,
     sold: 0,
     returned_for_inspection: 0,
     traded: 0,
     discarded: 0,
+    own_use: 0,
   }
 }
 

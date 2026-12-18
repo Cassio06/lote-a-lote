@@ -282,6 +282,9 @@ describe('FIN-02 · movimentos do titular', () => {
       ...createService(),
       queryOwnerTransfers: vi.fn<NonNullable<FinanceService['queryOwnerTransfers']>>(async (companyId, startDate, endDate) => ({
         ok: true, data: { companyId, startDate, endDate, months: { '2026-12': { withdrawnCents: '80000', contributedCents: '0' } },
+          productWithdrawals: startDate === '2026-12-01' ? [{ id: 'produto', itemId: 'gpu', sku: 'GPU-1',
+            title: 'Placa sintética', costCents: '12345', effectiveDate: '2026-12-10',
+            reason: 'Uso próprio', reversedDate: null, reversalReason: null }] : [],
           events: startDate === '2026-12-01' ? [{ id: 'retirada', kind: 'withdrawal', amountCents: cents(80000),
             effectiveDate: '2026-12-10', reversalOf: null, reason: null, note: 'Registro sintético', paymentMethod: 'cash' }] : [] },
       })),
@@ -330,8 +333,11 @@ describe('FIN-02 · movimentos do titular', () => {
     await user.click(await screen.findByText('Tentar novamente'))
     const panel = within(screen.getByRole('region', { name: 'Retiradas e aportes' }))
     expect(await panel.findByText('Registro sintético')).toBeInTheDocument()
+    expect(panel.getByText(/Retirado em produto: R\$\s*123,45 \(custo\)/)).toBeInTheDocument()
+    expect(panel.getByText(/R\$\s*800,00/, { selector: 'dd' })).toBeInTheDocument()
+    expect(panel.getByText('Placa sintética · GPU-1')).toBeInTheDocument()
     await user.click(panel.getByLabelText('Mês anterior'))
-    expect(await panel.findByText('Nenhuma retirada ou aporte neste mês.')).toBeInTheDocument()
+    expect(await panel.findByText('Nenhuma retirada ou aporte em dinheiro neste mês.')).toBeInTheDocument()
     expect(service.queryOwnerTransfers).toHaveBeenCalledWith('comp-1', '2026-11-01', '2026-11-30')
     await user.click(panel.getByLabelText('Próximo mês'))
     await user.click(await panel.findByText('Desfazer'))

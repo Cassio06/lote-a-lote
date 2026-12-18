@@ -90,10 +90,12 @@ export const OPERATIONAL_STATUS_LABELS: Record<ItemOperationalStatus, string> = 
   available: 'Disponível',
   reserved: 'Reservado',
   in_maintenance: 'Em manutenção',
+  in_testing: 'Em teste',
   sold: 'Vendido',
   returned_for_inspection: 'Devolvido p/ inspeção',
   traded: 'Trocado',
   discarded: 'Descartado',
+  own_use: 'Uso próprio',
 }
 
 export const EVENT_TYPE_LABELS: Record<InventoryItemEventType, string> = {

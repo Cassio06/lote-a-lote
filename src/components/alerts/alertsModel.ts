@@ -156,6 +156,7 @@ export const RESOLUTION_SHORT_LABELS: Record<StockAlertResolutionReason, string>
   sold: 'Vendida',
   traded_out: 'Saiu em troca',
   discarded: 'Descartada',
+  own_use: 'Uso próprio',
   manual: 'Resolvido manualmente',
   superseded_by_higher_band: 'Subiu de faixa',
   superseded_by_new_cycle: 'Novo ciclo',
@@ -199,7 +200,7 @@ export function alertStateTags(item: StockAlertListItem): readonly AlertTag[] {
   if (item.suspensionReason === 'in_maintenance') {
     tags.push({
       id: 'suspended',
-      label: 'Suspenso: em manutenção',
+      label: item.itemOperationalStatus === 'in_testing' ? 'Suspenso: em teste' : 'Suspenso: em manutenção',
       tone: 'attention',
       description: 'Derivado do estado atual da unidade. O aviso volta à fila quando ela ficar disponível.',
     })

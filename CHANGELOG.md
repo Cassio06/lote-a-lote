@@ -2,6 +2,12 @@
 
 ## Em planejamento
 
+### CMP-01 · Compra rápida e situações da unidade
+
+- Compra rápida cadastra uma unidade em uma tela com pagamento à vista ou vencimento, fornecedor opcional e detalhes recolhidos.
+- Unidades em teste mantêm o custo em estoque e ficam indisponíveis para venda. A retirada para uso próprio retira o custo do estoque e admite estorno com motivo no histórico.
+- Retiradas e aportes mostra o custo das unidades retiradas em cada mês, separado dos movimentos em dinheiro.
+
 ### GAR-02 · Custo real das garantias
 
 - A ficha da venda registra os custos de cada atendimento como despesas de garantia pagas ou a pagar. Despesas abertas e sem baixa podem ser canceladas com motivo.

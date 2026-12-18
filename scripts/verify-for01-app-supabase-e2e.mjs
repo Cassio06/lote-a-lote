@@ -110,7 +110,7 @@ async function journey(browser, url, width) {
     await click('Arquivar')
     await page.getByText('Pessoa física · Arquivado', { exact: true }).waitFor()
     await click('Compras')
-    await click('Nova aquisição')
+    await page.getByRole('main').getByRole('button', { name: 'Nova compra', exact: true }).click()
     await field('Nome da compra').fill(newTitle)
     await field('Valor contratado (R$)').fill('230,45')
     await expect(supplierSelect).toBeEnabled()
