@@ -95,6 +95,7 @@ export interface LegacyRowProvenance {
 
 export interface AcquisitionRecord {
   readonly supplier_id?: string | null
+  readonly supplier_name?: string | null
   readonly provenance_note?: string | null
   readonly id: string
   readonly company_id: string

@@ -548,7 +548,8 @@ export function buildAcquisitionsCsv(
 
   const rows: AccountantCsvCell[][] = acquisitions.map((summary) => {
     const { acquisition } = summary
-    const supplierName = acquisition.supplier_id ? (suppliersById.get(acquisition.supplier_id) ?? null) : null
+    const supplierName = acquisition.supplier_name ??
+      (acquisition.supplier_id ? (suppliersById.get(acquisition.supplier_id) ?? null) : null)
     const freightMode = acquisition.freight_mode ?? 'not_declared'
     return [
       [formatCsvPeriodFromDate(acquisition.competence_date, periodLabel), 'free_text'],
@@ -1264,7 +1265,7 @@ export async function buildAccountantPackage(
           summary.acquisition.competence_date <= period.dateTo,
       )
       const suppliersById = new Map<string, string>()
-      if (acquisitionsService.suppliers && filtered.some((s) => s.acquisition.supplier_id)) {
+      if (acquisitionsService.suppliers && filtered.some(({ acquisition }) => acquisition.supplier_id && !acquisition.supplier_name)) {
         try {
           const supRes = await acquisitionsService.suppliers.list(companyId)
           if (supRes.ok) {

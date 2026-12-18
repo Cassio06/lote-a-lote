@@ -294,6 +294,7 @@ interface RawExportObligationRow {
   readonly description: string
   readonly original_amount_cents: number | string
   readonly remaining_amount_cents: number | string
+  readonly competence_date?: string
   readonly due_date: string | null
   readonly counterparty_name: string | null
 }
@@ -377,6 +378,7 @@ function normalizeExportPayload(
       description: row.description,
       originalAmountCents: parseMoneyCents(row.original_amount_cents),
       remainingAmountCents: parseMoneyCents(row.remaining_amount_cents),
+      competenceDate: row.competence_date,
       dueDate: row.due_date,
       counterpartyName: row.counterparty_name,
     })),
