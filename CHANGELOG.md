@@ -2,6 +2,11 @@
 
 ## Em planejamento
 
+### GAR-02 · Custo real das garantias
+
+- A ficha da venda registra os custos de cada atendimento como despesas de garantia pagas ou a pagar. Despesas abertas e sem baixa podem ser canceladas com motivo.
+- A aba Garantias da Inteligência mostra custos por tipo, categoria e produto, devoluções, atendimentos e a parcela do faturamento consumida pelas garantias no período.
+
 ### SIM-01 · Simulador de crescimento
 
 - A tela de Análises ganhou a seção "Simulador". Compara até 3 cenários, em MEI ou Microempresa (Simples), com faturamento, crescimento mensal, margem, despesas, impostos, honorários, reserva e retirada. Mostra o resultado do mês 1 e de 12 meses, o quanto sobra para reinvestir e avisa quando o MEI passa do limite anual informado na simulação.

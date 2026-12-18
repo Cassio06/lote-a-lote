@@ -46,6 +46,7 @@ export async function callRpc<T = unknown>(
   userId: string | null,
   name: string,
   args: Record<string, unknown>,
+  tableResult = TABLE_RPCS.has(name),
 ): Promise<RpcResult<T>> {
   await client.query('savepoint rpc_call')
   try {
@@ -61,7 +62,7 @@ export async function callRpc<T = unknown>(
     const call = `public.${name}(${names.map((key, index) => `${key} => $${index + 1}`).join(', ')})`
     // Funções `returns table` voltam como lista de linhas, como o PostgREST devolve.
     const result = await client.query<{ data: T }>(
-      TABLE_RPCS.has(name)
+      tableResult
         ? `select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) as data from ${call} as t`
         : `select ${call} as data`,
       values,
