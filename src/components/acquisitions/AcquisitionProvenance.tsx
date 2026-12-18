@@ -10,8 +10,8 @@ export interface SupplierChoice {
 }
 
 export function AcquisitionProvenanceFields({ ui, supplierId, note, onSupplier, onNote, locked = false }: {
-  ui: SupplierUI; supplierId: string | null; note: string; onSupplier: (supplier: SupplierChoice | null) => void
-  onNote: (note: string) => void; locked?: boolean
+  ui: SupplierUI; supplierId: string | null; note?: string; onSupplier: (supplier: SupplierChoice | null) => void
+  onNote?: (note: string) => void; locked?: boolean
 }) {
   const id = useId()
   const [query, setQuery] = useState('')
@@ -43,17 +43,17 @@ export function AcquisitionProvenanceFields({ ui, supplierId, note, onSupplier, 
     {state && !state.ok && <div className="flex flex-wrap items-center gap-2 text-sm">
       <p role="alert">{state.message}</p><button type="button" className={SECONDARY_BUTTON} onClick={retry}>Tentar novamente</button>
     </div>}
-    {creating ? <SupplierForm ui={ui} suppliers={suppliers} quick onCancel={() => setCreating(false)}
+    {onNote && (creating ? <SupplierForm ui={ui} suppliers={suppliers} quick onCancel={() => setCreating(false)}
       onSaved={(id, name) => { setCreated({ id, name }); onSupplier({ id, name }); setCreating(false) }}
       onExisting={id => { onSupplier(suppliers.find(supplier => supplier.id === id) ?? null); setCreating(false) }} /> :
       <button type="button" className={`${SECONDARY_BUTTON} justify-self-start`} disabled={locked || !!ui.operations.pending || !state?.ok}
-        onClick={() => setCreating(true)}>Cadastrar fornecedor rápido</button>}
-    <div className={`${FIELD_LABEL} grid min-w-0 gap-1.5`}>
+        onClick={() => setCreating(true)}>Cadastrar fornecedor rápido</button>)}
+    {onNote && <div className={`${FIELD_LABEL} grid min-w-0 gap-1.5`}>
       <label htmlFor={`${id}-note`}>Procedência (opcional)</label>
       <textarea id={`${id}-note`} className={FIELD} rows={3} maxLength={1000} aria-describedby={`${id}-help`} disabled={locked}
         value={note} onChange={event => onNote(event.target.value)} />
       <span id={`${id}-help`} className="font-normal text-[var(--hm-text-secondary)]">{provenanceHelp}</span>
-    </div>
+    </div>}
   </div>
 }
 

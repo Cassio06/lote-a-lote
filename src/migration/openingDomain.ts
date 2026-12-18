@@ -110,6 +110,7 @@ const PHYSICAL_STATUS_SET: ReadonlySet<ItemOperationalStatus> = new Set<ItemOper
   'available',
   'reserved',
   'in_maintenance',
+  'in_testing',
   'returned_for_inspection',
 ])
 

@@ -107,6 +107,28 @@ describe('InventorySection · ações rápidas na lista', () => {
     clearAllPendingTechnicalEventMarkers()
   })
 
+  it('exige motivo para uso próprio e conserva versão, data e chave ao reenviar', async () => {
+    const change = vi.fn<NonNullable<InventoryService['changeInventoryStatus']>>()
+      .mockResolvedValueOnce({ ok: false, code: 'network', message: 'Resposta pendente.' })
+      .mockResolvedValueOnce({ ok: true, data: null })
+    renderSection(makeService({ changeInventoryStatus: change }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Mudar situação de DISP-C' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Mudar situação' }))
+    expect(screen.queryByRole('button', { name: 'Mudar situação de VEND-D' })).not.toBeInTheDocument()
+    await userEvent.selectOptions(dialog.getByLabelText('Nova situação'), 'own_use')
+    expect(dialog.getByText('Confirmar mudança')).toBeDisabled()
+    await userEvent.type(dialog.getByLabelText('Motivo'), 'Bancada própria')
+    await userEvent.click(dialog.getByText('Confirmar mudança'))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Resposta pendente.')
+    await userEvent.click(dialog.getByText('Reenviar mesma mudança'))
+    expect(change).toHaveBeenCalledTimes(2)
+    expect(change.mock.calls[1]).toEqual(change.mock.calls[0])
+    expect(change.mock.calls[0]?.[0]).toMatchObject({
+      companyId: 'comp-1', itemId: 'i-c', expectedVersion: 3, targetStatus: 'own_use',
+      businessDate: '2026-12-11', reason: 'Bancada própria',
+    })
+  })
+
   it('libera uma unidade em triagem com o mesmo payload de inspeção do registro técnico', async () => {
     const recordTechnicalEvent = vi.fn(async (input: { itemId: string }) => ({ ok: true as const, data: techResult(input.itemId) }))
     const service = makeService({ recordTechnicalEvent })

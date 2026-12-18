@@ -38,10 +38,12 @@ export type ItemOperationalStatus =
   | 'available'
   | 'reserved'
   | 'in_maintenance'
+  | 'in_testing'
   | 'sold'
   | 'returned_for_inspection'
   | 'traded'
   | 'discarded'
+  | 'own_use'
 
 export type InventoryItemEventType =
   | 'acquired'

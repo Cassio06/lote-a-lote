@@ -2,6 +2,12 @@
 
 ## Em planejamento
 
+### CMP-01 · Compra rápida e situações da unidade
+
+- Compra rápida cadastra uma unidade em uma tela com pagamento à vista ou vencimento, fornecedor opcional e detalhes recolhidos.
+- Unidades em teste mantêm o custo em estoque e ficam indisponíveis para venda. A retirada para uso próprio retira o custo do estoque e admite estorno com motivo no histórico.
+- Retiradas e aportes mostra o custo das unidades retiradas em cada mês, separado dos movimentos em dinheiro.
+
 ### FOR-01 · Fornecedores e procedência das compras
 
 - Compras ganhou uma aba de fornecedores, com busca, ficha, arquivamento e vínculo manual com compras antigas.

@@ -482,7 +482,7 @@ export const OPENING_LOOKUP_NOT_REVIEWED: OpeningLookupCoverageDeclaration = {
 export const OPENING_LOOKUP_BOUNDARY = {
   stock: {
     keys: ['serial_number (exato, normalizado)', 'title+condition (normalizados)'],
-    scope: 'company_id + estoque físico (available, reserved, pending_inspection, in_maintenance, returned_for_inspection)',
+    scope: 'company_id + estoque físico (available, reserved, pending_inspection, in_maintenance, in_testing, returned_for_inspection)',
     capLimit: 'maxSuggestionsPerUnit',
   },
   overlap: {

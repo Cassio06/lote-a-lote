@@ -88,10 +88,12 @@ const NO_STATUS_COUNTS: Record<ItemOperationalStatus, number> = {
   available: 0,
   reserved: 0,
   in_maintenance: 0,
+  in_testing: 0,
   sold: 0,
   returned_for_inspection: 0,
   traded: 0,
   discarded: 0,
+  own_use: 0,
 }
 
 export function bucket(

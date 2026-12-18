@@ -411,7 +411,8 @@ export function evaluateDeliveredItemEligibility(input: {
   if (
     input.operationalStatus === 'sold' ||
     input.operationalStatus === 'traded' ||
-    input.operationalStatus === 'discarded'
+    input.operationalStatus === 'discarded' ||
+    input.operationalStatus === 'own_use'
   ) {
     return {
       eligible: false,

@@ -44,11 +44,24 @@ export type OwnerTransferInput = {
   | { readonly reversalOf: string; readonly reason: string }
 )
 
+export interface ProductWithdrawal {
+  readonly id: string
+  readonly itemId: string
+  readonly sku: string
+  readonly title: string
+  readonly effectiveDate: string
+  readonly costCents: string | null
+  readonly reason: string
+  readonly reversedDate: string | null
+  readonly reversalReason: string | null
+}
+
 export interface OwnerTransferStatement {
   readonly companyId: string
   readonly startDate: string
   readonly endDate: string
   readonly events: readonly OwnerTransfer[]
+  readonly productWithdrawals?: readonly ProductWithdrawal[]
   readonly months: Readonly<Record<string, { withdrawnCents: string; contributedCents: string }>>
 }
 

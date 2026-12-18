@@ -61,10 +61,12 @@ export const STATUS_LABELS: Readonly<Record<string, string>> = {
   pending_inspection: 'Em avaliação',
   reserved: 'Reservada',
   in_maintenance: 'Em manutenção',
+  in_testing: 'Em teste',
   returned_for_inspection: 'Devolvida para avaliação',
   sold: 'Vendida',
   traded: 'Trocada',
   discarded: 'Descartada',
+  own_use: 'Uso próprio',
 }
 
 export function statusLabel(status: ItemOperationalStatus | string): string {
