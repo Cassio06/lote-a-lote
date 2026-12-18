@@ -194,7 +194,7 @@ describe('LOT-01 · recuperação do lote em Aquisições', () => {
     await waitFor(() => expect(block).toHaveTextContent('Recuperação indisponível agora'))
   })
 
-  it.each([RECORDS[4], RECORDS[5]])('mostra a recuperação de compra $acquisition_type na lista e no detalhe', async acquisition => {
+  it.each([RECORDS[4]!, RECORDS[5]!])('mostra a recuperação de compra $acquisition_type na lista e no detalhe', async acquisition => {
     const user = userEvent.setup()
     const detail = { acquisition, items: [], events: [], allocatedSumCents: null, allocationStatus: 'pending' } as unknown as AcquisitionDetail
     show(acquisitions(detail), bi03(ready([entry(acquisition.id)])).service)
