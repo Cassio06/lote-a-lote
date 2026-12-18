@@ -55,7 +55,7 @@ Registro inicial de 11/12/2026, vinculado à seção 16 do [documento mestre](..
 - **D-42 · documentos:** anexos ficam num bucket privado, só o dono da empresa lê e envia, até 10 MB por arquivo (PDF, JPG, PNG, WEBP, XML, TXT). Cada documento pode ser ligado a um registro e é arquivado, nunca apagado. [Contrato](tarefas/DOC-01-DOCUMENTOS.md)
 - **D-43 · patrimônio mês a mês:** a posição da D-23 refeita no fim de cada mês a partir dos lançamentos datados, do corte em diante; disponível e reservas separados sem dupla contagem; a variação é conferida contra resultado, aportes e retiradas e a diferença aparece como aviso. [Contrato](tarefas/PAT-01-PATRIMONIO-MENSAL.md)
 - **D-44 · pacote do contador:** ZIP gerado no navegador, só leitura, com CSV em pt-BR (BOM, `;`, vírgula, `dd/mm/aaaa`) e os documentos do período; PDF e Excel nativo ficam fora. [Contrato](tarefas/EXP-01-PACOTE-DO-CONTADOR.md)
-- **D-45 · fechamento ampliado:** antes de fechar, o app lista o que falta; só compra com rateio pendente bloqueia; venda sem custo, contas em aberto (inclusive DAS), despesa sem categoria, falta de comprovante e os demais itens são atenção e exigem justificativa gravada. [Contrato](tarefas/FEC-01-FECHAMENTO-AMPLIADO.md)
+- **D-45 · fechamento ampliado:** antes de fechar, o app lista o que falta; só compra com rateio pendente bloqueia; venda sem custo, contas em aberto (inclusive DAS), despesa sem categoria, falta de comprovante e os demais itens são atenção e exigem justificativa gravada. A regra vale para o fechamento feito pela tela (com a impressão digital da lista); a RPC antiga do BI-01 segue como antes, para compatibilidade. [Contrato](tarefas/FEC-01-FECHAMENTO-AMPLIADO.md)
 
 ## Liberação de FND-01 · 11/12/2026
 
