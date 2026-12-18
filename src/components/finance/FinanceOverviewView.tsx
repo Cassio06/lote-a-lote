@@ -5,7 +5,10 @@ import { FilterBar } from '../ui/FilterBar'
 import { InfoHint } from '../ui/InfoHint'
 import { StatStrip } from '../ui/StatStrip'
 import { DataTable } from '../ui/DataTable'
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { DocumentsContext } from '../../documents/documentsContext'
+import type { AccountantPackageDeps } from '../../finance/accountantPackage'
+import { AccountantPackageDialog } from './AccountantPackageDialog'
 import { useCsvExport } from '../../app/useCsvExport'
 import {
   formatBrlCents,
@@ -52,7 +55,9 @@ import type {
 
 interface FinanceOverviewViewProps {
   readonly companyId: string
+  readonly companyName?: string
   readonly service: FinanceService
+  readonly accountantPackageDeps?: AccountantPackageDeps
   readonly controller: PendingFinanceController
   readonly snapshot: PendingFinanceSnapshot
   readonly revision: number
@@ -199,7 +204,9 @@ function Notice({ children }: { readonly children: ReactNode }) {
 
 export function FinanceOverviewView({
   companyId,
+  companyName = 'Empresa',
   service,
+  accountantPackageDeps,
   controller,
   snapshot,
   revision,
@@ -219,7 +226,17 @@ export function FinanceOverviewView({
   const [draft, setDraft] = useState<FinanceQuery>(query)
   const [filterError, setFilterError] = useState<string | null>(null)
   const [transferOpen, setTransferOpen] = useState(false)
+  const [packageOpen, setPackageOpen] = useState(false)
   const [composer, setComposer] = useState<ComposerMode | null>(null)
+  const documentsService = useContext(DocumentsContext)
+  const resolvedPackageDeps = useMemo<AccountantPackageDeps>(
+    () =>
+      accountantPackageDeps ?? {
+        financeService: service,
+        documentsService,
+      },
+    [accountantPackageDeps, documentsService, service],
+  )
   const [category, setCategory] = useState<Category | ''>('')
   const [obDescription, setObDescription] = useState('')
   const [obAmountInput, setObAmountInput] = useState('')
@@ -1200,13 +1217,25 @@ export function FinanceOverviewView({
               title="Movimentos de caixa"
               note="Filtrados por período e origem."
             >
-              {exportEntries ? (
-                <ExportControl
-                  kind="cash"
-                  state={exportCurrent?.kind === 'cash' ? exportCurrent : null}
-                  anyLoading={exportAnyLoading}
-                  onExport={(kind) => void handleExportCsv(kind)}
-                />
+              {exportEntries || accountantPackageDeps ? (
+                <div className="flex flex-wrap items-start gap-2">
+                  {exportEntries ? (
+                    <ExportControl
+                      kind="cash"
+                      state={exportCurrent?.kind === 'cash' ? exportCurrent : null}
+                      anyLoading={exportAnyLoading}
+                      onExport={(kind) => void handleExportCsv(kind)}
+                    />
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setPackageOpen(true)}
+                    disabled={exportAnyLoading}
+                    className={SECONDARY_BUTTON}
+                  >
+                    Pacote do contador
+                  </button>
+                </div>
               ) : null}
               {data.cashEntries.length === 0 ? (
                 <Notice>
@@ -1473,6 +1502,17 @@ export function FinanceOverviewView({
             </Panel>
           ) : null}
         </>
+      ) : null}
+      {data && packageOpen ? (
+        <AccountantPackageDialog
+          open={packageOpen}
+          companyId={companyId}
+          companyName={companyName}
+          businessDate={data.businessDate}
+          deps={resolvedPackageDeps}
+          onClose={() => setPackageOpen(false)}
+          onSessionExpired={controller.expireSession}
+        />
       ) : null}
     </div>
   )

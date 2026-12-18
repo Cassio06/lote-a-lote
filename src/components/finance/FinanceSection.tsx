@@ -2,6 +2,7 @@ import { DocumentsSearch } from '../documents/Documents'
 import { useToast } from '../ui/Toast'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { DEFAULT_FINANCE_QUERY, type FinanceQuery } from '../../domain/finance'
+import type { AccountantPackageDeps } from '../../finance/accountantPackage'
 import type { FinanceService } from '../../finance/types'
 import { AlertTriangleIcon, CheckCircleIcon } from '../Icons'
 import { FinanceOverviewView } from './FinanceOverviewView'
@@ -15,7 +16,9 @@ import { getPendingFinanceController } from './pendingFinanceController'
 export interface FinanceSectionProps {
   readonly userId: string
   readonly companyId: string
+  readonly companyName?: string
   readonly service: FinanceService | null
+  readonly accountantPackageDeps?: AccountantPackageDeps
   readonly initialObligationId?: string | null
   readonly focusFiscalLimit?: boolean
   readonly focusMeiObligations?: boolean
@@ -56,7 +59,9 @@ export function FinanceSection({ service, ...props }: FinanceSectionProps) {
 function FinanceWorkspace({
   userId,
   companyId,
+  companyName,
   service,
+  accountantPackageDeps,
   initialObligationId = null,
   focusFiscalLimit = false,
   focusMeiObligations = false,
@@ -172,7 +177,9 @@ function FinanceWorkspace({
       ) : (
         <FinanceOverviewView
           companyId={companyId}
+          companyName={companyName}
           service={service}
+          accountantPackageDeps={accountantPackageDeps}
           controller={controller}
           snapshot={snapshot}
           revision={snapshot.revision}

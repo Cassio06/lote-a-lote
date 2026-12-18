@@ -208,7 +208,25 @@
   overflow-wrap: anywhere;
 }
 
-.hm-confirm-dialog::backdrop, .hm-mobile-sheet::backdrop { background: #000a; }
+.hm-confirm-dialog::backdrop, .hm-mobile-sheet::backdrop, .hm-package-dialog::backdrop { background: #000a; }
+.hm-package-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(36rem, calc(100vw - 1rem));
+  max-width: calc(100vw - 1rem);
+  max-height: calc(100dvh - 1rem);
+  overflow-y: auto;
+  padding: 1rem;
+  border: 1px solid var(--hm-border);
+  border-radius: 1rem;
+  background: var(--hm-surface);
+  color: var(--hm-text);
+  overflow-wrap: anywhere;
+}
+@media (min-width: 640px) {
+  .hm-package-dialog { padding: 1.5rem; }
+}
 .hm-confirm-dialog h2 { font-size: 1.125rem; font-weight: 650; }
 .hm-confirm-dialog p { margin-block: .5rem 1rem; color: var(--hm-text-secondary); }
 .hm-confirm-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; }

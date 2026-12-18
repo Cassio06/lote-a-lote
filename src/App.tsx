@@ -102,6 +102,7 @@ import { createFiscalRevenueReader } from './finance/supabaseFiscalRevenue'
 import { createMeiObligationsReader } from './finance/supabaseMeiObligations'
 import { createWarrantyCostReportReader } from './sales/supabaseWarrantyCostReport'
 import { createIncomeStatementReader } from './finance/supabaseIncomeStatement'
+import type { AccountantPackageDeps } from './finance/accountantPackage'
 import { createMonthlyEquityReader } from './finance/supabaseMonthlyEquity'
 import type { FinanceService } from './finance/types'
 import {
@@ -621,6 +622,45 @@ function AppContent({
     () => sharedSupabaseClient ? createIncomeStatementReader(sharedSupabaseClient) : undefined,
     [sharedSupabaseClient],
   )
+  const accountantPackageDeps = useMemo<AccountantPackageDeps | undefined>(() => {
+    if (!financeService) return undefined
+    return {
+      financeService,
+      queryIncomeStatement,
+      documentsService,
+      loadSalesService: async () => {
+        if (salesServiceOverride !== undefined) return salesServiceOverride
+        if (salesService) return salesService
+        if (!sharedSupabaseClient) return null
+        const inv =
+          inventoryServiceOverride !== undefined
+            ? inventoryServiceOverride
+            : (inventoryService ?? (await loadInventory(sharedSupabaseClient)))
+        return loadSales(sharedSupabaseClient, inv)
+      },
+      loadAcquisitionsService: async () => {
+        if (acquisitionsServiceOverride !== undefined) return acquisitionsServiceOverride
+        if (acquisitionsService) return acquisitionsService
+        return sharedSupabaseClient ? loadAcquisitions(sharedSupabaseClient) : null
+      },
+      loadInventoryService: async () => {
+        if (inventoryServiceOverride !== undefined) return inventoryServiceOverride
+        if (inventoryService) return inventoryService
+        return sharedSupabaseClient ? loadInventory(sharedSupabaseClient) : null
+      },
+    }
+  }, [
+    acquisitionsService,
+    acquisitionsServiceOverride,
+    documentsService,
+    financeService,
+    inventoryService,
+    inventoryServiceOverride,
+    queryIncomeStatement,
+    salesService,
+    salesServiceOverride,
+    sharedSupabaseClient,
+  ])
   const queryMonthlyEquity = useMemo(
     () => sharedSupabaseClient ? createMonthlyEquityReader(sharedSupabaseClient) : undefined,
     [sharedSupabaseClient],
@@ -2768,7 +2808,9 @@ function AppContent({
               <FinanceSection
                 userId={user.id}
                 companyId={company.companyId}
+                companyName={company.companyName}
                 service={financeService}
+                accountantPackageDeps={accountantPackageDeps}
                 initialObligationId={selectedObligationId}
                 focusFiscalLimit={focusFiscalLimit}
                 focusMeiObligations={focusMeiObligations}
