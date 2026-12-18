@@ -21,6 +21,9 @@ import { AcquisitionCreateWizard } from './AcquisitionCreateWizard'
 import { AcquisitionDetailView } from './AcquisitionDetailView'
 import { PageHeader } from '../layout/PageHeader'
 import { AcquisitionList } from './AcquisitionList'
+import { SupplierPending, SuppliersPanel } from './SuppliersPanel'
+import { useSupplierOperations, type SupplierUI } from './useSupplierOperations'
+import { PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance/financeStyles'
 
 const LIST_UI_PAGE_SIZE = 50
 
@@ -45,8 +48,9 @@ interface AcquisitionsSectionProps {
 
 type ViewMode =
   | { readonly kind: 'list' }
+  | { readonly kind: 'suppliers'; readonly supplierId?: string }
   | { readonly kind: 'create' }
-  | { readonly kind: 'detail'; readonly acquisitionId: string; readonly banner?: string | null }
+  | { readonly kind: 'detail'; readonly acquisitionId: string; readonly banner?: string | null; readonly supplierBackId?: string }
 
 type ListState =
   | { readonly status: 'loading' }
@@ -59,7 +63,21 @@ type ListState =
       readonly loadingMore: boolean
     }
 
-export function AcquisitionsSection({
+export function AcquisitionsSection(props: AcquisitionsSectionProps) {
+  return <ScopedAcquisitions key={`${props.userId}:${props.companyId}`} {...props} />
+}
+
+function ScopedAcquisitions(props: AcquisitionsSectionProps) {
+  const { service, userId, companyId, onSessionExpired } = props
+  const operations = useSupplierOperations(service?.suppliers, userId, companyId, onSessionExpired)
+  const supplierUI = service?.suppliers ? { companyId, service: service.suppliers, operations } : undefined
+  return <div className="grid min-w-0 gap-4">
+    {supplierUI && <SupplierPending operations={operations} />}
+    <AcquisitionsContent {...props} supplierUI={supplierUI} />
+  </div>
+}
+
+function AcquisitionsContent({
   userId,
   companyId,
   service,
@@ -73,7 +91,8 @@ export function AcquisitionsSection({
   initialReconcileFeedback = null,
   onSessionExpired,
   onPendingMarkerChanged,
-}: AcquisitionsSectionProps) {
+  supplierUI,
+}: AcquisitionsSectionProps & { supplierUI?: SupplierUI }) {
   const { show } = useToast()
   const [confirmation, setConfirmation] = useState<boolean>(false)
   const [pendingMarker, setPendingMarker] = useState<PendingCommandMarker | null>(() =>
@@ -389,6 +408,7 @@ export function AcquisitionsSection({
         userId={userId}
         companyId={companyId}
         service={service}
+        supplierUI={supplierUI}
         onCancel={returnToList}
         onCreated={handleCreated}
         onSessionExpired={onSessionExpired}
@@ -407,16 +427,32 @@ export function AcquisitionsSection({
         companyId={companyId}
         acquisitionId={view.acquisitionId}
         service={service}
+        supplierUI={supplierUI}
         financeService={financeService}
         initialBanner={view.banner ?? null}
-        backLabel={onDetailBackOverride ? (detailBackLabel ?? 'Voltar ao item no estoque') : undefined}
-        onBack={onDetailBackOverride ?? returnToList}
+        backLabel={view.supplierBackId ? 'Voltar ao fornecedor' : onDetailBackOverride ? (detailBackLabel ?? 'Voltar ao item no estoque') : undefined}
+        onBack={view.supplierBackId ? () => setView({ kind: 'suppliers', supplierId: view.supplierBackId }) : (onDetailBackOverride ?? returnToList)}
         onOpenObligation={onOpenObligation}
         onSessionExpired={onSessionExpired}
         onPendingMarkerChanged={syncPendingMarker}
       />
     )
   }
+
+  const supplierTab = view.kind === 'suppliers'
+  const tabs = supplierUI && <nav className="flex flex-wrap gap-2" aria-label="Compras">
+    <button aria-pressed={!supplierTab} className={supplierTab ? SECONDARY_BUTTON : PRIMARY_BUTTON}
+      onClick={returnToList}>Compras</button>
+    <button aria-pressed={supplierTab} className={supplierTab ? PRIMARY_BUTTON : SECONDARY_BUTTON}
+      onClick={() => setView({ kind: 'suppliers' })}>Fornecedores</button>
+  </nav>
+
+  if (supplierTab && supplierUI) return <div className="mx-auto grid w-full min-w-0 gap-4">
+    <PageHeader title="Aquisições" />
+    {tabs}
+    <SuppliersPanel key={supplierUI.operations.recovered} ui={supplierUI} initialSupplierId={view.supplierId}
+      onOpenAcquisition={(acquisitionId, supplierBackId) => setView({ kind: 'detail', acquisitionId, supplierBackId })} />
+  </div>
 
   const loaded = listState.status === 'loaded' ? listState : null
   const items = loaded?.items ?? []
@@ -456,6 +492,8 @@ export function AcquisitionsSection({
           </>
         }
       />
+
+      {tabs}
 
       {pendingMarker ? (
         <section

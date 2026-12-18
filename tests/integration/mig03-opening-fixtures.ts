@@ -38,7 +38,10 @@ export interface RpcResult<T = unknown> {
   readonly error: { readonly code?: string; readonly message: string; readonly hint?: string; readonly detail?: string } | null
 }
 
-const TABLE_RPCS = new Set(['confirm_migration_opening', 'get_idempotent_command_result', 'abandon_idempotent_command'])
+const TABLE_RPCS = new Set([
+  'confirm_migration_opening', 'get_idempotent_command_result', 'abandon_idempotent_command',
+  'create_acquisition_with_items', 'create_acquisition_with_provenance',
+])
 
 /** Chama a RPC com `role authenticated` e a identidade informada, dentro de um savepoint. */
 export async function callRpc<T = unknown>(

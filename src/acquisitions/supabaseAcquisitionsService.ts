@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { SupplierCommandResult, SupplierDetail, SuppliersService, SupplierSummary } from './suppliers'
 import {
   MAX_SAFE_CENTS,
   deriveAcquisitionAllocationStatus,
@@ -227,6 +228,19 @@ function mapSupabaseError(error: SupabaseErrorLike, fallbackMessage: string): {
   const code = (error.code ?? '').toUpperCase()
   const message = (error.message ?? '').toLowerCase()
 
+  if (message === 'supplier_unavailable') {
+    return { ok: false, code: 'validation', message: 'Fornecedor indisponível. Selecione um fornecedor ativo.' }
+  }
+  if (message === 'supplier_version_conflict') {
+    return { ok: false, code: 'validation', message: 'A ficha mudou em outra sessão. Recarregue antes de salvar.' }
+  }
+  if (message === 'supplier_history_unavailable') {
+    return { ok: false, code: 'validation', message: 'Já não há compras sem fornecedor com esse nome. Atualize a lista.' }
+  }
+  if (message === 'invalid_supplier_fields' || message === 'invalid_provenance') {
+    return { ok: false, code: 'validation', message: 'Confira o documento e os limites dos campos.' }
+  }
+
   if (
     code === 'PGRST301' ||
     code === 'PGRST302' ||
@@ -402,6 +416,72 @@ function computeAllocatedSum(
   return parseMoneyCents(Number(sum))
 }
 
+function createSuppliersService(client: SupabaseClient): SuppliersService {
+  async function rpc<T>(name: string, companyId: string, params = {}): Promise<ServiceResult<T> & { existingSupplierId?: string }> {
+    const fallback = 'Não foi possível concluir a operação de fornecedores.'
+    try {
+      const { data, error } = await client.rpc(name, { p_company_id: companyId, ...params })
+      if (error?.message === 'supplier_document_duplicate') {
+        return { ok: false, code: 'validation', message: 'Já existe um fornecedor com esse documento.', existingSupplierId: error.details }
+      }
+      if (error) return mapSupabaseError(error, fallback)
+      if (data === null) return { ok: false, code: 'unknown', message: fallback }
+      return { ok: true, data: data as T }
+    } catch {
+      return { ok: false, code: 'network', message: fallback }
+    }
+  }
+
+  return {
+    async list(companyId) {
+      const suppliers: SupplierSummary[] = []
+      const fallback = 'Não foi possível carregar os fornecedores.'
+      try {
+        for (let offset = 0; ; offset += SUMMARY_PAGE_SIZE) {
+          const { data, error } = await client.from('suppliers')
+            .select('id,name,kind,masked_document,archived').eq('company_id', companyId)
+            .order('name').order('id').range(offset, offset + SUMMARY_PAGE_SIZE - 1).returns<SupplierSummary[]>()
+          if (error) return mapSupabaseError(error, fallback)
+          suppliers.push(...(data ?? []))
+          if (!data || data.length < SUMMARY_PAGE_SIZE) return { ok: true, data: suppliers }
+        }
+      } catch {
+        return { ok: false, code: 'network', message: fallback }
+      }
+    },
+    history: companyId => rpc<readonly string[]>('query_supplier_history', companyId),
+    detail: (companyId, supplierId) => rpc<SupplierDetail>('query_supplier_detail', companyId, { p_supplier_id: supplierId }),
+    manage(companyId, key, change) {
+      const fields = 'fields' in change ? change.fields : undefined
+      return rpc<SupplierCommandResult>('manage_suppliers', companyId, {
+        p_idempotency_key: key, p_action: change.action,
+        p_supplier_id: 'supplierId' in change ? change.supplierId : null,
+        p_expected_version: 'version' in change ? change.version : null,
+        p_legacy_name: 'legacyName' in change ? change.legacyName : null,
+        p_name: fields?.name, p_kind: fields?.kind, p_tax_document: fields?.taxDocument,
+        p_phone: fields?.phone, p_city: fields?.city, p_note: fields?.note,
+      })
+    },
+    updateProvenance: (companyId, key, acquisitionId, fields) => rpc<SupplierCommandResult>('update_acquisition_provenance', companyId, {
+      p_idempotency_key: key, p_acquisition_id: acquisitionId, p_supplier_id: fields.supplierId,
+      p_provenance_note: fields.provenanceNote,
+    }),
+    async reconcile(companyId, command, key, abandon) {
+      const response = await rpc<readonly (RpcAbandonRow | RpcReconcileRow)[]>(
+        abandon ? 'abandon_idempotent_command' : 'get_idempotent_command_result', companyId,
+        { p_command_type: command, p_idempotency_key: key },
+      )
+      if (!response.ok) return response
+      const row = response.data[0]
+      if (!row) return { ok: false, code: 'unknown', message: 'A verificação retornou uma resposta incompleta.' }
+      return { ok: true, data: {
+        status: 'outcome' in row ? row.outcome : row.command_status,
+        result: row.response_payload as unknown as SupplierCommandResult | null,
+      } }
+    },
+  }
+}
+
 export function createSupabaseAcquisitionsService(client: SupabaseClient): AcquisitionsService {
   async function fetchSummaryPage(
     companyId: string,
@@ -532,6 +612,7 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
   }
 
   return {
+    suppliers: createSuppliersService(client),
     listAcquisitionsPage(
       companyId: string,
       options: { readonly limit: number; readonly offset: number },
@@ -566,7 +647,7 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
         const { data: acqRows, error: acqError } = await client
           .from('acquisitions')
           .select(
-            'id, company_id, acquisition_type, title, status, competence_date, currency_code, contracted_amount_cents, direct_freight_cents, freight_mode, cost_allocation_method, cost_allocated_at, notes, source_system, recorded_by_source, created_by, recorded_at, updated_at',
+            'id, company_id, acquisition_type, title, status, competence_date, currency_code, contracted_amount_cents, direct_freight_cents, freight_mode, cost_allocation_method, cost_allocated_at, notes, source_system, recorded_by_source, created_by, recorded_at, updated_at, supplier_id, provenance_note',
           )
           .eq('company_id', companyId)
           .eq('id', acquisitionId)
@@ -586,7 +667,7 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
           }
         }
 
-        const acquisition = normalizeAcquisitionRow(rawAcq)
+        const acquisition = { ...normalizeAcquisitionRow(rawAcq), supplier_id: rawAcq.supplier_id, provenance_note: rawAcq.provenance_note }
 
         const [itemsResponse, eventsResponse] = await Promise.all([
           fetchAllDetailItems(companyId, acquisitionId),
@@ -682,9 +763,14 @@ export function createSupabaseAcquisitionsService(client: SupabaseClient): Acqui
         if (input.paymentSetup !== undefined) {
           rpcParams.p_payment_setup = input.paymentSetup ?? null
         }
+        const hasProvenance = Boolean(input.supplierId || input.provenanceNote)
+        if (hasProvenance) {
+          rpcParams.p_supplier_id = input.supplierId ?? null
+          rpcParams.p_provenance_note = input.provenanceNote ?? null
+        }
 
         const { data, error } = await client
-          .rpc('create_acquisition_with_items', rpcParams)
+          .rpc(hasProvenance ? 'create_acquisition_with_provenance' : 'create_acquisition_with_items', rpcParams)
           .returns<RpcCommandRow[]>()
 
         if (error) {

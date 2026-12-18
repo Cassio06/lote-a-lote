@@ -2,6 +2,8 @@ import { useToast } from '../ui/Toast'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { DataTable } from '../ui/DataTable'
 import { PageHeader } from '../layout/PageHeader'
+import { AcquisitionProvenanceEditor } from './AcquisitionProvenance'
+import type { SupplierUI } from './useSupplierOperations'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   clearAllPendingCommandMarkers,
@@ -70,6 +72,7 @@ import {
 import { AllocationStatusBadge } from './AllocationStatusBadge'
 
 interface AcquisitionDetailViewProps {
+  readonly supplierUI?: SupplierUI
   readonly userId: string
   readonly companyId: string
   readonly acquisitionId: string
@@ -110,6 +113,7 @@ export function AcquisitionDetailView({
   companyId,
   acquisitionId,
   service,
+  supplierUI,
   financeService = null,
   initialBanner = null,
   backLabel = 'Voltar às aquisições',
@@ -189,6 +193,7 @@ export function AcquisitionDetailView({
   const openObAmountInputRef = useRef<HTMLInputElement | null>(null)
 
   const isOpenObBusy = openObSubmitting || openObChecking || openObAbandoning
+  const supplierRevision = supplierUI?.operations.revision
 
   const isAllocEditingLocked =
     lockedAllocation !== null || allocSubmitting || allocChecking || allocAbandoning
@@ -241,7 +246,7 @@ export function AcquisitionDetailView({
     return () => {
       active = false
     }
-  }, [acquisitionId, companyId, onSessionExpired, reloadToken, service])
+  }, [acquisitionId, companyId, onSessionExpired, reloadToken, service, supplierRevision])
 
   const detail = state.status === 'loaded' ? state.detail : null
   const contractedCents = detail?.acquisition.contracted_amount_cents ?? null
@@ -1013,6 +1018,12 @@ export function AcquisitionDetailView({
           </div>
         </section>
       ) : null}
+
+      {detail && supplierUI && <AcquisitionProvenanceEditor
+        key={JSON.stringify([detail.acquisition.supplier_id, detail.acquisition.provenance_note, supplierUI.operations.recovered])}
+        ui={supplierUI} acquisitionId={acquisitionId} saved={{
+          supplierId: detail.acquisition.supplier_id ?? null, provenanceNote: detail.acquisition.provenance_note ?? null,
+        }} />}
 
       {detail ? (
         <>

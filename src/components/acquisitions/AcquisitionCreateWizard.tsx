@@ -1,6 +1,8 @@
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { DataTable } from '../ui/DataTable'
 import { PageHeader } from '../layout/PageHeader'
+import { AcquisitionProvenanceFields, type SupplierChoice } from './AcquisitionProvenance'
+import type { SupplierUI } from './useSupplierOperations'
 import './acquisitionTables.css'
 import { useEffect, useMemo, useState } from 'react'
 import {
@@ -78,6 +80,7 @@ interface LockedUncertainSubmission {
 }
 
 interface AcquisitionCreateWizardProps {
+  readonly supplierUI?: SupplierUI
   readonly userId: string
   readonly companyId: string
   readonly service: AcquisitionsService
@@ -118,6 +121,7 @@ export function AcquisitionCreateWizard({
   userId,
   companyId,
   service,
+  supplierUI,
   onCancel,
   onCreated,
   onSessionExpired,
@@ -138,6 +142,8 @@ export function AcquisitionCreateWizard({
   const [supplierPaidInput, setSupplierPaidInput] = useState('')
   const [supplierPaymentMethod, setSupplierPaymentMethod] = useState<PaymentMethod | ''>('pix')
   const [supplierCounterparty, setSupplierCounterparty] = useState('')
+  const [supplier, setSupplier] = useState<SupplierChoice | null>(null)
+  const [provenance, setProvenance] = useState('')
   const [separateFreightObligation, setSeparateFreightObligation] = useState(false)
   const [freightPaymentMode, setFreightPaymentMode] = useState<'open' | 'paid_now'>('open')
   const [freightDueDate, setFreightDueDate] = useState('')
@@ -631,6 +637,8 @@ export function AcquisitionCreateWizard({
         : {}),
       ...(paymentSetup ? { paymentSetup } : {}),
       allocationMode: effectiveAllocationMode,
+      ...(supplier ? { supplierId: supplier.id } : {}),
+      ...(provenance.trim() ? { provenanceNote: provenance.trim() } : {}),
       notes: notes.trim() || null,
       items,
     }
@@ -1464,6 +1472,11 @@ export function AcquisitionCreateWizard({
             </div>
           ) : null}
 
+          {supplierUI && <AcquisitionProvenanceFields key={supplierUI.operations.recovered} ui={supplierUI}
+            supplierId={supplier?.id ?? null} note={provenance}
+            onSupplier={choice => { rotateIdempotencyKey(); setSupplier(choice) }}
+            onNote={note => { rotateIdempotencyKey(); setProvenance(note) }} />}
+
           <div className="flex flex-col gap-1.5">
             <label htmlFor="acq-notes" className="text-sm font-semibold text-[var(--hm-text)]">
               Observações da compra (opcional)
@@ -2011,6 +2024,11 @@ export function AcquisitionCreateWizard({
               <span>{reconciliationNotice}</span>
             </div>
           ) : null}
+
+          {(supplier || provenance.trim()) && <dl className="grid min-w-0 gap-2 text-sm [overflow-wrap:anywhere]">
+            {supplier && <div><dt className="font-semibold">Fornecedor</dt><dd>{supplier.name}</dd></div>}
+            {provenance.trim() && <div><dt className="font-semibold">Procedência</dt><dd className="whitespace-pre-wrap">{provenance.trim()}</dd></div>}
+          </dl>}
 
           {submitError ? (
             <div
