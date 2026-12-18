@@ -1,3 +1,4 @@
+import { DocumentsBlock } from '../documents/Documents'
 import { DataTable } from '../ui/DataTable'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
@@ -827,6 +828,8 @@ export function ObligationDetailView({
               )
             })()}
           </section>
+          <DocumentsBlock companyId={companyId} link={{ type: 'obligation', id: obligationId }}
+            initialMonth={obligation.competenceDate} />
         </>
       ) : null}
     </div>

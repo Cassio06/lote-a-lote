@@ -52,6 +52,7 @@ Registro inicial de 11/12/2026, vinculado à seção 16 do [documento mestre](..
 - **D-39 · compra rápida e situações:** a compra de uma unidade pode ser feita numa tela curta, e o assistente continua para lotes. A unidade ganha duas situações: "Em teste", que conta como em manutenção, e "Uso próprio", que sai do estoque e do valor pelo custo e é tratada como descartada nos cálculos de lote. "Uso próprio" aparece como "Retirado em produto" nas retiradas, sem mudar o caixa nem o lucro, e pode voltar com motivo. [Contrato](tarefas/CMP-01-COMPRA-RAPIDA-E-SITUACOES.md)
 - **D-40 · indicadores do Início:** o topo do Início mostra quatro números de leitura rápida (Caixa e quanto está livre fora das caixinhas, Estoque a custo, Reserva de impostos e situação do limite do MEI), reaproveitando leituras existentes, sem nova regra de cálculo. [Contrato](tarefas/INI-01-INDICADORES-DO-INICIO.md)
 - **D-41 · resultado do mês (DRE gerencial):** por competência, a partir das vendas, do custo reconhecido do BI-01 e das despesas gerais por categoria. Compra de estoque não vendido, retiradas, aportes, caixinhas e reserva de imposto ficam fora. Perda de descarte e perdão de saldo inicial têm linha própria. [Contrato](tarefas/DRE-01-RESULTADO-DO-MES.md)
+- **D-42 · documentos:** anexos ficam num bucket privado, só o dono da empresa lê e envia, até 10 MB por arquivo (PDF, JPG, PNG, WEBP, XML, TXT). Cada documento pode ser ligado a um registro e é arquivado, nunca apagado. [Contrato](tarefas/DOC-01-DOCUMENTOS.md)
 
 ## Liberação de FND-01 · 11/12/2026
 

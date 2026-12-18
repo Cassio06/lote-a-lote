@@ -1,3 +1,4 @@
+import { DocumentsBlock } from '../documents/Documents'
 import { DataTable } from '../ui/DataTable'
 import { RecordValue } from '../reservations/RecordValue'
 import { InfoHint } from '../ui/InfoHint'
@@ -593,6 +594,8 @@ export function SaleDetailView({
               </Panel>
             </div>
           </Disclosure>
+          <DocumentsBlock companyId={companyId} link={{ type: 'sale', id: saleId }}
+            initialMonth={`${sale.competenceYear}-${String(sale.competenceMonth).padStart(2, '0')}`} />
         </>
       ) : null}
     </div>
