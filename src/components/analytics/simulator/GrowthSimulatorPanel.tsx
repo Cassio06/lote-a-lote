@@ -395,7 +395,7 @@ export function GrowthSimulatorPanel({ recentSummary = null, storage }: GrowthSi
 
       <div
         className={`grid min-w-0 grid-cols-1 items-start gap-4 ${
-          state.scenarios.length === 2 ? 'lg:grid-cols-2' : state.scenarios.length >= 3 ? 'lg:grid-cols-2 2xl:grid-cols-3' : ''
+          state.scenarios.length === 2 ? 'lg:grid-cols-2' : state.scenarios.length >= 3 ? 'lg:grid-cols-2 xl:grid-cols-3' : ''
         }`}
       >
         {state.scenarios.map((scenario, index) => (
