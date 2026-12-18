@@ -125,6 +125,27 @@ describe('buildFinanceCsv · caixa efetivo', () => {
     expect(lines[4]).toContain(';Saída;Estorno de aporte;')
   })
 
+  it('FIN-05 · exporta estorno de despesa geral como Entrada com categoria da despesa', () => {
+    const { lines } = buildCash([
+      cashRow({
+        entryOrigin: 'general_expense',
+        entryDirection: 'outflow',
+        expenseCategory: 'das_mei',
+        description: 'DAS MEI',
+      }),
+      cashRow({
+        entryOrigin: 'general_expense_reversal',
+        entryDirection: 'inflow',
+        expenseCategory: 'das_mei',
+        description: 'Estorno · DAS MEI',
+      }),
+    ])
+    expect(lines[1]).toContain(';Saída;Despesa geral da empresa;')
+    expect(lines[1]).toMatch(/;Imposto \(DAS do MEI\)$/)
+    expect(lines[2]).toContain(';Entrada;Estorno de despesa geral;')
+    expect(lines[2]).toMatch(/;Imposto \(DAS do MEI\)$/)
+  })
+
   it('distingue baixas e estornos da abertura e preserva vencimentos imprecisos', () => {
     const { lines } = buildCash([
       cashRow({ entryOrigin: 'opening_receipt', entryDirection: 'inflow' }),

@@ -23,6 +23,7 @@ export type IncomeStatementGaps = {
 }
 export type IncomeStatementMonth = Record<MoneyKey, string> & {
   month: string
+  generalCharges?: Record<'feesCents' | 'freightCents', string>
   otherByCategory: Record<string, string>
   gaps: IncomeStatementGaps
 }

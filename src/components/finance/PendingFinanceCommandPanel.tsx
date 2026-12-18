@@ -21,7 +21,7 @@ export function PendingFinanceCommandPanel({
   onOpenObligation,
 }: PendingFinanceCommandPanelProps) {
   const [confirmation, setConfirmation] = useState<boolean>(false)
-  const { marker, attempt, obligationAttempt, activity, detail, attention } = snapshot
+  const { marker, attempt, reversalAttempt, obligationAttempt, activity, detail, attention } = snapshot
   const headingRef = useRef<HTMLHeadingElement>(null)
   const seenAttention = useRef(attention)
   const hasMarker = marker !== null
@@ -53,11 +53,12 @@ export function PendingFinanceCommandPanel({
   const isTransfer = marker.commandType === 'record_owner_transfer'
   const isOpening = marker.commandType === 'record_opening_settlement'
   const isSettlement = marker.commandType === 'record_financial_settlement'
+  const isReversal = marker.commandType === 'reverse_financial_settlement'
   const targetId = marker.obligationId ?? null
   const isOtherObligation = viewedObligationId !== null && targetId !== viewedObligationId
   const method = attempt?.payload.paymentMethod
   const obligationMethod = obligationAttempt?.payload.paymentMethod
-  const canResend = attempt !== null || obligationAttempt !== null
+  const canResend = attempt !== null || reversalAttempt !== null || obligationAttempt !== null
 
   return (
     <section
@@ -77,11 +78,13 @@ export function PendingFinanceCommandPanel({
             {sendingFirstTime
               ? isSettlement
                 ? 'Enviando pagamento'
-                : isMei ? 'Atualizando central de obrigações' : isFiscal ? 'Enviando configuração fiscal' : isBox ? 'Atualizando caixinhas' : isExpense ? 'Enviando despesa' : isTransfer ? 'Enviando movimento do titular' : isOpening ? 'Enviando movimento de abertura' : 'Enviando obrigação'
+                : isReversal
+                  ? 'Desfazendo pagamento'
+                  : isMei ? 'Atualizando central de obrigações' : isFiscal ? 'Enviando configuração fiscal' : isBox ? 'Atualizando caixinhas' : isExpense ? 'Enviando despesa' : isTransfer ? 'Enviando movimento do titular' : isOpening ? 'Enviando movimento de abertura' : 'Enviando obrigação'
               : 'Confirmação pendente'}
           </h2>
           <p className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-            {isMei ? 'Central de obrigações' : isFiscal ? 'Configuração fiscal' : isBox ? 'Alteração nas caixinhas' : isExpense ? 'Alteração de despesa' : isTransfer ? 'Movimento do titular' : isOpening ? 'Movimento de abertura' : isSettlement ? 'Pagamento de obrigação' : 'Abertura de obrigação'} · tentativa de{' '}
+            {isMei ? 'Central de obrigações' : isFiscal ? 'Configuração fiscal' : isBox ? 'Alteração nas caixinhas' : isExpense ? 'Alteração de despesa' : isTransfer ? 'Movimento do titular' : isOpening ? 'Movimento de abertura' : isSettlement ? 'Pagamento de obrigação' : isReversal ? 'Estorno de pagamento' : 'Abertura de obrigação'} · tentativa de{' '}
             {formatTimestampPtBr(marker.startedAt)}
             {isOtherObligation ? ' · pertence a outra obrigação' : ''}
           </p>
@@ -115,6 +118,33 @@ export function PendingFinanceCommandPanel({
             <dt className="text-xs text-[var(--hm-text-muted)]">Saldo após (prévia)</dt>
             <dd className="text-sm font-bold break-words text-[var(--hm-text)]">
               {formatBrlCents(attempt.balanceAfterCents)}
+            </dd>
+          </div>
+        </dl>
+      ) : reversalAttempt ? (
+        <dl className="grid grid-cols-1 gap-3 tabular-nums min-[380px]:grid-cols-2 lg:grid-cols-4">
+          <div className="min-w-0">
+            <dt className="text-xs text-[var(--hm-text-muted)]">Retorno ao caixa</dt>
+            <dd className="text-sm font-bold break-words text-[var(--hm-text)]">
+              {formatBrlCents(reversalAttempt.amountCents)}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-xs text-[var(--hm-text-muted)]">Pagamento original</dt>
+            <dd className="text-sm font-bold text-[var(--hm-text)]">
+              {formatIsoDatePtBr(reversalAttempt.settlementDate)}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-xs text-[var(--hm-text-muted)]">Saldo após (prévia)</dt>
+            <dd className="text-sm font-bold break-words text-[var(--hm-text)]">
+              {formatBrlCents(reversalAttempt.balanceAfterCents)}
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-xs text-[var(--hm-text-muted)]">Motivo</dt>
+            <dd className="text-sm break-words text-[var(--hm-text)]">
+              {reversalAttempt.payload.reason}
             </dd>
           </div>
         </dl>
@@ -170,7 +200,9 @@ export function PendingFinanceCommandPanel({
         {activity === 'resending'
           ? isSettlement
             ? 'Reenviando o mesmo pagamento...'
-            : 'Reenviando a mesma obrigação...'
+            : isReversal
+              ? 'Reenviando o mesmo estorno...'
+              : 'Reenviando a mesma obrigação...'
           : null}
         {activity === 'checking' ? 'Consultando o servidor...' : null}
         {activity === 'abandoning' ? 'Cancelando a tentativa...' : null}
@@ -203,7 +235,11 @@ export function PendingFinanceCommandPanel({
                 onClick={() => void controller.resend()}
                 className={SECONDARY_BUTTON}
               >
-                {isSettlement ? 'Reenviar mesmo pagamento' : 'Reenviar mesma obrigação'}
+                {isSettlement
+                  ? 'Reenviar mesmo pagamento'
+                  : isReversal
+                    ? 'Reenviar mesmo estorno'
+                    : 'Reenviar mesma obrigação'}
               </button>
             ) : null}
             <>

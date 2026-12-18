@@ -24,6 +24,8 @@ import type { WarrantyCostReportReader } from '../../sales/warrantyCosts'
 import { WarrantyCostReportPanel } from './WarrantyCostReportPanel'
 import type { IncomeStatementReader } from '../../finance/incomeStatement'
 import { IncomeStatementPanel } from './IncomeStatementPanel'
+import type { MonthlyEquityReader } from '../../finance/monthlyEquity'
+import { MonthlyEquityPanel } from './MonthlyEquityPanel'
 
 const FALLBACK_SESSION_USER_SCOPE = '__session__'
 
@@ -44,6 +46,7 @@ export interface AnalyticsScreenProps extends Omit<AnalyticsSectionProps, 'busin
   readonly performanceService?: Bi03AnalyticsService | null
   readonly queryWarrantyCostReport?: WarrantyCostReportReader
   readonly queryIncomeStatement?: IncomeStatementReader
+  readonly queryMonthlyEquity?: MonthlyEquityReader
   readonly initialRankingsQuery?: Bi02RankingQuery
   readonly initialRankingMetric?: Bi02RankingMetric
   readonly initialPerformanceView?: Bi03PerformanceViewState
@@ -58,6 +61,7 @@ export function AnalyticsScreen({
   performanceService,
   queryWarrantyCostReport,
   queryIncomeStatement,
+  queryMonthlyEquity,
   initialRankingsQuery,
   initialRankingMetric,
   initialPerformanceView,
@@ -79,13 +83,14 @@ export function AnalyticsScreen({
       : initialRankingsQuery !== undefined && rankingsService != null
         ? 'rankings'
         : 'monthly'
-  const [view, setView] = useState<'monthly' | 'income' | 'rankings' | 'performance' | 'simulator' | 'warranties'>(initialView)
+  const [view, setView] = useState<'monthly' | 'income' | 'equity' | 'rankings' | 'performance' | 'simulator' | 'warranties'>(initialView)
   const [rankingsVisited, setRankingsVisited] = useState(initialView === 'rankings')
   const [performanceVisited, setPerformanceVisited] = useState(initialView === 'performance')
   const [simulatorVisited, setSimulatorVisited] = useState(false)
   const [warrantiesVisited, setWarrantiesVisited] = useState(false)
   const [incomeVisited, setIncomeVisited] = useState(false)
   const [incomeMonth, setIncomeMonth] = useState<CompetenceMonthKey | undefined>()
+  const [equityVisited, setEquityVisited] = useState(false)
   const [recentSummary, setRecentSummary] = useState<RecentMonthsSummary | null>(null)
 
   const rankingsOpen = view === 'rankings' && rankingsService != null
@@ -93,7 +98,8 @@ export function AnalyticsScreen({
   const simulatorOpen = view === 'simulator'
   const warrantiesOpen = view === 'warranties' && queryWarrantyCostReport !== undefined
   const incomeOpen = view === 'income' && queryIncomeStatement !== undefined
-  const monthlyOpen = !incomeOpen && !rankingsOpen && !performanceOpen && !simulatorOpen && !warrantiesOpen
+  const equityOpen = view === 'equity' && queryMonthlyEquity !== undefined
+  const monthlyOpen = !incomeOpen && !equityOpen && !rankingsOpen && !performanceOpen && !simulatorOpen && !warrantiesOpen
   const navButton =
     'min-h-11 rounded-lg px-3 py-2 text-sm font-semibold text-[var(--hm-text-secondary)] aria-pressed:bg-[var(--hm-action-soft)] aria-pressed:text-[var(--hm-action-soft-text)]'
 
@@ -105,6 +111,8 @@ export function AnalyticsScreen({
         </button>
         {queryIncomeStatement && <button type="button" className={navButton} aria-pressed={incomeOpen}
           onClick={() => { setIncomeVisited(true); setView('income') }}>Resultado do mês</button>}
+        {queryMonthlyEquity && <button type="button" className={navButton} aria-pressed={equityOpen}
+          onClick={() => { setEquityVisited(true); setView('equity') }}>Patrimônio</button>}
         {rankingsService ? (
           <button
             type="button"
@@ -160,6 +168,10 @@ export function AnalyticsScreen({
       {incomeVisited && queryIncomeStatement && <div hidden={!incomeOpen}>
         <IncomeStatementPanel key={incomeMonth} companyId={props.companyId} today={businessDate} initialMonth={incomeMonth}
           query={queryIncomeStatement} onSessionExpired={props.onSessionExpired} />
+      </div>}
+      {equityVisited && queryMonthlyEquity && <div hidden={!equityOpen}>
+        <MonthlyEquityPanel companyId={props.companyId} today={businessDate}
+          query={queryMonthlyEquity} onSessionExpired={props.onSessionExpired} />
       </div>}
       {rankingsVisited && rankingsService ? (
         <div hidden={!rankingsOpen}>

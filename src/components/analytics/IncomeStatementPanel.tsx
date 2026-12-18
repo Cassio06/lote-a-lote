@@ -11,6 +11,7 @@ import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, SECONDARY_BUTTON } from '../finance
 const label = FIELD_LABEL + ' flex min-w-0 flex-col gap-1.5'
 const card = 'hm-surface-subtle min-w-0 rounded-xl p-3.5'
 const muted = 'text-sm text-[var(--hm-text-secondary)]'
+const duplicateChargeWarning = 'Taxa ou frete lançado na venda e também como despesa? Confira para não contar duas vezes.'
 
 /** `total` marca subtotais; `optional` só aparece quando há valor no período ou no anterior. */
 const LINES: readonly { key: MoneyKey; name: string; total?: true; optional?: true }[] = [
@@ -127,7 +128,8 @@ function Statement({ months, period, mode }: {
   mode: PeriodMode
 }) {
   const within = ([first, last]: [string, string]) => sumMonths(months.filter(m => m.month >= first && m.month <= last))
-  const current = within(period.current)
+  const currentMonths = months.filter(m => m.month >= period.current[0] && m.month <= period.current[1])
+  const current = sumMonths(currentMonths)
   const previous = within(period.previous)
   const empty = LINES.every(({ key }) => cents(current[key]) === 0n)
   const gaps = gapMessages(current)
@@ -152,6 +154,10 @@ function Statement({ months, period, mode }: {
       <ul className="flex min-w-0 flex-col divide-y divide-[var(--hm-border)]">
         {lines.map(({ key, name, total }) => {
           const change = compareCents(current[key], previous[key])
+          const warn = (key === 'feesCents' || key === 'freightCents') && currentMonths.some(month => {
+            const general = cents(month.generalCharges?.[key] ?? '0')
+            return general > 0n && cents(month[key]) > general
+          })
           return <li key={key} aria-label={name} className={`min-w-0 py-2 ${total ? 'font-bold' : ''}`}>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
               <span className="min-w-0 break-words">
@@ -162,6 +168,7 @@ function Statement({ months, period, mode }: {
             <p className="text-xs font-normal break-words text-[var(--hm-text-secondary)] tabular-nums">
               Antes: {money(previous[key])} · Diferença: {signedMoney(change.difference)} ({change.percent ?? 'sem base para %'})
             </p>
+            {warn && <p className="mt-1 break-words text-xs text-[var(--hm-attention)]">{duplicateChargeWarning}</p>}
           </li>
         })}
       </ul>

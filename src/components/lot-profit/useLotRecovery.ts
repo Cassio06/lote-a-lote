@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { Bi03AnalyticsService, LotProfitEntry } from '../../analytics'
 
 export type LotRecoveryState =
@@ -6,18 +6,24 @@ export type LotRecoveryState =
   | { readonly status: 'error' }
   | { readonly status: 'ready'; readonly entries: ReadonlyMap<string, LotProfitEntry> }
 
-type Settled = { readonly service: Bi03AnalyticsService; readonly companyId: string; readonly state: LotRecoveryState }
+type Settled = {
+  readonly service: Bi03AnalyticsService
+  readonly companyId: string
+  readonly revision: number
+  readonly state: LotRecoveryState
+}
 
 /**
- * Uma única leitura do BI-03 para a tela inteira; a lista aparece sem esperar por ela.
- * `service` indefinido desliga o recurso (devolve `null`); `null` com `serviceLoading` espera o serviço.
+ * Compartilha a leitura do BI-03 entre lista e detalhe. Refresh invalida a leitura anterior.
  */
 export function useLotRecovery(
   service: Bi03AnalyticsService | null | undefined,
   serviceLoading: boolean,
   companyId: string,
-): LotRecoveryState | null {
+) {
   const [settled, setSettled] = useState<Settled | null>(null)
+  const [revision, setRevision] = useState(0)
+  const refresh = useCallback(() => setRevision(previous => previous + 1), [])
 
   useEffect(() => {
     if (!service) return
@@ -36,12 +42,16 @@ export function useLotRecovery(
       } catch {
         // Falha de leitura vira "indisponível"; a lista segue funcionando.
       }
-      if (active) setSettled({ service, companyId, state })
+      if (active) setSettled({ service, companyId, revision, state })
     })()
     return () => { active = false }
-  }, [service, companyId])
+  }, [service, companyId, revision])
 
-  if (service === undefined) return null
-  if (service === null) return serviceLoading ? { status: 'loading' } : { status: 'error' }
-  return settled?.service === service && settled.companyId === companyId ? settled.state : { status: 'loading' }
+  let state: LotRecoveryState | null = { status: 'loading' }
+  if (service === undefined) state = null
+  else if (service === null && !serviceLoading) state = { status: 'error' }
+  else if (settled?.service === service && settled.companyId === companyId && settled.revision === revision) {
+    state = settled.state
+  }
+  return { state, refresh }
 }

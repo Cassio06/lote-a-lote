@@ -90,6 +90,7 @@ const CANONICAL_CASH_DIRECTION_BY_ORIGIN: Record<CashEntryOrigin, 'inflow' | 'ou
   acquisition_freight: 'outflow',
   direct_item_cost: 'outflow',
   general_expense: 'outflow',
+  general_expense_reversal: 'inflow',
   reservation_receipt: 'inflow',
   reservation_refund: 'outflow',
   sale_receipt: 'inflow',

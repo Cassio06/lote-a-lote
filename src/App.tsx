@@ -104,6 +104,7 @@ import { createFiscalRevenueReader } from './finance/supabaseFiscalRevenue'
 import { createMeiObligationsReader } from './finance/supabaseMeiObligations'
 import { createWarrantyCostReportReader } from './sales/supabaseWarrantyCostReport'
 import { createIncomeStatementReader } from './finance/supabaseIncomeStatement'
+import { createMonthlyEquityReader } from './finance/supabaseMonthlyEquity'
 import type { FinanceService } from './finance/types'
 import {
   clearAllPendingReservationCommandMarkers,
@@ -448,6 +449,10 @@ function AppContent({
   const [activeSection, setActiveSection] = useState<NavSectionId>('inicio')
   const [focusFiscalLimit, setFocusFiscalLimit] = useState(false)
   const [stockFeed, setStockFeed] = useState<HomeStockFeed>()
+  const [confirmedOpeningCash, setConfirmedOpeningCash] = useState<{
+    scope: string
+    service: Bi04DashboardService
+  } | null>(null)
   const [focusMeiObligations, setFocusMeiObligations] = useState(false)
   const [financeClosingDestination, setFinanceClosingDestination] = useState<FinanceClosingDestination>()
   const mainRef = useRef<HTMLElement>(null)
@@ -617,6 +622,10 @@ function AppContent({
   const analyticsService = analyticsResource.value
   const queryIncomeStatement = useMemo(
     () => sharedSupabaseClient ? createIncomeStatementReader(sharedSupabaseClient) : undefined,
+    [sharedSupabaseClient],
+  )
+  const queryMonthlyEquity = useMemo(
+    () => sharedSupabaseClient ? createMonthlyEquityReader(sharedSupabaseClient) : undefined,
     [sharedSupabaseClient],
   )
   const queryWarrantyCostReport = useMemo(
@@ -1877,8 +1886,16 @@ function AppContent({
     authenticatedUserId && authenticatedCompanyId
       ? `${authenticatedUserId}:${authenticatedCompanyId}`
       : null
+  const handleOpeningCashReport = useCallback((confirmed: boolean) => {
+    setConfirmedOpeningCash(confirmed && analyticsScope && dashboardService
+      ? { scope: analyticsScope, service: dashboardService }
+      : null)
+  }, [analyticsScope, dashboardService])
 
   // A visão guardada pertence a um par usuário/empresa: qualquer outra sessão a descarta.
+  if (confirmedOpeningCash !== null && confirmedOpeningCash.scope !== analyticsScope) {
+    setConfirmedOpeningCash(null)
+  }
   if (dashboardView !== null && dashboardView.scopeKey !== analyticsScope) {
     setDashboardView(null)
   }
@@ -2438,6 +2455,8 @@ function AppContent({
             {activeSection === 'inicio' && (
               <HomeIndicators companyId={company.companyId} timezone={company.timezone}
                 queryCashBoxes={queryCashBoxes} queryFiscalRevenue={queryFiscalRevenue} stockFeed={dashboardService ? stockFeed : undefined}
+                openingCashConfirmed={confirmedOpeningCash?.scope === analyticsScope &&
+                  confirmedOpeningCash.service === dashboardService}
                 onSessionExpired={handleSessionExpired} onOpen={(target: HomeIndicatorTarget) => {
                   handleSelectNavSection(target === 'stock' ? 'estoque' : 'financeiro')
                   if (target === 'meiLimit') setFocusFiscalLimit(true)
@@ -2470,6 +2489,7 @@ function AppContent({
                 onOpenStockItem={openHomeStockItem}
                 onRefreshStock={refreshStock}
                 onStockReport={setStockFeed}
+                onOpeningCashReport={handleOpeningCashReport}
                 categoryOptions={ITEM_CATEGORY_SUGGESTIONS}
                 onSessionExpired={handleSessionExpired}
                 onNavigate={handleDashboardLink}
@@ -2804,6 +2824,7 @@ function AppContent({
                 service={analyticsService}
                 queryWarrantyCostReport={queryWarrantyCostReport}
                 queryIncomeStatement={queryIncomeStatement}
+                queryMonthlyEquity={queryMonthlyEquity}
                 rankingsService={rankingsService}
                 initialRankingsQuery={destination?.rankings?.query}
                 initialRankingMetric={destination?.rankings?.metric}

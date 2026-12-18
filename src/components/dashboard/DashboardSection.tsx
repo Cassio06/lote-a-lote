@@ -88,6 +88,7 @@ export interface DashboardSectionProps {
   readonly onRefreshStock?: () => void
   /** Devolve ao shell o estoque do recorte padrão, que alimenta o cartão Estoque do Início. */
   readonly onStockReport?: (feed: HomeStockFeed) => void
+  readonly onOpeningCashReport?: (confirmed: boolean) => void
   readonly reservationsService?: Pick<ReservationsService, 'listReservations'> | null
   readonly onOpenReservations?: (filter: TodayReservationFilter) => void
   /** Entrega do arquivo exportado; o padrão é o download do navegador. */
@@ -170,6 +171,7 @@ function Workspace({
   onOpenStockItem,
   onRefreshStock,
   onStockReport,
+  onOpeningCashReport,
   reservationsService,
   onOpenReservations,
   onDownload = downloadFile,
@@ -258,19 +260,21 @@ function Workspace({
     onSessionExpiredRef.current()
   }, [])
   const stockSection = report?.stockAndAlerts
+  const retryStockReport = useCallback(() => setReloadToken(previous => previous + 1), [])
   useEffect(() => {
     if (!onStockReport) return
-    if (stockSection) {
-      // Com filtro aplicado o estoque deixa de ser o da empresa inteira: o cartão mantém o último valor.
-      if (stockSection.filterScope.appliedFilters.length > 0) return
-      if (stockSection.status !== 'unavailable') {
-        onStockReport({ companyId, status: 'ready', stock: stockSection })
-        return
-      }
-    }
-    if (error) onStockReport({ companyId, status: 'error', retry: () => setReloadToken((previous) => previous + 1) })
-    else onStockReport({ companyId, status: 'loading' })
-  }, [companyId, error, onStockReport, stockSection])
+    // Com filtro aplicado o estoque deixa de ser o da empresa inteira: o cartão mantém o último valor.
+    if (stockSection?.filterScope.appliedFilters.length) return
+    if (error || stockSection?.status === 'unavailable') {
+      onStockReport({ companyId, status: 'error', retry: retryStockReport })
+    } else if (stockSection) {
+      onStockReport({ companyId, status: 'ready', stock: stockSection, retry: retryStockReport })
+    } else onStockReport({ companyId, status: 'loading' })
+  }, [companyId, error, onStockReport, retryStockReport, stockSection])
+  const openingCashConfirmed = !error && Boolean(report?.finance.cashPosition.openingCashBalance)
+  useEffect(() => {
+    onOpeningCashReport?.(openingCashConfirmed)
+  }, [onOpeningCashReport, openingCashConfirmed])
   const { state: monthlyProfit, retry: retryMonthlyProfit } = useMonthlyProfit({
     service, companyId, reloadToken, onSessionExpired: reportSessionExpired,
   })

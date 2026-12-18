@@ -37,6 +37,7 @@ import type {
 } from '../../finance/types'
 import { downloadFile } from '../../app/downloadFile'
 import { buildFinanceCsv } from '../../finance/financeCsv'
+import { UNCONFIRMED_OPENING_CASH_NOTE } from '../../finance/cashBoxes'
 import { CashBoxes } from './CashBoxes'
 import type { FinanceClosingDestination } from './FinanceSection'
 import { OwnerTransferForm, OwnerTransfersPanel } from './OwnerTransfers'
@@ -1091,7 +1092,7 @@ export function FinanceOverviewView({
               hint: <InfoHint label="Sobre o caixa registrado">
                 {data.hasOpeningBalance
                   ? 'Entradas efetivas menos saídas efetivas registradas para toda a empresa.'
-                  : 'Entradas efetivas menos saídas efetivas de toda a empresa. Sem saldo inicial conferido, esse total não é o saldo do banco.'}
+                  : 'Entradas efetivas menos saídas efetivas de toda a empresa. ' + UNCONFIRMED_OPENING_CASH_NOTE}
               </InfoHint> },
             { label: 'Saídas com os filtros atuais', value: formatBrlCents(data.cashFiltered.totalOutflowsCents),
               note: `${plural(data.cashFiltered.entryCount, 'movimento', 'movimentos')} · entradas ${formatBrlCents(data.cashFiltered.totalInflowsCents)}`,
@@ -1259,7 +1260,7 @@ export function FinanceOverviewView({
                             </span>
                           </p>
                           <p className="text-sm break-words text-[var(--hm-text)]">{entry.description}</p>
-                          {entry.entryOrigin === 'general_expense' && <p className="text-xs">{categoryName(entry.expenseCategory)}</p>}
+                          {(entry.entryOrigin === 'general_expense' || entry.entryOrigin === 'general_expense_reversal') && <p className="text-xs">{categoryName(entry.expenseCategory)}</p>}
                         </>
                       ) },
                       { label: "Valor", numeric: true, cell: (entry) => <span className={`text-sm font-semibold tabular-nums sm:text-right ${entry.entryDirection === 'outflow' ? 'text-[var(--hm-text)]' : 'text-[var(--hm-gain)]'}`}><span aria-hidden="true">{entry.entryDirection === 'outflow' ? '−' : '+'}{formatBrlCents(entry.amountCents)}</span></span> },
