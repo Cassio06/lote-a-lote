@@ -481,7 +481,7 @@ describe('MVP-02 · export_company_financial_entries no Supabase real', () => {
       },
     })
     for (const item of ob.data!.items) {
-      expect(Object.keys(item).sort()).toEqual([...OBLIGATION_FIELDS].sort())
+      expect(Object.keys(item).sort()).toEqual([...OBLIGATION_FIELDS, 'competence_date'].sort())
     }
     expect(ob.data!.items.map((i) => i.description)).toEqual(
       expect.arrayContaining(['Energia da loja', 'Internet', 'Obrigação a liquidar parcialmente']),
