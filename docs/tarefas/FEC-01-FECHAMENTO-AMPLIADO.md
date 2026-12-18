@@ -24,3 +24,7 @@ O fechamento mensal do BI-01 já tem evidência e histórico. Antes de fechar, o
 - Se necessária, migration aditiva `20261218140000_fec01_closing_checklist.sql`, sem begin ou commit próprios. Leituras do dono, RLS forçada, escritas por RPC security definer com begin e complete idempotentes. Dados preservados, tabelas append-only e correção por estorno.
 - Dinheiro em centavos (bigint). Tema escuro D-26, 320 px sem rolagem horizontal, alvos de 44 px e pt-BR simples. Sem menus novos.
 - Relatório em até 10 linhas com arquivos, testes, limitações e SHA. Decisão de produto em aberto encerra a execução com relato em três linhas.
+
+## Classificação aprovada
+
+Compras com rateio pendente e tratável bloqueiam, assim como os bloqueios existentes. Venda sem custo, compra de custo desconhecido, contas a pagar (inclusive DAS), contas a receber, despesas sem categoria e as demais lacunas do contrato exigem conferência e justificativa. O faturamento mantém a regra de atenção acima de 80%.
