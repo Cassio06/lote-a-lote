@@ -1,3 +1,4 @@
+import type { OpenPayables } from './payables'
 import type { FiscalInput, FiscalRevenue } from './fiscalRevenue'
 import type { MeiInput, MeiObligations } from './meiObligations'
 import type { BoxInput, BoxStatement } from './cashBoxes'
@@ -672,6 +673,7 @@ export type FinanceExport =
     })
 
 export interface FinanceService {
+  queryPayables?(companyId: string): Promise<FinanceResult<OpenPayables>>
   queryExpenses?(companyId: string, month: string): Promise<FinanceResult<ExpenseStatement>>
   manageExpense?(input: ExpenseInput): Promise<FinanceResult<string>>
   materializeExpenses?(companyId: string): Promise<FinanceResult<string[]>>

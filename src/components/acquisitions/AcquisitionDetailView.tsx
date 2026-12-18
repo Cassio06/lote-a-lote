@@ -135,6 +135,9 @@ export function AcquisitionDetailView({
   const [state, setState] = useState<DetailState>({ status: 'loading' })
   const [reloadToken, setReloadToken] = useState(0)
   const [banner, setBanner] = useState<string | null>(initialBanner)
+  // Chegada após salvar: o foco vem para o aviso do que aconteceu.
+  const bannerRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (initialBanner) bannerRef.current?.focus() }, [initialBanner])
 
   // Estado do painel de conclusão da primeira alocação pendente
   const [editorOpen, setEditorOpen] = useState(false)
@@ -970,6 +973,8 @@ export function AcquisitionDetailView({
 
       {banner ? (
         <div
+          ref={bannerRef}
+          tabIndex={-1}
           role="status"
           className="hm-badge-gain flex items-start gap-2.5 rounded-xl p-3.5 text-sm leading-relaxed"
         >
@@ -1083,10 +1088,6 @@ export function AcquisitionDetailView({
                 </dd>
               </div>
             </dl>
-
-            <p className="text-xs text-[var(--hm-text-muted)]">
-              ID da aquisição: <span className="font-mono break-all">{detail.acquisition.id}</span>
-            </p>
 
             {detail.acquisition.notes ? (
               <div className="hm-surface-subtle rounded-xl p-3.5 text-sm text-[var(--hm-text-secondary)]">
@@ -1964,7 +1965,7 @@ export function AcquisitionDetailView({
                       {item.model ? ` ${item.model}` : ''}
                     </p>
                     <p className="mt-1 font-mono text-xs text-[var(--hm-text-muted)]">
-                      {item.sku} · ID: {item.id}
+                      {item.sku}
                     </p>
                   </>
                 ) },
@@ -1990,7 +1991,7 @@ export function AcquisitionDetailView({
                 Histórico de eventos ({detail.events.length})
               </h2>
               <p className="mt-1 text-xs text-[var(--hm-text-secondary)] sm:text-sm">
-                Trilha imutável (append-only) de entrada e alocação das unidades desta aquisição.
+                Tudo o que aconteceu com as unidades desta compra, desde a entrada. Nada é apagado.
               </p>
             </div>
 

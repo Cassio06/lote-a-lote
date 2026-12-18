@@ -65,7 +65,7 @@ function FiscalYear({ year, selectYear, companyId, query, controller, revision, 
   if (failed) return <div className={row}>
     <p role="alert">Não foi possível consultar o limite do regime.</p>
     <button type="button" className={SECONDARY_BUTTON} onClick={() => { setFailed(false); setRetry(retry + 1) }}>
-      Tentar novamente
+      Tentar de novo
     </button>
   </div>
   if (!data) return <p role="status">Consultando faturamento…</p>
@@ -88,10 +88,10 @@ function FiscalYear({ year, selectYear, companyId, query, controller, revision, 
       <p>{data.regime ? <><strong>{fiscalRegimeLabels[data.regime]}</strong> desde {formatIsoDatePtBr(data.startsOn!)}</>
         : 'Sem enquadramento cadastrado para o ano.'}</p>
       <div className={row} aria-label="Ano do faturamento">
-        <button type="button" aria-label="Ano anterior" className={SECONDARY_BUTTON} disabled={locked || data.year <= 1970}
+        <button type="button" aria-label="Ano anterior" className={SECONDARY_BUTTON + ' min-w-11'} disabled={locked || data.year <= 1970}
           onClick={() => selectYear(data.year - 1)}>‹</button>
         <strong className="tabular-nums">{data.year}</strong>
-        <button type="button" aria-label="Próximo ano" className={SECONDARY_BUTTON} disabled={locked || data.year >= 2100}
+        <button type="button" aria-label="Próximo ano" className={SECONDARY_BUTTON + ' min-w-11'} disabled={locked || data.year >= 2100}
           onClick={() => selectYear(data.year + 1)}>›</button>
       </div>
     </div>

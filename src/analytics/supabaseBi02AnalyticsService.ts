@@ -364,7 +364,7 @@ export function createSupabaseBi02AnalyticsService(
         if (error instanceof Bi02RpcError) {
           return mapSupabaseAnalyticsError(error.raw)
         }
-        return mapSupabaseAnalyticsError({ message: error instanceof Error ? error.message : String(error) })
+        return mapSupabaseAnalyticsError({ message: error instanceof Error ? error.message : String(error), local: true })
       }
     },
   }

@@ -192,6 +192,7 @@ export function ManagerialResultPanel({
           title={report ? 'Não foi possível atualizar. Os números abaixo são da última consulta.' : 'Não foi possível carregar o resultado gerencial'}
           message={error}
           onRetry={retry}
+          retryLabel="Tentar de novo"
         />
       ) : null}
 
@@ -284,22 +285,22 @@ function ReportBody({
               ) },
               { label: "Receita", numeric: true, cell: (slice) => (
                 <>
-                  <span className={SMALL}>Receita </span>{formatBrlCents(slice.salesNetRevenueCents)}
+                  {formatBrlCents(slice.salesNetRevenueCents)}
                 </>
               ) },
               { label: "Ajustes", numeric: true, cell: (slice) => (
                 <>
-                  <span className={SMALL}>Ajustes </span>{formatBrlCents(slice.adjustmentsRevenueImpactCents)}
+                  {formatBrlCents(slice.adjustmentsRevenueImpactCents)}
                 </>
               ) },
               { label: "Recuperações", numeric: true, cell: (slice) => (
                 <>
-                  <span className={SMALL}>Recuperações </span>{formatBrlCents(slice.chargeRecoveriesTotalCents)}
+                  {formatBrlCents(slice.chargeRecoveriesTotalCents)}
                 </>
               ) },
               { label: "Perda de descartes", numeric: true, cell: (slice) => (
                 <>
-                  <span className={SMALL}>Perda de descartes </span>{formatBrlCents(slice.disposalKnownLossCents)}
+                  {formatBrlCents(slice.disposalKnownLossCents)}
                   {slice.disposalUnknownCostCount > 0 ? (
                     <span className={`${SMALL} block`}>{`+ ${slice.disposalUnknownCostCount} sem custo apurado`}</span>
                   ) : null}
@@ -307,7 +308,7 @@ function ReportBody({
               ) },
               { label: "Resultado conhecido", numeric: true, cell: (slice) => (
                 <>
-                  <span className={`${SMALL} font-normal`}>Resultado conhecido </span>{formatBrlCents(slice.netKnownManagerialResultCents)}
+                  {formatBrlCents(slice.netKnownManagerialResultCents)}
                 </>
               ) },
             ]}

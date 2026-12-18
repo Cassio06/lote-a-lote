@@ -26,9 +26,9 @@ import {
   describeMoney,
   describePercent,
   describeResultAfterGeneralExpenses,
-  shortFingerprint,
   type MonthRow,
 } from './analyticsModel'
+import { readClosingDraft, saveClosingDraft } from '../../analytics/closingDraftStorage'
 import { Card, EmptyNote, MetricText, Notice, ShortList, Stat, TagList } from './analyticsUi'
 import { ROW_CLASS, SMALL_TEXT, shortId } from './analyticsStyles'
 import { PeriodClosingFlow } from './PeriodClosingFlow'
@@ -80,12 +80,15 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
     },
     headingRef,
   ) {
-    const [closingFlowTargetKey, setClosingFlowTargetKey] = useState<string | null>(null)
+    // `undefined` = ainda não houve clique nesta visita: reabre a conferência que ficou aberta.
+    const [closingFlowTargetKey, setClosingFlowTargetKey] = useState<string | null | undefined>(undefined)
     const closingButtonRef = useRef<HTMLButtonElement>(null)
     const restoreFocusRef = useRef(false)
 
     const currentTargetKey = row && companyId ? `${companyId}:${row.source}:${row.key}` : null
-    const closingFlowOpen = currentTargetKey !== null && closingFlowTargetKey === currentTargetKey
+    const closingFlowOpen = currentTargetKey !== null && (closingFlowTargetKey === undefined
+      ? readClosingDraft(currentTargetKey).open
+      : closingFlowTargetKey === currentTargetKey)
 
     useEffect(() => {
       if (!closingFlowOpen && restoreFocusRef.current) {
@@ -124,6 +127,7 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
 
     const handleCloseFlow = () => {
       restoreFocusRef.current = true
+      if (currentTargetKey) saveClosingDraft(currentTargetKey, { open: false })
       setClosingFlowTargetKey(null)
     }
 
@@ -166,14 +170,6 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
                       ? ' · despesas gerais atestadas'
                       : ' · despesas gerais sem atestação'
                     : ' · legado sem dedução automática'}
-                  {ev.evidenceFingerprint ? (
-                    <>
-                      {' · fingerprint '}
-                      <span className="font-mono" title={ev.evidenceFingerprint}>
-                        {shortFingerprint(ev.evidenceFingerprint)}
-                      </span>
-                    </>
-                  ) : null}
                   .
                 </p>
                 {onGenerateAccountantPackage && (
@@ -199,11 +195,10 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
             <button
               ref={closingButtonRef}
               type="button"
-              onClick={() =>
-                setClosingFlowTargetKey((previous) =>
-                  previous === currentTargetKey ? null : currentTargetKey,
-                )
-              }
+              onClick={() => {
+                if (currentTargetKey) saveClosingDraft(currentTargetKey, { open: !closingFlowOpen })
+                setClosingFlowTargetKey(closingFlowOpen ? null : currentTargetKey)
+              }}
               aria-expanded={closingFlowOpen}
               className={`${needsReReview || row.closingStatus !== 'closed' ? PRIMARY_BUTTON : SECONDARY_BUTTON} min-h-12 w-full sm:w-auto`}
             >

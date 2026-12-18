@@ -824,6 +824,14 @@ function mapSupabaseFinanceError(
   }
 }
 
+const READ_FAILURE = 'Não foi possível carregar agora.'
+
+/** Numa leitura nada foi gravado: a falha de rede não pode falar em operação já registrada. */
+function mapSupabaseReadError(error: Parameters<typeof mapSupabaseFinanceError>[0], fallbackMessage: string) {
+  const result = mapSupabaseFinanceError(error, fallbackMessage)
+  return !result.ok && result.code === 'network' ? { ...result, message: READ_FAILURE } : result
+}
+
 export function createSupabaseFinanceService(client: SupabaseClient): FinanceService {
   return {
     async materializeExpenses(companyId) {
@@ -842,7 +850,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
       const message = 'Não foi possível consultar as despesas.'
       try {
         const { data, error } = await client.rpc('query_expenses', { p_company_id: companyId, p_month: month + '-01' })
-        if (error) return mapSupabaseFinanceError(error, message)
+        if (error) return mapSupabaseReadError(error, message)
         const result = data as ExpenseStatement
         if (result.companyId !== companyId || result.month !== month + '-01' ||
           !Array.isArray(result.expenses) || !Array.isArray(result.templates) ||
@@ -851,7 +859,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         ) return { ok: false, code: 'unknown', message }
         return { ok: true, data: result }
       } catch {
-        return { ok: false, code: 'network', message }
+        return { ok: false, code: 'network', message: READ_FAILURE }
       }
     },
 
@@ -931,7 +939,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         const { data, error } = await client.rpc('query_owner_transfers', {
           p_company_id: companyId, p_start_date: startDate, p_end_date: endDate,
         })
-        if (error) return mapSupabaseFinanceError(error, failure)
+        if (error) return mapSupabaseReadError(error, failure)
         const statement = data as OwnerTransferStatement
         if (statement.companyId !== companyId || statement.startDate !== startDate || statement.endDate !== endDate ||
           !Array.isArray(statement.events) || !statement.events.every(row =>
@@ -952,7 +960,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         }
         return { ok: true, data: statement }
       } catch {
-        return { ok: false, code: 'network', message: failure }
+        return { ok: false, code: 'network', message: READ_FAILURE }
       }
     },
 
@@ -981,7 +989,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         const { data, error } = await client.rpc('query_opening_settlements', {
           p_company_id: companyId, p_position_date: positionDate ?? null,
         })
-        if (error) return mapSupabaseFinanceError(error, failure)
+        if (error) return mapSupabaseReadError(error, failure)
         const statement = data as OpeningStatement
         if (statement.companyId !== companyId || statement.positionDate !== (positionDate ?? statement.businessDate) ||
           !Array.isArray(statement.balances) || !statement.balances.every(row =>
@@ -990,7 +998,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
           )) return { ok: false, code: 'unknown', message: failure }
         return { ok: true, data: statement }
       } catch {
-        return { ok: false, code: 'network', message: failure }
+        return { ok: false, code: 'network', message: READ_FAILURE }
       }
     },
 
@@ -1038,7 +1046,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
           p_acquisition_id: query?.acquisitionId ?? null,
         })
         if (error) {
-          return mapSupabaseFinanceError(error, failure)
+          return mapSupabaseReadError(error, failure)
         }
         const payload = data as RawExportPayload | null
         if (
@@ -1053,7 +1061,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         }
         return { ok: true, data: normalizeExportPayload(payload, kind) }
       } catch (err) {
-        return mapSupabaseFinanceError(
+        return mapSupabaseReadError(
           { message: err instanceof Error ? err.message : String(err) },
           failure,
         )
@@ -1082,7 +1090,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         })
 
         if (error) {
-          return mapSupabaseFinanceError(
+          return mapSupabaseReadError(
             error,
             'Não foi possível carregar o painel financeiro e o caixa desta empresa.',
           )
@@ -1198,7 +1206,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
           },
         }
       } catch (err) {
-        return mapSupabaseFinanceError(
+        return mapSupabaseReadError(
           { message: err instanceof Error ? err.message : String(err) },
           'Não foi possível carregar o painel financeiro e o caixa desta empresa.',
         )
@@ -1218,7 +1226,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         })
 
         if (error) {
-          return mapSupabaseFinanceError(
+          return mapSupabaseReadError(
             error,
             'Não foi possível consultar os custos diretos elegíveis desta empresa.',
           )
@@ -1246,7 +1254,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
           },
         }
       } catch (err) {
-        return mapSupabaseFinanceError(
+        return mapSupabaseReadError(
           { message: err instanceof Error ? err.message : String(err) },
           'Não foi possível consultar os custos diretos elegíveis desta empresa.',
         )
@@ -1265,7 +1273,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         })
 
         if (error) {
-          return mapSupabaseFinanceError(
+          return mapSupabaseReadError(
             error,
             'Não foi possível carregar o relatório gerencial desta empresa.',
           )
@@ -1459,7 +1467,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
           },
         }
       } catch (err) {
-        return mapSupabaseFinanceError(
+        return mapSupabaseReadError(
           { message: err instanceof Error ? err.message : String(err) },
           'Não foi possível carregar o relatório gerencial desta empresa.',
         )
@@ -1477,7 +1485,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
         })
 
         if (error) {
-          return mapSupabaseFinanceError(
+          return mapSupabaseReadError(
             error,
             'Não foi possível carregar o detalhe desta obrigação financeira.',
           )
@@ -1502,7 +1510,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
           },
         }
       } catch (err) {
-        return mapSupabaseFinanceError(
+        return mapSupabaseReadError(
           { message: err instanceof Error ? err.message : String(err) },
           'Não foi possível carregar o detalhe desta obrigação financeira.',
         )

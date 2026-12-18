@@ -243,6 +243,7 @@ export function SaleComposer({
                   {' · '}{formatIsoDatePtBr(review.sale.deliveryDate)}
                 </li>
                 <li><strong>Cliente</strong> · {review.sale.customerName ?? 'Não informado'}</li>
+                <li><strong>Nota fiscal emitida</strong> · {review.sale.invoiceIssued ? 'Sim' : 'Não'}</li>
               </ul>
             ) : (
               <SaleReviewSummary

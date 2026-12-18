@@ -307,7 +307,7 @@ export function ObligationDetailView({
             onClick={() => setReloadToken((previous) => previous + 1)}
             className={PRIMARY_BUTTON}
           >
-            Tentar novamente
+            Tentar de novo
           </button>
         </section>
       ) : null}
@@ -410,7 +410,7 @@ export function ObligationDetailView({
                     : 'Sem vencimento informado'}
                 </dd>
                 <dd className="mt-0.5 text-xs text-[var(--hm-text-secondary)]">
-                  Mês de referência: {formatIsoDatePtBr(obligation.competenceDate)}
+                  Mês de referência: {obligation.competenceDate.slice(5, 7)}/{obligation.competenceDate.slice(0, 4)}
                 </dd>
               </div>
             </dl>
@@ -789,9 +789,8 @@ export function ObligationDetailView({
                                 {reversal.reason ?? ''}
                               </p>
                             ) : null}
-                            <p className="mt-0.5 font-mono text-[11px] text-[var(--hm-text-muted)]">
-                              {isReversal ? 'Entrada no caixa' : 'Saída de caixa'}:{' '}
-                              <span className="break-all">{settlement.cashEntryId}</span>
+                            <p className="mt-0.5 text-[11px] text-[var(--hm-text-muted)]">
+                              {isReversal ? 'Entrada no caixa' : 'Saída de caixa'}
                             </p>
                           </>
                         )

@@ -102,6 +102,7 @@ import { clearAllPendingFinanceCommandMarkers } from './finance/pendingFinanceCo
 import { createCashBoxesReader } from './finance/supabaseCashBoxes'
 import { createFiscalRevenueReader } from './finance/supabaseFiscalRevenue'
 import { createMeiObligationsReader } from './finance/supabaseMeiObligations'
+import { createPayablesReader } from './finance/supabasePayables'
 import { createWarrantyCostReportReader } from './sales/supabaseWarrantyCostReport'
 import { createIncomeStatementReader } from './finance/supabaseIncomeStatement'
 import type { AccountantPackageDeps } from './finance/accountantPackage'
@@ -602,6 +603,10 @@ function AppContent({
   const queryMeiObligations = useMemo(() => {
     if (financeServiceOverride !== undefined) return financeServiceOverride?.queryMeiObligations
     return sharedSupabaseClient ? createMeiObligationsReader(sharedSupabaseClient) : undefined
+  }, [sharedSupabaseClient, financeServiceOverride])
+  const queryPayables = useMemo(() => {
+    if (financeServiceOverride !== undefined) return financeServiceOverride?.queryPayables
+    return sharedSupabaseClient ? createPayablesReader(sharedSupabaseClient) : undefined
   }, [sharedSupabaseClient, financeServiceOverride])
   const reservationsResource = useSectionService(sharedSupabaseClient, reservationsServiceOverride,
     Boolean(authenticatedScope && inventoryService && (activeSection === 'reservas' || pending?.reservations || activeSection === 'inicio')), loadReservations, inventoryService)
@@ -2526,6 +2531,8 @@ function AppContent({
                 stock={homeStock}
                 reservationsService={reservationsService}
                 onOpenReservations={handleOpenReservationsFromDashboard}
+                queryPayables={queryPayables}
+                onOpenPayables={() => handleSelectNavSection('financeiro')}
                 onOpenStockItem={openHomeStockItem}
                 onRefreshStock={refreshStock}
                 onStockReport={setStockFeed}

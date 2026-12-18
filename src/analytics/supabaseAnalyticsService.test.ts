@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createSupabaseAnalyticsService,
+  mapSupabaseAnalyticsError,
   normalizeLegacyDatasetPayload,
   normalizeOperationalDatasetPayload,
 } from './supabaseAnalyticsService'
@@ -14,6 +15,13 @@ function createMockSupabase(rpcImpl: ReturnType<typeof vi.fn>): SupabaseClient {
 }
 
 describe('BI-01 · SupabaseAnalyticsService (unitário)', () => {
+  it('FIX-03 · erro 500 do servidor vira mensagem fixa; validação do app continua visível', () => {
+    expect(mapSupabaseAnalyticsError({ message: 'internal server error' }).message)
+      .toBe('O servidor não conseguiu responder agora. Tente de novo em instantes.')
+    expect(mapSupabaseAnalyticsError({ message: 'Resposta de outra empresa.', local: true }).message)
+      .toBe('Resposta de outra empresa.')
+  })
+
   it('rejeita filtros operacionais na fonte legada sem chamar RPC e devolve código tipado', async () => {
     const rpc = vi.fn()
     const service = createSupabaseAnalyticsService(createMockSupabase(rpc))

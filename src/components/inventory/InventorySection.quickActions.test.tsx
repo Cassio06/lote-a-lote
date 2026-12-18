@@ -147,6 +147,7 @@ describe('InventorySection · ações rápidas na lista', () => {
       }),
     )
     expect(loadPendingTechnicalEventMarker('user-1', 'comp-1')).toBeNull()
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Estoque' })).toHaveFocus())
   })
 
   it('não mostra Liberar quando o serviço não registra eventos técnicos', async () => {

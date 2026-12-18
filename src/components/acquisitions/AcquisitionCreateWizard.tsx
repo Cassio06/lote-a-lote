@@ -175,6 +175,10 @@ export function AcquisitionCreateWizard({
     document.getElementById(`titulo-passo-${step}`)?.focus()
   }, [step])
 
+  // A compra rápida substitui a lista: o foco vem para o título dela.
+  const quickHeadingRef = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { if (quick) quickHeadingRef.current?.focus() }, [quick])
+
   useEffect(() => {
     if (stepError?.field) document.getElementById(stepError.field)?.focus()
   }, [stepError])
@@ -881,7 +885,7 @@ export function AcquisitionCreateWizard({
 
   if (quick) return (
     <div className="grid min-w-0 gap-4">
-      <PageHeader title="Compra rápida" actions={
+      <PageHeader title="Compra rápida" headingRef={quickHeadingRef} actions={
         <button type="button" className={SECONDARY_BUTTON} onClick={onCancel}
           disabled={submitting || checkingServer || abandoningServer}>Voltar às compras</button>
       } />

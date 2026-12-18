@@ -33,6 +33,8 @@ interface Options {
   readonly onMarkersChanged: () => void
   readonly onSessionExpired: () => void
   readonly onReload: () => void
+  /** Chamado após "Liberar", quando o botão usado deixa de existir. */
+  readonly onReleased?: () => void
 }
 
 type BatchReview = { readonly targets: readonly InventoryListItem[] } & (
@@ -137,6 +139,8 @@ export function useInventoryQuickActions(opts: Options) {
     setRowBusyId(null)
     reportOutcome(outcome)
     opts.onReload()
+    // O botão "Liberar" some da linha; o foco vai para o título da tela.
+    opts.onReleased?.()
   }
 
   async function savePriceInline(row: InventoryListItem) {
@@ -207,6 +211,7 @@ export function useInventoryQuickActions(opts: Options) {
     const failedIds = new Set(data.failures.map((failure) => failure.itemId))
     setSelected(failedIds)
     opts.onReload()
+    if (kind === 'release') opts.onReleased?.()
   }
 
   const bulkDisabled = blocked || !ctx

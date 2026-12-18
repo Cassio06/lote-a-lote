@@ -261,7 +261,8 @@ describe('FIN-05 · Desfazer pagamento de despesa geral na ficha da obrigação'
     )
 
     const table = await screen.findByRole('table', { name: 'Pagamentos registrados' })
-    expect(within(table).getByText('cash-out-1')).toBeInTheDocument()
+    expect(within(table).getByText('Saída de caixa')).toBeInTheDocument()
+    expect(table).not.toHaveTextContent('cash-out-1')
     expect(screen.queryByRole('button', { name: 'Desfazer pagamento' })).not.toBeInTheDocument()
   })
 })

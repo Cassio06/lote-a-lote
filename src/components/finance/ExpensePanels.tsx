@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { formatBrlCents, formatCentsForInput, generateIdempotencyKey, parseBrlInputToCents } from '../../domain/acquisitions'
 import { OBLIGATION_STATUS_LABELS } from '../../domain/finance'
 import { shiftMonth, categories, categoryName, type Category, type Expense, type ExpenseChange, type ExpenseStatement, type Template } from '../../finance/expenses'
@@ -59,7 +59,7 @@ function Expenses({ companyId, current, controller, locked, query, month, naviga
 
   if (!statement) return <p role="status">Consultando despesas…</p>
   if (typeof statement === 'string') return <p role="alert">{statement}{' '}
-    <button className={SECONDARY_BUTTON} onClick={retry}>Tentar novamente</button></p>
+    <button className={SECONDARY_BUTTON} onClick={retry}>Tentar de novo</button></p>
 
   const upcoming = shiftMonth(current, 1).slice(0, 7)
   const totals = new Map<string, bigint>()
@@ -78,9 +78,9 @@ function Expenses({ companyId, current, controller, locked, query, month, naviga
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="expenses-heading" className="text-base font-bold">Despesas do mês por categoria</h2>
         <div className="flex items-center gap-2">
-          <button className={SECONDARY_BUTTON} disabled={disabled || month <= '1970-01'} aria-label="Mês anterior das despesas" onClick={() => navigate(-1)}>‹</button>
+          <button className={SECONDARY_BUTTON + ' min-w-11'} disabled={disabled || month <= '1970-01'} aria-label="Mês anterior das despesas" onClick={() => navigate(-1)}>‹</button>
           <span aria-live="polite">{monthLabel(month)}</span>
-          <button className={SECONDARY_BUTTON} disabled={disabled || month >= current} aria-label="Próximo mês das despesas" onClick={() => navigate(1)}>›</button>
+          <button className={SECONDARY_BUTTON + ' min-w-11'} disabled={disabled || month >= current} aria-label="Próximo mês das despesas" onClick={() => navigate(1)}>›</button>
         </div>
       </div>
       <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -156,6 +156,12 @@ function ExpenseForm({ editor, current, locked, cancel, save }: {
   const [category, setCategory] = useState<Category | ''>(das ? 'das_mei' :
     ('expense' in editor ? editor.expense.category : template?.category) ?? '')
   const [error, setError] = useState('')
+  const title = useRef<HTMLHeadingElement>(null)
+  // O botão que abriu o formulário fica desabilitado: o foco vem para o título.
+  useEffect(() => { title.current?.focus() }, [])
+  const heading = das ? 'Novo DAS do MEI' : editor.action === 'create' ? 'Cadastrar despesa fixa'
+    : editor.action === 'edit' ? 'Editar despesa fixa' : editor.action === 'end' ? 'Encerrar despesa fixa'
+      : editor.action === 'skip' ? 'Pular o mês' : 'Categoria da despesa'
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
@@ -184,6 +190,7 @@ function ExpenseForm({ editor, current, locked, cancel, save }: {
       : { action: 'create', startMonth: field('start'), endMonth: endMonth || null, ...schedule })
   }
   return <form onSubmit={submit} className="hm-surface-subtle flex min-w-0 flex-col gap-3 rounded-xl p-3">
+    <h3 ref={title} tabIndex={-1} className="font-bold">{heading}</h3>
     {das && <p>Confira o valor no PGMEI. Ele muda todo ano com o salário mínimo.</p>}
     {template && <p>As despesas já geradas serão mantidas.</p>}
     <fieldset disabled={locked} className="grid min-w-0 gap-3 sm:grid-cols-2">

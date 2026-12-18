@@ -20,6 +20,9 @@ import {
 } from '../../analytics'
 import { resolveCompanyBusinessDate } from '../../app/businessDate'
 import type { ReservationsService } from '../../reservations/types'
+import type { FinanceService } from '../../finance/types'
+import type { OpenPayables } from '../../finance/payables'
+import { countPayables } from './todayPayables'
 import { describeWindow } from '../analytics/analyticsModel'
 import { Card } from '../analytics/analyticsUi'
 import { ReadError } from '../exchanges/exchangeUi'
@@ -90,6 +93,9 @@ export interface DashboardSectionProps {
   readonly onStockReport?: (feed: HomeStockFeed) => void
   readonly onOpeningCashReport?: (confirmed: boolean) => void
   readonly reservationsService?: Pick<ReservationsService, 'listReservations'> | null
+  readonly queryPayables?: FinanceService['queryPayables']
+  /** Abre o Financeiro, onde as contas a pagar são resolvidas. */
+  readonly onOpenPayables?: () => void
   readonly onOpenReservations?: (filter: TodayReservationFilter) => void
   /** Entrega do arquivo exportado; o padrão é o download do navegador. */
   readonly onDownload?: (file: DashboardFile) => void
@@ -174,6 +180,8 @@ function Workspace({
   onOpeningCashReport,
   reservationsService,
   onOpenReservations,
+  queryPayables,
+  onOpenPayables,
   onDownload = downloadFile,
 }: Omit<DashboardSectionProps, 'service'> & { readonly service: Bi04DashboardService; readonly scopeKey: string }) {
   const [query, setQuery] = useState<Bi04DashboardQuery>(() =>
@@ -414,6 +422,7 @@ function Workspace({
           <HomeIndicators result={headerResult!} ignoredFilters={filterList(activeFilterChips(report).map(chip => chip.key))} finance={report.finance} showResult={report.source !== 'reconciled'}
             consolidated={topIsConsolidated} />
           <TodayPanel report={report} onNavigate={onNavigate} stock={stock}
+            queryPayables={queryPayables} onOpenPayables={onOpenPayables}
             companyId={companyId} reservationsService={reservationsService}
             onOpenReservations={onOpenReservations} onSessionExpired={onSessionExpired}
             reloadToken={reloadToken} />
@@ -521,8 +530,10 @@ function Workspace({
 
 function TodayPanel({
   report, onNavigate, stock, companyId, reservationsService, onOpenReservations, onSessionExpired, reloadToken,
+  queryPayables, onOpenPayables,
 }: Pick<DashboardSectionProps,
   'onNavigate' | 'stock' | 'companyId' | 'reservationsService' | 'onOpenReservations' | 'onSessionExpired'
+  | 'queryPayables' | 'onOpenPayables'
 > & { readonly report: Bi04DashboardReport; readonly reloadToken: number }) {
   const readAttention = stock && stock.status !== 'unsupported' ? stock.readAttention : undefined
   const [stockLoad, setStockLoad] = useState<{
@@ -558,6 +569,29 @@ function TodayPanel({
     return () => request.abort()
   }, [companyId, onSessionExpired, reloadToken, reservationsService])
 
+  const [payableLoad, setPayableLoad] = useState<{
+    query: DashboardSectionProps['queryPayables']
+    companyId: string
+    reloadToken: number
+    data: OpenPayables | null
+  } | null>(null)
+  useEffect(() => {
+    if (!queryPayables) return
+    let active = true
+    const finish = (data: OpenPayables | null) => {
+      if (active) setPayableLoad({ query: queryPayables, companyId, reloadToken, data })
+    }
+    void queryPayables(companyId).then((result) => {
+      if (!active) return
+      if (!result.ok && result.code === 'session_expired') onSessionExpired()
+      finish(result.ok ? result.data : null)
+    }, () => finish(null))
+    return () => { active = false }
+  }, [companyId, onSessionExpired, queryPayables, reloadToken])
+  const payablesRead = payableLoad?.query === queryPayables && payableLoad?.companyId === companyId &&
+    payableLoad?.reloadToken === reloadToken ? payableLoad : null
+  const payables = payablesRead?.data ? countPayables(payablesRead.data) : null
+
   const { items, unchecked } = attentionSummary(report)
   const rows: {
     id: string
@@ -565,7 +599,10 @@ function TodayPanel({
     tone: 'action' | 'attention'
     label?: string
     open?: () => void
-  }[] = items.map((item) => ({ ...item, label: item.link.label, open: () => onNavigate(item.link) }))
+  }[] = items
+    // Com a leitura das contas, as vencidas aparecem abaixo, sem repetir a linha do relatório.
+    .filter((item) => !(payables && item.id === 'payables-overdue'))
+    .map((item) => ({ ...item, label: item.link.label, open: () => onNavigate(item.link) }))
   const zeros: string[] = []
   const stockCounts = stockLoad?.readAttention === readAttention && stockLoad?.reloadToken === reloadToken
     ? stockLoad.counts : null
@@ -591,6 +628,19 @@ function TodayPanel({
     'vencimentos próximos', 'Abrir reservas a vencer', onOpenReservations && reserves
       ? () => onOpenReservations({ status: 'open', expiresThrough: reserves.expiresThrough }) : undefined)
   if (report.stockAndAlerts.alerts?.actionableCount === 0) zeros.push('alertas')
+  if (payables) {
+    const openFinance = onOpenPayables
+    const row = (id: string, count: number, one: string, many: string, tone: 'action' | 'attention') => count > 0
+      ? [{ id, text: plural(count, one, many), tone, label: 'Abrir o Financeiro', open: openFinance }] : []
+    // O DAS vai para o topo da lista; atrasar o imposto custa mais que as outras contas.
+    rows.unshift(
+      ...row('das-overdue', payables.dasOverdue, 'DAS do MEI vencido', 'DAS do MEI vencidos', 'attention'),
+      ...row('das-due', payables.dasDue, 'DAS do MEI vence em até 7 dias', 'DAS do MEI vencem em até 7 dias', 'attention'),
+      ...row('payables-late', payables.otherOverdue, 'conta vencida a pagar', 'contas vencidas a pagar', 'attention'),
+      ...row('payables-due', payables.otherDue, 'conta a pagar vence em até 7 dias', 'contas a pagar vencem em até 7 dias', 'action'),
+    )
+    if (Object.values(payables).every((count) => count === 0)) zeros.push('contas a pagar')
+  }
 
   return (
     <section aria-labelledby="hm-dash-today" className={HOME_CARD}>
@@ -605,7 +655,7 @@ function TodayPanel({
                   className={`size-2 shrink-0 rounded-full ${item.id === 'critical-alerts' ? 'bg-[var(--hm-risk)]' : item.tone === 'attention' ? 'bg-[var(--hm-attention)]' : 'bg-[var(--hm-text-muted)]'}`}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className={`block text-sm font-semibold break-words ${item.id === 'reservations-expired' ? 'text-[var(--hm-attention)]' : ''}`}>{item.text}</span>
+                  <span className={`block text-sm font-semibold break-words ${item.id === 'reservations-expired' || item.id.startsWith('das-') ? 'text-[var(--hm-attention)]' : ''}`}>{item.text}</span>
                   {item.open ? <span className="block text-xs text-[var(--hm-text-muted)]">{item.label}</span> : null}
                 </span>
                 {item.open ? <span aria-hidden="true" className="text-[var(--hm-text-muted)]">›</span> : null}
@@ -629,6 +679,9 @@ function TodayPanel({
       {zeros.length ? <p className={MUTED}>Tudo em dia · {zeros.join(', ')}</p> : null}
       {reservationsService && reservationLoad?.reloadToken === reloadToken && !reserves ? (
         <p className={MUTED}>Não foi possível conferir os vencimentos das reservas.</p>
+      ) : null}
+      {payablesRead && !payablesRead.data ? (
+        <p className={MUTED}>Não foi possível conferir as contas a pagar que vencem em até 7 dias.</p>
       ) : null}
       {unchecked.length > 0 ? <p className={MUTED}>Não verificado nesta consulta: {unchecked.join(', ')}.</p> : null}
     </section>
