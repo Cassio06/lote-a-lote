@@ -3,7 +3,7 @@
 
 const FORMULA_TRIGGER_START = /^[=+\-@\t\r]/
 const FORMULA_TRIGGER_AFTER_WHITESPACE = /^[\s\p{Cc}]+[=+\-@]/u
-const PURE_SIGNED_NUMBER = /^-?\d+(?:\.\d+)?$/
+const PURE_SIGNED_NUMBER = /^-?\d+(?:[.,]\d+)?$/
 
 /**
  * Neutraliza injeção de fórmulas em planilhas (CSV/Excel/Calc DDE e fórmulas iniciadas por
