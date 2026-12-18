@@ -70,6 +70,9 @@ import {
   RefreshIcon,
 } from '../Icons'
 import { AllocationStatusBadge } from './AllocationStatusBadge'
+import { LotProfitBlock } from '../lot-profit/LotProfitBlock'
+import { LOT_RECOVERY_LOADING, LOT_RECOVERY_UNAVAILABLE } from '../lot-profit/lotProfitModel'
+import type { LotRecoveryState } from '../lot-profit/useLotRecovery'
 
 interface AcquisitionDetailViewProps {
   readonly supplierUI?: SupplierUI
@@ -85,6 +88,8 @@ interface AcquisitionDetailViewProps {
   readonly onSessionExpired: () => void
   readonly onAllocationCompleted?: () => void
   readonly onPendingMarkerChanged?: () => void
+  /** Recuperação do lote (D-28), lida uma vez pela seção; `null` ou ausente desliga o bloco. */
+  readonly recovery?: LotRecoveryState | null
 }
 
 type DetailState =
@@ -122,6 +127,7 @@ export function AcquisitionDetailView({
   onSessionExpired,
   onAllocationCompleted,
   onPendingMarkerChanged,
+  recovery = null,
 }: AcquisitionDetailViewProps) {
   const { show } = useToast()
   const [confirmation, setConfirmation] = useState<'allocation' | 'obligation' | null>(null)
@@ -1141,6 +1147,16 @@ export function AcquisitionDetailView({
               </div>
             )}
           </section>
+
+          {recovery && detail.acquisition.acquisition_type === 'lot' ? (
+            <div className="hm-surface min-w-0 rounded-2xl p-4 sm:p-5">
+              <LotProfitBlock
+                profit={recovery.status === 'ready' ? recovery.entries.get(acquisitionId) : null}
+                emptyText={recovery.status === 'loading' ? LOT_RECOVERY_LOADING
+                  : recovery.status === 'error' ? LOT_RECOVERY_UNAVAILABLE : 'Indisponível'}
+              />
+            </div>
+          ) : null}
 
           {canAllocate && editorOpen && distributableBaseCents !== null ? (
             <section

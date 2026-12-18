@@ -4,14 +4,15 @@
 
 ## Versão em uso
 
-- Base da aplicação na `main` após o #49 (INI-01); CMP-01 entrou em `9142c7e` (#48). O cartão **Lucro por mês**, integrado no #31, usa a leitura conciliada e mostra o resultado operacional quando a conciliação está indisponível.
+- Base da aplicação na `main` após o #50 (LOT-01); INI-01 entrou em `c4768df` (#49) e CMP-01 em `9142c7e` (#48). O cartão **Lucro por mês**, integrado no #31, usa a leitura conciliada e mostra o resultado operacional quando a conciliação está indisponível.
 - As seis fases do redesenho D-26 foram integradas (#8, #10–#12, #14 e #15). O acabamento #17–#20 e as melhorias #21–#30 incluem navegação móvel, venda rápida, ações de estoque e carregamento de telas sob demanda.
 - O endereço de produção é [lote-a-lote.pages.dev](https://lote-a-lote.pages.dev), com Cloudflare Pages e Supabase na região us-west-2 (Oregon; o plano previa São Paulo, mudança fica para decisão futura). Use essa origem para conferir a configuração de Auth. O PR #16 registra a aplicação da migration VEN-HIST em produção.
 - Cada entrega segue em branch própria. A integração à `main` depende de CI, revisão e autorização de Cássio (D-20).
 
 ## Entregas e validação
 
-- **INI-01 · Indicadores do Início (D-40).** Claude Sonnet (alto), revisado pelo Claude Opus, só frontend. Faixa com Caixa (livre fora das caixinhas), Estoque a custo, Reserva de impostos e situação do MEI. Limitações: o Estoque usa o feed físico do Painel sem filtro; Caixa e Reserva compartilham uma leitura. Integrado em 17/12 (#49). Em andamento: **LOT-01** recuperação do lote na tela de Aquisições (Sonnet, worktree `lot01-recuperacao`). [Contrato](tarefas/INI-01-INDICADORES-DO-INICIO.md)
+- **LOT-01 · Recuperação do lote em Aquisições (D-28).** Claude Sonnet (alto), revisado pelo Claude Opus, só frontend. A lista mostra em cada lote `Recuperado R$ X de R$ Y (Z%)`, barra e situação; o detalhe ganha o bloco "Lucro do lote", extraído de Análises para `src/components/lot-profit/`. Uma só leitura do BI-03 por tela, sem atrasar a lista. Limitação: só compras do tipo lote; a leitura não se refaz sozinha após nova venda. Integrado em 17/12 (#50). [Contrato](tarefas/LOT-01-RECUPERACAO-NAS-AQUISICOES.md)
+- **INI-01 · Indicadores do Início (D-40).** Claude Sonnet (alto), revisado pelo Claude Opus, só frontend. Faixa com Caixa (livre fora das caixinhas), Estoque a custo, Reserva de impostos e situação do MEI. Limitações: o Estoque usa o feed físico do Painel sem filtro; Caixa e Reserva compartilham uma leitura. Integrado em 17/12 (#49, `c4768df`). [Contrato](tarefas/INI-01-INDICADORES-DO-INICIO.md)
 - **CMP-01 · Compra rápida e situações (D-39).** Codex (sol high), revisado pelo Claude. Migration `20261217150000` com patches de contagem conferida em leitores de estoque, alertas, BI-03/BI-04, trocas e retiradas. Integrado em 17/12 (#48, `9142c7e`), migration aplicada antes do merge. [Contrato](tarefas/CMP-01-COMPRA-RAPIDA-E-SITUACOES.md)
 - **GAR-02 · Custo das garantias (D-37).** Codex (sol high), revisado pelo Claude. Migration `20261217140000` (acrescenta `warranty` ao enum de categoria). Limitação: falta estorno de baixa de despesa geral (vale para todas as despesas). Integrado em 17/12 (#47, `b94959c`). [Contrato](tarefas/GAR-02-CUSTO-DAS-GARANTIAS.md)
 - **MENU-01 · Menu enxuto (D-38).** Claude Sonnet (alto), revisado pelo Claude Opus, só frontend. Roteiros E2E alt01, fin01 e neg01–03 adaptados à navegação nova e validados pelo CI. **FOR-01** (#45, `d83f39e`) integrado com a migration `20261217130000` aplicada antes do merge. Integrado em 17/12 (#46, `f9ef00a`). [Contrato](tarefas/MENU-01-MENU-ENXUTO.md)
@@ -27,11 +28,13 @@
 - **BI-05 · Lucro após o lote pago (D-28).** Integrado e publicado em 17/12 (`54f4e01`, código em `b849093`), implementado pelo Codex e revisado pelo Claude. No Início, o lote só entra em "Lucro do mês" e "Lucro por mês" depois que o dinheiro recebido cobre o valor dele. Prejuízo confirmado de lote encerrado é descontado no mês do encerramento. Fechamentos, histórico e rankings seguem por peça, com o nome "Resultado das peças vendidas". CI verde, com os roteiros E2E do Supabase, que acharam e fizeram corrigir um estouro de largura no celular. Limitação: venda vinculada à planilha até o corte pode repetir valor em dezembro, e a tela avisa. [PR #38](https://github.com/Cassio06/lote-a-lote/pull/38) · [CI](https://github.com/Cassio06/lote-a-lote/actions/runs/50150840625) · [Contrato](tarefas/BI-05-LUCRO-APOS-LOTE-PAGO.md)
 - O GitHub Actions voltou a executar os testes da aplicação em 15/12. A regressão reproduzida no Linux fazia a barra de filtros ultrapassar a janela de 320 px em Alertas. [CI que detectou o problema](https://github.com/Cassio06/lote-a-lote/actions/runs/49560060103)
 - **#33 · Filtros móveis.** Correção em `9329200`, com CI Linux verde incluindo os 20 testes de navegador. [PR #33](https://github.com/Cassio06/lote-a-lote/pull/33) · [CI](https://github.com/Cassio06/lote-a-lote/actions/runs/49901166196)
-- **#34 · Lotes ativos.** O cartão distingue principal pago, saldo a pagar e recuperação líquida de caixa. O BI-03 fornece os valores e a cobertura. Código curto do lote e contagem de peças vendidas seguem como propostas. [PR #34](https://github.com/Cassio06/lote-a-lote/pull/34) · [CI](https://github.com/Cassio06/lote-a-lote/actions/runs/49909126912)
-- **#35 · Lucro mensal no CI.** O ensaio cobre corte e venda no mesmo mês e em meses consecutivos. [PR #35](https://github.com/Cassio06/lote-a-lote/pull/35) · [CI](https://github.com/Cassio06/lote-a-lote/actions/runs/49908143841)
 
 ## Operação
 
 - Backup diário ativo no R2 desde 17/12: primeira cópia criptografada enviada e verificada por download ([execução](https://github.com/Cassio06/lote-a-lote/actions/runs/50164019239)). Chave privada só no PC de Cássio. Falta o ensaio de restauração separado previsto na D-13. [Roteiro](IMPLANTACAO.md)
 - A abertura e a aquisição remanescente foram reportadas como confirmadas por Cássio em 13/12. A situação da reserva e da troca de senha ainda precisa de conferência no ambiente autorizado. O aceite físico segue pendente no celular, PC e notebook.
 - A posição líquida completa vale para o dia atual. Fotografias patrimoniais (MIG-04), fotos (EST-04) e exportação integral reimportável estão previstas após o MVP. O CSV de contas a receber cobre as vendas operacionais.
+
+## Próximos passos
+
+- Nada em andamento. Fila: DRE, patrimônio mensal, documentos, fechamento ampliado e pacote do contador; estorno de baixa de despesa geral; ensaio de restauração do backup; revisão independente do Codex para INI-01 e LOT-01.

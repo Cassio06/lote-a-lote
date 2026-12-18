@@ -1,4 +1,3 @@
-import type { LotProfitGap } from '../../../analytics'
 /**
  * Ficha de uma aquisição: capital e caixa, as duas coberturas com datas próprias, resultado por
  * competência, projeção, encerramento, linhagem e o que ficou fora. Tudo lido de `Bi03LotPerformance`.
@@ -14,6 +13,7 @@ import type {
 import { ACQUISITION_TYPE_LABELS } from '../../../domain/acquisitions'
 import { CASH_ENTRY_ORIGIN_LABELS } from '../../../domain/finance'
 import { SECONDARY_BUTTON } from '../../finance/financeStyles'
+import { LotProfitBlock } from '../../lot-profit/LotProfitBlock'
 import { describeMoney, describePercent, monthLabel } from '../analyticsModel'
 import { shortId, SMALL_TEXT } from '../analyticsStyles'
 import { EmptyNote, Notice, ShortList, StateBadge, Stat } from '../analyticsUi'
@@ -161,16 +161,6 @@ function CashEntry({ entry, acquisitionId }: { readonly entry: Bi03ClassifiedCas
   )
 }
 
-const gapText: Record<LotProfitGap, string> = {
-  contracted_amount_missing: 'Falta o valor contratado da compra.',
-  opening_cost_unknown: 'Falta o custo da peça da abertura.',
-  opening_exchange_unresolved: 'A troca da peça da abertura ainda precisa de conferência.',
-  cash_attribution_incomplete: 'Não foi possível dividir todo o caixa entre os lotes.',
-  expense_payment_unproven: 'Há despesa sem pagamento comprovado.',
-  reservation_release_unproven: 'Falta a data de liberação do sinal.',
-  dataset_completeness_unproven: 'A leitura dos dados está incompleta.',
-}
-
 export function LotDetail({ lot, report, headingRef, onClose, onOpenAcquisition }: LotDetailProps) {
   const { recovery, realized, projection, physical, financial, chain, calculation, consideration } = lot
   const paid = recovery.paidPrincipal
@@ -179,7 +169,6 @@ export function LotDetail({ lot, report, headingRef, onClose, onOpenAcquisition 
   const coverageIncomplete = cashReason !== null || principalReason !== null
   const realizedReason = realizedIncompleteReason(lot)
   const profit = report.lotProfit.entries.find(entry => entry.kind === 'acquisition' && entry.id === lot.acquisitionId)
-  const money = (value: bigint | null) => value === null ? 'Indisponível' : formatMoney(value)
   const readReason = report.datasetCompleteness === 'complete' ? null : ('dataset_completeness_unproven' as const)
   // Lançamentos do cálculo, os com parte deste lote (principal, frete) e os sinais das reservas envolvidas.
   const cashIds = new Set(calculation.cashEntryIds)
@@ -242,24 +231,7 @@ export function LotDetail({ lot, report, headingRef, onClose, onOpenAcquisition 
         </Notice>
       ) : null}
 
-      <Block title="Lucro do lote" description="A meta inclui o valor contratado e o frete de entrada.">
-        {profit ? <>
-          <div className="grid min-w-0 gap-3 break-words tabular-nums sm:grid-cols-2 lg:grid-cols-3">
-            <Stat label="Meta">{money(profit.goalCents)}</Stat>
-            <Stat label="Recuperado">{money(profit.recoveredCents)}</Stat>
-            <Stat label="Falta recuperar">{money(profit.remainingCents)}</Stat>
-            <Stat label="Lucro do lote">{money(profit.profitCents)}</Stat>
-            <Stat label="Data em que se pagou">{profit.paidSince ? formatDate(profit.paidSince) : '—'}</Stat>
-            {profit.closedLossCents !== null && (
-              <Stat label="Prejuízo no encerramento" note={profit.closedLossDeducted
-                ? `Descontado em ${formatDate(profit.closedOn!)}` : 'Não confirmado. O valor não foi descontado.'}>
-                {formatMoney(profit.closedLossCents)}
-              </Stat>
-            )}
-          </div>
-          {profit.gaps.length > 0 && <p className="text-sm">Dados parciais. {profit.gaps.map(gap => gapText[gap]).join(' ')}</p>}
-        </> : <p>Indisponível</p>}
-      </Block>
+      <LotProfitBlock profit={profit} />
 
       <Block title="Capital e caixa" description="Contratado, desembolso efetivo, obrigações e recuperação líquida são valores diferentes.">
         <dl className={GRID}>

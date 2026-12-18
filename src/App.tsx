@@ -613,7 +613,7 @@ function AppContent({
     Boolean(authenticatedScope && (activeSection === 'inteligencia')), loadBi02Analytics)
   const rankingsService = rankingsResource.value
   const performanceResource = useSectionService(sharedSupabaseClient, performanceServiceOverride,
-    Boolean(authenticatedScope && (activeSection === 'inteligencia')), loadBi03Analytics)
+    Boolean(authenticatedScope && (activeSection === 'inteligencia' || activeSection === 'aquisicoes')), loadBi03Analytics)
   const performanceService = performanceResource.value
   const stockAlertsResource = useSectionService(sharedSupabaseClient, stockAlertsServiceOverride,
     Boolean(authenticatedScope), loadStockAlerts)
@@ -2604,6 +2604,8 @@ function AppContent({
                 companyId={company.companyId}
                 service={acquisitionsService}
                 financeService={financeService}
+                recoveryService={performanceService}
+                recoveryServiceLoading={performanceResource.loading}
                 initialView={acquisitionsInitialView}
                 initialDetail={recoveredDetail}
                 detailBackLabel={

@@ -2,6 +2,10 @@
 
 ## Em planejamento
 
+### LOT-01 · Recuperação do lote em Aquisições
+
+- A lista de Aquisições mostra quanto cada lote já recuperou, com barra e situação (Lote pago, quanto falta ou prejuízo no encerramento), e o detalhe da compra ganha o bloco "Lucro do lote".
+
 ### INI-01 · Indicadores do Início
 
 - O Início ganhou, no topo, uma faixa com Caixa (e quanto está livre fora das caixinhas), Estoque a custo, Reserva de imposto (com o que falta guardar no ano) e Limite do MEI, com cor pela faixa de aviso. Cada cartão abre a tela que explica o número.

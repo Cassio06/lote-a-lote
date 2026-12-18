@@ -2,13 +2,17 @@ import type { AcquisitionSummary } from '../../acquisitions/types'
 import { ACQUISITION_TYPE_LABELS, formatBrlCents, formatIsoDatePtBr } from '../../domain/acquisitions'
 import { AllocationStatusBadge } from './AllocationStatusBadge'
 import { DataTable } from '../ui/DataTable'
+import { LotRecoveryLine } from '../lot-profit/LotRecoveryLine'
+import type { LotRecoveryState } from '../lot-profit/useLotRecovery'
 
 interface AcquisitionListProps {
   readonly items: readonly AcquisitionSummary[]
   readonly onOpen: (id: string) => void
+  /** Recuperação dos lotes (D-28); `null` ou ausente esconde a linha. */
+  readonly recovery?: LotRecoveryState | null
 }
 
-export function AcquisitionList({ items, onOpen }: AcquisitionListProps) {
+export function AcquisitionList({ items, onOpen, recovery = null }: AcquisitionListProps) {
   return (
     <DataTable
       label="Compras"
@@ -25,6 +29,9 @@ export function AcquisitionList({ items, onOpen }: AcquisitionListProps) {
             <span className="block text-xs text-[var(--hm-text-secondary)]">
               {ACQUISITION_TYPE_LABELS[acquisition.acquisition_type]}
             </span>
+            {recovery && acquisition.acquisition_type === 'lot' && (
+              <LotRecoveryLine title={acquisition.title} acquisitionId={acquisition.id} recovery={recovery} />
+            )}
           </>
         ) },
         { label: 'Mês de referência', cell: ({ acquisition }) => formatIsoDatePtBr(acquisition.competence_date) },
