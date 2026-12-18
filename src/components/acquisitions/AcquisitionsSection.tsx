@@ -15,7 +15,9 @@ import type {
   AcquisitionsService,
   CreateAcquisitionResult,
 } from '../../acquisitions/types'
+import type { Bi03AnalyticsService } from '../../analytics'
 import type { FinanceService } from '../../finance/types'
+import { useLotRecovery } from '../lot-profit/useLotRecovery'
 import { AlertTriangleIcon, CheckCircleIcon, PlusIcon, RefreshIcon } from '../Icons'
 import { AcquisitionCreateWizard } from './AcquisitionCreateWizard'
 import { AcquisitionDetailView } from './AcquisitionDetailView'
@@ -44,6 +46,9 @@ interface AcquisitionsSectionProps {
   } | null
   readonly onSessionExpired: () => void
   readonly onPendingMarkerChanged?: () => void
+  /** Leitura do BI-03 para mostrar a recuperação dos lotes (D-28). Ausente: sem recuperação na tela. */
+  readonly recoveryService?: Bi03AnalyticsService | null
+  readonly recoveryServiceLoading?: boolean
 }
 
 type ViewMode =
@@ -91,9 +96,12 @@ function AcquisitionsContent({
   initialReconcileFeedback = null,
   onSessionExpired,
   onPendingMarkerChanged,
+  recoveryService,
+  recoveryServiceLoading = false,
   supplierUI,
 }: AcquisitionsSectionProps & { supplierUI?: SupplierUI }) {
   const { show } = useToast()
+  const recovery = useLotRecovery(recoveryService, recoveryServiceLoading, companyId)
   const [confirmation, setConfirmation] = useState<boolean>(false)
   const [pendingMarker, setPendingMarker] = useState<PendingCommandMarker | null>(() =>
     loadPendingCommandMarker(userId, companyId),
@@ -435,6 +443,7 @@ function AcquisitionsContent({
         onOpenObligation={onOpenObligation}
         onSessionExpired={onSessionExpired}
         onPendingMarkerChanged={syncPendingMarker}
+        recovery={recovery}
       />
     )
   }
@@ -647,6 +656,7 @@ function AcquisitionsContent({
           <AcquisitionList
             items={listState.items}
             onOpen={(acquisitionId) => setView({ kind: 'detail', acquisitionId })}
+            recovery={recovery}
           />
 
           {listState.hasMore ? (
