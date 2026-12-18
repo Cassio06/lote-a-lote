@@ -17,6 +17,8 @@ import { AnalyticsSection, type AnalyticsSectionProps } from './AnalyticsSection
 import { Bi03AcquisitionPerformancePanel, type Bi03PerformanceViewState } from './acquisition-performance'
 import { hasPeriodClosingWriteSupport } from './pendingPeriodClosingController'
 import { Bi02RankingsPanel } from './rankings'
+import { GrowthSimulatorPanel } from './simulator/GrowthSimulatorPanel'
+import type { RecentMonthsSummary } from './simulator/recentMonths'
 
 const FALLBACK_SESSION_USER_SCOPE = '__session__'
 
@@ -68,15 +70,16 @@ export function AnalyticsScreen({
       : initialRankingsQuery !== undefined && rankingsService != null
         ? 'rankings'
         : 'monthly'
-  const [view, setView] = useState<'monthly' | 'rankings' | 'performance'>(initialView)
+  const [view, setView] = useState<'monthly' | 'rankings' | 'performance' | 'simulator'>(initialView)
   const [rankingsVisited, setRankingsVisited] = useState(initialView === 'rankings')
   const [performanceVisited, setPerformanceVisited] = useState(initialView === 'performance')
-
-  if (!rankingsService && !performanceUserId) return <AnalyticsSection {...props} businessDate={businessDate} />
+  const [simulatorVisited, setSimulatorVisited] = useState(false)
+  const [recentSummary, setRecentSummary] = useState<RecentMonthsSummary | null>(null)
 
   const rankingsOpen = view === 'rankings' && rankingsService != null
   const performanceOpen = view === 'performance' && performanceUserId !== undefined
-  const monthlyOpen = !rankingsOpen && !performanceOpen
+  const simulatorOpen = view === 'simulator'
+  const monthlyOpen = !rankingsOpen && !performanceOpen && !simulatorOpen
   const navButton =
     'min-h-11 rounded-lg px-3 py-2 text-sm font-semibold text-[var(--hm-text-secondary)] aria-pressed:bg-[var(--hm-action-soft)] aria-pressed:text-[var(--hm-action-soft-text)]'
 
@@ -112,9 +115,20 @@ export function AnalyticsScreen({
             Desempenho das aquisições
           </button>
         ) : null}
+        <button
+          type="button"
+          className={navButton}
+          aria-pressed={simulatorOpen}
+          onClick={() => {
+            setSimulatorVisited(true)
+            setView('simulator')
+          }}
+        >
+          Simulador
+        </button>
       </nav>
       <div hidden={!monthlyOpen}>
-        <AnalyticsSection {...props} businessDate={businessDate} />
+        <AnalyticsSection {...props} businessDate={businessDate} onRecentMonthsChange={setRecentSummary} />
       </div>
       {rankingsVisited && rankingsService ? (
         <div hidden={!rankingsOpen}>
@@ -141,6 +155,11 @@ export function AnalyticsScreen({
             onSessionExpired={props.onSessionExpired}
             onOpenAcquisition={onOpenAcquisitionFromPerformance}
           />
+        </div>
+      ) : null}
+      {simulatorVisited ? (
+        <div hidden={!simulatorOpen}>
+          <GrowthSimulatorPanel recentSummary={recentSummary} />
         </div>
       ) : null}
     </div>

@@ -199,3 +199,60 @@ describe('BI-04 · entradas de destinos em AnalyticsScreen', () => {
     expect(screen.queryByRole('button', { name: 'Rankings' })).toBeNull()
   })
 })
+
+describe('SIM-01 · simulador em AnalyticsScreen', () => {
+  it('oferece o Simulador sem serviços extras, abre sob demanda e mantém a visão mensal montada', async () => {
+    const user = userEvent.setup()
+    window.localStorage.removeItem('lote-a-lote:simulador-crescimento:v1')
+    render(
+      <AnalyticsScreen
+        userId={USER_ID}
+        companyId={FIXTURE_COMPANY_ID}
+        timezone="America/Sao_Paulo"
+        service={createFixtureAnalyticsService()}
+        onSessionExpired={vi.fn()}
+      />,
+    )
+
+    const nav = within(screen.getByRole('navigation', { name: 'Seções da Inteligência' }))
+    expect(nav.getByRole('button', { name: 'Visão mensal' })).toHaveAttribute('aria-pressed', 'true')
+    expect(nav.queryByRole('button', { name: 'Rankings' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Simulador de crescimento' })).not.toBeInTheDocument()
+
+    await user.click(nav.getByRole('button', { name: 'Simulador' }))
+    expect(nav.getByRole('button', { name: 'Simulador' })).toHaveAttribute('aria-pressed', 'true')
+    expect(nav.getByRole('button', { name: 'Visão mensal' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('heading', { name: 'Simulador de crescimento' })).toBeVisible()
+
+    await user.click(nav.getByRole('button', { name: 'Visão mensal' }))
+    expect(screen.getByRole('heading', { name: 'Simulador de crescimento', hidden: true })).not.toBeVisible()
+    window.localStorage.removeItem('lote-a-lote:simulador-crescimento:v1')
+  })
+
+  it('oferece a média dos últimos meses só quando a visão mensal tem meses completos', async () => {
+    const user = userEvent.setup()
+    window.localStorage.removeItem('lote-a-lote:simulador-crescimento:v1')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-07-12T15:00:00.000Z'))
+    try {
+      render(
+        <AnalyticsScreen
+          userId={USER_ID}
+          companyId={FIXTURE_COMPANY_ID}
+          timezone="America/Sao_Paulo"
+          service={createFixtureAnalyticsService()}
+          onSessionExpired={vi.fn()}
+        />,
+      )
+      await screen.findByRole('heading', { name: 'Série mensal' })
+      await user.click(screen.getByRole('button', { name: 'Simulador' }))
+      const useRecent = await screen.findByRole('button', { name: 'Usar meus últimos 3 meses' })
+      await user.click(useRecent)
+      const [revenue] = screen.getAllByLabelText('Faturamento mensal (R$)')
+      expect([(revenue as HTMLInputElement).value, (screen.getAllByLabelText('Margem bruta (%)')[0] as HTMLInputElement).value]).toEqual(['4.380,00', '32,95'])
+    } finally {
+      vi.useRealTimers()
+      window.localStorage.removeItem('lote-a-lote:simulador-crescimento:v1')
+    }
+  })
+})
