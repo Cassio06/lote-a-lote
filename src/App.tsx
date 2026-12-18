@@ -2849,6 +2849,7 @@ function AppContent({
                 focusFiscalLimit={focusFiscalLimit}
                 focusMeiObligations={focusMeiObligations}
                 closingDestination={financeClosingDestination}
+                onClosingDestinationConsumed={() => setFinanceClosingDestination(undefined)}
                 initialQuery={destination?.finance}
                 onOpenAcquisition={handleOpenOriginAcquisitionFromFinance}
                 onOpenInventoryItem={handleOpenOriginInventoryItemFromFinance}
@@ -2886,6 +2887,10 @@ function AppContent({
                 onOpenInventoryItem={handleOpenInventoryItemFromAnalytics}
                 onOpenAcquisition={handleOpenAcquisitionFromAnalytics}
                 onOpenChecklistTarget={handleOpenClosingChecklistTarget}
+                onGenerateAccountantPackage={(month) => {
+                  handleSelectNavSection('financeiro')
+                  setFinanceClosingDestination({ target: 'accountant_package', month })
+                }}
               />
             ) : activeSection === 'importacao' ? (
               <MigrationSection

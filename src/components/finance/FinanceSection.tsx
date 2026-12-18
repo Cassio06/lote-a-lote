@@ -14,7 +14,7 @@ import { PendingFinanceCommandPanel } from './PendingFinanceCommandPanel'
 import { getPendingFinanceController } from './pendingFinanceController'
 
 export interface FinanceClosingDestination {
-  readonly target: 'payables' | 'das' | 'expenses' | 'expense_receipts' | 'tax_reserve' | 'mei_revenue' | 'opening'
+  readonly target: 'payables' | 'das' | 'expenses' | 'expense_receipts' | 'tax_reserve' | 'mei_revenue' | 'opening' | 'accountant_package'
   readonly month: string
 }
 
@@ -28,6 +28,7 @@ export interface FinanceSectionProps {
   readonly focusFiscalLimit?: boolean
   readonly focusMeiObligations?: boolean
   readonly closingDestination?: FinanceClosingDestination
+  readonly onClosingDestinationConsumed?: () => void
   /** Recorte inicial opcional (intervalo de caixa, origem e situação da obrigação). */
   readonly initialQuery?: FinanceQuery
   readonly onOpenAcquisition?: (acquisitionId: string) => void
@@ -72,6 +73,7 @@ function FinanceWorkspace({
   focusFiscalLimit = false,
   focusMeiObligations = false,
   closingDestination,
+  onClosingDestinationConsumed,
   initialQuery,
   onOpenAcquisition,
   onOpenInventoryItem,
@@ -193,6 +195,7 @@ function FinanceWorkspace({
           revision={snapshot.revision}
           focusMeiObligations={focusMeiObligations}
           closingDestination={closingDestination}
+          onClosingDestinationConsumed={onClosingDestinationConsumed}
           query={query}
           onQueryChange={setQuery}
           restoreFocusId={returnFocusId}

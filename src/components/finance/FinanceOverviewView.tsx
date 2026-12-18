@@ -64,6 +64,7 @@ interface FinanceOverviewViewProps {
   readonly revision: number
   readonly focusMeiObligations?: boolean
   readonly closingDestination?: FinanceClosingDestination
+  readonly onClosingDestinationConsumed?: () => void
   readonly query: FinanceQuery
   readonly onQueryChange: (query: FinanceQuery) => void
   readonly restoreFocusId: string | null
@@ -214,6 +215,7 @@ export function FinanceOverviewView({
   revision,
   focusMeiObligations = false,
   closingDestination,
+  onClosingDestinationConsumed,
   query,
   onQueryChange,
   restoreFocusId,
@@ -229,7 +231,9 @@ export function FinanceOverviewView({
   const [draft, setDraft] = useState<FinanceQuery>(query)
   const [filterError, setFilterError] = useState<string | null>(null)
   const [transferOpen, setTransferOpen] = useState(false)
-  const [packageOpen, setPackageOpen] = useState(false)
+  const [packageOptions, setPackageOptions] = useState<{ initialMonth?: string } | null>(
+    () => closingDestination?.target === 'accountant_package' ? { initialMonth: closingDestination.month } : null,
+  )
   const [composer, setComposer] = useState<ComposerMode | null>(null)
   const documentsService = useContext(DocumentsContext)
   const resolvedPackageDeps = useMemo<AccountantPackageDeps>(
@@ -331,6 +335,7 @@ export function FinanceOverviewView({
       das: null,
       mei_revenue: null,
       opening: 'closing-opening',
+      accountant_package: null,
     }
     const id = ids[closingDestination.target]
     if (id) document.getElementById(id)?.focus()
@@ -1248,7 +1253,7 @@ export function FinanceOverviewView({
                   ) : null}
                   <button
                     type="button"
-                    onClick={() => setPackageOpen(true)}
+                    onClick={() => setPackageOptions({})}
                     disabled={exportAnyLoading}
                     className={SECONDARY_BUTTON}
                   >
@@ -1528,14 +1533,18 @@ export function FinanceOverviewView({
           ) : null}
         </>
       ) : null}
-      {data && packageOpen ? (
+      {data && packageOptions ? (
         <AccountantPackageDialog
-          open={packageOpen}
+          open
           companyId={companyId}
           companyName={companyName}
           businessDate={data.businessDate}
+          initialMonth={packageOptions.initialMonth}
           deps={resolvedPackageDeps}
-          onClose={() => setPackageOpen(false)}
+          onClose={() => {
+            setPackageOptions(null)
+            if (closingDestination?.target === 'accountant_package') onClosingDestinationConsumed?.()
+          }}
           onSessionExpired={controller.expireSession}
         />
       ) : null}

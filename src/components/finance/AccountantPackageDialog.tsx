@@ -17,6 +17,7 @@ export interface AccountantPackageDialogProps {
   readonly companyId: string
   readonly companyName: string
   readonly businessDate: string
+  readonly initialMonth?: string
   readonly deps: AccountantPackageDeps
   readonly onClose: () => void
   readonly onSessionExpired: () => void
@@ -76,6 +77,7 @@ export function AccountantPackageDialog({
   companyId,
   companyName,
   businessDate,
+  initialMonth,
   deps,
   onClose,
   onSessionExpired,
@@ -91,7 +93,7 @@ export function AccountantPackageDialog({
   const currentYear = currentMonth.slice(0, 4)
 
   const [mode, setMode] = useState<PeriodMode>('month')
-  const [month, setMonth] = useState(currentMonth)
+  const [month, setMonth] = useState(initialMonth ?? currentMonth)
   const [year, setYear] = useState(currentYear)
   const [fromMonth, setFromMonth] = useState(`${currentYear}-01`)
   const [toMonth, setToMonth] = useState(currentMonth)
