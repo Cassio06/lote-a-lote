@@ -539,8 +539,8 @@ function mapSupabaseInventoryError(
       currentVersion,
       message:
         currentVersion !== undefined
-          ? `Esta unidade foi atualizada em outra operação (versão atual ${currentVersion}). Recarregue os dados antes de confirmar um novo preço.`
-          : 'Esta unidade foi atualizada em outra operação. Recarregue os dados antes de confirmar um novo preço.',
+          ? `Esta unidade foi atualizada em outra operação (versão atual ${currentVersion}). Recarregue os dados antes de confirmar outra mudança.`
+          : 'Esta unidade foi atualizada em outra operação. Recarregue os dados antes de confirmar outra mudança.',
     }
   }
 
@@ -579,6 +579,15 @@ function mapSupabaseInventoryError(
   }
 
   if (code === '22023' || code === '22000') {
+    if (message.includes('inventory status transition not permitted')) {
+      return { ok: false, code: 'status_locked', message: 'Essa mudança não é permitida para a situação atual da unidade.' }
+    }
+    if (message.includes('inventory status reason required')) {
+      return { ok: false, code: 'validation', message: 'Informe o motivo da retirada ou do estorno.' }
+    }
+    if (message.includes('business_date cannot precede the latest status change')) {
+      return { ok: false, code: 'validation', message: 'A data deve ser igual ou posterior à entrada no ciclo e à última mudança de situação.' }
+    }
     if (message.includes('listed price cannot be changed for a unit with status')) {
       return {
         ok: false,
@@ -1417,6 +1426,27 @@ export function createSupabaseInventoryService(
           { message: err instanceof Error ? err.message : String(err) },
           'Não foi possível cancelar o registro técnico anterior no servidor. A trava foi mantida para evitar duplicação.',
         )
+      }
+    },
+
+    async changeInventoryStatus(input) {
+      const fallback = 'Não foi possível confirmar a mudança. Reenvie a mesma tentativa para recuperar o resultado.'
+      try {
+        const { data, error } = await client.rpc('change_inventory_status', {
+          p_company_id: input.companyId,
+          p_idempotency_key: input.idempotencyKey,
+          p_item_id: input.itemId,
+          p_expected_version: input.expectedVersion,
+          p_target_status: input.targetStatus,
+          p_business_date: input.businessDate,
+          p_reason: input.reason,
+        })
+        if (error) return mapSupabaseInventoryError(error, fallback)
+        if (data?.itemId === input.itemId && data.status === input.targetStatus &&
+          data.version === input.expectedVersion + 1) return { ok: true, data: null }
+        return { ok: false, code: 'unknown', message: fallback }
+      } catch {
+        return { ok: false, code: 'network', message: fallback }
       }
     },
 

@@ -115,6 +115,10 @@ function Statement({ query, companyId, month, controller, locked, retry }: Panel
   </div>
   const totals = result.months[month]
   const reversed = new Set(result.events.map(row => row.reversalOf))
+  const products = result.productWithdrawals ?? []
+  const activeProducts = products.filter(row => !row.reversedDate)
+  const productCost = activeProducts.reduce((total, row) => total + BigInt(row.costCents ?? 0), 0n)
+  const missingCosts = activeProducts.filter(row => row.costCents === null).length
   return <>
     <dl className="grid gap-3 sm:grid-cols-2">
       <div><dt className={FIELD_LABEL}>Total retirado</dt>
@@ -122,7 +126,7 @@ function Statement({ query, companyId, month, controller, locked, retry }: Panel
       <div><dt className={FIELD_LABEL}>Total aportado</dt>
         <dd className={title}>{formatBrlCents(BigInt(totals?.contributedCents ?? 0))}</dd></div>
     </dl>
-    {!result.events.length && <p className="text-sm">Nenhuma retirada ou aporte neste mês.</p>}
+    {!result.events.length && <p className="text-sm">Nenhuma retirada ou aporte em dinheiro neste mês.</p>}
     <ul className="divide-y divide-[var(--hm-border)]">
       {result.events.map(row => {
         const origin = row.reversalOf ? `owner_${row.kind}_reversal` as const : `owner_${row.kind}` as const
@@ -155,5 +159,19 @@ function Statement({ query, companyId, month, controller, locked, retry }: Panel
         </li>
       })}
     </ul>
+    <div className="grid min-w-0 gap-2 rounded-xl border border-[var(--hm-border)] p-3">
+      <h3 className="font-semibold">Retirado em produto: {formatBrlCents(productCost)} (custo)</h3>
+      {missingCosts > 0 && <p className="text-sm">Unidades sem custo informado: {missingCosts}.</p>}
+      {products.length > 0 && <ul className="divide-y divide-[var(--hm-border)]">
+        {products.map(row => <li key={row.id} className="flex min-w-0 flex-wrap justify-between gap-2 py-2 text-sm">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <strong>{row.title} · {row.sku}</strong>
+            <p className="text-[var(--hm-text-secondary)]">{formatIsoDatePtBr(row.effectiveDate)} · {row.reason}</p>
+            {row.reversedDate && <p>Estornado em {formatIsoDatePtBr(row.reversedDate)} · {row.reversalReason}</p>}
+          </div>
+          <strong className="tabular-nums">{formatBrlCents(row.costCents === null ? null : BigInt(row.costCents), 'Custo sem dado')}</strong>
+        </li>)}
+      </ul>}
+    </div>
   </>
 }

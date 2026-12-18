@@ -9,7 +9,7 @@ export function InventoryStatusBadge({ status }: InventoryStatusBadgeProps) {
   const toneClass =
     status === 'available'
       ? 'hm-badge-gain'
-      : status === 'sold' || status === 'traded' || status === 'discarded'
+      : status === 'sold' || status === 'traded' || status === 'discarded' || status === 'own_use'
         ? 'hm-surface-subtle text-[var(--hm-text-secondary)]'
         : 'hm-badge-attention'
 

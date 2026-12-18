@@ -1,8 +1,8 @@
+import { createCashBoxesReader } from './supabaseCashBoxes'
 import { createFiscalRevenueReader } from './supabaseFiscalRevenue'
 import { createMeiObligationsReader } from './supabaseMeiObligations'
 import { isFinanceMovement } from './types'
 import { isExpiredSessionError } from '../auth/supabaseSessionError'
-import { boxes, type BoxStatement } from './cashBoxes'
 import { categories, type Category, type ExpenseStatement } from './expenses'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
@@ -818,33 +818,7 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
       return { ok: true, data: data.eventId }
     },
 
-    async queryCashBoxes(companyId, month) {
-      const failure = 'Não foi possível consultar as caixinhas.'
-      try {
-        const { data, error } = await client.rpc('query_cash_boxes', { p_company_id: companyId, p_month: month + '-01' })
-        if (error) return mapSupabaseFinanceError(error, failure)
-        const result = data as BoxStatement
-        if (result.companyId !== companyId || result.month !== month ||
-          ![result.basisPoints, result.januaryRate].every(rate => rate === null ||
-            (Number.isInteger(rate) && rate >= 0 && rate <= 10000)) ||
-          !Array.isArray(result.events) || !result.events.every(row => row.id && boxes.includes(row.source) &&
-            boxes.includes(row.target) && row.source !== row.target && row.effectiveDate.startsWith(month + '-') &&
-            (row.kind === 'transfer' || row.kind === 'use') && parseMoneyCents(row.amountCents) > 0)) {
-          return { ok: false, code: 'unknown', message: failure }
-        }
-        for (const box of boxes) parseAggregateMoneyCents(result.balances[box], { allowNegative: box === 'free' })
-        for (const totals of [result.period, result.year]) {
-          if (totals.recommended !== null) parseAggregateMoneyCents(totals.recommended, { allowNegative: true })
-          parseAggregateMoneyCents(totals.saved, { allowNegative: true })
-          parseAggregateMoneyCents(totals.used)
-          parseAggregateMoneyCents(totals.received)
-        }
-        parseAggregateMoneyCents(result.missing)
-        return { ok: true, data: result }
-      } catch {
-        return { ok: false, code: 'network', message: failure }
-      }
-    },
+    queryCashBoxes: createCashBoxesReader(client),
 
     async manageCashBoxes({ companyId, idempotencyKey, change }) {
       const fields = change.kind === 'rate'
@@ -878,6 +852,14 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
             row.id && (row.kind === 'withdrawal' || row.kind === 'contribution') &&
             row.effectiveDate >= startDate && row.effectiveDate <= endDate && parseMoneyCents(row.amountCents) > 0
           )) return { ok: false, code: 'unknown', message: failure }
+        if (statement.productWithdrawals !== undefined && (!Array.isArray(statement.productWithdrawals) ||
+          !statement.productWithdrawals.every(row =>
+            row.id && row.itemId && row.sku && row.title && row.reason &&
+            row.effectiveDate >= startDate && row.effectiveDate <= endDate &&
+            (row.costCents === null ||
+              (typeof row.costCents === 'string' && parseMoneyCents(row.costCents) >= 0)) &&
+            (row.reversedDate === null || (row.reversedDate >= row.effectiveDate && row.reversalReason))
+          ))) return { ok: false, code: 'unknown', message: failure }
         for (const total of Object.values(statement.months)) {
           parseAggregateMoneyCents(total.withdrawnCents)
           parseAggregateMoneyCents(total.contributedCents)

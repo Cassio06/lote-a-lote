@@ -2,6 +2,20 @@
 
 ## Em planejamento
 
+### LOT-01 · Recuperação do lote em Aquisições
+
+- A lista de Aquisições mostra quanto cada lote já recuperou, com barra e situação (Lote pago, quanto falta ou prejuízo no encerramento), e o detalhe da compra ganha o bloco "Lucro do lote".
+
+### INI-01 · Indicadores do Início
+
+- O Início ganhou, no topo, uma faixa com Caixa (e quanto está livre fora das caixinhas), Estoque a custo, Reserva de imposto (com o que falta guardar no ano) e Limite do MEI, com cor pela faixa de aviso. Cada cartão abre a tela que explica o número.
+- Sem percentual da reserva ou sem limite cadastrado, o cartão pede a configuração. Se uma leitura falhar, só aquele cartão avisa e oferece "Tentar de novo". Não há consulta nem tabela nova: o Estoque usa a leitura do Painel.
+### CMP-01 · Compra rápida e situações da unidade
+
+- Compra rápida cadastra uma unidade em uma tela com pagamento à vista ou vencimento, fornecedor opcional e detalhes recolhidos.
+- Unidades em teste mantêm o custo em estoque e ficam indisponíveis para venda. A retirada para uso próprio retira o custo do estoque e admite estorno com motivo no histórico.
+- Retiradas e aportes mostra o custo das unidades retiradas em cada mês, separado dos movimentos em dinheiro.
+
 ### GAR-02 · Custo real das garantias
 
 - A ficha da venda registra os custos de cada atendimento como despesas de garantia pagas ou a pagar. Despesas abertas e sem baixa podem ser canceladas com motivo.

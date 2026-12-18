@@ -19,6 +19,7 @@ import {
   type QuickOutcome,
 } from './inventoryQuickMutations'
 import { BulkDialog, type BatchKind } from './BulkDialog'
+import { InventoryStatusAction } from './InventoryStatusAction'
 
 interface Options {
   readonly service: InventoryService | null
@@ -423,6 +424,9 @@ export function useInventoryQuickActions(opts: Options) {
             <span>Reservar</span>
           </button>
         ) : null}
+        {service?.changeInventoryStatus && page && <InventoryStatusAction
+          item={item} companyId={companyId} businessDate={page.businessDate} inList locked={blocked}
+          change={service.changeInventoryStatus} onChanged={opts.onReload} onSessionExpired={opts.onSessionExpired} />}
       </div>
     )
   }

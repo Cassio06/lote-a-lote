@@ -76,6 +76,7 @@ const EXITED_STATUSES: ReadonlySet<ItemOperationalStatus> = new Set<ItemOperatio
   'sold',
   'traded',
   'discarded',
+  'own_use',
 ])
 
 const ZERO = 0n

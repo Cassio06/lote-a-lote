@@ -54,7 +54,7 @@ interface AcquisitionsSectionProps {
 type ViewMode =
   | { readonly kind: 'list' }
   | { readonly kind: 'suppliers'; readonly supplierId?: string }
-  | { readonly kind: 'create' }
+  | { readonly kind: 'create'; readonly quick?: boolean }
   | { readonly kind: 'detail'; readonly acquisitionId: string; readonly banner?: string | null; readonly supplierBackId?: string }
 
 type ListState =
@@ -413,6 +413,7 @@ function AcquisitionsContent({
 
     return (
       <AcquisitionCreateWizard
+        quick={view.quick}
         userId={userId}
         companyId={companyId}
         service={service}
@@ -489,6 +490,10 @@ function AcquisitionsContent({
               <RefreshIcon className="h-4 w-4 shrink-0" />
               <span>Atualizar</span>
             </button>
+            <button type="button" className={SECONDARY_BUTTON} disabled={pendingMarker !== null || !service}
+              onClick={() => setView({ kind: 'create', quick: true })}>
+              Compra rápida
+            </button>
             <button
               type="button"
               disabled={pendingMarker !== null}
@@ -496,7 +501,7 @@ function AcquisitionsContent({
               className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--hm-action)] px-4 py-2.5 text-sm font-semibold text-[var(--hm-action-text)] hover:bg-[var(--hm-action-hover)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
             >
               <PlusIcon className="h-4 w-4 shrink-0" />
-              <span>Nova aquisição</span>
+              <span>Nova compra</span>
             </button>
           </>
         }

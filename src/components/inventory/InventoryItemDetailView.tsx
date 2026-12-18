@@ -86,6 +86,7 @@ import {
 } from '../adjustments'
 import { InventoryStatusBadge } from './InventoryStatusBadge'
 import { TechnicalRecordPanel } from './TechnicalRecordPanel'
+import { InventoryStatusAction } from './InventoryStatusAction'
 
 interface InventoryItemDetailViewProps {
   readonly userId: string
@@ -1068,6 +1069,10 @@ export function InventoryItemDetailView({
                         </button>
                       ) : null}
 
+                      {service.changeInventoryStatus && <InventoryStatusAction item={item}
+                        companyId={companyId} businessDate={businessDate} change={service.changeInventoryStatus}
+                        locked={hasExternalPendingLock || pendingTechnicalMarker !== null || reloading}
+                        onChanged={() => { onItemUpdated?.(); triggerReload() }} onSessionExpired={onSessionExpired} />}
                       {!exited && !editorOpen ? (
                         <button
                           type="button"
@@ -1306,7 +1311,7 @@ export function InventoryItemDetailView({
                     <div className="hm-surface-subtle flex items-start gap-2.5 rounded-xl p-3.5 text-xs leading-relaxed text-[var(--hm-text-secondary)]">
                       <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
                       <span>
-                        Unidade em situação terminal (
+                        Unidade fora do estoque (
                         <strong>{OPERATIONAL_STATUS_LABELS[item.operational_status]}</strong>): a
                         edição de preço anunciado fica bloqueada para preservar o histórico da saída.
                       </span>
@@ -1968,6 +1973,9 @@ export function InventoryItemDetailView({
                                   <p className="break-words text-sm font-semibold text-[var(--hm-text)]">
                                     {evt.summary}
                                   </p>
+                                  {evt.event_type === 'status_changed' && typeof evt.details?.reason === 'string' && (
+                                    <p className="break-words text-sm text-[var(--hm-text-secondary)]">Motivo: {evt.details.reason}</p>
+                                  )}
                                   {condChange ? (
                                     <p className="text-xs text-[var(--hm-text-secondary)]">
                                       Condição física: {ITEM_CONDITION_LABELS[condChange.previous]} →{' '}

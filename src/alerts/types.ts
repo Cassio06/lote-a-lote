@@ -149,6 +149,7 @@ export type StockAlertResolutionReason =
   | 'sold'
   | 'traded_out'
   | 'discarded'
+  | 'own_use'
   | 'manual'
   | 'superseded_by_higher_band'
   | 'superseded_by_new_cycle'
@@ -159,6 +160,7 @@ export const STOCK_ALERT_RESOLUTION_REASON_LABELS: Record<StockAlertResolutionRe
   sold: 'Resolvido por venda',
   traded_out: 'Resolvido por saída em troca',
   discarded: 'Resolvido por descarte',
+  own_use: 'Resolvido por retirada para uso próprio',
   manual: 'Resolvido manualmente',
   superseded_by_higher_band: 'Substituído por faixa mais grave no mesmo ciclo',
   superseded_by_new_cycle: 'Encerrado pela abertura de novo ciclo',

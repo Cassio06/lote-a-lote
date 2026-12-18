@@ -132,6 +132,35 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     clearAllPendingFinanceCommandMarkers()
   })
 
+  it.each(['paid_now', 'open'])('envia compra rápida %s em uma tela com o custo integral na unidade', async mode => {
+    const user = userEvent.setup()
+    const { service, spies } = createFakeAcquisitionsService()
+    render(<AcquisitionsSection userId="user-1" companyId="comp-1" service={service} onSessionExpired={vi.fn()} />)
+    await user.click(screen.getByRole('button', { name: 'Compra rápida' }))
+    await user.type(screen.getByLabelText('Título'), 'Placa sintética')
+    await user.type(screen.getByLabelText('Categoria'), 'GPU')
+    await user.type(screen.getByLabelText('Custo (R$)'), '120,01')
+    if (mode === 'open') {
+      await user.selectOptions(screen.getByLabelText('Pagamento'), mode)
+      const due = screen.getByLabelText('Vencimento')
+      await user.type(due, '2027-01-10')
+      expect(due).toHaveValue('2027-01-10')
+    }
+    expect(screen.getByText('Mais detalhes').parentElement).not.toHaveAttribute('open')
+    await user.click(screen.getByText('Mais detalhes'))
+    await user.type(screen.getByLabelText('Frete adicional (R$)'), '9,99')
+    await user.type(screen.getByLabelText('Preço anunciado (R$)'), '175,55')
+    await user.type(screen.getByLabelText('Procedência'), 'Nota sintética')
+    await user.click(screen.getByRole('button', { name: 'Salvar compra' }))
+    expect(spies.createAcquisition).toHaveBeenCalledWith(expect.objectContaining({
+      acquisitionType: 'single_item', allocationMode: 'manual', contractedAmountCents: 12001,
+      directFreightCents: 999, provenanceNote: 'Nota sintética',
+      items: [{ title: 'Placa sintética', category: 'GPU', condition: 'used', allocated_cost_cents: 13000, listed_price_cents: 17555 }],
+      paymentSetup: { supplier: { mode, amount_cents: 13000, counterparty_name: null,
+        ...(mode === 'open' ? { due_date: '2027-01-10' } : { payment_date: expect.any(String), payment_method: 'pix' }) } },
+    }))
+  })
+
   it('exibe estados carregando, erro com recuperação e lista vazia', async () => {
     const user = userEvent.setup()
     const deferred: {

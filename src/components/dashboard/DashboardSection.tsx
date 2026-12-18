@@ -57,6 +57,7 @@ import {
   type FilterDraft,
 } from './dashboardModel'
 import { Fact, MUTED, type Navigate } from './dashboardUi'
+import type { HomeStockFeed } from './homeIndicatorsModel'
 import { CashPanel, StockPanel } from './PositionPanels'
 import { ResultHero, SeriesPanel } from './ResultPanel'
 import { readTodayReservations, type TodayReservationFilter } from './todayReservations'
@@ -85,6 +86,8 @@ export interface DashboardSectionProps {
   readonly stock?: HomeStock
   readonly onOpenStockItem?: (itemId: string) => void
   readonly onRefreshStock?: () => void
+  /** Devolve ao shell o estoque do recorte padrão, que alimenta o cartão Estoque do Início. */
+  readonly onStockReport?: (feed: HomeStockFeed) => void
   readonly reservationsService?: Pick<ReservationsService, 'listReservations'> | null
   readonly onOpenReservations?: (filter: TodayReservationFilter) => void
   /** Entrega do arquivo exportado; o padrão é o download do navegador. */
@@ -166,6 +169,7 @@ function Workspace({
   stock,
   onOpenStockItem,
   onRefreshStock,
+  onStockReport,
   reservationsService,
   onOpenReservations,
   onDownload = downloadFile,
@@ -253,6 +257,20 @@ function Workspace({
     sessionReported.current = true
     onSessionExpiredRef.current()
   }, [])
+  const stockSection = report?.stockAndAlerts
+  useEffect(() => {
+    if (!onStockReport) return
+    if (stockSection) {
+      // Com filtro aplicado o estoque deixa de ser o da empresa inteira: o cartão mantém o último valor.
+      if (stockSection.filterScope.appliedFilters.length > 0) return
+      if (stockSection.status !== 'unavailable') {
+        onStockReport({ companyId, status: 'ready', stock: stockSection })
+        return
+      }
+    }
+    if (error) onStockReport({ companyId, status: 'error', retry: () => setReloadToken((previous) => previous + 1) })
+    else onStockReport({ companyId, status: 'loading' })
+  }, [companyId, error, onStockReport, stockSection])
   const { state: monthlyProfit, retry: retryMonthlyProfit } = useMonthlyProfit({
     service, companyId, reloadToken, onSessionExpired: reportSessionExpired,
   })
