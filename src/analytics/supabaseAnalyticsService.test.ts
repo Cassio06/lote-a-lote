@@ -470,7 +470,7 @@ describe('BI-01 · SupabaseAnalyticsService (unitário)', () => {
           error: null,
         })
       }
-      if (fnName === 'confirm_bi01_period_closing') {
+      if (fnName === 'confirm_bi01_period_closing_with_checklist') {
         return Promise.resolve({
           data: null,
           error: { code: 'P0409', message: 'closing_evidence_stale' },

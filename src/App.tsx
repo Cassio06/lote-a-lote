@@ -60,6 +60,8 @@ import {
 } from './components/alerts/useStockAlertsAppOpenEvaluation'
 import type { StockAlertsViewState } from './components/alerts/StockAlertsSection'
 import type { Bi03PerformanceViewState } from './components/analytics/acquisition-performance'
+import type { OpenClosingChecklistTarget } from './components/analytics/MonthClosingChecklist'
+import type { FinanceClosingDestination } from './components/finance/FinanceSection'
 import { clearAllPendingPeriodClosingCommandMarkers } from './analytics/pendingPeriodClosingCommandStorage'
 import { clearAllPendingDisposalMarkers } from './components/adjustments/pendingDisposalStorage'
 import { clearSaleAdjustmentMarkers, hasPendingCommand, readPendingSections } from './app/pendingCommands'
@@ -453,6 +455,7 @@ function AppContent({
     service: Bi04DashboardService
   } | null>(null)
   const [focusMeiObligations, setFocusMeiObligations] = useState(false)
+  const [financeClosingDestination, setFinanceClosingDestination] = useState<FinanceClosingDestination>()
   const mainRef = useRef<HTMLElement>(null)
   const focusAfterDashboardLink = useRef(false)
   const [dashboardView, setDashboardView] = useState<DashboardViewState | null>(null)
@@ -1325,6 +1328,7 @@ function AppContent({
   const refreshStock = useCallback(() => setStockRevision((revision) => revision + 1), [])
 
   const handleSelectNavSection = useCallback((sectionId: NavSectionId) => {
+    setFinanceClosingDestination(undefined)
     setFocusFiscalLimit(false)
     setFocusMeiObligations(false)
     setDashboardDestination(null)
@@ -1972,6 +1976,35 @@ function AppContent({
     }
   }, [analyticsScope, handleOpenNewAcquisition, handleSelectNavSection])
 
+  const handleOpenClosingChecklistTarget: OpenClosingChecklistTarget = (target, month) => {
+    switch (target) {
+      case 'purchases':
+        handleSelectNavSection('aquisicoes')
+        break
+      case 'sales':
+        handleSelectNavSection('vendas')
+        break
+      case 'receivables':
+        handleDashboardLink({ targetSection: 'vendas', targetView: 'receivables',
+          label: 'Contas a receber', supportedParams: {}, omittedFilters: [] })
+        break
+      case 'inventory':
+        handleSelectNavSection('estoque')
+        setInventoryQuery({ ...DEFAULT_INVENTORY_QUERY, status: 'in_testing' })
+        break
+      case 'income_statement':
+        break
+      default:
+        if (target === 'payables') {
+          handleDashboardLink({ targetSection: 'financeiro', targetView: 'payables',
+            label: 'Contas a pagar', supportedParams: {}, omittedFilters: [] })
+        } else {
+          handleSelectNavSection('financeiro')
+        }
+        setFinanceClosingDestination({ target, month })
+    }
+  }
+
   useEffect(() => {
     if (focusAfterDashboardLink.current) {
       focusAfterDashboardLink.current = false
@@ -2120,6 +2153,7 @@ function AppContent({
     setReturnAcqOrigin(null)
     setReturnItemOrigin(null)
     setSelectedObligationId(null)
+    setFinanceClosingDestination(undefined)
     setReservationsInitialFilter(undefined)
     setReservationsInitialId(null)
     setReservationsInitialItemIds(undefined)
@@ -2814,6 +2848,8 @@ function AppContent({
                 initialObligationId={selectedObligationId}
                 focusFiscalLimit={focusFiscalLimit}
                 focusMeiObligations={focusMeiObligations}
+                closingDestination={financeClosingDestination}
+                onClosingDestinationConsumed={() => setFinanceClosingDestination(undefined)}
                 initialQuery={destination?.finance}
                 onOpenAcquisition={handleOpenOriginAcquisitionFromFinance}
                 onOpenInventoryItem={handleOpenOriginInventoryItemFromFinance}
@@ -2850,6 +2886,11 @@ function AppContent({
                 onOpenSale={handleOpenSaleFromAnalytics}
                 onOpenInventoryItem={handleOpenInventoryItemFromAnalytics}
                 onOpenAcquisition={handleOpenAcquisitionFromAnalytics}
+                onOpenChecklistTarget={handleOpenClosingChecklistTarget}
+                onGenerateAccountantPackage={(month) => {
+                  handleSelectNavSection('financeiro')
+                  setFinanceClosingDestination({ target: 'accountant_package', month })
+                }}
               />
             ) : activeSection === 'importacao' ? (
               <MigrationSection

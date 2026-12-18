@@ -10,6 +10,7 @@ import type {
   Bi02RankingMetric,
   Bi02RankingQuery,
   Bi03AnalyticsService,
+  CompetenceMonthKey,
 } from '../../analytics'
 import { loadPendingPeriodClosingCommandMarker } from '../../analytics/pendingPeriodClosingCommandStorage'
 import { resolveCompanyBusinessDate } from '../../app/businessDate'
@@ -88,6 +89,7 @@ export function AnalyticsScreen({
   const [simulatorVisited, setSimulatorVisited] = useState(false)
   const [warrantiesVisited, setWarrantiesVisited] = useState(false)
   const [incomeVisited, setIncomeVisited] = useState(false)
+  const [incomeMonth, setIncomeMonth] = useState<CompetenceMonthKey | undefined>()
   const [equityVisited, setEquityVisited] = useState(false)
   const [recentSummary, setRecentSummary] = useState<RecentMonthsSummary | null>(null)
 
@@ -152,10 +154,19 @@ export function AnalyticsScreen({
           onClick={() => { setWarrantiesVisited(true); setView('warranties') }}>Garantias</button>}
       </nav>
       <div hidden={!monthlyOpen}>
-        <AnalyticsSection {...props} businessDate={businessDate} onRecentMonthsChange={setRecentSummary} />
+        <AnalyticsSection {...props} businessDate={businessDate} onRecentMonthsChange={setRecentSummary}
+          onOpenChecklistTarget={(target, month) => {
+            if (target === 'income_statement' && queryIncomeStatement) {
+              setIncomeMonth(month)
+              setIncomeVisited(true)
+              setView('income')
+            } else {
+              props.onOpenChecklistTarget?.(target, month)
+            }
+          }} />
       </div>
       {incomeVisited && queryIncomeStatement && <div hidden={!incomeOpen}>
-        <IncomeStatementPanel companyId={props.companyId} today={businessDate}
+        <IncomeStatementPanel key={incomeMonth} companyId={props.companyId} today={businessDate} initialMonth={incomeMonth}
           query={queryIncomeStatement} onSessionExpired={props.onSessionExpired} />
       </div>}
       {equityVisited && queryMonthlyEquity && <div hidden={!equityOpen}>

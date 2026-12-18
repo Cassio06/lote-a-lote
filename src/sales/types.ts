@@ -403,6 +403,7 @@ export interface SaleChargeRecoveryItem {
 
 export interface SaleSummary {
   readonly invoiceIssued?: boolean
+  readonly invoiceReported?: boolean
   readonly id: string
   readonly companyId: string
   readonly status: SaleStatus

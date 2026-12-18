@@ -230,11 +230,17 @@ export function SaleDetailView({
               <ChargeBadge status={sale.chargeSettlementStatus} />
             </div>
             {service.correctSaleInvoice && sale.invoiceIssued !== undefined && <div className="flex flex-wrap items-center gap-2 text-sm">
-              <span>Nota fiscal emitida: <strong>{sale.invoiceIssued ? 'Sim' : 'Não'}</strong></span>
-              <button type="button" className={SECONDARY_BUTTON} disabled={locked || outdated || mode !== null || adjustmentOpen || warrantyOpen}
+              <span>Nota fiscal emitida: <strong>{sale.invoiceReported === false ? 'Não informada' : sale.invoiceIssued ? 'Sim' : 'Não'}</strong></span>
+              <button type="button" className={`${SECONDARY_BUTTON} min-h-11`} disabled={locked || outdated || mode !== null || adjustmentOpen || warrantyOpen}
                 onClick={() => controller.submit({ commandType: 'correct_sale_invoice', payload: {
                   companyId, saleId, invoiceIssued: !sale.invoiceIssued, idempotencyKey: generateIdempotencyKey('correct_sale_invoice'),
                 } })}>{sale.invoiceIssued ? 'Corrigir para sem nota fiscal' : 'Marcar nota fiscal como emitida'}</button>
+              {sale.invoiceReported === false && (
+                <button type="button" className={`${SECONDARY_BUTTON} min-h-11`} disabled={locked || outdated || mode !== null || adjustmentOpen || warrantyOpen}
+                  onClick={() => controller.submit({ commandType: 'correct_sale_invoice', payload: {
+                    companyId, saleId, invoiceIssued: false, idempotencyKey: generateIdempotencyKey('correct_sale_invoice'),
+                  } })}>Marcar que não emiti nota</button>
+              )}
             </div>}
             <StatStrip items={[
               { label: 'Peças', value: sale.itemCount },

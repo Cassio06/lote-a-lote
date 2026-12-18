@@ -15,6 +15,7 @@ interface Props {
   revision: number
   locked: boolean
   focusOnMount: boolean
+  initialYear?: number
 }
 
 const heading = 'font-bold text-[var(--hm-text)]'
@@ -26,7 +27,7 @@ const shortcut = 'Usar R$ 110.000 para o MEI em 2027 (confirme com o contador)'
 type Editor = 'regime' | 'limit' | 'mei' | 'mei-limit'
 
 export function FiscalRevenuePanel(props: Props) {
-  const [year, setYear] = useState<number | null>(null)
+  const [year, setYear] = useState<number | null>(props.initialYear ?? null)
   const title = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     if (props.focusOnMount) title.current?.focus()

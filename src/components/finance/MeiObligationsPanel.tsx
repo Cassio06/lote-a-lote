@@ -26,6 +26,7 @@ interface Props {
   revision: string
   locked: boolean
   focusOnMount: boolean
+  initialMonth?: string
   query: NonNullable<FinanceService['queryMeiObligations']>
   controller: PendingFinanceController
   openObligation: (id: string) => void
@@ -37,10 +38,10 @@ type Editor =
   | { mode: 'confirm'; item: MeiItem & { kind: keyof typeof confirmLabels } }
   | { mode: 'reverse'; id: string }
 
-export function MeiObligationsPanel({ companyId, revision, locked, focusOnMount, query, controller, openObligation, addDas }: Props) {
+export function MeiObligationsPanel({ companyId, revision, locked, focusOnMount, initialMonth, query, controller, openObligation, addDas }: Props) {
   const heading = useRef<HTMLHeadingElement>(null)
   const reportHeading = useRef<HTMLHeadingElement>(null)
-  const [selected, setSelected] = useState<{ month?: string; year?: number }>({})
+  const [selected, setSelected] = useState<{ month?: string; year?: number }>({ month: initialMonth })
   const [retry, setRetry] = useState(0)
   const requestKey = JSON.stringify([companyId, selected, revision, retry])
   const [load, setLoad] = useState<{ key: string; data: MeiObligations | null }>()

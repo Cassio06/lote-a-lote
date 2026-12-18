@@ -13,6 +13,11 @@ import { ObligationDetailView } from './ObligationDetailView'
 import { PendingFinanceCommandPanel } from './PendingFinanceCommandPanel'
 import { getPendingFinanceController } from './pendingFinanceController'
 
+export interface FinanceClosingDestination {
+  readonly target: 'payables' | 'das' | 'expenses' | 'expense_receipts' | 'tax_reserve' | 'mei_revenue' | 'opening' | 'accountant_package'
+  readonly month: string
+}
+
 export interface FinanceSectionProps {
   readonly userId: string
   readonly companyId: string
@@ -22,6 +27,8 @@ export interface FinanceSectionProps {
   readonly initialObligationId?: string | null
   readonly focusFiscalLimit?: boolean
   readonly focusMeiObligations?: boolean
+  readonly closingDestination?: FinanceClosingDestination
+  readonly onClosingDestinationConsumed?: () => void
   /** Recorte inicial opcional (intervalo de caixa, origem e situação da obrigação). */
   readonly initialQuery?: FinanceQuery
   readonly onOpenAcquisition?: (acquisitionId: string) => void
@@ -65,6 +72,8 @@ function FinanceWorkspace({
   initialObligationId = null,
   focusFiscalLimit = false,
   focusMeiObligations = false,
+  closingDestination,
+  onClosingDestinationConsumed,
   initialQuery,
   onOpenAcquisition,
   onOpenInventoryItem,
@@ -159,7 +168,8 @@ function FinanceWorkspace({
       {selectedId === null && service.queryFiscalRevenue && service.manageFiscalSettings && (
         <FiscalRevenuePanel companyId={companyId} query={service.queryFiscalRevenue} controller={controller}
           locked={snapshot.marker !== null || snapshot.activity !== 'idle'} revision={snapshot.revision}
-          focusOnMount={focusFiscalLimit} />
+          focusOnMount={focusFiscalLimit || closingDestination?.target === 'mei_revenue'}
+          initialYear={closingDestination?.target === 'mei_revenue' ? Number(closingDestination.month.slice(0, 4)) : undefined} />
       )}
 
       {selectedId ? (
@@ -184,6 +194,8 @@ function FinanceWorkspace({
           snapshot={snapshot}
           revision={snapshot.revision}
           focusMeiObligations={focusMeiObligations}
+          closingDestination={closingDestination}
+          onClosingDestinationConsumed={onClosingDestinationConsumed}
           query={query}
           onQueryChange={setQuery}
           restoreFocusId={returnFocusId}

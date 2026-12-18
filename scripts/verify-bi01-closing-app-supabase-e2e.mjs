@@ -398,9 +398,32 @@ async function openClosingReview(cdp, ym, buttonText = 'Conferir e fechar mês')
   await waitForText(cdp, `Conferência de fechamento · ${monthLong(ym)}`)
   await waitForCondition(
     cdp,
-    `Boolean(document.body) && !(document.body.innerText || '').includes('Conferindo evidências do mês de referência no servidor') && (document.body.innerText || '').includes('Resumo auditável de fingerprints')`,
+    `Boolean(document.body) && !(document.body.innerText || '').includes('Conferindo evidências do mês de referência no servidor') && (document.body.innerText || '').includes('Detalhes do fechamento')`,
     `revisão carregada para ${monthKey(ym)}`,
   )
+  await expandClosingDetails(cdp)
+}
+
+async function expandClosingDetails(cdp) {
+  await cdp.eval(`(() => {
+    const summary = Array.from(document.querySelectorAll('summary')).find((el) =>
+      el.innerText.trim() === 'Detalhes do fechamento');
+    if (summary && !summary.parentElement.open) summary.click();
+  })()`)
+}
+
+async function acknowledgeChecklist(cdp, note) {
+  const hasAttention = await cdp.eval(`(() => {
+    const box = Array.from(document.querySelectorAll('input[type="checkbox"]')).find((el) =>
+      (el.closest('label')?.innerText || '').includes('Conferi e quero fechar assim'));
+    if (!box) return false;
+    if (!box.checked) box.click();
+    return box.checked;
+  })()`)
+  if (hasAttention || note) {
+    await setFieldByLabel(cdp, hasAttention ? 'Justificativa do fechamento (obrigatória)' : 'Observação do fechamento (opcional)',
+      note ?? 'Pendências registradas na conferência sintética.')
+  }
 }
 
 async function readEvidenceStat(cdp, labelText) {
@@ -890,7 +913,7 @@ async function main() {
       return box.checked;
     })()`)
     if (!attestedExpense) throw new Error('Checkbox de despesas gerais não encontrado em m3')
-    await setFieldByLabel(cdp, 'Observação do fechamento (opcional)', 'Fechamento inicial m3 E2E')
+    await acknowledgeChecklist(cdp, 'Fechamento inicial m3 E2E')
     await clickButton(cdp, 'Confirmar fechamento', 'main')
 
     await waitForText(cdp, `Fechamento confirmado: Fechamento #1 (${monthKey(m3)})`)
@@ -961,9 +984,12 @@ async function main() {
       description: 'Internet retroativa conflito m3',
     })
 
+    await acknowledgeChecklist(cdp)
     cdp.allowExpectedConflictStatus = true
     await clickButton(cdp, 'Confirmar fechamento', 'main')
     await waitForText(cdp, 'As evidências do mês de referência mudaram desde a conferência anterior (conflito)')
+    await waitForText(cdp, 'Detalhes do fechamento')
+    await expandClosingDetails(cdp)
     // Releitura automática deve trazer R$ 170,00 de despesas e projeção R$ 330,00, com checkbox desmarcado!
     await waitForText(cdp, brl(17_000))
     await waitForText(cdp, brl(33_000))
@@ -986,6 +1012,7 @@ async function main() {
       );
       if (box && !box.checked) box.click();
     })()`)
+    await acknowledgeChecklist(cdp)
     await clickButton(cdp, 'Confirmar fechamento', 'main')
     await waitForText(cdp, `Fechamento confirmado: Fechamento #2 (${monthKey(m3)})`)
     await waitForCondition(
@@ -1007,6 +1034,7 @@ async function main() {
     await selectEvidenceMonth(cdp, m4)
     await openClosingReview(cdp, m4, 'Conferir e fechar mês')
     await waitForText(cdp, 'Conjunto vazio verificado: exige confirmação expressa de zero.')
+    await acknowledgeChecklist(cdp)
 
     const confirmDisabledBeforeZero = await cdp.eval(`(() => {
       const btn = Array.from(document.querySelectorAll('button')).find((b) => (b.innerText || '').trim() === 'Confirmar fechamento');
@@ -1095,7 +1123,7 @@ async function main() {
     await selectEvidenceMonth(cdp, m2)
     await openClosingReview(cdp, m2, 'Conferir e fechar mês')
     const secretNoteF5 = 'Nota sigilosa F5 445566 não pode ir para sessionStorage'
-    await setFieldByLabel(cdp, 'Observação do fechamento (opcional)', secretNoteF5)
+    await acknowledgeChecklist(cdp, secretNoteF5)
 
     let droppedM2Once = false
     cdp.allowSimulatedNetworkErrors = true
@@ -1217,6 +1245,7 @@ async function main() {
     // Provoca falha de rede ANTES de chegar ao servidor em m1 para deixar marcador pendente e testar limpeza no Sair.
     await selectEvidenceMonth(cdp, m1)
     await openClosingReview(cdp, m1, 'Conferir e fechar mês')
+    await acknowledgeChecklist(cdp)
     cdp.allowSimulatedNetworkErrors = true
     await cdp.send('Fetch.enable', {
       patterns: [{ urlPattern: `*${CONFIRM_RPC_PATTERN}*`, requestStage: 'Request' }],

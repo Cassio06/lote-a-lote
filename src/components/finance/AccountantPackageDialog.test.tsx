@@ -218,10 +218,11 @@ function createDeps(
   }
 }
 
-function renderFinance(depsOverrides: Partial<AccountantPackageDeps> = {}, serviceOverrides: Partial<FinanceService> = {}) {
+function renderFinance(depsOverrides: Partial<AccountantPackageDeps> = {}, serviceOverrides: Partial<FinanceService> = {}, closedMonth?: string) {
   const service = createFinanceService(serviceOverrides)
   const deps = createDeps(service, depsOverrides)
   const onSessionExpired = vi.fn()
+  const onClosingDestinationConsumed = vi.fn()
   const rendered = render(
     <FinanceSection
       userId="user-1"
@@ -229,11 +230,13 @@ function renderFinance(depsOverrides: Partial<AccountantPackageDeps> = {}, servi
       companyName="Empresa Sintética MEI"
       service={service}
       accountantPackageDeps={deps}
+      closingDestination={closedMonth ? { target: 'accountant_package', month: closedMonth } : undefined}
+      onClosingDestinationConsumed={onClosingDestinationConsumed}
       onSessionExpired={onSessionExpired}
     />,
     { wrapper: ToastProvider },
   )
-  return { service, deps, onSessionExpired, ...rendered }
+  return { service, deps, onSessionExpired, onClosingDestinationConsumed, ...rendered }
 }
 
 describe('AccountantPackageDialog · tela do Pacote do contador (EXP-01)', () => {
@@ -241,6 +244,21 @@ describe('AccountantPackageDialog · tela do Pacote do contador (EXP-01)', () =>
     window.sessionStorage.clear()
     downloadFile.mockReset()
     downloadBinaryFile.mockReset()
+  })
+
+  it('abre com o mês fechado e volta ao mês atual ao abrir pelo Financeiro', async () => {
+    const user = userEvent.setup()
+    const { onClosingDestinationConsumed } = renderFinance({}, {}, '2026-09')
+
+    const dialog = await screen.findByRole('dialog', { name: 'Pacote do contador' })
+    expect(within(dialog).getByLabelText('Mês de referência')).toHaveValue('2026-09')
+    await user.click(within(dialog).getByRole('button', { name: 'Fechar diálogo do pacote do contador' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    // Sem consumir o destino, voltar de um lançamento reabriria o diálogo sozinho.
+    expect(onClosingDestinationConsumed).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: 'Pacote do contador' }))
+    expect(within(screen.getByRole('dialog')).getByLabelText('Mês de referência')).toHaveValue('2026-12')
   })
 
   it('abre o diálogo pelo botão no Financeiro, permite escolher período e baixa o ZIP', async () => {

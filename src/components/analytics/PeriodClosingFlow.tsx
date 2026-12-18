@@ -31,6 +31,7 @@ import {
 } from './analyticsModel'
 import { Notice, Stat } from './analyticsUi'
 import { SMALL_TEXT } from './analyticsStyles'
+import { MonthClosingChecklist, type OpenClosingChecklistTarget } from './MonthClosingChecklist'
 import {
   generatePeriodClosingIdempotencyKey,
   type PendingPeriodClosingController,
@@ -46,6 +47,7 @@ export interface PeriodClosingFlowProps {
   readonly pendingSnapshot: PendingPeriodClosingSnapshot
   readonly onSessionExpired: () => void
   readonly onClose: () => void
+  readonly onOpenChecklistTarget?: OpenClosingChecklistTarget
 }
 
 interface ReviewLoadResult {
@@ -58,10 +60,12 @@ interface AttestationDraft {
   readonly requestKey: string
   readonly zeroActivityVerified: boolean
   readonly generalExpensesCoverageAttested: boolean
+  readonly checklistAcknowledged: boolean
   readonly validationError: string | null
 }
 
 const MAX_NOTE_LENGTH = 1000
+const MAX_JUSTIFICATION_LENGTH = 300
 
 export function PeriodClosingFlow({
   companyId,
@@ -71,6 +75,7 @@ export function PeriodClosingFlow({
   pendingSnapshot,
   onSessionExpired,
   onClose,
+  onOpenChecklistTarget,
 }: PeriodClosingFlowProps) {
   const ids = useId()
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -88,6 +93,7 @@ export function PeriodClosingFlow({
     requestKey: '',
     zeroActivityVerified: false,
     generalExpensesCoverageAttested: false,
+    checklistAcknowledged: false,
     validationError: null,
   })
 
@@ -165,6 +171,8 @@ export function PeriodClosingFlow({
   const loading = load === null || load.requestKey !== requestKey
   const review = loading ? null : load.review
   const loadError = loading ? null : load.error
+  const needsJustification = review?.checklist?.items.some(item => item.status === 'attention') ?? false
+  const noteLimit = needsJustification ? MAX_JUSTIFICATION_LENGTH : MAX_NOTE_LENGTH
 
   // Sempre que a evidência é relida (inclusive após conflito), as atestações voltam desmarcadas.
   const zeroActivityVerified =
@@ -175,6 +183,8 @@ export function PeriodClosingFlow({
       : false
   const validationError =
     attestationDraft.requestKey === requestKey ? attestationDraft.validationError : null
+  const checklistAcknowledged =
+    attestationDraft.requestKey === requestKey && attestationDraft.checklistAcknowledged
 
   function patchAttestation(patch: Partial<Omit<AttestationDraft, 'requestKey'>>) {
     setAttestationDraft((previous) => {
@@ -185,6 +195,7 @@ export function PeriodClosingFlow({
               requestKey,
               zeroActivityVerified: false,
               generalExpensesCoverageAttested: false,
+              checklistAcknowledged: false,
               validationError: null,
             }
       return { ...base, ...patch }
@@ -194,8 +205,12 @@ export function PeriodClosingFlow({
   const hasPendingMarker = pendingSnapshot.marker !== null
   const pendingBusy = pendingSnapshot.activity !== 'idle'
 
+  // Sem a lista conferida não há fechamento por esta tela.
+  const checklist = review?.checklist
+  const canConfirm = Boolean(review?.canClose && checklist && !checklist.blocked)
+
   function handleConfirm() {
-    if (loading || !review || !review.canClose || hasPendingMarker || pendingBusy) {
+    if (loading || !review || !checklist || !canConfirm || hasPendingMarker || pendingBusy) {
       return
     }
     if (review.requiresZeroActivityAttestation && !zeroActivityVerified) {
@@ -206,9 +221,12 @@ export function PeriodClosingFlow({
       return
     }
     const trimmedNote = note.trim()
-    if (trimmedNote.length > MAX_NOTE_LENGTH) {
+    if (needsJustification && (!checklistAcknowledged || !trimmedNote)) {
+      return
+    }
+    if (trimmedNote.length > noteLimit) {
       patchAttestation({
-        validationError: `A observação não pode ultrapassar ${MAX_NOTE_LENGTH} caracteres.`,
+        validationError: `Use até ${noteLimit} caracteres.`,
       })
       return
     }
@@ -227,6 +245,8 @@ export function PeriodClosingFlow({
           ? generalExpensesCoverageAttested
           : false,
         note: trimmedNote.length > 0 ? trimmedNote : null,
+        checklistFingerprint: checklist.fingerprint,
+        checklistAcknowledged,
       },
       competenceKey: review.competenceKey,
       competenceLabel: monthLabelLong(review.competenceKey),
@@ -237,9 +257,10 @@ export function PeriodClosingFlow({
   const confirmDisabled =
     loading ||
     !review ||
-    !review.canClose ||
+    !canConfirm ||
     hasPendingMarker ||
     pendingBusy ||
+    (needsJustification && (!checklistAcknowledged || !note.trim())) ||
     (review.requiresZeroActivityAttestation && !zeroActivityVerified)
 
   return (
@@ -263,10 +284,10 @@ export function PeriodClosingFlow({
           >
             Conferência de fechamento · {row.longLabel}
           </h3>
-          <p className={SMALL_TEXT}>
+          {review?.checklist ? null : <p className={SMALL_TEXT}>
             Fonte: {ANALYTICS_DATA_SOURCE_LABELS[row.source]} · Etapa 1: confira a evidência viva do
             servidor. Etapa 2: confirme o fechamento imutável.
-          </p>
+          </p>}
         </div>
         <button
           type="button"
@@ -297,12 +318,12 @@ export function PeriodClosingFlow({
         </p>
       ) : null}
 
-      {loadError ? (
+      {loadError || (review && !review.checklist) ? (
         <div role="alert" className="hm-surface flex flex-col items-start gap-3 rounded-xl p-4">
           <p className="text-sm font-semibold text-[var(--hm-text)]">
-            Não foi possível ler a evidência atual para fechamento
+            Não foi possível conferir o mês agora
           </p>
-          <p className="text-sm break-words text-[var(--hm-text-secondary)]">{loadError}</p>
+          {loadError && <p className="text-sm break-words text-[var(--hm-text-secondary)]">{loadError}</p>}
           <p className={SMALL_TEXT}>
             Sem leitura válida da evidência vigente, a confirmação permanece bloqueada.
           </p>
@@ -319,23 +340,206 @@ export function PeriodClosingFlow({
 
       {!loading && review ? (
         <div className="flex min-w-0 flex-col gap-4">
-          <div className="hm-surface flex flex-col gap-1.5 rounded-xl p-3.5">
-            <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">
-              Referência temporal no servidor
-            </p>
-            <p className="text-sm break-words text-[var(--hm-text)] tabular-nums">
-              Data de negócio: <strong>{formatIsoDatePtBr(review.businessDate)}</strong> (fuso{' '}
-              <span className="font-mono text-xs">{review.timezone}</span>) · mês em curso:{' '}
-              <strong>{monthLabel(review.currentCompetenceKey)}</strong>
-            </p>
-            <p className={SMALL_TEXT}>
-              {review.isPastMonth
-                ? 'O mês já terminou no fuso horário da empresa.'
-                : 'O fechamento só fica disponível depois que o mês termina no fuso horário da empresa.'}
-            </p>
-          </div>
+          {review.checklist && (
+            <MonthClosingChecklist items={review.checklist.items} month={review.competenceKey}
+              onOpenTarget={onOpenChecklistTarget} />
+          )}
+          <details open={review.checklist ? undefined : true} className="min-w-0">
+            <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">
+              Detalhes do fechamento
+            </summary>
+            <div className="flex min-w-0 flex-col gap-4">
+              <div className="hm-surface flex flex-col gap-1.5 rounded-xl p-3.5">
+                <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">
+                  Referência temporal no servidor
+                </p>
+                <p className="text-sm break-words text-[var(--hm-text)] tabular-nums">
+                  Data de negócio: <strong>{formatIsoDatePtBr(review.businessDate)}</strong> (fuso{' '}
+                  <span className="font-mono text-xs">{review.timezone}</span>) · mês em curso:{' '}
+                  <strong>{monthLabel(review.currentCompetenceKey)}</strong>
+                </p>
+                <p className={SMALL_TEXT}>
+                  {review.isPastMonth
+                    ? 'O mês já terminou no fuso horário da empresa.'
+                    : 'O fechamento só fica disponível depois que o mês termina no fuso horário da empresa.'}
+                </p>
+              </div>
 
-          {review.blockingReasons.length > 0 ? (
+              {review.latestClosing ? (
+                <div className="hm-surface flex flex-col gap-1 rounded-xl p-3.5">
+                  <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">
+                    Último fechamento registrado (#{review.latestClosing.closingSequence ?? 1} ·{' '}
+                    {review.closingHistoryCount} registro(s) no histórico)
+                  </p>
+                  <p className="text-sm break-words text-[var(--hm-text)]">
+                    {review.latestClosing.validationStatus === 'invalidated_by_retroactive_change'
+                      ? 'Invalidado por alteração retroativa.'
+                      : 'Válido.'}{' '}
+                    {review.latestClosing.lastClosedAt
+                      ? `Registrado em ${formatTimestampPtBr(review.latestClosing.lastClosedAt)}.`
+                      : ''}
+                  </p>
+                  {review.latestClosing.invalidationReasons &&
+                  review.latestClosing.invalidationReasons.length > 0 ? (
+                    <ul className="list-disc pl-5 text-xs text-[var(--hm-text-secondary)]">
+                      {review.latestClosing.invalidationReasons.map((reason) => (
+                        <li key={reason}>{describeInvalidationReason(reason, review.source)}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <dl className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 lg:grid-cols-3">
+                <Stat
+                  label="Fatos de atividade"
+                  note={
+                    review.emptyActivitySetVerified
+                      ? 'Conjunto vazio verificado: exige confirmação expressa de zero.'
+                      : 'Vendas, ajustes, recuperações ou descartes no mês de referência.'
+                  }
+                >
+                  {review.evidence.activityFactCount}
+                </Stat>
+
+                <Stat
+                  label="Fatos com custo incompleto"
+                  note={
+                    review.hasIncompleteCost
+                      ? 'Com custo incompleto, o mês fecha mas permanece fora do recorde fechado.'
+                      : 'Cobertura de custo completa para este mês de referência.'
+                  }
+                >
+                  <span
+                    className={
+                      review.evidence.incompleteCostFactCount > 0 ? 'text-[var(--hm-attention)]' : ''
+                    }
+                  >
+                    {review.evidence.incompleteCostFactCount}
+                  </span>
+                </Stat>
+
+                <Stat
+                  label="Resultado das peças vendidas"
+                  note={
+                    review.evidence.realizedProfitCents !== null
+                      ? 'Antes de despesas gerais (base do recorde fechado).'
+                      : review.hasIncompleteCost
+                        ? `Resultado parcial conhecido: ${formatBrlCents(review.evidence.knownManagerialResultCents)}.`
+                        : review.emptyActivitySetVerified
+                          ? 'Sem vendas registradas; zero só vale após atestação expressa.'
+                          : 'Indisponível para este mês de referência.'
+                  }
+                >
+                  {review.evidence.realizedProfitCents !== null ? (
+                    <span
+                      className={
+                        review.evidence.realizedProfitCents < 0n ? 'hm-bi-loss-text' : undefined
+                      }
+                    >
+                      {formatBrlCents(review.evidence.realizedProfitCents)}
+                    </span>
+                  ) : (
+                    <span className="font-normal text-[var(--hm-text-secondary)] italic">
+                      Indisponível
+                    </span>
+                  )}
+                </Stat>
+
+                <Stat
+                  label={
+                    review.source === 'legacy'
+                      ? 'Despesas históricas no mês'
+                      : 'Despesas gerais no mês'
+                  }
+                  note={`${review.evidence.generalExpensesCount} lançamento(s) confirmado(s) no mês de referência.`}
+                >
+                  {formatBrlCents(review.evidence.generalExpensesTotalCents)}
+                </Stat>
+
+                {openingLines(parseOpeningEffects(review.evidence.snapshotSummary.openingEffects)).map(line => (
+                  <Stat key={line.key} label={line.label}>{formatBrlCents(line.amount)}</Stat>
+                ))}
+                {review.source === 'operational' ? (
+                  <Stat
+                    label="Projeção após despesas gerais"
+                    note={
+                      review.wouldComputeResultAfterGeneralExpensesIfAttested
+                        ? 'Calculado no cartão separado somente se você atestar a cobertura das despesas gerais.'
+                        : 'Indisponível enquanto houver custo incompleto no mês de referência.'
+                    }
+                  >
+                    {review.wouldComputeResultAfterGeneralExpensesIfAttested &&
+                    review.evidence.projectedResultAfterGeneralExpensesCents !== null ? (
+                      <span
+                        className={
+                          review.evidence.projectedResultAfterGeneralExpensesCents < 0n
+                            ? 'hm-bi-loss-text'
+                            : undefined
+                        }
+                      >
+                        {formatBrlCents(review.evidence.projectedResultAfterGeneralExpensesCents)}
+                      </span>
+                    ) : (
+                      <span className="font-normal text-[var(--hm-text-secondary)] italic">
+                        Indisponível
+                      </span>
+                    )}
+                  </Stat>
+                ) : null}
+
+                <Stat
+                  label="Elegibilidade ao recorde"
+                  note="O recorde sempre compara apenas resultado das peças vendidas antes de despesas gerais."
+                >
+                  {review.wouldBeRecordEligibleAfterClose ? 'Elegível após fechar' : 'Fora do recorde'}
+                </Stat>
+              </dl>
+
+              {review.source === 'legacy' ? (
+                <Notice tone="action" role="note">
+                  O fechamento registra o mês de referência e a cobertura histórica. O Painel deduz as despesas gerais no resultado consolidado.
+                </Notice>
+              ) : null}
+
+              <div className="hm-surface flex flex-col gap-1.5 rounded-xl p-3.5">
+                <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">
+                  Resumo auditável de fingerprints (SHA-256)
+                </p>
+                <dl className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
+                  <div className="min-w-0">
+                    <dt className="text-[var(--hm-text-secondary)]">Evidência combinada</dt>
+                    <dd
+                      className="font-mono font-semibold break-all text-[var(--hm-text)]"
+                      title={review.evidence.evidenceFingerprint}
+                    >
+                      {shortFingerprint(review.evidence.evidenceFingerprint)}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[var(--hm-text-secondary)]">Atividade</dt>
+                    <dd
+                      className="font-mono break-all text-[var(--hm-text)]"
+                      title={review.evidence.activityFingerprint}
+                    >
+                      {shortFingerprint(review.evidence.activityFingerprint)}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[var(--hm-text-secondary)]">Despesas</dt>
+                    <dd
+                      className="font-mono break-all text-[var(--hm-text)]"
+                      title={review.evidence.generalExpensesFingerprint}
+                    >
+                      {shortFingerprint(review.evidence.generalExpensesFingerprint)}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+          </details>
+
+          {review.blockingReasons.length > 0 && (
             <div className="flex flex-col gap-2">
               {review.blockingReasons.map((reason) => (
                 <Notice key={reason} tone="attention" role="alert">
@@ -343,181 +547,9 @@ export function PeriodClosingFlow({
                 </Notice>
               ))}
             </div>
-          ) : null}
+          )}
 
-          {review.latestClosing ? (
-            <div className="hm-surface flex flex-col gap-1 rounded-xl p-3.5">
-              <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">
-                Último fechamento registrado (#{review.latestClosing.closingSequence ?? 1} ·{' '}
-                {review.closingHistoryCount} registro(s) no histórico)
-              </p>
-              <p className="text-sm break-words text-[var(--hm-text)]">
-                {review.latestClosing.validationStatus === 'invalidated_by_retroactive_change'
-                  ? 'Invalidado por alteração retroativa.'
-                  : 'Válido.'}{' '}
-                {review.latestClosing.lastClosedAt
-                  ? `Registrado em ${formatTimestampPtBr(review.latestClosing.lastClosedAt)}.`
-                  : ''}
-              </p>
-              {review.latestClosing.invalidationReasons &&
-              review.latestClosing.invalidationReasons.length > 0 ? (
-                <ul className="list-disc pl-5 text-xs text-[var(--hm-text-secondary)]">
-                  {review.latestClosing.invalidationReasons.map((reason) => (
-                    <li key={reason}>{describeInvalidationReason(reason, review.source)}</li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
-          ) : null}
-
-          <dl className="grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 lg:grid-cols-3">
-            <Stat
-              label="Fatos de atividade"
-              note={
-                review.emptyActivitySetVerified
-                  ? 'Conjunto vazio verificado: exige confirmação expressa de zero.'
-                  : 'Vendas, ajustes, recuperações ou descartes no mês de referência.'
-              }
-            >
-              {review.evidence.activityFactCount}
-            </Stat>
-
-            <Stat
-              label="Fatos com custo incompleto"
-              note={
-                review.hasIncompleteCost
-                  ? 'Com custo incompleto, o mês fecha mas permanece fora do recorde fechado.'
-                  : 'Cobertura de custo completa para este mês de referência.'
-              }
-            >
-              <span
-                className={
-                  review.evidence.incompleteCostFactCount > 0 ? 'text-[var(--hm-attention)]' : ''
-                }
-              >
-                {review.evidence.incompleteCostFactCount}
-              </span>
-            </Stat>
-
-            <Stat
-              label="Resultado das peças vendidas"
-              note={
-                review.evidence.realizedProfitCents !== null
-                  ? 'Antes de despesas gerais (base do recorde fechado).'
-                  : review.hasIncompleteCost
-                    ? `Resultado parcial conhecido: ${formatBrlCents(review.evidence.knownManagerialResultCents)}.`
-                    : review.emptyActivitySetVerified
-                      ? 'Sem vendas registradas; zero só vale após atestação expressa.'
-                      : 'Indisponível para este mês de referência.'
-              }
-            >
-              {review.evidence.realizedProfitCents !== null ? (
-                <span
-                  className={
-                    review.evidence.realizedProfitCents < 0n ? 'hm-bi-loss-text' : undefined
-                  }
-                >
-                  {formatBrlCents(review.evidence.realizedProfitCents)}
-                </span>
-              ) : (
-                <span className="font-normal text-[var(--hm-text-secondary)] italic">
-                  Indisponível
-                </span>
-              )}
-            </Stat>
-
-            <Stat
-              label={
-                review.source === 'legacy'
-                  ? 'Despesas históricas no mês'
-                  : 'Despesas gerais no mês'
-              }
-              note={`${review.evidence.generalExpensesCount} lançamento(s) confirmado(s) no mês de referência.`}
-            >
-              {formatBrlCents(review.evidence.generalExpensesTotalCents)}
-            </Stat>
-
-            {openingLines(parseOpeningEffects(review.evidence.snapshotSummary.openingEffects)).map(line => (
-              <Stat key={line.key} label={line.label}>{formatBrlCents(line.amount)}</Stat>
-            ))}
-            {review.source === 'operational' ? (
-              <Stat
-                label="Projeção após despesas gerais"
-                note={
-                  review.wouldComputeResultAfterGeneralExpensesIfAttested
-                    ? 'Calculado no cartão separado somente se você atestar a cobertura das despesas gerais.'
-                    : 'Indisponível enquanto houver custo incompleto no mês de referência.'
-                }
-              >
-                {review.wouldComputeResultAfterGeneralExpensesIfAttested &&
-                review.evidence.projectedResultAfterGeneralExpensesCents !== null ? (
-                  <span
-                    className={
-                      review.evidence.projectedResultAfterGeneralExpensesCents < 0n
-                        ? 'hm-bi-loss-text'
-                        : undefined
-                    }
-                  >
-                    {formatBrlCents(review.evidence.projectedResultAfterGeneralExpensesCents)}
-                  </span>
-                ) : (
-                  <span className="font-normal text-[var(--hm-text-secondary)] italic">
-                    Indisponível
-                  </span>
-                )}
-              </Stat>
-            ) : null}
-
-            <Stat
-              label="Elegibilidade ao recorde"
-              note="O recorde sempre compara apenas resultado das peças vendidas antes de despesas gerais."
-            >
-              {review.wouldBeRecordEligibleAfterClose ? 'Elegível após fechar' : 'Fora do recorde'}
-            </Stat>
-          </dl>
-
-          {review.source === 'legacy' ? (
-            <Notice tone="action" role="note">
-              O fechamento registra o mês de referência e a cobertura histórica. O Painel deduz as despesas gerais no resultado consolidado.
-            </Notice>
-          ) : null}
-
-          <div className="hm-surface flex flex-col gap-1.5 rounded-xl p-3.5">
-            <p className="text-xs font-semibold text-[var(--hm-text-secondary)]">
-              Resumo auditável de fingerprints (SHA-256)
-            </p>
-            <dl className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
-              <div className="min-w-0">
-                <dt className="text-[var(--hm-text-secondary)]">Evidência combinada</dt>
-                <dd
-                  className="font-mono font-semibold break-all text-[var(--hm-text)]"
-                  title={review.evidence.evidenceFingerprint}
-                >
-                  {shortFingerprint(review.evidence.evidenceFingerprint)}
-                </dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="text-[var(--hm-text-secondary)]">Atividade</dt>
-                <dd
-                  className="font-mono break-all text-[var(--hm-text)]"
-                  title={review.evidence.activityFingerprint}
-                >
-                  {shortFingerprint(review.evidence.activityFingerprint)}
-                </dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="text-[var(--hm-text-secondary)]">Despesas</dt>
-                <dd
-                  className="font-mono break-all text-[var(--hm-text)]"
-                  title={review.evidence.generalExpensesFingerprint}
-                >
-                  {shortFingerprint(review.evidence.generalExpensesFingerprint)}
-                </dd>
-              </div>
-            </dl>
-          </div>
-
-          {review.canClose ? (
+          {canConfirm ? (
             <div className="hm-surface flex min-w-0 flex-col gap-3 rounded-xl p-4">
               <p className="text-sm font-bold text-[var(--hm-text)]">
                 Etapa 2 · Atestações e confirmação
@@ -575,26 +607,34 @@ export function PeriodClosingFlow({
                 </label>
               ) : null}
 
+              {needsJustification && (
+                <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-semibold">
+                  <input type="checkbox" className="h-5 w-5 shrink-0"
+                    checked={checklistAcknowledged} disabled={pendingBusy || hasPendingMarker}
+                    onChange={event => patchAttestation({ checklistAcknowledged: event.target.checked })} />
+                  Conferi e quero fechar assim
+                </label>
+              )}
               <div className="flex min-w-0 flex-col gap-1">
                 <label htmlFor={`${ids}-note`} className={FIELD_LABEL}>
-                  Observação do fechamento (opcional)
+                  {needsJustification ? 'Justificativa do fechamento (obrigatória)' : 'Observação do fechamento (opcional)'}
                 </label>
                 <textarea
                   id={`${ids}-note`}
                   rows={2}
-                  maxLength={MAX_NOTE_LENGTH}
+                  required={needsJustification}
+                  maxLength={noteLimit}
                   value={note}
                   disabled={pendingBusy || hasPendingMarker}
                   onChange={(event) => {
                     setNote(event.target.value)
                     patchAttestation({ validationError: null })
                   }}
-                  placeholder="Ex.: conferido com extratos e despesas fixas do mês de referência"
+                  placeholder={needsJustification ? 'Conte por que decidiu fechar assim' : undefined}
                   className={FIELD}
                 />
                 <span className={SMALL_TEXT}>
-                  {note.trim().length}/{MAX_NOTE_LENGTH} caracteres. A observação não vai para o
-                  marcador opaco da sessão.
+                  {note.trim().length}/{noteLimit} caracteres.
                 </span>
               </div>
 
@@ -632,7 +672,7 @@ export function PeriodClosingFlow({
                 </button>
               </div>
             </div>
-          ) : (
+          ) : review.checklist ? (
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               <button
                 type="button"
@@ -651,7 +691,7 @@ export function PeriodClosingFlow({
                 <span>Atualizar evidência</span>
               </button>
             </div>
-          )}
+          ) : null}
         </div>
       ) : null}
     </section>

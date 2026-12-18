@@ -2,6 +2,14 @@
 
 ## Em planejamento
 
+### 18/12 · Fechamento, pacote do contador, patrimônio e estorno
+
+- Fechamento do mês mostra o que precisa resolver e o que vale conferir antes de fechar, com justificativa, e oferece gerar o pacote do contador.
+- Pacote do contador em ZIP no Financeiro: resultado do mês, faturamento do MEI, movimentações, estoque, impostos e documentos.
+- Aba Patrimônio em Inteligência, mês a mês e por ano.
+- Despesa paga por engano pode ter o pagamento desfeito, com motivo.
+- Recuperação aparece em qualquer compra (kit, PC e lote); avisos mais claros no Início.
+
 ### DOC-01 · Documentos e comprovantes
 
 - Notas, recibos, comprovantes e documentos do CNPJ podem ser anexados à compra, à venda, à despesa e à unidade, com acesso privado. O Financeiro ganhou a busca por mês, tipo, fornecedor e texto.

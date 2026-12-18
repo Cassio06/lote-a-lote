@@ -134,7 +134,7 @@ export function topExpenses(total: IncomeStatementMonth): { label: string; cents
     .slice(0, 3)
 }
 
-export function gapMessages({ gaps }: IncomeStatementMonth): string[] {
+export function gapMessages({ gaps }: Pick<IncomeStatementMonth, 'gaps'>): string[] {
   const messages: string[] = []
   if (gaps.unknownCostUnits) {
     messages.push(`Venda sem custo alocado (${gaps.unknownCostUnits}): o lucro pode estar maior que o real.`)
