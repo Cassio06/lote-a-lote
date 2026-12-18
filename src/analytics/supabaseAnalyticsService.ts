@@ -65,6 +65,7 @@ import {
   type PeriodClosingHistoryValidationStatus,
   type PeriodClosingInvalidationReason,
   type PeriodClosingReview,
+  type ClosingChecklistItem,
   type PeriodClosingService,
   type PeriodClosingStatus,
   type PeriodClosingValidationStatus,
@@ -313,6 +314,8 @@ interface RawPeriodClosingEvidenceSnapshot {
 }
 
 interface RawPeriodClosingReviewPayload {
+  checklist?: readonly ClosingChecklistItem[]
+  checklist_fingerprint?: string
   readonly contract_version: typeof BI01_CLOSING_CONTRACT_VERSION
   readonly company_id: string
   readonly source: ConcreteAnalyticsDataSource
@@ -509,6 +512,13 @@ export function mapSupabaseAnalyticsError(error: SupabaseErrorLike): {
     }
   }
 
+  if (lower.includes('month_closing_checklist_blocked')) {
+    return { ok: false, code: 'conflict', message: 'Distribua o custo das compras pendentes antes de fechar.' }
+  }
+  if (lower.includes('month_closing_justification_required') || lower.includes('month_closing_justification_too_long')) {
+    return { ok: false, code: 'validation', message: 'Marque que conferiu as pendências e escreva uma justificativa de até 300 caracteres.' }
+  }
+
   if (
     code === 'P0409' ||
     lower.includes('idempotency_conflict') ||
@@ -697,6 +707,9 @@ export function normalizePeriodClosingReviewPayload(raw: unknown): PeriodClosing
       ? normalizePeriodClosingStatePayload(payload.latest_closing)
       : null,
     closingHistoryCount: Number(payload.closing_history_count ?? 0),
+    ...(payload.checklist && payload.checklist_fingerprint
+      ? { checklist: { items: payload.checklist, fingerprint: payload.checklist_fingerprint } }
+      : {}),
   }
 }
 
@@ -1275,7 +1288,8 @@ export function createSupabaseAnalyticsService(
       }
 
       try {
-        const { data, error } = await client.rpc('confirm_bi01_period_closing', {
+        const rpc = input.checklistFingerprint ? 'confirm_bi01_period_closing_with_checklist' : 'confirm_bi01_period_closing'
+        const { data, error } = await client.rpc(rpc, {
           p_company_id: normalizedCompanyId,
           p_idempotency_key: normalizedKey,
           p_source: input.source,
@@ -1285,6 +1299,10 @@ export function createSupabaseAnalyticsService(
           p_zero_activity_verified: Boolean(input.zeroActivityVerified),
           p_general_expenses_coverage_attested: Boolean(input.generalExpensesCoverageAttested),
           p_note: trimmedNote,
+          ...(input.checklistFingerprint ? {
+            p_checklist_fingerprint: input.checklistFingerprint,
+            p_checklist_acknowledged: Boolean(input.checklistAcknowledged),
+          } : {}),
         })
         if (error) {
           return mapSupabaseAnalyticsError(error)

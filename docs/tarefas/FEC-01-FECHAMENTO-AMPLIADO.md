@@ -28,3 +28,5 @@ O fechamento mensal do BI-01 já tem evidência e histórico. Antes de fechar, o
 ## Classificação aprovada
 
 Compras com rateio pendente e tratável bloqueiam, assim como os bloqueios existentes. Venda sem custo, compra de custo desconhecido, contas a pagar (inclusive DAS), contas a receber, despesas sem categoria e as demais lacunas do contrato exigem conferência e justificativa. O faturamento mantém a regra de atenção acima de 80%.
+
+A justificativa tem até 300 caracteres e usa a observação do fechamento. Os itens de contas em aberto usam os saldos atuais vinculados ao mês, inclusive os saldos de abertura a partir do mês do corte. O faturamento acumulado usa o fim do mês selecionado como referência.

@@ -551,15 +551,15 @@ describe('BI-01 Fechamento · Persistência auditável, revalidação retroativa
     if (!acq1.ok) throw new Error(`Falha acq1: ${acq1.message}`)
     const [gpuM3, cpuM2, mbCur, ssdRes, psuRetro] = acq1.data.items
 
-    // Compra 2 (mMinus4): custo pendente (desconhecido) para mMinus1
+    // Compra 2 (mMinus4): custo desconhecido para exercitar o fechamento parcial de mMinus1.
     const acqUnknown = await acqService.createAcquisition({
       companyId: companyAId,
       idempotencyKey: `bi01cl-acq-unk-${runSuffix}`,
       acquisitionType: 'single_item',
-      title: 'Item Custo Pendente BI-01',
+      title: 'Item Custo Desconhecido BI-01',
       competenceDate: mMinus4.date,
-      contractedAmountCents: cents(500_00),
-      allocationMode: 'pending',
+      contractedAmountCents: null,
+      allocationMode: 'unknown_cost',
       items: [
         {
           category: 'Monitor',
@@ -840,6 +840,8 @@ describe('BI-01 Fechamento · Persistência auditável, revalidação retroativa
       competenceYear: mMinus4.year,
       competenceMonth: mMinus4.month,
       expectedEvidenceFingerprint: revM4.data.evidence.evidenceFingerprint,
+      checklistFingerprint: revM4.data.checklist?.fingerprint,
+      checklistAcknowledged: true,
       zeroActivityVerified: true,
       generalExpensesCoverageAttested: true,
       note: 'Sem vendas no mês, confirmado.',
@@ -905,6 +907,8 @@ describe('BI-01 Fechamento · Persistência auditável, revalidação retroativa
       competenceYear: mMinus3.year,
       competenceMonth: mMinus3.month,
       expectedEvidenceFingerprint: revM3.data.evidence.evidenceFingerprint,
+      checklistFingerprint: revM3.data.checklist?.fingerprint,
+      checklistAcknowledged: true,
       generalExpensesCoverageAttested: false,
       note: 'Conferência inicial sem atestação de despesas gerais',
     })
@@ -922,6 +926,8 @@ describe('BI-01 Fechamento · Persistência auditável, revalidação retroativa
       competenceYear: mMinus3.year,
       competenceMonth: mMinus3.month,
       expectedEvidenceFingerprint: revM3.data.evidence.evidenceFingerprint,
+      checklistFingerprint: revM3.data.checklist?.fingerprint,
+      checklistAcknowledged: true,
       generalExpensesCoverageAttested: false,
       note: 'Conferência inicial sem atestação de despesas gerais',
     })
@@ -938,6 +944,8 @@ describe('BI-01 Fechamento · Persistência auditável, revalidação retroativa
       competenceYear: mMinus3.year,
       competenceMonth: mMinus3.month,
       expectedEvidenceFingerprint: revM3.data.evidence.evidenceFingerprint,
+      checklistFingerprint: revM3.data.checklist?.fingerprint,
+      checklistAcknowledged: true,
       generalExpensesCoverageAttested: false,
       note: 'Nota divergente',
     })
@@ -999,6 +1007,8 @@ describe('BI-01 Fechamento · Persistência auditável, revalidação retroativa
         competenceYear: mMinus3.year,
         competenceMonth: mMinus3.month,
         expectedEvidenceFingerprint: revM3.data.evidence.evidenceFingerprint,
+        checklistFingerprint: revM3.data.checklist?.fingerprint,
+        checklistAcknowledged: true,
         generalExpensesCoverageAttested: true,
         note: 'Fechamento com cobertura de despesas gerais atestada',
       }),
@@ -1009,6 +1019,8 @@ describe('BI-01 Fechamento · Persistência auditável, revalidação retroativa
         competenceYear: mMinus3.year,
         competenceMonth: mMinus3.month,
         expectedEvidenceFingerprint: revM3.data.evidence.evidenceFingerprint,
+        checklistFingerprint: revM3.data.checklist?.fingerprint,
+        checklistAcknowledged: true,
         generalExpensesCoverageAttested: true,
         note: 'Fechamento concorrente',
       }),
@@ -1055,6 +1067,9 @@ describe('BI-01 Fechamento · Persistência auditável, revalidação retroativa
       competenceYear: mMinus2.year,
       competenceMonth: mMinus2.month,
       expectedEvidenceFingerprint: revM2.data.evidence.evidenceFingerprint,
+      checklistFingerprint: revM2.data.checklist?.fingerprint,
+      checklistAcknowledged: true,
+      note: 'Recebimentos e despesas conferidos.',
       generalExpensesCoverageAttested: true,
     })
     expect(closeM2Seq1.ok).toBe(true)
@@ -1076,6 +1091,9 @@ describe('BI-01 Fechamento · Persistência auditável, revalidação retroativa
       competenceYear: mMinus1.year,
       competenceMonth: mMinus1.month,
       expectedEvidenceFingerprint: revM1.data.evidence.evidenceFingerprint,
+      checklistFingerprint: revM1.data.checklist?.fingerprint,
+      checklistAcknowledged: true,
+      note: 'Mês conferido com custo parcial.',
       generalExpensesCoverageAttested: true,
     })
     expect(closeM1.ok).toBe(true)
@@ -1270,6 +1288,8 @@ describe('BI-01 Fechamento · Persistência auditável, revalidação retroativa
       competenceYear: mMinus2.year,
       competenceMonth: mMinus2.month,
       expectedEvidenceFingerprint: revM2Again.data.evidence.evidenceFingerprint,
+      checklistFingerprint: revM2Again.data.checklist?.fingerprint,
+      checklistAcknowledged: true,
       generalExpensesCoverageAttested: true,
       note: 'Re-fechado após conferência de despesa retroativa',
     })
@@ -1466,6 +1486,9 @@ describe('BI-01 Fechamento · Persistência auditável, revalidação retroativa
       competenceYear: mMinus3.year,
       competenceMonth: mMinus3.month,
       expectedEvidenceFingerprint: revLegM3.data.evidence.evidenceFingerprint,
+      checklistFingerprint: revLegM3.data.checklist?.fingerprint,
+      checklistAcknowledged: true,
+      note: 'Registros históricos conferidos.',
       generalExpensesCoverageAttested: false,
     })
     expect(closeLegM3.ok).toBe(true)

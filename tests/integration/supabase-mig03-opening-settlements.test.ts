@@ -88,20 +88,39 @@ async function position(cashChange: number, remainingIn: number, remainingOut: n
 
 const writeOff = { p_write_off: true, p_reason: 'Crédito incobrável' }
 
+it('FEC-01 · mostra os saldos abertos na conferência a partir do mês do corte', async () => {
+  const check = (month: number) => callRpc<{ items: { key: string; status: string; count: number }[] }>(
+    db, owner, 'query_month_closing_checklist', { p_company_id: company, p_year: 2026, p_month: month },
+  )
+  for (const [month, count] of [[10, 0], [11, 1]]) {
+    const result = await check(month)
+    expect(result.error).toBeNull()
+    expect(result.data?.items).toEqual(expect.arrayContaining(
+      ['opening_payables', 'opening_receivables'].map(key =>
+        expect.objectContaining({ key, status: count ? 'attention' : 'ok', count })),
+    ))
+  }
+})
+
 it('D-25 · perda parcial e total, perdão e estornos sem caixa, com resultado e recorde independentes', async () => {
   await db.query('set local session_replication_role = replica')
   await seedSales(db, company, [{ titles: ['GPU'], date: '2026-11-21', revenue: 150000, cost: 100000 }])
   await db.query('set local session_replication_role = origin')
   const period = { p_company_id: company, p_source: 'operational', p_competence_year: 2026, p_competence_month: 11 }
   const reviewMonth = async () => {
-    const response = await callRpc<{ evidence: { evidence_fingerprint: string; projected_result_after_general_expenses_cents: string } }>(
+    const response = await callRpc<{
+      checklist_fingerprint: string
+      evidence: { evidence_fingerprint: string; projected_result_after_general_expenses_cents: string }
+    }>(
       db, owner, 'review_bi01_period_closing', period)
     expect(response.error).toBeNull()
-    return response.data!.evidence
+    return { ...response.data!.evidence, checklist: response.data!.checklist_fingerprint }
   }
-  const close = (fingerprint: string) => callRpc(db, owner, 'confirm_bi01_period_closing', {
+  const close = async (fingerprint: string) => callRpc(db, owner, 'confirm_bi01_period_closing_with_checklist', {
     ...period, p_expected_evidence_fingerprint: fingerprint, p_general_expenses_coverage_attested: true,
     p_idempotency_key: randomUUID(),
+    p_zero_activity_verified: false, p_checklist_acknowledged: true,
+    p_checklist_fingerprint: (await reviewMonth()).checklist, p_note: 'Conferência sintética da abertura.',
   })
   const check = async (loss: number, gain: number, closed = true) => {
     const live = await callRpc(db, owner, 'query_bi04_reconciled_months', {

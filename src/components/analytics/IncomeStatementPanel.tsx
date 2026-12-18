@@ -55,14 +55,15 @@ function signedMoney(value: bigint) {
   return (value > 0n ? '+' : '') + money(value)
 }
 
-export function IncomeStatementPanel({ companyId, today, query, onSessionExpired }: {
+export function IncomeStatementPanel({ companyId, today, initialMonth = today.slice(0, 7), query, onSessionExpired }: {
   companyId: string
   today: string
+  initialMonth?: string
   query: IncomeStatementReader
   onSessionExpired?: (message?: string) => void
 }) {
   const [draftMode, setDraftMode] = useState<PeriodMode>('month')
-  const [selection, setSelection] = useState(() => ({ mode: 'month' as PeriodMode, value: today.slice(0, 7) }))
+  const [selection, setSelection] = useState(() => ({ mode: 'month' as PeriodMode, value: initialMonth }))
   const [result, setResult] = useState<SaleResult<IncomeStatement> | null>(null)
   const period = periodFor(selection.mode, selection.value, today)
 
@@ -101,7 +102,7 @@ export function IncomeStatementPanel({ companyId, today, query, onSessionExpired
         {draftMode === 'month'
           ? <label className={label}>Mês
               <input key="month" className={FIELD} name="value" type="month" min="2000-01" max={today.slice(0, 7)}
-                defaultValue={today.slice(0, 7)} required />
+                defaultValue={initialMonth} required />
             </label>
           : <label className={label}>Ano
               <input key="year" className={FIELD + ' w-32'} name="value" type="number" min="2000" max={today.slice(0, 4)}

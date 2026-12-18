@@ -32,6 +32,7 @@ import {
 import { Card, EmptyNote, MetricText, Notice, ShortList, Stat, TagList } from './analyticsUi'
 import { ROW_CLASS, SMALL_TEXT, shortId } from './analyticsStyles'
 import { PeriodClosingFlow } from './PeriodClosingFlow'
+import type { OpenClosingChecklistTarget } from './MonthClosingChecklist'
 import { PeriodClosingHistory } from './PeriodClosingHistory'
 import {
   IDLE_PENDING_PERIOD_CLOSING_SNAPSHOT,
@@ -55,6 +56,8 @@ export interface MonthEvidencePanelProps {
   readonly onOpenSale?: (saleId: string) => void
   readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
+  readonly onOpenChecklistTarget?: OpenClosingChecklistTarget
+  readonly onGenerateAccountantPackage?: (month: MonthRow['key']) => void
 }
 
 export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePanelProps>(
@@ -72,6 +75,8 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
       onOpenSale,
       onOpenInventoryItem,
       onOpenAcquisition,
+      onOpenChecklistTarget,
+      onGenerateAccountantPackage,
     },
     headingRef,
   ) {
@@ -149,26 +154,35 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
               {row.closedAt ? ` Conciliado em ${formatIsoDatePtBr(row.closedAt.slice(0, 10))}.` : ''}
             </p>
             {ev && ev.validationStatus === 'valid' ? (
-              <p className={SMALL_TEXT}>
-                Validade do fechamento: <strong>Válido</strong>
-                {ev.closingSequence ? ` (sequência #${ev.closingSequence})` : ''}
-                {ev.lastClosedAt ? ` · registrado em ${formatTimestampPtBr(ev.lastClosedAt)}` : ''}
-                {ev.companyTimezone ? ` · fuso ${ev.companyTimezone}` : ''}
-                {row.source === 'operational'
-                  ? ev.generalExpensesCoverageAttested
-                    ? ' · despesas gerais atestadas'
-                    : ' · despesas gerais sem atestação'
-                  : ' · legado sem dedução automática'}
-                {ev.evidenceFingerprint ? (
-                  <>
-                    {' · fingerprint '}
-                    <span className="font-mono" title={ev.evidenceFingerprint}>
-                      {shortFingerprint(ev.evidenceFingerprint)}
-                    </span>
-                  </>
-                ) : null}
-                .
-              </p>
+              <>
+                <p className={SMALL_TEXT}>Mês fechado. Correções ficam registradas com motivo.</p>
+                <p className={SMALL_TEXT}>
+                  Validade do fechamento: <strong>Válido</strong>
+                  {ev.closingSequence ? ` (sequência #${ev.closingSequence})` : ''}
+                  {ev.lastClosedAt ? ` · registrado em ${formatTimestampPtBr(ev.lastClosedAt)}` : ''}
+                  {ev.companyTimezone ? ` · fuso ${ev.companyTimezone}` : ''}
+                  {row.source === 'operational'
+                    ? ev.generalExpensesCoverageAttested
+                      ? ' · despesas gerais atestadas'
+                      : ' · despesas gerais sem atestação'
+                    : ' · legado sem dedução automática'}
+                  {ev.evidenceFingerprint ? (
+                    <>
+                      {' · fingerprint '}
+                      <span className="font-mono" title={ev.evidenceFingerprint}>
+                        {shortFingerprint(ev.evidenceFingerprint)}
+                      </span>
+                    </>
+                  ) : null}
+                  .
+                </p>
+                {onGenerateAccountantPackage && (
+                  <button type="button" className={`${SECONDARY_BUTTON} min-h-11 self-start whitespace-normal`}
+                    onClick={() => onGenerateAccountantPackage(row.key)}>
+                    Gerar pacote do contador
+                  </button>
+                )}
+              </>
             ) : null}
             {!row.eligibility.eligible ? (
               <p className={SMALL_TEXT}>
@@ -230,6 +244,7 @@ export const MonthEvidencePanel = forwardRef<HTMLHeadingElement, MonthEvidencePa
             pendingSnapshot={pendingSnapshot}
             onSessionExpired={onSessionExpired ?? (() => undefined)}
             onClose={handleCloseFlow}
+            onOpenChecklistTarget={onOpenChecklistTarget}
           />
         ) : null}
 

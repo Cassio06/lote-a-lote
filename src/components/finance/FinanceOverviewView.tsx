@@ -38,6 +38,7 @@ import type {
 import { downloadFile } from '../../app/downloadFile'
 import { buildFinanceCsv } from '../../finance/financeCsv'
 import { CashBoxes } from './CashBoxes'
+import type { FinanceClosingDestination } from './FinanceSection'
 import { OwnerTransferForm, OwnerTransfersPanel } from './OwnerTransfers'
 import { OpeningBalancesPanel } from './OpeningBalancesPanel'
 import { PlusIcon, RefreshIcon } from '../Icons'
@@ -56,6 +57,7 @@ interface FinanceOverviewViewProps {
   readonly snapshot: PendingFinanceSnapshot
   readonly revision: number
   readonly focusMeiObligations?: boolean
+  readonly closingDestination?: FinanceClosingDestination
   readonly query: FinanceQuery
   readonly onQueryChange: (query: FinanceQuery) => void
   readonly restoreFocusId: string | null
@@ -138,7 +140,7 @@ function Panel({
   return (
     <section aria-labelledby={id} className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 sm:p-6">
       <div className="flex items-center gap-2">
-        <h2 id={id} className="text-xl leading-tight font-semibold text-[var(--hm-text)]">
+        <h2 id={id} tabIndex={-1} className="text-xl leading-tight font-semibold text-[var(--hm-text)]">
           {title}
         </h2>
         <InfoHint label={'Sobre ' + title}>{note}</InfoHint>
@@ -203,6 +205,7 @@ export function FinanceOverviewView({
   snapshot,
   revision,
   focusMeiObligations = false,
+  closingDestination,
   query,
   onQueryChange,
   restoreFocusId,
@@ -299,6 +302,21 @@ export function FinanceOverviewView({
   // Dados de outro recorte nunca aparecem sob o rótulo do recorte atual.
   const current = load?.queryKey === queryKey ? load : null
   const data = current?.data ?? null
+  const destinationReady = data !== null
+  useEffect(() => {
+    if (!destinationReady || !closingDestination) return
+    const ids = {
+      payables: 'titulo-obrigacoes',
+      expense_receipts: 'titulo-obrigacoes',
+      expenses: 'closing-expenses',
+      tax_reserve: 'boxes-title',
+      das: null,
+      mei_revenue: null,
+      opening: 'closing-opening',
+    }
+    const id = ids[closingDestination.target]
+    if (id) document.getElementById(id)?.focus()
+  }, [closingDestination, destinationReady])
   const refreshing = current === null || current.requestKey !== requestKey
   const error = refreshing ? null : current.error
 
@@ -747,7 +765,8 @@ export function FinanceOverviewView({
 
       {data && service.queryMeiObligations && service.manageMeiObligations && (
         <MeiObligationsPanel companyId={companyId} query={service.queryMeiObligations} controller={controller}
-          revision={current?.requestKey ?? requestKey} focusOnMount={focusMeiObligations}
+          revision={current?.requestKey ?? requestKey} focusOnMount={focusMeiObligations || closingDestination?.target === 'das'}
+          initialMonth={closingDestination?.target === 'das' ? closingDestination.month : undefined}
           locked={refreshing || locked || !!composer || transferOpen}
           openObligation={onOpenObligation} addDas={openGeneralExpenseComposer} />
       )}
@@ -1315,12 +1334,16 @@ export function FinanceOverviewView({
 
           {current?.generationWarning && <p role="alert">{current.generationWarning}</p>}
           {service.queryExpenses && service.manageExpense && !error && (
-            <ExpensePanels companyId={companyId} current={data.businessDate.slice(0, 7)} controller={controller}
-              generatedThroughCurrent={!!current?.generatedThroughCurrent}
-              query={service.queryExpenses} revision={current?.requestKey ?? requestKey} locked={refreshing || locked || transferOpen || !!composer || !!obReview} />
+            <div id="closing-expenses" tabIndex={-1}>
+              <ExpensePanels companyId={companyId} current={data.businessDate.slice(0, 7)} controller={controller}
+                initialMonth={closingDestination?.target === 'expenses' ? closingDestination.month : undefined}
+                generatedThroughCurrent={!!current?.generatedThroughCurrent}
+                query={service.queryExpenses} revision={current?.requestKey ?? requestKey} locked={refreshing || locked || transferOpen || !!composer || !!obReview} />
+            </div>
           )}
           {service.queryCashBoxes && service.manageCashBoxes && (
             <CashBoxes companyId={companyId} today={data.businessDate} controller={controller}
+              initialMonth={closingDestination?.target === 'tax_reserve' ? closingDestination.month : undefined}
               query={service.queryCashBoxes} revision={reloadToken + ':' + revision}
               locked={refreshing || locked || transferOpen || !!composer || !!obReview} />
           )}
@@ -1330,8 +1353,10 @@ export function FinanceOverviewView({
           )}
 
           {service.queryOpeningSettlements && service.recordOpeningSettlement && (
+            <div id="closing-opening" tabIndex={-1}>
               <OpeningBalancesPanel key={reloadToken + ':' + revision} companyId={companyId}
                 controller={controller} query={service.queryOpeningSettlements} locked={locked || transferOpen} />
+            </div>
           )}
 
           {exportEntries ? (

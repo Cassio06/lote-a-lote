@@ -24,6 +24,7 @@ export function CategoryField({ value, onChange }: { value: Category | ''; onCha
 interface Props {
   companyId: string
   current: string
+  initialMonth?: string
   controller: PendingFinanceController
   locked: boolean
   query: NonNullable<FinanceService['queryExpenses']>
@@ -34,7 +35,7 @@ type Editor = { action: 'create'; das: boolean } | { action: 'end' | 'edit'; tem
   | { action: 'skip' | 'classify'; expense: Expense }
 
 export function ExpensePanels(props: Props) {
-  const [month, setMonth] = useState(props.current)
+  const [month, setMonth] = useState(props.initialMonth ?? props.current)
   const [retry, setRetry] = useState(0)
   return <Expenses key={[month, retry, props.revision].join('/')} {...props} month={month}
     navigate={offset => setMonth(shiftMonth(month, offset).slice(0, 7))} retry={() => setRetry(retry + 1)} />

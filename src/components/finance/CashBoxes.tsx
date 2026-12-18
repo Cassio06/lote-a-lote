@@ -9,6 +9,7 @@ import type { PendingFinanceController } from './pendingFinanceController'
 interface Props {
   companyId: string
   today: string
+  initialMonth?: string
   controller: Pick<PendingFinanceController, 'submitBox' | 'expireSession'>
   locked: boolean
   query: NonNullable<FinanceService['queryCashBoxes']>
@@ -26,12 +27,12 @@ type Editor = 'move' | 'save' | 'rate' | 'start' | { reverse: string }
 
 export function CashBoxes(props: Props) {
   const current = props.today.slice(0, 7)
-  const [month, setMonth] = useState(current)
+  const [month, setMonth] = useState(props.initialMonth ?? current)
   const [retry, setRetry] = useState(0)
   return <section id="cash-boxes" aria-labelledby="boxes-title"
     className="hm-surface flex min-w-0 flex-col gap-4 rounded-2xl p-4 text-sm sm:p-6 [overflow-wrap:anywhere]">
     <div className={row + ' justify-between'}>
-      <h2 id="boxes-title" className={heading}>Caixinhas</h2>
+      <h2 id="boxes-title" tabIndex={-1} className={heading}>Caixinhas</h2>
       <div className={row}>
         <button className={SECONDARY_BUTTON + ' min-w-11'} aria-label="Mês anterior das caixinhas"
           disabled={props.locked || month <= '1970-01'} onClick={() => setMonth(shiftMonth(month, -1).slice(0, 7))}>‹</button>

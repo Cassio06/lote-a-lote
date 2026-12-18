@@ -402,6 +402,7 @@ function parseSaleSummary(raw: Record<string, unknown>): SaleSummary {
   return {
     id: String(raw.id),
     ...(typeof raw.invoice_issued === 'boolean' ? { invoiceIssued: raw.invoice_issued } : {}),
+    ...(typeof raw.invoice_reported === 'boolean' ? { invoiceReported: raw.invoice_reported } : {}),
     companyId: String(raw.company_id),
     status: raw.status as SaleStatus,
     originKind: raw.origin_kind as SaleOriginKind,

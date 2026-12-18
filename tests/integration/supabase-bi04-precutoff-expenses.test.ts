@@ -672,11 +672,14 @@ describe('BI-04 · leitura viva da passagem única', () => {
 
   async function close(month: number, source: 'legacy' | 'operational') {
     const period = { p_company_id: a.company, p_source: source, p_competence_year: 2026, p_competence_month: month }
-    const check = await callRpc<{ evidence: { evidence_fingerprint: string } }>(
+    const check = await callRpc<{ evidence: { evidence_fingerprint: string }; checklist_fingerprint: string }>(
       client, a.user, 'review_bi01_period_closing', period)
     expect(check.error).toBeNull()
-    const result = await callRpc(client, a.user, 'confirm_bi01_period_closing', {
+    const result = await callRpc(client, a.user, 'confirm_bi01_period_closing_with_checklist', {
       ...period, p_idempotency_key: randomUUID(), p_expected_evidence_fingerprint: check.data!.evidence.evidence_fingerprint,
+      p_zero_activity_verified: false, p_general_expenses_coverage_attested: false,
+      p_checklist_fingerprint: check.data!.checklist_fingerprint, p_checklist_acknowledged: true,
+      p_note: 'Conferência sintética para o recorde.',
     })
     expect(result.error).toBeNull()
   }

@@ -84,6 +84,64 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('FEC-01 · lista de conferência do fechamento', () => {
+  const fingerprint = 'a'.repeat(64)
+
+  async function openChecklist(blocked: boolean) {
+    const service = createFixturePeriodClosingService()
+    const original = service.reviewPeriodClosing.bind(service)
+    service.setNextReviewHandler(async (companyId, query) => {
+      const result = await original(companyId, query)
+      if (!result.ok) return result
+      return { ok: true, data: { ...result.data, canClose: !blocked, checklist: {
+        fingerprint,
+        items: [
+          { key: 'purchase_allocation', status: blocked ? 'block' : 'ok', target: 'purchases', count: Number(blocked), detail: null },
+          { key: 'sale_invoice', status: 'attention', target: 'sales', count: 2, detail: null },
+          { key: 'das', status: 'ok', target: 'das', count: 0, detail: null },
+        ],
+      } } }
+    })
+    const onOpenChecklistTarget = vi.fn()
+    const { user } = renderClosingSection({ onOpenChecklistTarget }, service)
+    await waitLoaded()
+    const panel = await openMonthEvidence(user, 'jun/2026', 'junho de 2026')
+    await user.click(within(panel).getByRole('button', { name: 'Conferir e fechar mês' }))
+    await screen.findByRole('region', { name: 'Vale conferir' })
+    return { user, service, onOpenChecklistTarget }
+  }
+
+  it('agrupa a lista, abre o destino do mês e impede confirmar com bloqueio', async () => {
+    const { user, service, onOpenChecklistTarget } = await openChecklist(true)
+    const blocked = screen.getByRole('region', { name: 'Precisa resolver' })
+    expect(blocked).toHaveTextContent('Compras com custo a distribuir · 1')
+    expect(screen.getByRole('region', { name: 'Vale conferir' })).toHaveTextContent('Vendas sem situação da nota fiscal · 2')
+    expect(screen.getByRole('region', { name: 'Tudo certo' })).toHaveTextContent('DAS do mês · 0')
+    await user.click(within(blocked).getByRole('button', { name: 'Abrir Aquisições' }))
+    expect(onOpenChecklistTarget).toHaveBeenCalledWith('purchases', '2026-06')
+    expect(screen.getByRole('button', { name: 'Confirmar fechamento' })).toBeDisabled()
+    expect(service.confirmCalls).toHaveLength(0)
+  })
+
+  it('exige aceite explícito e justificativa não vazia e os envia com a revisão', async () => {
+    const { user, service } = await openChecklist(false)
+    const confirm = screen.getByRole('button', { name: 'Confirmar fechamento' })
+    const note = screen.getByRole('textbox', { name: /Justificativa do fechamento/ })
+    expect(note).toBeRequired()
+    expect(confirm).toBeDisabled()
+    await user.type(note, '  ')
+    await user.click(screen.getByRole('checkbox', { name: 'Conferi e quero fechar assim' }))
+    expect(confirm).toBeDisabled()
+    await user.type(note, 'Conferi as duas vendas.')
+    expect(confirm).toBeEnabled()
+    await user.click(confirm)
+    await waitFor(() => expect(service.confirmCalls).toHaveLength(1))
+    expect(service.confirmCalls[0]).toMatchObject({
+      checklistAcknowledged: true, checklistFingerprint: fingerprint, note: 'Conferi as duas vendas.',
+    })
+  })
+})
+
 describe('BI-01 · conferência, fechamento mensal e resultado após despesas gerais', () => {
   describe('superfície de evidências e separação de conceitos', () => {
     it('mostra resultado após despesas gerais separado do lucro por competência e preserva recorde com empate', async () => {

@@ -1104,6 +1104,18 @@ export interface PeriodClosingEvidenceSnapshot {
   readonly snapshotSummary: Readonly<Record<string, unknown>>
 }
 
+export type ClosingChecklistTarget =
+  | 'sales' | 'purchases' | 'payables' | 'das' | 'receivables' | 'expenses' | 'expense_receipts'
+  | 'tax_reserve' | 'mei_revenue' | 'inventory' | 'income_statement' | 'opening'
+
+export interface ClosingChecklistItem {
+  readonly key: string
+  readonly target: ClosingChecklistTarget
+  readonly status: 'ok' | 'attention' | 'block'
+  readonly count: number
+  readonly detail: Readonly<Record<string, unknown>> | null
+}
+
 export interface PeriodClosingReview {
   readonly contractVersion: typeof BI01_CLOSING_CONTRACT_VERSION
   readonly companyId: string
@@ -1126,6 +1138,10 @@ export interface PeriodClosingReview {
   readonly evidence: PeriodClosingEvidenceSnapshot
   readonly latestClosing: ExplicitPeriodClosingState | null
   readonly closingHistoryCount: number
+  readonly checklist?: {
+    readonly items: readonly ClosingChecklistItem[]
+    readonly fingerprint: string
+  }
 }
 
 export interface ConfirmPeriodClosingInput {
@@ -1138,6 +1154,8 @@ export interface ConfirmPeriodClosingInput {
   readonly zeroActivityVerified?: boolean
   readonly generalExpensesCoverageAttested?: boolean
   readonly note?: string | null
+  readonly checklistFingerprint?: string
+  readonly checklistAcknowledged?: boolean
 }
 
 export interface ConfirmPeriodClosingReceipt {

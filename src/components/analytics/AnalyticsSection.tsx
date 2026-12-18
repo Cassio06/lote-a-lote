@@ -32,6 +32,7 @@ import { AnalyticsControls, type SelectOption, type WindowPreset } from './Analy
 import { CashPanel } from './CashPanel'
 import { ChartLegend, MonthlyChart, type ChartCashMode } from './MonthlyChart'
 import { MonthEvidencePanel } from './MonthEvidencePanel'
+import type { OpenClosingChecklistTarget } from './MonthClosingChecklist'
 import { MonthLedger } from './MonthLedger'
 import { OriginPanel } from './OriginPanel'
 import { PendingPeriodClosingPanel } from './PendingPeriodClosingPanel'
@@ -77,6 +78,8 @@ export interface AnalyticsSectionProps {
   readonly onOpenSale?: (saleId: string) => void
   readonly onOpenInventoryItem?: (itemId: string) => void
   readonly onOpenAcquisition?: (acquisitionId: string) => void
+  readonly onOpenChecklistTarget?: OpenClosingChecklistTarget
+  readonly onGenerateAccountantPackage?: (month: CompetenceMonthKey) => void
   /** Média dos últimos meses completos da consulta carregada (sem filtros), para o simulador. */
   readonly onRecentMonthsChange?: (summary: RecentMonthsSummary | null) => void
 }
@@ -148,6 +151,8 @@ function AnalyticsWorkspace({
   onOpenSale,
   onOpenInventoryItem,
   onOpenAcquisition,
+  onOpenChecklistTarget,
+  onGenerateAccountantPackage,
   onRecentMonthsChange,
 }: AnalyticsSectionProps & {
   readonly service: AnalyticsService
@@ -473,6 +478,8 @@ function AnalyticsWorkspace({
             onOpenSale={onOpenSale}
             onOpenInventoryItem={onOpenInventoryItem}
             onOpenAcquisition={onOpenAcquisition}
+            onOpenChecklistTarget={onOpenChecklistTarget}
+            onGenerateAccountantPackage={onGenerateAccountantPackage}
           />
 
           <CashPanel
