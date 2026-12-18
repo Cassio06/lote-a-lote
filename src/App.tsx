@@ -102,6 +102,7 @@ import { createFiscalRevenueReader } from './finance/supabaseFiscalRevenue'
 import { createMeiObligationsReader } from './finance/supabaseMeiObligations'
 import { createWarrantyCostReportReader } from './sales/supabaseWarrantyCostReport'
 import { createIncomeStatementReader } from './finance/supabaseIncomeStatement'
+import { createMonthlyEquityReader } from './finance/supabaseMonthlyEquity'
 import type { FinanceService } from './finance/types'
 import {
   clearAllPendingReservationCommandMarkers,
@@ -618,6 +619,10 @@ function AppContent({
   const analyticsService = analyticsResource.value
   const queryIncomeStatement = useMemo(
     () => sharedSupabaseClient ? createIncomeStatementReader(sharedSupabaseClient) : undefined,
+    [sharedSupabaseClient],
+  )
+  const queryMonthlyEquity = useMemo(
+    () => sharedSupabaseClient ? createMonthlyEquityReader(sharedSupabaseClient) : undefined,
     [sharedSupabaseClient],
   )
   const queryWarrantyCostReport = useMemo(
@@ -2784,6 +2789,7 @@ function AppContent({
                 service={analyticsService}
                 queryWarrantyCostReport={queryWarrantyCostReport}
                 queryIncomeStatement={queryIncomeStatement}
+                queryMonthlyEquity={queryMonthlyEquity}
                 rankingsService={rankingsService}
                 initialRankingsQuery={destination?.rankings?.query}
                 initialRankingMetric={destination?.rankings?.metric}
