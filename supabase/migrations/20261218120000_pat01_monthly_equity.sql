@@ -119,7 +119,9 @@ begin
 
   with bill as (
     select o.competence_date, o.original_amount_cents,
-      coalesce((select sum(s.amount_cents) from public.financial_settlements s
+      -- Pagamento desfeito (FIN-05) é uma linha com reversal_of: desconta na data do estorno.
+      coalesce((select sum(case when s.reversal_of is null then s.amount_cents else -s.amount_cents end)
+                from public.financial_settlements s
                 where s.company_id = o.company_id and s.obligation_id = o.id and s.settlement_date <= p_date), 0) as paid
     from public.financial_obligations o
     where o.company_id = p_company_id and o.status <> 'cancelled'

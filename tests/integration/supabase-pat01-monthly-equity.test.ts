@@ -112,13 +112,16 @@ async function expense(amount: number, competence: string, paidOn?: string) {
     p_obligation_origin: 'general_expense', p_description: 'Despesa sintética',
     p_competence_date: competence, p_original_amount_cents: amount, p_due_date: competence,
   })
-  if (paidOn) {
-    await table('record_financial_settlement', {
-      p_obligation_id: data.obligation_id, p_amount_cents: amount, p_settlement_date: paidOn,
-      p_payment_method: 'pix',
-    })
-  }
+  if (!paidOn) return null
+  return table<{ settlement_id: string }>('record_financial_settlement', {
+    p_obligation_id: data.obligation_id, p_amount_cents: amount, p_settlement_date: paidOn,
+    p_payment_method: 'pix',
+  })
 }
+
+const reversePayment = (settlement: string, date: string) => table('reverse_financial_settlement', {
+  p_settlement_id: settlement, p_reason: 'Pagamento lançado por engano', p_reversal_date: date,
+})
 
 beforeAll(async () => {
   await admin.connect()
@@ -297,6 +300,25 @@ describe('PAT-01 · patrimônio mês a mês', () => {
     expect(current.depositsCents).toBe('0')
     expect(current.explained.retainedDepositsCents).toBe('6000')
     expect(current.unexplainedCents).toBe('0')
+  })
+
+  scenario('devolve a despesa ao a pagar quando o pagamento é desfeito, sem mudar o patrimônio', async () => {
+    const payment = await expense(4000, '2026-12-03', '2026-12-05')
+    expect(await closes(BASE - 4000n)).toMatchObject({ availableCashCents: '246000', payablesCents: '0' })
+    await reversePayment(payment!.settlement_id, '2026-12-10')
+    expect(await closes(BASE - 4000n)).toMatchObject({ availableCashCents: '250000', payablesCents: '4000' })
+  })
+
+  scenario('mantém pago o mês anterior ao estorno e desfaz o adiantamento', async () => {
+    const november = await expense(900, '2026-11-20', '2026-11-25')
+    const ahead = await expense(1200, '2027-01-05', '2026-12-05')
+    await reversePayment(november!.settlement_id, '2026-12-10')
+    await reversePayment(ahead!.settlement_id, '2026-12-10')
+    expect(await valued('2026-11-01')).toMatchObject({ availableCashCents: '249100', payablesCents: '0' })
+    expect(await valued()).toMatchObject({
+      availableCashCents: '250000', payablesCents: '900', unexplainedCents: '0',
+      explained: { prepaidCents: '0' },
+    })
   })
 
   scenario('bate com a posição de hoje usada no Início', async () => {
