@@ -624,8 +624,8 @@ async function main() {
     await clickButtonByText(cdp, 'Início', 'nav[aria-label="Navegação inferior"]')
     await waitForText(cdp, 'Mais')
     const mobile390Nav = await assertViewportLayout(cdp, 'Início (390px)', true)
-    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
-    await clickButtonByText(cdp, 'Trocas', 'dialog', true)
+    await clickButtonByText(cdp, 'Vendas', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Trocas', '[role="tablist"]')
     await waitForText(cdp, 'Parceiro CA-51 E2E')
     await assertViewportLayout(cdp, 'Lista de trocas (390px)', true)
 
@@ -717,7 +717,8 @@ async function main() {
     await waitForText(cdp, 'Ver troca de origem')
 
     // Caminho simétrico 1: Troca aberta pela LISTA -> Abrir venda -> Voltar à troca -> retorna à troca específica!
-    await clickButtonByText(cdp, 'Trocas', 'nav[aria-label="Navegação principal"]')
+    await clickButtonByText(cdp, 'Vendas', 'nav[aria-label="Navegação principal"]')
+    await clickButtonByText(cdp, 'Trocas', '[role="tablist"]')
     await waitForText(cdp, 'Parceiro CA-51 E2E')
     await waitForText(cdp, 'Parceiro CA-09 E2E')
     await clickButtonByText(cdp, 'GPU-CA51-REC', 'table[aria-label="Trocas"]')
@@ -774,7 +775,8 @@ async function main() {
     )
 
     // === 6. CA-10 + pós-F5: perda de resposta após commit -> recarga -> "Prévia indisponível" -> recuperação sem duplicação ===
-    await clickButtonByText(cdp, 'Trocas', 'nav[aria-label="Navegação principal"]')
+    await clickButtonByText(cdp, 'Vendas', 'nav[aria-label="Navegação principal"]')
+    await clickButtonByText(cdp, 'Trocas', '[role="tablist"]')
     await waitForText(cdp, 'Nova troca')
     await clickButtonByText(cdp, 'Nova troca')
     await waitForText(cdp, 'Fonte Recarga Troca E2E')

@@ -96,6 +96,9 @@ describe('App · Painel', () => {
     expect(screen.queryByText('Cliente do mês seguinte')).not.toBeInTheDocument()
     expect(screen.getByText('Vence até 02/01/2027')).toBeVisible()
     const nav = screen.getByRole('navigation', { name: 'Navegação inferior' })
+    // MENU-01: o id antigo 'reservas' abre o item Vendas com a aba Reservas selecionada.
+    expect(within(nav).getByRole('button', { name: 'Vendas' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('tab', { name: 'Reservas' })).toHaveAttribute('aria-selected', 'true')
     await user.click(within(nav).getByRole('button', { name: 'Início' }))
     await user.click(await screen.findByRole('button', { name: /1 reserva vencida aguardando decisão/ }))
     expect(await screen.findByText('Cliente com reserva vencida')).toBeVisible()

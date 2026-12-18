@@ -492,7 +492,8 @@ async function main() {
     // FLUXO 1 (CA-05) · Reserva de R$ 1.500 com sinal R$ 500 + parcela prevista
     // sem caixa + Estoque fora do disponível + Financeiro -> Ver reserva -> Voltar
     // =========================================================================
-    await clickButtonByText(cdp, 'Reservas', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Vendas', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Reservas', '[role="tablist"]')
     await waitForText(cdp, 'Nova reserva')
     await assertViewportLayout(cdp, 'Reservas lista (320px)', true)
 
@@ -618,8 +619,8 @@ async function main() {
     await waitForText(cdp, 'Ver reservas')
 
     // Financeiro -> vê entrada de R$ 500,00 -> clica "Ver reserva" -> volta ao Financeiro
-    await clickButtonByText(cdp, 'Mais', 'nav[aria-label="Navegação inferior"]')
-    await clickButtonByText(cdp, 'Financeiro', '#mobile-more[open]')
+    // MENU-01: Financeiro fica na barra inferior do celular.
+    await clickButtonByText(cdp, 'Financeiro', 'nav[aria-label="Navegação inferior"]')
     await waitForText(cdp, 'Financeiro')
     await waitForText(cdp, 'Entrada de R$ 500,00')
     await clickButtonByText(cdp, 'Ver reserva')
@@ -713,7 +714,8 @@ async function main() {
       mobile: true,
     })
 
-    await clickButtonByText(cdp, 'Reservas', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Vendas', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Reservas', '[role="tablist"]')
     await waitForText(cdp, 'Nova reserva')
     const nav390 = await assertViewportLayout(cdp, 'Reservas lista (390px)', true)
 
@@ -826,7 +828,8 @@ async function main() {
       return rows[0].today
     }
     const inclusiveDate = await changeCompanyTimezone('Etc/GMT+12')
-    await clickButtonByText(cdp, 'Reservas', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Vendas', 'nav[aria-label="Navegação inferior"]')
+    await clickButtonByText(cdp, 'Reservas', '[role="tablist"]')
     await waitForText(cdp, 'Nova reserva')
     await clickButtonByText(cdp, 'Nova reserva')
     await waitForText(cdp, 'Unidades')
