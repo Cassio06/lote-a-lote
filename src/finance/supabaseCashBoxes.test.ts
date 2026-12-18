@@ -15,6 +15,7 @@ const client = (response: { data?: unknown; error?: { code?: string; message?: s
 it('lê as caixinhas do mês pedido', async () => {
   const supabase = client({ data: statement })
   expect(await createCashBoxesReader(supabase)('empresa', '2026-12')).toEqual({ ok: true, data: statement })
+  expect(supabase.rpc).toHaveBeenCalledOnce()
   expect(supabase.rpc).toHaveBeenCalledWith('query_cash_boxes', { p_company_id: 'empresa', p_month: '2026-12-01' })
 })
 

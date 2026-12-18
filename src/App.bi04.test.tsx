@@ -7,9 +7,11 @@ import { createFixtureAnalyticsService, FIXTURE_COMPANY_ID } from './components/
 import {
   createFixtureDashboardService,
   FIXTURE_BUSINESS_DATE,
+  openingState,
 } from './components/dashboard/dashboardFixtures'
 import { createService, listPage, summary } from './components/reservations/reservationTestFixtures'
 import type { ReservationsService } from './reservations/types'
+import type { FinanceService } from './finance/types'
 
 const salesModule = vi.hoisted(() => {
   let finish = () => {}
@@ -22,7 +24,11 @@ vi.mock('./components/sales/SalesSection', async () => {
   return { SalesSection: () => <h1>Vendas carregadas</h1> }
 })
 
-function renderDashboard(service = createFixtureDashboardService(), reservations?: ReservationsService) {
+function renderDashboard(
+  service = createFixtureDashboardService(),
+  reservations?: ReservationsService,
+  finance?: FinanceService,
+) {
   const analyticsService = createFixtureAnalyticsService()
   const authService: AuthService = {
     getSessionUser: async () => ({ id: 'user-1', email: 'owner@exemplo.invalid' }),
@@ -52,6 +58,7 @@ function renderDashboard(service = createFixtureDashboardService(), reservations
       dashboardServiceOverride={service}
       reservationsServiceOverride={reservations}
       analyticsServiceOverride={analyticsService}
+      financeServiceOverride={finance}
     />,
   )
   return { analyticsService, authService, service, user: userEvent.setup() }
@@ -73,6 +80,35 @@ afterEach(() => {
 })
 
 describe('App · Painel', () => {
+  it.each([true, false])('mostra o Caixa conforme a abertura que o Painel já leu (%s)', async confirmed => {
+    const service = createFixtureDashboardService(confirmed ? {
+      openingState: { status: 'loaded', data: openingState() },
+    } : {})
+    const queryCashBoxes = vi.fn<NonNullable<FinanceService['queryCashBoxes']>>(async (companyId, month) => ({
+      ok: true,
+      data: {
+        companyId, month, basisPoints: null, januaryRate: null, missing: '0', events: [],
+        balances: { free: '15000', tax_reserve: '0', warranty_reserve: '0', emergency_reserve: '0', available_profit: '0' },
+        period: { recommended: null, received: '0', saved: '0', used: '0' },
+        year: { recommended: null, received: '0', saved: '0', used: '0' },
+      },
+    }))
+    renderDashboard(service, undefined, {
+      queryCashBoxes,
+      queryOverview: vi.fn(),
+      getObligationDetail: vi.fn(),
+      createObligation: vi.fn(),
+      recordSettlement: vi.fn(),
+      checkCommandResult: vi.fn(),
+      abandonCommand: vi.fn(),
+    })
+
+    const name = confirmed ? /^Caixa: R\$\s150,00/ : /^Caixa: Saldo a conferir.*Sem saldo inicial conferido/
+    expect(await screen.findByRole('link', { name }, { timeout: 4000 })).toBeVisible()
+    expect(queryCashBoxes).toHaveBeenCalledOnce()
+    expect(service.calls).toHaveLength(1)
+  })
+
   it('abre Reservas pelo Início com o vencimento inclusivo e separa as vencidas', async () => {
     const reservations = createService()
     const near = summary({ id: 'near', customerName: 'Cliente do prazo', expiresOn: '2027-01-02' })

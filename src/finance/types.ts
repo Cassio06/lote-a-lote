@@ -109,12 +109,20 @@ export type OpeningSettlementInput = {
 )
 
 export function isFinanceMovement(commandType: FinanceCommandType): commandType is FinanceMovement {
-  return commandType !== 'create_financial_obligation' && commandType !== 'record_financial_settlement'
+  return (
+    commandType !== 'create_financial_obligation' &&
+    commandType !== 'record_financial_settlement' &&
+    commandType !== 'reverse_financial_settlement'
+  )
 }
 
 export type FinanceMovement = 'record_opening_settlement' | 'record_owner_transfer' | 'manage_expense' |
   'manage_cash_boxes' | 'manage_fiscal_settings' | 'manage_mei_obligations'
-export type FinanceCommandType = FinanceMovement | 'create_financial_obligation' | 'record_financial_settlement'
+export type FinanceCommandType =
+  | FinanceMovement
+  | 'create_financial_obligation'
+  | 'record_financial_settlement'
+  | 'reverse_financial_settlement'
 
 export type FinanceErrorCode =
   | 'session_expired'
@@ -180,6 +188,8 @@ export interface FinancialSettlementItem {
   readonly paymentMethod: PaymentMethod | null
   readonly reconciliationStatus: ReconciliationStatus
   readonly notes: string | null
+  readonly reversalOf?: string | null
+  readonly reason?: string | null
   readonly actorUserId: string | null
   readonly actorSource: ActorSource
   readonly recordedAt: string
@@ -270,6 +280,7 @@ export interface CashSummaryTotals {
 
 export interface CashFilteredTotals extends CashSummaryTotals {
   readonly byOrigin: Record<FinancialObligationOrigin, AggregateMoneyCents> & {
+    readonly general_expense_reversal?: AggregateMoneyCents
     readonly reservation_receipt?: AggregateMoneyCents
     readonly reservation_refund?: AggregateMoneyCents
     readonly sale_receipt?: AggregateMoneyCents
@@ -404,6 +415,38 @@ export interface RecordSettlementResult {
   readonly recordedAt: string
 }
 
+export interface ReverseSettlementInput {
+  readonly companyId: string
+  readonly idempotencyKey: string
+  readonly settlementId: string
+  readonly obligationId: string
+  readonly reason: string
+  readonly reversalDate?: string | null
+  readonly expectedVersion?: number | null
+}
+
+export interface ReverseSettlementResult {
+  readonly replayed: boolean
+  readonly executionId: string
+  readonly reversalSettlementId: string
+  readonly reversedSettlementId: string
+  readonly cashEntryId: string
+  readonly obligationId: string
+  readonly obligationOrigin: FinancialObligationOrigin
+  readonly amountCents: MoneyCents
+  readonly reversalDate: string
+  readonly reason: string
+  readonly paymentMethod: PaymentMethod | null
+  readonly originalAmountCents: MoneyCents
+  readonly previousPaidAmountCents: MoneyCents
+  readonly paidAmountCents: MoneyCents
+  readonly remainingAmountCents: MoneyCents
+  readonly status: FinancialObligationStatus
+  readonly previousVersion: number
+  readonly version: number
+  readonly recordedAt: string
+}
+
 export type ReconciledFinanceCommand =
   | { readonly status: 'completed'; readonly commandType: 'record_opening_settlement' }
   | { readonly status: 'completed'; readonly commandType: 'record_owner_transfer' }
@@ -424,6 +467,11 @@ export type ReconciledFinanceCommand =
       readonly commandType: 'record_financial_settlement'
       readonly result: RecordSettlementResult
     }
+  | {
+      readonly status: 'completed'
+      readonly commandType: 'reverse_financial_settlement'
+      readonly result: ReverseSettlementResult
+    }
 
 export type AbandonedFinanceCommand =
   | { readonly outcome: 'completed'; readonly commandType: 'record_opening_settlement' }
@@ -442,6 +490,11 @@ export type AbandonedFinanceCommand =
       readonly outcome: 'completed'
       readonly commandType: 'record_financial_settlement'
       readonly result: RecordSettlementResult
+    }
+  | {
+      readonly outcome: 'completed'
+      readonly commandType: 'reverse_financial_settlement'
+      readonly result: ReverseSettlementResult
     }
 
 export interface ManagerialResultQuery {
@@ -656,6 +709,7 @@ export interface FinanceService {
   ): Promise<FinanceResult<FinancialObligationDetail>>
   createObligation(input: CreateObligationInput): Promise<FinanceResult<CreateObligationResult>>
   recordSettlement(input: RecordSettlementInput): Promise<FinanceResult<RecordSettlementResult>>
+  reverseSettlement?(input: ReverseSettlementInput): Promise<FinanceResult<ReverseSettlementResult>>
   checkCommandResult(
     companyId: string,
     commandType: FinanceCommandType,

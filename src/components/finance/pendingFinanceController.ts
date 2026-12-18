@@ -37,11 +37,22 @@ import {
   type OwnerTransferInput,
   type RecordSettlementInput,
   type RecordSettlementResult,
+  type ReverseSettlementInput,
+  type ReverseSettlementResult,
 } from '../../finance/types'
 
 /** Conteúdo revisado pela pessoa para pagamento. Existe apenas em memória. */
 export interface SettlementAttempt {
   readonly payload: RecordSettlementInput
+  readonly balanceBeforeCents: MoneyCents
+  readonly balanceAfterCents: MoneyCents
+}
+
+/** Conteúdo revisado pela pessoa para estorno de pagamento. Existe apenas em memória. */
+export interface ReversalAttempt {
+  readonly payload: ReverseSettlementInput
+  readonly amountCents: MoneyCents
+  readonly settlementDate: string
   readonly balanceBeforeCents: MoneyCents
   readonly balanceAfterCents: MoneyCents
 }
@@ -63,6 +74,7 @@ export interface FinanceResolution {
 export interface PendingFinanceSnapshot {
   readonly marker: PendingFinanceCommandMarker | null
   readonly attempt: SettlementAttempt | null
+  readonly reversalAttempt: ReversalAttempt | null
   readonly obligationAttempt: ObligationAttempt | null
   readonly activity: PendingActivity
   /** Explica por que a tentativa segue pendente. */
@@ -91,6 +103,7 @@ export interface PendingFinanceController {
   readonly expireSession: () => void
   readonly dismissResolution: () => void
   readonly submit: (attempt: SettlementAttempt) => Promise<void>
+  readonly submitReversal: (attempt: ReversalAttempt) => Promise<void>
   readonly submitExpense: (input: ExpenseInput) => Promise<void>
   readonly submitFiscalSettings: (input: FiscalInput) => Promise<void>
   readonly submitMeiObligations: (input: MeiInput) => Promise<void>
@@ -105,6 +118,8 @@ export interface PendingFinanceController {
 
 const NOT_FOUND_SETTLEMENT_DETAIL =
   'O servidor ainda não tem recibo desta tentativa, mas ela pode estar em trânsito. Isso não prova que o pagamento falhou.'
+const NOT_FOUND_REVERSAL_DETAIL =
+  'O servidor ainda não tem recibo desta tentativa, mas ela pode estar em trânsito. Isso não prova que o estorno falhou.'
 const NOT_FOUND_OBLIGATION_DETAIL =
   'O servidor ainda não tem recibo desta tentativa, mas ela pode estar em trânsito. Isso não prova que a obrigação falhou.'
 const IN_PROGRESS_DETAIL =
@@ -126,6 +141,7 @@ function createController(
   let snapshot: PendingFinanceSnapshot = {
     marker: null,
     attempt: null,
+    reversalAttempt: null,
     obligationAttempt: null,
     activity: 'idle',
     detail: null,
@@ -156,14 +172,14 @@ function createController(
     if (stored) {
       persisted = true
       if (!isCurrent(stored.commandType, stored.idempotencyKey)) {
-        update({ marker: stored, attempt: null, obligationAttempt: null, detail: null })
+        update({ marker: stored, attempt: null, reversalAttempt: null, obligationAttempt: null, detail: null })
       }
       return
     }
     // Marcador gravado que sumiu foi limpo por fim de sessão ou resolvido em outro fluxo.
     if (snapshot.marker && persisted) {
       persisted = false
-      update({ marker: null, attempt: null, obligationAttempt: null, detail: null, resolution: null })
+      update({ marker: null, attempt: null, reversalAttempt: null, obligationAttempt: null, detail: null, resolution: null })
     }
   }
 
@@ -172,6 +188,7 @@ function createController(
     update({
       marker: null,
       attempt: null,
+      reversalAttempt: null,
       obligationAttempt: null,
       activity: 'idle',
       detail: null,
@@ -203,6 +220,7 @@ function createController(
     update({
       marker: remainingMarker,
       attempt: null,
+      reversalAttempt: null,
       obligationAttempt: null,
       activity: 'idle',
       detail: null,
@@ -212,6 +230,7 @@ function createController(
     })
     if (wasRecorded) handlers.onSaved?.({
       record_financial_settlement: 'Pagamento registrado.',
+      reverse_financial_settlement: 'Pagamento desfeito.',
       manage_fiscal_settings: 'Configuração fiscal salva.',
       manage_mei_obligations: 'Central de obrigações atualizada.',
       manage_cash_boxes: 'Caixinhas atualizadas.',
@@ -252,6 +271,24 @@ function createController(
         message: recovered
           ? `Pagamento de ${amount} em ${date} já estava gravado no caixa e foi recuperado sem duplicação. Saldo após esse pagamento: ${balance}.`
           : `Pagamento de ${amount} confirmado com saída no caixa em ${date}. Saldo em aberto: ${balance}.`,
+      },
+      true,
+    )
+  }
+
+  function resolveReversal(key: string, result: ReverseSettlementResult, recovered: boolean) {
+    const amount = formatBrlCents(result.amountCents)
+    const date = formatIsoDatePtBr(result.reversalDate)
+    const balance = formatBrlCents(result.remainingAmountCents)
+    resolve(
+      'reverse_financial_settlement',
+      key,
+      {
+        tone: 'success',
+        obligationId: result.obligationId,
+        message: recovered
+          ? `Estorno de ${amount} em ${date} já estava gravado no caixa e foi recuperado sem duplicação. Saldo em aberto: ${balance}.`
+          : `Pagamento de ${amount} desfeito com retorno ao caixa em ${date}. Saldo em aberto: ${balance}.`,
       },
       true,
     )
@@ -327,6 +364,40 @@ function createController(
           message:
             res.code === 'version_conflict'
               ? `${res.message} Nada foi gravado: confira o saldo atualizado e revise novamente.`
+              : res.message,
+        },
+        false,
+      )
+      return
+    }
+    keepPending(isUncertainFinanceOutcome(res.code) ? LOST_RESPONSE_DETAIL : res.message)
+  }
+
+  async function sendReversal(attempt: ReversalAttempt, isResend: boolean) {
+    if (!service.reverseSettlement) return
+    const key = attempt.payload.idempotencyKey
+    const res = await guard(service.reverseSettlement(attempt.payload))
+    if (!isCurrent('reverse_financial_settlement', key)) {
+      return
+    }
+    if (res.ok) {
+      resolveReversal(key, res.data, res.data.replayed)
+      return
+    }
+    if (res.code === 'session_expired') {
+      expireSession()
+      return
+    }
+    if (isDefinitiveRejection(res.code, isResend)) {
+      resolve(
+        'reverse_financial_settlement',
+        key,
+        {
+          tone: 'error',
+          obligationId: attempt.payload.obligationId,
+          message:
+            res.code === 'version_conflict'
+              ? `${res.message} Nada foi gravado: confira o saldo atualizado e tente novamente.`
               : res.message,
         },
         false,
@@ -432,6 +503,7 @@ function createController(
       update({
         marker,
         attempt,
+        reversalAttempt: null,
         obligationAttempt: null,
         activity: 'submitting',
         detail: null,
@@ -439,6 +511,39 @@ function createController(
       })
       handlers.onPendingMarkerChanged?.()
       await sendSettlement(attempt, false)
+    },
+
+    async submitReversal(attempt) {
+      if (!service.reverseSettlement) {
+        return
+      }
+      sync()
+      if (snapshot.marker || snapshot.activity !== 'idle') {
+        return
+      }
+      const marker: PendingFinanceCommandMarker = {
+        commandType: 'reverse_financial_settlement',
+        idempotencyKey: attempt.payload.idempotencyKey,
+        obligationId: attempt.payload.obligationId,
+        startedAt: new Date().toISOString(),
+      }
+      const saved = savePendingFinanceCommandMarker(userId, companyId, marker)
+      if (!saved) {
+        reportBlockedBeforeSend(STORAGE_UNAVAILABLE_MESSAGE, attempt.payload.obligationId)
+        return
+      }
+      persisted = true
+      update({
+        marker,
+        attempt: null,
+        reversalAttempt: attempt,
+        obligationAttempt: null,
+        activity: 'submitting',
+        detail: null,
+        resolution: null,
+      })
+      handlers.onPendingMarkerChanged?.()
+      await sendReversal(attempt, false)
     },
 
     async submitOpening(input) {
@@ -491,6 +596,7 @@ function createController(
       update({
         marker,
         attempt: null,
+        reversalAttempt: null,
         obligationAttempt: attempt,
         activity: 'submitting',
         detail: null,
@@ -501,7 +607,7 @@ function createController(
     },
 
     async resend() {
-      const { marker, attempt, obligationAttempt, activity } = snapshot
+      const { marker, attempt, reversalAttempt, obligationAttempt, activity } = snapshot
       if (!marker || activity !== 'idle') {
         return
       }
@@ -512,6 +618,15 @@ function createController(
       ) {
         update({ activity: 'resending', detail: null })
         await sendSettlement(attempt, true)
+        return
+      }
+      if (
+        reversalAttempt &&
+        marker.commandType === 'reverse_financial_settlement' &&
+        isCurrent('reverse_financial_settlement', reversalAttempt.payload.idempotencyKey)
+      ) {
+        update({ activity: 'resending', detail: null })
+        await sendReversal(reversalAttempt, true)
         return
       }
       if (
@@ -551,6 +666,8 @@ function createController(
       if (res.data.status === 'completed') {
         if (res.data.commandType === 'record_financial_settlement') {
           resolveSettlement(key, res.data.result, true)
+        } else if (res.data.commandType === 'reverse_financial_settlement') {
+          resolveReversal(key, res.data.result, true)
         } else if (res.data.commandType === 'create_financial_obligation') {
           resolveObligation(key, res.data.result, true)
         } else {
@@ -579,7 +696,9 @@ function createController(
             ? 'O movimento pode estar em trânsito. Verifique novamente ou cancele a tentativa.'
             : commandType === 'record_financial_settlement'
               ? NOT_FOUND_SETTLEMENT_DETAIL
-              : NOT_FOUND_OBLIGATION_DETAIL,
+              : commandType === 'reverse_financial_settlement'
+                ? NOT_FOUND_REVERSAL_DETAIL
+                : NOT_FOUND_OBLIGATION_DETAIL,
       )
     },
 
@@ -610,6 +729,8 @@ function createController(
       if (res.data.outcome === 'completed') {
         if (res.data.commandType === 'record_financial_settlement') {
           resolveSettlement(key, res.data.result, true)
+        } else if (res.data.commandType === 'reverse_financial_settlement') {
+          resolveReversal(key, res.data.result, true)
         } else if (res.data.commandType === 'create_financial_obligation') {
           resolveObligation(key, res.data.result, true)
         } else {

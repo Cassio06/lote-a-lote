@@ -101,7 +101,7 @@ function AcquisitionsContent({
   supplierUI,
 }: AcquisitionsSectionProps & { supplierUI?: SupplierUI }) {
   const { show } = useToast()
-  const recovery = useLotRecovery(recoveryService, recoveryServiceLoading, companyId)
+  const { state: recovery, refresh: refreshRecovery } = useLotRecovery(recoveryService, recoveryServiceLoading, companyId)
   const [confirmation, setConfirmation] = useState<boolean>(false)
   const [pendingMarker, setPendingMarker] = useState<PendingCommandMarker | null>(() =>
     loadPendingCommandMarker(userId, companyId),
@@ -281,6 +281,7 @@ function AcquisitionsContent({
     }
 
     if (res.data.status === 'completed') {
+      refreshRecovery()
       clearPendingCommandMarker(userId, companyId)
       syncPendingMarker()
       show(res.data.commandType === 'create_acquisition_with_items' ? 'Aquisição salva.' : 'Distribuição de custo salva.', 'success')
@@ -353,6 +354,7 @@ function AcquisitionsContent({
     syncPendingMarker()
 
     if (res.data.outcome === 'completed') {
+      refreshRecovery()
       show(res.data.commandType === 'create_acquisition_with_items' ? 'Aquisição salva.' : 'Distribuição de custo salva.', 'success')
       const targetId = res.data.result.acquisitionId
       const banner =
@@ -385,6 +387,7 @@ function AcquisitionsContent({
   }
 
   function handleCreated(result: CreateAcquisitionResult, customBanner?: string) {
+    refreshRecovery()
     show('Aquisição salva.', 'success')
     syncPendingMarker()
     const banner =
@@ -444,6 +447,7 @@ function AcquisitionsContent({
         onOpenObligation={onOpenObligation}
         onSessionExpired={onSessionExpired}
         onPendingMarkerChanged={syncPendingMarker}
+        onAllocationCompleted={refreshRecovery}
         recovery={recovery}
       />
     )

@@ -49,7 +49,8 @@ function sanitizeMarker(raw: unknown): PendingFinanceCommandMarker | null {
       candidate.commandType === 'manage_expense' ||
       candidate.commandType === 'record_owner_transfer' ||
       candidate.commandType === 'record_opening_settlement' ||
-      candidate.commandType === 'record_financial_settlement') &&
+      candidate.commandType === 'record_financial_settlement' ||
+      candidate.commandType === 'reverse_financial_settlement') &&
     typeof candidate.idempotencyKey === 'string' &&
     candidate.idempotencyKey.trim().length > 0 &&
     typeof candidate.startedAt === 'string' &&

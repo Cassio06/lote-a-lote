@@ -87,7 +87,12 @@ function cashCells(row: CashExportRow, formatDate: DateFormatter = identityDate)
     // Valor sempre positivo; a coluna Direção diz se entrou ou saiu (mesmo padrão da tela).
     [formatCentsAsCsvReais(row.amountCents), 'numeric_or_code'],
     [row.description, 'free_text'],
-    [row.entryOrigin === 'general_expense' ? categoryName(row.expenseCategory) : null, 'free_text'],
+    [
+      row.entryOrigin === 'general_expense' || row.entryOrigin === 'general_expense_reversal'
+        ? categoryName(row.expenseCategory)
+        : null,
+      'free_text',
+    ],
   ]
 }
 

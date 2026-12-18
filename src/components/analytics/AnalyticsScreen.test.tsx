@@ -277,3 +277,28 @@ describe('DRE-01 · aba Resultado do mês', () => {
     expect(queryIncomeStatement).toHaveBeenCalledWith(FIXTURE_COMPANY_ID, expect.any(String), expect.any(String))
   })
 })
+
+describe('PAT-01 · aba Patrimônio', () => {
+  it('fica ao lado do Resultado do mês e só consulta quando é aberta', async () => {
+    const user = userEvent.setup()
+    const queryMonthlyEquity = vi.fn().mockResolvedValue({ ok: false, code: 'unknown', message: 'Falha do patrimônio' })
+    render(
+      <AnalyticsScreen
+        userId={USER_ID}
+        companyId={FIXTURE_COMPANY_ID}
+        timezone="America/Sao_Paulo"
+        service={createFixtureAnalyticsService()}
+        queryIncomeStatement={vi.fn()}
+        queryMonthlyEquity={queryMonthlyEquity}
+        onSessionExpired={vi.fn()}
+      />,
+    )
+    expect(queryMonthlyEquity).not.toHaveBeenCalled()
+    const tabs = within(screen.getByRole('navigation', { name: 'Seções da Inteligência' }))
+      .getAllByRole('button').map((button) => button.textContent)
+    expect(tabs.indexOf('Patrimônio')).toBe(tabs.indexOf('Resultado do mês') + 1)
+    await user.click(screen.getByRole('button', { name: 'Patrimônio' }))
+    expect(await screen.findByText('Falha do patrimônio')).toBeVisible()
+    expect(queryMonthlyEquity).toHaveBeenCalledWith(FIXTURE_COMPANY_ID, expect.any(String), expect.any(String))
+  })
+})

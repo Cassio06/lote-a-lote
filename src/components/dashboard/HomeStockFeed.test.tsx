@@ -1,10 +1,26 @@
-import { render, waitFor } from '@testing-library/react'
+import { act, render, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { DashboardSection } from './DashboardSection'
 import { createFixtureDashboardService, FIXTURE_COMPANY_ID, FIXTURE_USER_ID } from './dashboardFixtures'
 import type { HomeStockFeed } from './homeIndicatorsModel'
 
 const props = { userId: FIXTURE_USER_ID, companyId: FIXTURE_COMPANY_ID, timezone: 'America/Sao_Paulo', onNavigate: vi.fn(), onSessionExpired: vi.fn() }
+
+it('entrega erro recuperável quando só o estoque está totalmente indisponível', async () => {
+  const unavailable = { status: 'unavailable', reason: 'source_unavailable' } as const
+  const service = createFixtureDashboardService({
+    inventoryTotals: unavailable, alertsReport: unavailable, alertsCounts: unavailable,
+  })
+  const feeds: HomeStockFeed[] = []
+  render(<DashboardSection {...props} service={service} onStockReport={feed => feeds.push(feed)} />)
+  const failed = await waitFor(() => {
+    const feed = feeds.at(-1)
+    if (feed?.status !== 'error') throw new Error('esperava erro do estoque após a resposta do Painel')
+    return feed
+  })
+  act(failed.retry)
+  await waitFor(() => expect(service.calls).toHaveLength(2))
+})
 
 it('entrega ao Início o estoque do Painel, sem nova consulta', async () => {
   const service = createFixtureDashboardService()
