@@ -85,6 +85,37 @@ it('compara com o mês anterior em reais e percentual, com margens, despesas e a
   expect(within(screen.getByRole('list', { name: 'Últimos 12 meses' })).getAllByRole('listitem')).toHaveLength(12)
 })
 
+const duplicateWarning = 'Taxa ou frete lançado na venda e também como despesa? Confira para não contar duas vezes.'
+
+it('avisa em cada linha com encargos nas duas origens e mantém os valores', async () => {
+  render(panel(reader({
+    '2026-12-01': {
+      feesCents: '300', freightCents: '700', resultCents: '9000',
+      generalCharges: { feesCents: '100', freightCents: '500' },
+    },
+  })))
+  await screen.findByRole('listitem', { name: 'Resultado do mês' })
+  expect(line('Taxas de pagamento').getByText(duplicateWarning)).toBeVisible()
+  expect(line('Fretes').getByText(duplicateWarning)).toBeVisible()
+  expect(line('Taxas de pagamento').getByText('R$ 3,00')).toBeVisible()
+  expect(line('Fretes').getByText('R$ 7,00')).toBeVisible()
+  expect(line('Resultado do mês').getByText('R$ 90,00')).toBeVisible()
+})
+
+it('não avisa no ano quando as duas origens aparecem só em meses diferentes', async () => {
+  render(panel(reader({
+    '2026-01-01': { feesCents: '300' },
+    '2026-02-01': {
+      feesCents: '200', generalCharges: { feesCents: '200', freightCents: '0' },
+    },
+  })))
+  await screen.findByText('Nenhuma venda ou despesa neste período.')
+  await userEvent.selectOptions(screen.getByLabelText('Ver por'), 'year')
+  await userEvent.click(screen.getByRole('button', { name: 'Consultar' }))
+  expect(await screen.findByRole('listitem', { name: 'Resultado do ano' })).toBeVisible()
+  expect(screen.queryByText(duplicateWarning)).not.toBeInTheDocument()
+})
+
 it('soma o ano e compara com os mesmos meses do ano anterior', async () => {
   const user = userEvent.setup()
   const query = reader({

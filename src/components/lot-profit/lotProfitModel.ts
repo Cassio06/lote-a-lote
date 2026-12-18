@@ -16,6 +16,7 @@ export const LOT_PROFIT_GAP_TEXT: Record<LotProfitGap, string> = {
 }
 
 export const LOT_RECOVERY_LOADING = 'Calculando…'
+export const LOT_RECOVERY_MISSING = 'Recuperação ainda não apurada.'
 export const LOT_RECOVERY_UNAVAILABLE = 'Recuperação indisponível agora'
 
 export function describeLotProfitGaps(gaps: readonly LotProfitGap[]): string {
@@ -38,7 +39,7 @@ export interface LotRecoveryView {
   readonly partial: boolean
 }
 
-export function lotRecoveryView(entry: LotProfitEntry): LotRecoveryView {
+export function lotRecoveryView(entry: LotProfitEntry, isLot: boolean): LotRecoveryView {
   const { goalCents: goal, recoveredCents: recovered, remainingCents: remaining } = entry
   const percent = goal !== null && goal > 0n
     ? (recovered * 100n + (recovered < 0n ? -goal : goal) / 2n) / goal : null
@@ -55,7 +56,9 @@ export function lotRecoveryView(entry: LotProfitEntry): LotRecoveryView {
     return { summary, percent, progress, statusKind: 'closed_loss', reason: null, partial,
       status: `Encerrou com prejuízo de ${formatBrlCents(entry.closedLossCents)}` }
   }
-  if (remaining <= 0n) return { summary, percent, progress, statusKind: 'paid', status: 'Lote pago', reason: null, partial }
+  if (remaining <= 0n) {
+    return { summary, percent, progress, statusKind: 'paid', status: isLot ? 'Lote pago' : 'Compra paga', reason: null, partial }
+  }
   return { summary, percent, progress, statusKind: 'missing', reason: null, partial,
     status: `Faltam ${formatBrlCents(remaining)} para começar a dar lucro` }
 }

@@ -1,5 +1,7 @@
 import type { MoneyCents } from '../domain/contracts'
 
+export const UNCONFIRMED_OPENING_CASH_NOTE = 'Sem saldo inicial conferido, esse total não é o saldo do banco.'
+
 export const boxLabels = {
   free: 'Caixa livre',
   tax_reserve: 'Reserva de imposto',

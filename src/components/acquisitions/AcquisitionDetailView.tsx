@@ -72,7 +72,7 @@ import {
 import { AllocationStatusBadge } from './AllocationStatusBadge'
 import { LotProfitBlock } from '../lot-profit/LotProfitBlock'
 import { DocumentsBlock } from '../documents/Documents'
-import { LOT_RECOVERY_LOADING, LOT_RECOVERY_UNAVAILABLE } from '../lot-profit/lotProfitModel'
+import { LOT_RECOVERY_LOADING, LOT_RECOVERY_MISSING, LOT_RECOVERY_UNAVAILABLE } from '../lot-profit/lotProfitModel'
 import type { LotRecoveryState } from '../lot-profit/useLotRecovery'
 
 interface AcquisitionDetailViewProps {
@@ -1149,12 +1149,12 @@ export function AcquisitionDetailView({
             )}
           </section>
 
-          {recovery && detail.acquisition.acquisition_type === 'lot' ? (
+          {recovery ? (
             <div className="hm-surface min-w-0 rounded-2xl p-4 sm:p-5">
               <LotProfitBlock
                 profit={recovery.status === 'ready' ? recovery.entries.get(acquisitionId) : null}
                 emptyText={recovery.status === 'loading' ? LOT_RECOVERY_LOADING
-                  : recovery.status === 'error' ? LOT_RECOVERY_UNAVAILABLE : 'Indisponível'}
+                  : recovery.status === 'error' ? LOT_RECOVERY_UNAVAILABLE : LOT_RECOVERY_MISSING}
               />
             </div>
           ) : null}

@@ -1,6 +1,7 @@
 import '../adjustments/dialogTestSetup'
 import { ToastProvider } from '../ui/Toast'
-import { render as renderView, screen, within } from '@testing-library/react'
+import { render as renderView, screen, waitFor, within } from '@testing-library/react'
+import type { Bi03AnalyticsService } from '../../analytics'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -26,6 +27,12 @@ import { AcquisitionsSection } from './AcquisitionsSection'
 
 function render(ui: Parameters<typeof renderView>[0]) {
   return renderView(ui, { wrapper: ToastProvider })
+}
+
+function recoveryReader() {
+  return vi.fn<Bi03AnalyticsService['queryPerformance']>().mockResolvedValue({
+    ok: false, code: 'network', message: 'Leitura sintética',
+  })
 }
 
 function createFakeAcquisitionsService(overrides: Partial<AcquisitionsService> = {}) {
@@ -135,7 +142,9 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
   it.each(['paid_now', 'open'])('envia compra rápida %s em uma tela com o custo integral na unidade', async mode => {
     const user = userEvent.setup()
     const { service, spies } = createFakeAcquisitionsService()
-    render(<AcquisitionsSection userId="user-1" companyId="comp-1" service={service} onSessionExpired={vi.fn()} />)
+    const queryPerformance = recoveryReader()
+    render(<AcquisitionsSection userId="user-1" companyId="comp-1" service={service} onSessionExpired={vi.fn()}
+      recoveryService={{ queryPerformance }} />)
     await user.click(screen.getByRole('button', { name: 'Compra rápida' }))
     await user.type(screen.getByLabelText('Título'), 'Placa sintética')
     await user.type(screen.getByLabelText('Categoria'), 'GPU')
@@ -152,6 +161,7 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     await user.type(screen.getByLabelText('Preço anunciado (R$)'), '175,55')
     await user.type(screen.getByLabelText('Procedência'), 'Nota sintética')
     await user.click(screen.getByRole('button', { name: 'Salvar compra' }))
+    await waitFor(() => expect(queryPerformance).toHaveBeenCalledTimes(2))
     expect(spies.createAcquisition).toHaveBeenCalledWith(expect.objectContaining({
       acquisitionType: 'single_item', allocationMode: 'manual', contractedAmountCents: 12001,
       directFreightCents: 999, provenanceNote: 'Nota sintética',
@@ -629,11 +639,13 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
       abandonIdempotentCommand: abandonSpy,
     })
 
+    const queryPerformance = recoveryReader()
     render(
       <AcquisitionsSection
         userId="user-1"
         companyId="comp-1"
         service={fake.service}
+        recoveryService={{ queryPerformance }}
         onSessionExpired={vi.fn()}
       />,
     )
@@ -673,6 +685,7 @@ describe('EST-01 · Interface de Aquisições, reconciliação segura e alocaç�
     ).not.toBe((completeSpy.mock.calls[1]![0] as CompleteAllocationInput).idempotencyKey)
 
     expect(await screen.findByText(/Custo inicial confirmado/i)).toBeInTheDocument()
+    await waitFor(() => expect(queryPerformance).toHaveBeenCalledTimes(2))
     expect(screen.queryByRole('button', { name: 'Concluir primeira alocação de custo' })).not.toBeInTheDocument()
     expect(screen.getByText(/Alocação inicial de custo confirmada \(manual\)/i)).toBeInTheDocument()
   })
