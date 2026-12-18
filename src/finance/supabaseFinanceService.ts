@@ -57,6 +57,8 @@ import type {
   ReconciledFinanceCommand,
   RecordSettlementInput,
   RecordSettlementResult,
+  ReverseSettlementInput,
+  ReverseSettlementResult,
   UnlinkedDirectCostItem,
   UnlinkedDirectCostsPage,
   UnlinkedDirectCostsQuery,
@@ -107,6 +109,8 @@ interface RawSettlementRow {
   readonly payment_method: PaymentMethod | null
   readonly reconciliation_status: ReconciliationStatus
   readonly notes: string | null
+  readonly reversal_of?: string | null
+  readonly reason?: string | null
   readonly actor_user_id: string | null
   readonly actor_source: ActorSource
   readonly recorded_at: string
@@ -197,6 +201,7 @@ interface RawOverviewPayload {
     readonly total_outflows_cents: number | string
     readonly net_registered_movements_cents: number | string
     readonly by_origin: Record<FinancialObligationOrigin, number | string> & {
+      readonly general_expense_reversal?: number | string
       readonly reservation_receipt?: number | string
       readonly reservation_refund?: number | string
       readonly sale_receipt?: number | string
@@ -420,6 +425,8 @@ function normalizeSettlementRow(row: RawSettlementRow): FinancialSettlementItem 
     paymentMethod: row.payment_method,
     reconciliationStatus: row.reconciliation_status,
     notes: row.notes,
+    reversalOf: row.reversal_of ?? null,
+    reason: row.reason ?? null,
     actorUserId: row.actor_user_id,
     actorSource: row.actor_source,
     recordedAt: row.recorded_at,
@@ -561,6 +568,36 @@ function parseRecordSettlementPayload(
   }
 }
 
+function parseReverseSettlementPayload(
+  replayed: boolean,
+  executionId: string,
+  payload: Record<string, unknown>,
+): ReverseSettlementResult {
+  return {
+    replayed,
+    executionId,
+    reversalSettlementId: String(payload.reversal_settlement_id),
+    reversedSettlementId: String(payload.reversed_settlement_id),
+    cashEntryId: String(payload.cash_entry_id),
+    obligationId: String(payload.obligation_id),
+    obligationOrigin: payload.obligation_origin as FinancialObligationOrigin,
+    amountCents: parseMoneyCents(payload.amount_cents as number | string),
+    reversalDate: String(payload.reversal_date),
+    reason: String(payload.reason),
+    paymentMethod: (payload.payment_method as PaymentMethod | null) ?? null,
+    originalAmountCents: parseMoneyCents(payload.original_amount_cents as number | string),
+    previousPaidAmountCents: parseMoneyCents(
+      payload.previous_paid_amount_cents as number | string,
+    ),
+    paidAmountCents: parseMoneyCents(payload.paid_amount_cents as number | string),
+    remainingAmountCents: parseMoneyCents(payload.remaining_amount_cents as number | string),
+    status: payload.status as FinancialObligationStatus,
+    previousVersion: Number(payload.previous_version),
+    version: Number(payload.version),
+    recordedAt: String(payload.recorded_at),
+  }
+}
+
 function extractCurrentVersion(details?: string): number | undefined {
   if (!details) return undefined
   const match = /current_version=(\d+)/.exec(details)
@@ -625,6 +662,13 @@ function mapSupabaseFinanceError(
     message.includes('already has an active financial obligation') ||
     message.includes('already has an active freight financial obligation')
   ) {
+    if (message.includes('financial_settlements_reversal_of_key')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'Este pagamento já foi desfeito anteriormente.',
+      }
+    }
     const isFreightDuplicate =
       message.includes('freight') || message.includes('unique_acquisition_freight')
     const isDirectCostDuplicate =
@@ -706,6 +750,48 @@ function mapSupabaseFinanceError(
         ok: false,
         code: 'validation',
         message: 'A data inicial do filtro não pode ser maior que a data final.',
+      }
+    }
+    if (message.includes('já foi desfeito')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'Este pagamento já foi desfeito anteriormente.',
+      }
+    }
+    if (message.includes('já é um estorno')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'Não é possível estornar um lançamento que já é um estorno.',
+      }
+    }
+    if (message.includes('somente pagamentos de despesas gerais')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'Somente pagamentos de despesas gerais podem ser desfeitos por esta ação.',
+      }
+    }
+    if (message.includes('pelo menos 5 caracteres')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'Informe um motivo com pelo menos 5 caracteres.',
+      }
+    }
+    if (message.includes('não pode ser anterior à data do pagamento')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'A data do estorno não pode ser anterior à data do pagamento.',
+      }
+    }
+    if (message.includes('não pode ser anterior a 1970-01-01 nem futura')) {
+      return {
+        ok: false,
+        code: 'validation',
+        message: 'A data do estorno não pode ser futura nem anterior a 01/01/1970.',
       }
     }
     return {
@@ -1048,6 +1134,9 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
                 ),
                 general_expense: parseAggregateMoneyCents(
                   payload.cash_filtered.by_origin.general_expense,
+                ),
+                general_expense_reversal: parseAggregateMoneyCents(
+                  payload.cash_filtered.by_origin.general_expense_reversal ?? 0,
                 ),
                 reservation_receipt: parseAggregateMoneyCents(
                   payload.cash_filtered.by_origin.reservation_receipt ?? 0,
@@ -1520,6 +1609,54 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
       }
     },
 
+    async reverseSettlement(
+      input: ReverseSettlementInput,
+    ): Promise<FinanceResult<ReverseSettlementResult>> {
+      try {
+        const { data, error } = await client
+          .rpc('reverse_financial_settlement', {
+            p_company_id: input.companyId,
+            p_idempotency_key: input.idempotencyKey,
+            p_settlement_id: input.settlementId,
+            p_reason: input.reason,
+            p_reversal_date: input.reversalDate ?? null,
+            p_expected_version: input.expectedVersion ?? null,
+          })
+          .returns<RpcCommandRow[]>()
+
+        if (error) {
+          return mapSupabaseFinanceError(
+            error,
+            'A resposta do servidor não pôde ser confirmada ao desfazer o pagamento. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
+          )
+        }
+
+        const row = Array.isArray(data) ? data[0] : (data as unknown as RpcCommandRow | undefined)
+        if (!row || !row.response_payload) {
+          return {
+            ok: false,
+            code: 'unknown',
+            message:
+              'Resposta incompleta ao desfazer o pagamento. Verifique o resultado antes de tentar novamente.',
+          }
+        }
+
+        return {
+          ok: true,
+          data: parseReverseSettlementPayload(
+            Boolean(row.replayed),
+            String(row.execution_id),
+            row.response_payload,
+          ),
+        }
+      } catch (err) {
+        return mapSupabaseFinanceError(
+          { message: err instanceof Error ? err.message : String(err) },
+          'A resposta do servidor não pôde ser confirmada ao desfazer o pagamento. Verifique o resultado ou reenvie exatamente a mesma confirmação antes de editar.',
+        )
+      }
+    },
+
     async checkCommandResult(
       companyId: string,
       commandType: FinanceCommandType,
@@ -1569,6 +1706,16 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
               status: 'completed',
               commandType,
               result: parseCreateObligationPayload(true, String(row.execution_id), row.response_payload),
+            },
+          }
+        }
+        if (commandType === 'reverse_financial_settlement') {
+          return {
+            ok: true,
+            data: {
+              status: 'completed',
+              commandType,
+              result: parseReverseSettlementPayload(true, String(row.execution_id), row.response_payload),
             },
           }
         }
@@ -1629,6 +1776,16 @@ export function createSupabaseFinanceService(client: SupabaseClient): FinanceSer
                 outcome: 'completed',
                 commandType,
                 result: parseCreateObligationPayload(true, String(row.execution_id), row.response_payload),
+              },
+            }
+          }
+          if (commandType === 'reverse_financial_settlement') {
+            return {
+              ok: true,
+              data: {
+                outcome: 'completed',
+                commandType,
+                result: parseReverseSettlementPayload(true, String(row.execution_id), row.response_payload),
               },
             }
           }

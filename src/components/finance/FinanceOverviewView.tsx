@@ -1241,7 +1241,7 @@ export function FinanceOverviewView({
                             </span>
                           </p>
                           <p className="text-sm break-words text-[var(--hm-text)]">{entry.description}</p>
-                          {entry.entryOrigin === 'general_expense' && <p className="text-xs">{categoryName(entry.expenseCategory)}</p>}
+                          {(entry.entryOrigin === 'general_expense' || entry.entryOrigin === 'general_expense_reversal') && <p className="text-xs">{categoryName(entry.expenseCategory)}</p>}
                         </>
                       ) },
                       { label: "Valor", numeric: true, cell: (entry) => <span className={`text-sm font-semibold tabular-nums sm:text-right ${entry.entryDirection === 'outflow' ? 'text-[var(--hm-text)]' : 'text-[var(--hm-gain)]'}`}><span aria-hidden="true">{entry.entryDirection === 'outflow' ? '−' : '+'}{formatBrlCents(entry.amountCents)}</span></span> },
