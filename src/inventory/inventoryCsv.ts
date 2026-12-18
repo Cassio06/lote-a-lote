@@ -57,8 +57,18 @@ function ageStateLabel(item: InventoryExportItem): string {
 
 type CellKind = 'free_text' | 'numeric_or_code'
 type Cell = readonly [string | null, CellKind]
+type DateFormatter = (raw: string | null) => string | null
 
-function rowCells(item: InventoryExportItem): readonly Cell[] {
+const identityDate: DateFormatter = (raw) => raw
+const ISO_DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/
+
+function formatInventoryDatePtBr(raw: string | null): string | null {
+  if (raw === null) return null
+  const match = ISO_DATE_PREFIX.exec(raw.trim())
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : raw
+}
+
+function rowCells(item: InventoryExportItem, formatDate: DateFormatter = identityDate): readonly Cell[] {
   const cost =
     item.costState === 'declared' && item.cycleBaseCostCents !== null
       ? formatCentsAsCsvReais(item.cycleBaseCostCents)
@@ -77,7 +87,7 @@ function rowCells(item: InventoryExportItem): readonly Cell[] {
     [item.serialNumber, 'free_text'],
     [ITEM_CONDITION_LABELS[item.condition] ?? item.condition, 'free_text'],
     [OPERATIONAL_STATUS_LABELS[item.operationalStatus] ?? item.operationalStatus, 'free_text'],
-    [item.cycleEntryDate, 'numeric_or_code'],
+    [formatDate(item.cycleEntryDate), 'numeric_or_code'],
     [String(item.cycleNumber), 'numeric_or_code'],
     [item.originTitle, 'free_text'],
     [item.originType ? (ACQUISITION_TYPE_LABELS[item.originType] ?? item.originType) : null, 'free_text'],
@@ -137,6 +147,51 @@ export function buildInventoryCsv(data: InventoryExport): InventoryCsvResult {
     ok: true,
     file: {
       filename: `estoque-${data.businessDate}.csv`,
+      mimeType: 'text/csv;charset=utf-8',
+      content: `${UTF8_BOM}${lines.join('\r\n')}`,
+      rowCount: data.items.length,
+    },
+  }
+}
+
+/**
+ * Reaproveita as regras do CSV de estoque para o pacote do contador (EXP-01),
+ * acrescentando `Período` e `Identificador` e datas em `dd/mm/aaaa`.
+ */
+export function buildAccountantInventoryCsv(
+  data: InventoryExport,
+  options: { readonly periodLabel: string },
+): InventoryCsvResult {
+  if (data.status === 'too_large') {
+    return { ok: false, reason: 'too_large', total: data.total, maxRows: data.maxRows }
+  }
+  if (
+    data.status !== 'ok' ||
+    !Number.isSafeInteger(data.total) ||
+    data.maxRows !== 5000 || data.total > data.maxRows ||
+    data.items.some((item) => item.cycleBaseCostCents === undefined) ||
+    data.items.length !== data.total ||
+    !ISO_DATE.test(data.businessDate)
+  ) {
+    return { ok: false, reason: 'incomplete', total: data.total, maxRows: data.maxRows }
+  }
+  const headers = ['Período', 'Identificador', ...INVENTORY_CSV_HEADERS]
+  const lines = [
+    headers.map((h) => encode([h, 'free_text'])).join(INVENTORY_CSV_DELIMITER),
+    ...data.items.map((item) =>
+      [
+        [options.periodLabel, 'free_text'] as const,
+        [item.id, 'numeric_or_code'] as const,
+        ...rowCells(item, formatInventoryDatePtBr),
+      ]
+        .map(encode)
+        .join(INVENTORY_CSV_DELIMITER),
+    ),
+  ]
+  return {
+    ok: true,
+    file: {
+      filename: `estoque-no-fim-do-periodo-${data.businessDate}.csv`,
       mimeType: 'text/csv;charset=utf-8',
       content: `${UTF8_BOM}${lines.join('\r\n')}`,
       rowCount: data.items.length,
